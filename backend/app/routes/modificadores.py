@@ -12,6 +12,10 @@ from ..catalog_addons import (
     category_hierarchy_payload,
     effective_modifier_payloads_by_product,
     replace_category_links_for_group,
+    affected_modifier_group_ids,
+    lock_catalog as _lock_catalog,
+    snapshot_required_modifier_feasibility,
+    validate_feasible_required_modifier_groups,
 )
 from ..database import get_db, require_tenant_id
 from ..models import (
@@ -22,7 +26,6 @@ from ..models import (
     Lancamento,
     OpcaoModificador,
     Produto,
-    Restaurante,
     ProdutoGrupoModificador,
     Usuario,
 )
@@ -238,10 +241,6 @@ def _serialize_grupos(
             )
         )
     return payloads
-
-
-def _lock_catalog(db: Session, restaurante_id: int) -> None:
-    db.query(Restaurante).filter(Restaurante.id == restaurante_id).with_for_update().one()
 
 
 def _configure_sync(db: Session, rest_id: int, grupo: GrupoModificador, payload: GrupoModificadorCreateV2) -> None:
@@ -462,6 +461,8 @@ def criar_grupo(
     _configure_sync(db, rest_id, novo_grupo, payload)
     db.flush()
     sync_linked_complements(db, rest_id, novo_grupo.id)
+    db.flush()
+    validate_feasible_required_modifier_groups(db, rest_id, group_ids={novo_grupo.id})
     db.commit()
     db.refresh(novo_grupo)
     _notify_catalog_update(background_tasks, rest_id, "Grupo de complementos criado.")
@@ -523,17 +524,20 @@ def atualizar_cardapio_diario(
         if option.ativo != change.ativo_anterior:
             db.rollback()
             raise HTTPException(409, "O cardápio foi alterado em outro acesso. Atualize e revise novamente.")
-    changed_groups = set()
+    changed_groups = {by_id[change.id].grupo_id for change in payload.opcoes if by_id[change.id].ativo != change.ativo}
+    affected_groups = affected_modifier_group_ids(db, rest_id, changed_groups)
+    before = snapshot_required_modifier_feasibility(db, rest_id, group_ids=affected_groups)
     updated = 0
     for change in payload.opcoes:
         option = by_id[change.id]
         if option.ativo != change.ativo:
             option.ativo = change.ativo
-            changed_groups.add(option.grupo_id)
             updated += 1
     db.flush()
     for group_id in sorted(changed_groups):
         sync_linked_complements(db, rest_id, group_id)
+    db.flush()
+    validate_feasible_required_modifier_groups(db, rest_id, group_ids=affected_groups, before=before)
     db.commit()
     if updated:
         _notify_catalog_update(background_tasks, rest_id, "Cardápio do dia atualizado.")
@@ -568,9 +572,13 @@ def atualizar_disponibilidade_opcao(
         raise HTTPException(409, "Altere a disponibilidade no complemento de origem.")
     if payload.ativo_anterior is not None and opcao.ativo != payload.ativo_anterior:
         raise HTTPException(409, "A disponibilidade mudou em outro acesso. Atualize o cadastro antes de tentar novamente.")
+    affected_groups = affected_modifier_group_ids(db, rest_id, {opcao.grupo_id})
+    before = snapshot_required_modifier_feasibility(db, rest_id, group_ids=affected_groups)
     opcao.ativo = payload.ativo
     db.flush()
     sync_linked_complements(db, rest_id, opcao.grupo_id)
+    db.flush()
+    validate_feasible_required_modifier_groups(db, rest_id, group_ids=affected_groups, before=before)
     db.commit()
     db.refresh(opcao)
     _notify_catalog_update(background_tasks, rest_id, "Disponibilidade de complemento atualizada.")
@@ -596,6 +604,8 @@ def atualizar_grupo(
     if not grupo:
         raise HTTPException(status_code=404, detail="Grupo não encontrado.")
     _validate_product_ids(db, rest_id, payload.produto_ids or [])
+    affected_groups = affected_modifier_group_ids(db, rest_id, {grupo.id})
+    before = snapshot_required_modifier_feasibility(db, rest_id, group_ids=affected_groups)
     if payload.opcoes is not None:
         if payload.opcoes_originais is not None:
             _assert_group_snapshot(db, rest_id, grupo_id, payload.opcoes_originais)
@@ -636,6 +646,8 @@ def atualizar_grupo(
     _configure_sync(db, rest_id, grupo, payload)
     db.flush()
     sync_linked_complements(db, rest_id, grupo.id)
+    db.flush()
+    validate_feasible_required_modifier_groups(db, rest_id, group_ids=affected_groups, before=before)
     db.commit()
     db.refresh(grupo)
     _notify_catalog_update(background_tasks, rest_id, "Grupo de complementos atualizado.")

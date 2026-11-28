@@ -17,7 +17,7 @@ from sqlalchemy import Boolean, Column, ForeignKey, ForeignKeyConstraint, Index,
 from sqlalchemy.orm import Session
 
 from .database import Base, current_restaurante_id
-from .models import Categoria, GrupoModificador, OpcaoModificador, Produto, ProdutoGrupoModificador, ProdutoFamiliaGrupoModificador
+from .models import Categoria, GrupoModificador, OpcaoModificador, Produto, ProdutoGrupoModificador, ProdutoFamiliaGrupoModificador, Restaurante
 
 
 class CategoriaRelacao(Base):
@@ -763,3 +763,131 @@ def find_unfeasible_required_modifier_groups(
                 }
             )
     return findings
+
+
+def _format_unfeasible_modifier_detail(finding: dict) -> str:
+    group_name = str(finding.get("group_name") or "Complementos").strip() or "Complementos"
+    product_name = str(finding.get("product_name") or "produto ativo").strip() or "produto ativo"
+    reason = finding.get("reason")
+    min_sel = int(finding.get("min_selecoes") or 0)
+    max_sel = finding.get("max_selecoes")
+    active_count = int(finding.get("active_options_count") or 0)
+
+    if reason == "zero_active_options":
+        return (
+            f"O grupo obrigatório '{group_name}' não possui opções ativas para '{product_name}'. "
+            "Ative ou adicione ao menos 1 opção neste grupo, ou altere a exigência mínima manualmente antes de salvar."
+        )
+    if reason == "max_below_min":
+        return (
+            f"O grupo obrigatório '{group_name}' tem mínimo ({min_sel}) maior que o máximo ({max_sel}) "
+            f"para '{product_name}'. Ajuste os limites do grupo antes de salvar."
+        )
+    return (
+        f"O grupo obrigatório '{group_name}' exige ao menos {min_sel} opções distintas para '{product_name}', "
+        f"mas possui apenas {active_count} ativa(s). Ative mais opções neste grupo ou ajuste o mínimo manualmente para até {active_count}."
+    )
+
+
+def lock_catalog(db: Session, restaurante_id: int) -> None:
+    """Serialize related catalog writes using the existing restaurant row lock."""
+    db.query(Restaurante.id).filter(Restaurante.id == restaurante_id).with_for_update().one()
+
+
+def _modifier_deficits(finding: dict) -> tuple[int, int]:
+    minimum = finding["min_selecoes"]
+    maximum = finding["max_selecoes"]
+    options_needed = minimum if finding["modo_selecao"] == "tipos" else 1
+    return (
+        max(0, options_needed - finding["active_options_count"]),
+        max(0, minimum - maximum) if maximum is not None else 0,
+    )
+
+
+ModifierFeasibilitySnapshot = dict[tuple[str, str], tuple[int, int]]
+
+
+def _required_modifier_findings(
+    db: Session,
+    restaurante_id: int,
+    products: Sequence[Produto] | None,
+    group_ids: Sequence[str] | set[str] | None,
+) -> list[dict]:
+    if group_ids is not None and not group_ids:
+        return []
+    candidate_products = (
+        db.query(Produto)
+        .filter(
+            Produto.restaurante_id == restaurante_id,
+            Produto.ativo.is_(True),
+            Produto.marmitaria_tamanho.is_(None),
+        )
+        .order_by(Produto.id.asc())
+        .all()
+        if products is None
+        else [
+            p
+            for p in products
+            if p.restaurante_id == restaurante_id and p.ativo and not p.marmitaria_tamanho
+        ]
+    )
+    findings = find_unfeasible_required_modifier_groups(db, restaurante_id, candidate_products)
+    if group_ids is not None:
+        return [finding for finding in findings if finding["group_id"] in group_ids]
+    return findings
+
+
+def snapshot_required_modifier_feasibility(
+    db: Session,
+    restaurante_id: int,
+    products: Sequence[Produto] | None = None,
+    *,
+    group_ids: Sequence[str] | set[str] | None = None,
+) -> ModifierFeasibilitySnapshot:
+    """Take an immutable-by-value baseline before changing the effective catalog."""
+    return {
+        (finding["product_id"], finding["group_id"]): _modifier_deficits(finding)
+        for finding in _required_modifier_findings(db, restaurante_id, products, group_ids)
+    }
+
+
+def validate_feasible_required_modifier_groups(
+    db: Session,
+    restaurante_id: int,
+    products: Sequence[Produto] | None = None,
+    *,
+    group_ids: Sequence[str] | set[str] | None = None,
+    before: ModifierFeasibilitySnapshot | None = None,
+) -> None:
+    """Reject new or worsened infeasibility; permit incremental legacy repair."""
+    from fastapi import HTTPException
+
+    for finding in _required_modifier_findings(db, restaurante_id, products, group_ids):
+        previous = (before or {}).get((finding["product_id"], finding["group_id"]), (0, 0))
+        current = _modifier_deficits(finding)
+        if all(after <= earlier for after, earlier in zip(current, previous)):
+            continue
+        db.rollback()
+        raise HTTPException(status_code=422, detail=_format_unfeasible_modifier_detail(finding))
+
+
+def affected_modifier_group_ids(
+    db: Session,
+    restaurante_id: int,
+    group_ids: Sequence[str] | set[str],
+) -> set[str]:
+    """Groups changed by the write, including current linked followers."""
+    base_ids = {str(gid) for gid in group_ids if str(gid).strip()}
+    if not base_ids:
+        return set()
+    follower_ids = {
+        str(gid)
+        for (gid,) in db.query(GrupoModificador.id)
+        .filter(
+            GrupoModificador.restaurante_id == restaurante_id,
+            GrupoModificador.grupo_origem_id.in_(base_ids),
+            GrupoModificador.tipo != _ARCHIVED_MODIFIER_GROUP_TYPE,
+        )
+        .all()
+    }
+    return base_ids | follower_ids

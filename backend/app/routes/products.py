@@ -2,7 +2,12 @@ from decimal import Decimal, ROUND_HALF_UP
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional, Union, Literal
-from ..catalog_addons import effective_modifier_payloads_by_product
+from ..catalog_addons import (
+    effective_modifier_payloads_by_product,
+    lock_catalog,
+    snapshot_required_modifier_feasibility,
+    validate_feasible_required_modifier_groups,
+)
 from ..services.catalog_family_metadata import family_metadata_for_products
 from ..catalog_ordering import (
     LEGACY_CATEGORY_DISPLAY_ORDER as CATEGORY_DISPLAY_ORDER,
@@ -704,6 +709,7 @@ def atualizar_produto_personalizacoes(
     """
     del current_user
     rest_id = require_tenant_id()
+    lock_catalog(db, rest_id)
     produto = db.query(Produto).filter(
         Produto.id == produto_id, Produto.restaurante_id == rest_id,
     ).with_for_update().first()
@@ -739,6 +745,8 @@ def atualizar_produto_personalizacoes(
         if valid != set(requested):
             raise HTTPException(status_code=422, detail="Uma personalização não pertence ao restaurante ativo.")
 
+    changed = set(requested) != existing_ids
+    before_feasibility = snapshot_required_modifier_feasibility(db, rest_id, [produto]) if changed else None
     for link in existing:
         if str(link.grupo_id) not in requested:
             db.delete(link)
@@ -747,6 +755,9 @@ def atualizar_produto_personalizacoes(
             db.add(ProdutoGrupoModificador(
                 restaurante_id=rest_id, produto_id=produto_id, grupo_id=group_id,
             ))
+    db.flush()
+    if changed:
+        validate_feasible_required_modifier_groups(db, rest_id, [produto], before=before_feasibility)
     db.commit()
     notify_catalog_update(background_tasks, "Personalizações do produto atualizadas", rest_id)
     return _produto_personalizacoes(db, rest_id, produto)
@@ -778,6 +789,7 @@ def update_disponibilidade_lote(
     """Publica ou pausa vários produtos do tenant em uma única transação."""
     del current_user
     rest_id = require_tenant_id()
+    lock_catalog(db, rest_id)
     product_ids = list(dict.fromkeys(product_id.strip() for product_id in data.produto_ids if product_id.strip()))
     if not product_ids:
         raise HTTPException(
@@ -785,16 +797,24 @@ def update_disponibilidade_lote(
             detail="Informe ao menos um produto válido.",
         )
 
-    if data.ativo:
-        ensure_marmitas_available(db, rest_id, db.query(Produto).filter(Produto.restaurante_id == rest_id, Produto.id.in_(product_ids)).all())
-    updated = (
+    target_products = (
         db.query(Produto)
         .filter(
             Produto.restaurante_id == rest_id,
             Produto.id.in_(product_ids),
         )
-        .update({Produto.ativo: data.ativo}, synchronize_session=False)
+        .all()
     )
+    if data.ativo:
+        ensure_marmitas_available(db, rest_id, target_products)
+    newly_activated = [prod for prod in target_products if data.ativo and not prod.ativo]
+    updated = 0
+    for prod in target_products:
+        prod.ativo = data.ativo
+        updated += 1
+    db.flush()
+    if newly_activated:
+        validate_feasible_required_modifier_groups(db, rest_id, newly_activated)
     db.commit()
     if updated:
         notify_catalog_update(
@@ -831,6 +851,9 @@ def update_produtos_lote(
     remove_group_ids = list(
         dict.fromkeys(gid.strip() for gid in (data.remover_grupos_modificadores_ids or []) if gid.strip())
     )
+    modifier_scope_changed = bool(data.categoria_id or add_group_ids or remove_group_ids)
+    if modifier_scope_changed:
+        lock_catalog(db, rest_id)
     price_ops = [
         op is not None
         for op in (data.reajuste_percentual, data.reajuste_valor, data.preco_fixo)
@@ -911,6 +934,8 @@ def update_produtos_lote(
             if product.marmitaria_tamanho or (target_cat and size_category(target_cat)):
                 raise HTTPException(409, "Somente produtos comuns da marmitaria podem ser exclusivos de promoção.")
 
+    before = snapshot_required_modifier_feasibility(db, rest_id, products) if modifier_scope_changed else None
+
     if data.reajuste_percentual is not None:
         factor = Decimal("1") + (Decimal(str(data.reajuste_percentual)) / Decimal("100"))
         for product in products:
@@ -988,6 +1013,9 @@ def update_produtos_lote(
                 )
                 grupos_adicionados += 1
 
+    db.flush()
+    if modifier_scope_changed:
+        validate_feasible_required_modifier_groups(db, rest_id, products, before=before)
     db.commit()
     if products:
         notify_catalog_update(
@@ -1018,6 +1046,7 @@ def duplicar_produto(
     """Duplica um produto do tenant atual junto com seus grupos de complementos."""
     del current_user
     rest_id = require_tenant_id()
+    lock_catalog(db, rest_id)
     source = db.query(Produto).filter(
         Produto.restaurante_id == rest_id,
         Produto.id == produto_id,
@@ -1086,6 +1115,8 @@ def duplicar_produto(
             )
         )
 
+    db.flush()
+    validate_feasible_required_modifier_groups(db, rest_id, [cloned])
     db.commit()
     db.refresh(cloned)
     notify_catalog_update(background_tasks, "Produto duplicado", rest_id)
@@ -1100,6 +1131,7 @@ def create_produto(
 ):
     """Cadastra um novo produto no cardápio."""
     rest_id = require_tenant_id()
+    lock_catalog(db, rest_id)
     categoria = db.query(Categoria).filter(
         Categoria.restaurante_id == rest_id,
         Categoria.id == produto_data.categoria_id,
@@ -1161,6 +1193,8 @@ def create_produto(
         restaurante_id=rest_id,
     )
     db.add(novo_produto)
+    db.flush()
+    validate_feasible_required_modifier_groups(db, rest_id, [novo_produto])
     db.commit()
     db.refresh(novo_produto)
     notify_catalog_update(background_tasks, "Produto criado", require_tenant_id())
@@ -1176,6 +1210,9 @@ def update_produto(
 ):
     """Atualiza as informações de um produto, incluindo seu preço ou status de ativação."""
     rest_id = require_tenant_id()
+    data = update_data.model_dump(exclude_unset=True)
+    if {"ativo", "categoria_id", "familia_id"} & data.keys():
+        lock_catalog(db, rest_id)
     db_produto = db.query(Produto).filter(
         Produto.restaurante_id == rest_id,
         Produto.id == produto_id,
@@ -1186,7 +1223,6 @@ def update_produto(
             detail="Produto não encontrado"
         )
 
-    data = update_data.model_dump(exclude_unset=True)
     if db_produto.familia_id and any(key in data for key in ("categoria_id", "cardapio_id", "somente_promocao")):
         raise HTTPException(409, "As variantes usam categoria e cardápio comuns. Edite a família.")
     if "imagem" in data or "imagens_galeria" in data:
@@ -1258,9 +1294,15 @@ def update_produto(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Preço promocional deve ser menor que o preço normal do produto.",
                 )
+    scope_changed = any(key in data and data[key] != getattr(db_produto, key)
+                        for key in ("ativo", "categoria_id", "familia_id"))
+    before = snapshot_required_modifier_feasibility(db, rest_id, [db_produto]) if scope_changed else None
     for key, value in data.items():
         setattr(db_produto, key, value)
 
+    db.flush()
+    if scope_changed and db_produto.ativo:
+        validate_feasible_required_modifier_groups(db, rest_id, [db_produto], before=before)
     db.commit()
     db.refresh(db_produto)
     notify_catalog_update(background_tasks, "Produto atualizado", require_tenant_id())
