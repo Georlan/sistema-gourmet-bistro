@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import FastAPI
+from sqlalchemy.exc import DBAPIError
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -17,6 +18,7 @@ from .mcp_auth import READ_SCOPE, OperatorAccess
 from .mcp_db_guard import MCPBusyError, MCPQueryTimeoutError, run_protected_db_read
 from .mcp_health import build_in_memory_system_health
 from .mcp_ops_queries import (
+    get_catalog_modifier_anomalies,
     get_checkout_outcomes,
     get_print_flow_summary,
     get_restaurant_readiness_summary,
@@ -264,6 +266,35 @@ def _product_server(resource: str):
                 "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True},
             }
         except MCPQueryTimeoutError:
+            return {
+                "status": "unknown",
+                "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True},
+            }
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def ops_get_catalog_modifier_anomalies() -> dict[str, Any]:
+        """Agregado READ ONLY de complementos obrigatórios; cobertura parcial sem achados é inconclusiva."""
+        logger.info('{"event":"tool_call","tool":"ops_get_catalog_modifier_anomalies"}')
+        try:
+            return await run_protected_db_read(
+                "catalog_modifier_anomalies",
+                lambda db: get_catalog_modifier_anomalies(db),
+            )
+        except MCPBusyError:
+            return {
+                "status": "unknown",
+                "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True},
+            }
+        except MCPQueryTimeoutError:
+            return {
+                "status": "unknown",
+                "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True},
+            }
+        except DBAPIError as exc:
+            # PostgreSQL statement_timeout raises query_canceled before the
+            # outer guard can return its own MCPQueryTimeoutError.
+            if getattr(exc.orig, "pgcode", None) != "57014" and getattr(exc.orig, "sqlstate", None) != "57014":
+                raise
             return {
                 "status": "unknown",
                 "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True},
