@@ -357,7 +357,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pytest -q -ra -x backend/tests/test_mcp_catalog_anomalies_postgres.py | tee /tmp/koma-mcp-catalog-pg-qa.log
-          grep -Eq '^[[:space:]]*1 passed in ' /tmp/koma-mcp-catalog-pg-qa.log
+          grep -Eq '^[[:space:]]*1 passed(, [0-9]+ warnings?)? in [0-9]+([.][0-9]+)?s[[:space:]]*$' /tmp/koma-mcp-catalog-pg-qa.log
 
       - name: Verify outbox worker due discovery RLS and multiprocess claims
         if: steps.pg_domains.outputs.workers == 'true'
