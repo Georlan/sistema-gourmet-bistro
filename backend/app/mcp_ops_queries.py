@@ -4,14 +4,19 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import time
 from typing import Any
 
-from sqlalchemy import case, func, select, text
+from sqlalchemy import bindparam, case, func, select, text
 from sqlalchemy.orm import Session
 
 from .catalog_addons import find_unfeasible_required_modifier_groups
 from .database import tenant_session_scope
-from .mcp_db_guard import DEFAULT_STATEMENT_TIMEOUT_MS, configure_readonly_tx
+from .mcp_db_guard import (
+    DEFAULT_STATEMENT_TIMEOUT_MS,
+    DEFAULT_TOTAL_TIMEOUT_SECONDS,
+    configure_readonly_tx,
+)
 from .models import (
     Categoria,
     Comanda,
@@ -80,15 +85,28 @@ def _query_cutoff(db: Session, dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
-def _discover_restaurant_ids(db: Session) -> list[int]:
+def _discover_restaurant_ids(
+    db: Session, *, exclude: frozenset[int] = frozenset(), limit: int | None = None,
+) -> list[int]:
     bind = db.get_bind()
-    if bind is not None and bind.dialect.name == "postgresql":
-        rows = db.execute(
-            text("SELECT id FROM koma_internal.list_public_restaurants() ORDER BY id")
-        ).scalars().all()
-    else:
-        rows = db.execute(text("SELECT id FROM restaurantes ORDER BY id")).scalars().all()
-    return [int(row) for row in rows if row is not None and int(row) > 0]
+    source = (
+        "koma_internal.list_public_restaurants()"
+        if bind is not None and bind.dialect.name == "postgresql"
+        else "restaurantes"
+    )
+    sql = f"SELECT id FROM {source} WHERE id > 0"
+    params: dict[str, Any] = {}
+    if exclude:
+        sql += " AND id NOT IN :excluded_ids"
+        params["excluded_ids"] = sorted(exclude)
+    sql += " ORDER BY id"
+    if limit is not None:
+        sql += " LIMIT :max_rows"
+        params["max_rows"] = limit
+    statement = text(sql)
+    if exclude:
+        statement = statement.bindparams(bindparam("excluded_ids", expanding=True))
+    return [int(row) for row in db.execute(statement, params).scalars()]
 
 
 def get_checkout_outcomes(
@@ -777,14 +795,20 @@ def get_catalog_modifier_anomalies(
 ) -> dict[str, Any]:
     """Agrega inconsistências de produtos vendáveis com grupo obrigatório inviável sem PII ou IDs."""
     ref_now = _as_utc(now) or datetime.now(timezone.utc)
-    eligible_ids = [
-        rid
-        for rid in _discover_restaurant_ids(db)
-        if rid not in EXCLUDED_PROTECTED_RESTAURANT_IDS
-    ]
+    # Reserve headroom for the DB guard to release its single read slot after
+    # rollback. Do not start more tenant reads when the scan budget is spent.
+    deadline = time.monotonic() + DEFAULT_TOTAL_TIMEOUT_SECONDS - 0.25
+    configure_readonly_tx(db, statement_timeout_ms=statement_timeout_ms)
+    eligible_ids = _discover_restaurant_ids(
+        db,
+        exclude=EXCLUDED_PROTECTED_RESTAURANT_IDS,
+        limit=MAX_ANOMALY_SCAN_TENANTS + 1,
+    )
     bounded_ids = eligible_ids[:MAX_ANOMALY_SCAN_TENANTS]
     truncated = len(eligible_ids) > MAX_ANOMALY_SCAN_TENANTS
+    deadline_reached = False
 
+    scanned_tenants_count = 0
     scanned_active_products_count = 0
     affected_tenants_count = 0
     affected_products_count = 0
@@ -800,8 +824,12 @@ def get_catalog_modifier_anomalies(
     }
 
     for rid in bounded_ids:
+        remaining_ms = int((deadline - time.monotonic()) * 1000)
+        if remaining_ms < 100:
+            deadline_reached = truncated = True
+            break
         with tenant_session_scope(db, rid):
-            configure_readonly_tx(db, statement_timeout_ms=statement_timeout_ms)
+            configure_readonly_tx(db, statement_timeout_ms=min(statement_timeout_ms, remaining_ms))
             active_products = (
                 db.query(Produto)
                 .filter(
@@ -816,11 +844,16 @@ def get_catalog_modifier_anomalies(
                 truncated = True
                 active_products = active_products[:MAX_ANOMALY_SCAN_PRODUCTS_PER_TENANT]
 
+            if active_products:
+                remaining_ms = int((deadline - time.monotonic()) * 1000)
+                if remaining_ms < 100:
+                    deadline_reached = truncated = True
+                    break
+                findings = find_unfeasible_required_modifier_groups(db, rid, active_products)
+            else:
+                findings = []
+            scanned_tenants_count += 1
             scanned_active_products_count += len(active_products)
-            if not active_products:
-                continue
-
-            findings = find_unfeasible_required_modifier_groups(db, rid, active_products)
             if not findings:
                 continue
 
@@ -834,9 +867,9 @@ def get_catalog_modifier_anomalies(
                 by_mode[mode] = by_mode.get(mode, 0) + 1
 
     return {
-        "status": "degraded" if affected_group_links_count > 0 else "normal",
+        "status": "degraded" if affected_group_links_count else ("unknown" if truncated else "normal"),
         "observed_at": ref_now.isoformat(),
-        "scanned_tenants_count": len(bounded_ids),
+        "scanned_tenants_count": scanned_tenants_count,
         "scanned_active_products_count": scanned_active_products_count,
         "affected_tenants_count": affected_tenants_count,
         "affected_products_count": affected_products_count,
@@ -847,6 +880,7 @@ def get_catalog_modifier_anomalies(
             "max_tenants": MAX_ANOMALY_SCAN_TENANTS,
             "max_products_per_tenant": MAX_ANOMALY_SCAN_PRODUCTS_PER_TENANT,
             "truncated": truncated,
+            "deadline_reached": deadline_reached,
         },
         "coverage": {
             "source": "authoritative_database_readonly",

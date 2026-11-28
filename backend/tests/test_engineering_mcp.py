@@ -1,5 +1,6 @@
 import time
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -44,6 +45,7 @@ from fastapi import FastAPI, WebSocket
 from fastapi.testclient import TestClient
 from mcp.shared.inbound import CLIENT_CAPABILITIES_META_KEY, PROTOCOL_VERSION_META_KEY
 from sqlalchemy import create_engine, event
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
 ORIGIN = "https://contract.invalid"
@@ -323,8 +325,146 @@ def test_unavailable_issuer_denies_access(enabled, monkeypatch):
     assert rpc(enabled, "tools/call", name=TOOL).status_code == 503
 
 
+def seed_mcp_ops_fixture(db, now):
+    from datetime import timedelta
+
+    db.add_all(
+        [
+            Restaurante(id=101, nome="Restaurante Ficticio Alpha", slug="alpha-secret", plano="pro"),
+            Restaurante(id=102, nome="Restaurante Ficticio Beta", slug="beta-secret", plano="pocket"),
+        ]
+    )
+    db.flush()
+    db.add_all(
+        [
+            Usuario(id="u-101", restaurante_id=101, nome="Op Alpha", senha_hash="x", role="admin", cargo="admin", status="ativo"),
+            Usuario(id="u-102", restaurante_id=102, nome="Op Beta", senha_hash="x", role="admin", cargo="admin", status="ativo"),
+        ]
+    )
+    db.flush()
+    db.add_all(
+        [
+            Comanda(
+                id="c-1",
+                restaurante_id=101,
+                garcom_id="u-101",
+                numero_pedido=1,
+                tipo="Delivery",
+                delivery_status="aceito",
+                online_payment_status="approved",
+                criado_em=(now - timedelta(minutes=10)).replace(tzinfo=None),
+                onboarding_test=False,
+            ),
+            Comanda(
+                id="c-2",
+                restaurante_id=102,
+                garcom_id="u-102",
+                numero_pedido=2,
+                tipo="Delivery",
+                delivery_status="pendente",
+                online_payment_status="pending",
+                criado_em=(now - timedelta(minutes=20)).replace(tzinfo=None),
+                onboarding_test=False,
+            ),
+            Comanda(
+                id="c-test",
+                restaurante_id=101,
+                garcom_id="u-101",
+                numero_pedido=3,
+                tipo="Delivery",
+                delivery_status="recusado",
+                online_payment_status="rejected",
+                criado_em=(now - timedelta(minutes=5)).replace(tzinfo=None),
+                onboarding_test=True,
+            ),
+        ]
+    )
+    db.flush()
+    db.add_all(
+        [
+            PrintJob(
+                id="pj-1",
+                restaurante_id=101,
+                document_type="producao",
+                destination="COZINHA",
+                source_type="pedido",
+                source_id="c-1",
+                payload_text="CONFIDENTIAL_CUSTOMER_ADDRESS_123",
+                status="pending",
+                idempotency_key="k1",
+                created_at=(now - timedelta(seconds=180)).replace(tzinfo=None),
+            ),
+            PrintJob(
+                id="pj-2",
+                restaurante_id=102,
+                document_type="producao",
+                destination="BAR",
+                source_type="pedido",
+                source_id="c-2",
+                payload_text="CONFIDENTIAL_PAYLOAD_2",
+                status="printed",
+                idempotency_key="k2",
+                created_at=(now - timedelta(minutes=15)).replace(tzinfo=None),
+            ),
+        ]
+    )
+    db.add_all(
+        [
+            PrintAgentToken(
+                id="pa-1",
+                restaurante_id=101,
+                agent_id="caixa-alpha-secret",
+                token_hash="sha256-secret-hash",
+                ativo=True,
+                last_seen_at=(now - timedelta(seconds=20)).replace(tzinfo=None),
+            ),
+            PrintAgentToken(
+                id="pa-2",
+                restaurante_id=102,
+                agent_id="caixa-beta-secret",
+                token_hash="sha256-secret-hash-2",
+                ativo=True,
+                last_seen_at=(now - timedelta(minutes=10)).replace(tzinfo=None),
+            ),
+        ]
+    )
+    db.commit()
+
+
+def assert_mcp_ops_aggregates(db, now):
+    checkout = get_checkout_outcomes(db, window_minutes=60, now=now)
+    assert checkout["status"] == "normal"
+    assert checkout["tenants_with_activity_count"] == 2
+    assert checkout["persisted_orders"]["total"] == 2
+    assert checkout["persisted_orders"]["accepted_or_progressed"] == 1
+    assert checkout["persisted_orders"]["awaiting_acceptance"] == 1
+    assert checkout["persisted_orders"]["refused"] == 0
+    assert checkout["online_payments"]["approved"] == 1
+    assert checkout["online_payments"]["pending_or_released"] == 1
+    assert checkout["coverage"]["pre_persistence_failures_included"] is False
+    assert "alpha-secret" not in str(checkout)
+    assert "101" not in str(checkout)
+
+    invalid = get_checkout_outcomes(db, window_minutes=7, now=now)
+    assert invalid["error"]["code"] == "VALIDATION_ERROR"
+
+    print_summary = get_print_flow_summary(db, now=now)
+    assert print_summary["status"] == "degraded"
+    assert print_summary["queue"]["pending"] == 1
+    assert print_summary["queue"]["delayed_unresolved_jobs"] == 1
+    assert print_summary["queue"]["oldest_unresolved_age_seconds"] == 180
+    assert print_summary["queue"]["printed_last_60m"] == 1
+    assert print_summary["agents"]["active_total"] == 2
+    assert print_summary["agents"]["online_within_90s"] == 1
+    assert print_summary["agents"]["silent"] == 1
+    assert print_summary["physical_output_verified"] is False
+    assert print_summary["coverage"]["maintenance_writes_executed"] is False
+    for forbidden in ("CONFIDENTIAL", "sha256-secret-hash", "caixa-alpha-secret", "101", "102"):
+        assert forbidden not in str(print_summary)
+
+
 def test_checkout_outcomes_and_print_flow_queries_and_pii_redaction(tmp_path):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timezone
 
     db_file = tmp_path / "mcp_ops.db"
     local_engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
@@ -334,134 +474,8 @@ def test_checkout_outcomes_and_print_flow_queries_and_pii_redaction(tmp_path):
     now = datetime(2026, 11, 28, 17, 30, 0, tzinfo=timezone.utc)
     db = LocalSession()
     try:
-        db.add_all(
-            [
-                Restaurante(id=101, nome="Restaurante Ficticio Alpha", slug="alpha-secret", plano="pro"),
-                Restaurante(id=102, nome="Restaurante Ficticio Beta", slug="beta-secret", plano="pocket"),
-            ]
-        )
-        db.add_all(
-            [
-                Usuario(id="u-101", restaurante_id=101, nome="Op Alpha", senha_hash="x", role="admin", cargo="admin", status="ativo"),
-                Usuario(id="u-102", restaurante_id=102, nome="Op Beta", senha_hash="x", role="admin", cargo="admin", status="ativo"),
-            ]
-        )
-        db.add_all(
-            [
-                Comanda(
-                    id="c-1",
-                    restaurante_id=101,
-                    garcom_id="u-101",
-                    numero_pedido=1,
-                    tipo="Delivery",
-                    delivery_status="aceito",
-                    online_payment_status="approved",
-                    criado_em=(now - timedelta(minutes=10)).replace(tzinfo=None),
-                    onboarding_test=False,
-                ),
-                Comanda(
-                    id="c-2",
-                    restaurante_id=102,
-                    garcom_id="u-102",
-                    numero_pedido=2,
-                    tipo="Delivery",
-                    delivery_status="pendente",
-                    online_payment_status="pending",
-                    criado_em=(now - timedelta(minutes=20)).replace(tzinfo=None),
-                    onboarding_test=False,
-                ),
-                Comanda(
-                    id="c-test",
-                    restaurante_id=101,
-                    garcom_id="u-101",
-                    numero_pedido=3,
-                    tipo="Delivery",
-                    delivery_status="recusado",
-                    online_payment_status="rejected",
-                    criado_em=(now - timedelta(minutes=5)).replace(tzinfo=None),
-                    onboarding_test=True,
-                ),
-            ]
-        )
-        db.add_all(
-            [
-                PrintJob(
-                    id="pj-1",
-                    restaurante_id=101,
-                    document_type="producao",
-                    destination="COZINHA",
-                    source_type="pedido",
-                    source_id="c-1",
-                    payload_text="CONFIDENTIAL_CUSTOMER_ADDRESS_123",
-                    status="pending",
-                    idempotency_key="k1",
-                    created_at=(now - timedelta(seconds=180)).replace(tzinfo=None),
-                ),
-                PrintJob(
-                    id="pj-2",
-                    restaurante_id=102,
-                    document_type="producao",
-                    destination="BAR",
-                    source_type="pedido",
-                    source_id="c-2",
-                    payload_text="CONFIDENTIAL_PAYLOAD_2",
-                    status="printed",
-                    idempotency_key="k2",
-                    created_at=(now - timedelta(minutes=15)).replace(tzinfo=None),
-                ),
-            ]
-        )
-        db.add_all(
-            [
-                PrintAgentToken(
-                    id="pa-1",
-                    restaurante_id=101,
-                    agent_id="caixa-alpha-secret",
-                    token_hash="sha256-secret-hash",
-                    ativo=True,
-                    last_seen_at=(now - timedelta(seconds=20)).replace(tzinfo=None),
-                ),
-                PrintAgentToken(
-                    id="pa-2",
-                    restaurante_id=102,
-                    agent_id="caixa-beta-secret",
-                    token_hash="sha256-secret-hash-2",
-                    ativo=True,
-                    last_seen_at=(now - timedelta(minutes=10)).replace(tzinfo=None),
-                ),
-            ]
-        )
-        db.commit()
-
-        checkout = get_checkout_outcomes(db, window_minutes=60, now=now)
-        assert checkout["status"] == "normal"
-        assert checkout["tenants_with_activity_count"] == 2
-        assert checkout["persisted_orders"]["total"] == 2
-        assert checkout["persisted_orders"]["accepted_or_progressed"] == 1
-        assert checkout["persisted_orders"]["awaiting_acceptance"] == 1
-        assert checkout["persisted_orders"]["refused"] == 0
-        assert checkout["online_payments"]["approved"] == 1
-        assert checkout["online_payments"]["pending_or_released"] == 1
-        assert checkout["coverage"]["pre_persistence_failures_included"] is False
-        assert "alpha-secret" not in str(checkout)
-        assert "101" not in str(checkout)
-
-        invalid = get_checkout_outcomes(db, window_minutes=7, now=now)
-        assert invalid["error"]["code"] == "VALIDATION_ERROR"
-
-        print_summary = get_print_flow_summary(db, now=now)
-        assert print_summary["status"] == "degraded"
-        assert print_summary["queue"]["pending"] == 1
-        assert print_summary["queue"]["delayed_unresolved_jobs"] == 1
-        assert print_summary["queue"]["oldest_unresolved_age_seconds"] == 180
-        assert print_summary["queue"]["printed_last_60m"] == 1
-        assert print_summary["agents"]["active_total"] == 2
-        assert print_summary["agents"]["online_within_90s"] == 1
-        assert print_summary["agents"]["silent"] == 1
-        assert print_summary["physical_output_verified"] is False
-        assert print_summary["coverage"]["maintenance_writes_executed"] is False
-        for forbidden in ("CONFIDENTIAL", "sha256-secret-hash", "caixa-alpha-secret", "101", "102"):
-            assert forbidden not in str(print_summary)
+        seed_mcp_ops_fixture(db, now)
+        assert_mcp_ops_aggregates(db, now)
     finally:
         db.close()
         local_engine.dispose()
@@ -775,6 +789,7 @@ def seed_mcp_catalog_anomalies_fixture(db):
     )
     db.add_all(
         [
+            Produto(id="prod-aaa-healthy", restaurante_id=201, cardapio_id="card-201", categoria_id="cat-201-bebidas", nome="Produto sem adicionais", preco=7.0, ativo=True),
             Produto(id="prod-zero-tipos", restaurante_id=201, cardapio_id="card-201", categoria_id="cat-201-bebidas", nome="Agua Secreta 500ml", preco=4.5, ativo=True),
             Produto(id="prod-zero-porcoes", restaurante_id=201, cardapio_id="card-201", categoria_id="cat-201-bebidas", nome="Suco Zero Porcao", preco=8.0, ativo=True),
             Produto(id="prod-tipos-min2", restaurante_id=201, cardapio_id="card-201", categoria_id="cat-201-bebidas", nome="Combo Tipos Min2", preco=25.0, ativo=True),
@@ -813,7 +828,7 @@ def assert_mcp_catalog_modifier_anomalies(db):
     summary = get_catalog_modifier_anomalies(db)
     assert summary["status"] == "degraded"
     assert summary["scanned_tenants_count"] == len([rid for rid in discovered if rid != 6])
-    assert summary["scanned_active_products_count"] == 8
+    assert summary["scanned_active_products_count"] == 9
     assert summary["affected_tenants_count"] == 1
     assert summary["affected_products_count"] == 5
     assert summary["affected_group_links_count"] == 5
@@ -896,3 +911,71 @@ def test_catalog_modifier_anomalies_detection_and_rpc(tmp_path, enabled, issuer,
     monkeypatch.setattr(mcp_edge, "run_protected_db_read", _raise_timeout)
     res_timeout = rpc(enabled, "tools/call", name="ops_get_catalog_modifier_anomalies", arguments={}).json()["result"]
     assert res_timeout["structuredContent"]["error"]["code"] == "TIMEOUT"
+
+
+    async def _raise_statement_timeout(*args, **kwargs):
+        class StatementCanceled(Exception):
+            pgcode = "57014"
+
+        raise DBAPIError(None, None, StatementCanceled())
+
+    monkeypatch.setattr(mcp_edge, "run_protected_db_read", _raise_statement_timeout)
+    res_db_timeout = rpc(enabled, "tools/call", name="ops_get_catalog_modifier_anomalies", arguments={}).json()["result"]
+    assert res_db_timeout["structuredContent"]["status"] == "unknown"
+    assert res_db_timeout["structuredContent"]["error"]["code"] == "TIMEOUT"
+
+
+@pytest.mark.parametrize(
+    ("limit_name", "limit", "expected_status", "expected_links"),
+    [
+        ("MAX_ANOMALY_SCAN_TENANTS", 1, "unknown", 0),
+        ("MAX_ANOMALY_SCAN_PRODUCTS_PER_TENANT", 1, "unknown", 0),
+        ("MAX_ANOMALY_SCAN_PRODUCTS_PER_TENANT", 2, "degraded", 1),
+    ],
+)
+def test_catalog_modifier_anomaly_bounds_never_clear_incident(
+    tmp_path, monkeypatch, limit_name, limit, expected_status, expected_links,
+):
+    from app import mcp_ops_queries
+
+    local_engine = create_engine(f"sqlite:///{tmp_path / 'mcp_catalog_bounds.db'}")
+    Base.metadata.create_all(bind=local_engine)
+    LocalSession = sessionmaker(bind=local_engine)
+    try:
+        with LocalSession() as db:
+            seed_mcp_catalog_anomalies_fixture(db)
+            db.add(Restaurante(id=200, nome="Fixture saudavel", slug="fixture-mcp-saudavel", plano="pro"))
+            db.commit()
+            monkeypatch.setattr(mcp_ops_queries, limit_name, limit)
+            summary = get_catalog_modifier_anomalies(db)
+            assert summary["status"] == expected_status
+            assert summary["affected_group_links_count"] == expected_links
+            assert summary["bounds"]["truncated"] is True
+            assert summary["bounds"]["deadline_reached"] is False
+    finally:
+        local_engine.dispose()
+
+
+def test_catalog_modifier_anomaly_exhausted_budget_is_inconclusive(tmp_path, monkeypatch):
+    from app import mcp_ops_queries
+
+    local_engine = create_engine(f"sqlite:///{tmp_path / 'mcp_catalog_budget.db'}")
+    Base.metadata.create_all(bind=local_engine)
+    LocalSession = sessionmaker(bind=local_engine)
+    try:
+        with LocalSession() as db:
+            db.add(Restaurante(id=200, nome="Fixture saudavel", slug="fixture-mcp-saudavel", plano="pro"))
+            db.commit()
+            normal = get_catalog_modifier_anomalies(db)
+            assert normal["status"] == "normal"
+            assert normal["scanned_tenants_count"] == len(mcp_ops_queries._discover_restaurant_ids(db, exclude=frozenset({6})))
+            assert normal["bounds"]["truncated"] is False
+            clock = iter([0.0, 3.0])
+            monkeypatch.setattr(mcp_ops_queries, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+            partial = get_catalog_modifier_anomalies(db)
+            assert partial["status"] == "unknown"
+            assert partial["scanned_tenants_count"] == 0
+            assert partial["bounds"]["truncated"] is True
+            assert partial["bounds"]["deadline_reached"] is True
+    finally:
+        local_engine.dispose()

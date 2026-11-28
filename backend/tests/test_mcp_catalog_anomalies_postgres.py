@@ -7,6 +7,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
+from app import mcp_ops_queries
 from app.catalog_addons import CategoriaGrupoModificador, CategoriaRelacao
 from app.database import TenantSession, tenant_session_scope
 from app.mcp_db_guard import configure_readonly_tx
@@ -27,18 +28,18 @@ from test_engineering_mcp import (
 def _disposable_engine(variable):
     url = make_url(os.environ[variable])
     assert url.get_backend_name() == "postgresql"
-    assert url.host == "127.0.0.1" and url.database == "koma_mcp_boundary_test"
+    assert url.host == "127.0.0.1" and url.database == "koma_mcp_catalog_test"
     assert not url.query
     return create_engine(url, poolclass=NullPool)
 
 
 @pytest.mark.skipif(
-    not os.getenv("KOMA_MCP_PG_ADMIN_URL"),
+    not os.getenv("KOMA_MCP_CATALOG_PG_ADMIN_URL"),
     reason="requires the dedicated migrated PostgreSQL 17 test database",
 )
-def test_mcp_catalog_modifier_anomalies_enforce_postgres_boundaries():
-    admin_engine = _disposable_engine("KOMA_MCP_PG_ADMIN_URL")
-    app_engine = _disposable_engine("KOMA_MCP_PG_APP_URL")
+def test_mcp_catalog_modifier_anomalies_enforce_postgres_boundaries(monkeypatch):
+    admin_engine = _disposable_engine("KOMA_MCP_CATALOG_PG_ADMIN_URL")
+    app_engine = _disposable_engine("KOMA_MCP_CATALOG_PG_APP_URL")
     protected_tables = (
         Produto.__tablename__,
         Categoria.__tablename__,
@@ -79,6 +80,14 @@ def test_mcp_catalog_modifier_anomalies_enforce_postgres_boundaries():
                 assert db.scalar(text("SELECT count(*) FROM produtos WHERE id IN ('prod-6-agua', 'prod-zero-tipos')")) == 1
 
             assert_mcp_catalog_modifier_anomalies(db)
+            # With only the first (valid) product visible, zero anomalies
+            # cannot be used as evidence that the catalog recovered.
+            monkeypatch.setattr(mcp_ops_queries, "MAX_ANOMALY_SCAN_PRODUCTS_PER_TENANT", 1)
+            partial = mcp_ops_queries.get_catalog_modifier_anomalies(db)
+            assert partial["status"] == "unknown"
+            assert partial["affected_group_links_count"] == 0
+            assert partial["scanned_active_products_count"] == 1
+            assert partial["bounds"]["truncated"] is True
             assert db.scalar(text("SELECT count(*) FROM produtos WHERE id IN ('prod-6-agua', 'prod-zero-tipos')")) == 0
     finally:
         app_engine.dispose()
