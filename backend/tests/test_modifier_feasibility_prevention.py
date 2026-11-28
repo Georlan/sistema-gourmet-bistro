@@ -476,3 +476,98 @@ def test_category_family_activation_and_porcoes_valid_flows():
         },
     )
     assert res_optional.status_code == 201
+
+
+def _seed_modifier_links(*links):
+    db = SessionLocal()
+    token = current_restaurante_id.set(TENANT_ID)
+    try:
+        db.add_all(links)
+        db.commit()
+    finally:
+        current_restaurante_id.reset(token)
+        db.close()
+
+
+def test_legacy_group_allows_metadata_and_incremental_repair_but_not_worsening():
+    group_id = "grp-legacy-942"
+    opts = [
+        ("legacy-option-1", "Gelo", False, False),
+        ("legacy-option-2", "Limao", False, False),
+    ]
+    _seed_group(group_id, "Legado sem opcoes", min_sel=2, max_sel=2, options=opts)
+    _seed_modifier_links(ProdutoGrupoModificador(
+        restaurante_id=TENANT_ID, produto_id="prod-agua-942", grupo_id=group_id,
+    ))
+    headers = _headers()
+
+    updated = client.put(
+        f"/cardapio/modificadores/grupos/{group_id}", headers=headers,
+        json={"nome": "Legado renomeado", "tipo": "obrigatorio", "min_selecoes": 2, "max_selecoes": 2, "opcoes": None, "produto_ids": None},
+    )
+    assert updated.status_code == 200, updated.text
+    price_change = client.put("/produtos/prod-agua-942", headers=headers, json={"preco": 5.0})
+    assert price_change.status_code == 200, price_change.text
+    # Moving the existing direct link to a different category does not worsen it.
+    recategorize = client.patch(
+        "/produtos/edicao-lote", headers=headers,
+        json={"produto_ids": ["prod-agua-942"], "categoria_id": "cat-942-pai"},
+    )
+    assert recategorize.status_code == 200, recategorize.text
+
+    partial = client.patch(
+        "/cardapio/modificadores/opcoes/legacy-option-1/disponibilidade",
+        headers=headers, json={"ativo": True, "ativo_anterior": False},
+    )
+    assert partial.status_code == 200, partial.text
+    worsening = client.patch(
+        "/cardapio/modificadores/opcoes/legacy-option-1/disponibilidade",
+        headers=headers, json={"ativo": False, "ativo_anterior": True},
+    )
+    assert worsening.status_code == 422, worsening.text
+    repaired = client.patch(
+        "/cardapio/modificadores/cardapio-diario", headers=headers,
+        json={"opcoes": [
+            {"id": "legacy-option-1", "ativo": True, "ativo_anterior": True},
+            {"id": "legacy-option-2", "ativo": True, "ativo_anterior": False},
+        ]},
+    )
+    assert repaired.status_code == 200, repaired.text
+
+
+def test_group_legacy_baseline_does_not_allow_adding_another_affected_product():
+    group_id = "grp-legacy-attach-942"
+    _seed_group(group_id, "Legado obrigatorio")
+    _seed_modifier_links(ProdutoGrupoModificador(
+        restaurante_id=TENANT_ID, produto_id="prod-agua-942", grupo_id=group_id,
+    ))
+    res = client.put(
+        f"/cardapio/modificadores/grupos/{group_id}", headers=_headers(),
+        json={
+            "nome": "Legado obrigatorio", "tipo": "obrigatorio", "min_selecoes": 1, "max_selecoes": 1,
+            "produto_ids": ["prod-agua-942", "prod-suco-942"],
+        },
+    )
+    assert res.status_code == 422, res.text
+    assert "Suco 500ml" in res.json()["detail"]
+
+
+def test_removing_direct_override_cannot_unmask_infeasible_inherited_group():
+    group_id = "grp-inheritance-942"
+    _seed_group(
+        group_id, "Grupo herdado inviavel", min_sel=2, max_sel=2,
+        options=[("opt-inheritance-1", "Gelo", True, False)],
+    )
+    _seed_modifier_links(
+        CategoriaGrupoModificador(restaurante_id=TENANT_ID, categoria_id="cat-942-base", grupo_id=group_id),
+        ProdutoGrupoModificador(
+            restaurante_id=TENANT_ID, produto_id="prod-agua-942", grupo_id=group_id,
+            min_selecoes=1, max_selecoes=1, modo_selecao="tipos",
+        ),
+    )
+    res = client.put(
+        "/produtos/prod-agua-942/personalizacoes", headers=_headers(),
+        json={"grupo_ids": [], "grupos_diretos_anteriores": [group_id]},
+    )
+    assert res.status_code == 422, res.text
+    assert "Grupo herdado inviavel" in res.json()["detail"]

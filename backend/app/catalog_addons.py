@@ -17,7 +17,7 @@ from sqlalchemy import Boolean, Column, ForeignKey, ForeignKeyConstraint, Index,
 from sqlalchemy.orm import Session
 
 from .database import Base, current_restaurante_id
-from .models import Categoria, GrupoModificador, OpcaoModificador, Produto, ProdutoGrupoModificador, ProdutoFamiliaGrupoModificador
+from .models import Categoria, GrupoModificador, OpcaoModificador, Produto, ProdutoGrupoModificador, ProdutoFamiliaGrupoModificador, Restaurante
 
 
 class CategoriaRelacao(Base):
@@ -789,16 +789,32 @@ def _format_unfeasible_modifier_detail(finding: dict) -> str:
     )
 
 
-def validate_feasible_required_modifier_groups(
+def lock_catalog(db: Session, restaurante_id: int) -> None:
+    """Serialize related catalog writes using the existing restaurant row lock."""
+    db.query(Restaurante.id).filter(Restaurante.id == restaurante_id).with_for_update().one()
+
+
+def _modifier_deficits(finding: dict) -> tuple[int, int]:
+    minimum = finding["min_selecoes"]
+    maximum = finding["max_selecoes"]
+    options_needed = minimum if finding["modo_selecao"] == "tipos" else 1
+    return (
+        max(0, options_needed - finding["active_options_count"]),
+        max(0, minimum - maximum) if maximum is not None else 0,
+    )
+
+
+ModifierFeasibilitySnapshot = dict[tuple[str, str], tuple[int, int]]
+
+
+def _required_modifier_findings(
     db: Session,
     restaurante_id: int,
-    products: Sequence[Produto] | None = None,
-    *,
-    group_ids: Sequence[str] | None = None,
-) -> None:
-    """Bloqueia (HTTP 422) cadastro ativo vinculado a grupo obrigatório inviável sem convertê-lo para opcional."""
-    from fastapi import HTTPException
-
+    products: Sequence[Produto] | None,
+    group_ids: Sequence[str] | set[str] | None,
+) -> list[dict]:
+    if group_ids is not None and not group_ids:
+        return []
     candidate_products = (
         db.query(Produto)
         .filter(
@@ -812,36 +828,58 @@ def validate_feasible_required_modifier_groups(
         else [
             p
             for p in products
-            if bool(getattr(p, "ativo", False)) and not getattr(p, "marmitaria_tamanho", None)
+            if p.restaurante_id == restaurante_id and p.ativo and not p.marmitaria_tamanho
         ]
     )
-    if not candidate_products:
-        return
-
     findings = find_unfeasible_required_modifier_groups(db, restaurante_id, candidate_products)
     if group_ids is not None:
-        allowed_group_ids = {str(gid) for gid in group_ids if str(gid).strip()}
-        findings = [f for f in findings if f["group_id"] in allowed_group_ids]
-
-    if not findings:
-        return
-
-    db.rollback()
-    raise HTTPException(
-        status_code=422,
-        detail=_format_unfeasible_modifier_detail(findings[0]),
-    )
+        return [finding for finding in findings if finding["group_id"] in group_ids]
+    return findings
 
 
-def validate_feasible_required_modifier_groups_for_groups(
+def snapshot_required_modifier_feasibility(
+    db: Session,
+    restaurante_id: int,
+    products: Sequence[Produto] | None = None,
+    *,
+    group_ids: Sequence[str] | set[str] | None = None,
+) -> ModifierFeasibilitySnapshot:
+    """Take an immutable-by-value baseline before changing the effective catalog."""
+    return {
+        (finding["product_id"], finding["group_id"]): _modifier_deficits(finding)
+        for finding in _required_modifier_findings(db, restaurante_id, products, group_ids)
+    }
+
+
+def validate_feasible_required_modifier_groups(
+    db: Session,
+    restaurante_id: int,
+    products: Sequence[Produto] | None = None,
+    *,
+    group_ids: Sequence[str] | set[str] | None = None,
+    before: ModifierFeasibilitySnapshot | None = None,
+) -> None:
+    """Reject new or worsened infeasibility; permit incremental legacy repair."""
+    from fastapi import HTTPException
+
+    for finding in _required_modifier_findings(db, restaurante_id, products, group_ids):
+        previous = (before or {}).get((finding["product_id"], finding["group_id"]), (0, 0))
+        current = _modifier_deficits(finding)
+        if all(after <= earlier for after, earlier in zip(current, previous)):
+            continue
+        db.rollback()
+        raise HTTPException(status_code=422, detail=_format_unfeasible_modifier_detail(finding))
+
+
+def affected_modifier_group_ids(
     db: Session,
     restaurante_id: int,
     group_ids: Sequence[str] | set[str],
-) -> None:
-    """Valida grupos alterados e eventuais seguidores sincronizados por `grupo_origem_id`."""
+) -> set[str]:
+    """Groups changed by the write, including current linked followers."""
     base_ids = {str(gid) for gid in group_ids if str(gid).strip()}
     if not base_ids:
-        return
+        return set()
     follower_ids = {
         str(gid)
         for (gid,) in db.query(GrupoModificador.id)
@@ -852,9 +890,4 @@ def validate_feasible_required_modifier_groups_for_groups(
         )
         .all()
     }
-    validate_feasible_required_modifier_groups(
-        db,
-        restaurante_id,
-        None,
-        group_ids=sorted(base_ids | follower_ids),
-    )
+    return base_ids | follower_ids
