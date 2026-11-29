@@ -278,3 +278,15 @@ def test_default_installer_identifies_and_repairs_existing_idle_application():
     assert 'if (-not $hasStoredCredentials) {' in script
     assert 'if (-not $existingTask -and -not $hasStoredCredentials)' not in script
     assert 'if ($isUpgrade) {\n    Write-Host "[OK] Nova versao em execucao' in script
+
+
+def test_desktop_launcher_checks_interrupted_activation_before_either_runtime_path():
+    launcher = (ROOT / "koma-print-launcher.ps1").read_text(encoding="utf-8")
+    gate = launcher.index("if (Test-Path -LiteralPath $activationMarker)")
+    expected = 'Join-Path $installDir ".activation-pending.json"'
+    assert launcher.index(expected) < gate
+    assert gate < launcher.index("Get-ScheduledTask")
+    assert gate < launcher.index("Start-ScheduledTask")
+    assert gate < launcher.index("Start-Process")
+    assert "ativacao anterior ficou sem confirmacao" in launcher[gate:launcher.index("Get-ScheduledTask")]
+    assert "Remove-Item" not in launcher
