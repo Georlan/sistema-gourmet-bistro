@@ -88,6 +88,34 @@ function Install-KomaCandidate($pythonCommand, $sourceDir, $venvDir) {
     }
 }
 
+function Assert-KomaTaskOwner($task) {
+    $configuredId = [string]$task.Principal.UserId
+    if ([string]::IsNullOrWhiteSpace($configuredId)) {
+        throw "Nao foi possivel identificar o usuario da tarefa KOMA Print. A instalacao foi preservada."
+    }
+    $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $sid = if ($configuredId -match '^S-1-') {
+        [Security.Principal.SecurityIdentifier]::new($configuredId)
+    } else {
+        ([Security.Principal.NTAccount]::new($configuredId)).Translate([Security.Principal.SecurityIdentifier])
+    }
+    if ($sid.Value -ne $currentUser.User.Value) {
+        throw "A tarefa do KOMA Print pertence a outro usuario."
+    }
+}
+
+function Get-KomaLocalTask($taskName) {
+    # Enumerate without the name filter: a failed Scheduler/RPC query must
+    # never be interpreted as 'no installed task'. Disallow ambiguous matches.
+    $matching = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -ieq $taskName })
+    if ($matching.Count -eq 0) { return }
+    if ($matching.Count -ne 1 -or $matching[0].TaskPath -cne '\') {
+        throw "Nao foi possivel identificar uma unica tarefa KOMA Print na raiz. A instalacao foi preservada."
+    }
+    Assert-KomaTaskOwner $matching[0]
+    $matching[0]
+}
+
 function Assert-KomaTaskIdle($task) {
     if ($task -and [string]$task.State -notin @("Ready", "Disabled")) {
         # Versoes antigas nao confirmam que terminaram de entregar ao spooler.
@@ -219,16 +247,7 @@ function Get-KomaRecoveryInstance($root, $candidateDir) {
         $task.Principal.LogonType -ne 'Interactive' -or $task.Settings.MultipleInstances -ne 'IgnoreNew') {
         throw "A tarefa do KOMA Print nao corresponde ao ambiente confirmado."
     }
-    $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $configuredId = [string]$task.Principal.UserId
-    $sid = if ($configuredId -match '^S-1-') {
-        [Security.Principal.SecurityIdentifier]::new($configuredId)
-    } else {
-        ([Security.Principal.NTAccount]::new($configuredId)).Translate([Security.Principal.SecurityIdentifier])
-    }
-    if ($sid.Value -ne $currentUser.User.Value) {
-        throw "A tarefa do KOMA Print pertence a outro usuario."
-    }
+    Assert-KomaTaskOwner $task
     $scheduler = New-Object -ComObject Schedule.Service
     $scheduler.Connect()
     $running = $scheduler.GetFolder('\').GetTask('KomaPrintAgent').GetInstances(0)
@@ -422,7 +441,7 @@ try {
     Install-KomaCandidate $pythonCommand $stagedSource $venvDir
     $expectedVersion = Get-KomaCandidateVersion $stagedSource
 
-    $existingTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    $existingTask = Get-KomaLocalTask $taskName
     $isUpgrade = [bool]($Update -or $existingTask -or (
         Test-Path -LiteralPath (Join-Path $installDir "main.py") -PathType Leaf
     ))
@@ -434,15 +453,17 @@ try {
     Write-KomaActivationMarker $activationMarker $candidateDir $expectedVersion
     $activationMarked = $true
     if ($existingTask) {
-        $oldTaskXml = Export-ScheduledTask -TaskName $taskName -ErrorAction Stop
+        $oldTaskXml = Export-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop
         if (-not $oldTaskXml) {
             throw "Nao foi possivel guardar a tarefa anterior. A instalacao anterior nao foi alterada."
         }
         Set-Content -LiteralPath (Join-Path $backup "scheduled-task.xml") -Value $oldTaskXml -Encoding UTF8
         # Nao interrompe uma instancia que surgiu entre a leitura e o bloqueio.
         $taskChanged = $true
-        Disable-ScheduledTask -TaskName $taskName -ErrorAction Stop | Out-Null
-        Assert-KomaTaskIdle (Get-ScheduledTask -TaskName $taskName -ErrorAction Stop)
+        Disable-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop | Out-Null
+        $disabledTask = Get-KomaLocalTask $taskName
+        if (-not $disabledTask) { throw "A tarefa do KOMA Print mudou durante a preparacao." }
+        Assert-KomaTaskIdle $disabledTask
     }
     # O lock do consumidor pode estar ocupado por uma execucao iniciada fora da tarefa.
     # So le/sonda o arquivo existente; nao altera o journal, config ou credenciais.
@@ -490,9 +511,9 @@ try {
         -DontStopIfGoingOnBatteries
     $principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
     $registrationAttempted = $true
-    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
+    Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
     $activationStartedAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-    Start-ScheduledTask -TaskName $taskName
+    Start-ScheduledTask -TaskName $taskName -TaskPath '\'
     $runtimeId = Split-Path -Leaf $candidateDir
     $accepted = Wait-KomaActivation $taskName $statusPath $expectedVersion $activationStartedAt $runtimeId
     $null = Get-KomaRecoveryInstance $installDir $candidateDir
@@ -506,15 +527,17 @@ try {
     # A confirmed candidate may already be printing. If completing the local
     # protocol fails, keep the marker for a safe retry, never roll it back.
     if ($activated) { throw $originalError }
-    if ($registrationAttempted) {
+    if ($registrationAttempted -or $taskChanged) {
         # Se ainda pode estar consumindo a fila, nao force o Windows a terminar
         # o processo e nao restaure arquivos de baixo de um processo vivo.
         try {
-            $candidateTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+            $candidateTask = Get-KomaLocalTask $taskName
             Assert-KomaTaskIdle $candidateTask
             if ($candidateTask) {
-                Disable-ScheduledTask -TaskName $taskName -ErrorAction Stop | Out-Null
-                Assert-KomaTaskIdle (Get-ScheduledTask -TaskName $taskName -ErrorAction Stop)
+                Disable-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop | Out-Null
+                $disabledTask = Get-KomaLocalTask $taskName
+                if (-not $disabledTask) { throw "A tarefa do KOMA Print mudou durante a recuperacao." }
+                Assert-KomaTaskIdle $disabledTask
             }
             # Evita retroceder fonte/interpretador de uma execucao manual.
             if (-not $workerLock) { $workerLock = Lock-KomaWorker $workerLockPath }
@@ -536,9 +559,9 @@ try {
                 }
             }
             if ($taskChanged) {
-                Register-ScheduledTask -TaskName $taskName -Xml $oldTaskXml -Force -ErrorAction Stop | Out-Null
+                Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Xml $oldTaskXml -Force -ErrorAction Stop | Out-Null
             } elseif ($registrationAttempted) {
-                Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+                Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false -ErrorAction SilentlyContinue
             }
         } catch {
             $restoreSafe = $false
