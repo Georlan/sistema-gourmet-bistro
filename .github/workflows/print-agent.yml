@@ -91,6 +91,7 @@ jobs:
         shell: pwsh
         env:
           KOMA_PRINT_WINDOWS_ACCEPTANCE: "1"
+          KOMA_PRINT_NATIVE_FOOTPRINT: ${{ github.head_ref == 'qa/koma-print-windows-footprint-20261129' && '1' || '0' }}
         run: python -u scripts/tests/windows_print_acceptance.py
 
   backend-contract:

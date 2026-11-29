@@ -252,6 +252,46 @@ def stop_disposable_agent():
     assert instances() == 0
 
 
+def tree_mib(directory):
+    return round(sum(p.stat().st_size for p in directory.rglob("*") if p.is_file()) / (1024 ** 2), 2)
+
+
+def measure_windows_agent(install, seconds=15):
+    """Count only this CI fixture's processes (including the venv launcher)."""
+    entrypoint = quote('"' + str(install / "main.py") + '"')
+    runtime_prefix = quote(str(install / "runtimes") + "\\")
+    captured = run_ps(
+        f"$entry = {entrypoint}; $root = {runtime_prefix}; "
+        "$names = @('python.exe', 'pythonw.exe'); "
+        "function Sample { @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { "
+        "$_.Name -in $names -and (($_.CommandLine -and "
+        "$_.CommandLine.IndexOf($entry, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or "
+        "($_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, "
+        "[StringComparison]::OrdinalIgnoreCase))) } | ForEach-Object { "
+        "@{ pid = $_.ProcessId; ticks = ([long]$_.KernelModeTime + [long]$_.UserModeTime); "
+        "rss = [long]$_.WorkingSetSize } }) }; "
+        "$clock = [Diagnostics.Stopwatch]::StartNew(); $before = @(Sample); "
+        f"Start-Sleep -Seconds {seconds}; $after = @(Sample); "
+        "@{ elapsed = $clock.Elapsed.TotalSeconds; before = $before; after = $after } | "
+        "ConvertTo-Json -Depth 4 -Compress",
+        timeout=seconds + 35,
+    )
+    data = json.loads(captured.stdout)
+    before = {p["pid"]: p for p in data["before"]}
+    after = {p["pid"]: p for p in data["after"]}
+    assert after and before.keys() == after.keys(), "PID tree changed during the idle sample"
+    ticks = sum(after[pid]["ticks"] - before[pid]["ticks"] for pid in after)
+    assert ticks >= 0 and data["elapsed"] >= seconds
+    return {
+        "seconds": round(data["elapsed"], 2),
+        "processes_including_launcher": len(after),
+        "working_set_mib": round(sum(p["rss"] for p in after.values()) / (1024 ** 2), 2),
+        "cpu_percent_of_one_core": round(ticks / (data["elapsed"] * 10 ** 7) * 100, 3),
+        "retained_runtime_dirs": len(list((install / "runtimes").iterdir())),
+        "installed_tree_mib": tree_mib(install),
+    }
+
+
 def clean_disposable_agent(install, credentials):
     if not install.exists() and not credentials.exists():
         return
@@ -306,7 +346,7 @@ def main():
     if task() or install.exists() or credentials.exists() or protocol.stdout.strip() != "False":
         raise RuntimeError("Instalação/tarefa existente: teste abortado sem alterações")
     injected_agent_env = [key for key in os.environ if key.upper().startswith("KOMA_")
-                          and key.upper() != "KOMA_PRINT_WINDOWS_ACCEPTANCE"]
+                          and key.upper() not in {"KOMA_PRINT_WINDOWS_ACCEPTANCE", "KOMA_PRINT_NATIVE_FOOTPRINT"}]
     if injected_agent_env:
         raise RuntimeError("Fixture recebeu ambiente KOMA pré-configurado")
     with ExitStack() as test:
@@ -369,6 +409,17 @@ def main():
         assert config_file.read_bytes() == before_cfg and token_file.read_bytes() == before_token
         assert journal_row(journal, "old-ticket") == ("old-ticket", "printed", 1)
         print("PASS: troca ociosa com versão e heartbeat novos, preservando estado local", flush=True)
+        if os.environ.get("KOMA_PRINT_NATIVE_FOOTPRINT") == "1":
+            assert Path(original_task[1]).is_file(), "Previous runtime is not available for recovery"
+            measurement = measure_windows_agent(install)
+            assert measurement["retained_runtime_dirs"] >= 2
+            assert task() == new_task and instances() == 1
+            print("FOOTPRINT_WINDOWS " + json.dumps(measurement, sort_keys=True), flush=True)
+            # The exact installer and rollback matrix already run in default
+            # mode. This optional run isolates the measurement without delays
+            # from intentional 75-second failure scenarios.
+            return
+
 
         backend.enqueue("old-ticket")
         wait_for("replay confirmado", lambda: backend.count("completions", (NEW, "old-ticket")) >= 1)
