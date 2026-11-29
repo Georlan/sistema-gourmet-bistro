@@ -148,3 +148,48 @@ test('reset to Ask during a read immediately invalidates identity and rejects th
   finally { await page.evaluate(() => (window as any).releaseRead()); }
   await expect(page.locator('output')).toHaveText('permission_prompt');
 });
+
+
+const mobilePrinterSetup = 'Configuração de impressão no celular';
+
+async function emulatePrintDevice(page: Page, userAgent: string, maxTouchPoints = 0) {
+  await page.addInitScript(({ userAgent, maxTouchPoints }) => {
+    Object.defineProperties(navigator, {
+      userAgent: { configurable: true, value: userAgent },
+      maxTouchPoints: { configurable: true, value: maxTouchPoints },
+    });
+  }, { userAgent, maxTouchPoints });
+}
+
+test('desktop hides mobile printer setup even at phone width', async ({ page }) => {
+  await emulatePrintDevice(page, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/145.0');
+  const { writes } = await setup(page, 'denied');
+  await expect(page.getByText('Estado atual', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: mobilePrinterSetup })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Conectar Celular', exact: true })).toHaveCount(0);
+  expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
+  await capture(page, 'desktop-without-android');
+});
+
+test('Android keeps its connection action and reveals the guide on demand', async ({ page }) => {
+  await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/145.0 Mobile', 5);
+  const { writes } = await setup(page, 'denied');
+  const mobileSetup = page.getByRole('region', { name: mobilePrinterSetup });
+  await expect(mobileSetup).toBeVisible();
+  await expect(mobileSetup.getByRole('button', { name: 'Conectar Celular', exact: true })).toBeVisible();
+  const bluetooth = mobileSetup.getByText('1. Parear Bluetooth', { exact: true });
+  await expect(bluetooth).toBeHidden();
+  await mobileSetup.getByText('Ver passos de configuração', { exact: true }).click();
+  await expect(bluetooth).toBeVisible();
+  expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
+  await mobileSetup.getByText('Ver passos de configuração', { exact: true }).click();
+  await capture(page, 'android-compact');
+});
+
+test('iPad with desktop user agent keeps the iOS guidance', async ({ page }) => {
+  await emulatePrintDevice(page, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari/605.1.15', 5);
+  await setup(page, 'denied');
+  const mobileSetup = page.getByRole('region', { name: mobilePrinterSetup });
+  await expect(mobileSetup.getByRole('note')).toContainText('iPhone / iPad');
+  await expect(mobileSetup.getByRole('button', { name: 'Conectar Celular', exact: true })).toBeVisible();
+});
