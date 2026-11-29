@@ -5,6 +5,7 @@ Gerencia a execução em loop (polling + heartbeat) com resiliência e idempotê
 
 import time
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Lock
 from pathlib import Path
@@ -546,6 +547,10 @@ def run_agent_loop(config: AgentConfig, max_loops: int | None = None, *, status_
     wakeup_event = Event()
     wakeup_listener = None
     simulator_server = None
+    # Linux staged installation can prove heartbeat before it is safe to let
+    # the candidate claim work. The activation file belongs to its runtime.
+    activation_file = os.getenv("KOMA_PRINT_ACTIVATION_FILE")
+    activation_pending = bool(activation_file)
     # Focused unit tests run a bounded loop and must never open external
     # sockets. Production is unbounded, so only the real daemon starts SSE.
     if max_loops is None and config.agent_token:
@@ -614,13 +619,18 @@ def run_agent_loop(config: AgentConfig, max_loops: int | None = None, *, status_
                                 pending[item["job_id"]] = {"job_id": item["job_id"], "printer_name": item["printer_name"] or "Padrão"}
                             last_reconciliation = now
 
-                        if simulator_server is not None and simulator_server.auto_state.is_enabled():
+                        if activation_pending:
+                            activation_pending = not Path(activation_file).is_file()
+                        if (not activation_pending and simulator_server is not None
+                                and simulator_server.auto_state.is_enabled()):
                             process_shadow_simulation(client, simulator_server)
 
                         diagnostics, checked_at = maintenance.snapshot
-                        ready = not bool(getattr(adapter, "requires_physical_printer", True)) or (
-                            now - checked_at <= MAX_DIAGNOSTIC_AGE_SECONDS
-                            and _diagnostics_have_dispatchable_printer(diagnostics)
+                        ready = not activation_pending and (
+                            not bool(getattr(adapter, "requires_physical_printer", True)) or (
+                                now - checked_at <= MAX_DIAGNOSTIC_AGE_SECONDS
+                                and _diagnostics_have_dispatchable_printer(diagnostics)
+                            )
                         )
                         if ready:
                             started = time.perf_counter()
