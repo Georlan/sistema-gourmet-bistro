@@ -253,6 +253,55 @@ def launch(installer, *, update=False, fails=False):
     return result
 
 
+
+def assert_interrupted_legacy_launcher_is_blocked(installer, sandbox):
+    """Use the real launcher with a legacy installation without a scheduled task."""
+    appdata = sandbox / "Interruption roaming"
+    install = sandbox / "Interruption local" / "KomaPrintAgent"
+    credentials = appdata / "Koma" / "PrintAgent"
+    install.mkdir(parents=True)
+    credentials.mkdir(parents=True)
+    write_json(credentials / "credentials.json", {"agent_token": TOKEN, "agent_id": AGENT_ID})
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(install / ".venv")],
+                   check=True, timeout=45)
+    assert (install / ".venv" / "Scripts" / "pythonw.exe").is_file()
+
+    # A launch would run this witness instead of a potentially mixed payload.
+    # The native Task Scheduler is empty here; the sentinel never talks to KÔMA.
+    marker = install / ".activation-pending.json"
+    witness = install / "legacy-launch-result.txt"
+    (install / "main.py").write_text(
+        "from pathlib import Path\n"
+        "root = Path(__file__).parent\n"
+        'pending = (root / ".activation-pending.json").exists()\n'
+        '(root / "legacy-launch-result.txt").write_text(str(pending), encoding="utf-8")\n',
+        encoding="utf-8",
+    )
+    launcher = installer.with_name("koma-print-launcher.ps1")
+    command = (
+        f"$env:LOCALAPPDATA = {quote(install.parent)}; $env:APPDATA = {quote(appdata)}; "
+        f"& {quote(launcher)}"
+    )
+    assert task() is None
+    write_json(marker, {"schema": 1, "version": NEW, "runtime": "0" * 32, "state": "activation_pending"})
+    record = marker.read_bytes()
+    # WScript invokes this exact PowerShell script after a Caixa protocol click.
+    blocked = run_ps(command, check=False)
+    assert blocked.returncode != 0
+    assert "ativacao anterior ficou sem confirmacao" in blocked.stderr + blocked.stdout
+    assert not witness.exists() and marker.read_bytes() == record
+    assert task() is None
+
+    # Positive control in this disposable fixture proves the fallback would run
+    # if there were no activation marker. Never clear a real marker on a PC.
+    marker.unlink()
+    run_ps(command)
+    wait_for("fallback legado sem interrupção", lambda: witness.exists() and
+             witness.read_text(encoding="utf-8") == "False", seconds=15)
+    assert task() is None
+    print("PASS: protocolo bloqueou fallback legado durante ativação pendente", flush=True)
+
+
 def journal_row(journal, key):
     if not journal.exists():
         return None
@@ -338,6 +387,7 @@ def main():
             version: synthesize_package(original_zip, sandbox / ("Windows candidate " + version), url, version)
             for version in (OLD, NEW, REJECTED, EXITED)
         }
+        assert_interrupted_legacy_launcher_is_blocked(installers[OLD], sandbox)
         output = sandbox / "tickets"
         # Clean the scheduled task before closing loopback or deleting its
         # workspace. The initial exact paths have already proven empty.

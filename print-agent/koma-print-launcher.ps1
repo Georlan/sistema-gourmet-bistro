@@ -1,6 +1,15 @@
 $ErrorActionPreference = "Stop"
 $taskName = "KomaPrintAgent"
 $installDir = Join-Path $env:LOCALAPPDATA "KomaPrintAgent"
+
+# O instalador inicia o candidato diretamente pelo Agendador. O protocolo local
+# nao deve iniciar uma segunda tarefa, parear ou cair no runtime legado quando
+# a copia/ativacao foi interrompida e os arquivos ainda podem estar misturados.
+$activationMarker = Join-Path $installDir ".activation-pending.json"
+if (Test-Path -LiteralPath $activationMarker) {
+    throw "Uma ativacao anterior ficou sem confirmacao. Preserve a instalacao e acione o suporte KOMA."
+}
+
 $credentialsFile = Join-Path $env:APPDATA "Koma\PrintAgent\credentials.json"
 $hasCredentials = Test-Path -LiteralPath $credentialsFile -PathType Leaf
 $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue

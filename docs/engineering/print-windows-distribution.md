@@ -39,3 +39,14 @@ repositório SaaS ou uma release Android. Não executa comandos no navegador.
 Sem chave oficial, release aprovada e validação do instalador, não habilitar
 atualização no aparelho. O botão não baixa código da branch main nem dispara
 instaladores automaticamente. Não mudar agentes instalados durante QA.
+
+
+## Se o Windows reiniciar durante a substituição
+
+Se o instalador indicar que uma ativação anterior ficou sem confirmação, não
+desinstale, não encerre o agente à força e não apague arquivos locais. Preserve
+o computador e acione o suporte KÔMA. O iniciador local atualizado também
+bloqueia **Preparar impressão** enquanto essa confirmação estiver pendente; ele
+não inicia o ambiente legado, não refaz o vínculo e não desfaz a instalação.
+O Agendador do Windows ainda pode ter retomado a tarefa que já estava registrada;
+isso, por si só, não confirma que a recuperação foi concluída.
