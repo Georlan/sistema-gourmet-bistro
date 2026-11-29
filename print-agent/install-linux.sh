@@ -63,7 +63,7 @@ if [[ ! -f "$SCRIPT_DIR/main.py" ]]; then
     exit 1
 fi
 
-required_commands=("$PYTHON_BIN" systemctl install flock mktemp sync)
+required_commands=("$PYTHON_BIN" systemctl install flock mktemp sync timeout)
 for command_name in "${required_commands[@]}"; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
         echo "[ERRO] Comando obrigatório não encontrado: $command_name" >&2
@@ -304,9 +304,9 @@ if [[ "$state" != active || ! -f "$candidate/.activation-probed" ]]; then
     echo "[ERRO] A nova versão não confirmou acesso ao KÔMA. Nenhum trabalho foi processado por ela." >&2
     exit 1
 fi
-# The service manager does not own the installer lock. Close its copy so
-# an abruptly dead installer cannot leave the guard waiting for enable.
-systemctl --user enable "$SERVICE" 8>&-
+# Keep the lock inherited by this bounded command: if the installer dies
+# mid-enable, recovery must not race a still-finishing unit-file change.
+timeout 20s systemctl --user enable "$SERVICE"
 sync -f -- "$candidate" "$UNIT_DIR"
 # This durable choice is the last rollback-safe step. After it the worker
 # may dispatch real jobs; never switch back automatically from this point.

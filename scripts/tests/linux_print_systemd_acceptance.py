@@ -126,7 +126,10 @@ def main() -> None:
 set -eu
 if [[ "$*" == "--user enable koma-print-agent.service" ]]; then
     : > "$KOMA_TEST_ENABLE_REACHED"
-    sleep 55
+    for _ in {1..120}; do
+        [[ -f "$KOMA_TEST_ENABLE_RELEASE" ]] && exit 92
+        sleep 0.1
+    done
     exit 92
 fi
 exec "$KOMA_TEST_REAL_SYSTEMCTL" "$@"
@@ -140,11 +143,13 @@ exec "$KOMA_TEST_REAL_SYSTEMCTL" "$@"
                 systemctl("stop", UNIT)
                 assert ctl_state() == "inactive"
                 reached = notes / "enable-reached"
+                release = notes / "enable-release"
                 real_systemctl = shutil.which("systemctl")
                 assert real_systemctl is not None
                 fixture_env = env | {
                     "PATH": str(shims) + os.pathsep + env["PATH"],
                     "KOMA_TEST_ENABLE_REACHED": str(reached),
+                    "KOMA_TEST_ENABLE_RELEASE": str(release),
                     "KOMA_TEST_REAL_SYSTEMCTL": real_systemctl,
                 }
                 backend.enqueue("during-install")
@@ -156,11 +161,14 @@ exec "$KOMA_TEST_REAL_SYSTEMCTL" "$@"
                     try:
                         wait_for(reached.exists, "candidate never reached pre-commit enable barrier")
                         assert set(output.glob("*.txt")) == final
+                        assert not status_file.exists() or json.loads(status_file.read_text()).get("state") != "connected"
                     finally:
                         if interrupted.poll() is None:
                             # Only the fixture installer process group is
                             # terminated. systemd owns a separate process.
                             os.killpg(interrupted.pid, signal.SIGKILL)
+                            interrupted.wait(timeout=5)
+                        release.touch()
                         captured, _ = interrupted.communicate(timeout=20)
                         print(captured, flush=True)
                 # Restart real service to drop the candidate's in-memory

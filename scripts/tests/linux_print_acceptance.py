@@ -46,10 +46,13 @@ if cmd == "show":
             (home / "approved-check-entered").touch()
             while not (home / "approved-check-release").exists():
                 time.sleep(.05)
-    if "MainPID" in sys.argv:
-        print(pidpath.read_text() if active() else "0")
-    else:
-        print("active" if active() else "inactive")
+    try:
+        if "MainPID" in sys.argv:
+            print(pidpath.read_text() if active() else "0", flush=True)
+        else:
+            print("active" if active() else "inactive", flush=True)
+    except BrokenPipeError:
+        os._exit(0)  # The post-commit SIGKILL fixture closed the installer's stdout pipe.
 elif cmd == "stop":
     if active():
         os.kill(int(pidpath.read_text()), signal.SIGTERM)
