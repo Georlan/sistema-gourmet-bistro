@@ -11,7 +11,7 @@ repositório SaaS ou uma release Android. Não executa comandos no navegador.
    fechado, a versão do agente e os testes da distribuição. A release deve conter
    exclusivamente o pacote aprovado, seu checksum e os metadados assinados.
 2. O repositório público dedicado é [Georlan/koma-print-distribution](https://github.com/Georlan/koma-print-distribution),
-   inicializado sem histórico ou código do SaaS. Ainda não contém release.
+   não contém o histórico nem o código do SaaS.
    Não reaproveitar o projeto Impressora.
 3. Em ambiente de assinatura autorizado, com chave RSA de pelo menos 2048 bits
    controlada pelo responsável pela distribuição, gerar o envelope:
@@ -23,7 +23,12 @@ repositório SaaS ou uma release Android. Não executa comandos no navegador.
    ambiente print-agent-public-release. Use o envelope da release publicada.
 5. Configurar no build do Caixa o repositório, a chave pública SPKI DER em base64
    e o envelope JSON nas três variáveis VITE_KOMA_PRINT documentadas em
-   .env.example. O navegador verifica a assinatura antes de habilitar o link.
+   .env.example. Sem nenhuma dessas variáveis, o build usa o pin público e
+   revisado em `src/components/printing/windowsPrintPublishedRelease.json`.
+   Atualize esse pin somente depois de verificar os ativos da nova release pública.
+   Uma variável de override incompleta, vazia ou inválida desabilita o botão;
+   não é combinada com o pin. O navegador verifica a assinatura antes de
+   habilitar o link.
    Exemplo de extração da chave pública, no ambiente seguro:
    `openssl pkey -in CAMINHO_LOCAL -pubout -outform DER | base64 -w0`.
 6. Conferir o ZIP baixado no seletor local da tela (SHA-256, sem upload) e homologar em Windows de
