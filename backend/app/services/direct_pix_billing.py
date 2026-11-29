@@ -10,6 +10,17 @@ from ..models import DirectPixFeeInvoice, DirectPixReceipt, OnlinePaymentIntent,
 from ..saas_billing_models import SaaSSubscription
 from .billing_service import tenant_commercial_terms
 
+# Condições comerciais vigentes: cinco dias de tolerância da mensalidade.
+# Faturas legadas compostas exclusivamente de taxas preservam a regra anterior.
+SUBSCRIPTION_GRACE_DAYS = 5
+LEGACY_FEE_GRACE_DAYS = 3
+NOTICE_LEAD_DAYS = 3
+BILLING_TIMEZONE = ZoneInfo("America/Sao_Paulo")
+
+
+def _invoice_grace_days(invoice):
+    return SUBSCRIPTION_GRACE_DAYS if invoice.subscription_amount > 0 else LEGACY_FEE_GRACE_DAYS
+
 
 def utc(value):
     return value.replace(tzinfo=dt.timezone.utc) if value is not None and value.tzinfo is None else value
@@ -37,39 +48,57 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
         DirectPixFeeInvoice.due_at, DirectPixFeeInvoice.id).all()
     total = sum((row.fees + row.subscription_amount for row in rows), Decimal('0.00'))
     oldest = next((row for row in rows if row.due_at is not None), rows[0] if rows else None)
-    due = utc(oldest.due_at) if oldest else None
-    payable_invoice = oldest
-    sub_due = utc(sub.current_period_end) or utc(sub.trial_ends_at) if sub else None
+    sub_due = (utc(sub.current_period_end) or utc(sub.trial_ends_at)) if sub else None
     subscription_owed = bool(sub and subscription_row[1] == 'subscription' and sub.trial_started_at
         and sub.status in {'active','trialing','past_due'} and sub_due)
-    if subscription_owed and (due is None or sub_due < due):
-        due = sub_due
-        payable_invoice = None
-    grace = due + dt.timedelta(days=3) if due else None
+    # The obligation that reaches restriction first controls the notice. The
+    # earliest due date alone is insufficient when grace periods differ.
+    obligations = [
+        (utc(row.due_at) + dt.timedelta(days=_invoice_grace_days(row)), utc(row.due_at), row)
+        for row in rows if row.due_at is not None
+    ]
+    if subscription_owed:
+        obligations.append((sub_due + dt.timedelta(days=SUBSCRIPTION_GRACE_DAYS), sub_due, None))
+    if obligations:
+        grace, due, payable_invoice = min(obligations, key=lambda item: (item[0], item[1], item[2] is None))
+    else:
+        grace, due, payable_invoice = None, None, oldest
     state = ('restricted' if grace and now > grace else 'overdue' if due and now > due
-        else 'due_soon' if due and now >= due - dt.timedelta(days=3) else 'open' if oldest else 'current')
+        else 'due_soon' if due and now >= due - dt.timedelta(days=NOTICE_LEAD_DAYS) else 'open' if oldest else 'current')
+    local_today = utc(now).astimezone(BILLING_TIMEZONE).date()
+    trial_end = utc(sub.trial_ends_at) if sub else None
+    # At a midnight boundary the preceding calendar day is the final free day.
+    last_trial_day = bool(subscription_owed and sub.status == 'trialing' and sub.trial_started_at
+        and trial_end and now < trial_end
+        and local_today == (trial_end - dt.timedelta(microseconds=1)).astimezone(BILLING_TIMEZONE).date())
     return {'status': state, 'new_sales_allowed': state != 'restricted',
         'open_total': str(total), 'open_count': len(rows), 'invoice_id': payable_invoice.id if payable_invoice else None,
         'due_at': due.isoformat() if due else None, 'grace_until': grace.isoformat() if grace else None,
+        'due_today': bool(due and due.astimezone(BILLING_TIMEZONE).date() == local_today),
+        'last_trial_day': last_trial_day,
         'subscription_status': sub.status if sub else 'unconfigured',
         'subscription_owed': subscription_owed,
-        'subscription_due_at': (utc(sub.current_period_end) or utc(sub.trial_ends_at)).isoformat()
-            if sub and (sub.current_period_end or sub.trial_ends_at) else None}
+        'subscription_due_at': sub_due.isoformat() if sub_due else None}
 
 
 def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
-    cutoff = (now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(days=3)
-    fee_overdue = db.query(db.query(DirectPixFeeInvoice.id).filter(
+    now = now or dt.datetime.now(dt.timezone.utc)
+    fee_cutoff = now - dt.timedelta(days=LEGACY_FEE_GRACE_DAYS)
+    subscription_cutoff = now - dt.timedelta(days=SUBSCRIPTION_GRACE_DAYS)
+    invoice_overdue = db.query(db.query(DirectPixFeeInvoice.id).filter(
         DirectPixFeeInvoice.restaurante_id == restaurant_id, DirectPixFeeInvoice.status == 'open',
-        DirectPixFeeInvoice.due_at < cutoff).exists()).scalar()
-    if fee_overdue:
+        or_(
+            (DirectPixFeeInvoice.subscription_amount > 0) & (DirectPixFeeInvoice.due_at < subscription_cutoff),
+            (DirectPixFeeInvoice.subscription_amount <= 0) & (DirectPixFeeInvoice.due_at < fee_cutoff),
+        )).exists()).scalar()
+    if invoice_overdue:
         return False
     from sqlalchemy import func
     subscription_overdue = db.query(db.query(SaaSSubscription.restaurante_id).join(
         Restaurante, Restaurante.id == SaaSSubscription.restaurante_id).filter(
         SaaSSubscription.restaurante_id == restaurant_id, Restaurante.billing_mode == 'subscription',
         SaaSSubscription.trial_started_at.isnot(None), SaaSSubscription.status.in_(['active','trialing','past_due']),
-        func.coalesce(SaaSSubscription.current_period_end, SaaSSubscription.trial_ends_at) < cutoff).exists()).scalar()
+        func.coalesce(SaaSSubscription.current_period_end, SaaSSubscription.trial_ends_at) < subscription_cutoff).exists()).scalar()
     return not subscription_overdue
 
 

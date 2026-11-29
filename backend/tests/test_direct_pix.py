@@ -560,7 +560,8 @@ def test_subscription_first_due_and_later_invoice_choose_correct_payment_path(db
     db.add(DirectPixFeeInvoice(restaurante_id=99420,period='2026-10',fees=Decimal('1'),subscription_amount=0,
         status='open',due_at=dt.datetime(2026,11,8,15,tzinfo=dt.timezone.utc)))
     db.commit()
-    now=due+dt.timedelta(days=3,seconds=1)
+    assert new_sales_allowed(db,99420,now=due+dt.timedelta(days=5))
+    now=due+dt.timedelta(days=5,seconds=1)
     summary=billing_summary(db,99420,now=now)
     assert summary['status']=='restricted' and summary['invoice_id'] is None
     assert not new_sales_allowed(db,99420,now=now)
@@ -1129,3 +1130,34 @@ def test_release_unpaid_advances_order_to_kanban_keeping_pix_pending(db, monkeyp
     assert db.query(Pagamento).count() == 1
     assert db.query(IntegrationOutbox).count() == outbox_after_release
     assert db.query(OnlineOrderOperationalAudit).filter_by(action='direct_pix_confirmed_accepted').count() == 0
+
+def test_subscription_notice_and_mixed_obligations_respect_their_grace(db):
+    from app.services.direct_pix_billing import billing_summary, new_sales_allowed
+    due = dt.datetime(2026,12,1,3,tzinfo=dt.timezone.utc)
+    sub = SaaSSubscription(restaurante_id=99420,billing_cycle='monthly',status='trialing',
+        payment_method_type='pix',trial_started_at=due-dt.timedelta(days=7),trial_ends_at=due,
+        current_period_end=due)
+    db.add(sub)
+    db.commit()
+    last_day = due-dt.timedelta(hours=3)
+    assert billing_summary(db,99420,now=last_day)['last_trial_day']
+    assert not billing_summary(db,99420,now=last_day)['due_today']
+    on_due = billing_summary(db,99420,now=due)
+    assert on_due['due_today'] and not on_due['last_trial_day']
+    assert on_due['grace_until'] == (due+dt.timedelta(days=5)).isoformat()
+    assert new_sales_allowed(db,99420,now=due+dt.timedelta(days=4))
+    fixed = DirectPixFeeInvoice(restaurante_id=99420,period='2026-12',fees=Decimal('0'),
+        subscription_amount=Decimal('79.90'),status='open',due_at=due)
+    db.add(fixed); db.commit()
+    assert billing_summary(db,99420,now=due)['invoice_id'] == fixed.id
+    assert new_sales_allowed(db,99420,now=due+dt.timedelta(days=5))
+    assert not new_sales_allowed(db,99420,now=due+dt.timedelta(days=5,seconds=1))
+    # A fee-only obligation can become restrictive before the subscription.
+    fee = DirectPixFeeInvoice(restaurante_id=99420,period='2026-11',fees=Decimal('1'),
+        subscription_amount=Decimal('0'),status='open',due_at=due+dt.timedelta(days=1))
+    db.add(fee); db.commit()
+    now=due+dt.timedelta(days=4,seconds=1)
+    summary=billing_summary(db,99420,now=now)
+    assert summary['invoice_id'] == fee.id and summary['status'] == 'restricted'
+    assert not new_sales_allowed(db,99420,now=now)
+    assert new_sales_allowed(db,99421,now=now)

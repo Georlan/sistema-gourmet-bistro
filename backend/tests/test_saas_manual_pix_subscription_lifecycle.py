@@ -187,7 +187,7 @@ def test_saas_manual_pix_subscription_full_lifecycle(setup_teardown_tenant, monk
         assert res_repeat["invoiceId"] == invoice_id
         assert db.query(DirectPixFeeInvoice).filter_by(restaurante_id=TENANT_ID).count() == 1
 
-    # FASE 4: Dia 8 (Carência de 3 dias ativa) -> Vendas continuam permitidas
+    # FASE 4: Dia 8 (Carência de 5 dias ativa) -> Vendas continuam permitidas
     grace_day = trial_end + dt.timedelta(days=1)
     with freeze_time(grace_day):
         assert new_sales_allowed(db, TENANT_ID) is True
@@ -195,8 +195,8 @@ def test_saas_manual_pix_subscription_full_lifecycle(setup_teardown_tenant, monk
         assert summary["new_sales_allowed"] is True
         assert summary["status"] in {"open", "due_soon", "overdue"}
 
-    # FASE 5: Dia 11 (Carência expirada sem pagamento) -> Vendas bloqueadas
-    expired_day = trial_end + dt.timedelta(days=4)
+    # FASE 5: Dia 13 (Carência expirada sem pagamento) -> Vendas bloqueadas
+    expired_day = trial_end + dt.timedelta(days=6)
     with freeze_time(expired_day):
         assert new_sales_allowed(db, TENANT_ID) is False
         summary = billing_summary(db, TENANT_ID)
