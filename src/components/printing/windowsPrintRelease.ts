@@ -16,6 +16,17 @@ const versionPattern = /^20\d{2}\.\d{2}\.\d{2}\.\d+$/;
 const shaPattern = /^[a-f0-9]{64}$/;
 const sourcePattern = /^[a-f0-9]{40}$/;
 
+export function compareWindowsPrintVersions(installed: string | undefined, offered: string): -1 | 0 | 1 | null {
+  if (!installed || !versionPattern.test(installed) || !versionPattern.test(offered)) return null;
+  const left = installed.split('.').map(Number);
+  const right = offered.split('.').map(Number);
+  if (![...left, ...right].every(Number.isSafeInteger)) return null;
+  for (let index = 0; index < left.length; index++) {
+    if (left[index] !== right[index]) return left[index] < right[index] ? -1 : 1;
+  }
+  return 0;
+}
+
 function decodeBase64(value: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(value), char => char.charCodeAt(0));
 }

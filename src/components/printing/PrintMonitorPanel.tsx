@@ -357,6 +357,11 @@ function ScopedPrintMonitorPanel({
   connectionScope,
 }: PrintMonitorPanelProps & { connectionScope: string }) {
   const isMobileClient = isMobileClientDevice();
+  const clientNavigator = typeof navigator === 'undefined' ? undefined
+    : navigator as Navigator & { userAgentData?: { platform?: string } };
+  const isWindowsClient = Boolean(!isMobileClient && clientNavigator
+    && !/Windows Phone/i.test(clientNavigator.userAgent)
+    && (clientNavigator.userAgentData?.platform === 'Windows' || /Windows NT/i.test(clientNavigator.userAgent)));
   const activeScopeRef = useRef(connectionScope);
   const monitorRequestRef = useRef<AbortController | null>(null);
   const latestValidMonitorRef = useRef<PrintMonitorResponse | null>(null);
@@ -1069,7 +1074,11 @@ function ScopedPrintMonitorPanel({
       return {
         tone: 'warning',
         title: 'KÔMA Print não identificado neste aparelho',
-        detail: isMobileClient ? 'Prepare a impressão para conectar o aplicativo deste celular.' : 'Se já instalou, prepare a conexão. Para uma nova instalação, consulte o download abaixo.'
+        detail: isMobileClient
+          ? 'Prepare a impressão para conectar o aplicativo deste celular.'
+          : isWindowsClient
+            ? 'Se já instalou, prepare a conexão. Para uma nova instalação, consulte o download abaixo.'
+            : 'Abra o KÔMA Print neste computador e prepare a conexão.'
       };
     }
     if (!hasOnlineAgent) {
@@ -1169,6 +1178,7 @@ function ScopedPrintMonitorPanel({
   }, [
     commandRunning,
     isMobileClient,
+    isWindowsClient,
     localAgentId,
     localAgentResolved,
     localConnection.status,
@@ -1309,7 +1319,7 @@ function ScopedPrintMonitorPanel({
               )}
             </div>
           </div>
-          {!isMobileClient && <WindowsPrintDownload
+          {isWindowsClient && <WindowsPrintDownload
             localAgentIdentified={Boolean(localAgentId)}
             installedVersion={localAgents.find(agent => agent.agent_id === localAgentId)?.printer_diagnostics?.agent_version}
           />}

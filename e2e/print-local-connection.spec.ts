@@ -632,18 +632,47 @@ test(`pending USB command ${description}`, async ({ page }) => {
 });
 }
 
-test('desktop offers explicit installation guidance without unverified downloads or automatic writes', async ({ page }) => {
+test('Windows desktop offers explicit installation guidance without unverified downloads or automatic writes', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' });
+  });
   const { reads, writes } = await setup(page, 'granted');
-  const download = page.getByRole('button', { name: 'Baixar KÔMA Print para Windows', exact: true });
-  await expect(download).toBeVisible();
-  await expect(download).toBeDisabled();
+  const download = page.getByRole('link', { name: /Baixar.*Windows/ });
+  await expect(download).toHaveCount(0);
   await expect(page.getByText('Download indisponível: nenhuma versão oficial com metadados assinados foi validada.')).toBeVisible();
   expect(reads).toHaveLength(0);
   expect(writes).toHaveLength(0);
   await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Atualizar neste aparelho', exact: true })).toBeDisabled();
-  await expect(page.getByRole('link', { name: /Baixar KÔMA Print/ })).toHaveCount(0);
+  await expect(download).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Baixar.*Windows/ })).toHaveCount(0);
   expect(writes).toHaveLength(0);
+});
+
+for (const [device, userAgent, platform] of [
+  ['Linux', 'X11; Linux x86_64', 'Linux'],
+  ['Android', 'Linux; Android 15', 'Android'],
+  ['Mac', 'Macintosh; Intel Mac OS X 14_0', 'macOS'],
+] as const) {
+  test(`${device} never shows the Windows installation block`, async ({ page }) => {
+    await page.addInitScript(({ userAgent, platform }) => {
+      Object.defineProperty(navigator, 'userAgent', { configurable: true, value: userAgent });
+      Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: { platform } });
+    }, { userAgent, platform });
+    await setup(page, 'denied');
+    await expect(page.getByText('Sem acesso à impressora neste aparelho', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'KÔMA Print para Windows', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Fila de impressão' })).toBeVisible();
+  });
+}
+
+test('Windows client hint still shows the download when the browser hides Windows in its user agent', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0' });
+    Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: { platform: 'Windows' } });
+  });
+  await setup(page, 'granted');
+  await expect(page.getByRole('heading', { name: 'KÔMA Print para Windows', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Baixar.*Windows/ })).toHaveCount(0);
 });
 
 test('Imprimir teste sends only the compact endpoint to the positively identified local device', async ({ page }) => {
