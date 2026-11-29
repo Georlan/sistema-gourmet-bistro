@@ -22,7 +22,7 @@ test('catálogo de planos reflete a verdade comercial canônica', () => {
   assert.equal(pocket.splitFeeRate, 0);
   assert.equal(pro.price, 179.90);
   assert.equal(pro.splitFeeRate, 0);
-  assert.equal(premium.price, 329.90);
+  assert.equal(premium.price, 299.90);
   assert.equal(premium.splitFeeRate, 0);
 });
 
@@ -77,7 +77,7 @@ test('.env.example não divulga Pocket R$ 0 nem domínios legados pages.dev', ()
   assert.doesNotMatch(envExample, /Pocket R\$ 0/);
   assert.doesNotMatch(envExample, /sistema-gourmet-bistro\.pages\.dev/);
   assert.match(envExample, /komafood\.com\.br/);
-  assert.match(envExample, /Pocket R\$ 99,90, Pro R\$ 179,90, Premium R\$ 329,90/);
+  assert.match(envExample, /Pocket R\$ 99,90, Pro R\$ 179,90, Premium R\$ 299,90/);
 });
 
 test('contratação V2 distingue explicitamente condição histórica R$0 de contratação atual R$79,90', () => {

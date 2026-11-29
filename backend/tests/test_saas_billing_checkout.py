@@ -326,10 +326,10 @@ def test_pocket_zero_rejects_paid_billing_setup_before_provider_call(client_and_
         ("pro", "mensal", "account_money", 179.90, 1),
         ("pro", "anual", "credit_card", 1942.92, 12),
         ("pro", "anual", "account_money", 1942.92, 12),
-        ("premium", "mensal", "credit_card", 329.90, 1),
-        ("premium", "mensal", "account_money", 329.90, 1),
-        ("premium", "anual", "credit_card", 3562.92, 12),
-        ("premium", "anual", "account_money", 3562.92, 12),
+        ("premium", "mensal", "credit_card", 299.90, 1),
+        ("premium", "mensal", "account_money", 299.90, 1),
+        ("premium", "anual", "credit_card", 3238.92, 12),
+        ("premium", "anual", "account_money", 3238.92, 12),
     ],
 )
 def test_paid_plan_billing_uses_signed_amount_and_cycle(
@@ -370,8 +370,8 @@ def test_paid_plan_billing_uses_signed_amount_and_cycle(
         ("pocket", "anual", 1078.92, "annual"),
         ("pro", "mensal", 179.90, "monthly"),
         ("pro", "anual", 1942.92, "annual"),
-        ("premium", "mensal", 329.90, "monthly"),
-        ("premium", "anual", 3562.92, "annual"),
+        ("premium", "mensal", 299.90, "monthly"),
+        ("premium", "anual", 3238.92, "annual"),
     ],
 )
 def test_pix_selection_preserves_signed_amount_without_creating_payment(

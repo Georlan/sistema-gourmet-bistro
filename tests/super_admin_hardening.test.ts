@@ -26,7 +26,7 @@ describe('Super Admin Hardening & Integrity', () => {
 
     const premium = SUBSCRIPTION_PLANS.find(p => p.id === 'premium');
     assert.ok(premium);
-    assert.equal(premium.price, 329.90);
+    assert.equal(premium.price, 299.90);
     assert.equal(premium.splitFeeRate, 0);
   });
 

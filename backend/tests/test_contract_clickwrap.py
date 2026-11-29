@@ -143,10 +143,10 @@ def test_server_is_source_of_truth_for_contract_prices():
     assert subscription_annual_total("pro") == Decimal("1942.92")
     assert subscription_annual_monthly_equivalent("pro") == Decimal("161.91")
 
-    assert subscription_monthly_price("premium") == Decimal("329.90")
+    assert subscription_monthly_price("premium") == Decimal("299.90")
     assert subscription_marketplace_rate("premium") == Decimal("0.000000")
-    assert subscription_annual_total("premium") == Decimal("3562.92")
-    assert subscription_annual_monthly_equivalent("premium") == Decimal("296.91")
+    assert subscription_annual_total("premium") == Decimal("3238.92")
+    assert subscription_annual_monthly_equivalent("premium") == Decimal("269.91")
 
 
 def test_accept_persists_immutable_snapshot_and_returns_receipt(client_and_session):
@@ -214,9 +214,9 @@ def test_paid_annual_contract_snapshots_discounted_fixed_amount_only(client_and_
     )
     assert premium.status_code == 201, premium.text
     premium_receipt = premium.json()["receipt"]["commercial"]
-    assert premium_receipt["fixedMonthlyPrice"] == "329.90"
-    assert premium_receipt["billingAmount"] == "3562.92"
-    assert premium_receipt["annualMonthlyEquivalent"] == "296.91"
+    assert premium_receipt["fixedMonthlyPrice"] == "299.90"
+    assert premium_receipt["billingAmount"] == "3238.92"
+    assert premium_receipt["annualMonthlyEquivalent"] == "269.91"
     assert premium_receipt["marketplaceRate"] == "0.000000"
 
 
@@ -629,8 +629,8 @@ def test_accept_rejects_stale_legal_provenance(client_and_session):
         ("pocket", "anual", "1078.92"),
         ("pro", "mensal", "179.90"),
         ("pro", "anual", "1942.92"),
-        ("premium", "mensal", "329.90"),
-        ("premium", "anual", "3562.92"),
+        ("premium", "mensal", "299.90"),
+        ("premium", "anual", "3238.92"),
     ],
 )
 def test_new_signed_contract_never_sends_marketplace_split_to_mercado_pago(

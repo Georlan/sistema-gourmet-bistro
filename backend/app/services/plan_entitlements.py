@@ -127,9 +127,9 @@ def resolve_plan_entitlements(
             plan = get_effective_subscription_plan(
                 restaurante_id, _stored_plan(db, restaurante_id, stored_plan),
             )
-            if plan == "premium":
-                baseline = KNOWN_ENTITLEMENTS
-            else:
+            baseline = _PLAN_ENTITLEMENTS[plan]
+            # Premium must not silently inherit future paid capabilities.
+            if any(key not in baseline and key not in overrides for key in selected):
                 founders_grant = (
                     db.query(SaaSCommercialGrant.id)
                     .filter(
@@ -140,7 +140,7 @@ def resolve_plan_entitlements(
                     )
                     .first()
                 )
-                baseline = KNOWN_ENTITLEMENTS if founders_grant is not None else _PLAN_ENTITLEMENTS[plan]
+                baseline = KNOWN_ENTITLEMENTS if founders_grant is not None else baseline
         return {key: bool(overrides[key]) if key in overrides else key in baseline for key in selected}
 
     if _effective_tenant_id(db) == int(restaurante_id):
