@@ -252,3 +252,17 @@ if (-not (Test-KomaActivationStatus $fresh '2026.11.29.1' 100 120)) {{ throw 'Va
         check=True, capture_output=True, text=True, timeout=15,
     )
     assert result.stdout.strip() == "activation-guard-ok"
+
+
+def test_desktop_protocol_runs_only_local_launcher_and_can_resume_pairing():
+    script = INSTALLER.read_text(encoding="utf-8")
+    launcher = (ROOT / "koma-print-launcher.ps1").read_text(encoding="utf-8")
+    protocol = script.split("$protocolScript = @'", 1)[1].split("'@", 1)[0]
+    assert '"koma-print-launcher.ps1"' in protocol
+    assert 'WScript.ScriptFullName' in protocol
+    assert 'WScript.Arguments' not in protocol
+    assert 'schtasks.exe' not in protocol
+    assert '$hasStoredCredentials = Test-Path -LiteralPath $credentialsFile -PathType Leaf' in script
+    pairing_path = launcher.split('if ($hasCredentials) {', 1)[1]
+    assert '--pair-only' in pairing_path and '-Wait -PassThru' in pairing_path
+    assert pairing_path.index('$paired.ExitCode -ne 0') < pairing_path.index('Start-ScheduledTask')

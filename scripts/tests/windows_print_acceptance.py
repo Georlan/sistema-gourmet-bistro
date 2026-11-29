@@ -228,10 +228,17 @@ def synthesize_package(archive, directory, fixture_url, version):
 
 
 def launch(installer, *, update=False, fails=False):
-    script = f"& {quote(installer)}" + (" -Update" if update else "")
-    result = run_ps(script, timeout=180, check=not fails)
-    if fails and result.returncode == 0:
-        raise AssertionError("O instalador declarou sucesso quando deveria falhar")
+    # Use the exact .cmd entrypoint the operator opens, from an extracted ZIP.
+    wrapper = installer.parents[1] / (
+        "ATUALIZAR-KOMA-WINDOWS.cmd" if update else "INSTALAR-KOMA-WINDOWS.cmd"
+    )
+    result = subprocess.run(
+        ["cmd.exe", "/d", "/c", "call", str(wrapper)],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=180,
+    )
+    if (result.returncode != 0) != fails:
+        raise AssertionError(f"Unexpected installer exit {result.returncode}\n{result.stdout}\n{result.stderr}")
     return result
 
 
@@ -317,7 +324,7 @@ def main():
         subprocess.run([sys.executable, str(ROOT / "scripts" / "package_print_agent.py"),
                         "--output", str(original_zip)], check=True)
         installers = {
-            version: synthesize_package(original_zip, sandbox / version, url, version)
+            version: synthesize_package(original_zip, sandbox / ("Windows candidate " + version), url, version)
             for version in (OLD, NEW, REJECTED, EXITED)
         }
         output = sandbox / "tickets"
@@ -379,8 +386,8 @@ def main():
 
         stop_disposable_agent()
         restarted = time.time()
-        run_ps("Start-ScheduledTask -TaskName KomaPrintAgent")
-        wait_for("heartbeat fresco após reinício da tarefa", lambda: fresh_status(status_file, NEW, restarted))
+        run_ps("Start-Process -FilePath 'koma-print://start'")
+        wait_for("heartbeat fresco após acionamento pelo protocolo local", lambda: fresh_status(status_file, NEW, restarted))
         assert task() == new_task and instances() == 1
         print("PASS: reinício da tarefa e deduplicação no diário. Sem reiniciar a VM.", flush=True)
 

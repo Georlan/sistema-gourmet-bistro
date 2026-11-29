@@ -306,8 +306,8 @@ try {
     }
 
     if ($workerLock) { $workerLock.Dispose(); $workerLock = $null }
-    $hasStoredConfig = (Test-Path (Join-Path $installDir "config.json")) -or (Test-Path $credentialsFile)
-    if (-not $existingTask -and -not $hasStoredConfig) {
+    $hasStoredCredentials = Test-Path -LiteralPath $credentialsFile -PathType Leaf
+    if (-not $existingTask -and -not $hasStoredCredentials) {
         Write-Host "[KOMA] Conectando este computador ao restaurante..."
         Push-Location $installDir
         try {
@@ -405,7 +405,12 @@ try {
 $protocolLauncher = Join-Path $installDir "koma-print-launcher.vbs"
 $protocolScript = @'
 Set shell = CreateObject("WScript.Shell")
-shell.Run "schtasks.exe /Run /TN ""KomaPrintAgent""", 0, False
+Set files = CreateObject("Scripting.FileSystemObject")
+launcher = files.BuildPath(files.GetParentFolderName(WScript.ScriptFullName), "koma-print-launcher.ps1")
+systemShell = shell.ExpandEnvironmentStrings("%SystemRoot%") & "\System32\WindowsPowerShell\v1.0\powershell.exe"
+quote = Chr(34)
+' The browser protocol arguments are intentionally not read or forwarded.
+shell.Run quote & systemShell & quote & " -NoProfile -ExecutionPolicy Bypass -File " & quote & launcher & quote, 0, False
 '@
 Set-Content -Path $protocolLauncher -Value $protocolScript -Encoding ASCII -Force
 
