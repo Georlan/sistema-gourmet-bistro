@@ -61,6 +61,10 @@ from .saas_pix import (  # noqa: E402
     subscription_router as _saas_pix_subscription_router,
     webhook_router as _saas_pix_webhook_router,
 )
+from .saas_asaas_webhook import (  # noqa: E402
+    subscription_asaas_router as _saas_asaas_subscription_router,
+    webhook_router as _saas_asaas_webhook_router,
+)
 from .order_tracking import router as _order_tracking_router  # noqa: E402
 from .caixa_chat import router as _caixa_chat_router  # noqa: E402
 from .online_order_control import router as _online_order_control_router  # noqa: E402
@@ -75,6 +79,8 @@ _root_router.router.include_router(_saas_webhook_router)
 _root_router.router.include_router(_saas_pix_contract_router)
 _root_router.router.include_router(_saas_pix_subscription_router)
 _root_router.router.include_router(_saas_pix_webhook_router)
+_root_router.router.include_router(_saas_asaas_subscription_router)
+_root_router.router.include_router(_saas_asaas_webhook_router)
 _root_router.router.include_router(_order_tracking_router)
 _root_router.router.include_router(_caixa_chat_router)
 _root_router.router.include_router(_online_order_control_router)

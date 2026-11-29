@@ -357,6 +357,19 @@ class Settings:
     KOMA_SAAS_MERCADO_PAGO_PUBLIC_KEY: str = _mp_public_key
     KOMA_SAAS_MERCADO_PAGO_WEBHOOK_SECRET: str = _mp_webhook_secret
 
+    # Provedor SaaS ativo e configuração Asaas (cobrança da empresa KÔMA, nunca de restaurantes)
+    KOMA_SAAS_BILLING_PROVIDER: str = (
+        os.getenv("KOMA_SAAS_BILLING_PROVIDER", "mercado_pago").strip().lower() or "mercado_pago"
+    )
+    KOMA_SAAS_ASAAS_ENV: str = (
+        os.getenv("KOMA_SAAS_ASAAS_ENV", "sandbox").strip().lower() or "sandbox"
+    )
+    KOMA_SAAS_ASAAS_API_KEY: str = os.getenv("KOMA_SAAS_ASAAS_API_KEY", "").strip()
+    KOMA_SAAS_ASAAS_WEBHOOK_TOKEN: str = os.getenv("KOMA_SAAS_ASAAS_WEBHOOK_TOKEN", "").strip()
+    KOMA_SAAS_ASAAS_ENABLED: bool = (
+        os.getenv("KOMA_SAAS_ASAAS_ENABLED", "false").strip().lower() == "true"
+    )
+
     KOMA_WHATSAPP_PROVIDER: str = os.getenv(
         "KOMA_WHATSAPP_PROVIDER",
         "evolution",

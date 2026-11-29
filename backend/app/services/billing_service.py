@@ -523,7 +523,7 @@ def tenant_founders_benefit(db: Session, restaurante_id: int) -> SaaSCommercialG
     """Retorna o benefício KÔMA Founders ativo do restaurante, se houver."""
     from ..subscription import FOUNDERS_COHORT_CODE
 
-    return (
+    grant = (
         db.query(SaaSCommercialGrant)
         .filter(
             SaaSCommercialGrant.restaurante_id == restaurante_id,
@@ -532,6 +532,9 @@ def tenant_founders_benefit(db: Session, restaurante_id: int) -> SaaSCommercialG
         )
         .one_or_none()
     )
+    if grant is not None and not hasattr(grant, "fixed_monthly_price"):
+        return None
+    return grant
 
 
 def effective_catalog_monthly_price(db: Session, restaurante_id: int, plan: str) -> Decimal:
@@ -542,3 +545,163 @@ def effective_catalog_monthly_price(db: Session, restaurante_id: int, plan: str)
     if grant is not None:
         return Decimal(str(grant.fixed_monthly_price)).quantize(Decimal("0.01"))
     return subscription_monthly_price(plan)
+
+
+class FounderPriceConflictError(RuntimeError):
+    """Divergência entre grant KÔMA Founders ativo e snapshot contratual aceito."""
+
+
+@dataclass(frozen=True)
+class ResolvedSubscriptionPrice:
+    amount: Decimal
+    monthly_equivalent: Decimal
+    billing_cycle: str
+    source: str  # founders_grant | contract_terms | legacy_v25
+    plan_code: str
+    plan_label: str
+    is_founder: bool
+    grant_id: str | None = None
+    contract_protocol: str | None = None
+    components: tuple[dict[str, str], ...] = ()
+
+
+def resolve_tenant_subscription_price(
+    db: Session,
+    restaurante_id: int,
+    *,
+    billing_cycle: str | None = None,
+    subscription: SaaSSubscription | None = None,
+    terms_loader: Any = None,
+) -> ResolvedSubscriptionPrice:
+    """Resolve a mensalidade/anuidade autoritativa do tenant.
+
+    Ordem de precedência:
+    1. Grant Founders ativo (validado contra contrato aceito, falhando fechado se divergir).
+    2. Comprovante contratual aceito (snapshot congelado).
+    3. Fallback legado V2.5 apenas quando billing_mode == 'legacy'.
+    """
+    from decimal import ROUND_HALF_UP
+    from ..subscription import (
+        ANNUAL_DISCOUNT_RATE,
+        legacy_v25_annual_total,
+        legacy_v25_monthly_price,
+        normalize_subscription_plan,
+    )
+
+    restaurant = (
+        db.query(Restaurante)
+        .filter(Restaurante.id == restaurante_id)
+        .one_or_none()
+    )
+    if restaurant is None:
+        raise ValueError("Restaurante não encontrado.")
+
+    sub = subscription
+    if sub is None:
+        candidate = (
+            db.query(SaaSSubscription)
+            .filter(SaaSSubscription.restaurante_id == restaurante_id)
+            .one_or_none()
+        )
+        if isinstance(candidate, SaaSSubscription):
+            sub = candidate
+    grant = tenant_founders_benefit(db, restaurante_id)
+    loader = terms_loader or tenant_commercial_terms
+    terms = loader(db, restaurante_id)
+
+    raw_cycle = (
+        billing_cycle
+        or (getattr(sub, "billing_cycle", None) if sub is not None else None)
+        or (getattr(terms, "billing_cycle", None) if terms is not None else None)
+        or "monthly"
+    )
+    canonical_cycle = "annual" if str(raw_cycle).strip().lower() in {"annual", "anual"} else "monthly"
+
+    plan_code = normalize_subscription_plan(
+        getattr(terms, "plan", None) if terms is not None else getattr(restaurant, "plano", "pocket")
+    )
+    plan_labels = {"pocket": "Kôma Pocket", "pro": "Kôma Pro", "premium": "Kôma Premium"}
+
+    if grant is not None:
+        monthly_price = Decimal(str(grant.fixed_monthly_price)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if canonical_cycle == "annual":
+            expected_amount = (
+                monthly_price * Decimal("12") * (Decimal("1") - ANNUAL_DISCOUNT_RATE)
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            monthly_eq = (expected_amount / Decimal("12")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        else:
+            expected_amount = monthly_price
+            monthly_eq = monthly_price
+
+        if terms is not None:
+            contract_amount = Decimal(str(terms.billing_amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if contract_amount != expected_amount:
+                raise FounderPriceConflictError(
+                    "Divergência entre benefício KÔMA Founders ativo e o contrato aceito; "
+                    "emissão automática interrompida até revisão administrativa."
+                )
+
+        return ResolvedSubscriptionPrice(
+            amount=expected_amount,
+            monthly_equivalent=monthly_eq,
+            billing_cycle=canonical_cycle,
+            source="founders_grant",
+            plan_code=plan_code,
+            plan_label="KÔMA Founders",
+            is_founder=True,
+            grant_id=str(grant.id),
+            contract_protocol=getattr(terms, "protocol", None) if terms is not None else None,
+            components=({"kind": "base_plan", "code": str(grant.cohort_code), "amount": f"{expected_amount:.2f}"},),
+        )
+
+    if terms is not None:
+        billing_amount = Decimal(str(terms.billing_amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        fixed_monthly = getattr(terms, "fixed_monthly_price", None)
+        annual_eq = getattr(terms, "annual_monthly_equivalent", None)
+        if canonical_cycle == "annual":
+            monthly_eq = (
+                Decimal(str(annual_eq)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                if annual_eq is not None
+                else (billing_amount / Decimal("12")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            )
+        else:
+            monthly_eq = (
+                Decimal(str(fixed_monthly)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                if fixed_monthly is not None
+                else billing_amount
+            )
+        return ResolvedSubscriptionPrice(
+            amount=billing_amount,
+            monthly_equivalent=monthly_eq,
+            billing_cycle=canonical_cycle,
+            source="contract_terms",
+            plan_code=plan_code,
+            plan_label=plan_labels.get(plan_code, f"Kôma {plan_code.capitalize()}"),
+            is_founder=False,
+            contract_protocol=getattr(terms, "protocol", None),
+            components=({"kind": "base_plan", "code": plan_code, "amount": f"{billing_amount:.2f}"},),
+        )
+
+    if str(getattr(restaurant, "billing_mode", "") or "").strip().lower() != "legacy":
+        raise ValueError(
+            "Tenant de assinatura sem aceite comercial ou grant Founders vinculado; "
+            "a cobrança não pode usar preço de catálogo."
+        )
+
+    if canonical_cycle == "annual":
+        legacy_amount = legacy_v25_annual_total(restaurant.plano)
+        legacy_eq = (legacy_amount / Decimal("12")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    else:
+        legacy_amount = legacy_v25_monthly_price(restaurant.plano)
+        legacy_eq = legacy_amount
+
+    return ResolvedSubscriptionPrice(
+        amount=legacy_amount,
+        monthly_equivalent=legacy_eq,
+        billing_cycle=canonical_cycle,
+        source="legacy_v25",
+        plan_code=plan_code,
+        plan_label=plan_labels.get(plan_code, f"Kôma {plan_code.capitalize()}"),
+        is_founder=False,
+        components=({"kind": "base_plan", "code": f"legacy_{plan_code}", "amount": f"{legacy_amount:.2f}"},),
+    )

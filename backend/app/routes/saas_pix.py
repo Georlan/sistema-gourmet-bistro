@@ -17,9 +17,11 @@ from ..models import Restaurante
 from ..saas_billing_models import SaaSSubscription
 from ..security import get_current_user
 from ..services.billing_service import (
+    FounderPriceConflictError,
     contract_billing_terms,
     contract_fixed_billing_required,
     get_billing_setup,
+    resolve_tenant_subscription_price,
     tenant_commercial_terms,
     upsert_billing_setup,
 )
@@ -227,32 +229,31 @@ def _administrator(user=Depends(get_current_user)):
 
 
 def _subscription_amount(db: Session, subscription: SaaSSubscription, restaurante_id: int) -> Decimal:
-    """Resolve valor do Pix SaaS pelo contrato do tenant, nunca pelo catálogo atual."""
-    restaurant = db.query(Restaurante).filter(Restaurante.id == restaurante_id).one_or_none()
-    if restaurant is None:
-        raise HTTPException(404, "Restaurante não encontrado.")
-
+    """Resolve valor do Pix SaaS preservando grant Founders e contrato aceito."""
     try:
-        terms = tenant_commercial_terms(db, restaurante_id)
+        resolved = resolve_tenant_subscription_price(
+            db,
+            restaurante_id,
+            subscription=subscription,
+            terms_loader=tenant_commercial_terms,
+        )
+    except FounderPriceConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(
             409,
             "Os termos comerciais contratados estão indisponíveis para gerar a cobrança.",
         ) from exc
-    if terms is not None:
-        return terms.billing_amount.quantize(_MONEY_QUANTUM)
-
-    if str(getattr(restaurant, "billing_mode", "") or "").strip().lower() != "legacy":
+    except ValueError as exc:
+        msg = str(exc)
+        if "não encontrado" in msg.lower():
+            raise HTTPException(404, "Restaurante não encontrado.") from exc
         raise HTTPException(
             409,
             "Tenant de assinatura sem aceite comercial vinculado; "
             "a cobrança não pode usar preço legado.",
-        )
-
-    cycle = str(subscription.billing_cycle or "monthly").strip().lower()
-    if cycle in {"annual", "anual"}:
-        return legacy_v25_annual_total(restaurant.plano)
-    return legacy_v25_monthly_price(restaurant.plano)
+        ) from exc
+    return resolved.amount.quantize(_MONEY_QUANTUM)
 
 
 def _pix_reference(restaurante_id: int, due_at: dt.datetime) -> str:
@@ -433,8 +434,26 @@ def generate_or_get_subscription_pix(
         raise HTTPException(404, "Assinatura não encontrada.")
     payment_method = str(subscription.payment_method_type or "").strip().lower()
     provider_name = str(subscription.provider or "").strip().lower()
-    if payment_method not in {"pix", "manual_pix"} and provider_name != "manual_pix":
+    if payment_method not in {"pix", "manual_pix", "hosted_invoice"} and provider_name != "manual_pix":
         raise HTTPException(409, "Esta assinatura não utiliza Pix.")
+
+    from ..services.saas_billing_provider import resolve_active_saas_provider
+    active_provider = resolve_active_saas_provider()
+    if (provider_name == "asaas" or active_provider == "asaas") and provider_name != "manual_pix":
+        from ..services.saas_asaas import SaasAsaasError, default_saas_asaas_service
+        from ..services.saas_asaas_billing import ensure_asaas_invoice_charge
+
+        if default_saas_asaas_service.is_configured():
+            payer_email = str(getattr(user, "email", "") or "").strip().lower()
+            try:
+                return ensure_asaas_invoice_charge(
+                    db,
+                    restaurant_id=restaurante_id,
+                    payer_email=payer_email,
+                    billing_type="PIX",
+                )
+            except SaasAsaasError as exc:
+                raise HTTPException(exc.status_code or 502, str(exc)) from exc
 
     now = dt.datetime.now(dt.timezone.utc)
     due_at = _as_utc(subscription.current_period_end) or _as_utc(subscription.trial_ends_at)
@@ -605,7 +624,7 @@ def generate_subscription_manual_pix(
         raise HTTPException(404, "Assinatura não encontrada.")
     payment_method = str(subscription.payment_method_type or "").strip().lower()
     provider_name = str(subscription.provider or "").strip().lower()
-    if payment_method not in {"pix", "manual_pix"} and provider_name != "manual_pix":
+    if payment_method not in {"pix", "manual_pix", "hosted_invoice"} and provider_name != "manual_pix":
         raise HTTPException(409, "Esta assinatura não utiliza Pix.")
 
     now = dt.datetime.now(dt.timezone.utc)

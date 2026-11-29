@@ -343,6 +343,7 @@ def test_webhook_signatures_replay_window_and_payload_limits():
             "/payments/webhooks/mercado-pago",
             "/payments/webhooks/mercado-pago/acc-1",
             "/api/integrations/saas-billing/mercado-pago/webhook",
+            "/api/integrations/saas-billing/asaas/webhook",
             "/api/integrations/saas-pix/mercado-pago/webhook",
         ):
             assert client.post(url, content=oversized, headers={"Content-Type": "application/json"}).status_code == 413

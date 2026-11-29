@@ -22,6 +22,7 @@ def test_webhooks_reject_oversized_payloads_with_413(monkeypatch):
             "/payments/webhooks/mercado-pago",
             "/payments/webhooks/mercado-pago/acc-1",
             "/api/integrations/saas-billing/mercado-pago/webhook",
+            "/api/integrations/saas-billing/asaas/webhook",
             "/api/integrations/saas-pix/mercado-pago/webhook",
             "/api/internal/support/availability-event",
         ):
