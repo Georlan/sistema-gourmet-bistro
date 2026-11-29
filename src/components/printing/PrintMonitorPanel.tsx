@@ -362,6 +362,7 @@ function ScopedPrintMonitorPanel({
   const monitorData = monitorSnapshot?.scope === connectionScope ? monitorSnapshot.data : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const firstMonitorReadPending = !monitorData && !error;
   const [actionMessage, setActionMessage] = useState('');
   const [actionSuccessful, setActionSuccessful] = useState<boolean | null>(null);
   const requestingCommandRef = useRef(false);
@@ -1349,8 +1350,8 @@ function ScopedPrintMonitorPanel({
           ) : (
             <PrintWorkspaceEmpty
               asset="print-queue-v1"
-              title={!monitorData ? 'Fila não disponível' : queueTotal > 0 || hasPrintingProblems ? 'Sem detalhes dos trabalhos' : 'Nenhum trabalho aguardando'}
-              detail={!monitorData ? 'Ainda não foi possível consultar os trabalhos de impressão.' :
+              title={firstMonitorReadPending ? 'Consultando fila de impressão…' : !monitorData ? 'Fila não disponível' : queueTotal > 0 || hasPrintingProblems ? 'Sem detalhes dos trabalhos' : 'Nenhum trabalho aguardando'}
+              detail={firstMonitorReadPending ? undefined : !monitorData ? 'Ainda não foi possível consultar os trabalhos de impressão.' :
                 queueTotal > 0 || hasPrintingProblems ? 'A contagem acima está disponível, mas a lista não foi retornada.' :
                   undefined}
             />
@@ -1446,8 +1447,8 @@ function ScopedPrintMonitorPanel({
           ) : (
             <PrintWorkspaceEmpty
               asset="print-history-v1"
-              title={!monitorData ? 'Histórico não disponível' : historyJobs.length ? 'Nenhum trabalho corresponde aos filtros.' : 'Nenhum trabalho registrado hoje'}
-              detail={!monitorData ? 'Ainda não foi possível consultar os registros de impressão.' :
+              title={firstMonitorReadPending ? 'Consultando impressões de hoje…' : !monitorData ? 'Histórico não disponível' : historyJobs.length ? 'Nenhum trabalho corresponde aos filtros.' : 'Nenhum trabalho registrado hoje'}
+              detail={firstMonitorReadPending ? undefined : !monitorData ? 'Ainda não foi possível consultar os registros de impressão.' :
                 historyJobs.length ? (historyAtLimit ? `A busca cobre as ${historyLimit} impressões mais recentes de hoje.` : 'Altere a busca ou o filtro para ver outros resultados.') : 'Os envios e as falhas aparecem aqui quando saem da fila.'}
             />
           )}
