@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { verifyWindowsPrintRelease, verifyWindowsPrintPackage, windowsPrintDownloadUrl } from '../src/components/printing/windowsPrintRelease';
+import { compareWindowsPrintVersions, resolveWindowsPrintReleaseConfig, verifyWindowsPrintRelease, verifyWindowsPrintPackage, windowsPrintDownloadUrl } from '../src/components/printing/windowsPrintRelease';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const key = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
@@ -49,4 +49,22 @@ test('local package verification checks actual bytes against the signed digest',
   assert.equal(await verifyWindowsPrintPackage(new Blob([bytes]), verified), true);
   assert.equal(await verifyWindowsPrintPackage(new Blob([bytes + 'tampered']), verified), false);
   assert.equal(await verifyWindowsPrintPackage(new Blob([]), verified), false);
+});
+
+test('default is the signed official pin; partial or explicitly disabled overrides fail closed', async () => {
+  const official = await verifyWindowsPrintRelease(resolveWindowsPrintReleaseConfig({}));
+  assert.ok(official);
+  assert.equal(official.repository, 'Georlan/koma-print-distribution');
+  assert.equal(await verifyWindowsPrintRelease(resolveWindowsPrintReleaseConfig({ repository: '' })), null);
+  assert.equal(await verifyWindowsPrintRelease(resolveWindowsPrintReleaseConfig({ repository: config.repository })), null);
+  assert.deepEqual(await verifyWindowsPrintRelease(resolveWindowsPrintReleaseConfig(config)), release);
+});
+
+test('version check compares numeric components and never asserts an unrecognized upgrade', () => {
+  assert.equal(compareWindowsPrintVersions('2026.11.24.2', '2026.11.24.10'), -1);
+  assert.equal(compareWindowsPrintVersions('2026.12.01.1', '2026.11.29.1'), 1);
+  assert.equal(compareWindowsPrintVersions('2026.11.24.1', '2026.11.24.1'), 0);
+  assert.equal(compareWindowsPrintVersions('2026.11.24.1-beta', '2026.11.24.1'), null);
+  assert.equal(compareWindowsPrintVersions(undefined, '2026.11.24.1'), null);
+  assert.equal(compareWindowsPrintVersions('2026.11.24.9999999999999999999999', '2026.11.24.1'), null);
 });

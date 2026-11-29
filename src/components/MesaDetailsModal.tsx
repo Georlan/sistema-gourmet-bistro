@@ -4,6 +4,7 @@ import { splitOrdersByLaunch } from '../domain/orderLots';
 import { buildLaunchIdentityMap, getOrderCheckId, type LaunchIdentityMap, type TableFamilySnapshot } from '../domain/orderIdentity';
 import { deriveTableOperationalState } from '../domain/operationalState';
 import { API_BASE_URL } from '../config/api';
+import { createPrintActionRequests, postOrderReprint } from '../utils/printActionRequest';
 import { getOperationalAccessToken, getOperatorAccessToken } from '../utils/authSession';
 
 /**
@@ -37,6 +38,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = (props) => {
     onPrintKitchenLaunch,
     onTransferItems,
   } = props;
+  const [orderReprintRequests] = React.useState(createPrintActionRequests);
   const [launchIdentities, setLaunchIdentities] = React.useState<LaunchIdentityMap>({});
   // A check with no launch still occupies the table. Compute table facts from
   // the original checks, before the consumption view splits them into launches.
@@ -116,14 +118,13 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = (props) => {
         }
         const token = currentAuthToken();
         if (!token) throw new Error('Sessão expirada. Entre novamente para imprimir.');
-        const response = await fetch(
+        const response = await postOrderReprint(
+          orderReprintRequests,
+          token,
           `${API_BASE_URL}/comandas/lancamentos/${launchId}/reimprimir?mesa_id=${table.id}`,
-          {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}` },
-          },
+          { Authorization: `Bearer ${token}` },
         );
-        if (!response.ok) {
+        if (response && !response.ok) {
           const detail = await response.json().catch(() => null);
           throw new Error(detail?.detail || 'Não foi possível reimprimir este pedido.');
         }

@@ -127,7 +127,19 @@ INSTALAR-KOMA-WINDOWS.cmd
 ```
 
 Para atualizar, obtenha o **ZIP da versão nova**, extraia todo o conteúdo
-em pasta própria e execute `ATUALIZAR-KOMA-WINDOWS.cmd`.
+em pasta própria e abra o mesmo `INSTALAR-KOMA-WINDOWS.cmd`. O instalador
+reconhece o agente anterior, mantém configuração, pareamento e diário local e
+confirma a nova versão pelo sinal de conexão. Não é necessário desinstalar.
+`ATUALIZAR-KOMA-WINDOWS.cmd` continua disponível para compatibilidade.
+
+Se o Agendador mostrar que o agente está executando ou enfileirado, o
+instalador mantém o anterior. Ele não pode provar se um cupom acabou de entrar
+na impressora. A tarefa “Pronta” ou “Desabilitada” diz apenas que o processo
+local não está executando; não comprova que a fila do KÔMA está drenada.
+Confira a fila no Caixa, atualize fora da operação e não finalize a tarefa
+à força. Se o agente permanecer ativo, peça uma parada segura ao suporte e
+só depois abra o mesmo instalador.
+
 Para desinstalar preservando o pareamento, execute
 `DESINSTALAR-KOMA-WINDOWS.cmd`. Não faça `irm ... | iex` nem baixe
 arquivos da branch `main` por URL pública.

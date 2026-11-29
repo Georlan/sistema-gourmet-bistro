@@ -7,6 +7,7 @@ import {
   Usb
 } from 'lucide-react';
 import { parseBackendTimestamp } from '../../utils/dateTime';
+import { createPrintActionRequests, PRINT_ACTION_UNCONFIRMED } from '../../utils/printActionRequest';
 import { useLocalPrintAgent } from './useLocalPrintAgent';
 import { WindowsPrintDownload } from './WindowsPrintDownload';
 
@@ -25,6 +26,8 @@ interface DetectedPrinter {
   connected?: boolean;
   spp?: boolean;
   dispatchable?: boolean;
+  detected_paper_width_mm?: 58 | 80 | null;
+  paper_detection_source?: 'model_hint' | 'unknown' | null;
 }
 
 interface PrinterEndpointReport {
@@ -109,6 +112,7 @@ interface PrintJobHistory {
   delayed: boolean;
   is_reprint: boolean;
   can_reprint: boolean;
+  can_retry?: boolean;
 }
 
 interface PrintMonitorResponse {
@@ -165,7 +169,6 @@ interface PrintMonitorPanelProps {
   testInProgress?: boolean;
   children?: React.ReactNode | ((context: { activePaperWidthMm?: number }) => React.ReactNode);
   setupSlot?: React.ReactNode;
-  advancedTestsSlot?: React.ReactNode | ((context: { localAgentId: string | null }) => React.ReactNode);
 }
 
 type DiagnosticTone = 'success' | 'warning' | 'danger' | 'neutral';
@@ -221,6 +224,15 @@ function jobActivityTimestamp(job: PrintJobHistory): number {
 function friendlyDocumentType(value: string): string {
   if (value === 'producao') return 'Produção';
   return value.replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase());
+}
+
+function friendlyPrintFailure(error: string | null) {
+  const detail = (error || '').toLowerCase();
+  if (/offline|desconectad|não conectad|indisponível|not found|não encontrad/.test(detail)) {
+    return 'Confira a conexão e se a impressora está ligada.';
+  }
+  if (/paper|papel/.test(detail)) return 'Confira o papel e a tampa da impressora.';
+  return 'Confira a impressora e se esta via saiu no papel.';
 }
 
 function friendlyQueueOrigin(job: PrintJobHistory): string {
@@ -342,10 +354,14 @@ function ScopedPrintMonitorPanel({
   testInProgress = false,
   children,
   setupSlot,
-  advancedTestsSlot,
   connectionScope,
 }: PrintMonitorPanelProps & { connectionScope: string }) {
   const isMobileClient = isMobileClientDevice();
+  const clientNavigator = typeof navigator === 'undefined' ? undefined
+    : navigator as Navigator & { userAgentData?: { platform?: string } };
+  const isWindowsClient = Boolean(!isMobileClient && clientNavigator
+    && !/Windows Phone/i.test(clientNavigator.userAgent)
+    && (clientNavigator.userAgentData?.platform === 'Windows' || /Windows NT/i.test(clientNavigator.userAgent)));
   const activeScopeRef = useRef(connectionScope);
   const monitorRequestRef = useRef<AbortController | null>(null);
   const latestValidMonitorRef = useRef<PrintMonitorResponse | null>(null);
@@ -370,8 +386,16 @@ function ScopedPrintMonitorPanel({
   const [expiredCommandId, setExpiredCommandId] = useState<string | null>(null);
   const [startingAgent, setStartingAgent] = useState(false);
   const startingAgentRef = useRef(false);
-  const [reprintingId, setReprintingId] = useState<string | null>(null);
-  const reprintingRequestRef = useRef(false);
+  const [printActionRequests] = useState(createPrintActionRequests);
+  const [busyPrintJobIds, setBusyPrintJobIds] = useState<ReadonlySet<string>>(() => new Set());
+  const recoveringJobIdsRef = useRef(new Set<string>());
+  const markPrintJobsBusy = (jobIds: string[], busy: boolean) => {
+    setBusyPrintJobIds(current => {
+      const next = new Set(current);
+      jobIds.forEach(jobId => { if (busy) next.add(jobId); else next.delete(jobId); });
+      return next;
+    });
+  };
   const [showAllQueue, setShowAllQueue] = useState(false);
   const [showAllHistory, setShowAllHistory] = useState(false);
   const viewId = useId();
@@ -415,6 +439,7 @@ function ScopedPrintMonitorPanel({
       const response = await fetch(`${apiBaseUrl}/api/print-agents/monitor?limit=20`, {
         headers: authHeaders,
         signal: request.signal,
+        cache: 'no-store',
       });
       const data = await response.json();
       if (!ownsRequest() || request.signal.aborted) return;
@@ -437,9 +462,12 @@ function ScopedPrintMonitorPanel({
   // with the same values must not restart the coordinator.
   }, [apiBaseUrl, connectionScope]);
 
-  const { invalidate: refreshMonitor, pollIfIdle } = useIdleReconciliation({
+  const { invalidateNow: refreshMonitor, pollIfIdle } = useIdleReconciliation({
     isWsConnected,
     eventName: 'koma_print_monitor_refresh',
+    // WebSocket hints share one short coalescing window. A successful local
+    // action can request immediate reconciliation through the same reader.
+    eventCoalesceMs: 75,
     // An offline agent cannot emit an event: preserve freshness of its status.
     healthyIntervalMs: 30_000,
     refresh: loadMonitor,
@@ -877,46 +905,49 @@ function ScopedPrintMonitorPanel({
   };
 
   const requestReprint = async (job: PrintJobHistory) => {
-    if (reprintingRequestRef.current) return;
-    const confirmed = window.confirm(
-      `Reimprimir ${job.reference || friendlyDocumentType(job.document_type)} de ${formatDate(job.created_at)}?`
-    );
-    if (!confirmed || reprintingRequestRef.current) return;
-    reprintingRequestRef.current = true;
-    setReprintingId(job.id);
+    const label = job.reference || friendlyDocumentType(job.document_type);
+    const confirmed = window.confirm(printActionRequests.isUnconfirmed(job.id)
+      ? `A resposta anterior para ${label} não chegou. Conferir a mesma solicitação sem gerar uma nova via?`
+      : `Reimprimir ${label} de ${formatDate(job.created_at)}?`);
+    if (!confirmed) return;
+    const attempt = printActionRequests.begin(job.id);
+    if (!attempt) return;
+    markPrintJobsBusy([job.id], true);
     setReprintFeedback(null);
+    let definitive = false;
     try {
       const response = await fetch(
         `${apiBaseUrl}/api/print-agents/jobs/${job.id}/reprint`,
         {
           method: 'POST',
-          headers: {
-            ...authHeaders,
-            'Content-Type': 'application/json'
-          }
-        }
+          headers: { ...authHeaders, 'Idempotency-Key': attempt.key },
+        },
       );
       const data = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new Error(data?.detail || 'Não foi possível solicitar a reimpressão.');
+      if (!response.ok && response.status >= 400 && response.status < 500) {
+        definitive = true;
+        if (activeScopeRef.current === connectionScope) {
+          setReprintFeedback(data?.detail || 'Não foi possível solicitar a reimpressão.');
+        }
+        return;
       }
+      const reused = response.ok && (data?.status === 'already_queued' || data?.status === 'already_requested');
+      const created = data?.status === 'created';
+      definitive = response.ok && (reused || created);
       if (activeScopeRef.current !== connectionScope) return;
-      setReprintFeedback(data?.status === 'already_queued' || data?.status === 'already_requested'
+      setReprintFeedback(reused
         ? 'Essa impressão já foi solicitada. Nenhuma cópia extra foi enviada.'
-        : data?.status === 'created'
+        : created && definitive
           ? 'Segunda via solicitada. Veja o andamento na fila acima.'
-          : 'A resposta não confirmou a segunda via. Confira a fila antes de tentar novamente.');
+          : PRINT_ACTION_UNCONFIRMED);
       refreshMonitor();
-    } catch (requestError) {
+    } catch {
       if (activeScopeRef.current !== connectionScope) return;
-      setReprintFeedback(
-        requestError instanceof Error
-          ? requestError.message
-          : 'Não foi possível solicitar a reimpressão.'
-      );
+      setReprintFeedback(PRINT_ACTION_UNCONFIRMED);
+      refreshMonitor();
     } finally {
-      reprintingRequestRef.current = false;
-      setReprintingId(null);
+      attempt.finish(definitive);
+      if (activeScopeRef.current === connectionScope) markPrintJobsBusy([job.id], false);
     }
   };
 
@@ -952,52 +983,58 @@ function ScopedPrintMonitorPanel({
       setSettingPrimaryAgentId(null);
     }
   };
-  const failedJobs = useMemo(() => {
-    if (!localAgentId) return [];
-    return monitorData?.queue_jobs?.filter(
-      job => (
-        job.agent_id === localAgentId
-        && job.status === 'failed'
-        && job.can_reprint
-      )
-    ) || [];
-  }, [localAgentId, monitorData]);
+  const isRetryableFailedJob = (job: PrintJobHistory) =>
+    job.status === 'failed' && (job.can_retry ?? job.can_reprint);
 
-  const handleRetryFailedJobs = async () => {
-    if (failedJobs.length === 0) return;
+  const failedJobs = monitorData?.queue_jobs?.filter(isRetryableFailedJob) || [];
+
+  const handleRetryFailedJobs = async (jobs: PrintJobHistory[] = failedJobs) => {
+    const targets = jobs.filter(job => isRetryableFailedJob(job) && !recoveringJobIdsRef.current.has(job.id));
+    const jobIds = [...new Set(targets.map(job => job.id))];
+    if (jobIds.length === 0) return;
+    // O agente pode ter enviado ao spooler antes de uma falha/queda de comunicação.
+    const label = targets.length === 1
+      ? targets[0].reference || friendlyDocumentType(targets[0].document_type)
+      : `${targets.length} impressões com falha`;
     if (!window.confirm(
-      `Recuperar ${failedJobs.length} impressão(ões) com falha?`
+      `Tentar novamente: ${label}? Confira primeiro se a via saiu no papel. O KÔMA não tem como confirmar isso; tentar de novo pode gerar outra cópia.`,
     )) return;
-    setReprintingId('batch');
+    jobIds.forEach(jobId => recoveringJobIdsRef.current.add(jobId));
+    markPrintJobsBusy(jobIds, true);
     try {
       const response = await fetch(
         `${apiBaseUrl}/api/print-agents/jobs/retry-batch`,
         {
           method: 'POST',
-          headers: {
-            ...authHeaders,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({job_ids: failedJobs.map(job => job.id)})
-        }
+          headers: { ...authHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ job_ids: jobIds }),
+        },
       );
       const data = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new Error(data?.detail || 'Não foi possível recuperar a fila.');
+      if (!response.ok || !Array.isArray(data?.retried_job_ids)) {
+        throw new Error(typeof data?.detail === 'string'
+          ? data.detail
+          : 'O servidor não confirmou a recuperação. Confira a fila e o papel antes de tentar novamente.');
       }
-      setActionSuccessful(true);
-      const recoveredCount = data?.retried_job_ids?.length || 0;
-      setActionMessage(recoveredCount === 1 ? '1 impressão voltou para a fila.' : `${recoveredCount} impressões voltaram para a fila.`);
+      if (activeScopeRef.current !== connectionScope) return;
+      const recoveredCount = data.retried_job_ids.length;
+      setActionSuccessful(recoveredCount > 0 ? true : null);
+      setActionMessage(recoveredCount === 1
+        ? '1 impressão voltou para a fila.'
+        : recoveredCount > 1
+          ? `${recoveredCount} impressões voltaram para a fila.`
+          : 'Nenhuma impressão foi reenviada. Confira a situação atual na fila.');
       refreshMonitor();
     } catch (requestError) {
+      if (activeScopeRef.current !== connectionScope) return;
       setActionSuccessful(false);
-      setActionMessage(
-        requestError instanceof Error
-          ? requestError.message
-          : 'Não foi possível recuperar a fila.'
-      );
+      setActionMessage(requestError instanceof Error && !(requestError instanceof TypeError)
+        ? requestError.message
+        : 'O servidor não confirmou a recuperação. Confira a fila e o papel antes de tentar novamente.');
+      refreshMonitor();
     } finally {
-      setReprintingId(null);
+      jobIds.forEach(jobId => recoveringJobIdsRef.current.delete(jobId));
+      if (activeScopeRef.current === connectionScope) markPrintJobsBusy(jobIds, false);
     }
   };
 
@@ -1038,7 +1075,11 @@ function ScopedPrintMonitorPanel({
       return {
         tone: 'warning',
         title: 'KÔMA Print não identificado neste aparelho',
-        detail: isMobileClient ? 'Prepare a impressão para conectar o aplicativo deste celular.' : 'Se já instalou, prepare a conexão. Para uma nova instalação, consulte o download abaixo.'
+        detail: isMobileClient
+          ? 'Prepare a impressão para conectar o aplicativo deste celular.'
+          : isWindowsClient
+            ? 'Se já instalou, prepare a conexão. Para uma nova instalação, consulte o download abaixo.'
+            : 'Abra o KÔMA Print neste computador e prepare a conexão.'
       };
     }
     if (!hasOnlineAgent) {
@@ -1138,6 +1179,7 @@ function ScopedPrintMonitorPanel({
   }, [
     commandRunning,
     isMobileClient,
+    isWindowsClient,
     localAgentId,
     localAgentResolved,
     localConnection.status,
@@ -1263,7 +1305,7 @@ function ScopedPrintMonitorPanel({
                     !localAgentId
                       ? 'Este computador ainda não foi identificado pelo KÔMA Print'
                       : hasReadyPrinter
-                        ? 'Enviar um cupom real para a impressora deste computador'
+                        ? 'Enviar um teste curto para a impressora deste computador'
                         : hasDispatchablePrinter
                           ? 'A impressora Bluetooth será conectada somente durante o envio'
                           : 'Conecte ou configure uma impressora primeiro'
@@ -1278,7 +1320,7 @@ function ScopedPrintMonitorPanel({
               )}
             </div>
           </div>
-          {!isMobileClient && <WindowsPrintDownload
+          {isWindowsClient && <WindowsPrintDownload
             localAgentIdentified={Boolean(localAgentId)}
             installedVersion={localAgents.find(agent => agent.agent_id === localAgentId)?.printer_diagnostics?.agent_version}
           />}
@@ -1305,11 +1347,11 @@ function ScopedPrintMonitorPanel({
                   {delayedJobsCount > 0 && `${delayedJobsCount} há mais de ${delayMinutes} min`}
                 </span>}
                 {failedJobs.length > 0 && (
-                  <button type="button" id="btn-retry-failed-print-jobs" disabled={Boolean(reprintingId)}
+                  <button type="button" id="btn-retry-failed-print-jobs" disabled={failedJobs.every(job => busyPrintJobIds.has(job.id))}
                     onClick={() => void handleRetryFailedJobs()}
                     style={{ minHeight: 44 }}
                     className="min-h-11 rounded-lg border border-koma-border px-3 text-sm font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50">
-                    Tentar de novo neste aparelho
+                    Tentar novamente as falhas
                   </button>
                 )}
               </div>
@@ -1329,13 +1371,26 @@ function ScopedPrintMonitorPanel({
                       <span className="block break-words text-xs leading-4 text-koma-muted">
                         {job.destination} · {friendlyDocumentType(job.document_type)} · {friendlyQueueOrigin(job)}{job.status !== 'failed' && job.age_seconds != null ? ` · há ${formatAge(job.age_seconds)}` : ''}
                       </span>
-                      {job.last_error && displayStatus !== 'failed' && (
-                        <span className="mt-1 block text-xs font-medium text-rose-700 dark:text-rose-300">O envio não foi concluído.</span>
+                      {displayStatus === 'failed' && (
+                        <span className="mt-1 block text-xs font-medium text-rose-700 dark:text-rose-300">
+                          {friendlyPrintFailure(job.last_error)}
+                        </span>
                       )}
                     </div>
                     <span className={`inline-flex w-fit max-w-[6.5rem] rounded-md px-2 py-0.5 text-xs leading-5 font-semibold sm:max-w-none ${STATUS_STYLES[displayStatus] || STATUS_STYLES.cancelled}`}>
                       {STATUS_LABELS[displayStatus] || displayStatus}
                     </span>
+                    {isRetryableFailedJob(job) && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRetryFailedJobs([job])}
+                        aria-label={`Tentar novamente: ${job.reference || friendlyDocumentType(job.document_type)}`}
+                        disabled={busyPrintJobIds.has(job.id)}
+                        className="col-span-2 min-h-11 justify-self-end rounded-lg border border-koma-border px-3 text-sm font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50 sm:col-span-1"
+                      >
+                        {busyPrintJobIds.has(job.id) ? 'Reenviando…' : 'Tentar novamente'}
+                      </button>
+                    )}
                   </li>
                 );
               })}
@@ -1416,21 +1471,31 @@ function ScopedPrintMonitorPanel({
 
                     </div>
                     <div className="col-start-2 row-start-1 text-right sm:col-auto sm:row-auto">
-                      {job.can_reprint ? (
+                      {job.status !== 'failed' && job.can_reprint ? (
                         <div className="flex flex-wrap justify-end gap-1.5">
                           <button
                             type="button"
-                            onClick={() => void requestReprint(job)}
+                            onClick={event => { if (event.detail < 2) void requestReprint(job); }}
                             style={{ minHeight: 44 }}
-                            disabled={reprintingId === job.id}
+                            disabled={busyPrintJobIds.has(job.id)}
                             className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-koma-border bg-koma-raised px-3 py-1 text-sm font-semibold text-koma-foreground transition hover:border-[var(--koma-action-bg)] disabled:opacity-50 cursor-pointer"
                           >
-                            {reprintingId === job.id
+                            {busyPrintJobIds.has(job.id)
                               ? <RefreshCw size={10} className="animate-spin" />
                               : null}
                             Reimprimir
                           </button>
                         </div>
+                      ) : isRetryableFailedJob(job) ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleRetryFailedJobs([job])}
+                          aria-label={`Tentar novamente: ${job.reference || friendlyDocumentType(job.document_type)}`}
+                          disabled={busyPrintJobIds.has(job.id)}
+                          className="min-h-11 rounded-lg border border-koma-border px-3 text-sm font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50"
+                        >
+                          {busyPrintJobIds.has(job.id) ? 'Reenviando…' : 'Tentar novamente'}
+                        </button>
                       ) : null}
                     </div>
                   </li>
@@ -1506,6 +1571,16 @@ function ScopedPrintMonitorPanel({
                     )
                   )) || null;
                   const paperWidthMm = Number(endpoint?.options?.paper_width_mm || 0);
+                  const detectedWidthMm = printer.paper_detection_source === 'model_hint'
+                    ? printer.detected_paper_width_mm
+                    : null;
+                  const paperLabel = paperWidthMm > 0
+                    ? `Papel em uso: ${paperWidthMm} mm`
+                    : detectedWidthMm
+                      ? `Modelo indica ${detectedWidthMm} mm`
+                      : printer.paper_detection_source === 'unknown'
+                        ? 'Largura não identificada'
+                        : null;
                   const physicallyPresent = Boolean(
                     printer.present === true || printer.available === true
                   );
@@ -1546,9 +1621,9 @@ function ScopedPrintMonitorPanel({
                           <span className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${badge.badgeClass}`}>
                             {badge.label}
                           </span>
-                          {paperWidthMm > 0 && (
+                          {paperLabel && (
                             <span className="rounded-full border border-koma-border bg-koma-raised px-2 py-0.5 text-xs font-bold text-koma-muted">
-                              Papel {paperWidthMm} mm
+                              {paperLabel}
                             </span>
                           )}
                           {printer.is_default && (
@@ -1782,7 +1857,6 @@ function ScopedPrintMonitorPanel({
           </div>
           <div className="space-y-2 px-3.5 pb-3 pt-2.5 sm:px-5">
             {typeof children === 'function' ? children({ activePaperWidthMm }) : children}
-            {typeof advancedTestsSlot === 'function' ? advancedTestsSlot({ localAgentId }) : advancedTestsSlot}
           </div>
         </section>
       </div>

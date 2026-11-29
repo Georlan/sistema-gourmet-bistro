@@ -8,6 +8,7 @@ import './components/shared/operationalHeader.css';
 import './components/shared/operationalWorkspace.css';
 import './components/mesas/waiterOperational.css';
 import { snapshotFetch } from './utils/snapshotFetch';
+import { createPrintActionRequests, postOrderReprint } from './utils/printActionRequest';
 import { fetchCaixaConfiguracoes } from './utils/caixaConfigClient';
 import { invalidateCardapioDigitalConfigCache } from './components/caixa/online-menu/cardapioDigitalConfigClient';
 import { invalidateOnlineOrdersControlCache } from './components/caixa/online-menu/onlineOrdersControlClient';
@@ -1575,12 +1576,16 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     }
   };
 
+  const orderReprintRequests = useRef<ReturnType<typeof createPrintActionRequests> | null>(null);
+  orderReprintRequests.current ??= createPrintActionRequests();
   const handlePrintKitchenLaunch = async (lancamentoId: string) => {
-    const response = await fetch(`${API_BASE_URL}/comandas/lancamentos/${lancamentoId}/reimprimir`, {
-      method: 'POST',
-      headers: getAuthHeaders()
-    });
-    if (!response.ok) {
+    const response = await postOrderReprint(
+      orderReprintRequests.current!,
+      operationalScopeKey,
+      `${API_BASE_URL}/comandas/lancamentos/${lancamentoId}/reimprimir`,
+      getAuthHeaders(),
+    );
+    if (response && !response.ok) {
       const err = await response.json();
       throw new Error(err.detail || "Erro ao reimprimir lote");
     }

@@ -158,6 +158,16 @@ def instances():
     return int(result.stdout.strip())
 
 
+def instance_guids():
+    result = run_ps(
+        "$s = New-Object -ComObject Schedule.Service; $s.Connect(); "
+        r"$instances = $s.GetFolder('\').GetTask('KomaPrintAgent').GetInstances(0); "
+        "$ids = @(for ($i = 1; $i -le $instances.Count; $i++) { "
+        "[string]$instances.Item($i).InstanceGuid }); ConvertTo-Json -InputObject $ids -Compress"
+    )
+    return json.loads(result.stdout)
+
+
 def wait_for(label, test, seconds=45):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -221,17 +231,25 @@ def synthesize_package(archive, directory, fixture_url, version):
     pairing = directory / "print-agent" / "pairing.py"
     source = pairing.read_text(encoding="utf-8")
     pairing.write_text(
-        re.sub(r"https://(?:[A-Za-z0-9-]+\.)+(?:app|br|com)", fixture_url, source),
+        re.sub(r"https://(?:[A-Za-z0-9-]+\.)+(?:app|br|com)", fixture_url, source)
+        + f"\n\ndef pair_agent():\n    save_stored_token({TOKEN!r}, {AGENT_ID!r})\n    return {TOKEN!r}\n",
         encoding="utf-8",
     )
     return directory / "print-agent" / "install-windows.ps1"
 
 
 def launch(installer, *, update=False, fails=False):
-    script = f"& {quote(installer)}" + (" -Update" if update else "")
-    result = run_ps(script, timeout=180, check=not fails)
-    if fails and result.returncode == 0:
-        raise AssertionError("O instalador declarou sucesso quando deveria falhar")
+    # Use the exact .cmd entrypoint the operator opens, from an extracted ZIP.
+    wrapper = installer.parents[1] / (
+        "ATUALIZAR-KOMA-WINDOWS.cmd" if update else "INSTALAR-KOMA-WINDOWS.cmd"
+    )
+    result = subprocess.run(
+        ["cmd.exe", "/d", "/c", "call", str(wrapper)],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=180,
+    )
+    if (result.returncode != 0) != fails:
+        raise AssertionError(f"Unexpected installer exit {result.returncode}\n{result.stdout}\n{result.stderr}")
     return result
 
 
@@ -317,7 +335,7 @@ def main():
         subprocess.run([sys.executable, str(ROOT / "scripts" / "package_print_agent.py"),
                         "--output", str(original_zip)], check=True)
         installers = {
-            version: synthesize_package(original_zip, sandbox / version, url, version)
+            version: synthesize_package(original_zip, sandbox / ("Windows candidate " + version), url, version)
             for version in (OLD, NEW, REJECTED, EXITED)
         }
         output = sandbox / "tickets"
@@ -352,16 +370,23 @@ def main():
         assert len(first_outputs) == 1
         assert "Fixture old-ticket" in (output / next(iter(first_outputs))).read_text(encoding="utf-8")
 
-        rejected_busy = launch(installers[NEW], update=True, fails=True)
-        assert "ainda pode estar processando cupons" in rejected_busy.stderr + rejected_busy.stdout
+        running_before_update = instance_guids()
+        assert len(running_before_update) == 1
+        rejected_busy = launch(installers[NEW], fails=True)
+        busy_output = rejected_busy.stderr + rejected_busy.stdout
+        assert "Instalacao existente identificada" in busy_output
+        assert "ainda pode estar processando cupons" in busy_output
         assert task() == original_task and instances() == 1 and not backend.count("accepts", NEW)
+        assert instance_guids() == running_before_update  # The refused update did not restart the daemon.
         assert not marker.exists()
         assert journal_row(journal, "old-ticket") == ("old-ticket", "printed", 1)
         print("PASS: atualização ocupada recusada; tarefa anterior continuou ativa", flush=True)
 
         stop_disposable_agent()
         started = time.time()
-        launch(installers[NEW], update=True)
+        upgraded = launch(installers[NEW])
+        assert "Instalacao existente identificada" in upgraded.stdout
+        assert "Nova versao em execucao com conexao confirmada" in upgraded.stdout
         wait_for("heartbeat novo posterior à troca", lambda: fresh_status(status_file, NEW, started))
         new_task = task()
         assert new_task and new_task[0] == "Running" and new_task[1] != original_task[1] and instances() == 1
@@ -379,10 +404,28 @@ def main():
 
         stop_disposable_agent()
         restarted = time.time()
-        run_ps("Start-ScheduledTask -TaskName KomaPrintAgent")
-        wait_for("heartbeat fresco após reinício da tarefa", lambda: fresh_status(status_file, NEW, restarted))
+        run_ps("Start-Process -FilePath 'koma-print://start'")
+        wait_for("heartbeat fresco após acionamento pelo protocolo local", lambda: fresh_status(status_file, NEW, restarted))
         assert task() == new_task and instances() == 1
         print("PASS: reinício da tarefa e deduplicação no diário. Sem reiniciar a VM.", flush=True)
+
+        stop_disposable_agent()
+        # Repair a pre-existing installed task with lost synthetic pairing,
+        # using the same installer rather than uninstalling. Only the
+        # pairing backend in this package is synthetic.
+        token_file.unlink()
+        repaired_at = time.time()
+        repaired = launch(installers[NEW])
+        assert "Conectando este computador ao restaurante" in repaired.stdout
+        wait_for("heartbeat após novo pareamento sintético", lambda: fresh_status(status_file, NEW, repaired_at))
+        assert read_json(token_file).get("agent_token") == TOKEN
+        assert read_json(token_file).get("agent_id") == AGENT_ID
+        assert journal_row(journal, "old-ticket") == ("old-ticket", "printed", 1)
+        assert journal_row(journal, "new-ticket") == ("new-ticket", "printed", 1)
+        new_task = task()
+        assert new_task and new_task[0] == "Running" and instances() == 1
+        before_token = token_file.read_bytes()
+        print("PASS: mesmo instalador refez o vínculo sintético sem reinstalação destrutiva", flush=True)
 
         stop_disposable_agent()
         rollback = launch(installers[EXITED], update=True, fails=True)

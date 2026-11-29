@@ -194,7 +194,11 @@ jobs:
                       add_group(["e2e/tenant-suspension-idle.spec.ts"])
 
               if f.startswith("src/components/printing/"):
-                  add_group(["e2e/print-local-connection.spec.ts"])
+                  add_group([
+                      "e2e/print-local-connection.spec.ts",
+                      "e2e/print-action-identities.spec.ts",
+                      "e2e/print-live-queue.spec.ts",
+                  ])
 
               if f.startswith(("src/components/relatorios/", "src/components/caixa/reports/")):
                   add_group(["e2e/reports-practical.spec.ts"])
@@ -365,6 +369,8 @@ jobs:
             e2e/onboarding-first-client-ux.spec.ts \
             e2e/installed-pwa-auth-persistence.spec.ts \
             e2e/print-local-connection.spec.ts \
+            e2e/print-action-identities.spec.ts \
+            e2e/print-live-queue.spec.ts \
             e2e/reports-practical.spec.ts \
             e2e/direct-pix.spec.ts \
             e2e/pagbank-connect.spec.ts \

@@ -1,3 +1,5 @@
+import published from "./windowsPrintPublishedRelease.json";
+
 /** Signed, version-specific distribution metadata. No arbitrary remote commands. */
 export interface WindowsPrintRelease {
   version: string;
@@ -10,11 +12,29 @@ export interface WindowsPrintRelease {
 
 export type ReleaseConfig = { repository?: string; publicKey?: string; envelope?: string };
 
+// The checked-in pin is public trust data for an already published release.
+// Never combine a partly configured deployment override with that trust data.
+export function resolveWindowsPrintReleaseConfig(override: ReleaseConfig): ReleaseConfig {
+  if (Object.values(override).some(value => value !== undefined)) return override;
+  return { repository: published.repository, publicKey: published.publicKey, envelope: JSON.stringify(published.envelope) };
+}
+
 const repoPattern = /^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/;
 const tagPattern = /^print-agent-[0-9]+-[a-f0-9]{12}$/;
 const versionPattern = /^20\d{2}\.\d{2}\.\d{2}\.\d+$/;
 const shaPattern = /^[a-f0-9]{64}$/;
 const sourcePattern = /^[a-f0-9]{40}$/;
+
+export function compareWindowsPrintVersions(installed: string | undefined, offered: string): -1 | 0 | 1 | null {
+  if (!installed || !versionPattern.test(installed) || !versionPattern.test(offered)) return null;
+  const left = installed.split('.').map(Number);
+  const right = offered.split('.').map(Number);
+  if (![...left, ...right].every(Number.isSafeInteger)) return null;
+  for (let index = 0; index < left.length; index++) {
+    if (left[index] !== right[index]) return left[index] < right[index] ? -1 : 1;
+  }
+  return 0;
+}
 
 function decodeBase64(value: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(value), char => char.charCodeAt(0));

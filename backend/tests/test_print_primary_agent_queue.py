@@ -559,7 +559,7 @@ def test_retry_failed_jobs_preserves_targeted_agent():
             restaurante_id=1,
             document_type="producao",
             destination="COZINHA",
-            source_type="teste_extremo_cardapio",
+            source_type="teste_impressao",
             source_id="failed-tgt",
             payload_text="Teste",
             status="failed",
