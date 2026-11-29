@@ -129,7 +129,10 @@ não desinstale e não apague arquivos locais. Procure o suporte KÔMA. O
 instalador não tenta recuperar automaticamente uma troca interrompida antes da
 confirmação, nem altera a fila ou as credenciais durante a verificação.
 
-## Transferir a mesma impressora para outro computador
+## Troca integral de computador: procedimento de manutenção
+
+A troca integral não é exibida no Caixa. Ela permanece uma operação de
+manutenção autorizada, não uma etapa de instalação ou atualização.
 
 Use a troca completa somente se nenhuma outra impressora do KÔMA depender
 do PC antigo. O sistema bloqueia o desligamento de um principal com mais
@@ -147,8 +150,8 @@ ou journal entre máquinas.
    instalação principal está sem comunicação. Estar offline, sozinho, **não**
    prova que o serviço parou, nem que a fila física está vazia.
 3. Conecte a impressora no PC novo, pareie com o restaurante correto e
-   confirme o equipamento local no Caixa. Abra **Impressoras → Transferir
-   impressão para cá**, assinale a confirmação e conclua. O KÔMA recusa
+   confirme o equipamento local no Caixa. Solicite a manutenção autorizada
+   depois de conferir as precondições. O KÔMA recusa
    trocar de computador se o antigo ainda aparece conectado, há trabalho
    aberto atribuído a ele, há ação local pendente ou o novo não informa
    uma impressora pronta para receber trabalhos.

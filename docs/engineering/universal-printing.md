@@ -172,7 +172,7 @@ esses fluxos devem criar `PrintIntent` e passar pelo `PrintingApplicationService
   nova via. Aceite pelo spooler não confirma papel; preservar journal,
   credenciais e a rota anterior para reversão.
 
-- **Transferência entre computadores (Caixa → Impressoras):** a primeira fase
+- **Troca integral de computador (manutenção autorizada, fora do Caixa):** a primeira fase
   é operacional, com parada segura e conferência das filas KÔMA/Windows;
   não há parada remota. A segunda usa `POST /api/print-agents/transfer-primary`
   com o principal esperado e o novo destino pronto no mesmo restaurante.
@@ -180,7 +180,7 @@ esses fluxos devem criar `PrintIntent` e passar pelo `PrintingApplicationService
   transferir trabalhos atribuídos ou repetir o que já foi enviado.
   Locks coordenam a transferência com pareamento, troca de papel, heartbeat
   e reserva concorrente. Uma confirmação repetida não altera o resultado.
-  O novo pareamento é obrigatório para voltar. Ver [procedimento Windows](../operations/onboarding/windows-printing.md#transferir-a-mesma-impressora-para-outro-computador).
+  O novo pareamento é obrigatório para voltar. Ver [procedimento Windows](../operations/onboarding/windows-printing.md#troca-integral-de-computador-procedimento-de-manutenção).
 
 ## Histórico da migração
 
