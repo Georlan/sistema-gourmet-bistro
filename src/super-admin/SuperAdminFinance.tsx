@@ -19,6 +19,8 @@ type Finance = {
   period: string;
   received: string;
   net_received?: string;
+  gateway_fees_total?: string;
+  net_received_after_gateway?: string;
   outstanding: string;
   mrr_contracted?: string;
   mrr_by_plan?: Record<string, string>;
@@ -199,7 +201,9 @@ export function SuperAdminFinance({ tenants = [] }: { tenants?: Tenant[] }) {
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {[
               ['MRR contratado', data.mrr_contracted != null ? formatCurrency(Number(data.mrr_contracted)) : 'Não calculado'],
-              ['Recebido no mês', formatCurrency(Number(data.received))],
+              ['Recebido no mês (bruto)', formatCurrency(Number(data.received))],
+              ['Taxas do gateway', formatCurrency(Number(data.gateway_fees_total ?? 0))],
+              ['Recebido líquido (pós-gateway)', formatCurrency(Number(data.net_received_after_gateway ?? data.net_received ?? data.received))],
               ['Em aberto na competência', formatCurrency(Number(data.outstanding))],
               ['Custos informados', formatCurrency(Number(data.known_costs))],
               ['Resultado registrado', data.recorded_result === null ? 'Custos incompletos' : formatCurrency(Number(data.recorded_result))],
