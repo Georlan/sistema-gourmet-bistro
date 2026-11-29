@@ -238,17 +238,33 @@ function Get-KomaRecoveryInstance($root, $candidateDir) {
     [string]$running.Item(1).InstanceGuid
 }
 
+function Get-KomaSha256Hash([string]$path) {
+    # Use .NET directly: the public Windows installer cannot assume that the
+    # Microsoft.PowerShell.Utility cmdlet Get-FileHash was installed/loaded.
+    $stream = [IO.File]::OpenRead($path)
+    try {
+        $sha256 = [Security.Cryptography.SHA256]::Create()
+        try {
+            [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace("-", "")
+        } finally {
+            $sha256.Dispose()
+        }
+    } finally {
+        $stream.Dispose()
+    }
+}
+
 function Get-KomaRecoveryFileHashes($root, $candidateDir, $runtimeFiles, [switch]$VerifyStaged) {
     $hashes = @{}
     foreach ($name in $runtimeFiles) {
-        $hash = (Get-FileHash -LiteralPath (Join-Path $root $name) -Algorithm SHA256).Hash
-        if ($VerifyStaged -and $hash -cne (Get-FileHash -LiteralPath (Join-Path (Join-Path $candidateDir "staged") $name) -Algorithm SHA256).Hash) {
+        $hash = Get-KomaSha256Hash (Join-Path $root $name)
+        if ($VerifyStaged -and $hash -cne (Get-KomaSha256Hash (Join-Path (Join-Path $candidateDir "staged") $name))) {
             throw "Os arquivos ativos nao correspondem ao candidato do KOMA Print."
         }
         $hashes[$name] = $hash
     }
     foreach ($name in @(".venv\pyvenv.cfg", ".venv\Scripts\python.exe", ".venv\Scripts\pythonw.exe")) {
-        $hashes[$name] = (Get-FileHash -LiteralPath (Join-Path $candidateDir $name) -Algorithm SHA256).Hash
+        $hashes[$name] = Get-KomaSha256Hash (Join-Path $candidateDir $name)
     }
     $hashes
 }

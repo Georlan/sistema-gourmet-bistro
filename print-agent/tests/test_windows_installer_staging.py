@@ -354,7 +354,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile(
     $env:KOMA_POWERSHELL_TEST_INSTALLER, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
 foreach ($name in @('Write-KomaActivationMarker', 'Complete-KomaConfirmedActivation',
-  'Get-KomaCandidateVersion', 'Get-KomaRecoveryFileHashes', 'Assert-KomaRecoveryFileHashes')) {
+  'Get-KomaCandidateVersion', 'Get-KomaSha256Hash', 'Get-KomaRecoveryFileHashes', 'Assert-KomaRecoveryFileHashes')) {
     $fn = $ast.Find({ param($node)
        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     }, $true)
@@ -385,6 +385,14 @@ $files = @('api_client.py', 'main.py')
 $fakeVenv = @('.venv\pyvenv.cfg', '.venv\Scripts\python.exe', '.venv\Scripts\pythonw.exe')
 $marker = Join-Path $root '.activation-pending.json'
 New-Item -ItemType Directory -Force -Path $root, $staged | Out-Null
+function Get-FileHash { throw 'This fixture has no Get-FileHash cmdlet' }
+$empty = Join-Path $root 'witness-empty'
+[IO.File]::WriteAllBytes($empty, [byte[]]@())
+if ((Get-KomaSha256Hash $empty) -cne 'E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855') {
+    throw 'Incorrect SHA-256 computation'
+}
+# The installer must not retain an open stream after checking the file.
+[IO.File]::Delete($empty)
 Set-Content -LiteralPath (Join-Path $root 'api_client.py') -Value 'AGENT_VERSION = "2026.11.29.3"'
 Set-Content -LiteralPath (Join-Path $root 'main.py') -Value 'synthetic candidate'
 foreach ($name in $files) { Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $staged $name) }
@@ -408,7 +416,7 @@ if ($global:scenario -ne 'pending') {
 if ($global:scenario -eq 'tampered') {
     Set-Content -LiteralPath (Join-Path $root 'main.py') -Value 'synthetic tampered bytes'
 }
-$before = (Get-FileHash -LiteralPath $marker).Hash
+$before = Get-KomaSha256Hash $marker
 $failed = $false
 try {
     Complete-KomaConfirmedActivation $marker $root 'KomaPrintAgent' 'mock-status' $files 'mock-protocol'
@@ -419,7 +427,7 @@ try {
 if ($global:scenario -eq 'confirmed') {
     if ($failed -or (Test-Path -LiteralPath $marker)) { throw 'Confirmed recovery did not complete' }
 } else {
-    if (-not $failed -or (Get-FileHash -LiteralPath $marker).Hash -ne $before) {
+    if (-not $failed -or (Get-KomaSha256Hash $marker) -ne $before) {
         throw 'Ambiguous change must preserve marker'
     }
 }
