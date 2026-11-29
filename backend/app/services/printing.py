@@ -580,6 +580,7 @@ def enqueue_print_job(
     payload_text: str,
     idempotency_key: str,
     printing_allowed: Optional[bool] = None,
+    monitor_reprint: bool = False,
 ) -> Optional[PrintJob]:
     allowed = _printing_allowed(db, restaurante_id) if printing_allowed is None else printing_allowed
     if not allowed:
@@ -596,7 +597,9 @@ def enqueue_print_job(
     # automática sair ou após alteração/movimentação de itens. Coalesce
     # somente cópias idênticas da mesma reimpressão, sem suprimir documentos
     # distintos (p.ex., diferentes fragmentos de um pedido dividido).
-    if source_type.strip().casefold() == "reimpressao" and document_type == "producao":
+    if monitor_reprint or (
+        source_type.strip().casefold() == "reimpressao" and document_type == "producao"
+    ):
         if db.get_bind().dialect.name == "postgresql":
             # Serializa requisições concorrentes da mesma via/tenant, sem
             # bloquear pedidos de outros restaurantes.
@@ -623,7 +626,11 @@ def enqueue_print_job(
                 PrintJob.restaurante_id == restaurante_id,
                 PrintJob.document_type == document_type,
                 PrintJob.destination == destination,
-                PrintJob.source_type == "reimpressao",
+                # Cópias do monitor preservam o tipo da fonte histórica.
+                or_(
+                    PrintJob.source_type == "reimpressao",
+                    PrintJob.idempotency_key.startswith("reprint:"),
+                ),
                 PrintJob.source_id == str(source_id),
                 PrintJob.payload_text == payload_text.replace("\x00", "\\x00"),
                 or_(

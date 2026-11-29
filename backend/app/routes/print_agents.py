@@ -32,6 +32,7 @@ from ..database import (
 )
 from ..models import PrintJob, PrintAgentToken, Restaurante, Usuario
 from ..security import ensure_permission, get_current_user, require_permission
+from ..services.printing import enqueue_print_job
 from ..websocket_manager import manager
 from ..timezone_utils import OPERATIONAL_TIMEZONE
 
@@ -3261,7 +3262,7 @@ def request_reprint(
     db: Session = Depends(get_db)
 ):
     """
-    Gera um novo PrintJob de reimpressão manual com idempotency_key nova.
+    Reimprime a via histórica, reutilizando uma cópia manual em curso ou recente.
     """
     rest_id = current_restaurante_id.get()
     original_job = db.query(PrintJob).filter(
@@ -3283,23 +3284,28 @@ def request_reprint(
     timestamp_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S%f")
     new_idempotency_key = f"reprint:{original_job.id}:{timestamp_str}"
 
-    reprint_job = PrintJob(
+    reprint_job = enqueue_print_job(
+        db,
         restaurante_id=rest_id,
         document_type=original_job.document_type,
         destination=original_job.destination,
         source_type=original_job.source_type,
         source_id=original_job.source_id,
         payload_text=original_job.payload_text,
-        status="pending",
-        idempotency_key=new_idempotency_key
+        idempotency_key=new_idempotency_key,
+        # Mantém o contrato existente: permissão de administração e uma via
+        # retida do próprio tenant, sem reinterpretar a impressão histórica.
+        printing_allowed=True,
+        monitor_reprint=True,
     )
-
-    db.add(reprint_job)
-    db.commit()
-    _schedule_print_monitor_refresh(background_tasks, rest_id)
-
-    return {
-        "status": "created",
+    assert reprint_job is not None
+    created = reprint_job.idempotency_key == new_idempotency_key
+    response = {
+        "status": "created" if created else "already_queued",
         "new_job_id": reprint_job.id,
-        "idempotency_key": new_idempotency_key
+        "idempotency_key": reprint_job.idempotency_key,
     }
+    db.commit()
+    if created:
+        _schedule_print_monitor_refresh(background_tasks, rest_id)
+    return response

@@ -1153,6 +1153,8 @@ export function PrintMonitorPanel({
   const hasPrintingProblems = failedToday > 0 || failedJobs.length > 0 || delayedJobsCount > 0;
 
   const historyJobs = monitorData?.history_jobs ?? [];
+  const historyLimit = monitorData?.history_limit || 20;
+  const historyAtLimit = historyJobs.length >= historyLimit;
   const query = historyQuery.trim().toLocaleLowerCase('pt-BR');
   const filteredHistory = historyJobs.filter(job => {
     const displayStatus = job.display_status || job.status;
@@ -1329,7 +1331,7 @@ export function PrintMonitorPanel({
         <section id={`${viewId}-history`} className="overflow-hidden rounded-2xl border border-koma-border bg-koma-panel" aria-labelledby={`${viewId}-history-heading`}>
           <div className="bg-koma-card px-3.5 py-2.5 sm:px-5">
             <h4 id={`${viewId}-history-heading`} className="font-display text-xl leading-tight font-semibold tracking-tight text-koma-foreground">Impressões de hoje</h4>
-            {monitorData && historyJobs.length >= (monitorData.history_limit || 20) && <p className="mt-0.5 text-xs text-koma-muted">Mostrando até {monitorData.history_limit || 20} registros recentes.</p>}
+            {historyAtLimit && <p className="mt-0.5 text-xs text-koma-muted">Mostrando até {historyLimit} registros recentes.</p>}
           </div>
           {historyJobs.length > 0 && (
             <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,6rem)] items-end gap-2 border-t border-koma-border px-3.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(8rem,10rem)] sm:px-5">
@@ -1417,7 +1419,7 @@ export function PrintMonitorPanel({
               asset="print-history-v1"
               title={!monitorData ? 'Histórico não disponível' : historyJobs.length ? 'Nenhum trabalho corresponde aos filtros.' : 'Nenhum trabalho registrado hoje'}
               detail={!monitorData ? 'Ainda não foi possível consultar os registros de impressão.' :
-                historyJobs.length ? 'Altere a busca ou o filtro para ver outros resultados.' : 'Os envios e as falhas aparecem aqui quando saem da fila.'}
+                historyJobs.length ? (historyAtLimit ? `A busca cobre as ${historyLimit} impressões mais recentes de hoje.` : 'Altere a busca ou o filtro para ver outros resultados.') : 'Os envios e as falhas aparecem aqui quando saem da fila.'}
             />
           )}
         </section>

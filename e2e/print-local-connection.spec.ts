@@ -416,7 +416,7 @@ test('missing monitor data is never presented as an empty queue or history', asy
 test('search finds older rows without opening an inner tab or expanding recent prints', async ({ page }) => {
   const { writes } = await setup(page, 'denied');
   const now = new Date().toISOString();
-  const historyJobs = Array.from({ length: 8 }, (_, idx) => ({
+  const historyJobs = Array.from({ length: 20 }, (_, idx) => ({
     id: `qa-${idx}`, source_type: 'order', document_type: 'producao', status: 'printed',
     display_status: 'spooler_accepted', created_at: now, printed_at: now,
     reference: `Pedido de teste ${200 + idx}`, order_number: String(200 + idx), table_number: '3',
@@ -428,14 +428,16 @@ test('search finds older rows without opening an inner tab or expanding recent p
   await page.reload();
   const history = page.getByRole('region', { name: 'Impressões de hoje' });
   await expect(history.getByText('Pedido de teste 200', { exact: true })).toBeVisible();
-  await expect(history.getByText('Pedido de teste 207', { exact: true })).toHaveCount(0);
+  await expect(history.getByText('Pedido de teste 219', { exact: true })).toHaveCount(0);
   const searchbox = history.getByRole('searchbox');
-  await searchbox.fill('207');
-  await expect(history.getByText('Pedido de teste 207', { exact: true })).toBeVisible();
+  await searchbox.fill('219');
+  await expect(history.getByText('Pedido de teste 219', { exact: true })).toBeVisible();
   await expect(history.getByRole('button', { name: 'Reimprimir' })).toHaveCount(1);
+  await searchbox.fill('9999');
+  await expect(history.getByText('A busca cobre as 20 impressões mais recentes de hoje.')).toBeVisible();
   await searchbox.clear();
   await history.getByRole('button', { name: 'Ver mais impressões' }).click();
-  await expect(history.getByText('Pedido de teste 207', { exact: true })).toBeVisible();
+  await expect(history.getByText('Pedido de teste 219', { exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Fila de impressão' })).toBeVisible();
   expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
 });
