@@ -78,9 +78,18 @@ status de fila não substitui confirmação física.
 
 ## Atualizar futuramente
 
-Faça fora do turno, com fila conferida e cliente avisado. Baixe a **nova versão** do ZIP na distribuição pública oficial
-ou receba o ZIP do suporte; valide o SHA-256 do arquivo, extraia todo o conteúdo e use o mesmo usuário Windows.
-Execute `ATUALIZAR-KOMA-WINDOWS.cmd` a partir da nova pasta extraída.
+Faça fora do turno, com fila conferida e cliente avisado. Baixe a **nova versão**
+do ZIP na distribuição pública oficial ou receba o ZIP do suporte; valide o
+SHA-256, extraia todo o conteúdo e use o mesmo usuário do Windows. Abra
+`INSTALAR-KOMA-WINDOWS.cmd` na nova pasta, tanto para instalar quanto para
+atualizar. Não desinstale o agente anterior.
+
+O agente deve estar efetivamente parado. “Pronta” ou “Desabilitada” no
+Agendador não prova que não existem trabalhos pendentes ou de aceite incerto
+no Caixa. Não use “Finalizar tarefa” ou outra parada forçada. Se o agente
+permanece ativo, preserve a instalação e combine uma parada segura com o
+suporte antes de repetir o mesmo instalador.
+
 Depois execute:
 
 ```powershell

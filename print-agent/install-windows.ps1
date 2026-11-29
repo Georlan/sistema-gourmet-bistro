@@ -152,7 +152,7 @@ function Assert-KomaTaskIdle($task) {
     if ($task -and [string]$task.State -notin @("Ready", "Disabled")) {
         # Versoes antigas nao confirmam que terminaram de entregar ao spooler.
         # Interromper o processo aqui pode repetir impressao de aceite incerto.
-        throw "O KOMA Print ainda pode estar processando cupons. A versao atual continuou instalada. Solicite ao suporte uma atualizacao em janela segura."
+        throw "O KOMA Print ainda pode estar processando cupons. A versao atual foi preservada. Nao desinstale nem encerre a tarefa a forca; solicite ao suporte uma parada segura e abra este mesmo instalador novamente."
     }
 }
 
@@ -225,11 +225,7 @@ function Lock-KomaWorker($workerLockPath) {
     }
 }
 
-if ($Update) {
-    Write-Host "[KOMA] Preparando a atualizacao do Koma Print Agent..."
-} else {
-    Write-Host "[KOMA] Preparando a impressao neste computador..."
-}
+Write-Host "[KOMA] Preparando a impressao neste computador..."
 
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 $installLock = $null
@@ -237,6 +233,7 @@ $workerLock = $null
 $workerLockPath = Join-Path $credentialsDir "agent.lock"
 $candidateDir = $null
 $existingTask = $null
+$isUpgrade = $false
 $oldTaskXml = $null
 $taskChanged = $false
 $filesMayHaveChanged = $false
@@ -273,6 +270,12 @@ try {
     $expectedVersion = Get-KomaCandidateVersion $stagedSource
 
     $existingTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    $isUpgrade = [bool]($Update -or $existingTask -or (
+        Test-Path -LiteralPath (Join-Path $installDir "main.py") -PathType Leaf
+    ))
+    if ($isUpgrade) {
+        Write-Host "[KOMA] Instalacao existente identificada. Nao e preciso desinstalar."
+    }
     Assert-KomaTaskIdle $existingTask
     # Record the attempt before touching the task or replacing any active files.
     Write-KomaActivationMarker $activationMarker $candidateDir $expectedVersion
@@ -306,8 +309,8 @@ try {
     }
 
     if ($workerLock) { $workerLock.Dispose(); $workerLock = $null }
-    $hasStoredConfig = (Test-Path (Join-Path $installDir "config.json")) -or (Test-Path $credentialsFile)
-    if (-not $existingTask -and -not $hasStoredConfig) {
+    $hasStoredCredentials = Test-Path -LiteralPath $credentialsFile -PathType Leaf
+    if (-not $hasStoredCredentials) {
         Write-Host "[KOMA] Conectando este computador ao restaurante..."
         Push-Location $installDir
         try {
@@ -405,7 +408,12 @@ try {
 $protocolLauncher = Join-Path $installDir "koma-print-launcher.vbs"
 $protocolScript = @'
 Set shell = CreateObject("WScript.Shell")
-shell.Run "schtasks.exe /Run /TN ""KomaPrintAgent""", 0, False
+Set files = CreateObject("Scripting.FileSystemObject")
+launcher = files.BuildPath(files.GetParentFolderName(WScript.ScriptFullName), "koma-print-launcher.ps1")
+systemShell = shell.ExpandEnvironmentStrings("%SystemRoot%") & "\System32\WindowsPowerShell\v1.0\powershell.exe"
+quote = Chr(34)
+' The browser protocol arguments are intentionally not read or forwarded.
+shell.Run quote & systemShell & quote & " -NoProfile -ExecutionPolicy Bypass -File " & quote & launcher & quote, 0, False
 '@
 Set-Content -Path $protocolLauncher -Value $protocolScript -Encoding ASCII -Force
 
@@ -417,7 +425,7 @@ New-Item -Force $commandKey | Out-Null
 Set-Item -Path $commandKey -Value ("wscript.exe `"{0}`" `"%1`"" -f $protocolLauncher)
 
 Write-Host ""
-if ($Update) {
+if ($isUpgrade) {
     Write-Host "[OK] Nova versao em execucao com conexao confirmada pelo KOMA. Confira a impressora no Caixa."
 } else {
     Write-Host "[OK] Impressao instalada e configurada para iniciar automaticamente em segundo plano."
