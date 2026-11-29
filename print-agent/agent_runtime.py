@@ -4,11 +4,12 @@ import logging
 from logging.handlers import RotatingFileHandler
 import errno
 import os
+import sys
 import json
 import re
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from pairing import credentials_path
 
@@ -73,6 +74,25 @@ def agent_status_path():
     return credentials_path().with_name("status.json")
 
 
+def managed_windows_runtime_id(executable, local_app_data):
+    """Return an opaque local identity only for the managed Windows layout."""
+    if not local_app_data:
+        return None
+    candidate = PureWindowsPath(executable)
+    if candidate.name.lower() not in {"pythonw.exe", "python.exe"}:
+        return None
+    root = PureWindowsPath(local_app_data) / "KomaPrintAgent" / "runtimes"
+    if not root.is_absolute() or not candidate.is_absolute():
+        return None
+    try:
+        runtime_id, venv, scripts, _ = candidate.relative_to(root).parts
+    except ValueError:
+        return None
+    if venv.lower() != ".venv" or scripts.lower() != "scripts":
+        return None
+    return runtime_id if re.fullmatch(r"[0-9a-f]{32}", runtime_id) else None
+
+
 class AgentStatus:
     """Allowlisted status written atomically by the installed daemon."""
 
@@ -80,6 +100,10 @@ class AgentStatus:
         self.version = version
         self.path = path if path is not None else agent_status_path()
         self.last_contact = None
+        self.runtime_id = (
+            managed_windows_runtime_id(sys.executable, os.environ.get("LOCALAPPDATA"))
+            if sys.platform == "win32" else None
+        )
         self._last = None
         self._warned = False
 
@@ -98,6 +122,8 @@ class AgentStatus:
             "updated_at": now,
             "last_contact_at": self.last_contact,
         }
+        if self.runtime_id is not None:
+            payload["runtime_id"] = self.runtime_id
         tmp = None
         try:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

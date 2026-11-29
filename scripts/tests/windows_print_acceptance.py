@@ -150,6 +150,21 @@ def task():
     return [info["state"], info["executable"]]
 
 
+def assert_current_limited_scheduled_task():
+    result = run_ps(
+        "$all = @(Get-ScheduledTask -TaskName KomaPrintAgent -ErrorAction Stop); "
+        "$owner = [string]$all[0].Principal.UserId; "
+        "$current = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; "
+        "$sid = if ($owner -match '^S-1-') { $owner } else { "
+        "([Security.Principal.NTAccount]::new($owner)).Translate([Security.Principal.SecurityIdentifier]).Value }; "
+        "@{ count = $all.Count; limited = ([string]$all[0].Principal.RunLevel -eq 'Limited'); "
+        "interactive = ([string]$all[0].Principal.LogonType -eq 'Interactive'); "
+        "owner = ($sid -eq $current) } | ConvertTo-Json -Compress"
+    )
+    assert json.loads(result.stdout) == {"count": 1, "limited": True, "interactive": True, "owner": True}
+    assert instances() == 1
+
+
 def instances():
     result = run_ps(
         "$s = New-Object -ComObject Schedule.Service; $s.Connect(); "
@@ -196,7 +211,7 @@ def fresh_status(path, version, after, state="connected"):
             and float(value.get("last_contact_at") or 0) > after)
 
 
-def synthesize_package(archive, directory, fixture_url, version):
+def synthesize_package(archive, directory, fixture_url, version, *, halt_after_confirmation=False):
     with ZipFile(archive) as wrapped:
         wrapped.extractall(directory)
 
@@ -235,7 +250,17 @@ def synthesize_package(archive, directory, fixture_url, version):
         + f"\n\ndef pair_agent():\n    save_stored_token({TOKEN!r}, {AGENT_ID!r})\n    return {TOKEN!r}\n",
         encoding="utf-8",
     )
-    return directory / "print-agent" / "install-windows.ps1"
+    installer = directory / "print-agent" / "install-windows.ps1"
+    if halt_after_confirmation:
+        source = installer.read_text(encoding="utf-8")
+        boundary = "    Register-KomaLocalProtocol $installDir $protocolRoot\n"
+        assert source.count(boundary) == 1
+        # Hard-stop only this disposable installer process after the marker's
+        # durable write. The previous agent was already idle; leave the candidate
+        # task and synthetic journal untouched.
+        installer.write_text(source.replace(boundary, "    Stop-Process -Id $PID -Force\n" + boundary),
+                             encoding="utf-8")
+    return installer
 
 
 def launch(installer, *, update=False, fails=False):
@@ -434,16 +459,38 @@ def main():
 
         stop_disposable_agent()
         started = time.time()
-        upgraded = launch(installers[NEW])
-        assert "Instalacao existente identificada" in upgraded.stdout
-        assert "Nova versao em execucao com conexao confirmada" in upgraded.stdout
-        wait_for("heartbeat novo posterior à troca", lambda: fresh_status(status_file, NEW, started))
+        interrupted = synthesize_package(original_zip, sandbox / "Windows interrupted candidate", url, NEW,
+                                         halt_after_confirmation=True)
+        launch(interrupted, fails=True)
+        confirmed = read_json(marker)
+        assert confirmed.get("phase") == "confirmed" and confirmed.get("version") == NEW
+        assert confirmed["contact"] > int(started)
+        healthy_runtime = read_json(status_file).get("runtime_id")
+        assert healthy_runtime and healthy_runtime == confirmed["runtime"]
         new_task = task()
         assert new_task and new_task[0] == "Running" and new_task[1] != original_task[1] and instances() == 1
-        assert backend.count("accepts", NEW) >= 1 and not marker.exists()
+        assert_current_limited_scheduled_task()
+        runtime_before = instance_guids()
+        assert len(runtime_before) == 1
+        # Corrupt only a copy of the recovery proof, never the running files.
+        # Fail closed despite a matching heartbeat and a valid Scheduler task.
+        bad_marker = dict(confirmed, hashes=dict(confirmed["hashes"], **{"main.py": "0" * 64}))
+        write_json(marker, bad_marker)
+        bad_bytes = marker.read_bytes()
+        refused = launch(installers[NEW], fails=True)
+        assert "Os arquivos do ambiente confirmado mudaram" in refused.stdout + refused.stderr
+        assert marker.read_bytes() == bad_bytes and instance_guids() == runtime_before
+        write_json(marker, confirmed)
+        recovering = time.time()
+        completed = launch(installers[NEW])
+        assert "Ativacao anterior confirmada com novo sinal do KOMA, sem reiniciar o agente" in completed.stdout
+        assert fresh_status(status_file, NEW, int(recovering))
+        assert instance_guids() == runtime_before and task() == new_task
+        assert_current_limited_scheduled_task()
+        assert backend.count("accepts", NEW) >= 2 and not marker.exists()
         assert config_file.read_bytes() == before_cfg and token_file.read_bytes() == before_token
         assert journal_row(journal, "old-ticket") == ("old-ticket", "printed", 1)
-        print("PASS: troca ociosa com versão e heartbeat novos, preservando estado local", flush=True)
+        print("PASS: interrupção pós-confirmação, recusa de hash alterado e retomada do mesmo agente", flush=True)
 
         backend.enqueue("old-ticket")
         wait_for("replay confirmado", lambda: backend.count("completions", (NEW, "old-ticket")) >= 1)

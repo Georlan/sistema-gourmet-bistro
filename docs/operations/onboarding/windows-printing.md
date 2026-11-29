@@ -115,3 +115,16 @@ falhar, guardar erro e corrigir a causa antes de repetir; não apagar credenciai
 4. Agente antigo/erro de dependências: atualizar pelo ZIP novo validado e repetir diagnóstico/teste.
 5. Job pendente/falho: guardar ID, hora, estado e erro. Confira se houve papel antes de reimprimir pela ação do painel; não apagar jobs, journal ou credenciais.
 6. Sem recuperação: seguir [incidentes](../first-client-incident-response.md); registrar bloqueio, responsável e prazo. Logs compartilhados devem ter segredos/dados pessoais removidos.
+
+
+### Se a instalação for interrompida
+
+Abra novamente o mesmo instalador. Se a troca já tinha sido confirmada antes da
+interrupção, ele verifica os arquivos instalados, a única tarefa em execução e
+um novo sinal de conexão da mesma versão. Com essas evidências, finaliza a
+preparação sem reiniciar o agente.
+
+Se o instalador não puder comprovar essa etapa, não encerre o agente à força,
+não desinstale e não apague arquivos locais. Procure o suporte KÔMA. O
+instalador não tenta recuperar automaticamente uma troca interrompida antes da
+confirmação, nem altera a fila ou as credenciais durante a verificação.

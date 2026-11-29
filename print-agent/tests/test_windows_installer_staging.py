@@ -140,7 +140,7 @@ def test_windows_transaction_faults_preserve_existing_data(
     # preserving the real staging, active task guard, backup and rollback paths.
     script = INSTALLER.read_text(encoding="utf-8")
     bootstrap_start = script.index("$pythonCommand = Get-Command py")
-    bootstrap_stop = script.index("$requiredFiles = @(", bootstrap_start)
+    bootstrap_stop = script.index("# Validar arquivos antes de preparar o ambiente candidato.", bootstrap_start)
     script = script[:bootstrap_start] + "$pythonCommand = $null\n" + script[bootstrap_stop:]
     preflight = "Install-KomaCandidate $pythonCommand $stagedSource $venvDir"
     assert script.count(preflight) == 1
@@ -255,12 +255,12 @@ def test_new_runtime_remains_available_to_windows_launcher_and_support():
 
 def test_activation_does_not_report_success_from_scheduler_alone():
     script = INSTALLER.read_text(encoding="utf-8")
-    assert 'Start-ScheduledTask -TaskName $taskName\n    Wait-KomaActivation' in script
+    assert 'Start-ScheduledTask -TaskName $taskName\n    $runtimeId = ' in script
     assert script.index('Wait-KomaActivation $taskName $statusPath') < script.index('$activated = $true')
     assert script.index('Write-KomaActivationMarker $activationMarker') < script.index('Disable-ScheduledTask -TaskName')
     assert '[IO.File]::Move($temp, $markerPath)' in script
     assert '$stream.Flush($true)' in script
-    assert '$activationMarked -and ($activated -or $restoreSafe)' in script
+    assert '$activationMarked -and -not $activated -and $restoreSafe' in script
 
 
 def test_powershell_activation_rejects_stale_wrong_version_and_future_contact(tmp_path):
@@ -336,3 +336,105 @@ def test_desktop_launcher_checks_interrupted_activation_before_either_runtime_pa
     assert gate < launcher.index("Start-Process")
     assert "ativacao anterior ficou sem confirmacao" in launcher[gate:launcher.index("Get-ScheduledTask")]
     assert "Remove-Item" not in launcher
+
+
+@pytest.mark.parametrize("scenario", ["confirmed", "pending", "tampered", "restarted", "no-heartbeat", "protocol-fails"])
+def test_powershell_confirmed_activation_recovers_only_unambiguous_state(tmp_path, monkeypatch, scenario):
+    shell = shutil.which("powershell.exe") or shutil.which("pwsh")
+    if not shell:
+        pytest.skip("PowerShell not installed in this environment")
+    monkeypatch.setenv("KOMA_POWERSHELL_TEST_INSTALLER", str(INSTALLER))
+    monkeypatch.setenv("KOMA_POWERSHELL_TEST_SANDBOX", str(tmp_path))
+    monkeypatch.setenv("KOMA_POWERSHELL_TEST_SCENARIO", scenario)
+    probe = r"""
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    $env:KOMA_POWERSHELL_TEST_INSTALLER, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw ($errors | Out-String) }
+foreach ($name in @('Write-KomaActivationMarker', 'Complete-KomaConfirmedActivation',
+  'Get-KomaCandidateVersion', 'Get-KomaRecoveryFileHashes', 'Assert-KomaRecoveryFileHashes')) {
+    $fn = $ast.Find({ param($node)
+       $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+    }, $true)
+    if (-not $fn) { throw "Missing function $name" }
+    . ([Scriptblock]::Create($fn.Extent.Text))
+}
+$global:scenario = $env:KOMA_POWERSHELL_TEST_SCENARIO
+$global:trace = [Collections.Generic.List[string]]::new()
+function Get-KomaRecoveryInstance($root, $runtimeDir) {
+    $global:trace.Add('task')
+    if ($global:scenario -eq 'restarted' -and $global:trace.Count -gt 1) { 'new-instance' } else { 'same-instance' }
+}
+function Wait-KomaActivation($taskName, $statusPath, $version, $after, $runtimeId) {
+    $global:trace.Add('heartbeat')
+    if ($runtimeId -ne ('a' * 32) -or $version -ne '2026.11.29.3' -or $after -lt $global:contact) {
+        throw 'Wrong identity for heartbeat validation'
+    }
+    if ($global:scenario -eq 'no-heartbeat') { throw 'No fresh heartbeat' }
+}
+function Register-KomaLocalProtocol {
+    $global:trace.Add('protocol')
+    if ($global:scenario -eq 'protocol-fails') { throw 'Registry unavailable' }
+}
+$root = $env:KOMA_POWERSHELL_TEST_SANDBOX
+$runtime = Join-Path (Join-Path $root 'runtimes') ('a' * 32)
+$staged = Join-Path $runtime 'staged'
+$files = @('api_client.py', 'main.py')
+$fakeVenv = @('.venv\pyvenv.cfg', '.venv\Scripts\python.exe', '.venv\Scripts\pythonw.exe')
+$marker = Join-Path $root '.activation-pending.json'
+New-Item -ItemType Directory -Force -Path $root, $staged | Out-Null
+Set-Content -LiteralPath (Join-Path $root 'api_client.py') -Value 'AGENT_VERSION = "2026.11.29.3"'
+Set-Content -LiteralPath (Join-Path $root 'main.py') -Value 'synthetic candidate'
+foreach ($name in $files) { Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $staged $name) }
+foreach ($name in $fakeVenv) {
+    $file = Join-Path $runtime $name
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
+    Set-Content -LiteralPath $file -Value 'synthetic runtime bytes'
+}
+Write-KomaActivationMarker $marker $runtime '2026.11.29.3'
+if ((Get-Content -Raw -LiteralPath $marker | ConvertFrom-Json).state -cne 'activation_pending') {
+    throw 'Precommit marker is not pending'
+}
+$global:contact = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 1
+if ($global:scenario -ne 'pending') {
+    $hashes = Get-KomaRecoveryFileHashes $root $runtime $files -VerifyStaged
+    Write-KomaActivationMarker $marker $runtime '2026.11.29.3' @{ contact = $global:contact; hashes = $hashes }
+    if ((Get-Content -Raw -LiteralPath $marker | ConvertFrom-Json).phase -cne 'confirmed') {
+        throw 'Durable promotion did not preserve confirmed phase'
+    }
+}
+if ($global:scenario -eq 'tampered') {
+    Set-Content -LiteralPath (Join-Path $root 'main.py') -Value 'synthetic tampered bytes'
+}
+$before = (Get-FileHash -LiteralPath $marker).Hash
+$failed = $false
+try {
+    Complete-KomaConfirmedActivation $marker $root 'KomaPrintAgent' 'mock-status' $files 'mock-protocol'
+} catch {
+    $failed = $true
+    if ($global:scenario -eq 'confirmed') { throw }
+}
+if ($global:scenario -eq 'confirmed') {
+    if ($failed -or (Test-Path -LiteralPath $marker)) { throw 'Confirmed recovery did not complete' }
+} else {
+    if (-not $failed -or (Get-FileHash -LiteralPath $marker).Hash -ne $before) {
+        throw 'Ambiguous change must preserve marker'
+    }
+}
+$wanted = switch ($global:scenario) {
+    'confirmed' { 'task,heartbeat,task,protocol' }
+    'protocol-fails' { 'task,heartbeat,task,protocol' }
+    'restarted' { 'task,heartbeat,task' }
+    'no-heartbeat' { 'task,heartbeat' }
+    default { '' }
+}
+if (($global:trace -join ',') -cne $wanted) { throw "Undesired actions: $global:trace" }
+"recovery-guard-ok $global:scenario"
+"""
+    result = subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-Command", probe],
+        check=True, capture_output=True, text=True, timeout=20,
+    )
+    assert result.stdout.strip() == f"recovery-guard-ok {scenario}"
