@@ -10,6 +10,52 @@ ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "install-windows.ps1"
 
 
+@pytest.mark.parametrize(
+    ("versions", "expected"),
+    [
+        (("Python39", "Python312"), "Python312"),
+        (("Python312",), "Python312"),
+        (("Python39",), "NONE"),
+    ],
+)
+def test_powershell_post_winget_discovery_skips_incompatible_installations(tmp_path, monkeypatch, versions, expected):
+    shell = shutil.which("powershell.exe") or shutil.which("pwsh")
+    if not shell:
+        pytest.skip("PowerShell not installed in this environment")
+    local_app_data = tmp_path / "Local App Data"
+    monkeypatch.setenv("LOCALAPPDATA", str(local_app_data))
+    monkeypatch.setenv("KOMA_POWERSHELL_TEST_INSTALLER", str(INSTALLER))
+    for version in versions:
+        path = local_app_data / "Programs" / "Python" / version / "python.exe"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    # Run the exact fallback statement from the installer without invoking
+    # WinGet, launching Python, touching installed software, or registering a task.
+    probe = r"""
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    $env:KOMA_POWERSHELL_TEST_INSTALLER, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw ($errors | Out-String) }
+$lookup = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+    $node.Left.Extent.Text -eq '$pythonExecutable' -and
+    $node.Right.Extent.Text -like 'Get-ChildItem*'
+}, $true)
+if (-not $lookup) { throw 'Missing post-WinGet discovery' }
+function Test-KomaPython($command) { return $command.Directory.Name -eq 'Python312' }
+. ([Scriptblock]::Create($lookup.Extent.Text))
+if ($pythonExecutable) { $pythonExecutable.Directory.Name } else { 'NONE' }
+"""
+    result = subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-Command", probe],
+        check=True, capture_output=True, text=True, timeout=15,
+    )
+    assert result.stdout.strip() == expected
+
+
 def test_existing_consumer_is_not_interrupted_or_overwritten_during_preparation():
     script = INSTALLER.read_text(encoding="utf-8").split("function Get-KomaPythonPath", 1)[1]
     stage = script.index("Install-KomaCandidate $pythonCommand $stagedSource $venvDir")
