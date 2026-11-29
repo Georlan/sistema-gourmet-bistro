@@ -92,8 +92,9 @@ if (-not (Test-KomaPython $pythonCommand)) {
         $pythonCommand = $null
         $pythonExecutable = Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs\Python") -Filter python.exe -Recurse -ErrorAction SilentlyContinue |
             Sort-Object FullName -Descending |
+            Where-Object { Test-KomaPython $_ } |
             Select-Object -First 1
-        if (Test-KomaPython $pythonExecutable) {
+        if ($pythonExecutable) {
             $pythonCommand = $pythonExecutable
         }
     }
