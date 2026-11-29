@@ -439,3 +439,43 @@ test('search finds older rows without opening an inner tab or expanding recent p
   await expect(page.getByRole('region', { name: 'Fila de impressão' })).toBeVisible();
   expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
 });
+
+test('printing separates title, document and metadata without losing reprint at large text', async ({ page }) => {
+  await setup(page, 'denied');
+  const now = new Date().toISOString();
+  const reference = 'Pedido QA 314 · Mesa de atendimento externo';
+  const job = { id: 'qa-dense', source_type: 'order', document_type: 'producao',
+    status: 'printed', display_status: 'spooler_accepted', created_at: now, printed_at: now,
+    reference, order_number: '314', can_reprint: true, accepted_by_spooler: true,
+    destination: 'COZINHA', printer_name: 'Impressora térmica da cozinha principal' };
+  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({
+    json: { ...monitor, history_limit: 20, history_jobs: [job] },
+  }));
+  await page.reload();
+  const history = page.getByRole('region', { name: 'Impressões de hoje' });
+  const search = history.getByRole('searchbox');
+  await expect(search).toBeVisible();
+  await expect(history.getByRole('button', { name: 'Reimprimir' })).toBeVisible();
+  const type = await history.evaluate(el => {
+    const size = (selector: string) => parseFloat(getComputedStyle(el.querySelector(selector)!).fontSize);
+    return { title: size('h4'), reference: size('li strong'), secondary: size('li strong + span') };
+  });
+  expect(type.title).toBeGreaterThan(type.reference);
+  expect(type.reference).toBeGreaterThan(type.secondary);
+  await page.getByRole('button', { name: 'Usar tema claro' }).click();
+  await expect(page.getByRole('button', { name: 'Usar tema escuro' })).toBeVisible();
+  await page.getByRole('button', { name: 'Texto grande' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-koma-text-size', 'grande');
+  await search.fill('314');
+  const reprint = history.getByRole('button', { name: 'Reimprimir' });
+  await expect(history.getByText(reference, { exact: true })).toBeVisible();
+  await expect(reprint).toBeVisible();
+  expect((await reprint.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect(await history.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  expect(await page.locator('[data-print-workspace]').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  const directory = process.env.KOMA_PRINT_CAPTURE_DIR;
+  if (directory) {
+    await history.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(directory, `${test.info().project.name}-impressao-tema-claro.png`) });
+  }
+});

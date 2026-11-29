@@ -1178,26 +1178,27 @@ export function PrintMonitorPanel({
     : null;
 
   return (
-    <div className="min-w-0 space-y-4">
-      <div className="min-w-0 rounded-2xl border border-koma-border bg-koma-panel">
-        <section aria-label="Monitor de impressão">
-          <div className="flex min-w-0 flex-col gap-3 border-b border-koma-border p-4 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+    <div className="min-w-0 space-y-3 sm:space-y-4" data-print-workspace>
+        <section aria-label="Monitor de impressão" className="rounded-2xl border border-koma-border bg-koma-panel">
+          <div className="flex min-w-0 flex-col gap-3 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <div className="flex min-w-0 items-start gap-3">
               <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${diagnosticBadge[diagnostic.tone]}`}>
                 <img src="/brand/cashier/detail-print-v2.svg" width={28} height={28} alt="" />
               </span>
               <div className="min-w-0">
-                <h4 className="break-words text-base font-semibold text-koma-foreground">{diagnostic.title}</h4>
-                <p className="mt-1 text-sm leading-snug text-koma-muted">{diagnostic.detail}</p>
+                <p className="text-xs font-semibold leading-4 text-koma-muted">Conexão</p>
+                <h4 className="font-display break-words text-lg leading-tight font-bold text-koma-foreground">{diagnostic.title}</h4>
+                <p className="mt-0.5 text-sm leading-snug text-koma-muted">{diagnostic.detail}</p>
               </div>
             </div>
-            <div className="flex flex-wrap gap-2 lg:shrink-0">
+            <div className="flex flex-wrap gap-2 sm:shrink-0">
               {!hasOnlineAgent ? (
                 <button
                   type="button"
                   onClick={startLocalAgent}
+                  style={{ minHeight: 44 }}
                   disabled={startingAgent}
-                  className="w-full sm:w-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--koma-action-bg)] text-[var(--koma-action-text)] hover:brightness-95 px-4 py-2 text-sm font-extrabold transition disabled:cursor-wait disabled:opacity-60 cursor-pointer shadow-xs"
+                  className="w-full sm:w-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--koma-action-bg)] text-[var(--koma-action-text)] hover:brightness-95 px-4 py-2 text-sm font-semibold transition disabled:cursor-wait disabled:opacity-60 cursor-pointer"
                 >
                   {startingAgent
                     ? <RefreshCw size={16} className="animate-spin" />
@@ -1216,6 +1217,7 @@ export function PrintMonitorPanel({
 
               {hasUsbCommandAgent && presentUsbPrinters.length > 0 && !hasReadyPrinter && (
                 <button type="button" onClick={() => void requestUsbConnection()}
+                  style={{ minHeight: 44 }}
                   disabled={commandRunning || Boolean(pendingCommandId)}
                   className="min-h-11 w-full rounded-xl border border-koma-border px-4 py-2 text-sm font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50 sm:w-auto">
                   Conectar impressora
@@ -1227,6 +1229,7 @@ export function PrintMonitorPanel({
                   onClick={() => {
                     if (localAgentId) void onTestPrint(localAgentId);
                   }}
+                  style={{ minHeight: 44 }}
                   disabled={testInProgress || !hasDispatchablePrinter || !localAgentId}
                   title={
                     !localAgentId
@@ -1249,18 +1252,18 @@ export function PrintMonitorPanel({
           </div>
         </section>
 
-        {error && <p role="alert" className="border-b border-koma-border koma-badge-danger px-4 py-3 text-sm sm:px-5">{error}</p>}
+        {error && <p role="alert" className="rounded-xl koma-badge-danger px-4 py-2 text-sm sm:px-5">{error}</p>}
         {actionMessage && (
-          <p role={actionSuccessful === false ? 'alert' : 'status'} className={`border-b border-koma-border px-4 py-3 text-sm sm:px-5 ${
+          <p role={actionSuccessful === false ? 'alert' : 'status'} className={`rounded-xl px-4 py-2 text-sm sm:px-5 ${
             actionSuccessful === false ? 'koma-badge-danger' : actionSuccessful ? 'koma-badge-success' : 'koma-badge-info'
           }`}>{actionMessage}</p>
         )}
 
-        <section id={`${viewId}-queue`} aria-labelledby={`${viewId}-queue-heading`}>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-koma-border px-4 py-3 sm:px-5">
+        <section id={`${viewId}-queue`} className="overflow-hidden rounded-2xl border border-koma-border bg-koma-panel" aria-labelledby={`${viewId}-queue-heading`}>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 bg-koma-card px-3.5 py-2.5 sm:px-5">
             <div>
-              <h4 id={`${viewId}-queue-heading`} className="text-base font-semibold text-koma-foreground">Fila de impressão</h4>
-              {queueSummary && <p className="text-sm text-koma-muted">{queueSummary} · mais antiga primeiro</p>}
+              <h4 id={`${viewId}-queue-heading`} className="font-display text-xl leading-tight font-semibold tracking-tight text-koma-foreground">Fila de impressão</h4>
+              {queueSummary && <p className="text-xs leading-5 text-koma-muted tabular-nums">{queueSummary} · mais antiga primeiro</p>}
             </div>
             {hasPrintingProblems && (
               <div className="flex flex-wrap items-center gap-2">
@@ -1272,6 +1275,7 @@ export function PrintMonitorPanel({
                 {failedJobs.length > 0 && (
                   <button type="button" id="btn-retry-failed-print-jobs" disabled={Boolean(reprintingId)}
                     onClick={() => void handleRetryFailedJobs()}
+                    style={{ minHeight: 44 }}
                     className="min-h-11 rounded-lg border border-koma-border px-3 text-sm font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50">
                     Tentar de novo neste aparelho
                   </button>
@@ -1281,29 +1285,29 @@ export function PrintMonitorPanel({
           </div>
           {queuePreview.length ? (
             <>
-            <div className="divide-y divide-koma-border">
+            <ul className="m-0 list-none divide-y divide-koma-border border-t border-koma-border p-0">
               {queuePreview.map(job => {
                 const displayStatus = job.display_status || job.status;
                 return (
-                  <div key={job.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 sm:px-5">
+                  <li key={job.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.48fr)_7.5rem] sm:px-5">
                     <div className="min-w-0">
-                      <strong className="block break-words text-sm font-semibold text-koma-foreground">
+                      <strong className="block break-words text-base leading-tight font-semibold text-koma-foreground">
                         {job.reference || friendlyDocumentType(job.document_type)}
                       </strong>
-                      <span className="text-xs text-koma-muted">
-                        {friendlyQueueOrigin(job)} · {friendlyDocumentType(job.document_type)} · {job.destination}{job.status !== 'failed' && job.age_seconds != null ? ` · há ${formatAge(job.age_seconds)}` : ''}
+                      <span className="block break-words text-xs leading-4 text-koma-muted">
+                        {job.destination} · {friendlyDocumentType(job.document_type)} · {friendlyQueueOrigin(job)}{job.status !== 'failed' && job.age_seconds != null ? ` · há ${formatAge(job.age_seconds)}` : ''}
                       </span>
-                      {job.last_error && (
+                      {job.last_error && displayStatus !== 'failed' && (
                         <span className="mt-1 block text-xs font-medium text-rose-700 dark:text-rose-300">O envio não foi concluído.</span>
                       )}
                     </div>
-                    <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS_STYLES[displayStatus] || STATUS_STYLES.cancelled}`}>
+                    <span className={`inline-flex w-fit max-w-[6.5rem] rounded-md px-2 py-0.5 text-xs leading-5 font-semibold sm:max-w-none ${STATUS_STYLES[displayStatus] || STATUS_STYLES.cancelled}`}>
                       {STATUS_LABELS[displayStatus] || displayStatus}
                     </span>
-                  </div>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
             {queueJobs.length > 3 && (
               <button type="button" aria-expanded={showAllQueue} onClick={() => setShowAllQueue(current => !current)}
                 className="min-h-11 w-full border-t border-koma-border px-4 text-left text-sm font-semibold text-koma-foreground hover:bg-koma-raised sm:px-5">
@@ -1317,28 +1321,30 @@ export function PrintMonitorPanel({
               title={!monitorData ? 'Fila não disponível' : queueTotal > 0 || hasPrintingProblems ? 'Sem detalhes dos trabalhos' : 'Nenhum trabalho aguardando'}
               detail={!monitorData ? 'Ainda não foi possível consultar os trabalhos de impressão.' :
                 queueTotal > 0 || hasPrintingProblems ? 'A contagem acima está disponível, mas a lista não foi retornada.' :
-                  'Novos trabalhos aparecem aqui assim que entram na fila.'}
+                  undefined}
             />
           )}
         </section>
 
-        <section id={`${viewId}-history`} className="border-t border-koma-border" aria-labelledby={`${viewId}-history-heading`}>
-          <div className="border-b border-koma-border px-4 py-3 sm:px-5">
-            <h4 id={`${viewId}-history-heading`} className="text-base font-semibold text-koma-foreground">Impressões de hoje</h4>
-            {monitorData && <p className="text-xs text-koma-muted">Até {monitorData.history_limit || 20} registros recentes.</p>}
+        <section id={`${viewId}-history`} className="overflow-hidden rounded-2xl border border-koma-border bg-koma-panel" aria-labelledby={`${viewId}-history-heading`}>
+          <div className="bg-koma-card px-3.5 py-2.5 sm:px-5">
+            <h4 id={`${viewId}-history-heading`} className="font-display text-xl leading-tight font-semibold tracking-tight text-koma-foreground">Impressões de hoje</h4>
+            {monitorData && historyJobs.length >= (monitorData.history_limit || 20) && <p className="mt-0.5 text-xs text-koma-muted">Mostrando até {monitorData.history_limit || 20} registros recentes.</p>}
           </div>
           {historyJobs.length > 0 && (
-            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,6rem)] items-end gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,auto)] sm:px-5">
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,6rem)] items-end gap-2 border-t border-koma-border px-3.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(8rem,10rem)] sm:px-5">
               <label className="grid gap-1 text-xs font-medium text-koma-muted">
                 Buscar pedido, mesa ou impressora
                 <input type="search" value={historyQuery} onChange={event => setHistoryQuery(event.target.value)}
                   placeholder="Ex.: 42"
-                  className="min-h-11 min-w-0 rounded-xl border border-koma-border bg-koma-panel px-3 text-sm text-koma-foreground" />
+                  style={{ minHeight: 44 }}
+                  className="min-h-11 min-w-0 rounded-xl border border-koma-border bg-[var(--koma-surface-input)] px-3 text-sm text-koma-foreground" />
               </label>
               <label className="grid gap-1 text-xs font-medium text-koma-muted">
                 Estado
                 <select value={historyStatus} onChange={event => setHistoryStatus(event.target.value)}
-                  className="min-h-11 min-w-0 rounded-xl border border-koma-border bg-koma-panel px-2 text-sm text-koma-foreground">
+                  style={{ minHeight: 44 }}
+                  className="min-h-11 min-w-0 rounded-xl border border-koma-border bg-[var(--koma-surface-input)] px-2 text-sm text-koma-foreground">
                   <option value="all">Todos</option>
                   <option value="spooler_accepted">Enviadas</option>
                   <option value="failed">Falhou</option>
@@ -1353,13 +1359,16 @@ export function PrintMonitorPanel({
           </p>
           {historyPreview.length > 0 ? (
             <>
+            <div aria-hidden="true" className="hidden grid-cols-[minmax(0,1fr)_minmax(0,0.48fr)_7.5rem] gap-x-3 border-t border-koma-border bg-koma-card px-5 py-1.5 text-xs font-medium text-koma-muted sm:grid">
+              <span>Pedido ou documento</span><span>Situação</span><span className="text-right">Ação</span>
+            </div>
             <ul className="m-0 list-none divide-y divide-koma-border border-t border-koma-border p-0">
               {historyPreview.map(job => {
                 const displayStatus = job.display_status || job.status;
                 return (
-                  <li key={job.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(9rem,0.65fr)_7rem] sm:items-center sm:px-5">
+                  <li key={job.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 px-3.5 py-2.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.48fr)_7.5rem] sm:items-center sm:px-5">
                     <div className="min-w-0">
-                      <strong className="block break-words text-sm font-semibold text-koma-foreground">
+                      <strong className="block break-words text-base leading-tight font-semibold text-koma-foreground">
                         {job.reference || friendlyDocumentType(job.document_type)}
                       </strong>
                       <span className="block break-words text-xs text-koma-muted">
@@ -1368,10 +1377,10 @@ export function PrintMonitorPanel({
                       {job.printer_name && <span className="block break-words text-xs text-koma-muted">{friendlyPrinterName(job.printer_name)}</span>}
                     </div>
                     <div className="col-span-2 row-start-2 min-w-0 text-xs sm:col-span-1 sm:row-auto">
-                      <span title={displayStatus === 'spooler_accepted' ? 'O envio foi aceito, mas não há confirmação no papel.' : undefined} className={`inline-flex rounded-full px-2 py-0.5 font-semibold ${STATUS_STYLES[displayStatus] || STATUS_STYLES.cancelled}`}>
+                      <span title={displayStatus === 'spooler_accepted' ? 'O envio foi aceito, mas não há confirmação no papel.' : undefined} className={`inline-flex rounded-md px-2 py-0.5 leading-5 font-semibold ${STATUS_STYLES[displayStatus] || STATUS_STYLES.cancelled}`}>
                         {STATUS_LABELS[displayStatus] || displayStatus}
                       </span>
-                      <span className="ml-2 text-koma-muted sm:ml-0 sm:mt-1 sm:block">{formatDate(job.printed_at || job.created_at)}</span>
+                      <span className="ml-2 text-koma-muted tabular-nums sm:ml-0 sm:block">{formatDate(job.printed_at || job.created_at)}</span>
 
                     </div>
                     <div className="col-start-2 row-start-1 text-right sm:col-auto sm:row-auto">
@@ -1380,8 +1389,9 @@ export function PrintMonitorPanel({
                           <button
                             type="button"
                             onClick={() => void requestReprint(job)}
+                            style={{ minHeight: 44 }}
                             disabled={reprintingId === job.id}
-                            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-koma-border px-3 py-1 text-xs font-semibold text-koma-secondary transition hover:bg-koma-raised disabled:opacity-50 cursor-pointer"
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-koma-border bg-koma-raised px-3 py-1 text-sm font-semibold text-koma-foreground transition hover:border-[var(--koma-action-bg)] disabled:opacity-50 cursor-pointer"
                           >
                             {reprintingId === job.id
                               ? <RefreshCw size={10} className="animate-spin" />
@@ -1412,7 +1422,8 @@ export function PrintMonitorPanel({
           )}
         </section>
 
-        <details className="group border-t border-koma-border">
+        <div className="overflow-hidden rounded-2xl border border-koma-border bg-koma-panel">
+        <details className="group">
           <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 text-sm font-semibold text-koma-foreground hover:bg-koma-raised sm:px-5 [&::-webkit-details-marker]:hidden">
             Impressoras
             <ChevronRight size={16} className="shrink-0 group-open:rotate-90" aria-hidden="true" />
@@ -1734,10 +1745,10 @@ export function PrintMonitorPanel({
         </div>
 
         <section id={`${viewId}-settings`} className="border-t border-koma-border" aria-labelledby={`${viewId}-settings-heading`}>
-          <div className="border-b border-koma-border px-4 py-3 sm:px-5">
-            <h4 id={`${viewId}-settings-heading`} className="text-base font-semibold text-koma-foreground">Ajustes de impressão</h4>
+          <div className="bg-koma-card px-3.5 py-2.5 sm:px-5">
+            <h4 id={`${viewId}-settings-heading`} className="font-display text-lg leading-tight font-semibold tracking-tight text-koma-foreground">Ajustes de impressão</h4>
           </div>
-          <div className="space-y-3 p-4 sm:px-5">
+          <div className="space-y-2 px-3.5 pb-3 pt-2.5 sm:px-5">
             {typeof children === 'function' ? children({ activePaperWidthMm }) : children}
             {typeof advancedTestsSlot === 'function' ? advancedTestsSlot({ localAgentId }) : advancedTestsSlot}
           </div>
@@ -1747,15 +1758,15 @@ export function PrintMonitorPanel({
   );
 }
 
-function PrintWorkspaceEmpty({ asset, title, detail }: { asset: string; title: string; detail: string }) {
+function PrintWorkspaceEmpty({ asset, title, detail }: { asset: string; title: string; detail?: string }) {
   return (
-    <div className="flex items-center gap-3 px-4 py-5 sm:px-5">
-      <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-koma-raised">
-        <img src={`/brand/cashier/${asset}.svg`} width={32} height={32} alt="" />
+    <div className="flex items-center gap-2.5 border-t border-koma-border px-3.5 py-2.5 sm:px-5">
+      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-koma-raised">
+        <img src={`/brand/cashier/${asset}.svg`} width={24} height={24} alt="" />
       </span>
       <div className="min-w-0">
         <p className="text-sm font-semibold text-koma-foreground">{title}</p>
-        <p className="mt-0.5 text-sm text-koma-muted">{detail}</p>
+        {detail && <p className="mt-0.5 text-sm leading-snug text-koma-muted">{detail}</p>}
       </div>
     </div>
   );
