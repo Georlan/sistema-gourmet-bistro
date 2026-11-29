@@ -294,3 +294,135 @@ def test_monitor_event_observes_committed_print_in_independent_session(batch, mo
         with admin.begin() as connection:
             connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         admin.dispose()
+
+
+@pytest.mark.parametrize("claim_wins", [True, False])
+def test_transfer_serializes_with_pre_authenticated_claim(claim_wins, monkeypatch):
+    import datetime
+    from fastapi import HTTPException
+    from app.models import PrintAgentToken
+    from app.routes import print_agents as routes
+
+    configured = os.getenv("PRINT_TEST_DATABASE_URL")
+    if not configured:
+        pytest.skip("Requires disposable local PostgreSQL print-test service")
+    url = make_url(configured)
+    assert url.host in {"localhost", "127.0.0.1"} and url.database == "koma_print_test"
+    schema = "print_move_" + uuid.uuid4().hex
+    admin = create_engine(url)
+    engine = create_engine(url, execution_options={"schema_translate_map": {None: schema}})
+
+    @event.listens_for(engine, "connect")
+    def local_search_path(connection, record):
+        with connection.cursor() as cursor:
+            cursor.execute(f'SET search_path TO "{schema}", public')
+        connection.commit()
+
+    sessions = sessionmaker(bind=engine, autoflush=False)
+    active_lock = threading.Event()
+    release_lock = threading.Event()
+    stale_identity = threading.Event()
+    second_started = threading.Event()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    tenant_id = 99002
+    monkeypatch.setattr(routes, "_should_run_print_queue_maintenance", lambda *_: False)
+
+    try:
+        with admin.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        Base.metadata.create_all(engine, tables=[Restaurante.__table__, PrintAgentToken.__table__, PrintJob.__table__])
+        with sessions() as db:
+            db.add(Restaurante(id=tenant_id, nome="Disposable transfer regression", plano="pocket"))
+            db.flush()
+            db.add_all([
+                PrintAgentToken(id="old-pc", restaurante_id=tenant_id, agent_id="old-pc",
+                                token_hash="old-fixture", is_primary=True, ativo=True),
+                PrintAgentToken(id="new-pc", restaurante_id=tenant_id, agent_id="new-pc",
+                                token_hash="new-fixture", is_primary=False, ativo=True,
+                                last_seen_at=now, diagnostics_updated_at=now,
+                                printer_diagnostics={"printers": [
+                                    {"name": "Synthetic POS80", "connection": "usb", "present": True,
+                                     "available": True, "configured": True, "dispatchable": True}
+                                ]}),
+                PrintJob(id="next-slip", restaurante_id=tenant_id, document_type="producao",
+                         destination="COZINHA", source_type="pedido", source_id="fixture",
+                         payload_text="Test", idempotency_key="move-fixture", status="pending"),
+            ])
+            db.commit()
+
+        @event.listens_for(engine, "after_cursor_execute")
+        def hold_first_lock(conn, cursor, statement, params, context, many):
+            if "print_agent_tokens" not in statement or "FOR " not in statement:
+                return
+            role = threading.current_thread().name
+            if (claim_wins and role == "claim") or (not claim_wins and role == "transfer"):
+                active_lock.set()
+                assert release_lock.wait(8)
+
+        @event.listens_for(engine, "before_cursor_execute")
+        def observe_competing_lock(conn, cursor, statement, params, context, many):
+            if "print_agent_tokens" not in statement or "FOR " not in statement:
+                return
+            role = threading.current_thread().name
+            if (claim_wins and role == "transfer") or (not claim_wins and role == "claim"):
+                second_started.set()
+
+        def claim():
+            token = current_restaurante_id.set(tenant_id)
+            threading.current_thread().name = "claim"
+            try:
+                with sessions() as db:
+                    # This is the identity already returned by the HTTP auth dependency.
+                    old = db.get(PrintAgentToken, "old-pc")
+                    assert old.ativo
+                    stale_identity.set()
+                    if not claim_wins:
+                        assert active_lock.wait(8)
+                    try:
+                        return routes._claim_pending_jobs(db, old, now, limit=1)
+                    except HTTPException as exc:
+                        return exc.status_code
+            finally:
+                current_restaurante_id.reset(token)
+
+        def transfer():
+            token = current_restaurante_id.set(tenant_id)
+            threading.current_thread().name = "transfer"
+            try:
+                with sessions() as db:
+                    try:
+                        return routes.transfer_primary_agent(
+                            routes.TransferPrimaryAgentRequest(
+                                agent_id="new-pc", previous_agent_id="old-pc",
+                                old_agent_stopped_and_queue_checked=True),
+                            BackgroundTasks(), current_user=SimpleNamespace(restaurante_id=tenant_id), db=db)
+                    except HTTPException as exc:
+                        return exc.status_code
+            finally:
+                current_restaurante_id.reset(token)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            claim_result = executor.submit(claim)
+            try:
+                assert (active_lock if claim_wins else stale_identity).wait(8)
+                transfer_result = executor.submit(transfer)
+                assert second_started.wait(8)
+            finally:
+                release_lock.set()
+            if claim_wins:
+                assert [job["id"] for job in claim_result.result(timeout=8)] == ["next-slip"]
+                assert transfer_result.result(timeout=8) == 409
+            else:
+                assert transfer_result.result(timeout=8)["status"] == "transferred"
+                assert claim_result.result(timeout=8) == 401
+        with sessions() as db:
+            assert db.get(PrintAgentToken, "old-pc").ativo is claim_wins
+            assert db.get(PrintAgentToken, "new-pc").is_primary is not claim_wins
+            if not claim_wins:
+                new = db.get(PrintAgentToken, "new-pc")
+                assert [job["id"] for job in routes._claim_pending_jobs(db, new, now, limit=1)] == ["next-slip"]
+    finally:
+        engine.dispose()
+        with admin.begin() as db:
+            db.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        admin.dispose()
