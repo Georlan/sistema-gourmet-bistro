@@ -15,7 +15,7 @@ from app.models import Restaurante, Usuario, PrintAgentToken, PrintJob
 from app.routes import print_agents as print_agents_route
 from app.routes.print_agents import hash_token
 from app.security import create_access_token, get_current_user
-from app.support_models import SupportOperatorUser
+from app.support_models import SupportOperatorUser, SupportSession
 from app.main import app
 
 DB_FILE = "./test_print_agents.db"
@@ -2230,6 +2230,74 @@ def test_compacted_print_can_no_longer_be_reprinted():
     )
 
     assert response.status_code == 410
+
+
+
+def test_audited_support_can_diagnose_but_cannot_pair_or_change_print_primary():
+    now = datetime.datetime.now(datetime.timezone.utc)
+    tenant_context = current_restaurante_id.set(2)
+    try:
+        with TestingSessionLocal() as db:
+            db.add(SupportSession(
+                id="print-support-session", restaurante_id=2, operator="support@koma.test",
+                reason="Validação isolada do acesso de suporte à impressão.",
+                duration_minutes=30, token_jti="print-support-jti", status="active",
+                expires_at=now + datetime.timedelta(minutes=30),
+            ))
+            db.add_all([
+                PrintAgentToken(id="support-proof-primary", restaurante_id=2, agent_id="qa-restaurant-primary",
+                    token_hash=hash_token("qa-primary-fixture"), ativo=True, is_primary=True),
+                PrintAgentToken(id="support-proof-secondary", restaurante_id=2, agent_id="qa-restaurant-secondary",
+                    token_hash=hash_token("qa-secondary-fixture"), ativo=True, is_primary=False),
+            ])
+            db.commit()
+
+        def agents():
+            with TestingSessionLocal() as db:
+                rows = db.query(PrintAgentToken).filter_by(restaurante_id=2).all()
+                return {row.agent_id: (row.is_primary, row.token_hash) for row in rows}
+
+        before = agents()
+        signed_token = create_access_token(
+            subject="support:support@koma.test",
+            restaurante_id=2,
+            role="admin",
+            extra_claims={
+                "support_mode": True, "support_session_id": "print-support-session",
+                "jti": "print-support-jti",
+            },
+        )
+        support_headers = {"Authorization": f"Bearer {signed_token}"}
+        cli = TestClient(app)
+        monitoring = cli.get("/api/print-agents/monitor", headers=support_headers)
+        assert monitoring.status_code == 200, monitoring.text
+        assert monitoring.json()["summary"]["primary_agent_id"] == "qa-restaurant-primary"
+        assert {row["id"] for row in monitoring.json()["queue_jobs"]} == {"job-2001"}
+        simulator = cli.get("/api/print-agents/simulator/sources", headers=support_headers)
+        assert simulator.status_code == 200, simulator.text
+        assert [row["id"] for row in simulator.json()["items"]] == ["job-2001"]
+
+        for path, payload in (
+            ("register", {"agent_id": "qa-office-support", "is_primary": True}),
+            ("set-primary", {"agent_id": "qa-restaurant-secondary"}),
+        ):
+            rejected = cli.post(f"/api/print-agents/{path}", headers=support_headers, json=payload)
+            assert rejected.status_code == 403, rejected.text
+            assert "somente para diagnóstico" in rejected.json()["detail"]
+            assert agents() == before
+
+        admin = jwt_headers("2", 2, "admin")
+        registered = cli.post("/api/print-agents/register", headers=admin, json={"agent_id": "qa-new-device"})
+        assert registered.status_code == 200, registered.text
+        assert registered.json()["is_primary"] is False
+        changed = cli.post(
+            "/api/print-agents/set-primary", headers=admin, json={"agent_id": "qa-restaurant-secondary"},
+        )
+        assert changed.status_code == 200, changed.text
+        assert agents()["qa-restaurant-secondary"] == (True, before["qa-restaurant-secondary"][1])
+        assert agents()["qa-restaurant-primary"] == (False, before["qa-restaurant-primary"][1])
+    finally:
+        current_restaurante_id.reset(tenant_context)
 
 
 

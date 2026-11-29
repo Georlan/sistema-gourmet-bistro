@@ -3072,6 +3072,10 @@ def release_job_batch(
             PrintJob.agent_id == agent.agent_id,
             PrintJob.status == "claimed",
         )
+        # Serialize against ACK in the same order as complete-batch. If the
+        # ACK commits first, PostgreSQL rechecks claimed status after waiting.
+        .order_by(PrintJob.id)
+        .with_for_update()
         .all()
     )
     released_ids = []

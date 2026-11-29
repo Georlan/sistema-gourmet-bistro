@@ -4,6 +4,7 @@ import os
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from time import monotonic
 from types import SimpleNamespace
 
 import pytest
@@ -15,13 +16,14 @@ from sqlalchemy.orm import sessionmaker
 from app.database import Base, current_restaurante_id
 from app.models import PrintJob, Restaurante
 from app.routes.print_agents import (
-    CompleteJobItem, CompleteJobRequest, CompleteJobsRequest, FailJobRequest,
-    complete_job, complete_job_batch, fail_job, request_reprint,
+    CompleteJobItem, CompleteJobRequest, CompleteJobsRequest, FailJobRequest, ReleaseJobsRequest,
+    complete_job, complete_job_batch, fail_job, release_job_batch, request_reprint,
 )
 
 
 @pytest.mark.parametrize("batch", [False, True])
-def test_concurrent_failure_waits_for_durable_print_confirmation(batch):
+@pytest.mark.parametrize("delayed_action", ["fail", "release"])
+def test_concurrent_callback_waits_for_durable_print_confirmation(batch, delayed_action):
     raw_url = os.getenv("PRINT_TEST_DATABASE_URL")
     if not raw_url:
         pytest.skip("Requires disposable local PostgreSQL print-test service")
@@ -41,8 +43,9 @@ def test_concurrent_failure_waits_for_durable_print_confirmation(batch):
     completion_loaded = threading.Event()
     completion_committed = threading.Event()
     release_completion = threading.Event()
-    failure_attempted = threading.Event()
-    failure_loaded = threading.Event()
+    competing_attempted = threading.Event()
+    competing_loaded = threading.Event()
+    competing_pid = None
     agent = SimpleNamespace(restaurante_id=99001, agent_id="test-agent")
 
     try:
@@ -55,16 +58,19 @@ def test_concurrent_failure_waits_for_durable_print_confirmation(batch):
             db.add(PrintJob(
                 id="test-job", restaurante_id=99001, document_type="producao",
                 destination="COZINHA", source_type="pedido", source_id="test-order",
-                payload_text="Controlled regression", status="printing", attempts=0,
+                payload_text="Controlled regression", status="claimed" if delayed_action == "release" else "printing",
+                attempts=0,
                 idempotency_key="test-print-ack", agent_id=agent.agent_id,
             ))
             db.commit()
 
         @event.listens_for(engine, "before_cursor_execute")
         def before_select(connection, cursor, statement, parameters, context, many):
-            if statement.lstrip().startswith("SELECT") and "print_jobs" in statement:
-                if threading.current_thread().name.endswith("_1"):
-                    failure_attempted.set()
+            nonlocal competing_pid
+            if (statement.lstrip().startswith("SELECT") and "print_jobs" in statement
+                    and threading.current_thread().name.endswith("_1")):
+                competing_pid = cursor.connection.get_backend_pid()
+                competing_attempted.set()
 
         @event.listens_for(engine, "after_cursor_execute")
         def after_select(connection, cursor, statement, parameters, context, many):
@@ -74,7 +80,7 @@ def test_concurrent_failure_waits_for_durable_print_confirmation(batch):
                 completion_loaded.set()
                 assert release_completion.wait(5)
             elif threading.current_thread().name.endswith("_1"):
-                failure_loaded.set()
+                competing_loaded.set()
                 assert completion_committed.wait(5)
 
         def confirm():
@@ -89,8 +95,10 @@ def test_concurrent_failure_waits_for_durable_print_confirmation(batch):
                 completion_committed.set()
                 return response
 
-        def fail():
+        def run_delayed_callback():
             with sessions() as db:
+                if delayed_action == "release":
+                    return release_job_batch(ReleaseJobsRequest(job_ids=["test-job"]), agent=agent, db=db)
                 return fail_job("test-job", FailJobRequest(error="Delayed callback"),
                                 BackgroundTasks(), agent=agent, db=db)
 
@@ -98,18 +106,26 @@ def test_concurrent_failure_waits_for_durable_print_confirmation(batch):
             completed = executor.submit(confirm)
             try:
                 assert completion_loaded.wait(5)
-                failed = executor.submit(fail)
-                assert failure_attempted.wait(5)
-                # Failure must not consume a stale `printing` snapshot while
-                # another request is about to commit `printed`.
-                failure_waited_for_confirmation = not failure_loaded.wait(0.25)
+                competing = executor.submit(run_delayed_callback)
+                assert competing_attempted.wait(5)
+                # Keep ACK's lock until PostgreSQL confirms the competing reader
+                # is blocked, or it has consumed the old snapshot without a lock.
+                waited_for_confirmation = False
+                deadline = monotonic() + 4
+                with admin.connect() as observer:
+                    while not competing_loaded.is_set() and monotonic() < deadline:
+                        waited_for_confirmation = bool(observer.scalar(
+                            text("SELECT cardinality(pg_blocking_pids(:pid)) > 0"),
+                            {"pid": competing_pid},
+                        ))
+                        if waited_for_confirmation:
+                            break
+                        competing_loaded.wait(0.01)
+                assert waited_for_confirmation or competing_loaded.is_set()
             finally:
                 release_completion.set()
             completed.result(timeout=5)
-            response = failed.result(timeout=5)
-            assert response["status"] == "printed"
-            assert response["attempts"] == 0
-            assert failure_waited_for_confirmation
+            response = competing.result(timeout=5)
 
         with sessions() as db:
             job = db.get(PrintJob, "test-job")
@@ -118,6 +134,12 @@ def test_concurrent_failure_waits_for_durable_print_confirmation(batch):
             assert job.agent_id == agent.agent_id
             assert job.printed_at is not None
             assert job.last_error is None
+        assert waited_for_confirmation
+        if delayed_action == "release":
+            assert response == {"status": "released", "released_job_ids": []}
+        else:
+            assert response["status"] == "printed"
+            assert response["attempts"] == 0
     finally:
         release_completion.set()
         engine.dispose()
