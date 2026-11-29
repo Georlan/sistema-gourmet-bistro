@@ -289,6 +289,8 @@ fi
         '[Service]' \
         'Type=oneshot' \
         "WorkingDirectory=$INSTALL_DIR" \
+        'Environment=XDG_RUNTIME_DIR=%t' \
+        'UnsetEnvironment=DBUS_SESSION_BUS_ADDRESS SYSTEMCTL_FORCE_BUS' \
         'Environment=PATH=/usr/local/bin:/usr/bin:/bin' \
         "ExecStart=\"$python_service\" \"$INSTALL_DIR/linux_activation.py\" recover-service \"$INSTALL_DIR\" \"$UNIT_FILE\"" \
         'TimeoutStartSec=45' \

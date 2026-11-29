@@ -87,8 +87,35 @@ def _metadata(candidate):
     return state
 
 
-def _ctl(*args):
-    subprocess.run(["systemctl", "--user", *args], check=True, timeout=15)
+class SystemdControlError(RuntimeError):
+    """Only records a fixed operation and an allowlisted failure category."""
+
+
+def _ctl(*args, timeout=15):
+    try:
+        return subprocess.run(["systemctl", "--user", *args], check=True, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                              env=dict(os.environ, LC_ALL="C")).stdout
+    except subprocess.TimeoutExpired:
+        raise SystemdControlError(f"systemctl {args[0]}: timeout") from None
+    except subprocess.CalledProcessError as exc:
+        # systemctl can include local paths, unit overrides and environment
+        # information; never forward its raw output to support logs.
+        stderr = (exc.stderr or "").casefold()
+        if "failed to connect" in stderr and "bus" in stderr:
+            if any(message in stderr for message in ("permission denied", "operation not permitted", "access denied")):
+                reason = "bus-permission"
+            elif any(message in stderr for message in ("no medium found", "no such file or directory", "connection refused")):
+                reason = "bus-unavailable"
+            else:
+                reason = "bus-error"
+        elif "access denied" in stderr or "permission denied" in stderr:
+            reason = "permission"
+        else:
+            reason = "failed"
+        raise SystemdControlError(f"systemctl {args[0]}: {reason} (exit {exc.returncode})") from None
+    except OSError as exc:
+        raise SystemdControlError(f"systemctl {args[0]}: spawn (errno {exc.errno})") from None
 
 
 def _restore(install, unit, candidate):
@@ -125,9 +152,7 @@ def _resolve_pending(install, unit):
 
 
 def _service_state():
-    result = subprocess.run(["systemctl", "--user", "show", SERVICE, "-p", "ActiveState", "--value"],
-                            check=True, capture_output=True, text=True, timeout=10)
-    return result.stdout.strip()
+    return _ctl("show", SERVICE, "-p", "ActiveState", "--value", timeout=10).strip()
 
 
 def _recover_service(install, unit):
@@ -263,6 +288,10 @@ def main():
             _unlink(args.install / PENDING)
         else:
             return _serve(args.install, args.unit, candidate)
+    except SystemdControlError as exc:
+        print(f"[KÔMA] Recuperação local não concluída ({exc}). "
+              "Os dados locais foram preservados.", file=sys.stderr, flush=True)
+        return 1
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"[KÔMA] Não foi possível concluir a ativação local ({type(exc).__name__}). "
               "Os dados locais foram preservados.", file=sys.stderr, flush=True)

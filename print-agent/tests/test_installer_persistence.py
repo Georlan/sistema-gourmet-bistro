@@ -23,6 +23,8 @@ def test_linux_installer_has_persistence_update_and_uninstall():
     worker, recovery = installer.split("} > \"$backup/candidate.service\"")
     assert "PrivateTmp=true" in worker and "PrivateTmp=true" not in recovery
     assert "Type=oneshot" in recovery and "RestrictAddressFamilies=AF_UNIX" in recovery
+    assert "Environment=XDG_RUNTIME_DIR=%t" in recovery
+    assert "UnsetEnvironment=DBUS_SESSION_BUS_ADDRESS SYSTEMCTL_FORCE_BUS" in recovery
     assert "SuccessExitStatus=2" in installer
     assert "flock" in installer
     assert "Pacote local do KOMA Print Agent" in installer

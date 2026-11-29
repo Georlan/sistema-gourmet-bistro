@@ -1,4 +1,5 @@
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -75,3 +76,24 @@ def test_only_failed_pending_worker_can_restore(tmp_path, monkeypatch, previous)
         assert calls == [("disable", "--no-reload", activation.SERVICE), ("daemon-reload",)]
     activation._recover_service(install, unit)
     assert len(calls) == (3 if previous else 2)
+
+
+@pytest.mark.parametrize("stderr, expected", [
+    ("Failed to connect to bus: Permission denied", "bus-permission"),
+    ("Failed to connect to user scope bus via local transport: Operation not permitted", "bus-permission"),
+    ("Failed to connect to bus: No medium found", "bus-unavailable"),
+    ("Failed to connect to bus: host unreachable", "bus-error"),
+    ("Failed to start unit: Access denied", "permission"),
+    ("Unrecognized output or corrupted argument", "failed"),
+])
+def test_systemd_control_logs_only_fixed_operation_and_category(monkeypatch, stderr, expected):
+    def fail(command, **kwargs):
+        assert command[:3] == ["systemctl", "--user", "show"]
+        assert kwargs["env"]["LC_ALL"] == "C"
+        assert kwargs["capture_output"]
+        raise subprocess.CalledProcessError(1, command, stderr=stderr + " LOCAL-SENSITIVE-DATA")
+
+    monkeypatch.setattr(activation.subprocess, "run", fail)
+    with pytest.raises(activation.SystemdControlError) as error:
+        activation._service_state()
+    assert str(error.value) == f"systemctl show: {expected} (exit 1)"

@@ -72,7 +72,12 @@ elif cmd == "start":
         env = os.environ.copy()
         for line in selected.read_text().splitlines():
             if line.startswith("Environment="):
-                env.update(item.split("=", 1) for item in shlex.split(line.split("=", 1)[1]))
+                assignments = (item.split("=", 1) for item in shlex.split(line.split("=", 1)[1]))
+                env.update((key, os.environ["XDG_RUNTIME_DIR"] if value == "%t" else value)
+                           for key, value in assignments)
+            elif line.startswith("UnsetEnvironment="):
+                for name in shlex.split(line.split("=", 1)[1]):
+                    env.pop(name, None)
             elif line.startswith(("ExecStart=", "WorkingDirectory=", "OnFailure=")):
                 key, value = line.split("=", 1)
                 data[key] = shlex.split(value) if key == "ExecStart" else [value]
