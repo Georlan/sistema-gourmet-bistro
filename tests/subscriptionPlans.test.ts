@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   SUBSCRIPTION_PLANS,
+  FUTURE_MODULES,
   getSubscriptionPricing,
   PLAN_COMPARISON_MATRIX,
   formatPercentage,
@@ -24,7 +25,7 @@ test('plan prices and split fees match the commercial catalog', () => {
   assert.deepEqual(SUBSCRIPTION_PLANS.map(plan => [plan.id, plan.price, plan.splitFeeRate]), [
     ['pocket', 99.9, 0],
     ['pro', 179.9, 0],
-    ['premium', 329.9, 0],
+    ['premium', 299.9, 0],
   ]);
   assert.deepEqual(SUBSCRIPTION_PLANS.map(plan => formatPercentage(plan.splitFeeRate)), [
     '0,00%', '0,00%', '0,00%',
@@ -43,7 +44,7 @@ test('annual totals and savings apply ten percent only to the fixed subscription
   assert.deepEqual(SUBSCRIPTION_PLANS.map(plan => getSubscriptionPricing(plan.price)), [
     { monthly: 99.9, annualMonthlyEquivalent: 89.91, annualTotal: 1078.92, annualSavings: 119.88 },
     { monthly: 179.9, annualMonthlyEquivalent: 161.91, annualTotal: 1942.92, annualSavings: 215.88 },
-    { monthly: 329.9, annualMonthlyEquivalent: 296.91, annualTotal: 3562.92, annualSavings: 395.88 },
+    { monthly: 299.9, annualMonthlyEquivalent: 269.91, annualTotal: 3238.92, annualSavings: 359.88 },
   ]);
 });
 
@@ -86,7 +87,7 @@ test('landing starts monthly, presents zero commission globally, and shows curre
   assert.ok(html.includes('Implantação padrão gratuita'));
   assert.ok(html.includes('Implantação VIP opcional'));
   assert.ok(html.includes('MAIS RECOMENDADO'));
-  assert.ok(html.includes('GESTÃO COMPLETA'));
+  assert.ok(html.includes('GESTÃO E CRESCIMENTO'));
 
   for (const plan of SUBSCRIPTION_PLANS) {
     assert.ok(html.includes(`${plan.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} por mês`));
@@ -112,7 +113,7 @@ test('legacy plan names still normalize to Premium without reintroducing addons'
 
 test('landing does not promise unavailable modules as active today', () => {
   const html = renderToStaticMarkup(createElement(Plans));
-  assert.ok(html.includes('Emissão fiscal, totem, financeiro gerencial avançado e integração com marketplaces ainda não estão disponíveis nesta fase.'));
+  assert.ok(html.includes('Adicionais avulsos e recursos futuros dependem de homologação e não estão disponíveis para contratação nesta fase.'));
   assert.equal(PLAN_COMPARISON_MATRIX.some(row => row.category === 'Notificações'), false);
 });
 
@@ -120,19 +121,44 @@ test('landing does not promise unavailable modules as active today', () => {
 test('annual discount applies to fixed price in Pocket, Pro and Premium', () => {
   const pocket = getSubscriptionPricing(99.9);
   const pro = getSubscriptionPricing(179.9);
-  const premium = getSubscriptionPricing(329.9);
+  const premium = getSubscriptionPricing(299.9);
   assert.equal(pocket.monthly, 99.9);
   assert.equal(pocket.annualTotal, 1078.92);
   assert.equal(pocket.annualMonthlyEquivalent, 89.91);
   assert.equal(pocket.annualSavings, 119.88);
   assert.equal(pro.annualTotal, 1942.92);
   assert.equal(pro.annualMonthlyEquivalent, 161.91);
-  assert.equal(premium.annualTotal, 3562.92);
-  assert.equal(premium.annualMonthlyEquivalent, 296.91);
+  assert.equal(premium.annualTotal, 3238.92);
+  assert.equal(premium.annualMonthlyEquivalent, 269.91);
 
   const html = renderToStaticMarkup(createElement(Plans));
   assert.ok(html.includes('Implantação padrão gratuita'));
   assert.ok(html.includes('0%'));
   assert.ok(html.includes('Mais controle na cozinha, estoque e entregas.'));
   assert.ok(html.includes('Operação completa e ferramentas para o cliente voltar.'));
+});
+
+test('Business V4 não libera compras de adicionais nem concede totem ao Premium', () => {
+  assert.equal(Object.keys(FUTURE_MODULES).length, 11);
+  for (const module of Object.values(FUTURE_MODULES)) assert.equal(module.purchasable, false);
+  assert.deepEqual(FUTURE_MODULES.totem.included_in_plans, []);
+  assert.equal(FUTURE_MODULES.totem.standalone_price, 149.90);
+  assert.equal(FUTURE_MODULES.tablet_menu.standalone_price, 39.90);
+  assert.deepEqual(FUTURE_MODULES.finance.included_in_plans, ['premium']);
+  const html = renderToStaticMarkup(createElement(Plans));
+  assert.ok(html.includes('ADICIONAIS ESPECIALIZADOS'));
+  assert.ok(html.includes('nenhum adicional avulso está à venda'));
+  assert.ok(html.includes('EM PREPARAÇÃO'));
+});
+
+
+test('catálogo de adicionais é compartilhado com Meu Plano e Super Admin', async () => {
+  const { CommercialModulesCatalog } = await import('../src/components/assinatura/CommercialModulesCatalog');
+  const html = renderToStaticMarkup(createElement(CommercialModulesCatalog));
+  assert.ok(html.includes('Adicionais especializados'));
+  assert.ok(html.includes('sem compra avulsa nesta etapa'));
+  assert.ok(html.includes('benefícios Founders'));
+  assert.ok(html.includes('Totem de autoatendimento'));
+  assert.ok(html.includes('Financeiro completo'));
+  assert.ok(html.includes('Inclusão prevista após homologação'));
 });

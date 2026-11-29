@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Check, Minus } from 'lucide-react';
+import { Check, Clock, Minus } from 'lucide-react';
 import {
   ANNUAL_DISCOUNT_RATE,
-  FUTURE_MODULES,
+  COMMERCIAL_MODULES,
+  commercialModuleStatus,
   ONBOARDING_OFFER,
   PLAN_COMPARISON_MATRIX,
   SUBSCRIPTION_PLANS,
@@ -28,19 +29,11 @@ const PLAN_PRESENTATION: Record<SubscriptionPlanId, {
     fit: 'Para restaurantes com cozinha ativa, controle de estoque e entregas próprias.',
   },
   premium: {
-    stage: 'GESTÃO COMPLETA',
+    stage: 'GESTÃO E CRESCIMENTO',
     action: 'ESCALAR',
     fit: 'Para operações que querem fidelizar clientes com pontos, cashback e cupons.',
   },
 };
-
-const FUTURE_MODULE_ITEMS = Object.values(FUTURE_MODULES ?? {}) as Array<{
-  id: string;
-  name: string;
-  status: string;
-  available: boolean;
-  summary: string;
-}>;
 
 const COMPARISON_CATEGORIES = PLAN_COMPARISON_MATRIX.reduce<string[]>((categories, row) => {
   if (!categories.includes(row.category)) categories.push(row.category);
@@ -150,6 +143,17 @@ export function Plans() {
                 ))}
               </ul>
 
+              {plan.upcomingFeatures.length > 0 && (
+                <div className="koma-plan-limitations">
+                  <strong>EM PREPARAÇÃO — NÃO DISPONÍVEL NA OFERTA ATUAL</strong>
+                  <ul>
+                    {plan.upcomingFeatures.map(feature => (
+                      <li key={feature}><Clock size={15} aria-hidden="true" />{feature}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               {plan.limitations.length > 0 && (
                 <div className="koma-plan-limitations">
                   <strong>NÃO INCLUI NESTE PLANO</strong>
@@ -217,17 +221,35 @@ export function Plans() {
         </div>
       </details>
 
-      {FUTURE_MODULE_ITEMS.length > 0 && (
-        <div className="koma-plan-trial-note" role="note" aria-label="Módulos especializados em desenvolvimento">
-          <strong>MÓDULOS ESPECIALIZADOS FUTUROS (EM PREPARAÇÃO)</strong>
-          <span>
-            Recursos como integração com iFood, emissão fiscal, autoatendimento (totem) e financeiro gerencial completo estão em fase de homologação e não fazem parte da oferta ativa de hoje nem estão disponíveis para compra avulsa nesta etapa.
-          </span>
-        </div>
+      {COMMERCIAL_MODULES.length > 0 && (
+        <details className="koma-plan-comparison">
+          <summary>
+            <span className="koma-plan-comparison-copy">
+              <strong>ADICIONAIS ESPECIALIZADOS</strong>
+              <small>Catálogo em preparação; nenhum adicional avulso está à venda nesta etapa.</small>
+            </span>
+            <span className="koma-plan-comparison-toggle" aria-hidden="true">+</span>
+          </summary>
+          <div className="koma-plan-comparison-scroll" tabIndex={0} aria-label="Adicionais planejados">
+            <table>
+              <caption>Preços de referência para ofertas futuras, sujeitos à homologação e ao aceite.</caption>
+              <thead><tr><th scope="col">Adicional</th><th scope="col">Referência mensal</th><th scope="col">Situação</th></tr></thead>
+              <tbody>
+                {COMMERCIAL_MODULES.map(module => (
+                  <tr key={module.id}>
+                    <th scope="row">{module.name}<br /><small>{module.summary}</small></th>
+                    <td>{module.standalone_price === null ? 'A definir' : formatCurrency(module.standalone_price) + ' / ' + module.billing_unit}</td>
+                    <td>{commercialModuleStatus(module)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
       )}
 
       <p className="koma-plans-note">
-        Implantação padrão gratuita; Implantação VIP opcional por {formatCurrency(ONBOARDING_OFFER?.vip_price ?? 299)}. A comissão KÔMA é 0% por pedido online próprio nos três planos; custos de gateways e adquirentes são cobrados à parte pelo provedor conectado. No anual, o desconto de 10% vale apenas para a assinatura fixa. App do entregador sem GPS ao vivo; atendimento prioritário não significa plantão 24 horas. Emissão fiscal, totem, financeiro gerencial avançado e integração com marketplaces ainda não estão disponíveis nesta fase.
+        Implantação padrão gratuita; Implantação VIP opcional por {formatCurrency(ONBOARDING_OFFER?.vip_price ?? 299)}. A comissão KÔMA é 0% por pedido online próprio nos três planos; custos de gateways e adquirentes são cobrados à parte pelo provedor conectado. No anual, o desconto de 10% vale apenas para a assinatura fixa. App do entregador sem GPS ao vivo; atendimento prioritário não significa plantão 24 horas. Adicionais avulsos e recursos futuros dependem de homologação e não estão disponíveis para contratação nesta fase. Acessos legítimos existentes são preservados.
       </p>
     </section>
   );

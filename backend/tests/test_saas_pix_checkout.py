@@ -245,8 +245,8 @@ def test_saas_pix_subscription_tenant_without_acceptance_fails_closed(monkeypatc
         ("pocket", "annual", "1078.92"),
         ("pro", "monthly", "179.90"),
         ("pro", "annual", "1942.92"),
-        ("premium", "monthly", "329.90"),
-        ("premium", "annual", "3562.92"),
+        ("premium", "monthly", "299.90"),
+        ("premium", "annual", "3238.92"),
     ],
 )
 def test_saas_pix_uses_signed_amount_for_each_new_plan_and_cycle(monkeypatch, plan, cycle, signed_amount):

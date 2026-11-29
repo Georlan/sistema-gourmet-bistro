@@ -25,16 +25,16 @@ O objetivo do KÔMA é reduzir a fragmentação de sistemas em estabelecimentos 
 
 ## 💼 Planos Comerciais e Contrato Canônico
 
-O catálogo comercial do KÔMA é governado pelo contrato canônico de produto ([`product-contract.json`](product-contract.json)) e refletido no frontend ([`src/config/subscriptionPlans.ts`](src/config/subscriptionPlans.ts)) e na versão jurídica vigente ([`src/legal/legalContentV35.ts`](src/legal/legalContentV35.ts)):
+O catálogo comercial do KÔMA é governado pelo contrato canônico de produto ([`product-contract.json`](product-contract.json)) e refletido no frontend ([`src/config/subscriptionPlans.ts`](src/config/subscriptionPlans.ts)) e na versão jurídica vigente ([`src/legal/legalContentV37.ts`](src/legal/legalContentV37.ts)):
 
 | Plano | Mensalidade | Comissão KÔMA por pedido online | Resumo de recursos |
 |---|---:|---:|---|
-| **Pocket** | R$ 79,90 | **0%** | Mesas, comandas, balcão, App do Garçom, equipe, cardápio digital, retirada/delivery, fila de preparo na tela e caixa. |
-| **Pro** | R$ 179,90 | **0%** | Tudo do Pocket, mais KDS dedicado, impressão térmica automática, estoque, fichas técnicas e relatórios analíticos. |
-| **Premium** | R$ 329,90 | **0%** | Tudo do Pro, mais PWA do entregador, fidelidade, cashback, cupons e atendimento prioritário. |
+| **Pocket** | R$ 99,90 | **0%** | Mesas, comandas, balcão, App do Garçom, equipe, cardápio digital, retirada/delivery, fila de preparo na tela e caixa. |
+| **Pro** | R$ 179,90 | **0%** | Tudo do Pocket, mais KDS, impressão automática, aplicativo do entregador, estoque, compras, custos e relatórios avançados. |
+| **Premium** | R$ 299,90 | **0%** | Tudo do Pro, mais fidelidade, cashback, cupons e atendimento prioritário; financeiro completo em homologação. |
 
 - **Zero comissão KÔMA**: 0% de comissão sobre pagamentos online em todos os planos.
-- **Sem taxa de implantação** e sem add-ons comerciais na oferta vigente.
+- **Implantação padrão gratuita**, VIP opcional de R$ 299,00. Adicionais especializados em preparação; sem contratação avulsa nesta etapa. Founders históricos: R$ 79,90/mês e licenças homologadas gratuitas.
 - **Modalidade anual**: 10% de desconto sobre o componente fixo da assinatura.
 - **Período de teste**: 7 dias grátis no componente fixo, iniciados após a conclusão dos quatro itens essenciais de implantação e a liberação pelo SuperAdmin.
 - **Tarifas de terceiros**: taxas de gateways de pagamento (Mercado Pago, PagBank) são independentes e pagas diretamente ao provedor.
