@@ -67,7 +67,9 @@ pelo sistema operacional; não prova saída física. O [gate de aceite](../first
 define casos/evidências; preflight usa o Python do agente instalado:
 
 ```powershell
-& "$env:LOCALAPPDATA\KomaPrintAgent\.venv\Scripts\python.exe" "$env:LOCALAPPDATA\KomaPrintAgent\hardware_preflight.py" --report "$env:TEMP\koma-hardware-preflight.json"
+$task = Get-ScheduledTask -TaskName KomaPrintAgent
+$runtimeDir = Split-Path -Parent $task.Actions[0].Execute
+& (Join-Path $runtimeDir "python.exe") "$env:LOCALAPPDATA\KomaPrintAgent\hardware_preflight.py" --report "$env:TEMP\koma-hardware-preflight.json"
 ```
 
 Exige `status: PASSED`; `BLOCKED` impede aceite. Se este diagnóstico não conseguir

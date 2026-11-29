@@ -18,6 +18,7 @@ on:
       - 'scripts/package_print_agent.py'
       - 'scripts/create_print_release_manifest.py'
       - 'scripts/tests/test_print_agent_distribution.py'
+      - 'scripts/tests/windows_print_acceptance.py'
   workflow_dispatch:
 
 concurrency:
@@ -56,6 +57,41 @@ jobs:
             [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$parseErrors) | Out-Null
             if ($parseErrors) { throw ($parseErrors | Out-String) }
           }
+
+  windows-native-acceptance:
+    name: Windows native Print installation and upgrade
+    # Standard hosted runners are free on public repositories. Do not use
+    # organization compute from private repositories or run fork code here.
+    if: ${{ !github.event.repository.private && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Prepare offline dependency wheelhouse
+        shell: pwsh
+        run: |
+          $wheelhouse = Join-Path $env:RUNNER_TEMP "koma-print-wheelhouse"
+          $launcher = Get-Command py -ErrorAction SilentlyContinue
+          if ($launcher) {
+            # Match the interpreter chosen by install-windows.ps1, even if the
+            # hosted image has a newer Python than actions/setup-python.
+            & $launcher.Source -3 -m pip download --only-binary=:all: -r print-agent/requirements.txt --dest $wheelhouse
+          } else {
+            python -m pip download --only-binary=:all: -r print-agent/requirements.txt --dest $wheelhouse
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Windows dependencies are unavailable" }
+          "PIP_NO_INDEX=1" >> $env:GITHUB_ENV
+          "PIP_FIND_LINKS=$wheelhouse" >> $env:GITHUB_ENV
+      - name: Run native installer against a loopback fixture
+        shell: pwsh
+        env:
+          KOMA_PRINT_WINDOWS_ACCEPTANCE: "1"
+        run: python -u scripts/tests/windows_print_acceptance.py
 
   backend-contract:
     name: Print backend contract

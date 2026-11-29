@@ -44,7 +44,7 @@ Não usar o antigo `raw.githubusercontent.com/Georlan/sistema-gourmet-bistro`.
 
 Os instaladores executam **apenas a partir do ZIP completo extraído**.
 A atualização não apaga o pareamento.
-A versão 2026.11.24.1 identifica o build nas requisições HTTP (inclusive 401)
+A versão do agente identifica o build nas requisições HTTP (inclusive 401)
 e preserva o código de saída de pareamento também pelo atalho legado `agent.py`.
 Agentes já instalados precisam de atualização local; um deploy do SaaS não
 substitui os arquivos do serviço. Em caso de autorização recusada, use
@@ -184,7 +184,9 @@ Depois de instalar, execute no PowerShell:
 
 ```powershell
 & "$env:LOCALAPPDATA\KomaPrintAgent\check-windows.ps1"
-& "$env:LOCALAPPDATA\KomaPrintAgent\.venv\Scripts\python.exe" "$env:LOCALAPPDATA\KomaPrintAgent\hardware_preflight.py" --report "$env:TEMP\koma-hardware-preflight.json"
+$task = Get-ScheduledTask -TaskName KomaPrintAgent
+$runtimeDir = Split-Path -Parent $task.Actions[0].Execute
+& (Join-Path $runtimeDir "python.exe") "$env:LOCALAPPDATA\KomaPrintAgent\hardware_preflight.py" --report "$env:TEMP\koma-hardware-preflight.json"
 ```
 
 O diagnóstico mostra tarefa, fila memorizada e impressora padrão. O preflight
@@ -308,3 +310,19 @@ Rotas usadas pelo agente:
 
 As rotas legadas `GET /jobs/next` e `POST /jobs/{id}/claim` permanecem
 disponíveis durante a atualização de instalações antigas.
+
+### Confirmação de ativação e interrupção no Windows
+
+O instalador aguarda até 75 segundos por um heartbeat reconhecido pelo KÔMA,
+com a versão exata do pacote e horário posterior ao início da tarefa. Ver
+a tarefa como “Em execução” por si só não comprova a atualização. Isso
+também não confirma saída em papel.
+
+Se falhar e a nova tarefa estiver ociosa, o instalador tenta restaurar a
+tarefa e os arquivos anteriores sem mexer em configuração ou journal.
+Se a tarefa ainda puder estar consumindo a fila, ou se o instalador for
+interrompido durante a troca, o marcador local
+`.activation-pending.json` impede outra instalação por cima. Preserve o
+estado e os backups locais e procure o suporte. Não apague o marcador,
+não force a parada do agente em produção e não reenvie cupons de aceite
+incerto. Não há promessa de rollback automático após queda abrupta.

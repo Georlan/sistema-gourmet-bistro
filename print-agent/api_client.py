@@ -9,7 +9,7 @@ from retry_budget import RetryBudget
 
 log = logging.getLogger("print-agent.api")
 AGENT_CAPABILITIES = ["connect_usb", "test_bluetooth"]
-AGENT_VERSION = "2026.11.24.1"
+AGENT_VERSION = "2026.11.29.1"
 
 
 class AgentAuthenticationError(RuntimeError):

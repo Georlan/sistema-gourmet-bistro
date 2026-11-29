@@ -1,0 +1,254 @@
+"""Contracts and a Windows PowerShell probe for the staged installer."""
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+INSTALLER = ROOT / "install-windows.ps1"
+
+
+def test_existing_consumer_is_not_interrupted_or_overwritten_during_preparation():
+    script = INSTALLER.read_text(encoding="utf-8").split("function Get-KomaPythonPath", 1)[1]
+    stage = script.index("Install-KomaCandidate $pythonCommand $stagedSource $venvDir")
+    check = script.index("Assert-KomaTaskIdle $existingTask")
+    disable = script.index("Disable-ScheduledTask -TaskName")
+    acquire = script.index("$workerLock = Lock-KomaWorker $workerLockPath")
+    backup = script.index("$backedFiles += $file")
+    activate = script.index("Copy-Item -LiteralPath (Join-Path $stagedSource $file)")
+    assert stage < check < disable < acquire < backup < activate
+    assert "Stop-ScheduledTask" not in script
+    assert '"Running", "Ready"' not in script
+    assert 'import agent, main, retry_budget, adapters.windows' in script
+
+
+def test_restore_allowlist_excludes_live_state_and_candidate_has_required_runtime_files():
+    script = INSTALLER.read_text(encoding="utf-8")
+    required = re.search(r"\$requiredFiles = @\((.*?)\)", script, re.DOTALL)[1]
+    names = set(re.findall(r'"([^"]+)"', required))
+    assert names >= {"agent.py", "main.py", "retry_budget.py", "constraints.txt", "journal.py"}
+    assert not ({"config.json", "credentials.json", "journal.db", "journal.db-wal", "agent.lock"} & names)
+    assert all((ROOT / name).is_file() for name in names)
+    assert 'Register-ScheduledTask -TaskName $taskName -Xml $oldTaskXml' in script
+    assert '$restoreSafe = $false' in script
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [("Running", "BLOCKED"), ("Queued", "BLOCKED"), ("Unknown", "BLOCKED"),
+     ("Ready", "ALLOWED"), ("Disabled", "ALLOWED"), ("Missing", "ALLOWED")],
+)
+def test_powershell_idle_guard_with_isolated_scheduler_fixture(state, expected):
+    shell = shutil.which("powershell.exe") or shutil.which("pwsh")
+    if not shell:
+        pytest.skip("PowerShell not installed in this environment")
+    # Parse the real script, extract only the pure guard, and never invoke the
+    # installer, ScheduledTasks, package tools, or the network.
+    installer = str(INSTALLER).replace("'", "''")
+    probe = f"""
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    '{installer}', [ref]$tokens, [ref]$errors)
+if ($errors.Count) {{ throw ($errors | Out-String) }}
+$guard = $ast.Find({{
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+      $node.Name -eq 'Assert-KomaTaskIdle'
+}}, $true)
+if (-not $guard) {{ throw 'Missing guard' }}
+. ([Scriptblock]::Create($guard.Extent.Text))
+$task = if ('{state}' -eq 'Missing') {{ $null }} else {{ [pscustomobject]@{{ State = '{state}' }} }}
+try {{ Assert-KomaTaskIdle $task; 'ALLOWED' }} catch {{ 'BLOCKED' }}
+"""
+    result = subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-Command", probe],
+        check=True, capture_output=True, text=True, timeout=15,
+    )
+    assert result.stdout.strip() == expected
+
+
+@pytest.mark.parametrize(
+    ("scenario", "trace", "error_fragment"),
+    [
+        ("stage_fail", "STAGE", "fixture stage failed"),
+        ("busy", "STAGE,GET", "ainda pode estar processando cupons"),
+        ("start_fail", "STAGE,GET,EXPORT,DISABLE,GET,REGISTER,START,GET,DISABLE,GET,RESTORE",
+         "fixture start failed"),
+    ],
+)
+def test_windows_transaction_faults_preserve_existing_data(
+    tmp_path, monkeypatch, scenario, trace, error_fragment
+):
+    """Execute the real transaction using filesystem fixtures and no OS scheduler."""
+    import sys
+
+    shell = shutil.which("powershell.exe")
+    if sys.platform != "win32" or not shell:
+        pytest.skip("Windows PowerShell transaction fixture")
+
+    # Two narrow substitutions prevent dependency/bootstrap execution while
+    # preserving the real staging, active task guard, backup and rollback paths.
+    script = INSTALLER.read_text(encoding="utf-8")
+    bootstrap_start = script.index("$pythonCommand = Get-Command py")
+    bootstrap_stop = script.index("$requiredFiles = @(", bootstrap_start)
+    script = script[:bootstrap_start] + "$pythonCommand = $null\n" + script[bootstrap_stop:]
+    preflight = "Install-KomaCandidate $pythonCommand $stagedSource $venvDir"
+    assert script.count(preflight) == 1
+    script = script.replace(preflight, "Invoke-KomaFixturePreflight $stagedSource")
+    package = tmp_path / "package"
+    shutil.copytree(ROOT, package, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    test_installer = package / "install-windows.ps1"
+    test_installer.write_text(script, encoding="utf-8")
+    (package / "main.py").write_bytes(b"candidate code")
+
+    install_dir = tmp_path / "local" / "KomaPrintAgent"
+    credentials_dir = tmp_path / "roaming" / "Koma" / "PrintAgent"
+    install_dir.mkdir(parents=True)
+    credentials_dir.mkdir(parents=True)
+    previous_files = {
+        install_dir / "main.py": b"old code",
+        install_dir / "config.json": b"fixture configuration",
+        install_dir / "journal.db": b"fixture journal",
+        install_dir / "journal.db-wal": b"fixture WAL",
+        credentials_dir / "credentials.json": b"fixture credentials",
+    }
+    for path, data in previous_files.items():
+        path.write_bytes(data)
+
+    monkeypatch.setenv("LOCALAPPDATA", str(install_dir.parent))
+    monkeypatch.setenv("APPDATA", str(credentials_dir.parents[1]))
+    monkeypatch.setenv("KOMA_INSTALLER_TEST_PATH", str(test_installer))
+    monkeypatch.setenv("KOMA_INSTALLER_TEST_SCENARIO", scenario)
+    driver = tmp_path / "fixture.ps1"
+    driver.write_text(r"""
+$ErrorActionPreference = 'Stop'
+$global:fixtureTrace = [Collections.Generic.List[string]]::new()
+$global:fixtureState = if ($env:KOMA_INSTALLER_TEST_SCENARIO -eq 'busy') {'Running'} else {'Ready'}
+function Invoke-KomaFixturePreflight($source) {
+    $global:fixtureTrace.Add('STAGE')
+    if ((Get-Content -Raw (Join-Path $source 'main.py')) -ne 'candidate code') { throw 'staging did not copy candidate' }
+    if ($env:KOMA_INSTALLER_TEST_SCENARIO -eq 'stage_fail') { throw 'fixture stage failed' }
+}
+function Get-ScheduledTask($TaskName, $ErrorAction) {
+    $global:fixtureTrace.Add('GET')
+    [pscustomobject]@{State=$global:fixtureState}
+}
+function Export-ScheduledTask($TaskName, $ErrorAction) {
+    $global:fixtureTrace.Add('EXPORT')
+    '<fixture />'
+}
+function Disable-ScheduledTask($TaskName, $ErrorAction) {
+    $global:fixtureTrace.Add('DISABLE')
+    $global:fixtureState = 'Disabled'
+}
+function New-ScheduledTaskAction($Execute, $Argument, $WorkingDirectory) { 'candidate action' }
+function New-ScheduledTaskTrigger([switch]$AtLogOn, $User) { 'trigger' }
+function New-ScheduledTaskSettingsSet($RestartCount, $RestartInterval, $ExecutionTimeLimit, $MultipleInstances,
+    [switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries) { 'settings' }
+function New-ScheduledTaskPrincipal($UserId, $LogonType, $RunLevel) { 'principal' }
+function Register-ScheduledTask($TaskName, $Action, $Trigger, $Settings, $Principal, $Xml,
+    [switch]$Force, $ErrorAction) {
+    if ($Xml) {
+        if ($Xml -ne '<fixture />') { throw 'old task definition missing' }
+        $global:fixtureTrace.Add('RESTORE')
+    } else {
+        $global:fixtureTrace.Add('REGISTER')
+    }
+    $global:fixtureState = 'Ready'
+}
+function Start-ScheduledTask($TaskName) {
+    $global:fixtureTrace.Add('START')
+    $path = Join-Path (Join-Path $env:LOCALAPPDATA 'KomaPrintAgent') 'main.py'
+    if ((Get-Content -Raw $path) -ne 'candidate code') { throw 'candidate never activated' }
+    throw 'fixture start failed'
+}
+function Stop-ScheduledTask { throw 'Unexpected forced stop' }
+function Unregister-ScheduledTask { throw 'Unexpected deletion of previous task' }
+try {
+    & $env:KOMA_INSTALLER_TEST_PATH -Update
+    throw 'Expected a fixture failure'
+} catch {
+    Write-Output ('KOMA_ERROR=' + $_.Exception.Message)
+}
+Write-Output ('KOMA_TRACE=' + ($global:fixtureTrace -join ','))
+""", encoding="utf-8")
+    result = subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(driver)],
+        check=True, capture_output=True, text=True, timeout=30,
+    )
+    assert f"KOMA_TRACE={trace}" in result.stdout, result.stdout
+    expected_error = next(line for line in result.stdout.splitlines() if line.startswith("KOMA_ERROR="))
+    assert error_fragment in expected_error, result.stdout
+    assert all(path.read_bytes() == data for path, data in previous_files.items())
+    assert not (install_dir / "retry_budget.py").exists()
+    assert not list((install_dir / "runtimes").iterdir())
+
+
+def test_new_runtime_remains_available_to_windows_launcher_and_support():
+    script = INSTALLER.read_text(encoding="utf-8")
+    launcher = (ROOT / "koma-print-launcher.ps1").read_text(encoding="utf-8")
+    check = (ROOT / "check-windows.ps1").read_text(encoding="utf-8")
+    assert 'New-ScheduledTaskAction -Execute $pythonw -Argument $actionArgs -WorkingDirectory $installDir' in script
+    assert 'pycache_prefix=' in script
+    assert '$actions[0].Execute' in launcher
+    assert 'Join-Path (Split-Path -Parent $pythonw) "python.exe"' in launcher
+    assert 'Join-Path $installDir ".venv\\Scripts\\pythonw.exe"' in launcher
+    assert "Start-ScheduledTask -TaskName $taskName -ErrorAction Stop" in launcher
+    assert "catch" not in launcher  # Failed start never spawns a second runtime.
+    assert ".venv" not in check
+    for guide in (ROOT / "README.md", ROOT.parent / "docs" / "operations" / "onboarding" / "windows-printing.md"):
+        text = guide.read_text(encoding="utf-8")
+        assert "$task = Get-ScheduledTask -TaskName KomaPrintAgent" in text
+        assert "$task.Actions[0].Execute" in text
+        assert "KomaPrintAgent\\.venv" not in text
+
+
+def test_activation_does_not_report_success_from_scheduler_alone():
+    script = INSTALLER.read_text(encoding="utf-8")
+    assert 'Start-ScheduledTask -TaskName $taskName\n    Wait-KomaActivation' in script
+    assert script.index('Wait-KomaActivation $taskName $statusPath') < script.index('$activated = $true')
+    assert script.index('Write-KomaActivationMarker $activationMarker') < script.index('Disable-ScheduledTask -TaskName')
+    assert '[IO.File]::Move($temp, $markerPath)' in script
+    assert '$stream.Flush($true)' in script
+    assert '$activationMarked -and ($activated -or $restoreSafe)' in script
+
+
+def test_powershell_activation_rejects_stale_wrong_version_and_future_contact(tmp_path):
+    shell = shutil.which("powershell.exe") or shutil.which("pwsh")
+    if not shell:
+        pytest.skip("PowerShell not installed in this environment")
+    installer = str(INSTALLER).replace("'", "''")
+    probe = f"""
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    '{installer}', [ref]$tokens, [ref]$errors)
+if ($errors.Count) {{ throw ($errors | Out-String) }}
+$guard = $ast.Find({{
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+      $node.Name -eq 'Test-KomaActivationStatus'
+}}, $true)
+if (-not $guard) {{ throw 'Missing activation confirmation' }}
+. ([Scriptblock]::Create($guard.Extent.Text))
+$old = [pscustomobject]@{{ schema=1; state='connected'; version='2026.11.24.1'; last_contact_at=107 }}
+$stale = [pscustomobject]@{{ schema=1; state='connected'; version='2026.11.29.1'; last_contact_at=100 }}
+$future = [pscustomobject]@{{ schema=1; state='connected'; version='2026.11.29.1'; last_contact_at=121 }}
+$unreachable = [pscustomobject]@{{ schema=1; state='unreachable'; version='2026.11.29.1'; last_contact_at=107 }}
+$fresh = [pscustomobject]@{{ schema=1; state='connected'; version='2026.11.29.1'; last_contact_at=107 }}
+foreach ($sample in @($null, $old, $stale, $future, $unreachable)) {{
+    if (Test-KomaActivationStatus $sample '2026.11.29.1' 100 120) {{ throw 'False activation' }}
+}}
+if (-not (Test-KomaActivationStatus $fresh '2026.11.29.1' 100 120)) {{ throw 'Valid activation rejected' }}
+'activation-guard-ok'
+"""
+    result = subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-Command", probe],
+        check=True, capture_output=True, text=True, timeout=15,
+    )
+    assert result.stdout.strip() == "activation-guard-ok"
