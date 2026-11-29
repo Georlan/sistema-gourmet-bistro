@@ -312,8 +312,9 @@ def main():
         original_task = task()
         assert original_task and original_task[0] == "Running" and instances() == 1
         assert Path(original_task[1]).is_relative_to(install)
-        run_ps("Start-ScheduledTask -TaskName KomaPrintAgent")
-        assert instances() == 1  # IgnoreNew on the real task, not a mock.
+        # Windows may reject the new Start or coalesce it. Either is safe.
+        run_ps("Start-ScheduledTask -TaskName KomaPrintAgent", check=False)
+        assert task() == original_task and instances() == 1
         print("PASS: instalação a partir do ZIP, execução em tarefa real e heartbeat localhost", flush=True)
 
         backend.enqueue("old-ticket")
@@ -375,9 +376,13 @@ def main():
         assert instances() == 1
         assert read_json(marker).get("version") == REJECTED
         frozen_task = task()
+        frozen_marker = marker.read_bytes()
+        frozen_runtimes = {path.name for path in (install / "runtimes").iterdir()}
         attempt = launch(installers[NEW], update=True, fails=True)
         assert "ativacao anterior ficou sem confirmacao" in attempt.stdout + attempt.stderr
         assert task() == frozen_task and instances() == 1
+        assert marker.read_bytes() == frozen_marker
+        assert {path.name for path in (install / "runtimes").iterdir()} == frozen_runtimes
         assert token_file.read_bytes() == before_token and config_file.read_bytes() == before_cfg
         assert journal_row(journal, "old-ticket") == ("old-ticket", "printed", 1)
         assert journal_row(journal, "new-ticket") == ("new-ticket", "printed", 1)
