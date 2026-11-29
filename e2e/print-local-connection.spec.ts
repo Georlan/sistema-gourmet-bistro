@@ -632,18 +632,17 @@ test(`pending USB command ${description}`, async ({ page }) => {
 });
 }
 
-test('Windows desktop offers explicit installation guidance without unverified downloads or automatic writes', async ({ page }) => {
+test('Windows desktop offers the pinned official installer without automatic writes', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' });
   });
   const { reads, writes } = await setup(page, 'granted');
   const download = page.getByRole('link', { name: /Baixar.*Windows/ });
-  await expect(download).toHaveCount(0);
-  await expect(page.getByText('Download indisponível: nenhuma versão oficial com metadados assinados foi validada.')).toBeVisible();
+  await expect(download).toHaveAttribute('href', /^https:\/\/github\.com\/Georlan\/koma-print-distribution\/releases\/download\/print-agent-[^/]+\/KOMA-print-agent\.zip$/);
   expect(reads).toHaveLength(0);
   expect(writes).toHaveLength(0);
   await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
-  await expect(download).toHaveCount(0);
+  await expect(download).toBeVisible();
   await expect(page.getByRole('button', { name: /Baixar.*Windows/ })).toHaveCount(0);
   expect(writes).toHaveLength(0);
 });
@@ -672,7 +671,7 @@ test('Windows client hint still shows the download when the browser hides Window
   });
   await setup(page, 'granted');
   await expect(page.getByRole('heading', { name: 'KÔMA Print para Windows', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: /Baixar.*Windows/ })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /Baixar.*Windows/ })).toBeVisible();
 });
 
 test('Imprimir teste sends only the compact endpoint to the positively identified local device', async ({ page }) => {

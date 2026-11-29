@@ -1,3 +1,5 @@
+import published from "./windowsPrintPublishedRelease.json";
+
 /** Signed, version-specific distribution metadata. No arbitrary remote commands. */
 export interface WindowsPrintRelease {
   version: string;
@@ -9,6 +11,13 @@ export interface WindowsPrintRelease {
 }
 
 export type ReleaseConfig = { repository?: string; publicKey?: string; envelope?: string };
+
+// The checked-in pin is public trust data for an already published release.
+// Never combine a partly configured deployment override with that trust data.
+export function resolveWindowsPrintReleaseConfig(override: ReleaseConfig): ReleaseConfig {
+  if (Object.values(override).some(value => value !== undefined)) return override;
+  return { repository: published.repository, publicKey: published.publicKey, envelope: JSON.stringify(published.envelope) };
+}
 
 const repoPattern = /^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/;
 const tagPattern = /^print-agent-[0-9]+-[a-f0-9]{12}$/;

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
-import { compareWindowsPrintVersions, verifyWindowsPrintRelease, verifyWindowsPrintPackage, windowsPrintDownloadUrl, type WindowsPrintRelease, type ReleaseConfig } from './windowsPrintRelease';
+import { compareWindowsPrintVersions, resolveWindowsPrintReleaseConfig, verifyWindowsPrintRelease, verifyWindowsPrintPackage, windowsPrintDownloadUrl, type WindowsPrintRelease, type ReleaseConfig } from './windowsPrintRelease';
 
-const config = {
+const config = resolveWindowsPrintReleaseConfig({
   repository: import.meta.env.VITE_KOMA_PRINT_DISTRIBUTION_REPO,
   publicKey: import.meta.env.VITE_KOMA_PRINT_RELEASE_PUBLIC_KEY,
   envelope: import.meta.env.VITE_KOMA_PRINT_WINDOWS_RELEASE,
-};
+});
 
 export function WindowsPrintDownload({ localAgentIdentified, installedVersion, releaseConfig = config }: {
   localAgentIdentified: boolean;
