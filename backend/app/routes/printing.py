@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+from uuid import uuid4
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -14,17 +15,20 @@ from ..application.printing import (
     PrintingApplicationService,
     UniversalPrintingError,
 )
-from ..application.printing.comanda_renderer import ComandaVariant, render_canonical_comanda
+from ..application.printing.diagnostics import (
+    COMPACT_TEST_PRINT_SOURCE_TYPE,
+    render_compact_print_test,
+)
 from ..database import get_db, require_tenant_id
-from ..domain.printing import PrintItem
 from ..models import PrintAgentToken, PrintJob, Usuario
 from ..security import ensure_permission, get_current_user, require_permission
-from ..services.printing import get_print_preferences
 from ..services.plan_entitlements import (
     ENTITLEMENT_PRINTING,
     require_plan_entitlement,
 )
 from ..waiter_permissions import require_waiter_permission
+from ..services.print_monitor_events import queue_print_monitor_update
+from .print_agents import _agent_printer_state
 
 
 router = APIRouter(prefix="/impressao", tags=["Impressão"])
@@ -43,7 +47,7 @@ def _require_local_print_agent(
     db: Session,
     restaurante_id: int,
     agent_id: Optional[str],
-) -> str:
+) -> PrintAgentToken:
     agent_id_clean = (agent_id or "").strip()
     if not agent_id_clean:
         raise HTTPException(
@@ -64,7 +68,7 @@ def _require_local_print_agent(
             status_code=404,
             detail="O KÔMA Print deste computador não está registrado neste restaurante.",
         )
-    return agent_id_clean
+    return local_agent
 
 
 class UniversalPrintRequest(BaseModel):
@@ -172,232 +176,51 @@ def imprimir_universal(
     }
 
 
-@router.post(
-    "/teste-extremo-cardapio",
-    status_code=status.HTTP_200_OK,
-)
-def imprimir_teste_extremo_cardapio(
+# Old tabs may call these paths until Cloudflare serves the new UI. They
+# deliberately print the same short sample rather than the retired long jobs.
+@router.post("/teste-extremo-garcom", deprecated=True, include_in_schema=False)
+@router.post("/teste-extremo-cardapio", deprecated=True, include_in_schema=False)
+@router.post("/teste")
+def imprimir_teste_compacto(
     agent_id: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(require_permission("impressao:administrar")),
+    _current_user: Usuario = Depends(require_permission("impressao:administrar")),
 ):
-    """Enfileira uma comanda extrema sintética sem criar pedido ou movimentação real."""
+    """Verifica o trajeto até o agente local com uma amostra de duas linhas."""
     restaurante_id = require_tenant_id()
     _require_physical_printing(db, restaurante_id)
-    agent_id_clean = _require_local_print_agent(db, restaurante_id, agent_id)
-    preferences = get_print_preferences(db, restaurante_id)
-    items = [
-        PrintItem(
-            codigo="T01",
-            nome="DUPLO BURGER ARTESANAL ESPECIAL COM QUEIJO E BACON",
-            quantidade=2,
-            preco_unit=33.90,
-            observacao=(
-                "SEM CEBOLA, PONTO DA CARNE BEM PASSADO, ADICIONAR CATUPIRY ORIGINAL "
-                "E MOLHO ESPECIAL SEPARADO"
-            ),
-        ),
-        PrintItem(
-            codigo="T02",
-            nome="COMBO FRANGO CROCANTE GRANDE COM BATATA E REFRIGERANTE",
-            quantidade=1,
-            preco_unit=42.50,
-            observacao=(
-                "BATATA SEM SAL, REFRIGERANTE SEM GELO, MOLHO DE ALHO E KETCHUP SEPARADOS"
-            ),
-        ),
-        PrintItem(
-            codigo="T03",
-            nome="PIZZA INDIVIDUAL QUATRO QUEIJOS COM BORDA RECHEADA",
-            quantidade=1,
-            preco_unit=29.75,
-            observacao="BORDA DE CHEDDAR, SEM ORÉGANO, ADICIONAR BACON CROCANTE",
-        ),
-        PrintItem(
-            codigo="T04",
-            nome="PORÇÃO DE MINI PASTÉIS SORTIDOS DA CASA",
-            quantidade=2,
-            preco_unit=18.00,
-            observacao=(
-                "SABORES CARNE, QUEIJO E FRANGO; IDENTIFICAR OS SABORES NA EMBALAGEM"
-            ),
-        ),
-        PrintItem(
-            codigo="T05",
-            nome="SOBREMESA ESPECIAL CHOCOLATE COM MORANGO",
-            quantidade=1,
-            preco_unit=16.90,
-            observacao="CALDA DE CHOCOLATE SEPARADA E SEM AÇÚCAR DE CONFEITEIRO",
-        ),
-    ]
-    delivery_fee = 7.50
-    coupon_discount = 12.00
-    cashback_discount = 8.50
-    items_total = sum(float(item.total) for item in items)
-    final_total = round(
-        max(0.0, items_total + delivery_fee - coupon_discount - cashback_discount),
-        2,
-    )
+    local_agent = _require_local_print_agent(db, restaurante_id, agent_id)
     now = datetime.datetime.now(datetime.timezone.utc)
-    source_id = f"teste-extremo-{now.strftime('%Y%m%d%H%M%S%f')}"
-    payload = render_canonical_comanda(
-        restaurant_name=preferences.restaurant_name,
-        restaurant_name_position=preferences.restaurant_name_position,
-        print_footer="TESTE DE IMPRESSÃO — NÃO É PEDIDO REAL",
-        order_number="TESTE-9999",
-        order_type="Delivery",
-        operator_name="",
-        items=items,
-        variant=ComandaVariant(
-            origin_label="CARDÁPIO ONLINE",
-            location_label=None,
-            operator_label=None,
-            customer_name="CLIENTE TESTE EXTREMO COM NOME MUITO COMPRIDO",
-            customer_phone="88999990000",
-            loyalty_previous_orders=15,
-            event_at=now,
-            via_label="TESTE EXTREMO - NÃO É PEDIDO REAL",
-            delivery_phone="88999990000",
-            delivery_address=(
-                "Rua Doutor José de Albuquerque, número 153, apartamento 103, bloco B, "
-                "próximo ao portão lateral do condomínio, referência em frente à praça principal"
-            ),
-            delivery_neighborhood="Limoeirinho - Área de teste com nome extenso",
-            payment_method="pix",
-            delivery_fee=delivery_fee,
-            coupon_discount=coupon_discount,
-            cashback_discount=cashback_discount,
-            online_payment_status="approved",
-            amount_paid=final_total,
-            show_financial_breakdown=True,
-        ),
-    )
-    safe_payload = payload.replace("\x00", "\\x00")
+    agent_state = _agent_printer_state(local_agent, now)
+    if not agent_state["online"] or not agent_state["printer_dispatchable"]:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Conecte uma impressora neste computador antes de imprimir o teste.",
+        )
+    source_id = str(uuid4())
     job = PrintJob(
         restaurante_id=restaurante_id,
         document_type="producao",
         destination="COZINHA",
-        source_type="teste_extremo_cardapio",
+        source_type=COMPACT_TEST_PRINT_SOURCE_TYPE,
         source_id=source_id,
-        payload_text=safe_payload,
+        payload_text=render_compact_print_test(),
         status="pending",
-        agent_id=agent_id_clean,
-        idempotency_key=f"teste-extremo-cardapio:{source_id}",
+        agent_id=local_agent.agent_id,
+        idempotency_key=f"teste-impressao:{source_id}",
     )
     db.add(job)
-    db.commit()
-    db.refresh(job)
-    return {
+    db.flush()
+    response = {
         "status": "enqueued",
-        "detail": "Teste extremo do Cardápio Online enviado para a fila.",
-        "job_id": job.id,
-        "source_id": source_id,
-        "destination": job.destination,
-        "expected_total": final_total,
-    }
-
-
-@router.post(
-    "/teste-extremo-garcom",
-    status_code=status.HTTP_200_OK,
-)
-def imprimir_teste_extremo_garcom(
-    agent_id: Optional[str] = None,
-    db: Session = Depends(get_db),
-    current_user: Usuario = Depends(require_permission("impressao:administrar")),
-):
-    """Enfileira uma comanda extrema sintética do App do Garçom sem criar pedido real."""
-    restaurante_id = require_tenant_id()
-    _require_physical_printing(db, restaurante_id)
-    agent_id_clean = _require_local_print_agent(db, restaurante_id, agent_id)
-    preferences = get_print_preferences(db, restaurante_id)
-    items = [
-        PrintItem(
-            codigo="G01",
-            nome="HAMBÚRGUER BOVINO ARTESANAL DUPLO COM QUEIJO E BACON",
-            quantidade=2,
-            preco_unit=19.00,
-            cliente_nome="GEORLAN",
-            observacao=(
-                "UM AO PONTO E UM BEM PASSADO, SEM CEBOLA, MOLHO DA CASA SEPARADO, "
-                "ADICIONAR CATUPIRY ORIGINAL"
-            ),
-        ),
-        PrintItem(
-            codigo="G02",
-            nome="CHEESE BURGER ESPECIAL COM BORDA DE CHEDDAR",
-            quantidade=2,
-            preco_unit=22.00,
-            cliente_nome="ANA CLIENTE COM NOME COMPRIDO",
-            observacao="SEM PICLES, BACON BEM CROCANTE, MAIONESE SEPARADA",
-        ),
-        PrintItem(
-            codigo="G03",
-            nome="SUCO DE GOIABA NATURAL 500ML SEM AÇÚCAR",
-            quantidade=3,
-            preco_unit=8.00,
-            cliente_nome="CONSUMO GERAL",
-            observacao="DOIS SEM GELO E UM COM POUCO GELO",
-            destino_impressao="BAR",
-        ),
-        PrintItem(
-            codigo="G04",
-            nome="PORÇÃO GRANDE DE BATATA FRITA COM CHEDDAR E BACON",
-            quantidade=1,
-            preco_unit=31.90,
-            cliente_nome="GEORLAN",
-            observacao="CHEDDAR E BACON SEPARADOS; BATATA SEM SAL",
-        ),
-        PrintItem(
-            codigo="G05",
-            nome="SOBREMESA BROWNIE COM SORVETE E CALDA DE CHOCOLATE",
-            quantidade=1,
-            preco_unit=24.90,
-            cliente_nome="ANA CLIENTE COM NOME COMPRIDO",
-            observacao="SORVETE DE CREME, CALDA SEPARADA, SEM CASTANHAS",
-        ),
-    ]
-    now = datetime.datetime.now(datetime.timezone.utc)
-    source_id = f"teste-extremo-garcom-{now.strftime('%Y%m%d%H%M%S%f')}"
-    payload = render_canonical_comanda(
-        restaurant_name=preferences.restaurant_name,
-        restaurant_name_position=preferences.restaurant_name_position,
-        print_footer="TESTE DE IMPRESSÃO GARÇOM — NÃO É PEDIDO REAL",
-        order_number="TESTE-88-Z",
-        order_type="Consumo no Local",
-        operator_name="GARÇOM TESTE COM NOME MUITO COMPRIDO",
-        items=items,
-        variant=ComandaVariant(
-            location_label=None,
-            operator_label="GARÇOM",
-            event_at=now,
-            via_label="TESTE EXTREMO GARÇOM - NÃO É PEDIDO REAL",
-            table_id=99,
-            preserve_item_customers=True,
-        ),
-    )
-    safe_payload = payload.replace("\x00", "\\x00")
-    job = PrintJob(
-        restaurante_id=restaurante_id,
-        document_type="producao",
-        destination="COZINHA",
-        source_type="teste_extremo_garcom",
-        source_id=source_id,
-        payload_text=safe_payload,
-        status="pending",
-        agent_id=agent_id_clean,
-        idempotency_key=f"teste-extremo-garcom:{source_id}",
-    )
-    db.add(job)
-    db.commit()
-    db.refresh(job)
-    return {
-        "status": "enqueued",
-        "detail": "Teste extremo do App do Garçom enviado para a fila.",
+        "detail": "Teste enviado para a fila.",
         "job_id": job.id,
         "source_id": source_id,
         "destination": job.destination,
     }
+    queue_print_monitor_update(db, restaurante_id)
+    db.commit()
+    return response
 
 
 @router.post(

@@ -132,7 +132,21 @@ class AgentMaintenance:
                     and result.get("printer_name")
                 ):
                     try:
-                        self.config.remember_printer(result["printer_name"])
+                        diagnostics = result.get("diagnostics")
+                        diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
+                        name = result["printer_name"]
+                        matching = [
+                            printer for printer in diagnostics.get("printers") or []
+                            if isinstance(printer, dict)
+                            and printer.get("connection") == "usb"
+                            and _is_ready_printer_entry(printer)
+                            and str(name).casefold() in _printer_identifiers(printer)
+                        ]
+                        endpoint = (
+                            _endpoint_from_detected_printer(matching[0], str(diagnostics.get("platform") or ""))
+                            if len(matching) == 1 else None
+                        )
+                        self.config.remember_printer(name, endpoint=endpoint)
                     except (OSError, ValueError):
                         result = {**result, "success": False, "code": "printer_config_save_failed",
                                   "message": "Não foi possível salvar a impressora neste computador."}
@@ -200,6 +214,12 @@ def _endpoint_from_detected_printer(
     uri = str(printer.get("uri") or "").strip()
     address = str(printer.get("address") or "").strip()
     cups_queue = str(printer.get("cups_queue") or "").strip()
+    options = {}
+    width_hint = printer.get("detected_paper_width_mm")
+    if printer.get("paper_detection_source") == "model_hint" and width_hint in (58, 80):
+        options["detected_paper_width_mm"] = width_hint
+    elif printer.get("paper_detection_source") == "unknown":
+        options["detected_paper_width_mm"] = None
 
     if connection == "bluetooth":
         return PrinterEndpoint(
@@ -207,7 +227,7 @@ def _endpoint_from_detected_printer(
             display_name=name,
             transport="bluetooth_rfcomm",
             address=address or uri,
-            options={"channel": 1},
+            options={**options, "channel": 1},
         )
     if connection == "usb":
         if uri.startswith("/dev/"):
@@ -216,6 +236,7 @@ def _endpoint_from_detected_printer(
                 display_name=name,
                 transport="usb_direct",
                 address=uri,
+                options=options,
             )
         return PrinterEndpoint(
             name=name,
@@ -226,6 +247,7 @@ def _endpoint_from_detected_printer(
                 else "cups"
             ),
             address=name if platform.casefold() == "windows" else (cups_queue or name),
+            options=options,
         )
     if connection == "network" and (
         uri.startswith("socket://") or uri.startswith("tcp://")
@@ -235,6 +257,7 @@ def _endpoint_from_detected_printer(
             display_name=name,
             transport="tcp",
             address=uri.split("://", 1)[1],
+            options=options,
         )
     return PrinterEndpoint(
         name=name,
@@ -245,6 +268,7 @@ def _endpoint_from_detected_printer(
             else "cups"
         ),
         address=cups_queue or name,
+        options=options,
     )
 
 

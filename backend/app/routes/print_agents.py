@@ -24,6 +24,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, or_, text
 from sqlalchemy.orm import Session
 
+from ..application.printing.diagnostics import (
+    RETIRED_TEST_PRINT_SOURCE_TYPES,
+    TARGETED_TEST_PRINT_SOURCE_TYPES,
+)
 from ..database import (
     SessionLocal,
     bind_session_to_tenant,
@@ -32,7 +36,14 @@ from ..database import (
 )
 from ..models import PrintJob, PrintAgentToken, Restaurante, Usuario
 from ..security import ensure_permission, get_current_user, require_permission
-from ..services.printing import enqueue_print_job
+from ..services.printing import (
+    EXPLICIT_MONITOR_REPRINT_KEY_PREFIX,
+    EXPLICIT_ORDER_REPRINT_KEY_PREFIX,
+    enqueue_print_job,
+    lock_explicit_reprint_request,
+)
+from ..services.print_monitor_events import queue_print_monitor_update
+from .print_request_identity import PrintActionKey
 from ..websocket_manager import manager
 from ..timezone_utils import OPERATIONAL_TIMEZONE
 
@@ -979,10 +990,6 @@ def _release_stuck_jobs(
     # pré-atribuídos. Se o agente cair depois do claim, a recuperação deve
     # devolver o job para a fila DESSE MESMO computador, nunca entregá-lo a
     # outro agente do restaurante.
-    targeted_test_types = (
-        "teste_extremo_cardapio",
-        "teste_extremo_garcom",
-    )
     return (
         db.query(PrintJob)
         .filter(
@@ -996,7 +1003,7 @@ def _release_stuck_jobs(
                 "claimed_at": None,
                 "agent_id": case(
                     (
-                        PrintJob.source_type.in_(targeted_test_types),
+                        PrintJob.source_type.in_(TARGETED_TEST_PRINT_SOURCE_TYPES),
                         PrintJob.agent_id,
                     ),
                     else_=None,
@@ -1051,6 +1058,8 @@ def _coalesce_pending_reprints(db: Session, restaurante_id: int) -> int:
             PrintJob.restaurante_id == restaurante_id,
             PrintJob.document_type == "producao",
             PrintJob.source_type == "reimpressao",
+            ~PrintJob.idempotency_key.startswith(EXPLICIT_ORDER_REPRINT_KEY_PREFIX),
+            ~PrintJob.idempotency_key.startswith(EXPLICIT_MONITOR_REPRINT_KEY_PREFIX),
             PrintJob.status == "pending",
         )
         .order_by(PrintJob.created_at.asc(), PrintJob.id.asc())
@@ -1072,6 +1081,8 @@ def _coalesce_pending_reprints(db: Session, restaurante_id: int) -> int:
             PrintJob.restaurante_id == restaurante_id,
             PrintJob.document_type == "producao",
             PrintJob.source_type == "reimpressao",
+            ~PrintJob.idempotency_key.startswith(EXPLICIT_ORDER_REPRINT_KEY_PREFIX),
+            ~PrintJob.idempotency_key.startswith(EXPLICIT_MONITOR_REPRINT_KEY_PREFIX),
             PrintJob.status.in_(("claimed", "printing")),
         )
         .all()
@@ -1142,6 +1153,7 @@ def _claim_pending_jobs(
     )
     if not has_pending:
         if maintenance_ran:
+            queue_print_monitor_update(db, agent.restaurante_id)
             db.commit()
         return []
 
@@ -1211,6 +1223,7 @@ def _claim_pending_jobs(
         ]
         _log_claim_batch(agent, payload, role=role)
         if claimed_rows or maintenance_ran or coalesced_reprints:
+            queue_print_monitor_update(db, agent.restaurante_id)
             db.commit()
         return payload
 
@@ -1272,6 +1285,7 @@ def _claim_pending_jobs(
 
     _log_claim_batch(agent, claimed_jobs, role=role)
     if claimed_jobs or maintenance_ran or coalesced_reprints:
+        queue_print_monitor_update(db, agent.restaurante_id)
         db.commit()
     return claimed_jobs
 
@@ -1517,6 +1531,8 @@ class DetectedPrinterReport(BaseModel):
     connected: bool = False
     spp: bool = False
     dispatchable: Optional[bool] = None
+    detected_paper_width_mm: Optional[Literal[58, 80]] = None
+    paper_detection_source: Optional[Literal["model_hint", "unknown"]] = None
 
 
 class PrinterEndpointReport(BaseModel):
@@ -1868,12 +1884,16 @@ def get_print_monitor(
                 "age_seconds": age_seconds,
                 "delayed": is_delayed,
                 "is_reprint": origin["kind"] == "manual_reprint",
-                "can_reprint": job.status in {
-                    "printed",
-                    "spooler_accepted",
-                    "failed",
-                    "cancelled",
-                } and bool(job.payload_text),
+                "can_reprint": (
+                    job.status in {"printed", "spooler_accepted", "failed", "cancelled"}
+                    and bool(job.payload_text)
+                    and job.source_type not in TARGETED_TEST_PRINT_SOURCE_TYPES
+                ),
+                "can_retry": (
+                    job.status == "failed"
+                    and bool(job.payload_text)
+                    and job.source_type not in RETIRED_TEST_PRINT_SOURCE_TYPES
+                ),
             }
 
     job_payload = [serialize_job(job) for job in compatibility_jobs]
@@ -2783,6 +2803,7 @@ def get_next_job(
     released_jobs = _release_stuck_jobs(db, agent.restaurante_id, now)
     coalesced_reprints = _coalesce_pending_reprints(db, agent.restaurante_id)
     if expired_jobs or released_jobs or coalesced_reprints:
+        queue_print_monitor_update(db, agent.restaurante_id)
         db.commit()
 
     can_claim_generic, _ = _can_agent_claim_generic_jobs(db, agent)
@@ -2884,6 +2905,7 @@ def claim_job(
     )
     coalesced_reprints = _coalesce_pending_reprints(db, agent.restaurante_id)
     if expired_jobs or coalesced_reprints:
+        queue_print_monitor_update(db, agent.restaurante_id)
         db.commit()
 
     can_claim_generic, _ = _can_agent_claim_generic_jobs(db, agent)
@@ -2908,6 +2930,8 @@ def claim_job(
         "claimed_at": now,
         "agent_id": agent.agent_id
     }, synchronize_session=False)
+    if rows_updated:
+        queue_print_monitor_update(db, agent.restaurante_id)
     db.commit()
 
     if rows_updated == 0:
@@ -3054,8 +3078,11 @@ def release_job_batch(
     for job in jobs:
         job.status = "pending"
         job.claimed_at = None
-        job.agent_id = None
+        if job.source_type not in TARGETED_TEST_PRINT_SOURCE_TYPES:
+            job.agent_id = None
         released_ids.append(job.id)
+    if released_ids:
+        queue_print_monitor_update(db, agent.restaurante_id)
     db.commit()
     return {
         "status": "released",
@@ -3168,10 +3195,6 @@ def fail_job(
     job.attempts += 1
     job.last_error = req.error[:500] if req.error else "Erro desconhecido"
 
-    targeted_test_types = (
-        "teste_extremo_cardapio",
-        "teste_extremo_garcom",
-    )
 
     if job.attempts >= MAX_ATTEMPTS:
         job.status = "failed"
@@ -3179,7 +3202,7 @@ def fail_job(
         # Libera para tentativa futura
         job.status = "pending"
         job.claimed_at = None
-        if job.source_type not in targeted_test_types:
+        if job.source_type not in TARGETED_TEST_PRINT_SOURCE_TYPES:
             job.agent_id = None
 
     response = {
@@ -3223,19 +3246,16 @@ def retry_failed_jobs(
             PrintJob.restaurante_id == rest_id,
             PrintJob.id.in_(unique_ids),
             PrintJob.status == "failed",
+            ~PrintJob.source_type.in_(RETIRED_TEST_PRINT_SOURCE_TYPES),
             PrintJob.payload_text != "",
         )
         .with_for_update()
         .all()
     )
-    targeted_test_types = (
-        "teste_extremo_cardapio",
-        "teste_extremo_garcom",
-    )
     for job in failed_jobs:
         job.status = "pending"
         job.attempts = 0
-        if job.source_type not in targeted_test_types:
+        if job.source_type not in TARGETED_TEST_PRINT_SOURCE_TYPES:
             job.agent_id = None
         job.printer_name = None
         job.claimed_at = None
@@ -3257,12 +3277,13 @@ def retry_failed_jobs(
 @router.post("/jobs/{job_id}/reprint")
 def request_reprint(
     job_id: str,
-    background_tasks: BackgroundTasks,
     current_user: Usuario = Depends(require_permission("impressao:administrar")),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    action_key: PrintActionKey = None,
 ):
     """
-    Reimprime a via histórica, reutilizando uma cópia manual em curso ou recente.
+    Reenvios da mesma intenção reutilizam o job; clientes antigos sem chave
+    continuam reutilizando uma cópia manual em curso ou recente.
     """
     rest_id = current_restaurante_id.get()
     original_job = db.query(PrintJob).filter(
@@ -3272,6 +3293,31 @@ def request_reprint(
 
     if not original_job:
         raise HTTPException(status_code=404, detail="Job original não encontrado")
+    if original_job.source_type in TARGETED_TEST_PRINT_SOURCE_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Para um novo teste, use Imprimir teste no aparelho conectado.",
+        )
+
+    if action_key:
+        new_idempotency_key = f"{EXPLICIT_MONITOR_REPRINT_KEY_PREFIX}{job_id}:{action_key}"
+        lock_explicit_reprint_request(db, rest_id, new_idempotency_key)
+        previous = db.query(PrintJob).filter(
+            PrintJob.restaurante_id == rest_id,
+            PrintJob.idempotency_key == new_idempotency_key,
+        ).first()
+        if previous:
+            response = {
+                "status": "already_requested",
+                "new_job_id": previous.id,
+                "idempotency_key": previous.idempotency_key,
+            }
+            db.rollback()
+            return response
+    else:
+        timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S%f")
+        new_idempotency_key = f"reprint:{original_job.id}:{timestamp}"
+
     if not original_job.payload_text:
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
@@ -3280,9 +3326,6 @@ def request_reprint(
                 "reimpressão de hoje."
             ),
         )
-
-    timestamp_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S%f")
-    new_idempotency_key = f"reprint:{original_job.id}:{timestamp_str}"
 
     reprint_job = enqueue_print_job(
         db,
@@ -3296,7 +3339,8 @@ def request_reprint(
         # Mantém o contrato existente: permissão de administração e uma via
         # retida do próprio tenant, sem reinterpretar a impressão histórica.
         printing_allowed=True,
-        monitor_reprint=True,
+        monitor_reprint=not action_key,
+        explicit_reprint=bool(action_key),
     )
     assert reprint_job is not None
     created = reprint_job.idempotency_key == new_idempotency_key
@@ -3306,6 +3350,4 @@ def request_reprint(
         "idempotency_key": reprint_job.idempotency_key,
     }
     db.commit()
-    if created:
-        _schedule_print_monitor_refresh(background_tasks, rest_id)
     return response

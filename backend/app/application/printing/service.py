@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 from typing import Optional
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from ...domain.printing import (
@@ -25,6 +26,7 @@ from ...services.printing import (
     enqueue_print_job,
     enqueue_table_receipt,
     get_print_preferences,
+    lock_explicit_reprint_request,
 )
 from .comanda_renderer import (
     ComandaVariant,
@@ -51,6 +53,26 @@ class PrintingApplicationService:
     @classmethod
     def request_print(cls, db: Session, intent: PrintIntent) -> list[PrintJob]:
         try:
+            action_key = intent.idempotency_key
+            if (
+                intent.action == PrintAction.REPRINT and action_key
+                and intent.explicit_reprint
+            ):
+                lock_explicit_reprint_request(db, intent.restaurant_id, action_key)
+                existing = (
+                    db.query(PrintJob)
+                    .filter(
+                        PrintJob.restaurante_id == intent.restaurant_id,
+                        or_(
+                            PrintJob.idempotency_key == action_key,
+                            PrintJob.idempotency_key.startswith(f"{action_key}:", autoescape=True),
+                        ),
+                    )
+                    .order_by(PrintJob.created_at.asc(), PrintJob.id.asc())
+                    .all()
+                )
+                if existing:
+                    return existing
             if intent.source_type == PrintSourceType.ITEM:
                 # Import local evita ciclo: o documento delta reutiliza o erro
                 # público deste módulo, mas continua atrás desta entrada única.
@@ -337,6 +359,7 @@ class PrintingApplicationService:
             source_id=source_id,
             payload_text=payload,
             idempotency_key=idempotency_key,
+            explicit_reprint=intent.explicit_reprint,
         )
         jobs = [job] if job is not None else []
         if jobs:
@@ -535,6 +558,7 @@ class PrintingApplicationService:
                 source_id=requested_source_id,
                 payload_text=payload,
                 idempotency_key=idempotency_key,
+                explicit_reprint=intent.explicit_reprint,
             )
             if job is not None:
                 jobs.append(job)

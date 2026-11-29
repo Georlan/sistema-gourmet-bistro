@@ -9,9 +9,11 @@ import re
 import shutil
 import socket
 import subprocess
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 from threading import Lock
 from typing import Any, Dict, Optional
+
+from printer_profiles import suggest_printer_paper_profile
 
 from .base import BasePrinterAdapter
 from .escpos import build_escpos_payload
@@ -229,20 +231,41 @@ def _normalize_bluetooth_address(value: str) -> str:
     )
 
 
-def _normalize_usb_uri(uri: str) -> str:
-    """Normaliza URIs do CUPS, removendo serial/opções voláteis."""
-    decoded = unquote((uri or "").strip()).casefold()
-    return decoded.split("?", 1)[0].rstrip("/")
+def _usb_uri_identity(uri: str) -> tuple[str, str]:
+    """Separa o modelo de um USB CUPS do serial e demais parâmetros."""
+    try:
+        parsed = urlsplit((uri or "").strip())
+        if parsed.scheme.casefold() != "usb":
+            return "", ""
+        model = unquote(f"{parsed.netloc}{parsed.path}").rstrip("/").strip()
+        serial = next((
+            value.strip().casefold() for key, value in parse_qsl(parsed.query)
+            if key.casefold() == "serial" and value.strip()
+        ), "")
+        return model, serial
+    except ValueError:
+        return "", ""
 
 
 def _usb_uri_matches(queue_uri: str, live_uri: str) -> bool:
-    queue_normalized = _normalize_usb_uri(queue_uri)
-    live_normalized = _normalize_usb_uri(live_uri)
-    return bool(
-        queue_normalized
-        and live_normalized
-        and queue_normalized == live_normalized
-    )
+    queue_model, queue_serial = _usb_uri_identity(queue_uri)
+    live_model, live_serial = _usb_uri_identity(live_uri)
+    if not queue_model or queue_model.casefold() != live_model.casefold():
+        return False
+    # Uma fila com serial não fica pronta só porque um USB do mesmo modelo
+    # está conectado; sem serial no probe também não há prova da identidade.
+    return not queue_serial or queue_serial == live_serial
+
+
+def _with_paper_detection(printer: dict[str, Any]) -> dict[str, Any]:
+    uri = str(printer.get("uri") or "")
+    model, _ = _usb_uri_identity(uri)
+    profile = suggest_printer_paper_profile(str(printer.get("name") or ""), model)
+    return {
+        **printer,
+        "detected_paper_width_mm": profile.paper_width_mm if profile else None,
+        "paper_detection_source": "model_hint" if profile else "unknown",
+    }
 
 
 def _read_sysfs_text(path: str) -> str:
@@ -303,25 +326,19 @@ def _sysfs_device_matches_uri(
     device: dict[str, Any],
     queue_uri: str,
 ) -> bool:
-    normalized_uri = re.sub(
-        r"[^a-z0-9]+",
-        "",
-        unquote(queue_uri or "").casefold(),
-    )
+    model, queue_serial = _usb_uri_identity(queue_uri)
+    if not model:
+        return False
+    serial = str(device.get("serial") or "").strip().casefold()
+    if queue_serial:
+        return bool(serial and serial == queue_serial)
+    normalized_model = re.sub(r"[^a-z0-9]+", "", model.casefold())
     device_name = re.sub(
         r"[^a-z0-9]+",
         "",
         str(device.get("name") or "").casefold(),
     )
-    serial = re.sub(
-        r"[^a-z0-9]+",
-        "",
-        str(device.get("serial") or "").casefold(),
-    )
-    return bool(
-        (serial and serial in normalized_uri)
-        or (device_name and device_name in normalized_uri)
-    )
+    return bool(device_name and device_name == normalized_model)
 
 
 def _network_printer_available(uri: str) -> bool:
@@ -374,16 +391,11 @@ def _normalized_device_label(value: str) -> str:
 
 
 def _usb_uri_matches_name(uri: str, name: str) -> bool:
-    normalized_uri = _normalized_device_label(uri)
+    model, _ = _usb_uri_identity(uri)
+    normalized_uri = _normalized_device_label(model)
     normalized_name = _normalized_device_label(name)
-    return bool(
-        normalized_uri
-        and normalized_name
-        and (
-            normalized_name in normalized_uri
-            or normalized_uri in normalized_name
-        )
-    )
+    normalized_model = _normalized_device_label(model.rsplit("/", 1)[-1])
+    return bool(normalized_name and normalized_name in {normalized_uri, normalized_model})
 
 
 def _safe_cups_queue_name(device_name: str) -> str:
@@ -433,7 +445,9 @@ class LinuxPrinterAdapter(BasePrinterAdapter):
                 for name, uri in parsed_queues:
                     connection = _connection_from_uri(uri)
                     present = False
-                    if connection == "usb":
+                    if connection == "usb" and uri.startswith("/dev/usb/"):
+                        present = os.path.exists(uri)
+                    elif connection == "usb":
                         present = any(
                             _usb_uri_matches(uri, live_uri)
                             for live_uri in live_usb_uris
@@ -495,10 +509,9 @@ class LinuxPrinterAdapter(BasePrinterAdapter):
             for device in sysfs_usb_printers
             if str(device.get("uri")) not in matched_sysfs_devices
         ]
-        can_pair_direct_devices = bool(
-            direct_device_paths
-            and len(direct_device_paths) == len(unmatched_sysfs)
-        )
+        # Ordenar os índices lp* não cria um vínculo entre duas listas de
+        # dispositivos. Só reutilize o modelo quando sobra um par inequívoco.
+        can_pair_direct_devices = len(direct_device_paths) == len(unmatched_sysfs) == 1
         for index, device_path in enumerate(direct_device_paths):
             if device_path in known_uris:
                 continue
@@ -591,7 +604,7 @@ class LinuxPrinterAdapter(BasePrinterAdapter):
         return {
             "adapter": "linux",
             "platform": "linux",
-            "printers": printers[:10],
+            "printers": [_with_paper_detection(printer) for printer in printers[:10]],
             "default_printer": default_printer,
             "error": error,
         }
@@ -616,27 +629,22 @@ class LinuxPrinterAdapter(BasePrinterAdapter):
                 and printer.get("connection") == "usb"
             )
         ]
-        selected = next(
-            (
-                printer
-                for printer in usb_printers
-                if (
-                    requested_uri
-                    and str(printer.get("uri") or "") == requested_uri
-                )
-                or (
-                    requested_name
-                    and str(printer.get("name") or "") == requested_name
-                )
-            ),
-            None,
-        )
+        explicit_target = bool(requested_uri or requested_name)
+        matches = [
+            printer for printer in usb_printers
+            if (
+                str(printer.get("uri") or "") == requested_uri
+                if requested_uri
+                else str(printer.get("name") or "") == requested_name
+            )
+        ] if explicit_target else []
+        selected = matches[0] if len(matches) == 1 else None
         present_printers = [
             printer
             for printer in usb_printers
             if printer.get("present") is True
         ]
-        if selected is None:
+        if selected is None and not explicit_target:
             if len(present_printers) == 1:
                 selected = present_printers[0]
             elif len(present_printers) > 1:
@@ -691,30 +699,20 @@ class LinuxPrinterAdapter(BasePrinterAdapter):
             }
 
         live_usb_uris = _discover_live_cups_usb_uris()
-        selected_live_uri = next(
-            (
-                uri
-                for uri in live_usb_uris
-                if requested_uri and _usb_uri_matches(uri, requested_uri)
-            ),
-            None,
-        )
-        selected_name = str(
-            (selected or {}).get("name")
-            or requested_name
-            or ""
-        )
-        if not selected_live_uri and selected_name:
-            selected_live_uri = next(
-                (
-                    uri
-                    for uri in live_usb_uris
-                    if _usb_uri_matches_name(uri, selected_name)
-                ),
-                None,
-            )
-        if not selected_live_uri and len(live_usb_uris) == 1:
-            selected_live_uri = live_usb_uris[0]
+        selected_uri = str((selected or {}).get("uri") or "")
+        selected_name = str((selected or {}).get("name") or requested_name or "")
+        pinned_uri = requested_uri or selected_uri
+        if pinned_uri.lower().startswith("usb://"):
+            # Exact queue target, with serial when specified: never silently
+            # write a different live USB device under the requested queue.
+            candidates = [uri for uri in live_usb_uris if _usb_uri_matches(pinned_uri, uri)]
+        elif (not requested_uri or selected) and selected_name:
+            candidates = [uri for uri in live_usb_uris if _usb_uri_matches_name(uri, selected_name)]
+        elif not explicit_target:
+            candidates = live_usb_uris
+        else:
+            candidates = []
+        selected_live_uri = candidates[0] if len(candidates) == 1 else None
 
         if not selected_live_uri:
             if selected and selected.get("present") is True:
