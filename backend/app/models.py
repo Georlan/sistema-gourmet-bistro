@@ -56,6 +56,7 @@ class Restaurante(Base):
     longitude = Column(Float, nullable=True)
     status_override = Column(String, default="Automático")
     saas_status = Column(String(20), default="active", server_default="active", nullable=False)
+    print_destination_routing = Column(JSON, nullable=True)  # explicit opt-in; absent = legacy
     socials = Column(JSON, nullable=True)
     horarios_funcionamento = Column(JSON, nullable=True)
     formas_pagamento_aceitas = Column(JSON, nullable=True)
@@ -2148,6 +2149,8 @@ class PrintJob(Base):
     idempotency_key = Column(String, nullable=False, index=True)
     agent_id = Column(String, nullable=True)
     printer_name = Column(String, nullable=True)
+    printer_route_agent_id = Column(String(200), nullable=True)
+    printer_endpoint_id = Column(String(120), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc))
     claimed_at = Column(DateTime(timezone=True), nullable=True)
     printed_at = Column(DateTime(timezone=True), nullable=True)

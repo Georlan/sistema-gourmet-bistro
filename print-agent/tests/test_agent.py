@@ -1618,6 +1618,7 @@ def test_worker_does_not_claim_jobs_without_physical_printer(temp_dir):
         client.heartbeat.assert_called_once_with(
             diagnostics={
                 **diagnostics,
+                "capabilities": ["explicit_print_endpoint"],
                 "endpoints": [],
                 "destinations": {},
             }

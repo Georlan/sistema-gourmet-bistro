@@ -4,6 +4,9 @@ Gerencia a execução em loop (polling + heartbeat) com resiliência e idempotê
 """
 
 import time
+import hashlib
+import re
+from collections import Counter
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +18,7 @@ from api_client import AgentAuthenticationError, KomaApiClient
 from journal import PrintJournal
 from agent_runtime import read_agent_status
 from adapters import get_adapter
+from adapters.transports import BluetoothRfcommTransport
 from dispatcher import dispatch_claimed_jobs
 from wake_listener import PrintWakeupListener
 from simulator import simulate_payload, start_simulator_server
@@ -26,6 +30,7 @@ DIAGNOSTIC_REFRESH_INTERVAL_SECONDS = 25.0
 NOT_READY_LOG_INTERVAL_SECONDS = 300.0
 MAX_DIAGNOSTIC_AGE_SECONDS = 75.0
 IDLE_POLL_MAX_SECONDS = 5.0
+EXPLICIT_ENDPOINT_CAPABILITY = "explicit_print_endpoint"
 
 
 def compute_idle_poll_seconds(
@@ -74,13 +79,29 @@ class AgentMaintenance:
             bind_single_ready_printer(self.config, diagnostics)
         except (OSError, ValueError):
             log.exception("[IMPRESSORA] Não foi possível atualizar a impressora principal.")
-        diagnostics = {
-            **diagnostics,
-            "endpoints": [endpoint.to_dict() for endpoint in self.config.endpoints],
-            "destinations": dict(self.config.destinations),
-        }
+        diagnostics = self.with_endpoint_routing(diagnostics)
         self.snapshot = (diagnostics, time.monotonic())
         log.info("[LATÊNCIA] diagnostico_hardware_ms=%s", round((time.monotonic() - started) * 1000))
+
+    def with_endpoint_routing(self, diagnostics):
+        physical = bool(getattr(self.adapter, "requires_physical_printer", True))
+        registry = _endpoint_routing_registry(self.config, diagnostics) if physical else []
+        capabilities = diagnostics.get("capabilities")
+        capabilities = [value for value in capabilities if isinstance(value, str)] if isinstance(capabilities, list) else []
+        if physical and EXPLICIT_ENDPOINT_CAPABILITY not in capabilities:
+            capabilities.append(EXPLICIT_ENDPOINT_CAPABILITY)
+        return {
+            **diagnostics,
+            "capabilities": capabilities,
+            "endpoints": [
+                {**endpoint.to_dict(), "dispatchable": available}
+                for endpoint, available in registry
+            ] if physical else [
+                {**endpoint.to_dict(), "dispatchable": False}
+                for endpoint in self.config.endpoints
+            ],
+            "destinations": dict(self.config.destinations),
+        }
 
     def tick(self):
         now = time.monotonic()
@@ -153,7 +174,7 @@ class AgentMaintenance:
                                   "message": "Não foi possível salvar a impressora neste computador."}
                 self.last_command_id, self.last_command_result = command_id, result
                 if isinstance(result.get("diagnostics"), dict):
-                    self.snapshot = (result["diagnostics"], time.monotonic())
+                    self.snapshot = (self.with_endpoint_routing(result["diagnostics"]), time.monotonic())
         if self.client.complete_command(command_id, self.last_command_result):
             self.last_command_id, self.last_command_result = "", None
 
@@ -187,6 +208,84 @@ def _is_dispatchable_printer_entry(printer: dict) -> bool:
             and printer.get("dispatchable", True) is True
         )
     return _is_ready_printer_entry(printer)
+
+
+def _windows_queue_identity(printer):
+    if printer.get("connection") not in {"usb", "network", "unknown"}:
+        return None
+    name = str(printer.get("name") or "").strip()
+    port = str(printer.get("uri") or "").strip()
+    if not name or not port or "," in port or is_automatic_printer_name(name):
+        return None
+    if port.upper().startswith(("FILE:", "PORTPROMPT:", "SHRFAX:", "NUL:")):
+        return None
+    return name.casefold(), port.casefold()
+
+
+def _endpoint_routing_registry(config, diagnostics):
+    """Do not let a missing/ambiguous route borrow another printer's readiness."""
+    installed = list(config.endpoints)
+    printers = [p for p in diagnostics.get("printers") or [] if isinstance(p, dict)]
+    windows = str(diagnostics.get("platform") or "").casefold() == "windows"
+    if windows:
+        identities = [(p, _windows_queue_identity(p)) for p in printers if p.get("configured") is True]
+        names = Counter(identity[0] for _, identity in identities if identity)
+        ports = Counter(identity[1] for _, identity in identities if identity)
+        # Multiple logical names on one USB/Spooler port cannot be identified
+        # as different physical printers. Keep legacy untouched; do not offer
+        # either alias as an explicitly verified destination.
+        ready_queues = {
+            identity[0]: (p, identity) for p, identity in identities
+            if identity and names[identity[0]] == 1 and ports[identity[1]] == 1
+            and _is_ready_printer_entry(p) and p.get("routing_ambiguous") is not True
+            and not diagnostics.get("error")
+        }
+        configured_queues = {
+            endpoint.address.casefold() for endpoint in installed if endpoint.transport == "windows_spooler"
+        }
+        for name, (printer, identity) in ready_queues.items():
+            if name in configured_queues:
+                continue
+            fingerprint = hashlib.sha256("\0".join(identity).encode("utf-8")).hexdigest()[:24]
+            installed.append(PrinterEndpoint(
+                id=f"win-queue-{fingerprint}", name=str(printer["name"]).strip(),
+                transport="windows_spooler", address=str(printer["name"]).strip(),
+            ))
+    else:
+        ready_queues = {}
+
+    def ready(endpoint):
+        if diagnostics.get("error"):
+            return False
+        if endpoint.transport == "windows_spooler":
+            return endpoint.address.casefold() in ready_queues
+        if endpoint.transport == "bluetooth_rfcomm":
+            address = BluetoothRfcommTransport.normalize_address(endpoint.address)
+            if not re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", address):
+                return False
+            return any(
+                p.get("connection") == "bluetooth" and _is_dispatchable_printer_entry(p)
+                and address in {
+                    BluetoothRfcommTransport.normalize_address(str(p.get("address") or "")),
+                    BluetoothRfcommTransport.normalize_address(str(p.get("uri") or "")),
+                }
+                for p in printers
+            )
+        if endpoint.transport == "usb_direct":
+            return any(
+                p.get("connection") == "usb" and _is_ready_printer_entry(p) and p.get("uri") == endpoint.address
+                for p in printers
+            )
+        if endpoint.transport == "cups":
+            return any(
+                _is_ready_printer_entry(p) and (p.get("cups_queue") or p.get("name")) == endpoint.address
+                for p in printers
+            )
+        # No exact evidence for other transports is currently available.
+        return False
+
+    counts = Counter(endpoint.id for endpoint in installed)
+    return [(endpoint, counts[endpoint.id] == 1 and ready(endpoint)) for endpoint in installed]
 
 
 def _printer_identifiers(printer: dict) -> set[str]:
@@ -639,7 +738,16 @@ def run_agent_loop(config: AgentConfig, max_loops: int | None = None, *, status_
                             if jobs:
                                 consecutive_empty_polls = 0
                                 with hardware_lock:
-                                    outcomes = dispatch_claimed_jobs(adapter, journal, jobs, config, config.max_parallel_printers)
+                                    explicit_targets = None
+                                    if any("printer_endpoint_id" in job for job in jobs):
+                                        explicit_targets = [
+                                            endpoint for endpoint, available in _endpoint_routing_registry(config, diagnostics)
+                                            if available
+                                        ] if getattr(adapter, "requires_physical_printer", True) else []
+                                    outcomes = dispatch_claimed_jobs(
+                                        adapter, journal, jobs, config, config.max_parallel_printers,
+                                        explicit_targets=explicit_targets,
+                                    )
                                 failures = [item for item in outcomes if item["state"] == "failed"]
                                 releases = [item["job"]["id"] for item in outcomes if item["state"] == "release"]
                                 for item in outcomes:
@@ -654,7 +762,10 @@ def run_agent_loop(config: AgentConfig, max_loops: int | None = None, *, status_
                                     client.release_jobs(releases)
                                 if failures:
                                     maintenance.snapshot = ({}, 0.0)
-                                should_wait = bool(failures)
+                                # The backend may still hold the preceding
+                                # readiness heartbeat. Do not busy-loop when
+                                # an explicitly bound claim has to be released.
+                                should_wait = bool(failures or any(item.get("routing_unavailable") for item in outcomes))
                             else:
                                 consecutive_empty_polls += 1
                         if ack_future is None and pending and now >= next_ack_at:
