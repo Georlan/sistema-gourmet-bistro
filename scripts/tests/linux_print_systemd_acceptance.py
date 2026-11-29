@@ -162,6 +162,10 @@ exec "$KOMA_TEST_REAL_SYSTEMCTL" "$@"
                         wait_for(reached.exists, "candidate never reached pre-commit enable barrier")
                         assert set(output.glob("*.txt")) == final
                         assert not status_file.exists() or json.loads(status_file.read_text()).get("state") != "connected"
+                        # At this barrier the installer holds the lock and
+                        # the candidate never touched the print queue. A
+                        # clean manager stop cannot interrupt its predecessor.
+                        systemctl("stop", UNIT)
                     finally:
                         if interrupted.poll() is None:
                             # Only the fixture installer process group is
@@ -173,7 +177,7 @@ exec "$KOMA_TEST_REAL_SYSTEMCTL" "$@"
                         print(captured, flush=True)
                 # Restart real service to drop the candidate's in-memory
                 # state. This does not reboot the hosted runner.
-                systemctl("restart", UNIT, check=False)
+                systemctl("start", UNIT, check=False)
                 wait_for(lambda: (app / "current").is_symlink()
                          and (app / "current").readlink() == original_target
                          and connected(), "approved predecessor did not resume on real systemd")
@@ -189,7 +193,8 @@ exec "$KOMA_TEST_REAL_SYSTEMCTL" "$@"
 
         except Exception:
             diagnostic = subprocess.run(
-                ["journalctl", "--user", "-u", UNIT, "--no-pager", "-n", "35"],
+                ["journalctl", "--user", "-u", UNIT, "-u", "koma-print-agent-recover.service",
+                 "--no-pager", "-n", "60"],
                 text=True, capture_output=True, timeout=20,
             )
             print(diagnostic.stdout, file=sys.stderr)

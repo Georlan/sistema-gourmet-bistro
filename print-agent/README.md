@@ -111,8 +111,10 @@ as dependências são preparados fora da cópia em uso. A nova versão só
 consome a fila depois de confirmar o acesso ao KÔMA e gravar a decisão de
 ativação. Antes disso, o serviço candidato não anuncia presença, não executa
 comandos de hardware e não toca na fila ou no journal. Se o instalador
-for interrompido antes da decisão, o serviço restaura a versão anterior
-automaticamente na próxima inicialização. Em uma primeira instalação
+for interrompido antes da decisão, o systemd aciona a recuperação local
+na próxima inicialização do serviço. A recuperação fica separada do
+processo de impressão: não acessa a rede, o journal ou as impressoras e
+não força a parada de um agente anterior. Em uma primeira instalação
 interrompida, o serviço incompleto é retirado sem apagar o pareamento;
 execute o instalador novamente. Após a decisão, uma reinicialização
 preserva a nova versão e o mesmo journal, sem reimprimir trabalhos incertos.

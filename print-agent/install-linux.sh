@@ -12,6 +12,7 @@ ACTIVATION_PENDING="$INSTALL_DIR/.linux-activation-pending"
 RUNTIMES_DIR="$INSTALL_DIR/runtimes"
 UNIT_DIR="$CONFIG_HOME/systemd/user"
 UNIT_FILE="$UNIT_DIR/koma-print-agent.service"
+RECOVERY_UNIT_FILE="$UNIT_DIR/koma-print-agent-recover.service"
 APPLICATION_DIR="$DATA_HOME/applications"
 DESKTOP_FILE="$APPLICATION_DIR/koma-print-agent.desktop"
 
@@ -39,7 +40,7 @@ if [[ "$ACTION" == "uninstall" || "$ACTION" == "purge" ]]; then
     echo "[KÔMA] Desinstalando o Kôma Print Agent..."
     systemctl --user stop koma-print-agent.service >/dev/null 2>&1 || true
     systemctl --user disable koma-print-agent.service >/dev/null 2>&1 || true
-    rm -f "$UNIT_FILE"
+    rm -f "$UNIT_FILE" "$RECOVERY_UNIT_FILE"
     systemctl --user daemon-reload >/dev/null 2>&1 || true
     if command -v xdg-mime >/dev/null 2>&1 && [[ -f "$DESKTOP_FILE" ]]; then
         xdg-mime uninstall "$DESKTOP_FILE" >/dev/null 2>&1 || true
@@ -122,7 +123,10 @@ service_state() {
 
 # Unit specifiers e expansão de argumentos não devem vir de variáveis XDG.
 # Espaços em caminhos são permitidos dentro dos argumentos com aspas.
-for base in "$INSTALL_DIR" "$UNIT_DIR"; do
+# The independent recovery unit runs stdlib-only Python; do not bind
+# its entrypoint to a candidate venv that a rollback may discard.
+python_service="$(command -v "$PYTHON_BIN")"
+for base in "$INSTALL_DIR" "$UNIT_DIR" "$python_service"; do
     case "$base" in
         /*) ;;
         *) echo "[ERRO] Use caminhos XDG absolutos." >&2; exit 1 ;;
@@ -253,6 +257,7 @@ fi
         'Description=Integração de impressão do Kôma (Kôma Print Agent)' \
         'Wants=network-online.target' \
         'After=network-online.target' \
+        'OnFailure=koma-print-agent-recover.service' \
         '' \
         '[Service]' \
         'Type=simple' \
@@ -264,7 +269,7 @@ fi
         "ExecStart=\"$python_candidate\" \"$candidate/linux_activation.py\" serve \"$INSTALL_DIR\" \"$UNIT_FILE\"" \
         'Restart=always' \
         'RestartSec=3' \
-        'RestartPreventExitStatus=2' \
+        'RestartPreventExitStatus=2 74' \
         'SuccessExitStatus=2' \
         'TimeoutStopSec=15' \
         'NoNewPrivileges=true' \
@@ -274,7 +279,24 @@ fi
         '[Install]' \
         'WantedBy=default.target'
 } > "$backup/candidate.service"
-chmod 0644 "$backup/candidate.service"
+# Do not use a private mount/user namespace in this *separate* socket-only
+# helper: systemd's user control socket authenticates the caller's UID.
+{
+    printf '%s\n' \
+        '[Unit]' \
+        'Description=Recuperação local de uma ativação de impressão interrompida' \
+        '' \
+        '[Service]' \
+        'Type=oneshot' \
+        "WorkingDirectory=$INSTALL_DIR" \
+        'Environment=PATH=/usr/local/bin:/usr/bin:/bin' \
+        "ExecStart=\"$python_service\" \"$INSTALL_DIR/linux_activation.py\" recover-service \"$INSTALL_DIR\" \"$UNIT_FILE\"" \
+        'TimeoutStartSec=45' \
+        'NoNewPrivileges=true' \
+        'RestrictAddressFamilies=AF_UNIX' \
+        'UMask=0077'
+} > "$backup/recovery.service"
+
 # Last guard just before changing the unit: pairing/preparation may take time.
 case "$(service_state)" in
     inactive|failed) ;;
@@ -286,6 +308,7 @@ activation prepare "$prev_state" "$previous_enabled"
 # this before installing its unit: recovery will republish prior status.
 rm -f -- "$status_file"
 staged=1
+activation install-recovery "$backup/recovery.service"
 activation stage "$backup/candidate.service"
 systemctl --user daemon-reload
 systemctl --user start "$SERVICE"

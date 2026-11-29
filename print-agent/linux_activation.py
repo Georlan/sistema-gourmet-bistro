@@ -12,9 +12,12 @@ import sys
 import tempfile
 
 SERVICE = "koma-print-agent.service"
+RECOVERY_UNIT = "koma-print-agent-recover.service"
+RECOVERY_REQUIRED_EXIT = 74
 PENDING = ".linux-activation-pending"
 COMMITTED = ".activated"
 PROBED = ".activation-probed"
+RECOVERY_REQUEST = ".activation-recovery-requested"
 RUNTIME_NAME = re.compile(r"runtime\.[a-zA-Z0-9]{8}")
 
 
@@ -88,7 +91,7 @@ def _ctl(*args):
     subprocess.run(["systemctl", "--user", *args], check=True, timeout=15)
 
 
-def _restore(install, unit, candidate, *, from_service):
+def _restore(install, unit, candidate):
     state = _metadata(candidate)
     if not state["previous_enabled"] and unit.exists():
         _ctl("disable", "--no-reload", SERVICE)
@@ -98,24 +101,46 @@ def _restore(install, unit, candidate, *, from_service):
                       mode=state["unit_mode"])
     else:
         _unlink(unit)
+        _unlink(unit.with_name(RECOVERY_UNIT))
     _ctl("daemon-reload")
+    if state["restart_previous"]:
+        # The restored unit may itself enter the guard and wait for our
+        # lock. Queue a start, never a restart/stop of a legacy process.
+        failed = _service_state() == "failed"
+        if failed:
+            _ctl("reset-failed", SERVICE)
+        _ctl("start", "--no-block", SERVICE)
     _unlink(install / PENDING)
     print("[KÔMA] Ativação interrompida. Configuração anterior restaurada.", flush=True)
-    if state["restart_previous"]:
-        # Restart only our service guard, never a legacy worker. An
-        # installer renewing a previously stopped unit requests start.
-        # --no-block avoids waiting on the guard's own unit to retire.
-        _ctl("restart" if from_service else "start", "--no-block", SERVICE)
 
 
-def _resolve_pending(install, unit, *, from_service=False):
+def _resolve_pending(install, unit):
     candidate = _pending(install)
     if candidate is None:
         return
     if (candidate / COMMITTED).is_file():
         _unlink(install / PENDING)
     else:
-        _restore(install, unit, candidate, from_service=from_service)
+        _restore(install, unit, candidate)
+
+
+def _service_state():
+    result = subprocess.run(["systemctl", "--user", "show", SERVICE, "-p", "ActiveState", "--value"],
+                            check=True, capture_output=True, text=True, timeout=10)
+    return result.stdout.strip()
+
+
+def _recover_service(install, unit):
+    with (install / ".install.lock").open("ab") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        candidate = _pending(install)
+        # OnFailure can also run when a committed worker hits StartLimit.
+        # Only an explicit handoff from a guard for a pending transaction
+        # allows recovery. A stale manager job must never race a worker.
+        if (candidate is not None and not (candidate / COMMITTED).is_file()
+                and (candidate / RECOVERY_REQUEST).is_file()
+                and _service_state() in {"inactive", "failed"}):
+            _restore(install, unit, candidate)
 
 
 def _prepare(install, unit, candidate, state, enabled):
@@ -162,10 +187,16 @@ def _serve(install, unit, candidate):
                 if not _probe():
                     return 2
                 _write_atomic(candidate / PROBED, b"ok\n")
-            # Only the installer commits. Upon its death, the kernel releases
-            # the lock so this same start can recover without any extra timer.
+            # Only the installer commits. Upon its death the kernel releases
+            # the lock; recovery is delegated to systemd, not invoked from
+            # the print worker's sandbox.
             fcntl.flock(lock, fcntl.LOCK_EX)
-        _resolve_pending(install, unit, from_service=True)
+        pending = _pending(install)
+        if pending is not None:
+            if not (pending / COMMITTED).is_file():
+                _write_atomic(pending / RECOVERY_REQUEST, b"ok\n")
+                return RECOVERY_REQUIRED_EXIT
+            _unlink(install / PENDING)
         current = install / "current"
         if (not (candidate / COMMITTED).is_file() or not current.is_symlink()
                 or os.readlink(current) != f"runtimes/{candidate.name}"):
@@ -190,17 +221,23 @@ def _pair_if_needed():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("recover", "prepare", "stage", "commit", "serve", "pair", "is-staged"))
+    parser.add_argument("action", choices=("recover", "recover-service", "install-recovery", "prepare",
+                                           "stage", "commit", "serve", "pair", "is-staged"))
     parser.add_argument("install", type=Path)
     parser.add_argument("unit", type=Path)
     parser.add_argument("details", nargs="*")
     args = parser.parse_args()
     candidate = Path(__file__).absolute().parent
-    # Installer actions use the shell's held lock. The only command invoked
-    # independently by systemd is serve, which acquires it itself.
+    # The two systemd entry points acquire their own lock. Installer
+    # actions use the lock held by the shell.
     try:
         if args.action == "recover":
             _resolve_pending(args.install, args.unit)
+        elif args.action == "recover-service":
+            _recover_service(args.install, args.unit)
+        elif args.action == "install-recovery":
+            _write_atomic(args.install / "linux_activation.py", Path(__file__).read_bytes())
+            _write_atomic(args.unit.with_name(RECOVERY_UNIT), Path(args.details[0]).read_bytes(), mode=0o644)
         elif args.action == "pair":
             return _pair_if_needed()
         elif args.action == "prepare":

@@ -18,7 +18,11 @@ def test_linux_installer_has_persistence_update_and_uninstall():
     assert "WantedBy=default.target" in installer
     assert "Restart=always" in installer
     assert "RestartSec=3" in installer
-    assert "RestartPreventExitStatus=2" in installer
+    assert "RestartPreventExitStatus=2 74" in installer
+    assert "OnFailure=koma-print-agent-recover.service" in installer
+    worker, recovery = installer.split("} > \"$backup/candidate.service\"")
+    assert "PrivateTmp=true" in worker and "PrivateTmp=true" not in recovery
+    assert "Type=oneshot" in recovery and "RestrictAddressFamilies=AF_UNIX" in recovery
     assert "SuccessExitStatus=2" in installer
     assert "flock" in installer
     assert "Pacote local do KOMA Print Agent" in installer

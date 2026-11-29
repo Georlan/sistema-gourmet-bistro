@@ -23,12 +23,15 @@ from windows_print_acceptance import AGENT_ID, TOKEN, State, loopback_backend
 ROOT = Path(__file__).resolve().parents[2]
 UNIT_NAME = "koma-print-agent.service"
 SYSTEMCTL = """#!/usr/bin/env python3
-import os, pathlib, shlex, signal, subprocess, sys, time
-assert sys.argv[1] == "--user" and (sys.argv[2] == "daemon-reload" or "koma-print-agent.service" in sys.argv[3:])
+import json, os, pathlib, shlex, signal, subprocess, sys, time
+service = "koma-print-agent.service"
+recovery = "koma-print-agent-recover.service"
+assert sys.argv[1] == "--user" and (sys.argv[2] == "daemon-reload" or any(s in sys.argv[3:] for s in (service, recovery)))
 home = pathlib.Path(os.environ["HOME"])
 pidpath = home / "pid"
 unit = pathlib.Path(os.environ["XDG_CONFIG_HOME"]) / "systemd/user/koma-print-agent.service"
 enabled = home / "enabled"
+failed = home / "failed"
 log = home / "systemctl.log"
 with log.open("a") as f:
     f.write(sys.argv[2] + "\\n")
@@ -50,7 +53,7 @@ if cmd == "show":
         if "MainPID" in sys.argv:
             print(pidpath.read_text() if active() else "0", flush=True)
         else:
-            print("active" if active() else "inactive", flush=True)
+            print("active" if active() else "failed" if failed.exists() and unit.exists() else "inactive", flush=True)
     except BrokenPipeError:
         os._exit(0)  # The post-commit SIGKILL fixture closed the installer's stdout pipe.
 elif cmd == "stop":
@@ -62,44 +65,37 @@ elif cmd == "stop":
         assert not active(), "test double could not stop worker"
     pidpath.unlink(missing_ok=True)
 elif cmd == "start":
-    if not active():
+    for_recovery = recovery in sys.argv
+    if for_recovery or not active():
+        selected = unit.with_name(recovery) if for_recovery else unit
         data = dict()
         env = os.environ.copy()
-        for line in unit.read_text().splitlines():
+        for line in selected.read_text().splitlines():
             if line.startswith("Environment="):
                 env.update(item.split("=", 1) for item in shlex.split(line.split("=", 1)[1]))
-            elif line.startswith(("ExecStart=", "WorkingDirectory=")):
+            elif line.startswith(("ExecStart=", "WorkingDirectory=", "OnFailure=")):
                 key, value = line.split("=", 1)
                 data[key] = shlex.split(value) if key == "ExecStart" else [value]
         # Only inside this fixture; real user units use the declared system PATH.
         env["PATH"] = os.environ["PATH"]
         with (home / "worker.log").open("a") as f:
-            process = subprocess.Popen(data["ExecStart"], cwd=data["WorkingDirectory"][0], env=env,
-                                       stdin=subprocess.DEVNULL, stdout=f, stderr=f, start_new_session=True)
-        pidpath.write_text(str(process.pid))
-elif cmd == "restart":
-    assert "--no-block" in sys.argv, "restart would deadlock on the same unit"
-    # Manager schedules the new instance after its current ExecStart exits.
-    code = """ + repr("""
-import pathlib, subprocess, sys, time
-pid_file, systemctl, service = sys.argv[1:]
-end = time.monotonic() + 12
-while time.monotonic() < end:
-    try:
-        pid = int(pathlib.Path(pid_file).read_text())
-        alive = pathlib.Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1][0] != "Z"
-    except FileNotFoundError:
-        alive = False
-    if not alive:
-        subprocess.run([systemctl, "--user", "start", service], check=True)
-        break
-    time.sleep(.02)
-else:
-    raise RuntimeError("guard did not exit for queued restart")
-""") + """
-    with (home / "worker.log").open("a") as f:
-        subprocess.Popen([sys.executable, "-c", code, str(pidpath), __file__, "koma-print-agent.service"],
-                         stdout=f, stderr=f, stdin=subprocess.DEVNULL, start_new_session=True)
+            if for_recovery:
+                subprocess.run(data["ExecStart"], cwd=data["WorkingDirectory"][0], env=env,
+                               stdin=subprocess.DEVNULL, stdout=f, stderr=f, check=True)
+            else:
+                failed.unlink(missing_ok=True)
+                pidpath.unlink(missing_ok=True)
+                code = """ + repr('import json, os, pathlib, subprocess, sys\npid_file, failed_file, systemctl, recovery, handoff, encoded_argv = sys.argv[1:]\npidpath, failed = pathlib.Path(pid_file), pathlib.Path(failed_file)\nchild = subprocess.Popen(json.loads(encoded_argv), stdin=subprocess.DEVNULL)\npidpath.write_text(str(child.pid))\nif child.wait() == 74 and handoff == recovery:\n    failed.touch()\n    subprocess.run([systemctl, "--user", "start", recovery], check=True)\n') + """
+                manager = subprocess.Popen(
+                    [sys.executable, "-c", code, str(pidpath), str(failed), __file__, recovery,
+                     data.get("OnFailure", [""])[0], json.dumps(data["ExecStart"])],
+                    cwd=data["WorkingDirectory"][0], env=env,
+                    stdin=subprocess.DEVNULL, stdout=f, stderr=f, start_new_session=True)
+                deadline = time.monotonic() + 3
+                while manager.poll() is None and not pidpath.exists() and time.monotonic() < deadline:
+                    time.sleep(.01)
+elif cmd == "reset-failed":
+    failed.unlink(missing_ok=True)
 elif cmd == "enable":
     if os.getenv("KOMA_LAB_HOLD_COMMITTED"):
         (home / "hold-approved-check").touch()
@@ -125,7 +121,8 @@ elif cmd == "is-enabled":
     sys.exit(not enabled.exists())
 elif cmd == "daemon-reload":
     if unit.exists() and os.getenv("KOMA_LAB_VERIFY_UNIT") == "1":
-        subprocess.run(["systemd-analyze", "--user", "verify", str(unit)], check=True)
+        selected = [str(path) for path in (unit, unit.with_name(recovery)) if path.exists()]
+        subprocess.run(["systemd-analyze", "--user", "verify", *selected], check=True)
 else:
     raise AssertionError(cmd)
 """
@@ -246,7 +243,8 @@ def acceptance(*, clean_interrupt=False):
                     assert interrupted.returncode == -signal.SIGKILL
                 wait(lambda: not pending.exists(), "clean install never recovered its interrupted activation")
                 wait(lambda: ctl("show", UNIT_NAME).stdout.strip() == "inactive", "guard did not finish")
-                assert not user_unit.exists() and not installed.is_symlink() and not (home / "enabled").exists()
+                assert not user_unit.exists() and not user_unit.with_name("koma-print-agent-recover.service").exists()
+                assert not installed.is_symlink() and not (home / "enabled").exists()
                 assert (cred.read_bytes(), cfg.read_bytes()) == saved
                 assert not journal.exists() and not status.exists()
                 assert all(backend.count(group, expected) == 0 for group in ("claims", "heartbeats", "command_calls"))
