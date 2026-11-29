@@ -17,15 +17,21 @@ um manifesto fechado de arquivos e publica **somente**:
 
 - `KOMA-print-agent.zip` (instaladores e agente executável)
 - `KOMA-print-agent.zip.sha256` (verificação de integridade)
+- `windows-release.json` (metadados da versão assinados e vinculados ao SHA-256)
 
 A equipe deve configurar `KOMA_PRINT_AGENT_DISTRIBUTION_REPO` como `OWNER/REPO`
 de um repositório público realmente criado, e
 `KOMA_PRINT_AGENT_DISTRIBUTION_TOKEN` com permissão **Contents: write
 somente no repositório público de distribuição**, preferencialmente no
-environment `print-agent-public-release`. Nenhum token é enviado ao cliente.
+environment `print-agent-public-release`. Nenhum token é enviado ao cliente. Para habilitar a distribuição Windows,
+configure também a chave RSA privada em `KOMA_PRINT_AGENT_SIGNING_KEY` e a
+chave pública correspondente em `KOMA_PRINT_AGENT_SIGNING_PUBLIC_KEY`.
+A chave privada nunca entra no ZIP nem no frontend. Veja
+[distribuição Windows](../docs/engineering/print-windows-distribution.md).
 Veja `docs/operations/private-repository-cutover.md`.
 
-**O repositório público ainda precisa ser criado e a primeira release
+**O repositório dedicado [Georlan/koma-print-distribution](https://github.com/Georlan/koma-print-distribution)
+foi criado sem o código do SaaS. A primeira release ainda precisa ser aprovada,
 publicada e validada antes de privar o projeto principal.** Até lá, o
 workflow interno `Print agent` produz um ZIP que só pode ser baixado por
 alguém com acesso ao repositório. Não confundir artefatos privados de Actions

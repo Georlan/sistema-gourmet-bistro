@@ -40,5 +40,7 @@ export function useIdleReconciliation({ enabled = true, isWsConnected, eventName
     };
   }, [enabled, eventName, refresh, healthyIntervalMs]);
   useEffect(() => { controllerRef.current?.setConnected(isWsConnected); }, [isWsConnected]);
-  return useCallback(() => controllerRef.current?.invalidate(), []);
+  const invalidate = useCallback(() => controllerRef.current?.invalidate(), []);
+  const pollIfIdle = useCallback(() => controllerRef.current?.pollIfIdle(), []);
+  return { invalidate, pollIfIdle };
 }

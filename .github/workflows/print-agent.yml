@@ -16,6 +16,7 @@ on:
       - '.github/workflows/print-agent.yml'
       - '.github/workflows/print-agent-public-release.yml'
       - 'scripts/package_print_agent.py'
+      - 'scripts/create_print_release_manifest.py'
       - 'scripts/tests/test_print_agent_distribution.py'
   workflow_dispatch:
 
