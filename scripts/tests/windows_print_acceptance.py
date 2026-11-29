@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 from collections import Counter, deque
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -238,7 +238,8 @@ def launch(installer, *, update=False, fails=False):
 def journal_row(journal, key):
     if not journal.exists():
         return None
-    with sqlite3.connect(journal.resolve().as_uri() + "?mode=ro", timeout=2, uri=True) as conn:
+    # The sqlite3 transaction context does not close the Windows file handle.
+    with closing(sqlite3.connect(journal.resolve().as_uri() + "?mode=ro", timeout=2, uri=True)) as conn:
         return conn.execute(
             "SELECT idempotency_key,status,confirmed_backend FROM journal_jobs WHERE job_id=?", (key,)
         ).fetchone()
