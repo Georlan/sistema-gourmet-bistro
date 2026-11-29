@@ -2,9 +2,14 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from ..database import get_db
-from ..models import SuperAdminAuditLog
+from ..models import DirectPixFeeInvoice, SuperAdminAuditLog
 from ..saas_billing_models import SaaSPlanChange, SaaSSubscription
 from ..security import get_current_user
+from ..services.billing_service import (
+    FounderPriceConflictError,
+    resolve_tenant_subscription_price,
+)
+from ..services.saas_asaas import SaasAsaasError, default_saas_asaas_service
 from ..services.saas_billing_policy import (
     is_recurring_trial_payment_method,
     is_trial_eligible_payment_method,
@@ -32,15 +37,54 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
         sub.trial_started_at is None
         and normalized_status in {'onboarding', 'suspended'}
     )
+    resolved_price = None
+    price_conflict = None
+    try:
+        resolved_price = resolve_tenant_subscription_price(db, int(user.restaurante_id), subscription=sub)
+    except FounderPriceConflictError as exc:
+        price_conflict = str(exc)
+    except Exception:
+        resolved_price = None
+
+    latest_invoice = (
+        db.query(DirectPixFeeInvoice)
+        .filter(DirectPixFeeInvoice.restaurante_id == user.restaurante_id)
+        .order_by(DirectPixFeeInvoice.created_at.desc(), DirectPixFeeInvoice.period.desc())
+        .first()
+    )
     return {
         'subscription': {
             'status': 'onboarding' if trial_starts_after_setup else sub.status,
+            'provider': sub.provider,
             'billingCycle': sub.billing_cycle,
             'paymentMethodType': sub.payment_method_type,
             'paidUntil': sub.current_period_end,
             'trialEndsAt': sub.trial_ends_at,
+            'graceUntil': sub.grace_until,
             'trialStartsAfterSetup': trial_starts_after_setup,
-            'canCancel': is_trial_eligible_payment_method(sub.payment_method_type) and normalized_status != 'canceled',
+            'canCancel': (
+                is_trial_eligible_payment_method(sub.payment_method_type)
+                or str(sub.payment_method_type or '').lower() in {'boleto', 'hosted_invoice'}
+            ) and normalized_status != 'canceled',
+            'planLabel': resolved_price.plan_label if resolved_price else None,
+            'expectedAmount': str(resolved_price.amount) if resolved_price else None,
+            'isFounder': bool(resolved_price.is_founder) if resolved_price else False,
+            'priceConflict': price_conflict,
+            'currentInvoice': (
+                {
+                    'id': latest_invoice.id,
+                    'period': latest_invoice.period,
+                    'status': latest_invoice.status,
+                    'provider': latest_invoice.provider,
+                    'providerStatus': latest_invoice.provider_status,
+                    'hostedInvoiceUrl': latest_invoice.hosted_invoice_url,
+                    'amount': str(latest_invoice.fees + latest_invoice.subscription_amount),
+                    'dueAt': latest_invoice.due_at,
+                    'paidAt': latest_invoice.paid_at,
+                }
+                if latest_invoice is not None
+                else None
+            ),
         }
     }
 
@@ -116,12 +160,19 @@ def cancel_subscription(user=Depends(administrator), db=Depends(get_db)):
     )
     if sub is None:
         raise HTTPException(404, 'Assinatura não encontrada.')
-    if not is_trial_eligible_payment_method(sub.payment_method_type):
+    if not is_trial_eligible_payment_method(sub.payment_method_type) and str(sub.payment_method_type or '').lower() not in {'boleto', 'hosted_invoice'}:
         raise HTTPException(409, 'Esta contratação não possui um meio cancelável pelo autoatendimento.')
 
     if sub.status != 'canceled':
         recurring = is_recurring_trial_payment_method(sub.payment_method_type)
-        if recurring:
+        provider_name = str(sub.provider or 'mercado_pago').strip().lower()
+        if provider_name == 'asaas':
+            if sub.provider_subscription_id:
+                try:
+                    default_saas_asaas_service.cancel_subscription(sub.provider_subscription_id)
+                except SaasAsaasError as exc:
+                    raise HTTPException(502, 'Não foi possível confirmar o cancelamento no Asaas. Tente novamente.') from exc
+        elif recurring:
             if not sub.provider_subscription_id:
                 raise HTTPException(409, 'Assinatura sem vínculo com o provedor.')
             try:
