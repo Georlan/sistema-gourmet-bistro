@@ -17,15 +17,21 @@ um manifesto fechado de arquivos e publica **somente**:
 
 - `KOMA-print-agent.zip` (instaladores e agente executável)
 - `KOMA-print-agent.zip.sha256` (verificação de integridade)
+- `windows-release.json` (metadados da versão assinados e vinculados ao SHA-256)
 
 A equipe deve configurar `KOMA_PRINT_AGENT_DISTRIBUTION_REPO` como `OWNER/REPO`
 de um repositório público realmente criado, e
 `KOMA_PRINT_AGENT_DISTRIBUTION_TOKEN` com permissão **Contents: write
 somente no repositório público de distribuição**, preferencialmente no
-environment `print-agent-public-release`. Nenhum token é enviado ao cliente.
+environment `print-agent-public-release`. Nenhum token é enviado ao cliente. Para habilitar a distribuição Windows,
+configure também a chave RSA privada em `KOMA_PRINT_AGENT_SIGNING_KEY` e a
+chave pública correspondente em `KOMA_PRINT_AGENT_SIGNING_PUBLIC_KEY`.
+A chave privada nunca entra no ZIP nem no frontend. Veja
+[distribuição Windows](../docs/engineering/print-windows-distribution.md).
 Veja `docs/operations/private-repository-cutover.md`.
 
-**O repositório público ainda precisa ser criado e a primeira release
+**O repositório dedicado [Georlan/koma-print-distribution](https://github.com/Georlan/koma-print-distribution)
+foi criado sem o código do SaaS. A primeira release ainda precisa ser aprovada,
 publicada e validada antes de privar o projeto principal.** Até lá, o
 workflow interno `Print agent` produz um ZIP que só pode ser baixado por
 alguém com acesso ao repositório. Não confundir artefatos privados de Actions
@@ -38,13 +44,34 @@ Não usar o antigo `raw.githubusercontent.com/Georlan/sistema-gourmet-bistro`.
 
 Os instaladores executam **apenas a partir do ZIP completo extraído**.
 A atualização não apaga o pareamento.
-A versão 2026.11.24.1 identifica o build nas requisições HTTP (inclusive 401)
+A versão do agente identifica o build nas requisições HTTP (inclusive 401)
 e preserva o código de saída de pareamento também pelo atalho legado `agent.py`.
 Agentes já instalados precisam de atualização local; um deploy do SaaS não
 substitui os arquivos do serviço. Em caso de autorização recusada, use
 **Preparar impressão** para parear novamente somente o computador afetado. Nunca divulgar
 `config.json`, `credentials.json`, ZIP de código completo do SaaS nem
 credenciais ou tokens de GitHub.
+
+## Ver o estado neste computador
+
+Com uma versão que inclua esta tela e o serviço ligado, abra
+`http://127.0.0.1:17654/agent/status`. Se a primeira porta estiver ocupada,
+use a porta informada no log da ponte local. A tela reutiliza essa ponte e
+não consulta o KÔMA: usa o último estado registrado pelo próprio agente.
+A fila e **Imprimir teste** continuam no Caixa do KÔMA, não na tela local.
+
+Se a página não abrir, consulte o último estado pelo terminal, a partir da
+pasta da instalação, com o Python do agente:
+
+- Linux: `.venv/bin/python main.py --status`
+- Windows (PowerShell): `& .\.venv\Scripts\python.exe .\main.py --status`
+
+Use `--status-json` para automação local. O comando só lê o estado; não
+inicia serviço, não usa credenciais, não conecta impressora e não dispara
+impressão. “Conectado” pede um sinal confirmado recente; não confirma
+disponibilidade física do papel. Sem sinal recente, o estado é desconhecido,
+não uma fila vazia. O modo de teste é identificado como tal. Nenhum token,
+endereço de impressora ou conteúdo de pedido é gravado neste relatório.
 
 ## Instalação no Linux
 
@@ -283,3 +310,19 @@ Rotas usadas pelo agente:
 
 As rotas legadas `GET /jobs/next` e `POST /jobs/{id}/claim` permanecem
 disponíveis durante a atualização de instalações antigas.
+
+### Confirmação de ativação e interrupção no Windows
+
+O instalador aguarda até 75 segundos por um heartbeat reconhecido pelo KÔMA,
+com a versão exata do pacote e horário posterior ao início da tarefa. Ver
+a tarefa como “Em execução” por si só não comprova a atualização. Isso
+também não confirma saída em papel.
+
+Se falhar e a nova tarefa estiver ociosa, o instalador tenta restaurar a
+tarefa e os arquivos anteriores sem mexer em configuração ou journal.
+Se a tarefa ainda puder estar consumindo a fila, ou se o instalador for
+interrompido durante a troca, o marcador local
+`.activation-pending.json` impede outra instalação por cima. Preserve o
+estado e os backups locais e procure o suporte. Não apague o marcador,
+não force a parada do agente em produção e não reenvie cupons de aceite
+incerto. Não há promessa de rollback automático após queda abrupta.

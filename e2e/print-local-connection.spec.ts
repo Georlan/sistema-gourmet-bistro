@@ -548,23 +548,27 @@ test('monitor cancels the old request and ignores its snapshot after an A → B 
   await expect(queue.getByText('99 em aberto', { exact: false })).toHaveCount(0);
 });
 
-for (const expires of [false, true]) {
-test(`pending USB command ${expires ? 'stops the fallback at timeout' : 'keeps the 1.5 second fallback without overlapping GETs'}`, async ({ page }) => {
+for (const [description, expires, externalInvalidation] of [
+  ['stops fallback polling after a completion without a new event', false, false],
+  ['retains exactly one focus/visibility refresh during completion', false, true],
+  ['stops fallback polling at timeout and retains the focus/visibility refresh', true, true],
+] as const) {
+test(`pending USB command ${description}`, async ({ page }) => {
   await setup(page, 'granted');
   await page.clock.install();
   const command = { id: 'qa-command', action: 'connect_usb' };
   const usb = { name: 'USB QA', connection: 'usb', present: true, configured: false, available: false };
-  let pending = false, done = false, holding = false, requestCount = 0, active = 0, peak = 0;
+  let pending = false, done = false, holdFallback = false, holding = false, requestCount = 0, active = 0, peak = 0;
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   await page.route('**/api/print-agents/monitor?*', async route => {
     requestCount++;
     peak = Math.max(peak, ++active);
     try {
+      if (pending && holdFallback && !holding) { holding = true; await held; }
       const currentPending = pending && !done;
-      if (pending && !holding) { holding = true; await held; }
       const now = new Date().toISOString();
-      await route.fulfill({ json: { ...monitor, generated_at: now, command_timeout_seconds: expires ? 1 : 45,
+      await route.fulfill({ json: { ...monitor, generated_at: now, command_timeout_seconds: expires ? 2 : 45,
         agents: [{ ...agent(localId), supports_usb_commands: true,
           printer_diagnostics: { printers: [usb] },
           pending_command: currentPending ? command : null,
@@ -584,27 +588,60 @@ test(`pending USB command ${expires ? 'stops the fallback at timeout' : 'keeps t
   await page.clock.runFor(250);
   await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Conectar impressora', exact: true })).toBeVisible();
+  // Leave a margin for heavily loaded browser workers before pausing;
+  // the USB command and its fast timer have not started yet.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 2_000));
+  const beforeCommand = requestCount;
   await page.getByRole('button', { name: 'Conectar impressora', exact: true }).click();
   await expect(page.getByText('Procurando a impressora no USB…')).toBeVisible();
+
+  // Consume the immediate post-action refresh, then prove that the fast timer
+  // really starts a GET before the normal 30-second reconciliation.
   await page.clock.runFor(250);
+  await expect.poll(() => requestCount).toBe(beforeCommand + 1);
+  await expect.poll(() => active).toBe(0);
+  holdFallback = true;
+  await page.clock.runFor(1_500);
   await expect.poll(() => holding).toBe(true);
   const during = requestCount;
+  expect(during).toBe(beforeCommand + 2);
   try {
-    await page.evaluate(() => {
-      window.dispatchEvent(new Event('focus'));
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-    await page.clock.runFor(4_500);
+    if (externalInvalidation) {
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event('focus'));
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    }
+    // Poll several times while the fallback GET itself is in flight; these
+    // timer ticks must not queue a GET that survives command completion.
+    await page.clock.runFor(4_000);
     expect(requestCount).toBe(during);
     done = !expires;
   } finally { release(); }
   await expect.poll(() => active).toBe(0);
-  await page.clock.runFor(2_000);
+  if (expires) await page.clock.runFor(1_500);
   await expect(page.getByText(expires ? 'O comando de impressão não respondeu dentro do prazo.' : 'Busca USB concluída em QA.', { exact: true })).toBeVisible();
   await expect(page.getByText('Resultado antigo', { exact: true })).toHaveCount(0);
+  // Do not set a baseline while a retained focus refresh is still about to
+  // fire. Assert exactly one when it was sent and zero for timer-only traffic.
+  await page.clock.runFor(1_000);
+  await expect.poll(() => requestCount).toBe(during + Number(externalInvalidation));
   expect(peak).toBe(1);
-  const after = requestCount;
   await page.clock.runFor(6_000);
-  expect(requestCount).toBe(after);
+  expect(requestCount).toBe(during + Number(externalInvalidation));
 });
 }
+
+test('desktop offers explicit installation guidance without unverified downloads or automatic writes', async ({ page }) => {
+  const { reads, writes } = await setup(page, 'granted');
+  const download = page.getByRole('button', { name: 'Baixar KÔMA Print para Windows', exact: true });
+  await expect(download).toBeVisible();
+  await expect(download).toBeDisabled();
+  await expect(page.getByText('Download indisponível: nenhuma versão oficial com metadados assinados foi validada.')).toBeVisible();
+  expect(reads).toHaveLength(0);
+  expect(writes).toHaveLength(0);
+  await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Atualizar neste aparelho', exact: true })).toBeDisabled();
+  await expect(page.getByRole('link', { name: /Baixar KÔMA Print/ })).toHaveCount(0);
+  expect(writes).toHaveLength(0);
+});

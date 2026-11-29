@@ -8,6 +8,7 @@ export function useLocalPrintAgent(scope: string) {
   // Never discover this computer just because someone opened a tenant's settings.
   const explicitlyConnectedRef = useRef(false);
   const requestRef = useRef<AbortController | null>(null);
+  const preferredPortRef = useRef(17654);
   const [snapshot, setSnapshot] = useState<LocalConnection & { scope: string }>({ scope, status: 'checking', identity: null });
   const publish = useCallback((next: LocalConnection) => {
     if (scopeRef.current !== scope) return;
@@ -27,12 +28,13 @@ export function useLocalPrintAgent(scope: string) {
     const controller = new AbortController(); requestRef.current = controller;
     if (interactive) publish({ status: 'checking', identity: null });
     try {
-      const result = await probeLocalAgent({ permission, interactive, signal: controller.signal });
+      const result = await probeLocalAgent({ permission, interactive, signal: controller.signal, preferredPort: preferredPortRef.current });
       if (requestRef.current !== controller || scopeRef.current !== scope) return null;
       // Permission may have changed while the browser prompt was visible.
       const current = permissionRef.current?.state;
       const next: LocalConnection = current === 'denied' ? { status: 'permission_denied', identity: null }
         : current === 'prompt' ? { status: 'permission_prompt', identity: null } : result;
+      if (next.status === 'ready' && next.port) preferredPortRef.current = next.port;
       publish(next);
       return next.status;
     } finally {
@@ -57,6 +59,7 @@ export function useLocalPrintAgent(scope: string) {
     };
     permissionRef.current = null;
     explicitlyConnectedRef.current = false;
+    preferredPortRef.current = 17654;
     void (async () => {
       permission = await queryLoopbackPermission(navigator.permissions);
       if (!active || scopeRef.current !== scope) return;

@@ -205,3 +205,50 @@ def test_new_runtime_remains_available_to_windows_launcher_and_support():
         assert "$task = Get-ScheduledTask -TaskName KomaPrintAgent" in text
         assert "$task.Actions[0].Execute" in text
         assert "KomaPrintAgent\\.venv" not in text
+
+
+def test_activation_does_not_report_success_from_scheduler_alone():
+    script = INSTALLER.read_text(encoding="utf-8")
+    assert 'Start-ScheduledTask -TaskName $taskName\n    Wait-KomaActivation' in script
+    assert script.index('Wait-KomaActivation $taskName $statusPath') < script.index('$activated = $true')
+    assert script.index('Write-KomaActivationMarker $activationMarker') < script.index('Disable-ScheduledTask -TaskName')
+    assert '[IO.File]::Move($temp, $markerPath)' in script
+    assert '$stream.Flush($true)' in script
+    assert '$activationMarked -and ($activated -or $restoreSafe)' in script
+
+
+def test_powershell_activation_rejects_stale_wrong_version_and_future_contact(tmp_path):
+    shell = shutil.which("powershell.exe") or shutil.which("pwsh")
+    if not shell:
+        pytest.skip("PowerShell not installed in this environment")
+    installer = str(INSTALLER).replace("'", "''")
+    probe = f"""
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    '{installer}', [ref]$tokens, [ref]$errors)
+if ($errors.Count) {{ throw ($errors | Out-String) }}
+$guard = $ast.Find({{
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+      $node.Name -eq 'Test-KomaActivationStatus'
+}}, $true)
+if (-not $guard) {{ throw 'Missing activation confirmation' }}
+. ([Scriptblock]::Create($guard.Extent.Text))
+$old = [pscustomobject]@{{ schema=1; state='connected'; version='2026.11.24.1'; last_contact_at=107 }}
+$stale = [pscustomobject]@{{ schema=1; state='connected'; version='2026.11.29.1'; last_contact_at=100 }}
+$future = [pscustomobject]@{{ schema=1; state='connected'; version='2026.11.29.1'; last_contact_at=121 }}
+$unreachable = [pscustomobject]@{{ schema=1; state='unreachable'; version='2026.11.29.1'; last_contact_at=107 }}
+$fresh = [pscustomobject]@{{ schema=1; state='connected'; version='2026.11.29.1'; last_contact_at=107 }}
+foreach ($sample in @($null, $old, $stale, $future, $unreachable)) {{
+    if (Test-KomaActivationStatus $sample '2026.11.29.1' 100 120) {{ throw 'False activation' }}
+}}
+if (-not (Test-KomaActivationStatus $fresh '2026.11.29.1' 100 120)) {{ throw 'Valid activation rejected' }}
+'activation-guard-ok'
+"""
+    result = subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-Command", probe],
+        check=True, capture_output=True, text=True, timeout=15,
+    )
+    assert result.stdout.strip() == "activation-guard-ok"

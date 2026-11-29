@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { parseBackendTimestamp } from '../../utils/dateTime';
 import { useLocalPrintAgent } from './useLocalPrintAgent';
+import { WindowsPrintDownload } from './WindowsPrintDownload';
 
 interface DetectedPrinter {
   name: string;
@@ -347,6 +348,7 @@ function ScopedPrintMonitorPanel({
   const isMobileClient = isMobileClientDevice();
   const activeScopeRef = useRef(connectionScope);
   const monitorRequestRef = useRef<AbortController | null>(null);
+  const latestValidMonitorRef = useRef<PrintMonitorResponse | null>(null);
   useEffect(() => {
     activeScopeRef.current = connectionScope;
     return () => {
@@ -418,7 +420,8 @@ function ScopedPrintMonitorPanel({
       if (!response.ok || !data?.summary || !Array.isArray(data.agents)) {
         throw new Error('Não foi possível consultar a impressão.');
       }
-      setMonitorSnapshot({ scope: connectionScope, data: data as PrintMonitorResponse });
+      latestValidMonitorRef.current = data as PrintMonitorResponse;
+      setMonitorSnapshot({ scope: connectionScope, data: latestValidMonitorRef.current });
       setError('');
     } catch {
       if (ownsRequest()) setError('Não foi possível consultar a impressão.');
@@ -433,7 +436,7 @@ function ScopedPrintMonitorPanel({
   // with the same values must not restart the coordinator.
   }, [apiBaseUrl, connectionScope]);
 
-  const refreshMonitor = useIdleReconciliation({
+  const { invalidate: refreshMonitor, pollIfIdle } = useIdleReconciliation({
     isWsConnected,
     eventName: 'koma_print_monitor_refresh',
     // An offline agent cannot emit an event: preserve freshness of its status.
@@ -475,10 +478,15 @@ function ScopedPrintMonitorPanel({
     // Keep the fast USB/Bluetooth fallback, but use the SAME monitor GET
     // coordinator as focus, visibility, WebSocket and post-action refreshes.
     const intervalId = window.setInterval(() => {
-      if (!document.hidden) refreshMonitor();
+      // Avoid a tick after the matching response but before React cleans up.
+      const completed = latestValidMonitorRef.current?.agents.some(agent => (
+        agent.agent_id === localAgentId && agent.last_command_result?.id === commandId
+        && agent.pending_command?.id !== commandId
+      ));
+      if (!completed) pollIfIdle();
     }, 1_500);
     return () => window.clearInterval(intervalId);
-  }, [commandRunning, commandId, refreshMonitor]);
+  }, [commandRunning, commandId, localAgentId, pollIfIdle]);
 
   const requestedAgeMs = activeCommandId === commandId ? pendingCommandAgeMs : 0;
   // Keep the elapsed-time deadline for the same command while snapshots change.
@@ -814,6 +822,7 @@ function ScopedPrintMonitorPanel({
     if (!isMobileClient) {
       // Desktop: tenta loopback local (127.0.0.1:17654) primeiro
       const result = await localConnection.connect();
+      if (activeScopeRef.current !== connectionScope) return;
       if (result !== 'unavailable') {
         startingAgentRef.current = false;
         setStartingAgent(false);
@@ -1026,16 +1035,16 @@ function ScopedPrintMonitorPanel({
     }
     if (!localAgentId && !hasOnlineAgent) {
       return {
-        tone: 'danger',
-        title: 'Impressora não conectada neste aparelho',
-        detail: 'Prepare a impressão para usar uma impressora aqui.'
+        tone: 'warning',
+        title: 'KÔMA Print não identificado neste aparelho',
+        detail: isMobileClient ? 'Prepare a impressão para conectar o aplicativo deste celular.' : 'Se já instalou, prepare a conexão. Para uma nova instalação, consulte o download abaixo.'
       };
     }
     if (!hasOnlineAgent) {
       return {
         tone: 'danger',
-        title: 'Impressão indisponível',
-        detail: 'Clique em “Preparar impressão” e tente conectar novamente.'
+        title: 'Agente local sem comunicação com o KÔMA',
+        detail: 'O aparelho foi identificado, mas ainda não há um sinal válido desta instalação para o restaurante. Abra o KÔMA Print e verifique o vínculo.'
       };
     }
     if (commandRunning || pendingCommandId) {
@@ -1127,6 +1136,7 @@ function ScopedPrintMonitorPanel({
     };
   }, [
     commandRunning,
+    isMobileClient,
     localAgentId,
     localAgentResolved,
     localConnection.status,
@@ -1267,6 +1277,10 @@ function ScopedPrintMonitorPanel({
               )}
             </div>
           </div>
+          {!isMobileClient && <WindowsPrintDownload
+            localAgentIdentified={Boolean(localAgentId)}
+            installedVersion={localAgents.find(agent => agent.agent_id === localAgentId)?.printer_diagnostics?.agent_version}
+          />}
         </section>
 
         {error && <p role="alert" className="rounded-xl koma-badge-danger px-4 py-2 text-sm sm:px-5">{error}{monitorData ? ' Mostrando a última informação recebida.' : ''}</p>}

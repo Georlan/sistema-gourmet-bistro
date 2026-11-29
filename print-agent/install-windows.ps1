@@ -14,6 +14,8 @@ $taskName = "KomaPrintAgent"
 $protocolRoot = "HKCU:\Software\Classes\koma-print"
 $credentialsDir = Join-Path $env:APPDATA "Koma\PrintAgent"
 $credentialsFile = Join-Path $credentialsDir "credentials.json"
+$activationMarker = Join-Path $installDir ".activation-pending.json"
+$statusPath = Join-Path $credentialsDir "status.json"
 
 if ($Uninstall) {
     Write-Host "[KOMA] Desinstalando o Koma Print Agent..."
@@ -29,6 +31,10 @@ if ($Uninstall) {
         Write-Host "[INFO] Tokens e configuracoes locais foram preservados em $credentialsDir e $installDir."
     }
     return
+}
+
+if (Test-Path -LiteralPath $activationMarker) {
+    throw "Uma ativacao anterior ficou sem confirmacao. Nao tente substituir o agente novamente. Preserve os arquivos locais e acione o suporte KOMA."
 }
 
 # O instalador usa somente o pacote distribuido pela equipe KOMA.
@@ -150,6 +156,62 @@ function Assert-KomaTaskIdle($task) {
     }
 }
 
+function Get-KomaCandidateVersion($sourceDir) {
+    $content = Get-Content -Raw -LiteralPath (Join-Path $sourceDir "api_client.py") -ErrorAction Stop
+    $versions = [regex]::Matches($content, '(?m)^AGENT_VERSION = "(20[0-9]{2}\.[0-9]{2}\.[0-9]{2}\.[0-9]+)"\r?$')
+    if ($versions.Count -ne 1) {
+        throw "Nao foi possivel identificar a versao do pacote KOMA Print."
+    }
+    $versions[0].Groups[1].Value
+}
+
+function Test-KomaActivationStatus($status, [string]$expectedVersion, [long]$notBefore, [long]$now) {
+    if ($null -eq $status) { return $false }
+    $contact = $status.last_contact_at
+    return ($status.schema -eq 1 -and $status.state -ceq "connected" -and
+        $status.version -ceq $expectedVersion -and ($contact -is [int] -or $contact -is [long]) -and
+        $contact -gt $notBefore -and $contact -le $now)
+}
+
+function Wait-KomaActivation($taskName, $statusPath, $expectedVersion, [long]$notBefore) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt 75) {
+        $task = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop
+        if ($task.State -eq "Running" -and (Test-Path -LiteralPath $statusPath -PathType Leaf)) {
+            try {
+                $status = Get-Content -Raw -LiteralPath $statusPath -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            } catch {
+                $status = $null
+            }
+            if (Test-KomaActivationStatus $status $expectedVersion $notBefore ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())) {
+                return
+            }
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "A nova versao ainda nao confirmou conexao ao KOMA. Nao considere a atualizacao concluida; acione o suporte se ela nao reconectar."
+}
+
+function Write-KomaActivationMarker($markerPath, $candidateDir, $expectedVersion) {
+    $temp = "$markerPath.$([Guid]::NewGuid().ToString('N')).tmp"
+    try {
+        $record = @{ schema = 1; runtime = (Split-Path -Leaf $candidateDir); version = $expectedVersion; state = "activation_pending" } |
+            ConvertTo-Json -Compress
+        $bytes = [Text.Encoding]::UTF8.GetBytes($record)
+        $stream = [IO.File]::Open($temp, "CreateNew", "Write", "None")
+        try {
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.Flush($true)
+        } finally {
+            $stream.Dispose()
+        }
+        # Publish atomically in the same directory and never overwrite an unresolved activation.
+        [IO.File]::Move($temp, $markerPath)
+    } finally {
+        if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 function Lock-KomaWorker($workerLockPath) {
     if (-not (Test-Path -LiteralPath $workerLockPath -PathType Leaf)) { return $null }
     $handle = $null
@@ -180,6 +242,7 @@ $taskChanged = $false
 $filesMayHaveChanged = $false
 $registrationAttempted = $false
 $activated = $false
+$activationMarked = $false
 $restoreSafe = $true
 $backedFiles = @()
 try {
@@ -188,6 +251,10 @@ try {
         $installLock = [IO.File]::Open((Join-Path $installDir ".installer.lock"), "OpenOrCreate", "ReadWrite", "None")
     } catch {
         throw "Outra preparacao do KOMA Print esta em andamento. Aguarde e execute novamente."
+    }
+
+    if (Test-Path -LiteralPath $activationMarker) {
+        throw "Uma ativacao anterior ficou sem confirmacao. Preserve a instalacao e acione o suporte KOMA."
     }
 
     # O caminho final do venv nao muda: venvs Windows podem registrar caminhos absolutos.
@@ -203,9 +270,13 @@ try {
         Copy-Item -LiteralPath (Join-Path $scriptDir $file) -Destination (Join-Path $stagedSource $file) -Force
     }
     Install-KomaCandidate $pythonCommand $stagedSource $venvDir
+    $expectedVersion = Get-KomaCandidateVersion $stagedSource
 
     $existingTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     Assert-KomaTaskIdle $existingTask
+    # Record the attempt before touching the task or replacing any active files.
+    Write-KomaActivationMarker $activationMarker $candidateDir $expectedVersion
+    $activationMarked = $true
     if ($existingTask) {
         $oldTaskXml = Export-ScheduledTask -TaskName $taskName -ErrorAction Stop
         if (-not $oldTaskXml) {
@@ -264,12 +335,9 @@ try {
     $principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
     $registrationAttempted = $true
     Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
+    $activationStartedAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     Start-ScheduledTask -TaskName $taskName
-    Start-Sleep -Seconds 3
-    $task = Get-ScheduledTask -TaskName $taskName
-    if ($task.State -ne "Running") {
-        throw "O processo local do novo KOMA Print nao ficou em execucao."
-    }
+    Wait-KomaActivation $taskName $statusPath $expectedVersion $activationStartedAt
     $activated = $true
 } catch {
     $originalError = $_
@@ -326,6 +394,9 @@ try {
             Remove-Item -LiteralPath $candidateDir -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+    if ($activationMarked -and ($activated -or $restoreSafe)) {
+        Remove-Item -LiteralPath $activationMarker -Force -ErrorAction SilentlyContinue
+    }
     if ($workerLock) { $workerLock.Dispose() }
     if ($installLock) { $installLock.Dispose() }
 }
@@ -347,7 +418,7 @@ Set-Item -Path $commandKey -Value ("wscript.exe `"{0}`" `"%1`"" -f $protocolLaun
 
 Write-Host ""
 if ($Update) {
-    Write-Host "[OK] Processo local da nova versao iniciado. Confirme a versao e a conexao no Caixa."
+    Write-Host "[OK] Nova versao em execucao com conexao confirmada pelo KOMA. Confira a impressora no Caixa."
 } else {
     Write-Host "[OK] Impressao instalada e configurada para iniciar automaticamente em segundo plano."
 }
