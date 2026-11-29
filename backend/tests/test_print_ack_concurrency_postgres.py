@@ -127,7 +127,8 @@ def test_concurrent_failure_waits_for_durable_print_confirmation(batch):
 
 
 
-def test_concurrent_monitor_reprint_only_creates_one_copy():
+@pytest.mark.parametrize("action_key", [None, "print-aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa"])
+def test_concurrent_monitor_reprint_only_creates_one_copy(action_key):
     raw_url = os.getenv("PRINT_TEST_DATABASE_URL")
     if not raw_url:
         pytest.skip("Requires disposable local PostgreSQL print-test service")
@@ -156,9 +157,9 @@ def test_concurrent_monitor_reprint_only_creates_one_copy():
         tenant_context = current_restaurante_id.set(tenant_id)
         try:
             with sessions() as db:
-                background = BackgroundTasks()
-                response = request_reprint("original-job", background, current_user=None, db=db)
-                return response, len(background.tasks)
+                return request_reprint(
+                    "original-job", current_user=None, db=db, action_key=action_key,
+                )
         finally:
             current_restaurante_id.reset(tenant_context)
 
@@ -180,14 +181,14 @@ def test_concurrent_monitor_reprint_only_creates_one_copy():
         with ThreadPoolExecutor(max_workers=2) as pool:
             first = pool.submit(reprint)
             second = pool.submit(reprint)
-            results = dict(
-                (response["status"], (response["new_job_id"], scheduled))
-                for response, scheduled in (first.result(timeout=10), second.result(timeout=10))
-            )
-        assert set(results) == {"created", "already_queued"}
-        created_job_id, scheduled = results["created"]
-        assert scheduled == 1
-        assert results["already_queued"] == (created_job_id, 0)
+            results = {
+                response["status"]: response["new_job_id"]
+                for response in (first.result(timeout=10), second.result(timeout=10))
+            }
+        replay_status = "already_requested" if action_key else "already_queued"
+        assert set(results) == {"created", replay_status}
+        created_job_id = results["created"]
+        assert results[replay_status] == created_job_id
         with sessions() as db:
             assert db.query(PrintJob.id).count() == 2
             assert db.get(PrintJob, created_job_id).status == "pending"

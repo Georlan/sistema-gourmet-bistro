@@ -9,7 +9,9 @@ echo ============================================================
 echo   KOMA - INSTALACAO RAPIDA DA IMPRESSAO
 echo ============================================================
 echo.
-echo O navegador sera aberto para autorizar este computador.
+echo Use este arquivo para instalar ou atualizar o KOMA Print.
+echo As configuracoes existentes sao preservadas na atualizacao.
+echo O navegador so abre se precisar autorizar este computador.
 echo O Koma nao vai alterar a impressora padrao do Windows.
 echo.
 
@@ -18,10 +20,10 @@ set "KOMA_EXIT=%ERRORLEVEL%"
 
 echo.
 if not "%KOMA_EXIT%"=="0" (
-  echo [ERRO] A instalacao nao foi concluida.
+  echo [ERRO] O KOMA Print nao foi instalado ou atualizado.
   echo Leia a mensagem acima, corrija o item indicado e tente novamente.
 ) else (
-  echo [OK] Instalacao concluida. O Koma iniciara junto com o Windows.
+  echo [OK] KOMA Print pronto. Ele iniciara junto com o Windows.
 )
 echo.
 pause

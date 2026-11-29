@@ -3,11 +3,9 @@ import { useState } from 'react';
 import {
   Check,
   ChevronDown,
-  ChevronRight,
   Copy,
   ExternalLink,
   Lock,
-  Printer,
   RefreshCw,
   Smartphone,
   X,
@@ -68,10 +66,6 @@ export function CashierPrintingSettings({
   unificarViasDelivery,
   setUnificarViasDelivery,
 }: BoundaryProps) {
-  const [isTestingWaiterPrinter, setIsTestingWaiterPrinter] = useState(false);
-  const [waiterTestFeedback, setWaiterTestFeedback] = useState('');
-  const [showAdvancedTests, setShowAdvancedTests] = useState(false);
-
   const [isConnectingMobile, setIsConnectingMobile] = useState(false);
   const [mobileConnectError, setMobileConnectError] = useState('');
   const [mobileDeepLink, setMobileDeepLink] = useState<string | null>(null);
@@ -127,37 +121,6 @@ export function CashierPrintingSettings({
       setMobileConnectError(err instanceof Error ? err.message : 'Falha ao gerar conexão.');
     } finally {
       setIsConnectingMobile(false);
-    }
-  };
-
-  const handleTestWaiterPrinter = async (agentId: string | null) => {
-    if (isTestingWaiterPrinter) return;
-    if (!agentId) {
-      setWaiterTestFeedback('Este computador ainda não foi identificado pelo KÔMA Print.');
-      return;
-    }
-    setIsTestingWaiterPrinter(true);
-    setWaiterTestFeedback('');
-    try {
-      const response = await fetch(
-        `${apiBaseUrl}/impressao/teste-extremo-garcom?agent_id=${encodeURIComponent(agentId)}`,
-        {
-          method: 'POST',
-          headers: authHeaders,
-        }
-      );
-      const payload = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new Error(payload?.detail || 'Não foi possível enviar o teste extremo do garçom.');
-      }
-      window.dispatchEvent(new Event('koma_print_monitor_refresh'));
-      setWaiterTestFeedback('Teste extremo do App do Garçom enviado para a impressora.');
-    } catch (error) {
-      setWaiterTestFeedback(
-        error instanceof Error ? error.message : 'Não foi possível comunicar com a fila de impressão.',
-      );
-    } finally {
-      setIsTestingWaiterPrinter(false);
     }
   };
 
@@ -317,53 +280,6 @@ export function CashierPrintingSettings({
               )}
               </>
             }
-            advancedTestsSlot={({ localAgentId }) => (
-              <div className="overflow-hidden rounded-2xl border border-koma-border bg-koma-panel shadow-xs">
-                <button
-                  type="button"
-                  onClick={() => setShowAdvancedTests(current => !current)}
-                  className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-koma-raised cursor-pointer"
-                  aria-expanded={showAdvancedTests}
-                >
-                  <span>
-                    <strong className="block text-xs font-bold text-koma-foreground">Testes avançados</strong>
-                    <span className="block text-[10px] text-koma-muted">
-                      Ferramentas de homologação; não são necessárias na operação diária.
-                    </span>
-                  </span>
-                  {showAdvancedTests ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                </button>
-
-                {showAdvancedTests && (
-                  <div className="flex flex-col gap-3 border-t border-koma-border p-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="space-y-1">
-                      <strong className="text-xs font-bold text-koma-foreground">Teste extremo do App do Garçom</strong>
-                      <p className="text-[11px] text-koma-muted leading-relaxed">
-                        Gera uma comanda sintética extrema sem criar pedido real, estoque ou movimento de caixa.
-                      </p>
-                      {waiterTestFeedback && (
-                        <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-300">
-                          {waiterTestFeedback}
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isTestingWaiterPrinter}
-                      onClick={() => void handleTestWaiterPrinter(localAgentId)}
-                      className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-card px-4 text-xs font-bold text-koma-foreground transition hover:border-emerald-500/40 hover:text-emerald-600 disabled:cursor-wait disabled:opacity-60 dark:hover:text-emerald-300 cursor-pointer"
-                    >
-                      {isTestingWaiterPrinter ? (
-                        <RefreshCw size={15} className="animate-spin text-emerald-500" />
-                      ) : (
-                        <Printer size={15} />
-                      )}
-                      {isTestingWaiterPrinter ? 'Enviando…' : 'Gerar comanda de teste'}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
           >
             {({ activePaperWidthMm }) => (
               <>

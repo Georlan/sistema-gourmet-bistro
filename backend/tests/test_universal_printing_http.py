@@ -237,6 +237,38 @@ def test_legacy_reprint_alias_uses_same_model_and_only_adds_reprint_marker():
     assert _without_reprint_marker(reprint_payload) == original_payload.rstrip()
 
 
+@pytest.mark.parametrize("alias", [
+    f"/comandas/lancamentos/{LAUNCH_ID}/reimprimir",
+    f"/comandas/{COMMAND_ID}/imprimir-recibo",
+])
+def test_order_reprints_per_action_survive_queue_maintenance(alias):
+    from app.routes.print_agents import _coalesce_pending_reprints
+
+    key_a = "print-aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa"
+    key_b = "print-bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb"
+    first = client.post(alias, headers={**_headers(), "Idempotency-Key": key_a})
+    second = client.post(alias, headers={**_headers(), "Idempotency-Key": key_b})
+    repeated = client.post(alias, headers={**_headers(), "Idempotency-Key": key_a})
+    assert first.status_code == second.status_code == repeated.status_code == 200, (
+        first.text, second.text, repeated.text,
+    )
+    first_ids = set(first.json()["job_ids"])
+    second_ids = set(second.json()["job_ids"])
+    assert first_ids and second_ids and first_ids.isdisjoint(second_ids)
+    assert set(repeated.json()["job_ids"]) == first_ids
+    assert set(job.id for job in _jobs()) == first_ids | second_ids
+
+    tenant = current_restaurante_id.set(TENANT_ID)
+    try:
+        with SessionLocal(restaurante_id=TENANT_ID) as db:
+            assert _coalesce_pending_reprints(db, TENANT_ID) == 0
+            assert db.query(PrintJob).filter(
+                PrintJob.id.in_(first_ids | second_ids), PrintJob.status == "pending",
+            ).count() == len(first_ids | second_ids)
+    finally:
+        current_restaurante_id.reset(tenant)
+
+
 def test_pocket_admin_grant_printing_through_audit_then_print_and_revoke():
     from app.database import tenant_session_scope
     from app.routes.super_admin import get_current_admin

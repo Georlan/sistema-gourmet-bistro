@@ -352,7 +352,7 @@ test('local diagnostics show agent version and signal from the monitor only', as
   await capture(page,'operations-diagnostic');
 });
 
-test('queue shows pending jobs and offers one batch recovery for this device only', async ({ page }) => {
+test('queue shows pending jobs and retries only the selected failed document', async ({ page }) => {
   const { writes } = await setup(page, 'granted');
   const job = {
     id: 'qa-local-failed', age_seconds: 150, created_at: new Date().toISOString(),
@@ -387,7 +387,7 @@ test('queue shows pending jobs and offers one batch recovery for this device onl
   const order = await queue.getByText(/Comanda da cozinha QA #427|Pedido QA #999/).allTextContents();
   expect(order).toEqual(['Comanda da cozinha QA #427', 'Pedido QA #999']);
   await expect(queue.getByText('2 com falha hoje · 1 há mais de 2 min')).toBeVisible();
-  const recover = queue.getByRole('button', { name: 'Tentar de novo neste aparelho', exact: true });
+  const recover = queue.getByRole('button', { name: 'Tentar novamente: Comanda da cozinha QA #427', exact: true });
   await expect(recover).toHaveCount(1);
   expect(await queue.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await expect(page.getByText('A fila local da impressora não aceitou o cupom.', { exact: false })).toHaveCount(0);
@@ -644,4 +644,24 @@ test('desktop offers explicit installation guidance without unverified downloads
   await expect(page.getByRole('button', { name: 'Atualizar neste aparelho', exact: true })).toBeDisabled();
   await expect(page.getByRole('link', { name: /Baixar KÔMA Print/ })).toHaveCount(0);
   expect(writes).toHaveLength(0);
+});
+
+test('Imprimir teste sends only the compact endpoint to the positively identified local device', async ({ page }) => {
+  const { writes } = await setup(page, 'granted');
+  const target: string[] = [];
+  await page.route('**/impressao/teste?*', async route => {
+    target.push(new URL(route.request().url()).searchParams.get('agent_id') || '');
+    await route.fulfill({ json: { status: 'enqueued', job_id: 'short-test-fixture' } });
+  });
+  await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
+  const button = page.getByRole('button', { name: 'Imprimir teste', exact: true });
+  await expect(button).toBeEnabled();
+  await button.evaluate(el => {
+    (el as HTMLButtonElement).click();
+    (el as HTMLButtonElement).click();
+  });
+  await expect(page.getByText('Teste enviado para a fila.', { exact: true })).toBeVisible();
+  expect(target).toEqual([localId]);
+  expect(writes.some(url => url.includes('teste-extremo'))).toBe(false);
+  await expect(page.getByText('Testes avançados', { exact: true })).toHaveCount(0);
 });

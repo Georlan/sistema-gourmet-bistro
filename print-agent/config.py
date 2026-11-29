@@ -359,6 +359,14 @@ class AgentConfig:
             None,
         )
         if found_idx is not None:
+            saved_endpoint = endpoints_list[found_idx]
+            if (
+                saved_endpoint.transport == new_ep.transport
+                and saved_endpoint.address.casefold() == new_ep.address.casefold()
+            ):
+                # Mesmo destino físico: reconectar não recalibra bobina,
+                # corte, encoding nem opções de transporte selecionadas.
+                new_ep = saved_endpoint
             endpoints_list[found_idx] = new_ep
         else:
             endpoints_list.append(new_ep)

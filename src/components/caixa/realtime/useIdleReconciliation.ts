@@ -3,11 +3,12 @@ import { orderUpdateAffects } from '../../../utils/orderUpdate';
 import { createIdleReconciliation } from './idleReconciliation';
 
 /** Histories/diagnostics only; never owns financial mutations or print claiming. */
-export function useIdleReconciliation({ enabled = true, isWsConnected, eventName, refresh, healthyIntervalMs }: {
+export function useIdleReconciliation({ enabled = true, isWsConnected, eventName, refresh, healthyIntervalMs, eventCoalesceMs }: {
   enabled?: boolean;
   isWsConnected: boolean;
   eventName: string;
   healthyIntervalMs?: number;
+  eventCoalesceMs?: number;
   refresh: () => Promise<unknown>;
 }) {
   const controllerRef = useRef<ReturnType<typeof createIdleReconciliation> | null>(null);
@@ -18,6 +19,7 @@ export function useIdleReconciliation({ enabled = true, isWsConnected, eventName
     const controller = createIdleReconciliation({
       refresh,
       healthyIntervalMs,
+      eventCoalesceMs,
       connected: connectedRef.current,
       visible: () => !document.hidden,
       setTimer: (callback, delay) => window.setTimeout(callback, delay),
@@ -38,9 +40,10 @@ export function useIdleReconciliation({ enabled = true, isWsConnected, eventName
       window.removeEventListener('focus', resume);
       document.removeEventListener('visibilitychange', resume);
     };
-  }, [enabled, eventName, refresh, healthyIntervalMs]);
+  }, [enabled, eventName, refresh, healthyIntervalMs, eventCoalesceMs]);
   useEffect(() => { controllerRef.current?.setConnected(isWsConnected); }, [isWsConnected]);
   const invalidate = useCallback(() => controllerRef.current?.invalidate(), []);
+  const invalidateNow = useCallback(() => controllerRef.current?.invalidateNow(), []);
   const pollIfIdle = useCallback(() => controllerRef.current?.pollIfIdle(), []);
-  return { invalidate, pollIfIdle };
+  return { invalidate, invalidateNow, pollIfIdle };
 }
