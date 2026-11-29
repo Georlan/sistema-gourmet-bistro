@@ -23,14 +23,26 @@ sudo useradd --create-home --shell /bin/bash "$user"
 uid="$(id -u "$user")"
 sudo loginctl enable-linger "$user"
 sudo systemctl start "user@$uid.service"
+export SYSTEMD_PAGER=cat
+# Hosted runners need not install a general user D-Bus session. Reach the
+# user manager through its own native private socket as the matching UID.
+ready=0
 for i in {1..20}; do
-  [[ -S "/run/user/$uid/bus" ]] && break
+  if sudo --user "$user" --set-home env -u DBUS_SESSION_BUS_ADDRESS \
+      XDG_RUNTIME_DIR="/run/user/$uid" systemctl --user show-environment >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
   sleep 1
 done
-[[ -S "/run/user/$uid/bus" ]]
-sudo --user "$user" --set-home env \
+if (( ! ready )); then
+  echo "Native user manager unavailable; refusing to treat this as a passing test." >&2
+  sudo systemctl status "user@$uid.service" --no-pager >&2 || true
+  sudo ls -la "/run/user/$uid" "/run/user/$uid/systemd" >&2 || true
+  exit 1
+fi
+sudo --user "$user" --set-home env -u DBUS_SESSION_BUS_ADDRESS \
   XDG_RUNTIME_DIR="/run/user/$uid" \
-  DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
   KOMA_PRINT_EPHEMERAL_SYSTEMD_TEST=1 \
   PIP_NO_INDEX=1 PIP_FIND_LINKS="$testroot/wheelhouse" \
-  "$(command -v python)" -u "$testroot/fixture/linux_print_systemd_acceptance.py" "$testroot/package/print-agent"
+  "$(command -v python)" -u "$testroot/fixture/linux_print_systemd_acceptance.py" "$testroot/package/print-agent" "$@"
