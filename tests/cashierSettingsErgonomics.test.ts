@@ -102,9 +102,9 @@ test('cashier printing settings keeps every action while prioritizing daily oper
   assert.match(printing, /Onde imprimir o nome:/);
   assert.match(printing, /Mensagem adicional de rodapé:/);
   assert.match(printing, /SALVO NO RESTAURANTE/);
-  assert.match(printing, /Prévia aproximada/);
-  assert.match(printing, /PEDIDO #305/);
-  assert.doesNotMatch(printing, /PEDIDO: #305/);
+  assert.match(printing, /Prévia do layout do cupom/);
+  assert.match(printing, /Itens do pedido/);
+  assert.doesNotMatch(printing, /PEDIDO #305|CLIENTE: PAULO|HEINEKEN/);
 
   // Contexto 3: Delivery vira uma escolha explícita de duas opções.
   assert.match(printing, /aria-labelledby="printing-delivery-heading"/);

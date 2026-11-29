@@ -53,7 +53,8 @@ test('monitor presents friendly non-technical UX for users and keeps technical d
 
   // Diagnostics and support section for technicians
   assert.match(monitor, /Diagnóstico técnico e suporte/);
-  assert.match(monitor, /transporte, endpoints, SPP, CUPS, spooler e rede/);
+  assert.match(monitor, /Versão do agente/);
+  assert.match(monitor, /Diagnóstico da impressora/);
 });
 
 

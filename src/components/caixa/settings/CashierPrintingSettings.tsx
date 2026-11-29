@@ -457,91 +457,22 @@ export function CashierPrintingSettings({
                       </div>
                     </div>
 
-                    {/* Prévia aproximada: adaptada à largura da impressora ativa (58 mm ou 80 mm). */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-serif font-bold text-koma-secondary">
-                          Prévia aproximada
-                        </span>
-                        <span className="rounded-full border border-koma-border px-2 py-1 text-[8px] text-koma-muted">
-                          {activePaperWidthMm ? `exemplo em escala (${activePaperWidthMm} mm)` : 'exemplo em escala'}
-                        </span>
+                    <div className="space-y-2" aria-label="Prévia do layout do cupom">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-koma-secondary">
+                        <img src="/brand/cashier/detail-print-v2.svg" width={28} height={28} alt="" />
+                        Prévia do layout {activePaperWidthMm ? `· ${activePaperWidthMm} mm` : ''}
                       </div>
-                      <div className={`mx-auto w-full ${activePaperWidthMm === 58 ? 'max-w-[285px] text-[9px]' : 'max-w-[380px] text-[10px]'} bg-[#FFFFFC] text-black px-5 py-4 rounded-sm border border-gray-300 font-mono leading-[1.25] shadow-[0_14px_30px_rgba(0,0,0,0.35)] transition-all`}>
+                      <div className={`mx-auto w-full ${activePaperWidthMm === 58 ? 'max-w-[285px]' : 'max-w-[380px]'} space-y-2 rounded-sm border border-koma-border bg-koma-panel px-4 py-3 text-center text-xs text-koma-foreground`}>
                         {printNamePosition === 'cabecalho' && printHeader && (
-                          <>
-                            <div className="text-center font-bold uppercase text-[12px] leading-tight">
-                              {printHeader}
-                            </div>
-                            <div className="border-t border-dashed border-gray-500 my-1.5" />
-                          </>
+                          <strong className="block break-words uppercase">{printHeader}</strong>
                         )}
-
-                        <div className="text-center font-bold text-[12px]">CONSUMO NO LOCAL</div>
-                        <div className="border-t border-dashed border-gray-500 my-1.5" />
-                        <div className="text-center font-bold text-[11px]">MESA: 3</div>
-                        <div className="text-center font-bold text-[11px]">PEDIDO #305</div>
-                        <div className="flex justify-between">
-                          <span>DATA: 28/07/2026</span>
-                          <span>HORA: 18:01</span>
-                        </div>
-                        <div>GARÇOM: GEORLAN</div>
-                        <div className="border-t border-dashed border-gray-500 my-1.5" />
-
-                        <div className="space-y-1">
-                          <div className="flex justify-between gap-3">
-                            <span>3x HAMBÚRGUER TRADICIONAL</span>
-                            <span className="shrink-0">R$ 57,00</span>
-                          </div>
-                          <div className="pl-3 text-[8px] text-gray-700">OBS: SEM CHEDDAR</div>
-                          <div className="flex justify-between gap-3">
-                            <span>2x HEINEKEN LONG NECK</span>
-                            <span className="shrink-0">R$ 24,00</span>
-                          </div>
-                          <div className="flex justify-between gap-3">
-                            <span>1x BAGUETE DE COSTELA</span>
-                            <span className="shrink-0">R$ 36,00</span>
-                          </div>
-                          <div className="pl-3 text-[8px] text-gray-700">OBS: SEM SALADA</div>
-                        </div>
-
-                        <div className="border-t border-dashed border-gray-500 my-1.5" />
-                        <div className="text-center font-bold">CLIENTE: PAULO</div>
-                        <div className="flex justify-between gap-3">
-                          <span>1x CHEESE BACON</span>
-                          <span className="shrink-0">R$ 25,00</span>
-                        </div>
-                        <div className="flex justify-between gap-3">
-                          <span>1x HAMBÚRGUER SUÍNO</span>
-                          <span className="shrink-0">R$ 19,00</span>
-                        </div>
-                        <div className="border-t border-dashed border-gray-500 my-1.5" />
-                        <div className="flex justify-between">
-                          <span>SUBTOTAL CONSUMO GERAL</span>
-                          <span>R$ 117,00</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>SUBTOTAL PAULO</span>
-                          <span>R$ 44,00</span>
-                        </div>
-                        <div className="border-y border-double border-koma-border my-1.5 py-1 flex justify-between font-bold text-[11px]">
-                          <span>TOTAL GERAL DA MESA</span>
-                          <span>R$ 161,00</span>
-                        </div>
-
-                        <div className="text-center text-[9px] mt-2">
-                          <span className="block">Gerenciado por Kôma</span>
-                          <span className="block">Documento não fiscal</span>
-                          {printFooter && <span className="block mt-1 uppercase">{printFooter}</span>}
-                          {printNamePosition === 'rodape' && printHeader && (
-                            <span className="block font-bold mt-1 uppercase">{printHeader}</span>
-                          )}
-                        </div>
+                        <p className="border-y border-dashed border-koma-border py-2 text-koma-muted">Itens do pedido</p>
+                        {printFooter && <p className="break-words">{printFooter}</p>}
+                        {printNamePosition === 'rodape' && printHeader && (
+                          <strong className="block break-words uppercase">{printHeader}</strong>
+                        )}
                       </div>
-                      <p className="text-[8px] leading-relaxed text-koma-muted">
-                        O nome, a posição e o rodapé acima atualizam esta simulação. A impressão real usa o formatador
-                        do servidor e ajusta as quebras à largura da térmica.
-                      </p>
+                      <p className="text-xs text-koma-muted">Mostra nome e rodapé configurados, sem pedido de exemplo.</p>
                     </div>
                   </div>
                 </details>

@@ -210,7 +210,7 @@ test('printing prioritizes status and queue, with optional settings collapsed', 
   });
   expect(queueBeforeSetup).toBe(true);
   await expect(setupSection).toBeVisible();
-  const art = page.locator('img[src="/brand/cashier/detail-print-v2.svg"]');
+  const art = page.getByRole('region', { name: 'Impressoras disponíveis' }).locator('img[src="/brand/cashier/detail-print-v2.svg"]');
   await expect(art).toBeVisible();
   await expect.poll(() => art.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   const receipt = page.locator('details[aria-labelledby="printing-receipt-heading"]');
@@ -224,6 +224,8 @@ test('printing prioritizes status and queue, with optional settings collapsed', 
   await page.keyboard.press('Enter');
   await expect(receipt).toHaveAttribute('open', '');
   await expect(receipt.getByText('Nome do restaurante no cupom:', { exact: true })).toBeVisible();
+  await expect(receipt.getByText('Itens do pedido', { exact: true })).toBeVisible();
+  await expect(receipt.getByText('PEDIDO #305', { exact: true })).toHaveCount(0);
   await delivery.locator('summary').click();
   await expect(delivery.getByRole('radiogroup')).toBeVisible();
   expect(writes.filter(url => url.includes('/print-agents/') || url.includes('/caixa/configuracoes'))).toHaveLength(0);
@@ -246,4 +248,94 @@ test('print updates after reconciliation signal without a refresh indicator', as
   await page.evaluate(() => window.dispatchEvent(new Event('koma_print_monitor_refresh')));
   await expect(queue).toContainText('2 aguardando');
   expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
+});
+
+test('history finds a real monitor entry, filters its state and explains duplicate reprints', async ({ page }) => {
+  await setup(page, 'denied');
+  const now = new Date().toISOString();
+  const fixture = { id:'qa-cupom', source_type:'order', document_type:'producao', status:'printed',
+    display_status:'spooler_accepted', created_at:now, printed_at:now, reference:'Pedido QA #42',
+    order_number:'42', table_number:'7', can_reprint:true, agent_id:localId,
+    accepted_by_spooler:true, destination:'COZINHA', printer_name:printer.name };
+  const other = { ...fixture, id:'qa-falha', order_number:'72', table_number:'2', reference:'Pedido QA #72',
+    status:'failed', display_status:'failed', accepted_by_spooler:false, can_reprint:false };
+  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({
+    json:{ ...monitor, history_limit:20, history_jobs:[fixture,other] },
+  }));
+  await page.reload();
+  await page.getByRole('button',{ name:/Histórico recente/ }).click();
+  const search = page.getByRole('searchbox',{ name:'Buscar no histórico de hoje' });
+  await search.fill('42');
+  await expect(page.getByText('Pedido QA #42',{exact:true})).toBeVisible();
+  await expect(page.getByText('Pedido QA #72',{exact:true})).toHaveCount(0);
+  await page.getByRole('combobox',{name:'Estado',exact:true}).selectOption('failed');
+  await expect(page.getByText('Nenhum trabalho corresponde aos filtros.',{exact:true})).toBeVisible();
+  await page.getByRole('combobox',{name:'Estado',exact:true}).selectOption('all');
+  const calls: string[] = [];
+  await page.route('**/api/print-agents/jobs/qa-cupom/reprint', route => {
+    calls.push(route.request().method());
+    return route.fulfill({json:{status:calls.length===1?'created':'already_queued',new_job_id:'qa-segunda-via'}});
+  });
+  const reprint = page.getByRole('button',{name:'Reimprimir',exact:true});
+  await reprint.click();
+  expect(calls).toEqual([]);
+  page.once('dialog', dialog => dialog.accept());
+  await reprint.click();
+  await expect(page.getByText('Segunda via solicitada. Confira o andamento na fila.',{exact:true})).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await reprint.click();
+  await expect(page.getByText('Uma segunda via já foi solicitada recentemente. Nenhuma cópia nova foi criada.',{exact:true})).toBeVisible();
+  expect(calls).toEqual(['POST','POST']);
+  await capture(page, 'operations-history');
+});
+
+test('desktop fallback opens the existing local app without registering a new agent', async ({ page }) => {
+  const { writes } = await setup(page, 'granted');
+  const launched: string[] = [];
+  await page.exposeFunction('recordPrintLaunch', (url:string) => { launched.push(url); });
+  await page.addInitScript(() => {
+    const original = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.href.startsWith('koma-print:')) {
+        void (window as any).recordPrintLaunch(this.href);
+        return;
+      }
+      original.call(this);
+    };
+  });
+  await page.route(/http:\/\/127\.0\.0\.1:176\d{2}\/agent\/identity/, route => route.abort('connectionrefused'));
+  await page.reload();
+  await page.clock.install();
+  const button = page.getByRole('button',{name:'Preparar impressão',exact:true});
+  await button.click();
+  await expect.poll(() => launched.length).toBe(1);
+  await page.clock.fastForward(3600);
+  await button.click();
+  await expect.poll(() => launched.length).toBe(2);
+  expect(launched).toEqual(['koma-print://start','koma-print://start']);
+  expect(writes.filter(url => url.endsWith('/register'))).toHaveLength(0);
+});
+
+test('local diagnostics show agent version and signal from the monitor only', async ({ page }) => {
+  await setup(page,'granted');
+  const local = agent(localId);
+  await page.route('**/api/print-agents/monitor?*', route=>route.fulfill({
+    json:{ ...monitor, agents:[agent('remote-fixture'),{
+      ...local, seconds_since_heartbeat:18, diagnostics_age_seconds:23,
+      printer_diagnostics:{ ...local.printer_diagnostics, agent_version:'2026.11.24.1', platform:'windows' },
+    }] },
+  }));
+  await page.reload();
+  const diagnostic = page.getByRole('button',{name:/Diagnóstico técnico e suporte/});
+  await diagnostic.click();
+  await expect(page.getByText('O agente deste aparelho não foi identificado.',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Preparar impressão',exact:true}).click();
+  await expect(page.getByText('2026.11.24.1',{exact:true})).toBeVisible();
+  await expect(page.getByText('há 18s',{exact:true})).toBeVisible();
+  await expect(page.getByText('há 23s',{exact:true})).toBeVisible();
+  for (const art of ['print-queue-v1','print-history-v1','print-diagnostics-v1']) {
+    const img = page.locator(`img[src="/brand/cashier/${art}.svg"]`).first();
+    await expect.poll(() => img.evaluate((el:HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  }
+  await capture(page,'operations-diagnostic');
 });

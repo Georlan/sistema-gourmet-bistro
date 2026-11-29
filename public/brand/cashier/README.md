@@ -28,3 +28,11 @@ Arquivos separados, fundo transparente, sem fontes, scripts, filtros, animaçõe
 ## PDV / Novo pedido
 
 - `pdv-empty-cart-v1.svg`: arte original, vetorial, sem gradientes, filtros, scripts nem imagem externa. Representa uma comanda sobre a bandeja do pedido, usada exclusivamente no carrinho vazio do PDV. Decoração com `alt=""`; o estado e a próxima ação permanecem em texto HTML. Criada para a refatoração visual de 12/11/2026, sem copiar a referência BeeFood.
+
+## Operação de impressão
+
+- `print-queue-v1.svg`: trabalhos aguardando, representados por comprovantes com relógio.
+- `print-history-v1.svg`: histórico, representado por um comprovante com estado registrado; não confirma papel.
+- `print-diagnostics-v1.svg`: inspeção de uma térmica com lupa.
+
+Vetores originais desta tela, sem fontes ou dependências externas. Cada imagem acompanha um rótulo HTML (alt vazio).
