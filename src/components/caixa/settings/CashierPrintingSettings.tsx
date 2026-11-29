@@ -1,7 +1,6 @@
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 import { useState } from 'react';
 import {
-  Activity,
   Check,
   ChevronDown,
   ChevronRight,
@@ -9,10 +8,8 @@ import {
   ExternalLink,
   Lock,
   Printer,
-  Receipt,
   RefreshCw,
   Smartphone,
-  Truck,
   X,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -85,12 +82,14 @@ export function CashierPrintingSettings({
   const isIosClient = /iphone|ipad|ipod/i.test(userAgent)
     || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1 && /macintosh/i.test(userAgent));
 
+  const showMobilePrinterSetup = isAndroidClient || isIosClient;
+
   if (printingSettingsTab !== 'impressao') {
     return null;
   }
 
   const handleConnectMobilePrinter = async () => {
-    if (isConnectingMobile) return;
+    if (!showMobilePrinterSetup || isConnectingMobile) return;
     setIsConnectingMobile(true);
     setMobileConnectError('');
     try {
@@ -166,15 +165,7 @@ export function CashierPrintingSettings({
     <div className="space-y-6">
       {/* 1. Estado e diagnóstico */}
       <section className="space-y-3" aria-labelledby="printing-status-heading">
-        <div>
-          <h3 id="printing-status-heading" className="text-sm font-bold text-koma-foreground flex items-center gap-2">
-            <Activity size={16} className="text-emerald-500" />
-            Impressão
-          </h3>
-          <p className="text-[11px] text-koma-muted">
-            Veja primeiro o que precisa de atenção: agente local, impressora física e fila pendente.
-          </p>
-        </div>
+        <h3 id="printing-status-heading" className="sr-only">Impressão</h3>
 
         {!hasPrinting ? (
           <div className="bg-koma-card border border-amber-500/20 rounded-3xl p-8 text-center max-w-xl mx-auto space-y-3">
@@ -197,125 +188,135 @@ export function CashierPrintingSettings({
           </div>
         ) : (
           <>
-            <div className="overflow-hidden rounded-2xl border border-koma-border bg-koma-panel p-4 shadow-xs space-y-3">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <Smartphone size={16} className="text-emerald-500" />
-                    <strong className="text-xs font-bold text-koma-foreground">
-                      Celular Android • Impressora Bluetooth (58 mm e 80 mm)
-                    </strong>
-                  </div>
-                  <p className="text-[11px] text-koma-muted leading-relaxed">
-                    Imprima direto do celular via Bluetooth SPP (Kapbom, Elgin, Bematech, MPT-II, Goojprt e compatíveis), sem computador e sem RawBT.
-                  </p>
-                  {mobileConnectError && (
-                    <p className="text-[11px] font-semibold text-rose-500">{mobileConnectError}</p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={handleConnectMobilePrinter}
-                  disabled={isConnectingMobile}
-                  className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl koma-btn-success px-4 text-xs font-bold transition disabled:cursor-wait disabled:opacity-60 cursor-pointer shadow-xs"
-                >
-                  {isConnectingMobile ? (
-                    <RefreshCw size={15} className="animate-spin" />
-                  ) : (
-                    <Smartphone size={15} />
-                  )}
-                  {isConnectingMobile ? 'Gerando conexão…' : 'Conectar Celular'}
-                </button>
-              </div>
-
-              <ol className="grid grid-cols-1 gap-2 border-t border-koma-border pt-3 text-[11px] text-koma-muted sm:grid-cols-4">
-                <li className="rounded-xl border border-koma-border bg-koma-card/60 px-3 py-2">
-                  <strong className="block text-koma-foreground">1. Parear Bluetooth</strong>
-                  <span>Ligue a térmica e pareie nas configurações Bluetooth do Android.</span>
-                </li>
-                <li className="rounded-xl border border-koma-border bg-koma-card/60 px-3 py-2">
-                  <strong className="block text-koma-foreground">2. Abrir KÔMA Print</strong>
-                  <span>Tenha o aplicativo KÔMA Print Android instalado no aparelho.</span>
-                </li>
-                <li className="rounded-xl border border-koma-border bg-koma-card/60 px-3 py-2">
-                  <strong className="block text-koma-foreground">3. Vincular loja</strong>
-                  <span>Toque em Conectar Celular (ou leia o QR Code) sem digitar tokens.</span>
-                </li>
-                <li className="rounded-xl border border-koma-border bg-koma-card/60 px-3 py-2">
-                  <strong className="block text-koma-foreground">4. Conferir papel</strong>
-                  <span>Envie o teste e confirme fisicamente a saída do cupom no papel.</span>
-                </li>
-              </ol>
-
-              {isIosClient && (
-                <div
-                  role="note"
-                  className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-koma-foreground"
-                >
-                  <strong>iPhone / iPad (iOS):</strong> o Safari e o iOS não liberam conexão direta Bluetooth Classic (SPP) para impressoras térmicas pelo navegador. Use este iPhone para acompanhar os pedidos e conecte um celular Android (via QR Code acima) para imprimir.
-                </div>
-              )}
-            </div>
-
-            {mobileDeepLink && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-                <div className="relative w-full max-w-sm rounded-3xl border border-koma-border bg-koma-panel p-6 shadow-2xl space-y-4 text-center">
-                  <button
-                    type="button"
-                    onClick={() => setMobileDeepLink(null)}
-                    aria-label="Fechar janela de conexão mobile"
-                    className="absolute top-3 right-3 grid min-h-11 min-w-11 place-items-center text-koma-muted hover:text-koma-foreground transition cursor-pointer"
-                    title="Fechar"
-                  >
-                    <X size={18} />
-                  </button>
-
-                  <div className="space-y-1">
-                    <h4 className="text-sm font-bold text-koma-foreground">
-                      Conectar Celular ao KÔMA Print
-                    </h4>
-                    <p className="text-[11px] text-koma-muted leading-relaxed">
-                      Aponte a câmera do celular Android para o QR Code abaixo ou abra diretamente no app.
-                    </p>
-                  </div>
-
-                  <div className="flex justify-center p-3 bg-white rounded-2xl w-fit mx-auto shadow-inner">
-                    <QRCodeSVG value={mobileDeepLink} size={180} level="M" />
-                  </div>
-
-                  <div className="flex flex-col gap-2 pt-1">
-                    {!isIosClient && (
-                      <a
-                        href={mobileDeepLink}
-                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer"
-                      >
-                        <ExternalLink size={15} />
-                        Abrir no KÔMA Print deste celular
-                      </a>
-                    )}
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await navigator.clipboard.writeText(mobileDeepLink);
-                        setCopiedMobileLink(true);
-                        window.setTimeout(() => setCopiedMobileLink(false), 2000);
-                      }}
-                      className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-card hover:bg-koma-raised text-koma-foreground text-xs font-semibold transition cursor-pointer"
-                    >
-                      {copiedMobileLink ? <Check size={15} className="text-emerald-500" /> : <Copy size={15} />}
-                      {copiedMobileLink ? 'Link copiado!' : 'Copiar link de conexão'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
             <PrintMonitorPanel
                 isWsConnected={isWsConnected}
             apiBaseUrl={apiBaseUrl}
             authHeaders={authHeaders}
             onTestPrint={handleTestPrinter}
             testInProgress={isTestingPrinter}
+            setupSlot={
+              <>
+              {showMobilePrinterSetup && (
+                <section aria-label="Configuração de impressão no celular" className="overflow-hidden rounded-2xl border border-koma-border bg-koma-panel p-4 shadow-xs space-y-3">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <Smartphone size={16} className="text-emerald-500" />
+                        <strong className="text-xs font-bold text-koma-foreground">
+                          Celular Android • Impressora Bluetooth (58 mm e 80 mm)
+                        </strong>
+                      </div>
+                      <p className="text-[11px] text-koma-muted leading-relaxed">
+                        Conecte a térmica Bluetooth ao Android.
+                      </p>
+                      {mobileConnectError && (
+                        <p className="text-[11px] font-semibold text-rose-500">{mobileConnectError}</p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleConnectMobilePrinter}
+                      disabled={isConnectingMobile}
+                      className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl koma-btn-success px-4 text-xs font-bold transition disabled:cursor-wait disabled:opacity-60 cursor-pointer shadow-xs"
+                    >
+                      {isConnectingMobile ? (
+                        <RefreshCw size={15} className="animate-spin" />
+                      ) : (
+                        <Smartphone size={15} />
+                      )}
+                      {isConnectingMobile ? 'Gerando conexão…' : 'Conectar Celular'}
+                    </button>
+                  </div>
+
+                  <details className="border-t border-koma-border pt-3">
+                    <summary className="cursor-pointer text-[11px] font-semibold text-koma-foreground">
+                      Ver passos de configuração
+                    </summary>
+                    <ol className="grid grid-cols-1 gap-2 pt-2 text-[11px] text-koma-muted sm:grid-cols-4">
+                      <li className="rounded-xl border border-koma-border bg-koma-card/60 px-3 py-2">
+                        <strong className="block text-koma-foreground">1. Parear Bluetooth</strong>
+                        <span>Ligue a térmica e pareie nas configurações Bluetooth do Android.</span>
+                      </li>
+                      <li className="rounded-xl border border-koma-border bg-koma-card/60 px-3 py-2">
+                        <strong className="block text-koma-foreground">2. Abrir KÔMA Print</strong>
+                        <span>Tenha o aplicativo KÔMA Print Android instalado no aparelho.</span>
+                      </li>
+                      <li className="rounded-xl border border-koma-border bg-koma-card/60 px-3 py-2">
+                        <strong className="block text-koma-foreground">3. Vincular loja</strong>
+                        <span>Toque em Conectar Celular ou leia o QR Code gerado no outro aparelho.</span>
+                      </li>
+                      <li className="rounded-xl border border-koma-border bg-koma-card/60 px-3 py-2">
+                        <strong className="block text-koma-foreground">4. Conferir papel</strong>
+                        <span>Envie o teste e confirme fisicamente a saída do cupom no papel.</span>
+                      </li>
+                    </ol>
+                  </details>
+
+                  {isIosClient && (
+                    <div
+                      role="note"
+                      className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-koma-foreground"
+                    >
+                      <strong>iPhone / iPad (iOS):</strong> o Safari e o iOS não liberam conexão direta Bluetooth Classic (SPP) para impressoras térmicas pelo navegador. Use este iPhone para acompanhar os pedidos e conecte um celular Android (pelo QR Code gerado em Conectar Celular) para imprimir.
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {showMobilePrinterSetup && mobileDeepLink && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+                  <div className="relative w-full max-w-sm rounded-3xl border border-koma-border bg-koma-panel p-6 shadow-2xl space-y-4 text-center">
+                    <button
+                      type="button"
+                      onClick={() => setMobileDeepLink(null)}
+                      aria-label="Fechar janela de conexão mobile"
+                      className="absolute top-3 right-3 grid min-h-11 min-w-11 place-items-center text-koma-muted hover:text-koma-foreground transition cursor-pointer"
+                      title="Fechar"
+                    >
+                      <X size={18} />
+                    </button>
+
+                    <div className="space-y-1">
+                      <h4 className="text-sm font-bold text-koma-foreground">
+                        Conectar Celular ao KÔMA Print
+                      </h4>
+                      <p className="text-[11px] text-koma-muted leading-relaxed">
+                        Aponte a câmera do celular Android para o QR Code abaixo ou abra diretamente no app.
+                      </p>
+                    </div>
+
+                    <div className="flex justify-center p-3 bg-white rounded-2xl w-fit mx-auto shadow-inner">
+                      <QRCodeSVG value={mobileDeepLink} size={180} level="M" />
+                    </div>
+
+                    <div className="flex flex-col gap-2 pt-1">
+                      {!isIosClient && (
+                        <a
+                          href={mobileDeepLink}
+                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer"
+                        >
+                          <ExternalLink size={15} />
+                          Abrir no KÔMA Print deste celular
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await navigator.clipboard.writeText(mobileDeepLink);
+                          setCopiedMobileLink(true);
+                          window.setTimeout(() => setCopiedMobileLink(false), 2000);
+                        }}
+                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-card hover:bg-koma-raised text-koma-foreground text-xs font-semibold transition cursor-pointer"
+                      >
+                        {copiedMobileLink ? <Check size={15} className="text-emerald-500" /> : <Copy size={15} />}
+                        {copiedMobileLink ? 'Link copiado!' : 'Copiar link de conexão'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+              </>
+            }
             advancedTestsSlot={({ localAgentId }) => (
               <div className="overflow-hidden rounded-2xl border border-koma-border bg-koma-panel shadow-xs">
                 <button
@@ -367,18 +368,11 @@ export function CashierPrintingSettings({
             {({ activePaperWidthMm }) => (
               <>
                 {/* 3. Cupom */}
-                <section className="space-y-3" aria-labelledby="printing-receipt-heading">
-                  <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <h3 id="printing-receipt-heading" className="text-sm font-bold text-koma-foreground flex items-center gap-2">
-                        <Receipt size={16} className="text-emerald-500" />
-                        Cupom
-                      </h3>
-                      <p className="text-[11px] text-koma-muted">
-                        Cabeçalho, posição do nome e rodapé impressos nas comandas e comprovantes do restaurante.
-                      </p>
-                    </div>
-                    <span
+                <details className="group overflow-hidden rounded-2xl border border-koma-border bg-koma-panel" aria-labelledby="printing-receipt-heading">
+                  <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 py-2 text-sm font-bold text-koma-foreground hover:bg-koma-raised [&::-webkit-details-marker]:hidden">
+                    <img src="/brand/cashier/detail-print-v2.svg" width={24} height={24} alt="" className="shrink-0" />
+                    <span id="printing-receipt-heading" className="flex-1">Cupom</span>
+                    {printSettingsSaveState !== 'saved' && <span
                       className={`self-start sm:self-auto shrink-0 rounded-full px-2.5 py-1 text-[8px] font-extrabold tracking-wider ${
                         printSettingsSaveState === 'error'
                           ? 'koma-badge-danger'
@@ -393,11 +387,12 @@ export function CashierPrintingSettings({
                           ? 'ALTERAÇÕES PENDENTES'
                           : printSettingsSaveState === 'error'
                             ? 'NÃO FOI SALVO'
-                            : 'SALVO NO RESTAURANTE'}
-                    </span>
-                  </div>
+                            : ''}
+                    </span>}
+                    <ChevronDown size={16} aria-hidden="true" className="shrink-0 text-koma-muted group-open:rotate-180" />
+                  </summary>
 
-                  <div className="bg-koma-panel border border-koma-border rounded-[22px] p-5 grid grid-cols-1 xl:grid-cols-2 gap-6 shadow-xs">
+                  <div className="grid grid-cols-1 gap-6 border-t border-koma-border p-4 xl:grid-cols-2">
                     <div className="space-y-4">
                       <div className="space-y-1">
                         <label htmlFor="print-restaurant-name" className="text-[9px] font-bold text-koma-muted uppercase tracking-wider block">
@@ -460,109 +455,36 @@ export function CashierPrintingSettings({
                       </div>
                     </div>
 
-                    {/* Prévia aproximada: adaptada à largura da impressora ativa (58 mm ou 80 mm). */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-serif font-bold text-koma-secondary">
-                          Prévia aproximada
-                        </span>
-                        <span className="rounded-full border border-koma-border px-2 py-1 text-[8px] text-koma-muted">
-                          {activePaperWidthMm ? `exemplo em escala (${activePaperWidthMm} mm)` : 'exemplo em escala'}
-                        </span>
+                    <div className="space-y-2" aria-label="Prévia do layout do cupom">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-koma-secondary">
+                        <img src="/brand/cashier/detail-print-v2.svg" width={28} height={28} alt="" />
+                        Prévia do layout {activePaperWidthMm ? `· ${activePaperWidthMm} mm` : ''}
                       </div>
-                      <div className={`mx-auto w-full ${activePaperWidthMm === 58 ? 'max-w-[285px] text-[9px]' : 'max-w-[380px] text-[10px]'} bg-[#FFFFFC] text-black px-5 py-4 rounded-sm border border-gray-300 font-mono leading-[1.25] shadow-[0_14px_30px_rgba(0,0,0,0.35)] transition-all`}>
+                      <div className={`mx-auto w-full ${activePaperWidthMm === 58 ? 'max-w-[285px]' : 'max-w-[380px]'} space-y-2 rounded-sm border border-koma-border bg-koma-panel px-4 py-3 text-center text-xs text-koma-foreground`}>
                         {printNamePosition === 'cabecalho' && printHeader && (
-                          <>
-                            <div className="text-center font-bold uppercase text-[12px] leading-tight">
-                              {printHeader}
-                            </div>
-                            <div className="border-t border-dashed border-gray-500 my-1.5" />
-                          </>
+                          <strong className="block break-words uppercase">{printHeader}</strong>
                         )}
-
-                        <div className="text-center font-bold text-[12px]">CONSUMO NO LOCAL</div>
-                        <div className="border-t border-dashed border-gray-500 my-1.5" />
-                        <div className="text-center font-bold text-[11px]">MESA: 3</div>
-                        <div className="text-center font-bold text-[11px]">PEDIDO #305</div>
-                        <div className="flex justify-between">
-                          <span>DATA: 28/07/2026</span>
-                          <span>HORA: 18:01</span>
-                        </div>
-                        <div>GARÇOM: GEORLAN</div>
-                        <div className="border-t border-dashed border-gray-500 my-1.5" />
-
-                        <div className="space-y-1">
-                          <div className="flex justify-between gap-3">
-                            <span>3x HAMBÚRGUER TRADICIONAL</span>
-                            <span className="shrink-0">R$ 57,00</span>
-                          </div>
-                          <div className="pl-3 text-[8px] text-gray-700">OBS: SEM CHEDDAR</div>
-                          <div className="flex justify-between gap-3">
-                            <span>2x HEINEKEN LONG NECK</span>
-                            <span className="shrink-0">R$ 24,00</span>
-                          </div>
-                          <div className="flex justify-between gap-3">
-                            <span>1x BAGUETE DE COSTELA</span>
-                            <span className="shrink-0">R$ 36,00</span>
-                          </div>
-                          <div className="pl-3 text-[8px] text-gray-700">OBS: SEM SALADA</div>
-                        </div>
-
-                        <div className="border-t border-dashed border-gray-500 my-1.5" />
-                        <div className="text-center font-bold">CLIENTE: PAULO</div>
-                        <div className="flex justify-between gap-3">
-                          <span>1x CHEESE BACON</span>
-                          <span className="shrink-0">R$ 25,00</span>
-                        </div>
-                        <div className="flex justify-between gap-3">
-                          <span>1x HAMBÚRGUER SUÍNO</span>
-                          <span className="shrink-0">R$ 19,00</span>
-                        </div>
-                        <div className="border-t border-dashed border-gray-500 my-1.5" />
-                        <div className="flex justify-between">
-                          <span>SUBTOTAL CONSUMO GERAL</span>
-                          <span>R$ 117,00</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span>SUBTOTAL PAULO</span>
-                          <span>R$ 44,00</span>
-                        </div>
-                        <div className="border-y border-double border-koma-border my-1.5 py-1 flex justify-between font-bold text-[11px]">
-                          <span>TOTAL GERAL DA MESA</span>
-                          <span>R$ 161,00</span>
-                        </div>
-
-                        <div className="text-center text-[9px] mt-2">
-                          <span className="block">Gerenciado por Kôma</span>
-                          <span className="block">Documento não fiscal</span>
-                          {printFooter && <span className="block mt-1 uppercase">{printFooter}</span>}
-                          {printNamePosition === 'rodape' && printHeader && (
-                            <span className="block font-bold mt-1 uppercase">{printHeader}</span>
-                          )}
-                        </div>
+                        <p className="border-y border-dashed border-koma-border py-2 text-koma-muted">Itens do pedido</p>
+                        {printFooter && <p className="break-words">{printFooter}</p>}
+                        {printNamePosition === 'rodape' && printHeader && (
+                          <strong className="block break-words uppercase">{printHeader}</strong>
+                        )}
                       </div>
-                      <p className="text-[8px] leading-relaxed text-koma-muted">
-                        O nome, a posição e o rodapé acima atualizam esta simulação. A impressão real usa o formatador
-                        do servidor e ajusta as quebras à largura da térmica.
-                      </p>
+                      <p className="text-xs text-koma-muted">Mostra nome e rodapé configurados, sem pedido de exemplo.</p>
                     </div>
                   </div>
-                </section>
+                </details>
 
                 {/* 4. Delivery */}
-                <section className="space-y-3" aria-labelledby="printing-delivery-heading">
-                  <div>
-                    <h3 id="printing-delivery-heading" className="text-sm font-bold text-koma-foreground flex items-center gap-2">
-                      <Truck size={16} className="text-emerald-500" />
-                      Delivery
-                    </h3>
-                    <p className="text-[11px] text-koma-muted">
-                      Regra de vias para pedidos de entrega e viagem despachados pelo restaurante.
-                    </p>
-                  </div>
+                <details className="group overflow-hidden rounded-2xl border border-koma-border bg-koma-panel" aria-labelledby="printing-delivery-heading">
+                  <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 py-2 text-sm font-bold text-koma-foreground hover:bg-koma-raised [&::-webkit-details-marker]:hidden">
+                    <span id="printing-delivery-heading" className="flex-1">Delivery</span>
+                    <span className="text-xs font-medium text-koma-muted">{unificarViasDelivery ? 'Via única' : 'Vias separadas'}</span>
+                    <ChevronDown size={16} aria-hidden="true" className="shrink-0 text-koma-muted group-open:rotate-180" />
+                  </summary>
 
                   <div
-                    className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+                    className="grid grid-cols-1 gap-3 border-t border-koma-border p-4 sm:grid-cols-2"
                     role="radiogroup"
                     aria-label="Formato das vias de delivery"
                   >
@@ -616,7 +538,7 @@ export function CashierPrintingSettings({
                       </span>
                     </button>
                   </div>
-                </section>
+                </details>
               </>
             )}
           </PrintMonitorPanel>

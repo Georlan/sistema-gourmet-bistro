@@ -45,7 +45,6 @@ test('monitor presents friendly non-technical UX for users and keeps technical d
   assert.match(monitor, /Impressora encontrada/);
   assert.match(monitor, /Pronta para imprimir/);
   assert.match(monitor, /Desconectada/);
-  assert.match(monitor, /Atualização automática/);
   assert.match(monitor, /Imprimir teste/);
   assert.match(monitor, /Impressora principal/);
 
@@ -53,8 +52,9 @@ test('monitor presents friendly non-technical UX for users and keeps technical d
   assert.match(monitor, /getFriendlyTransportBadge/);
 
   // Diagnostics and support section for technicians
-  assert.match(monitor, /Diagnóstico técnico e suporte/);
-  assert.match(monitor, /transporte, endpoints, SPP, CUPS, spooler e rede/);
+  assert.match(monitor, /Detalhes para o suporte/);
+  assert.match(monitor, /Versão do agente/);
+  assert.match(monitor, /Diagnóstico da impressora/);
 });
 
 
@@ -65,11 +65,11 @@ test('daily printing status refresh is automatic and websocket-driven', () => {
   assert.match(monitor, /eventName: 'koma_print_monitor_refresh'/);
   assert.match(monitor, /healthyIntervalMs: 30_000/);
   assert.match(monitor, /30_000/);
-  assert.match(monitor, /Atualização automática/);
+  assert.doesNotMatch(monitor, /Status atualizado automaticamente|Atualização automática/);
   assert.doesNotMatch(monitor, />\s*Atualizar status\s*</);
   assert.doesNotMatch(monitor, />\s*Atualizar impressoras\s*</);
   assert.match(monitor, /Preparar conexão USB/);
-  assert.match(monitor, /Diagnóstico técnico e suporte/);
+  assert.match(monitor, /Detalhes para o suporte/);
   assert.doesNotMatch(monitor, /agente online · USB desconectado/);
 });
 
@@ -86,7 +86,7 @@ test('paired bluetooth stays dispatchable without pretending to be connected', (
   assert.doesNotMatch(monitor, /printer\.present \|\| printer\.paired \|\| printer\.available/);
   assert.match(monitor, /isPrinterDispatchable/);
   assert.match(monitor, /configurada; desconectada agora/);
-  assert.match(monitor, /Bluetooth fica ocioso sem conexão persistente/);
+  assert.match(monitor, /conecta automaticamente na hora de imprimir/);
 });
 
 
