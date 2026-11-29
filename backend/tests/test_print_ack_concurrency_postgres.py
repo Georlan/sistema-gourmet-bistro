@@ -196,3 +196,78 @@ def test_concurrent_monitor_reprint_only_creates_one_copy():
         with admin.begin() as connection:
             connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         admin.dispose()
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_monitor_event_observes_committed_print_in_independent_session(batch, monkeypatch):
+    """Neither acknowledgement path may expose 'printed' before it is durable."""
+    import asyncio
+    from app.routes import print_agents
+
+    raw_url = os.getenv("PRINT_TEST_DATABASE_URL")
+    if not raw_url:
+        pytest.skip("Requires disposable local PostgreSQL print-test service")
+    url = make_url(raw_url)
+    assert url.host in {"localhost", "127.0.0.1"}
+    assert url.database == "koma_print_test"
+    schema = "print_event_" + uuid.uuid4().hex
+    admin = create_engine(url)
+    engine = create_engine(url, execution_options={"schema_translate_map": {None: schema}})
+    sessions = sessionmaker(bind=engine, autoflush=False)
+    agent = SimpleNamespace(restaurante_id=99001, agent_id="fixture-agent")
+    published = []
+
+    @event.listens_for(engine, "connect")
+    def local_search_path(connection, record):
+        with connection.cursor() as cursor:
+            cursor.execute(f'SET search_path TO "{schema}", public')
+        connection.commit()
+
+    def verify_publication(message, restaurante_id, *, target_audience):
+        with sessions() as observer:
+            job = observer.get(PrintJob, "fixture-job")
+            published.append((message["event"], restaurante_id, target_audience, job.status))
+
+    async def broadcast(*args, **kwargs):
+        verify_publication(*args, **kwargs)
+
+    monkeypatch.setattr(print_agents.manager, "bus", None)
+    monkeypatch.setattr(print_agents.manager, "broadcast_sync", verify_publication)
+    monkeypatch.setattr(print_agents.manager, "broadcast", broadcast)
+    monkeypatch.setattr(print_agents, "_schedule_print_history_maintenance", lambda *_: None)
+
+    try:
+        with admin.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        Base.metadata.create_all(engine, tables=[Restaurante.__table__, PrintJob.__table__])
+        with sessions() as db:
+            db.add(Restaurante(id=99001, nome="Disposable print event", plano="pocket"))
+            db.flush()
+            db.add(PrintJob(
+                id="fixture-job", restaurante_id=99001, document_type="producao",
+                destination="COZINHA", source_type="pedido", source_id="fixture-order",
+                payload_text="Controlled regression", status="printing", attempts=0,
+                idempotency_key="fixture-event", agent_id=agent.agent_id,
+            ))
+            db.commit()
+
+        def acknowledge():
+            background = BackgroundTasks()
+            with sessions() as db:
+                if batch:
+                    complete_job_batch(
+                        CompleteJobsRequest(jobs=[CompleteJobItem(job_id="fixture-job")]),
+                        background, agent=agent, db=db,
+                    )
+                else:
+                    complete_job("fixture-job", CompleteJobRequest(), background, agent=agent, db=db)
+            asyncio.run(background())
+
+        acknowledge()
+        acknowledge()  # Lost HTTP reply: a retry must not broadcast a second change.
+        assert published == [("print_monitor_updated", 99001, "internal", "printed")]
+    finally:
+        engine.dispose()
+        with admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        admin.dispose()
