@@ -202,7 +202,33 @@ class OrderStatusReasonPayload(BaseModel):
     reason: str = Field(min_length=3, max_length=300)
 
 
-@router.put("/{comanda_id}/delivery/status", response_model=ComandaResponse)
+class DigitalOrderStatusResponse(ComandaResponse):
+    # O pedido pode ter avançado mesmo se o Core não enfileirou a via.
+    impressao_primeira_via_falhou: bool = False
+
+
+def _try_first_accept_print(db: Session, intent: PrintIntent) -> bool:
+    """Tenta a via canônica, sem misturar falha da impressão com o aceite."""
+    for attempt in range(2):
+        try:
+            # Se falhar depois de uma via parcial, reverta todos os jobs desta
+            # tentativa. A transição do pedido pertence à transação externa.
+            with db.begin_nested():
+                PrintingApplicationService.request_print(db, intent)
+            return True
+        except UniversalPrintingError as exc:
+            if attempt == 0 and 500 <= exc.status_code < 600:
+                continue
+            logger.warning(
+                "Falha no Core Universal de Impressão ao aceitar pedido %s: %s",
+                intent.source_id,
+                exc,
+            )
+            return False
+    return False
+
+
+@router.put("/{comanda_id}/delivery/status", response_model=DigitalOrderStatusResponse)
 def atualizar_status_delivery(
     comanda_id: str,
     status_novo: str,
@@ -273,26 +299,18 @@ def atualizar_status_delivery(
         else []
     )
 
-    if transition.first_accept:
-        try:
-            PrintingApplicationService.request_print(
-                db,
-                PrintIntent(
-                    restaurant_id=rid,
-                    source_type=PrintSourceType.ORDER,
-                    source_id=comanda.id,
-                    action=PrintAction.PRINT,
-                    trigger=PrintTrigger.AUTOMATIC,
-                    requested_by=current_user.nome,
-                    idempotency_key=f"aceite:pedido:{comanda.id}:producao",
-                ),
-            )
-        except UniversalPrintingError as print_err:
-            logger.warning(
-                "Falha no Core Universal de Impressão ao aceitar pedido %s: %s",
-                comanda.id,
-                print_err,
-            )
+    printing_failed = transition.first_accept and not _try_first_accept_print(
+        db,
+        PrintIntent(
+            restaurant_id=rid,
+            source_type=PrintSourceType.ORDER,
+            source_id=comanda.id,
+            action=PrintAction.PRINT,
+            trigger=PrintTrigger.AUTOMATIC,
+            requested_by=current_user.nome,
+            idempotency_key=f"aceite:pedido:{comanda.id}:producao",
+        ),
+    )
 
     db.commit()
     db.refresh(comanda)
@@ -311,6 +329,7 @@ def atualizar_status_delivery(
     )
     response_payload = ComandaResponse.model_validate(comanda).model_dump()
     response_payload["estoque_alertas"] = estoque_alertas
+    response_payload["impressao_primeira_via_falhou"] = printing_failed
     return response_payload
 
 

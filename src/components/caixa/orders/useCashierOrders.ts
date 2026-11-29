@@ -997,6 +997,10 @@ export function useCashierOrders({
           );
         }
         void Promise.all([fetchDeliveryOrders(), onRefreshOrders()]);
+        const warnings: string[] = [];
+        if (updatedComanda?.impressao_primeira_via_falhou === true) {
+          warnings.push('A via de produção não entrou na fila. Confira a impressora e abra o pedido para reimprimir.');
+        }
         const estoqueAlertas = Array.isArray(updatedComanda?.estoque_alertas)
           ? updatedComanda.estoque_alertas
           : [];
@@ -1006,11 +1010,9 @@ export function useCashierOrders({
             .filter(Boolean);
           const resumo = nomes.slice(0, 2).join(', ') || 'ingrediente';
           const restantes = nomes.length > 2 ? ` +${nomes.length - 2}` : '';
-          showToast(
-            `Pedido aceito. Estoque indica ${resumo}${restantes} zerado/negativo; confira o estoque físico.`,
-            'info',
-          );
+          warnings.push(`Estoque indica ${resumo}${restantes} zerado/negativo; confira o estoque físico.`);
         }
+        if (warnings.length) showToast(`Pedido aceito. ${warnings.join(' ')}`, 'info');
         return true;
       }
 
