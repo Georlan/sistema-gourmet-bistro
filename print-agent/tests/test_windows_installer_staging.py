@@ -15,7 +15,7 @@ def test_existing_consumer_is_not_interrupted_or_overwritten_during_preparation(
     stage = script.index("Install-KomaCandidate $pythonCommand $stagedSource $venvDir")
     check = script.index("Assert-KomaTaskIdle $existingTask")
     disable = script.index("Disable-ScheduledTask -TaskName")
-    acquire = script.index("$workerLock.Lock(0, 1)")
+    acquire = script.index("$workerLock = Lock-KomaWorker $workerLockPath")
     backup = script.index("$backedFiles += $file")
     activate = script.index("Copy-Item -LiteralPath (Join-Path $stagedSource $file)")
     assert stage < check < disable < acquire < backup < activate

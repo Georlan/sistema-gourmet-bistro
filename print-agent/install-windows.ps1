@@ -150,6 +150,19 @@ function Assert-KomaTaskIdle($task) {
     }
 }
 
+function Lock-KomaWorker($workerLockPath) {
+    if (-not (Test-Path -LiteralPath $workerLockPath -PathType Leaf)) { return $null }
+    $handle = $null
+    try {
+        $handle = [IO.File]::Open($workerLockPath, "Open", "ReadWrite", "ReadWrite")
+        $handle.Lock(0, 1)
+        return $handle
+    } catch {
+        if ($handle) { $handle.Dispose() }
+        throw "O KOMA Print ainda esta em execucao neste computador; nenhum arquivo ativo foi substituido."
+    }
+}
+
 if ($Update) {
     Write-Host "[KOMA] Preparando a atualizacao do Koma Print Agent..."
 } else {
@@ -159,6 +172,7 @@ if ($Update) {
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 $installLock = $null
 $workerLock = $null
+$workerLockPath = Join-Path $credentialsDir "agent.lock"
 $candidateDir = $null
 $existingTask = $null
 $oldTaskXml = $null
@@ -205,15 +219,7 @@ try {
     }
     # O lock do consumidor pode estar ocupado por uma execucao iniciada fora da tarefa.
     # So le/sonda o arquivo existente; nao altera o journal, config ou credenciais.
-    $workerLockPath = Join-Path $credentialsDir "agent.lock"
-    if (Test-Path -LiteralPath $workerLockPath -PathType Leaf) {
-        try {
-            $workerLock = [IO.File]::Open($workerLockPath, "Open", "ReadWrite", "ReadWrite")
-            $workerLock.Lock(0, 1)
-        } catch {
-            throw "O KOMA Print ainda esta em execucao neste computador; nenhum arquivo ativo foi substituido."
-        }
-    }
+    $workerLock = Lock-KomaWorker $workerLockPath
 
     foreach ($file in $runtimeFiles) {
         $active = Join-Path $installDir $file
@@ -277,6 +283,8 @@ try {
                 Disable-ScheduledTask -TaskName $taskName -ErrorAction Stop | Out-Null
                 Assert-KomaTaskIdle (Get-ScheduledTask -TaskName $taskName -ErrorAction Stop)
             }
+            # Evita retroceder fonte/interpretador de uma execucao manual.
+            if (-not $workerLock) { $workerLock = Lock-KomaWorker $workerLockPath }
         } catch {
             $restoreSafe = $false
             Write-Warning "A nova tarefa ainda pode estar executando. Nao houve reversao forcada; preserve a fila e acione o suporte."
