@@ -67,7 +67,6 @@ interface PrintAgentHealth {
   diagnostics_age_seconds?: number | null;
   physical_printer_present?: boolean;
   printer_ready?: boolean;
-  has_multiple_print_queues?: boolean;
   ready_printer_count?: number;
   supports_usb_commands?: boolean;
   supports_bluetooth_test?: boolean;
@@ -410,11 +409,7 @@ function ScopedPrintMonitorPanel({
   }, [connectionScope]);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [settingPrimaryAgentId, setSettingPrimaryAgentId] = useState<string | null>(null);
-  const [transferFrom, setTransferFrom] = useState<string | null>(null);
-  const [transferChecked, setTransferChecked] = useState(false);
   useEffect(() => {
-    setTransferFrom(null);
-    setTransferChecked(false);
     setSettingPrimaryAgentId(null);
   }, [connectionScope]);
 
@@ -959,24 +954,19 @@ function ScopedPrintMonitorPanel({
     }
   };
 
-  const handleSetPrimaryAgent = async (agentId: string, previousAgentId?: string) => {
-    if (!agentId || settingPrimaryAgentId || (previousAgentId && !transferChecked)) return;
+  const handleSetPrimaryAgent = async (agentId: string) => {
+    if (!agentId || settingPrimaryAgentId || !monitorData || restaurantPrimary) return;
     setSettingPrimaryAgentId(agentId);
     setActionMessage('');
     setActionSuccessful(null);
     try {
-      const response = await fetch(`${apiBaseUrl}/api/print-agents/${previousAgentId ? 'transfer-primary' : 'set-primary'}`, {
+      const response = await fetch(`${apiBaseUrl}/api/print-agents/set-primary`, {
         method: 'POST',
         headers: {
           ...authHeaders,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(previousAgentId ? {
-          agent_id: agentId,
-          previous_agent_id: previousAgentId,
-          old_agent_stopped_and_queue_checked: true,
-          no_other_print_routes_on_previous_agent: true,
-        } : { agent_id: agentId }),
+        body: JSON.stringify({ agent_id: agentId }),
         signal: AbortSignal.timeout(10_000),
       });
       const data = await response.json().catch(() => null);
@@ -986,15 +976,11 @@ function ScopedPrintMonitorPanel({
           : 'Não foi possível confirmar a troca. Reabra a tela de impressão e confira o aparelho principal.');
       }
       if (!response.ok || data?.primary_agent_id !== agentId
-        || data.status !== (previousAgentId ? 'transferred' : 'updated')) {
+        || data.status !== 'updated') {
         throw new Error('Não confirmamos a troca. Confira qual aparelho está como principal antes de tentar novamente.');
       }
       setActionSuccessful(true);
-      setActionMessage(previousAgentId
-        ? 'Impressão transferida. O aparelho antigo não está mais autorizado.'
-        : 'Este aparelho é o principal para impressão.');
-      setTransferFrom(null);
-      setTransferChecked(false);
+      setActionMessage('Este aparelho é o principal para impressão.');
     } catch (requestError) {
       if (activeScopeRef.current !== connectionScope) return;
       setActionSuccessful(false);
@@ -1562,52 +1548,17 @@ function ScopedPrintMonitorPanel({
                     : 'Nenhuma instalação principal definida'}
                 </span>
               </div>
-              {localAgentId && monitorData?.agents.some(agent => agent.agent_id === localAgentId)
-                && restaurantPrimary?.agent_id !== localAgentId && !(restaurantPrimary && isMobileClient)
-                && !restaurantPrimary?.has_multiple_print_queues && (
+              {!restaurantPrimary && localAgentId && monitorData?.agents.some(agent => agent.agent_id === localAgentId) && (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (!restaurantPrimary) {
-                      void handleSetPrimaryAgent(localAgentId);
-                    } else {
-                      setTransferFrom(restaurantPrimary.agent_id);
-                      setTransferChecked(false);
-                    }
-                  }}
-                  disabled={settingPrimaryAgentId !== null || transferFrom === restaurantPrimary?.agent_id}
+                  onClick={() => void handleSetPrimaryAgent(localAgentId)}
+                  disabled={settingPrimaryAgentId !== null}
                   className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl border border-koma-border bg-koma-panel px-3.5 py-2 text-sm font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50"
                 >
-                  {restaurantPrimary ? 'Transferir impressão para cá' : 'Usar este aparelho como principal'}
+                  Usar este aparelho como principal
                 </button>
               )}
             </div>
-            {localAgentId && restaurantPrimary?.has_multiple_print_queues
-              && localAgentId !== restaurantPrimary.agent_id && (
-                <p role="status" className="mt-2 text-koma-muted">O computador principal tem mais de uma fila. A troca completa está bloqueada para não desligar as outras impressoras.</p>
-            )}
-            {localAgentId && restaurantPrimary && transferFrom === restaurantPrimary.agent_id
-              && localAgentId !== transferFrom && !restaurantPrimary.has_multiple_print_queues && (
-              <fieldset className="mt-3 space-y-2 rounded-xl border border-koma-border p-3">
-                <legend className="px-1 font-semibold">Confirmar transferência</legend>
-                <p className="text-koma-muted">O KÔMA vai retirar o acesso do computador antigo. Para voltar, será necessário pareá-lo de novo.</p>
-                <label className="flex min-h-11 items-center gap-2">
-                  <input type="checkbox" checked={transferChecked}
-                    onChange={event => setTransferChecked(event.currentTarget.checked)} />
-                  Parei o agente antigo, desativei sua inicialização, conferi as filas do KÔMA e do Windows e confirmei que nenhuma outra impressora do KÔMA depende dele.
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" disabled={!transferChecked || settingPrimaryAgentId !== null}
-                    onClick={() => void handleSetPrimaryAgent(localAgentId, transferFrom)}
-                    className="min-h-11 rounded-xl border border-koma-border px-3 font-semibold disabled:opacity-50">
-                    {settingPrimaryAgentId ? 'Transferindo…' : 'Confirmar transferência'}
-                  </button>
-                  <button type="button" disabled={settingPrimaryAgentId !== null}
-                    onClick={() => { setTransferFrom(null); setTransferChecked(false); }}
-                    className="min-h-11 rounded-xl px-3">Cancelar</button>
-                </div>
-              </fieldset>
-            )}
           </div>
 
               <section className="space-y-3 px-4 py-4 text-left sm:px-5" aria-label="Impressoras disponíveis">

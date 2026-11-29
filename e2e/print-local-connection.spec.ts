@@ -714,51 +714,33 @@ test('Imprimir teste sends only the compact endpoint to the positively identifie
   await expect(page.getByText('Testes avançados', { exact: true })).toHaveCount(0);
 });
 
-test('transfer requires confirmation, preserves failures and shows success only after backend confirmation', async ({ page }, info) => {
-  test.skip(Boolean(info.project.use.isMobile), 'Workstation transfer is a desktop operation');
-  await setup(page, 'granted');
-  let transferred = false;
-  const requests: unknown[] = [];
-  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
-    ...monitor,
-    agents: transferred ? [{ ...agent(localId), is_primary: true }]
-      : [{ ...agent('remote-fixture'), is_primary: true, online: false }, agent(localId)],
-  } }));
-  await page.route('**/api/print-agents/transfer-primary', route => {
-    requests.push(route.request().postDataJSON());
-    if (requests.length === 1) return route.fulfill({ status: 409, json: { detail: 'Ainda há impressão reservada no computador antigo.' } });
-    transferred = true;
-    return route.fulfill({ json: { status: 'transferred', primary_agent_id: localId } });
+for (const hasMultipleQueues of [false, true]) {
+  test(`a paired secondary cannot move the whole principal from the cashier (multiple queues: ${hasMultipleQueues})`, async ({ page }) => {
+    const { writes } = await setup(page, 'granted');
+    await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
+      ...monitor,
+      agents: [{ ...agent('remote-fixture'), is_primary: true, online: false, has_multiple_print_queues: hasMultipleQueues }, agent(localId)],
+    } }));
+    await page.reload();
+    await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
+    await devicesDisclosure(page).click();
+    await expect(page.getByText('Impressora principal do restaurante', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Transferir impressão para cá' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Usar este aparelho como principal' })).toHaveCount(0);
+    expect(writes.filter(url => /transfer-primary|set-primary/.test(url))).toHaveLength(0);
   });
-  await page.reload();
-  await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
-  await devicesDisclosure(page).click();
-  await page.getByRole('button', { name: 'Transferir impressão para cá' }).click();
-  const submit = page.getByRole('button', { name: 'Confirmar transferência' });
-  await expect(submit).toBeDisabled();
-  expect(requests).toHaveLength(0);
-  await page.getByRole('checkbox', { name: /Parei o agente antigo/ }).check();
-  await submit.click();
-  await expect(page.getByRole('alert').filter({ hasText: 'Ainda há impressão reservada' })).toBeVisible();
-  await expect(submit).toBeEnabled();
-  await submit.click();
-  await expect(page.getByRole('status').filter({ hasText: 'Impressão transferida' })).toBeVisible();
-  expect(requests).toEqual(Array(2).fill({ agent_id: localId, previous_agent_id: 'remote-fixture',
-    old_agent_stopped_and_queue_checked: true, no_other_print_routes_on_previous_agent: true }));
-  await expect(page.getByRole('button', { name: 'Transferir impressão para cá' })).toBeHidden();
-});
+}
 
-test('a multi-queue principal cannot be retired from a different computer', async ({ page }, info) => {
-  test.skip(Boolean(info.project.use.isMobile), 'Workstation transfer is a desktop operation');
-  const { writes } = await setup(page, 'granted');
-  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
-    ...monitor,
-    agents: [{ ...agent('remote-fixture'), is_primary: true, online: false, has_multiple_print_queues: true }, agent(localId)],
-  } }));
-  await page.reload();
+test('a paired computer can still configure the first primary', async ({ page }) => {
+  await setup(page, 'granted');
+  const assignments: unknown[] = [];
+  await page.route('**/api/print-agents/set-primary', route => {
+    assignments.push(route.request().postDataJSON());
+    return route.fulfill({ json: { status: 'updated', primary_agent_id: localId } });
+  });
   await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
   await devicesDisclosure(page).click();
-  await expect(page.getByText(/troca completa está bloqueada/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Transferir impressão para cá' })).toHaveCount(0);
-  expect(writes.filter(url => /transfer-primary|set-primary/.test(url))).toHaveLength(0);
+  await page.getByRole('button', { name: 'Usar este aparelho como principal' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Este aparelho é o principal' })).toBeVisible();
+  expect(assignments).toEqual([{ agent_id: localId }]);
 });
