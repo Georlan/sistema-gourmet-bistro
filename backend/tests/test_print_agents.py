@@ -2282,7 +2282,8 @@ def test_audited_support_can_diagnose_but_cannot_pair_or_change_print_primary():
             ("set-primary", {"agent_id": "qa-restaurant-secondary"}),
             ("transfer-primary", {"agent_id": "qa-restaurant-secondary",
                                   "previous_agent_id": "qa-restaurant-primary",
-                                  "old_agent_stopped_and_queue_checked": True}),
+                                  "old_agent_stopped_and_queue_checked": True,
+                                  "no_other_print_routes_on_previous_agent": True}),
         ):
             rejected = cli.post(f"/api/print-agents/{path}", headers=support_headers, json=payload)
             assert rejected.status_code == 403, rejected.text

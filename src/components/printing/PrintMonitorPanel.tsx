@@ -67,6 +67,7 @@ interface PrintAgentHealth {
   diagnostics_age_seconds?: number | null;
   physical_printer_present?: boolean;
   printer_ready?: boolean;
+  has_multiple_print_queues?: boolean;
   ready_printer_count?: number;
   supports_usb_commands?: boolean;
   supports_bluetooth_test?: boolean;
@@ -974,13 +975,15 @@ function ScopedPrintMonitorPanel({
           agent_id: agentId,
           previous_agent_id: previousAgentId,
           old_agent_stopped_and_queue_checked: true,
+          no_other_print_routes_on_previous_agent: true,
         } : { agent_id: agentId }),
         signal: AbortSignal.timeout(10_000),
       });
       const data = await response.json().catch(() => null);
       if (activeScopeRef.current !== connectionScope) return;
       if (!response.ok && response.status < 500) {
-        throw new Error(data?.detail || 'Não foi possível definir o aparelho principal.');
+        throw new Error(typeof data?.detail === 'string' ? data.detail
+          : 'Não foi possível confirmar a troca. Reabra a tela de impressão e confira o aparelho principal.');
       }
       if (!response.ok || data?.primary_agent_id !== agentId
         || data.status !== (previousAgentId ? 'transferred' : 'updated')) {
@@ -1560,7 +1563,8 @@ function ScopedPrintMonitorPanel({
                 </span>
               </div>
               {localAgentId && monitorData?.agents.some(agent => agent.agent_id === localAgentId)
-                && restaurantPrimary?.agent_id !== localAgentId && !(restaurantPrimary && isMobileClient) && (
+                && restaurantPrimary?.agent_id !== localAgentId && !(restaurantPrimary && isMobileClient)
+                && !restaurantPrimary?.has_multiple_print_queues && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1578,15 +1582,19 @@ function ScopedPrintMonitorPanel({
                 </button>
               )}
             </div>
+            {localAgentId && restaurantPrimary?.has_multiple_print_queues
+              && localAgentId !== restaurantPrimary.agent_id && (
+                <p role="status" className="mt-2 text-koma-muted">O computador principal tem mais de uma fila. A troca completa está bloqueada para não desligar as outras impressoras.</p>
+            )}
             {localAgentId && restaurantPrimary && transferFrom === restaurantPrimary.agent_id
-              && localAgentId !== transferFrom && (
+              && localAgentId !== transferFrom && !restaurantPrimary.has_multiple_print_queues && (
               <fieldset className="mt-3 space-y-2 rounded-xl border border-koma-border p-3">
                 <legend className="px-1 font-semibold">Confirmar transferência</legend>
                 <p className="text-koma-muted">O KÔMA vai retirar o acesso do computador antigo. Para voltar, será necessário pareá-lo de novo.</p>
                 <label className="flex min-h-11 items-center gap-2">
                   <input type="checkbox" checked={transferChecked}
                     onChange={event => setTransferChecked(event.currentTarget.checked)} />
-                  Parei o agente antigo, desativei sua inicialização e conferi que não há impressão sem confirmação nem na fila do KÔMA nem no Windows.
+                  Parei o agente antigo, desativei sua inicialização, conferi as filas do KÔMA e do Windows e confirmei que nenhuma outra impressora do KÔMA depende dele.
                 </label>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" disabled={!transferChecked || settingPrimaryAgentId !== null}

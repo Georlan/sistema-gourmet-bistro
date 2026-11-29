@@ -394,7 +394,8 @@ def test_transfer_serializes_with_pre_authenticated_claim(claim_wins, monkeypatc
                         return routes.transfer_primary_agent(
                             routes.TransferPrimaryAgentRequest(
                                 agent_id="new-pc", previous_agent_id="old-pc",
-                                old_agent_stopped_and_queue_checked=True),
+                                old_agent_stopped_and_queue_checked=True,
+                                no_other_print_routes_on_previous_agent=True),
                             BackgroundTasks(), current_user=SimpleNamespace(restaurante_id=tenant_id), db=db)
                     except HTTPException as exc:
                         return exc.status_code
