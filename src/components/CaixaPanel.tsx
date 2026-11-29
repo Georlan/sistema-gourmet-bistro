@@ -938,7 +938,7 @@ export function CaixaPanel({
 
           <FeatureErrorBoundary label="Aviso de cobrança">
             <React.Suspense fallback={null}>
-              <KomaBillingNotice apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onOpenBilling={(consolidated)=>{setActiveTab(consolidated ? 'configuracoes' : 'assinatura_pix');setActiveSubTab(consolidated ? 'integracoes' : 'contrato_documentos');}} />
+              <KomaBillingNotice apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onOpenBilling={()=>{setActiveTab('assinatura_pix');setActiveSubTab('meu_plano');}} />
             </React.Suspense>
           </FeatureErrorBoundary>
 

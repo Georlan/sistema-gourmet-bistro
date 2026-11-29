@@ -101,6 +101,7 @@ def _build_finance_snapshot(db, period: str) -> dict:
     tenant_rows_map: dict[int, dict[str, Decimal]] = {}
     receipts = _zero_money()
     outstanding = _zero_money()
+    gateway_fees_total = _zero_money()
 
     for tenant_id in _discover_restaurant_ids(db):
         tenant_counts['total'] += 1
@@ -124,11 +125,16 @@ def _build_finance_snapshot(db, period: str) -> dict:
                 tenant_counts['paying'] += 1
                 if founder is not None and founder.active:
                     tenant_counts['founders'] += 1
-                    monthly_eq = Decimal(str(terms.annual_monthly_equivalent)) if terms is not None else Decimal('79.90')
+                    if terms is not None:
+                        eq_val = terms.annual_monthly_equivalent if terms.annual_monthly_equivalent is not None else terms.fixed_monthly_price
+                        monthly_eq = Decimal(str(eq_val))
+                    else:
+                        monthly_eq = Decimal(str(founder.fixed_monthly_price))
                     mrr_contracted += monthly_eq
                     mrr_by_plan['founders'] += monthly_eq
                 elif terms is not None:
-                    monthly_eq = Decimal(str(terms.annual_monthly_equivalent))
+                    eq_val = terms.annual_monthly_equivalent if terms.annual_monthly_equivalent is not None else terms.fixed_monthly_price
+                    monthly_eq = Decimal(str(eq_val))
                     bucket = terms.plan if terms.plan in PLAN_BUCKETS else 'other'
                     mrr_contracted += monthly_eq
                     mrr_by_plan[bucket] += monthly_eq
@@ -152,8 +158,10 @@ def _build_finance_snapshot(db, period: str) -> dict:
             )
             for inv in dp_paid_rows:
                 val = Decimal(str(inv.fees or 0)) + Decimal(str(inv.subscription_amount or 0))
+                fee_val = Decimal(str(inv.provider_fee_amount or 0))
                 tenant_paid += val
                 receipts += val
+                gateway_fees_total += fee_val
                 received_by_channel['pix'] += val
                 received_by_source['direct_pix_fees'] += val
                 invoices['paid']['count'] += 1
@@ -192,7 +200,9 @@ def _build_finance_snapshot(db, period: str) -> dict:
     )
     for rec in mp_paid_rows:
         val = Decimal(str(rec.gross_amount or 0))
+        fee_val = Decimal(str(rec.fee_amount or 0))
         receipts += val
+        gateway_fees_total += fee_val
         channel = rec.payment_method if rec.payment_method in received_by_channel else 'other'
         received_by_channel[channel] += val
         source_map = {
@@ -254,6 +264,7 @@ def _build_finance_snapshot(db, period: str) -> dict:
     variable_costs = sum((Decimal(costs[k]) for k in VARIABLE_COST_CATEGORIES), _zero_money()) if variable_known else None
 
     net_received = receipts - invoices['refunded']['amount']
+    net_received_after_gateway = net_received - gateway_fees_total
     recorded_result = (net_received - known_costs) if not unknown else None
     contribution_margin = (net_received - variable_costs) if variable_known else None
     paying_count = tenant_counts['paying']
@@ -277,6 +288,8 @@ def _build_finance_snapshot(db, period: str) -> dict:
         'period': period,
         'received': str(receipts.quantize(Decimal('0.01'))),
         'net_received': str(net_received.quantize(Decimal('0.01'))),
+        'gateway_fees_total': str(gateway_fees_total.quantize(Decimal('0.01'))),
+        'net_received_after_gateway': str(net_received_after_gateway.quantize(Decimal('0.01'))),
         'outstanding': str(outstanding.quantize(Decimal('0.01'))),
         'mrr_contracted': str(mrr_contracted.quantize(Decimal('0.01'))),
         'mrr_by_plan': {k: str(v.quantize(Decimal('0.01'))) for k, v in mrr_by_plan.items()},
@@ -298,7 +311,7 @@ def _build_finance_snapshot(db, period: str) -> dict:
         'variable_costs': str(variable_costs.quantize(Decimal('0.01'))) if variable_costs is not None else None,
         'contribution_margin': str(contribution_margin.quantize(Decimal('0.01'))) if contribution_margin is not None else None,
         'recorded_result': str(recorded_result.quantize(Decimal('0.01'))) if recorded_result is not None else None,
-        'coverage': 'Recebimentos KÔMA consolidados (faturas Pix direto e pagamentos recorrentes Mercado Pago reconciliados). Custos desconhecidos permanecem null; resultado não informado quando incompleto.',
+        'coverage': 'Recebimentos KÔMA consolidados (Asaas, faturas Pix direto/manual e pagamentos recorrentes Mercado Pago reconciliados). Custos desconhecidos permanecem null; resultado não informado quando incompleto.',
         'cost_updated_at': cost_updated_at,
     }
 
@@ -323,6 +336,8 @@ def finance_cfo_summary(period: str = Query(pattern=r'^20\d{2}-\d{2}$'), admin=D
             'mrr_by_plan': snap['mrr_by_plan'],
             'cash_received_gross': snap['received'],
             'cash_received_net': snap['net_received'],
+            'gateway_fees_total': snap['gateway_fees_total'],
+            'cash_received_after_gateway': snap['net_received_after_gateway'],
             'refunded': snap['invoices']['refunded']['amount'],
             'outstanding': snap['outstanding'],
             'by_channel': snap['received_by_channel'],

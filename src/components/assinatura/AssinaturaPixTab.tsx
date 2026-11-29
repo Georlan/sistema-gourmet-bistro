@@ -168,6 +168,7 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
       {/* 2. SUB-ABA 1: MEU PLANO & CONSUMO DO MÊS */}
       {activeSubTab === 'meu_plano' && (
         <div className="space-y-6 animate-fade-in">
+          <SubscriptionControl />
           {/* RESUMO COMPACTO DO PLANO ATUAL */}
           <div className="bg-koma-panel border border-koma-border p-5 rounded-3xl space-y-4 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-koma-border pb-4">
@@ -231,7 +232,7 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
 
       {(activeSubTab === 'meu_plano' || activeSubTab === 'planos_upgrade') && <CommercialModulesCatalog />}
 
-      {activeSubTab === 'contrato_documentos' && <><SubscriptionControl /><ContractDocumentsPanel /></>}
+      {activeSubTab === 'contrato_documentos' && <ContractDocumentsPanel />}
 
       {/* 3. SUB-ABA 2: PLANOS & UPGRADE */}
       {activeSubTab === 'planos_upgrade' && (

@@ -37,6 +37,7 @@ from ..services.plan_entitlements import (
     has_plan_entitlement,
     require_plan_entitlement,
 )
+from ..services.delinquency_policy import require_delinquency_clear
 from .cardapio_digital import notify_cardapio_config_update
 
 router = APIRouter(
@@ -415,6 +416,7 @@ def criar_cupom(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_permission("fidelidade:administrar")),
+    _delinquency_clear: None = Depends(require_delinquency_clear("campaigns")),
 ):
     _validate_coupon_configuration(payload)
     rest_id = require_tenant_id()
