@@ -1,0 +1,32 @@
+name: Linux Print Native Systemd
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'print-agent/**'
+      - 'scripts/package_print_agent.py'
+      - 'scripts/tests/linux_print_systemd_acceptance.py'
+      - 'scripts/tests/run-linux-systemd-ci.sh'
+      - '.github/workflows/linux-print-native-acceptance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: print-linux-native-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  linux-native-systemd:
+    name: Linux native systemd Print acceptance
+    # Disposable Unix user on a hosted runner, not a customer's device.
+    if: ${{ !github.event.repository.private && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install ZIP into a disposable Linux user and restart the real unit
+        run: bash scripts/tests/run-linux-systemd-ci.sh
