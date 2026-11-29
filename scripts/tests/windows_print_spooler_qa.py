@@ -136,7 +136,7 @@ def synthetic_spooler_queue(port):
                 throw 'LAB_UNAVAILABLE: Generic / Text Only did not register.'
             }
         """ + f"""
-            Add-PrinterPort -Name $portName -PrinterHostAddress '{LOOPBACK}' -PortNumber {port} -SNMP 0 -ErrorAction Stop
+            Add-PrinterPort -Name $portName -PrinterHostAddress '{LOOPBACK}' -PortNumber {port} -ErrorAction Stop
             $nativePort = @(Get-CimInstance -ClassName Win32_TCPIPPrinterPort -ErrorAction Stop |
                 Where-Object {{$_.Name -ceq $portName}})
             if ($nativePort.Count -ne 1 -or $nativePort[0].HostAddress -cne '{LOOPBACK}' -or
