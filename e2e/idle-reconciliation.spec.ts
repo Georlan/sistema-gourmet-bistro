@@ -23,7 +23,7 @@ test('real histories and monitor: idle savings, event bursts, offline and cleanu
   // A request being issued is not the same as its React state having settled.
   // Advance the fake 60s only after the monitor rendered the first response,
   // otherwise the periodic timer may not exist yet under Playwright clock.
-  await expect(page.getByText('fixture-primary — agente online')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Fila de impressão' })).toContainText('Nenhum trabalho aguardando');
   await page.clock.runFor(60_000);
   expect(calls.pickup).toBe(1); expect(calls.courier).toBe(1);
   await expect.poll(() => calls.monitor).toBeGreaterThanOrEqual(2);
