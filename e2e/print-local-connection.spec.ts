@@ -744,6 +744,21 @@ test('transfer requires confirmation, preserves failures and shows success only 
   await submit.click();
   await expect(page.getByRole('status').filter({ hasText: 'Impressão transferida' })).toBeVisible();
   expect(requests).toEqual(Array(2).fill({ agent_id: localId, previous_agent_id: 'remote-fixture',
-    old_agent_stopped_and_queue_checked: true }));
+    old_agent_stopped_and_queue_checked: true, no_other_print_routes_on_previous_agent: true }));
   await expect(page.getByRole('button', { name: 'Transferir impressão para cá' })).toBeHidden();
+});
+
+test('a multi-queue principal cannot be retired from a different computer', async ({ page }, info) => {
+  test.skip(Boolean(info.project.use.isMobile), 'Workstation transfer is a desktop operation');
+  const { writes } = await setup(page, 'granted');
+  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
+    ...monitor,
+    agents: [{ ...agent('remote-fixture'), is_primary: true, online: false, has_multiple_print_queues: true }, agent(localId)],
+  } }));
+  await page.reload();
+  await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
+  await devicesDisclosure(page).click();
+  await expect(page.getByText(/troca completa está bloqueada/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Transferir impressão para cá' })).toHaveCount(0);
+  expect(writes.filter(url => /transfer-primary|set-primary/.test(url))).toHaveLength(0);
 });

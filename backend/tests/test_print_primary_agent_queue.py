@@ -1060,7 +1060,8 @@ def _transfer(client, *, source="win-caixa-real", target="lin-suporte-dev", **fi
     return client.post(
         "/api/print-agents/transfer-primary", headers=get_jwt("admin-1", 1),
         json={"previous_agent_id": source, "agent_id": target,
-              "old_agent_stopped_and_queue_checked": True, **fields},
+              "old_agent_stopped_and_queue_checked": True,
+              "no_other_print_routes_on_previous_agent": True, **fields},
     )
 
 
@@ -1095,7 +1096,7 @@ def test_transfer_revokes_old_token_and_preserves_queued_job_once():
         assert db.get(PrintJob, "transfer-queued").status == "printed"
 
 
-@pytest.mark.parametrize("blocking_state", ["pending", "claimed", "printing", "connected", "hardware", "command", "changed", "other_tenant", "not_confirmed"])
+@pytest.mark.parametrize("blocking_state", ["pending", "claimed", "printing", "connected", "hardware", "command", "changed", "other_tenant", "not_confirmed", "other_printers_not_confirmed"])
 def test_transfer_does_not_retire_when_preconditions_fail(blocking_state):
     if blocking_state != "hardware":
         mark_agent_ready("ag-lin")
@@ -1116,8 +1117,12 @@ def test_transfer_does_not_retire_when_preconditions_fail(blocking_state):
             kwargs["target"] = "solo-agent"
         if blocking_state == "not_confirmed":
             kwargs["old_agent_stopped_and_queue_checked"] = False
+        if blocking_state == "other_printers_not_confirmed":
+            kwargs["no_other_print_routes_on_previous_agent"] = False
         response = _transfer(client, **kwargs)
-        assert response.status_code == {"other_tenant": 404, "not_confirmed": 422}.get(blocking_state, 409), response.text
+        assert response.status_code == {
+            "other_tenant": 404, "not_confirmed": 422, "other_printers_not_confirmed": 422,
+        }.get(blocking_state, 409), response.text
     with TestingSessionLocal() as db:
         assert db.get(PrintAgentToken, "ag-win").ativo is True
         assert db.get(PrintAgentToken, "ag-win").is_primary is True
@@ -1147,3 +1152,30 @@ def test_reversal_requires_new_pairing_and_does_not_reactivate_old_credential():
         for revoked in ("token_win_primary", "token_lin_secondary"):
             assert client.post("/api/print-agents/heartbeat", headers={"X-Agent-Token": revoked}).status_code == 401
         assert client.post("/api/print-agents/heartbeat", headers={"X-Agent-Token": paired["agent_token"]}).status_code == 200
+
+
+@pytest.mark.parametrize("diagnostics", [
+    {"destinations": {"COZINHA": "old-usb1", "BAR": "old-usb2"}},
+    {"printers": [
+        {"name": "POS80", "connection": "usb", "uri": "USB001", "present": True,
+         "available": True, "configured": True},
+        {"name": "Bebidas", "connection": "usb", "uri": "USB002", "present": True,
+         "available": True, "configured": True},
+    ]},
+])
+def test_whole_computer_transfer_protects_other_printers(diagnostics):
+    mark_agent_ready("ag-lin")
+    with TestingSessionLocal() as db:
+        old = db.get(PrintAgentToken, "ag-win")
+        old.printer_diagnostics = diagnostics
+        db.commit()
+    with TestClient(app) as client:
+        response = _transfer(client, no_other_print_routes_on_previous_agent=True)
+        assert response.status_code == 409, response.text
+        assert "mais de uma" in response.json()["detail"]
+        monitor = client.get("/api/print-agents/monitor", headers=get_jwt("admin-1", 1)).json()
+        assert next(x for x in monitor["agents"] if x["agent_id"] == "win-caixa-real")["has_multiple_print_queues"]
+    with TestingSessionLocal() as db:
+        assert db.get(PrintAgentToken, "ag-win").ativo is True
+        assert db.get(PrintAgentToken, "ag-win").is_primary is True
+        assert db.get(PrintAgentToken, "ag-lin").is_primary is False

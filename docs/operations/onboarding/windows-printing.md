@@ -131,6 +131,10 @@ confirmação, nem altera a fila ou as credenciais durante a verificação.
 
 ## Transferir a mesma impressora para outro computador
 
+Use a troca completa somente se nenhuma outra impressora do KÔMA depender
+do PC antigo. O sistema bloqueia o desligamento de um principal com mais
+de uma fila identificada; a troca individual de rota não é este comando.
+
 Isto não é uma atualização na máquina antiga. Use outro pareamento, no mesmo
 restaurante, e faça a troca fora do turno. Não copie token, pasta de pareamento
 ou journal entre máquinas.

@@ -664,6 +664,32 @@ def _is_printer_dispatchable_entry(printer: Mapping[str, Any]) -> bool:
     return _is_printer_ready_entry(printer)
 
 
+def _agent_has_multiple_print_queues(agent: PrintAgentToken) -> bool:
+    """Conservative guard for whole-computer retirement, not hardware identity."""
+    diagnostics = agent.printer_diagnostics
+    if not isinstance(diagnostics, Mapping):
+        return False
+    destinations = diagnostics.get("destinations")
+    if isinstance(destinations, Mapping):
+        assigned = {value.strip() for value in destinations.values()
+                    if isinstance(value, str) and value.strip()}
+        if len(assigned) > 1:
+            return True
+
+    printers = diagnostics.get("printers")
+    if not isinstance(printers, list):
+        return False
+    # Do not revoke an installation with multiple eligible local queues even
+    # if it last reported them before going offline. No auto-discovered name
+    # is used as identity across computers.
+    usable = {
+        (str(item.get("connection") or "").strip().casefold(),
+         str(item.get("name") or item.get("uri") or "").strip().casefold())
+        for item in printers if _is_printer_dispatchable_entry(item)
+    }
+    return len(usable) > 1
+
+
 def _agent_printer_state(
     agent: PrintAgentToken,
     now: datetime.datetime,
@@ -1509,6 +1535,7 @@ class SetPrimaryAgentRequest(BaseModel):
 class TransferPrimaryAgentRequest(SetPrimaryAgentRequest):
     previous_agent_id: str = Field(min_length=1, max_length=200)
     old_agent_stopped_and_queue_checked: Literal[True]
+    no_other_print_routes_on_previous_agent: Literal[True]
 
 
 class ClaimJobResponse(BaseModel):
@@ -1842,6 +1869,7 @@ def get_print_monitor(
                 "supports_bluetooth_test": printer_state[
                     "supports_bluetooth_test"
                 ],
+                "has_multiple_print_queues": _agent_has_multiple_print_queues(agent),
                 "printer_diagnostics": agent.printer_diagnostics,
                 "diagnostics_updated_at": (
                     _as_utc(agent.diagnostics_updated_at).isoformat()
@@ -2730,6 +2758,9 @@ def transfer_primary_agent(
         return response
     if not previous.ativo or active_primary != [previous]:
         raise HTTPException(status_code=409, detail="O computador principal mudou. Confira a lista antes de tentar de novo.")
+
+    if _agent_has_multiple_print_queues(previous):
+        raise HTTPException(status_code=409, detail="O computador antigo tem mais de uma fila de impressão. A troca completa foi bloqueada para preservar as outras impressoras.")
 
     now = datetime.datetime.now(datetime.timezone.utc)
     if _agent_printer_state(previous, now)["online"]:
