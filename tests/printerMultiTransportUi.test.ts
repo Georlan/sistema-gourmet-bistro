@@ -52,7 +52,7 @@ test('monitor presents friendly non-technical UX for users and keeps technical d
   assert.match(monitor, /getFriendlyTransportBadge/);
 
   // Diagnostics and support section for technicians
-  assert.match(monitor, /Diagnóstico técnico e suporte/);
+  assert.match(monitor, /Detalhes para o suporte/);
   assert.match(monitor, /Versão do agente/);
   assert.match(monitor, /Diagnóstico da impressora/);
 });
@@ -69,7 +69,7 @@ test('daily printing status refresh is automatic and websocket-driven', () => {
   assert.doesNotMatch(monitor, />\s*Atualizar status\s*</);
   assert.doesNotMatch(monitor, />\s*Atualizar impressoras\s*</);
   assert.match(monitor, /Preparar conexão USB/);
-  assert.match(monitor, /Diagnóstico técnico e suporte/);
+  assert.match(monitor, /Detalhes para o suporte/);
   assert.doesNotMatch(monitor, /agente online · USB desconectado/);
 });
 
@@ -86,7 +86,7 @@ test('paired bluetooth stays dispatchable without pretending to be connected', (
   assert.doesNotMatch(monitor, /printer\.present \|\| printer\.paired \|\| printer\.available/);
   assert.match(monitor, /isPrinterDispatchable/);
   assert.match(monitor, /configurada; desconectada agora/);
-  assert.match(monitor, /Bluetooth fica ocioso sem conexão persistente/);
+  assert.match(monitor, /conecta automaticamente na hora de imprimir/);
 });
 
 

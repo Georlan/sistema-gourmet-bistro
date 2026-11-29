@@ -173,7 +173,7 @@ const STATUS_LABELS: Record<string, string> = {
   pending: 'Na fila',
   claimed: 'Reservado',
   printing: 'Enviando',
-  spooler_accepted: 'Enviado ao sistema',
+  spooler_accepted: 'Envio aceito',
   failed: 'Falhou',
   cancelled: 'Cancelado',
   expired: 'Expirado'
@@ -354,7 +354,8 @@ export function PrintMonitorPanel({
   const startingAgentRef = useRef(false);
   const [reprintingId, setReprintingId] = useState<string | null>(null);
   const reprintingRequestRef = useRef(false);
-  const [printView, setPrintView] = useState<'queue' | 'history' | 'devices' | 'settings'>('queue');
+  const [showAllQueue, setShowAllQueue] = useState(false);
+  const [showAllHistory, setShowAllHistory] = useState(false);
   const viewId = useId();
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyStatus, setHistoryStatus] = useState('all');
@@ -876,9 +877,9 @@ export function PrintMonitorPanel({
       if (activeScopeRef.current !== connectionScope) return;
       setError('');
       setReprintFeedback(data?.status === 'already_queued' || data?.status === 'already_requested'
-        ? 'Uma segunda via já foi solicitada recentemente. Nenhuma cópia nova foi criada.'
+        ? 'Essa impressão já foi solicitada. Nenhuma cópia extra foi enviada.'
         : data?.status === 'created'
-          ? 'Segunda via solicitada. Confira o andamento na fila.'
+          ? 'Segunda via solicitada. Veja o andamento na fila acima.'
           : 'A resposta não confirmou a segunda via. Confira a fila antes de tentar novamente.');
       await loadMonitor(false);
     } catch (requestError) {
@@ -990,31 +991,29 @@ export function PrintMonitorPanel({
     if (localConnection.status === 'permission_denied') {
       return {
         tone: 'danger',
-        title: 'Conexão local bloqueada',
-        detail: 'Permita o acesso à rede local no navegador para verificar a impressora.'
+        title: 'Sem acesso à impressora neste aparelho',
+        detail: 'O navegador precisa de permissão para encontrar a impressora.'
       };
     }
     if (localConnection.status === 'permission_prompt') {
       return {
         tone: 'warning',
-        title: 'Autorize a conexão com o KÔMA Print.',
-        detail: 'Selecione Conectar KÔMA Print e permita o acesso à rede local.'
+        title: 'Permita o acesso à impressora',
+        detail: 'Escolha Conectar e aceite o pedido do navegador.'
       };
     }
     if (!localAgentId && restaurantPrimary?.online) {
       return {
         tone: 'success',
         title: 'Impressora principal do restaurante conectada',
-        detail: 'Os pedidos continuam saindo na máquina principal do restaurante.'
+        detail: 'A impressora principal está conectada; este aparelho ainda não foi verificado.'
       };
     }
     if (!localAgentId && !hasOnlineAgent) {
       return {
         tone: 'danger',
-        title: isMobileClient ? 'KÔMA Print desconectado' : 'KÔMA Print não identificado neste computador',
-        detail: isMobileClient
-          ? 'Toque em “Preparar impressão no Celular” para conectar a impressora Bluetooth deste aparelho.'
-          : 'Clique em “Preparar impressão” para conectar somente este computador.'
+        title: 'Impressora não conectada neste aparelho',
+        detail: 'Prepare a impressão para usar uma impressora aqui.'
       };
     }
     if (!hasOnlineAgent) {
@@ -1048,8 +1047,8 @@ export function PrintMonitorPanel({
     if (!hasReadyPrinter && presentUsbPrinters.length > 0) {
       return {
         tone: 'warning',
-        title: 'USB detectado; falta concluir a conexão',
-        detail: 'O Kôma pode configurar e ativar essa impressora automaticamente.'
+        title: 'Impressora encontrada, mas ainda não está pronta',
+        detail: 'Conecte a impressora para começar a usar.'
       };
     }
     if (!hasReadyPrinter && hasDispatchablePrinter) {
@@ -1058,8 +1057,7 @@ export function PrintMonitorPanel({
         tone: 'neutral',
         title: `${friendlyPrinterName(candidate?.name || null)} configurada; desconectada agora`,
         detail: (
-          'O Bluetooth fica ocioso sem conexão persistente. '
-          + 'O KÔMA conecta automaticamente somente quando houver uma impressão.'
+          'Ela conecta automaticamente na hora de imprimir.'
         )
       };
     }
@@ -1077,7 +1075,7 @@ export function PrintMonitorPanel({
       }
       return {
         tone: 'warning',
-        title: 'Kôma Print conectado; nenhuma impressora disponível',
+        title: 'Nenhuma impressora disponível',
         detail: (
           'Ligue ou conecte uma impressora.'
         )
@@ -1094,7 +1092,7 @@ export function PrintMonitorPanel({
       return {
         tone: 'danger',
         title: 'O último envio falhou',
-        detail: latestJob.last_error || 'Verifique a impressora e envie um teste.'
+        detail: 'Confira a impressora e tente novamente.'
       };
     }
     if (queueTotal > 0) {
@@ -1166,12 +1164,13 @@ export function PrintMonitorPanel({
   const diagnosticAge = diagnosticAgent?.diagnostics_age_seconds;
   const heartbeatAge = diagnosticAgent?.seconds_since_heartbeat;
 
-  const workspaceViews = [
-    { key: 'queue', label: 'Fila' },
-    { key: 'history', label: 'Histórico' },
-    { key: 'devices', label: 'Impressoras' },
-    { key: 'settings', label: 'Ajustes' },
-  ] as const;
+  const queueJobs = monitorData?.queue_jobs ?? [];
+  const queuePreview = showAllQueue ? queueJobs : queueJobs.slice(0, 3);
+  const jobsWithErrors = showDiagnostics
+    ? [...new Map([...historyJobs, ...queueJobs].filter(job => job.last_error).map(job => [job.id, job])).values()]
+    : [];
+  const historyPreview = showAllHistory || query || historyStatus !== 'all'
+    ? filteredHistory : filteredHistory.slice(0, 5);
   const oldestQueuedAge = monitorData?.summary.oldest_unresolved_seconds;
   const delayMinutes = (monitorData?.delay_threshold_seconds || 120) / 60;
   const queueSummary = queueTotal > 0
@@ -1181,24 +1180,7 @@ export function PrintMonitorPanel({
   return (
     <div className="min-w-0 space-y-4">
       <div className="min-w-0 rounded-2xl border border-koma-border bg-koma-panel">
-        <div role="group" aria-label="Áreas de impressão" className="grid grid-cols-2 gap-1 border-b border-koma-border p-2 min-[360px]:grid-cols-[0.85fr_1.1fr_1.3fr_0.85fr] sm:flex sm:gap-2">
-          {workspaceViews.map(({ key, label }) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={printView === key}
-              aria-controls={`${viewId}-${key}`}
-              onClick={() => setPrintView(key)}
-              className={`min-h-11 min-w-0 rounded-lg px-2 text-center text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-action-bg)] sm:px-4 sm:text-sm ${
-                printView === key
-                  ? 'bg-koma-raised text-koma-foreground ring-1 ring-inset ring-koma-border'
-                  : 'text-koma-muted hover:bg-koma-raised hover:text-koma-foreground'
-              }`}
-            >{label}</button>
-          ))}
-        </div>
-
-        <section hidden={printView !== 'queue' && printView !== 'devices'} aria-label="Monitor de impressão">
+        <section aria-label="Monitor de impressão">
           <div className="flex min-w-0 flex-col gap-3 border-b border-koma-border p-4 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex min-w-0 items-start gap-3">
               <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${diagnosticBadge[diagnostic.tone]}`}>
@@ -1223,15 +1205,22 @@ export function PrintMonitorPanel({
                   {startingAgent
                     ? 'Conectando…'
                     : localConnection.status === 'permission_denied'
-                      ? 'Verificar acesso do navegador'
+                      ? 'Como permitir acesso'
                       : connectionNeedsPermission
-                        ? 'Conectar KÔMA Print'
+                        ? 'Conectar'
                         : isMobileClient
                           ? 'Preparar impressão no Celular'
                           : 'Preparar impressão'}
                 </button>
               ) : null}
 
+              {hasUsbCommandAgent && presentUsbPrinters.length > 0 && !hasReadyPrinter && (
+                <button type="button" onClick={() => void requestUsbConnection()}
+                  disabled={commandRunning || Boolean(pendingCommandId)}
+                  className="min-h-11 w-full rounded-xl border border-koma-border px-4 py-2 text-sm font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50 sm:w-auto">
+                  Conectar impressora
+                </button>
+              )}
               {onTestPrint && localAgentId && hasDispatchablePrinter && (
                 <button
                   type="button"
@@ -1267,7 +1256,7 @@ export function PrintMonitorPanel({
           }`}>{actionMessage}</p>
         )}
 
-        <section id={`${viewId}-queue`} hidden={printView !== 'queue'} aria-labelledby={`${viewId}-queue-heading`}>
+        <section id={`${viewId}-queue`} aria-labelledby={`${viewId}-queue-heading`}>
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-koma-border px-4 py-3 sm:px-5">
             <div>
               <h4 id={`${viewId}-queue-heading`} className="text-base font-semibold text-koma-foreground">Fila de impressão</h4>
@@ -1284,15 +1273,16 @@ export function PrintMonitorPanel({
                   <button type="button" id="btn-retry-failed-print-jobs" disabled={Boolean(reprintingId)}
                     onClick={() => void handleRetryFailedJobs()}
                     className="min-h-11 rounded-lg border border-koma-border px-3 text-sm font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50">
-                    Recuperar falhas deste aparelho
+                    Tentar de novo neste aparelho
                   </button>
                 )}
               </div>
             )}
           </div>
-          {monitorData?.queue_jobs?.length ? (
+          {queuePreview.length ? (
+            <>
             <div className="divide-y divide-koma-border">
-              {monitorData.queue_jobs.map(job => {
+              {queuePreview.map(job => {
                 const displayStatus = job.display_status || job.status;
                 return (
                   <div key={job.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 sm:px-5">
@@ -1304,9 +1294,7 @@ export function PrintMonitorPanel({
                         {friendlyQueueOrigin(job)} · {friendlyDocumentType(job.document_type)} · {job.destination}{job.status !== 'failed' && job.age_seconds != null ? ` · há ${formatAge(job.age_seconds)}` : ''}
                       </span>
                       {job.last_error && (
-                        <span className="mt-1 block [overflow-wrap:anywhere] text-xs text-rose-700 dark:text-rose-300 font-medium" title={job.last_error}>
-                          {job.last_error}
-                        </span>
+                        <span className="mt-1 block text-xs font-medium text-rose-700 dark:text-rose-300">O envio não foi concluído.</span>
                       )}
                     </div>
                     <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS_STYLES[displayStatus] || STATUS_STYLES.cancelled}`}>
@@ -1316,6 +1304,13 @@ export function PrintMonitorPanel({
                 );
               })}
             </div>
+            {queueJobs.length > 3 && (
+              <button type="button" aria-expanded={showAllQueue} onClick={() => setShowAllQueue(current => !current)}
+                className="min-h-11 w-full border-t border-koma-border px-4 text-left text-sm font-semibold text-koma-foreground hover:bg-koma-raised sm:px-5">
+                {showAllQueue ? 'Ver menos na fila' : 'Ver mais na fila'}
+              </button>
+            )}
+            </>
           ) : (
             <PrintWorkspaceEmpty
               asset="print-queue-v1"
@@ -1327,25 +1322,25 @@ export function PrintMonitorPanel({
           )}
         </section>
 
-        <section id={`${viewId}-history`} hidden={printView !== 'history'} aria-labelledby={`${viewId}-history-heading`}>
+        <section id={`${viewId}-history`} className="border-t border-koma-border" aria-labelledby={`${viewId}-history-heading`}>
           <div className="border-b border-koma-border px-4 py-3 sm:px-5">
-            <h4 id={`${viewId}-history-heading`} className="text-base font-semibold text-koma-foreground">Histórico de hoje</h4>
-            {monitorData && <p className="text-sm text-koma-muted">Até {monitorData.history_limit || 20} registros. “Enviado ao sistema” não confirma a impressão no papel.</p>}
+            <h4 id={`${viewId}-history-heading`} className="text-base font-semibold text-koma-foreground">Impressões de hoje</h4>
+            {monitorData && <p className="text-xs text-koma-muted">Até {monitorData.history_limit || 20} registros recentes.</p>}
           </div>
           {historyJobs.length > 0 && (
-            <div className="grid gap-2 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,auto)] sm:px-5">
+            <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,6rem)] items-end gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,auto)] sm:px-5">
               <label className="grid gap-1 text-xs font-medium text-koma-muted">
-                Buscar no histórico de hoje
+                Buscar pedido, mesa ou impressora
                 <input type="search" value={historyQuery} onChange={event => setHistoryQuery(event.target.value)}
-                  placeholder="Pedido, mesa ou impressora"
+                  placeholder="Ex.: 42"
                   className="min-h-11 min-w-0 rounded-xl border border-koma-border bg-koma-panel px-3 text-sm text-koma-foreground" />
               </label>
               <label className="grid gap-1 text-xs font-medium text-koma-muted">
                 Estado
                 <select value={historyStatus} onChange={event => setHistoryStatus(event.target.value)}
-                  className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3 text-sm text-koma-foreground">
+                  className="min-h-11 min-w-0 rounded-xl border border-koma-border bg-koma-panel px-2 text-sm text-koma-foreground">
                   <option value="all">Todos</option>
-                  <option value="spooler_accepted">Enviado ao sistema</option>
+                  <option value="spooler_accepted">Enviadas</option>
                   <option value="failed">Falhou</option>
                   <option value="cancelled">Cancelado</option>
                   <option value="expired">Expirado</option>
@@ -1356,9 +1351,10 @@ export function PrintMonitorPanel({
           <p role="status" className={reprintFeedback ? 'border-t border-koma-border px-3 py-2 text-xs font-semibold text-koma-foreground' : 'sr-only'}>
             {reprintFeedback}
           </p>
-          {filteredHistory.length > 0 ? (
+          {historyPreview.length > 0 ? (
+            <>
             <ul className="m-0 list-none divide-y divide-koma-border border-t border-koma-border p-0">
-              {filteredHistory.map(job => {
+              {historyPreview.map(job => {
                 const displayStatus = job.display_status || job.status;
                 return (
                   <li key={job.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(9rem,0.65fr)_7rem] sm:items-center sm:px-5">
@@ -1372,11 +1368,11 @@ export function PrintMonitorPanel({
                       {job.printer_name && <span className="block break-words text-xs text-koma-muted">{friendlyPrinterName(job.printer_name)}</span>}
                     </div>
                     <div className="col-span-2 row-start-2 min-w-0 text-xs sm:col-span-1 sm:row-auto">
-                      <span className={`inline-flex rounded-full px-2 py-0.5 font-semibold ${STATUS_STYLES[displayStatus] || STATUS_STYLES.cancelled}`}>
+                      <span title={displayStatus === 'spooler_accepted' ? 'O envio foi aceito, mas não há confirmação no papel.' : undefined} className={`inline-flex rounded-full px-2 py-0.5 font-semibold ${STATUS_STYLES[displayStatus] || STATUS_STYLES.cancelled}`}>
                         {STATUS_LABELS[displayStatus] || displayStatus}
                       </span>
                       <span className="ml-2 text-koma-muted sm:ml-0 sm:mt-1 sm:block">{formatDate(job.printed_at || job.created_at)}</span>
-                      {job.last_error && <p className="mt-1 [overflow-wrap:anywhere] text-rose-700 dark:text-rose-300">{job.last_error}</p>}
+
                     </div>
                     <div className="col-start-2 row-start-1 text-right sm:col-auto sm:row-auto">
                       {job.can_reprint ? (
@@ -1399,6 +1395,13 @@ export function PrintMonitorPanel({
                 );
               })}
             </ul>
+            {filteredHistory.length > historyPreview.length || (showAllHistory && !query && historyStatus === 'all' && filteredHistory.length > 5) ? (
+              <button type="button" aria-expanded={showAllHistory} onClick={() => setShowAllHistory(current => !current)}
+                className="min-h-11 w-full border-t border-koma-border px-4 text-left text-sm font-semibold text-koma-foreground hover:bg-koma-raised sm:px-5">
+                {showAllHistory ? 'Ver menos impressões' : 'Ver mais impressões'}
+              </button>
+            ) : null}
+            </>
           ) : (
             <PrintWorkspaceEmpty
               asset="print-history-v1"
@@ -1409,7 +1412,12 @@ export function PrintMonitorPanel({
           )}
         </section>
 
-        <section id={`${viewId}-devices`} hidden={printView !== 'devices'} aria-label="Equipamentos de impressão">
+        <details className="group border-t border-koma-border">
+          <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 text-sm font-semibold text-koma-foreground hover:bg-koma-raised sm:px-5 [&::-webkit-details-marker]:hidden">
+            Impressoras
+            <ChevronRight size={16} className="shrink-0 group-open:rotate-90" aria-hidden="true" />
+          </summary>
+          <div className="border-t border-koma-border" aria-label="Equipamentos de impressão">
           <div className="border-b border-koma-border px-4 py-4 text-sm sm:px-5 text-koma-foreground"
             aria-label="Agente principal do restaurante">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -1539,7 +1547,9 @@ export function PrintMonitorPanel({
           </section>
 
           {setupSlot && <div className="empty:hidden px-4 pb-4 sm:px-5">{setupSlot}</div>}
-          <div className="border-t border-koma-border">
+          </div>
+        </details>
+        <div className="border-t border-koma-border">
             <button
               type="button"
               onClick={() => setShowDiagnostics(current => !current)}
@@ -1548,7 +1558,7 @@ export function PrintMonitorPanel({
             >
               <span className="flex items-center gap-2">
                 <img src="/brand/cashier/print-diagnostics-v1.svg" width={28} height={28} alt="" />
-                Diagnóstico técnico e suporte
+                Detalhes para o suporte
 
               </span>
               <ChevronRight size={16} aria-hidden="true" className={showDiagnostics ? "rotate-90" : ""} />
@@ -1568,6 +1578,18 @@ export function PrintMonitorPanel({
                     </dl>
                   ) : <p className="mt-1 text-xs text-koma-muted">O agente deste aparelho não foi identificado.</p>}
                 </div>
+                {jobsWithErrors.length > 0 && (
+                  <div>
+                    <h4 className="text-sm font-semibold text-koma-foreground">Erros de impressão</h4>
+                    <ul className="mt-2 space-y-2 text-xs text-koma-muted">
+                      {jobsWithErrors.map(job => (
+                        <li key={job.id} className="[overflow-wrap:anywhere]">
+                          <strong>{job.reference || friendlyDocumentType(job.document_type)}:</strong> {job.last_error}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 <div>
                   <h4 className="text-xs font-bold text-koma-foreground">Destinos e rotas de impressão</h4>
                   <p className="mt-0.5 text-xs text-koma-muted">
@@ -1709,10 +1731,9 @@ export function PrintMonitorPanel({
                 </div>
               </div>
             )}
-          </div>
-        </section>
+        </div>
 
-        <section id={`${viewId}-settings`} hidden={printView !== 'settings'} aria-labelledby={`${viewId}-settings-heading`}>
+        <section id={`${viewId}-settings`} className="border-t border-koma-border" aria-labelledby={`${viewId}-settings-heading`}>
           <div className="border-b border-koma-border px-4 py-3 sm:px-5">
             <h4 id={`${viewId}-settings-heading`} className="text-base font-semibold text-koma-foreground">Ajustes de impressão</h4>
           </div>

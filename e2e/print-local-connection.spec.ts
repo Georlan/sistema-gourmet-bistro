@@ -47,20 +47,20 @@ async function setup(page: Page, permission: 'prompt' | 'denied' | 'granted' | '
 
 test('permission denied is explicit and never adopts an online remote agent', async ({ page }) => {
   const { reads, writes } = await setup(page, 'denied');
-  await expect(page.getByText('Conexão local bloqueada', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sem acesso à impressora neste aparelho', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Imprimir teste', exact: true })).toBeHidden();
   await expect(page.getByText('Remote POS80')).toHaveCount(0);
-  await printArea(page, 'Impressoras').click();
+  await devicesDisclosure(page).click();
   await expect(page.getByText('Impressoras não verificadas', { exact: true })).toBeVisible();
   await expect(page.getByText('Nenhuma impressora encontrada neste computador.', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Verificar acesso do navegador', exact: true }).click();
+  await page.getByRole('button', { name: 'Como permitir acesso', exact: true }).click();
   expect(reads).toHaveLength(0); expect(writes).toHaveLength(0);
   await capture(page, 'permission-denied');
 });
 
 test('prompt does not scan automatically; user click connects without pairing or printing', async ({ page }) => {
   const { reads, writes } = await setup(page, 'prompt');
-  await expect(page.getByText('Autorize a conexão com o KÔMA Print.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Permita o acesso à impressora', { exact: true })).toBeVisible();
   expect(reads).toHaveLength(0);
   await capture(page, 'permission-request');
   // Browser fixture grants as the user's explicit request reaches the bridge.
@@ -69,9 +69,9 @@ test('prompt does not scan automatically; user click connects without pairing or
     await page.evaluate(() => (window as any).setPrintPermission('granted'));
     await route.fulfill({ json: { service: 'koma-print-agent', status: 'ready', agent_id: localId } });
   });
-  await page.getByRole('button', { name: 'Conectar KÔMA Print', exact: true }).click();
+  await page.getByRole('button', { name: 'Conectar', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Imprimir teste', exact: true })).toBeEnabled();
-  await printArea(page, 'Impressoras').click();
+  await devicesDisclosure(page).click();
   await expect(page.getByText('KA7 local', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('Remote POS80')).toHaveCount(0);
   expect(writes).toHaveLength(0);
@@ -101,7 +101,7 @@ test('permission revocation clears local identity and regrant reconciles after e
   await expect(testPrint).toBeEnabled();
   await page.evaluate(() => (window as any).setPrintPermission('denied'));
   await expect(testPrint).toBeHidden();
-  await expect(page.getByText('Conexão local bloqueada', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sem acesso à impressora neste aparelho', { exact: true })).toBeVisible();
   await page.evaluate(() => (window as any).setPrintPermission('granted'));
   await expect(testPrint).toBeEnabled();
   expect(writes).toHaveLength(0);
@@ -115,13 +115,13 @@ test('duplicate clicks coalesce; permission revoked during discovery rejects a l
     reads.push(route.request().url()); await gate;
     await route.fulfill({ json: { service: 'koma-print-agent', status: 'ready', agent_id: localId } }).catch(() => {});
   });
-  await page.getByRole('button', { name: 'Conectar KÔMA Print', exact: true }).evaluate(button => {
+  await page.getByRole('button', { name: 'Conectar', exact: true }).evaluate(button => {
     (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click();
   });
   await expect.poll(() => reads.filter(url => url.includes(':17654/')).length).toBe(1);
   await page.evaluate(() => (window as any).setPrintPermission('denied'));
   release();
-  await expect(page.getByText('Conexão local bloqueada', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sem acesso à impressora neste aparelho', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Imprimir teste', exact: true })).toBeHidden();
   expect(writes).toHaveLength(0);
 });
@@ -152,8 +152,8 @@ test('reset to Ask during a read immediately invalidates identity and rejects th
 });
 
 
-function printArea(page: Page, name: 'Fila' | 'Histórico' | 'Impressoras' | 'Ajustes') {
-  return page.getByRole('group', { name: 'Áreas de impressão' }).getByRole('button', { name, exact: true });
+function devicesDisclosure(page: Page) {
+  return page.locator('summary').filter({ hasText: /^Impressoras$/ });
 }
 
 const mobilePrinterSetup = 'Configuração de impressão no celular';
@@ -180,7 +180,7 @@ test('desktop hides mobile printer setup even at phone width', async ({ page }) 
 test('Android keeps its connection action and reveals the guide on demand', async ({ page }) => {
   await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/145.0 Mobile', 5);
   const { writes } = await setup(page, 'denied');
-  await printArea(page, 'Impressoras').click();
+  await devicesDisclosure(page).click();
   const mobileSetup = page.getByRole('region', { name: mobilePrinterSetup });
   await expect(mobileSetup).toBeVisible();
   await expect(mobileSetup.getByRole('button', { name: 'Conectar Celular', exact: true })).toBeVisible();
@@ -196,7 +196,7 @@ test('Android keeps its connection action and reveals the guide on demand', asyn
 test('iPad with desktop user agent keeps the iOS guidance', async ({ page }) => {
   await emulatePrintDevice(page, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari/605.1.15', 5);
   await setup(page, 'denied');
-  await printArea(page, 'Impressoras').click();
+  await devicesDisclosure(page).click();
   const mobileSetup = page.getByRole('region', { name: mobilePrinterSetup });
   await expect(mobileSetup.getByRole('note')).toContainText('iPhone / iPad');
   await expect(mobileSetup.getByRole('button', { name: 'Conectar Celular', exact: true })).toBeVisible();
@@ -209,17 +209,17 @@ test('printing prioritizes status and queue, with optional settings collapsed', 
   await expect(heading).toHaveClass(/sr-only/);
   const queue = page.getByRole('region', { name: 'Fila de impressão' });
   await expect(queue.getByText('Nenhum trabalho aguardando')).toBeVisible();
-  await expect(printArea(page, 'Fila')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('region', { name: 'Impressões de hoje' })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Áreas de impressão' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: mobilePrinterSetup })).toBeHidden();
   await capture(page, 'painel-fila');
-  await printArea(page, 'Impressoras').focus();
+  await devicesDisclosure(page).focus();
   await page.keyboard.press('Enter');
-  await expect(queue).toBeHidden();
+  await expect(queue).toBeVisible();
   await expect(page.getByRole('region', { name: mobilePrinterSetup })).toBeVisible();
   const art = page.getByRole('region', { name: 'Impressoras disponíveis' }).locator('img[src="/brand/cashier/detail-print-v2.svg"]');
   await expect(art).toBeVisible();
   await expect.poll(() => art.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-  await printArea(page, 'Ajustes').click();
   const receipt = page.locator('details[aria-labelledby="printing-receipt-heading"]');
   const delivery = page.locator('details[aria-labelledby="printing-delivery-heading"]');
   await expect(receipt.locator('summary')).toBeVisible();
@@ -270,9 +270,8 @@ test('history finds a real monitor entry, filters its state and explains duplica
     json:{ ...monitor, history_limit:20, history_jobs:[fixture,other] },
   }));
   await page.reload();
-  await printArea(page, 'Histórico').click();
-  await expect(page.getByRole('region', { name: 'Monitor de impressão' })).toBeHidden();
-  const search = page.getByRole('searchbox',{ name:'Buscar no histórico de hoje' });
+  await expect(page.getByRole('region', { name: 'Fila de impressão' })).toBeVisible();
+  const search = page.getByRole('searchbox',{ name:'Buscar pedido, mesa ou impressora' });
   await search.fill('42');
   await expect(page.getByText('Pedido QA #42',{exact:true})).toBeVisible();
   await expect(page.getByText('Pedido QA #72',{exact:true})).toHaveCount(0);
@@ -289,18 +288,15 @@ test('history finds a real monitor entry, filters its state and explains duplica
   expect(calls).toEqual([]);
   page.once('dialog', dialog => dialog.accept());
   await reprint.click();
-  await expect(page.getByText('Segunda via solicitada. Confira o andamento na fila.',{exact:true})).toBeVisible();
+  await expect(page.getByText('Segunda via solicitada. Veja o andamento na fila acima.',{exact:true})).toBeVisible();
   page.once('dialog', dialog => dialog.accept());
   await reprint.click();
-  await expect(page.getByText('Uma segunda via já foi solicitada recentemente. Nenhuma cópia nova foi criada.',{exact:true})).toBeVisible();
+  await expect(page.getByText('Essa impressão já foi solicitada. Nenhuma cópia extra foi enviada.',{exact:true})).toBeVisible();
   expect(calls).toEqual(['POST','POST']);
-  await expect(page.getByRole('region', { name: 'Histórico de hoje' })).toBeVisible();
-  await printArea(page, 'Fila').click();
-  await expect(search).toBeHidden();
-  await printArea(page, 'Histórico').click();
+  await expect(page.getByRole('region', { name: 'Impressões de hoje' })).toBeVisible();
   await expect(search).toHaveValue('42');
   await search.clear();
-  const historicalPanel = page.getByRole('region', { name: 'Histórico de hoje' });
+  const historicalPanel = page.getByRole('region', { name: 'Impressões de hoje' });
   expect(await historicalPanel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await capture(page, 'painel-historico');
 });
@@ -342,8 +338,7 @@ test('local diagnostics show agent version and signal from the monitor only', as
     }] },
   }));
   await page.reload();
-  await printArea(page, 'Impressoras').click();
-  const diagnostic = page.getByRole('button',{name:/Diagnóstico técnico e suporte/});
+  const diagnostic = page.getByRole('button',{name:/Detalhes para o suporte/});
   await diagnostic.click();
   await expect(page.getByText('O agente deste aparelho não foi identificado.',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Preparar impressão',exact:true}).click();
@@ -392,9 +387,10 @@ test('queue shows pending jobs and offers one batch recovery for this device onl
   const order = await queue.getByText(/Comanda da cozinha QA #427|Pedido QA #999/).allTextContents();
   expect(order).toEqual(['Comanda da cozinha QA #427', 'Pedido QA #999']);
   await expect(queue.getByText('2 com falha hoje · 1 há mais de 2 min')).toBeVisible();
-  const recover = queue.getByRole('button', { name: 'Recuperar falhas deste aparelho', exact: true });
+  const recover = queue.getByRole('button', { name: 'Tentar de novo neste aparelho', exact: true });
   await expect(recover).toHaveCount(1);
   expect(await queue.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await expect(page.getByText('A fila local da impressora não aceitou o cupom.', { exact: false })).toHaveCount(0);
   await capture(page, 'painel-fila-operacao');
   await recover.click();
   expect(calls).toEqual([]);
@@ -403,6 +399,8 @@ test('queue shows pending jobs and offers one batch recovery for this device onl
   await expect(page.getByText('1 impressão voltou para a fila.')).toBeVisible();
   expect(calls).toEqual([{ job_ids: [job.id] }]);
   expect(writes.filter(url => url.endsWith('/retry-batch'))).toHaveLength(1);
+  await page.getByRole('button', { name: 'Detalhes para o suporte' }).click();
+  await expect(page.getByText('A fila local da impressora não aceitou o cupom.', { exact: false }).first()).toBeVisible();
 });
 
 test('missing monitor data is never presented as an empty queue or history', async ({ page }) => {
@@ -411,7 +409,33 @@ test('missing monitor data is never presented as an empty queue or history', asy
   await page.reload();
   await expect(page.getByText('Fila não disponível', { exact: true })).toBeVisible();
   await expect(page.getByText('Nenhum trabalho aguardando', { exact: true })).toHaveCount(0);
-  await printArea(page, 'Histórico').click();
   await expect(page.getByText('Histórico não disponível', { exact: true })).toBeVisible();
+  expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
+});
+
+test('search finds older rows without opening an inner tab or expanding recent prints', async ({ page }) => {
+  const { writes } = await setup(page, 'denied');
+  const now = new Date().toISOString();
+  const historyJobs = Array.from({ length: 8 }, (_, idx) => ({
+    id: `qa-${idx}`, source_type: 'order', document_type: 'producao', status: 'printed',
+    display_status: 'spooler_accepted', created_at: now, printed_at: now,
+    reference: `Pedido de teste ${200 + idx}`, order_number: String(200 + idx), table_number: '3',
+    can_reprint: true, accepted_by_spooler: true, destination: 'COZINHA',
+  }));
+  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({
+    json: { ...monitor, history_limit: 20, history_jobs: historyJobs },
+  }));
+  await page.reload();
+  const history = page.getByRole('region', { name: 'Impressões de hoje' });
+  await expect(history.getByText('Pedido de teste 200', { exact: true })).toBeVisible();
+  await expect(history.getByText('Pedido de teste 207', { exact: true })).toHaveCount(0);
+  const searchbox = history.getByRole('searchbox');
+  await searchbox.fill('207');
+  await expect(history.getByText('Pedido de teste 207', { exact: true })).toBeVisible();
+  await expect(history.getByRole('button', { name: 'Reimprimir' })).toHaveCount(1);
+  await searchbox.clear();
+  await history.getByRole('button', { name: 'Ver mais impressões' }).click();
+  await expect(history.getByText('Pedido de teste 207', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Fila de impressão' })).toBeVisible();
   expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
 });

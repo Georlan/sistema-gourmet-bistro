@@ -172,7 +172,7 @@ test('printing queue explains FIFO order and job origin', () => {
   assert.match(monitor, /friendlyQueueOrigin/);
   assert.match(monitor, /Reimpressão manual/);
   assert.match(monitor, /friendlyQueueOrigin\(job\)/);
-  assert.match(monitor, /recuperar falhas deste aparelho/i);
+  assert.match(monitor, /tentar de novo neste aparelho/i);
 });
 
 
