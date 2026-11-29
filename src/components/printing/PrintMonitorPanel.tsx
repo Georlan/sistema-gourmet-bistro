@@ -17,7 +17,6 @@ import {
   WifiOff,
   Wrench
 } from 'lucide-react';
-import { OperationalBanner } from '../shared/OperationalBanner';
 import { parseBackendTimestamp } from '../../utils/dateTime';
 import { useLocalPrintAgent } from './useLocalPrintAgent';
 
@@ -174,6 +173,7 @@ interface PrintMonitorPanelProps {
   onTestPrint?: (agentId: string) => void | Promise<void>;
   testInProgress?: boolean;
   children?: React.ReactNode | ((context: { activePaperWidthMm?: number }) => React.ReactNode);
+  setupSlot?: React.ReactNode;
   advancedTestsSlot?: React.ReactNode | ((context: { localAgentId: string | null }) => React.ReactNode);
 }
 
@@ -340,6 +340,7 @@ export function PrintMonitorPanel({
   onTestPrint,
   testInProgress = false,
   children,
+  setupSlot,
   advancedTestsSlot
 }: PrintMonitorPanelProps) {
   const isMobileClient = isMobileClientDevice();
@@ -984,7 +985,7 @@ export function PrintMonitorPanel({
       return {
         tone: 'danger',
         title: 'O navegador bloqueou a conexão com o KÔMA Print.',
-        detail: 'Nas permissões deste site, permita o acesso a aplicativos neste computador (loopback/rede local). O agente pode continuar recebendo pedidos em segundo plano; este bloqueio impede a identificação pela tela.'
+        detail: 'Permita o acesso à rede local neste site. O bloqueio impede a verificação neste navegador, mas não para o agente.'
       };
     }
     if (localConnection.status === 'permission_prompt') {
@@ -1138,25 +1139,6 @@ export function PrintMonitorPanel({
     neutral: 'bg-sky-500/20 text-sky-800 dark:text-sky-300 border border-sky-500/30'
   };
 
-  const agentState = hasOnlineAgent ? 'Conectado' : 'Offline';
-  const equipmentState = hasReadyPrinter
-    ? 'Pronta para imprimir'
-    : hasDispatchablePrinter
-      ? 'Configurada'
-      : (allDetectedPrinters.length > 0 || presentUsbPrinters.length > 0)
-        ? 'Impressora encontrada'
-        : 'Desconectada';
-  const operationAccent = !hasOnlineAgent && restaurantPrimary?.online
-    ? 'principal do restaurante conectada'
-    : !hasOnlineAgent
-    ? 'agente local offline'
-    : queueTotal > 0
-      ? `${queueTotal} na fila`
-      : hasReadyPrinter
-        ? 'pronta para imprimir'
-        : hasDispatchablePrinter
-          ? 'impressora configurada'
-          : 'impressora indisponível';
   const queueOrigins = monitorData?.summary.queue_origins;
   const queueOriginSummary = queueOrigins
     ? [
@@ -1186,26 +1168,6 @@ export function PrintMonitorPanel({
 
   return (
     <div className="space-y-6">
-      <OperationalBanner
-        id="printing-operation-title"
-        eyebrow="IMPRESSÃO"
-        title="Impressão"
-        accent={operationAccent}
-        description="Veja se o KÔMA Print está conectado e qual impressora está pronta."
-        metrics={[
-          {
-            label: 'KÔMA Print local',
-            value: agentState,
-            valueClassName: hasOnlineAgent ? 'text-emerald-700 dark:text-emerald-400 font-bold' : 'text-rose-700 dark:text-rose-300 font-bold'
-          },
-          {
-            label: 'Impressora local',
-            value: equipmentState,
-            valueClassName: hasReadyPrinter ? 'text-emerald-700 dark:text-emerald-400 font-bold' : 'text-amber-800 dark:text-amber-300 font-bold'
-          }
-        ]}
-      />
-
       <div className="rounded-xl border border-koma-border bg-koma-card px-4 py-3 text-xs text-koma-foreground"
         aria-label="Agente principal do restaurante">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -1215,7 +1177,6 @@ export function PrintMonitorPanel({
               {restaurantPrimary
                 ? `${restaurantPrimary.agent_id} — ${restaurantPrimary.online ? 'agente online' : 'sem comunicação'}`
                 : 'Nenhuma instalação principal definida'}
-              . A consulta desta configuração não conecta impressoras neste aparelho.
             </span>
           </div>
           {localAgentId && restaurantPrimary?.agent_id !== localAgentId && (
@@ -1239,11 +1200,8 @@ export function PrintMonitorPanel({
             <h4 className="font-serif text-sm font-bold text-koma-foreground">Estado atual</h4>
           </div>
           <span className="inline-flex items-center gap-2 rounded-xl border border-koma-border bg-koma-card px-3 py-1.5 text-[10px] font-bold text-koma-muted shadow-xs">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-            </span>
-            Atualização automática
+            <span className="h-1.5 w-1.5 rounded-full bg-koma-muted" aria-hidden="true" />
+            Status atualizado automaticamente
           </span>
         </div>
 
@@ -1364,129 +1322,8 @@ export function PrintMonitorPanel({
         </div>
       </section>
 
-      {/* 2. Impressoras */}
-      <section className="space-y-3 text-left" aria-label="Impressoras disponíveis">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h3 className="text-xs font-bold text-koma-foreground">Impressoras</h3>
-            <p className="mt-0.5 text-[10px] text-koma-muted">
-              Equipamentos disponíveis para emissão de pedidos e cupons.
-            </p>
-          </div>
-          <span className="rounded-full border border-koma-border bg-koma-raised px-2.5 py-1 text-[9px] font-semibold text-koma-muted">
-            {connectionNeedsPermission ? 'Aguardando acesso' : `${allDetectedPrinters.length} encontrada(s)`}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {allDetectedPrinters.length ? (
-            allDetectedPrinters.map((printer, index) => {
-              const ready = isPrinterReady(printer);
-              const badge = getFriendlyTransportBadge(undefined, printer.connection);
-              const endpoint = configuredEndpoints.find(item => (
-                item.name === printer.name
-                || (
-                  Boolean(printer.address)
-                  && item.address === printer.address
-                )
-              )) || null;
-              const paperWidthMm = Number(endpoint?.options?.paper_width_mm || 0);
-              const physicallyPresent = Boolean(
-                printer.present === true || printer.available === true
-              );
-              const statusLabel = ready
-                ? 'Pronta para imprimir'
-                : physicallyPresent
-                  ? 'Impressora encontrada'
-                  : 'Desconectada';
-              const statusClass = ready
-                ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
-                : physicallyPresent
-                  ? 'text-amber-700 dark:text-amber-400 font-semibold'
-                  : 'text-koma-muted font-semibold';
-              const Icon = printer.connection === 'bluetooth'
-                ? Bluetooth
-                : printer.connection === 'network'
-                  ? Wifi
-                  : Usb;
-
-              return (
-                <div
-                  key={`${printer.agentId}-${printer.uri || printer.name}-${index}`}
-                  className="rounded-2xl border border-koma-border bg-koma-panel p-4 shadow-xs"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                        ready
-                          ? 'koma-badge-success'
-                          : 'bg-koma-raised text-koma-muted'
-                      }`}>
-                        <Icon size={16} />
-                      </div>
-                      <div className="min-w-0">
-                        <strong className="block truncate text-xs font-bold text-koma-foreground">
-                          {friendlyPrinterName(printer.name)}
-                        </strong>
-                        <span className={`mt-0.5 block text-[9px] ${statusClass}`}>
-                          {statusLabel}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className={`rounded-full px-2 py-0.5 text-[8px] font-extrabold ${badge.badgeClass}`}>
-                        {badge.label}
-                      </span>
-                      {paperWidthMm > 0 && (
-                        <span className="rounded-full border border-koma-border bg-koma-raised px-2 py-0.5 text-[8px] font-bold text-koma-muted">
-                          Papel {paperWidthMm} mm
-                        </span>
-                      )}
-                      {printer.is_default && (
-                        <span className="rounded-full koma-badge-success px-2 py-0.5 text-[8px] font-extrabold">
-                          Impressora principal
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="mt-3 text-[10px] text-koma-muted">
-                    {ready
-                      ? 'O KÔMA pode usar esta impressora nos pedidos.'
-                      : isPrinterDispatchable(printer)
-                        ? 'Configurada. O Bluetooth conecta somente durante a impressão.'
-                        : 'Esta impressora não está disponível agora.'}
-                  </div>
-                </div>
-              );
-            })
-          ) : (
-            <div className="md:col-span-2 rounded-2xl border-2 border-dashed border-koma-border bg-koma-raised/40 px-5 py-8 text-center">
-              <Printer size={24} className="mx-auto text-koma-muted" />
-              <strong className="mt-3 block text-xs font-bold text-koma-foreground">
-                {connectionNeedsPermission ? 'Impressoras não verificadas' : 'Desconectada'}
-              </strong>
-              <span className="mt-1 block text-[10px] text-koma-muted">
-                {connectionNeedsPermission
-                  ? 'Autorize o navegador para consultar as impressoras deste computador.'
-                  : isMobileClient
-                    ? 'Nenhuma impressora encontrada no app do celular.'
-                    : 'Nenhuma impressora encontrada neste computador.'}
-              </span>
-              <span className="mt-4 inline-flex items-center gap-2 text-[10px] font-semibold text-koma-muted">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
-                {connectionNeedsPermission ? 'Aguardando autorização do navegador' : 'Aguardando uma impressora · atualização automática'}
-              </span>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* 3 & 4. Cupom e Delivery (injetados via children) */}
-      {typeof children === 'function' ? children({ activePaperWidthMm }) : children}
-
-      {/* 5. Problemas de impressão (somente se houver) */}
-      {(hasPrintingProblems || queueTotal > 0) && (
+      {/* Fila antes das configurações menos frequentes. Acesso negado não é fila vazia. */}
+      {(monitorData || hasPrintingProblems || queueTotal > 0) && (
         <section className="space-y-3 text-left" aria-label="Problemas de impressão">
           {hasPrintingProblems && (
             <div className="rounded-2xl border border-rose-400/80 bg-rose-50 dark:bg-rose-950/25 p-4 sm:p-5 text-rose-950 dark:text-rose-200 shadow-xs">
@@ -1607,6 +1444,117 @@ export function PrintMonitorPanel({
         </section>
       )}
 
+      {/* 2. Impressoras */}
+      <section className="space-y-3 text-left" aria-label="Impressoras disponíveis">
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-xs font-bold text-koma-foreground">Impressoras</h3>
+          <span className="rounded-full border border-koma-border bg-koma-raised px-2.5 py-1 text-[9px] font-semibold text-koma-muted">
+            {connectionNeedsPermission ? 'Aguardando acesso' : `${allDetectedPrinters.length} encontrada(s)`}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {allDetectedPrinters.length ? (
+            allDetectedPrinters.map((printer, index) => {
+              const ready = isPrinterReady(printer);
+              const badge = getFriendlyTransportBadge(undefined, printer.connection);
+              const endpoint = configuredEndpoints.find(item => (
+                item.name === printer.name
+                || (
+                  Boolean(printer.address)
+                  && item.address === printer.address
+                )
+              )) || null;
+              const paperWidthMm = Number(endpoint?.options?.paper_width_mm || 0);
+              const physicallyPresent = Boolean(
+                printer.present === true || printer.available === true
+              );
+              const statusLabel = ready
+                ? 'Pronta para imprimir'
+                : physicallyPresent
+                  ? 'Impressora encontrada'
+                  : 'Desconectada';
+              const statusClass = ready
+                ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                : physicallyPresent
+                  ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                  : 'text-koma-muted font-semibold';
+              const Icon = printer.connection === 'bluetooth'
+                ? Bluetooth
+                : printer.connection === 'network'
+                  ? Wifi
+                  : Usb;
+
+              return (
+                <div
+                  key={`${printer.agentId}-${printer.uri || printer.name}-${index}`}
+                  className="rounded-2xl border border-koma-border bg-koma-panel p-4 shadow-xs"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                        ready
+                          ? 'koma-badge-success'
+                          : 'bg-koma-raised text-koma-muted'
+                      }`}>
+                        <Icon size={16} />
+                      </div>
+                      <div className="min-w-0">
+                        <strong className="block truncate text-xs font-bold text-koma-foreground">
+                          {friendlyPrinterName(printer.name)}
+                        </strong>
+                        <span className={`mt-0.5 block text-[9px] ${statusClass}`}>
+                          {statusLabel}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className={`rounded-full px-2 py-0.5 text-[8px] font-extrabold ${badge.badgeClass}`}>
+                        {badge.label}
+                      </span>
+                      {paperWidthMm > 0 && (
+                        <span className="rounded-full border border-koma-border bg-koma-raised px-2 py-0.5 text-[8px] font-bold text-koma-muted">
+                          Papel {paperWidthMm} mm
+                        </span>
+                      )}
+                      {printer.is_default && (
+                        <span className="rounded-full koma-badge-success px-2 py-0.5 text-[8px] font-extrabold">
+                          Impressora principal
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-3 text-[10px] text-koma-muted">
+                    {ready
+                      ? 'O KÔMA pode usar esta impressora nos pedidos.'
+                      : isPrinterDispatchable(printer)
+                        ? 'Configurada. O Bluetooth conecta somente durante a impressão.'
+                        : 'Esta impressora não está disponível agora.'}
+                  </div>
+                </div>
+              );
+            })
+          ) : (
+            <div className="flex items-center gap-3 rounded-xl border border-dashed border-koma-border bg-koma-raised/40 px-4 py-2 md:col-span-2">
+              <img src="/brand/cashier/detail-print-v2.svg" width={48} height={48} alt="" className="h-11 w-11 shrink-0" />
+              <div className="min-w-0">
+                <strong className="block text-sm font-semibold text-koma-foreground">
+                  {connectionNeedsPermission ? 'Impressoras não verificadas' : 'Desconectada'}
+                </strong>
+                <span className="block text-xs text-koma-muted">
+                  {connectionNeedsPermission
+                    ? 'Autorize o navegador para consultar as impressoras deste computador.'
+                    : isMobileClient
+                      ? 'Nenhuma impressora encontrada no app do celular.'
+                      : 'Nenhuma impressora encontrada neste computador.'}
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
       {/* 6. Histórico recente [recolhido por padrão] */}
       <div className="overflow-hidden rounded-2xl border border-koma-border shadow-xs">
         <button
@@ -1706,7 +1654,10 @@ export function PrintMonitorPanel({
         )}
       </div>
 
-      {/* 7. Testes avançados [recolhido por padrão] */}
+      {setupSlot}
+      {typeof children === 'function' ? children({ activePaperWidthMm }) : children}
+
+      {/* Testes avançados [recolhido por padrão] */}
       {typeof advancedTestsSlot === 'function'
         ? advancedTestsSlot({ localAgentId })
         : advancedTestsSlot}

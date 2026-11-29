@@ -72,7 +72,8 @@ test('cashier printing settings keeps every action while prioritizing daily oper
   const monitor = readFileSync('src/components/printing/PrintMonitorPanel.tsx', 'utf8');
 
   // Contexto 1: leitura operacional primeiro, homologação avançada sob demanda.
-  assert.match(printing, /Veja primeiro o que precisa de atenção/);
+  assert.match(printing, /id="printing-status-heading" className="sr-only"/);
+  assert.doesNotMatch(printing, /Veja primeiro o que precisa de atenção/);
   assert.match(printing, /<PrintMonitorPanel/);
   assert.match(printing, /Testes avançados/);
   assert.match(printing, /Teste extremo do App do Garçom/);
@@ -84,10 +85,11 @@ test('cashier printing settings keeps every action while prioritizing daily oper
   assert.doesNotMatch(printing, /Fila ativa/);
 
   // O monitor distingue o dispositivo local da impressora principal do restaurante.
-  assert.match(monitor, /label: 'KÔMA Print local'/);
-  assert.match(monitor, /label: 'Impressora local'/);
+  assert.match(monitor, /aria-label="Agente principal do restaurante"/);
+  assert.match(monitor, /aria-label="Monitor de impressão"/);
   assert.match(monitor, /Impressora principal do restaurante/);
-  assert.match(monitor, /impressora indisponível/);
+  assert.match(monitor, /detail-print-v2\.svg/);
+  assert.ok(monitor.indexOf('Fila de impressão') < monitor.indexOf('{setupSlot}'));
   assert.doesNotMatch(monitor, /agente online · USB desconectado/);
   assert.doesNotMatch(monitor, /impressora física no USB/);
   assert.doesNotMatch(monitor, /sem surpresa na fila/);

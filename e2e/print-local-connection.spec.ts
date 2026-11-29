@@ -193,3 +193,38 @@ test('iPad with desktop user agent keeps the iOS guidance', async ({ page }) => 
   await expect(mobileSetup.getByRole('note')).toContainText('iPhone / iPad');
   await expect(mobileSetup.getByRole('button', { name: 'Conectar Celular', exact: true })).toBeVisible();
 });
+
+test('printing prioritizes status and queue, with optional settings collapsed', async ({ page }) => {
+  await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/145.0 Mobile', 5);
+  const { writes } = await setup(page, 'denied');
+  const heading = page.getByRole('heading', { name: 'Impressão', exact: true });
+  await expect(heading).toHaveClass(/sr-only/);
+  await expect(page.getByText('Estado atual', { exact: true })).toBeVisible();
+  const queue = page.getByRole('button', { name: /Fila de impressão/ });
+  await expect(queue).toBeVisible();
+  await expect(queue).toContainText('Nenhum trabalho aguardando');
+  const setupSection = page.getByRole('region', { name: mobilePrinterSetup });
+  const queueBeforeSetup = await queue.evaluate(el => {
+    const setup = document.querySelector('[aria-label="Configuração de impressão no celular"]');
+    return !!setup && Boolean(el.compareDocumentPosition(setup) & Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  expect(queueBeforeSetup).toBe(true);
+  await expect(setupSection).toBeVisible();
+  const art = page.locator('img[src="/brand/cashier/detail-print-v2.svg"]');
+  await expect(art).toBeVisible();
+  await expect.poll(() => art.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  const receipt = page.locator('details[aria-labelledby="printing-receipt-heading"]');
+  const delivery = page.locator('details[aria-labelledby="printing-delivery-heading"]');
+  await expect(receipt.locator('summary')).toBeVisible();
+  await expect(delivery.locator('summary')).toContainText('Vias separadas');
+  await expect(receipt).not.toHaveAttribute('open', '');
+  await expect(delivery.getByRole('radiogroup')).toBeHidden();
+  await capture(page, 'hierarchy-mobile-operations');
+  await receipt.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  await expect(receipt).toHaveAttribute('open', '');
+  await expect(receipt.getByText('Nome do restaurante no cupom:', { exact: true })).toBeVisible();
+  await delivery.locator('summary').click();
+  await expect(delivery.getByRole('radiogroup')).toBeVisible();
+  expect(writes.filter(url => url.includes('/print-agents/') || url.includes('/caixa/configuracoes'))).toHaveLength(0);
+});

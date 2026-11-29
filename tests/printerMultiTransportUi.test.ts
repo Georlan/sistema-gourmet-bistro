@@ -45,7 +45,7 @@ test('monitor presents friendly non-technical UX for users and keeps technical d
   assert.match(monitor, /Impressora encontrada/);
   assert.match(monitor, /Pronta para imprimir/);
   assert.match(monitor, /Desconectada/);
-  assert.match(monitor, /Atualização automática/);
+  assert.match(monitor, /Status atualizado automaticamente/);
   assert.match(monitor, /Imprimir teste/);
   assert.match(monitor, /Impressora principal/);
 
@@ -65,7 +65,7 @@ test('daily printing status refresh is automatic and websocket-driven', () => {
   assert.match(monitor, /eventName: 'koma_print_monitor_refresh'/);
   assert.match(monitor, /healthyIntervalMs: 30_000/);
   assert.match(monitor, /30_000/);
-  assert.match(monitor, /Atualização automática/);
+  assert.match(monitor, /Status atualizado automaticamente/);
   assert.doesNotMatch(monitor, />\s*Atualizar status\s*</);
   assert.doesNotMatch(monitor, />\s*Atualizar impressoras\s*</);
   assert.match(monitor, /Preparar conexão USB/);
