@@ -25,10 +25,14 @@ def test_linux_installer_has_persistence_update_and_uninstall():
     assert "github.com/Georlan/sistema-gourmet-bistro" not in installer
 
     # Silent background & non-interactive behavior
-    assert "systemctl --user enable --now koma-print-agent.service" in installer
-    assert "main.py --pair-only" in installer
+    assert 'systemctl --user start "$SERVICE"' in installer
+    assert 'systemctl --user enable "$SERVICE"' in installer
+    assert 'main.py" --pair-only' in installer
+    assert "KOMA_PRINT_ACTIVATION_FILE" in installer
+    assert installer.index('pip install') < installer.index('pending=1\nmv -Tf')
 
     # Preservação de arquivos essenciais e dependências
+    assert "retry_budget.py" in installer
     assert "wake_listener.py" in installer
     assert "simulator.py" in installer
     assert "endpoints.py" in installer
@@ -46,7 +50,9 @@ def test_linux_launcher_is_idempotent_and_single_flight():
     assert 'load_stored_token' in launcher
     assert 'flock -n 9' in launcher
     assert 'KOMA_PAIRING_LOCK_HELD=1' in launcher
-    assert 'main.py --pair-only' in launcher
+    assert 'main.py" --pair-only' in launcher
+    assert 'flock -n 8' in launcher
+    assert '/current' in launcher
     assert 'systemctl --user start koma-print-agent.service' in launcher
 
 

@@ -3,9 +3,11 @@ import datetime
 import pytest
 from fastapi.testclient import TestClient
 
+from app.application.printing import PrintingApplicationService, UniversalPrintingError
 from app.database import Base, SessionLocal, current_restaurante_id, engine
 from app.main import app
 from app.models import (
+    CaixaTurno,
     Categoria,
     Comanda,
     ConfiguracaoRestaurante,
@@ -345,3 +347,105 @@ def test_scheduled_order_prints_on_arrival_with_local_time_and_no_duplicate_at_a
         assert release_due_scheduled_orders_in_session(db, restaurante_id=TENANT_ID) == 1
         db.commit()
         assert db.query(PrintJob).filter(PrintJob.restaurante_id == TENANT_ID).count() == 1
+
+
+def _pending_pickup(monkeypatch):
+    monkeypatch.setattr('app.routes.orders._agendar_notificacao_whatsapp_status', lambda *a, **kw: None)
+    with SessionLocal(restaurante_id=TENANT_ID) as db:
+        db.add(CaixaTurno(restaurante_id=TENANT_ID, aberto_por_id=USER_ID, saldo_inicial=0, status="aberto"))
+        order = db.get(Comanda, COMMAND_ID)
+        order.delivery_status = "pendente"
+        order.lancamentos[0].status = "pendente"
+        db.commit()
+
+
+def _accept():
+    return client.put(f"/comandas/{COMMAND_ID}/delivery/status",
+        params={"status_novo": "producao"}, headers=_headers())
+
+
+def test_pickup_accept_to_claim_ack_history(monkeypatch):
+    _pending_pickup(monkeypatch)
+    accepted = _accept()
+    assert accepted.status_code == 200, accepted.text
+    [job] = _jobs()
+    assert job.status == "pending" and job.document_type == "producao"
+    assert "ÁGUA DE COCO" in job.payload_text
+    assert _accept().status_code == 200
+    assert [item.id for item in _jobs()] == [job.id]
+
+    registered = client.post("/api/print-agents/register", headers=_headers(),
+                            json={"agent_id":"ephemeral-closure-agent","is_primary":True})
+    assert registered.status_code == 200, registered.text
+    auth = {"X-Agent-Token": registered.json()["agent_token"]}
+    heartbeat = client.post("/api/print-agents/heartbeat", headers=auth, json={
+        "diagnostics": {"adapter":"linux", "platform":"linux", "default_printer":"QA-spooler",
+                        "printers":[{"name":"QA-spooler","connection":"usb","available":True,
+                                     "present":True,"configured":True,"is_default":True}]}
+    })
+    assert heartbeat.status_code == 200, heartbeat.text
+    claimed = client.post('/api/print-agents/jobs/claim-batch', headers=auth)
+    assert claimed.status_code == 200, claimed.text
+    assert [item["id"] for item in claimed.json()] == [job.id], claimed.text
+    acknowledged = client.post('/api/print-agents/jobs/complete-batch', headers=auth,
+            json={"jobs":[{"job_id":job.id,"printer_name":"QA-spooler"}]})
+    assert acknowledged.status_code == 200, acknowledged.text
+    assert acknowledged.json()["confirmed_job_ids"] == [job.id]
+    monitor = client.get('/api/print-agents/monitor', headers=_headers())
+    assert monitor.status_code == 200, monitor.text
+    [history_job] = [item for item in monitor.json()["history_jobs"] if item["id"] == job.id]
+    assert history_job["display_status"] == "spooler_accepted"
+    assert history_job["physical_confirmation"] == "not_available"
+    assert all(item["id"] != job.id for item in monitor.json()["queue_jobs"])
+
+
+@pytest.mark.parametrize("partial_job", [False, True])
+def test_first_accept_transient_core_failure_recovers_one_job(monkeypatch, partial_job):
+    _pending_pickup(monkeypatch)
+    real = PrintingApplicationService.request_print
+    calls = []
+    partial_ids = []
+
+    def injected_print(db, intent):
+        calls.append(intent)
+        if len(calls) == 1:
+            if partial_job:
+                partial_ids.extend(job.id for job in real(db, intent))
+                assert len(partial_ids) == 1
+            raise UniversalPrintingError("QA: falha transitória isolada", status_code=500)
+        return real(db, intent)
+    monkeypatch.setattr(PrintingApplicationService, "request_print", staticmethod(injected_print))
+
+    accepted = _accept()
+    assert accepted.status_code == 200, accepted.text
+    [job] = _jobs()
+    assert job.status == "pending" and job.id not in partial_ids
+    assert accepted.json()["impressao_primeira_via_falhou"] is False
+    repeated = _accept()
+    assert repeated.status_code == 200, repeated.text
+    assert len(calls) == 2
+    assert [item.id for item in _jobs()] == [job.id]
+
+
+
+@pytest.mark.parametrize(("status_code", "expected_attempts"), [(400, 1), (500, 2)])
+def test_failed_first_accept_print_is_explicit_but_order_continues(
+    monkeypatch, status_code, expected_attempts,
+):
+    _pending_pickup(monkeypatch)
+    calls = []
+
+    def unavailable(db, intent):
+        calls.append(intent)
+        raise UniversalPrintingError("QA: falha persistente isolada", status_code=status_code)
+
+    monkeypatch.setattr(PrintingApplicationService, "request_print", staticmethod(unavailable))
+    accepted = _accept()
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["impressao_primeira_via_falhou"] is True
+    with SessionLocal(restaurante_id=TENANT_ID) as db:
+        assert db.get(Comanda, COMMAND_ID).delivery_status in {"aceito", "producao"}
+    assert _jobs() == []
+    assert len(calls) == expected_attempts
+    assert _accept().status_code == 200
+    assert len(calls) == expected_attempts, "Replay must not print an already accepted order."
