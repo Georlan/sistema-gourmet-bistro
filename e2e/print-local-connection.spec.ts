@@ -403,6 +403,26 @@ test('queue shows pending jobs and retries only the selected failed document', a
   await expect(page.getByText('A fila local da impressora não aceitou o cupom.', { exact: false }).first()).toBeVisible();
 });
 
+test('waiting for the first monitor read is not a queue or history error', async ({ page }) => {
+  await setup(page, 'denied');
+  let unblock!: () => void;
+  const held = new Promise<void>(resolve => { unblock = resolve; });
+  await page.route('**/api/print-agents/monitor?*', async route => {
+    await held;
+    await route.fulfill({ json: monitor });
+  });
+  await page.reload();
+  try {
+    await expect(page.getByText('Consultando fila de impressão…', { exact: true })).toBeVisible();
+    await expect(page.getByText('Consultando impressões de hoje…', { exact: true })).toBeVisible();
+    await expect(page.getByText('Fila não disponível', { exact: true })).toHaveCount(0);
+  } finally {
+    unblock();
+  }
+  await expect(page.getByText('Nenhum trabalho aguardando', { exact: true })).toBeVisible();
+  await expect(page.getByText('Nenhum trabalho registrado hoje', { exact: true })).toBeVisible();
+});
+
 test('missing monitor data is never presented as an empty queue or history', async ({ page }) => {
   const { writes } = await setup(page, 'denied');
   await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ status: 503, json: {} }));
