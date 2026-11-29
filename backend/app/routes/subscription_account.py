@@ -89,6 +89,13 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
     }
 
 
+@router.get('/access-policy')
+def current_access_policy(user=Depends(administrator), db=Depends(get_db)):
+    from ..services.delinquency_policy import evaluate_tenant_access_policy
+
+    return evaluate_tenant_access_policy(db, int(user.restaurante_id))
+
+
 @router.get('/plan-change/current')
 def current_plan_change(user=Depends(administrator), db=Depends(get_db)):
     change = (

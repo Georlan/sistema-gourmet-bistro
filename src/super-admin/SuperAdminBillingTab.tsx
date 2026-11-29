@@ -1,5 +1,6 @@
 import React from "react";
 import { SuperAdminFinance } from "./SuperAdminFinance";
+import { SuperAdminAsaasBillingPanel } from "./SuperAdminAsaasBillingPanel";
 import { SuperAdminFoundersPanel } from "./SuperAdminFoundersPanel";
 import { CommercialModulesCatalog } from "../components/assinatura/CommercialModulesCatalog";
 import {
@@ -28,6 +29,7 @@ export function SuperAdminBillingTab({
   return (
     <div className="space-y-6">
       <SuperAdminFinance tenants={tenants} />
+      <SuperAdminAsaasBillingPanel />
       <SuperAdminFoundersPanel tenants={tenants} />
       <CommercialModulesCatalog />
       <details>
