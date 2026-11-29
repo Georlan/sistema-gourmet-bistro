@@ -324,7 +324,16 @@ function isMobileClientDevice(): boolean {
   );
 }
 
-export function PrintMonitorPanel({
+export function PrintMonitorPanel(props: PrintMonitorPanelProps) {
+  // Remount on tenant/auth changes: an A → B → A switch must invalidate even
+  // the old A callbacks, not just responses from B.
+  const scope = JSON.stringify([props.apiBaseUrl, Object.entries(props.authHeaders)
+    .map(([name, value]) => [name.toLowerCase(), value] as const)
+    .sort(([a], [b]) => a.localeCompare(b))]);
+  return <ScopedPrintMonitorPanel key={scope} {...props} connectionScope={scope} />;
+}
+
+function ScopedPrintMonitorPanel({
   isWsConnected = false,
   apiBaseUrl,
   authHeaders,
@@ -332,24 +341,30 @@ export function PrintMonitorPanel({
   testInProgress = false,
   children,
   setupSlot,
-  advancedTestsSlot
-}: PrintMonitorPanelProps) {
+  advancedTestsSlot,
+  connectionScope,
+}: PrintMonitorPanelProps & { connectionScope: string }) {
   const isMobileClient = isMobileClientDevice();
-  const authorization = authHeaders.Authorization || authHeaders.authorization || '';
-  // The tenant can change under the same admin login: include all auth/context
-  // headers so pending local discovery from another restaurant is discarded.
-  const connectionScope = `${apiBaseUrl}|${Object.entries(authHeaders)
-    .map(([name, value]) => `${name.toLowerCase()}:${value}`)
-    .sort()
-    .join('|')}`;
-  const activeScopeRef = useRef(connectionScope); activeScopeRef.current = connectionScope;
+  const activeScopeRef = useRef(connectionScope);
+  const monitorRequestRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    activeScopeRef.current = connectionScope;
+    return () => {
+      activeScopeRef.current = '';
+      const request = monitorRequestRef.current;
+      monitorRequestRef.current = null;
+      request?.abort();
+    };
+  }, [connectionScope]);
   const [monitorSnapshot, setMonitorSnapshot] = useState<{ scope: string; data: PrintMonitorResponse } | null>(null);
   const monitorData = monitorSnapshot?.scope === connectionScope ? monitorSnapshot.data : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionMessage, setActionMessage] = useState('');
   const [actionSuccessful, setActionSuccessful] = useState<boolean | null>(null);
+  const requestingCommandRef = useRef(false);
   const [pendingCommandId, setPendingCommandId] = useState<string | null>(null);
+  const [expiredCommandId, setExpiredCommandId] = useState<string | null>(null);
   const [startingAgent, setStartingAgent] = useState(false);
   const startingAgentRef = useRef(false);
   const [reprintingId, setReprintingId] = useState<string | null>(null);
@@ -387,39 +402,43 @@ export function PrintMonitorPanel({
     || agent.agent_id === monitorData?.summary?.primary_agent_id) || null;
   const connectionNeedsPermission = localConnection.status === 'permission_prompt' || localConnection.status === 'permission_denied';
 
-  const loadMonitor = useCallback(async (showLoading = false) => {
-    if (showLoading) setLoading(true);
+  const loadMonitor = useCallback(async () => {
+    const request = new AbortController();
+    monitorRequestRef.current = request;
+    const timeout = window.setTimeout(() => request.abort(), 10_000);
+    const ownsRequest = () => monitorRequestRef.current === request
+      && activeScopeRef.current === connectionScope;
     try {
-      const response = await fetch(
-        `${apiBaseUrl}/api/print-agents/monitor?limit=20`,
-        { headers: authHeaders }
-      );
-      const data = await response.json().catch(() => null);
-      if (activeScopeRef.current !== connectionScope) return;
-      if (!response.ok) {
+      const response = await fetch(`${apiBaseUrl}/api/print-agents/monitor?limit=20`, {
+        headers: authHeaders,
+        signal: request.signal,
+      });
+      const data = await response.json();
+      if (!ownsRequest() || request.signal.aborted) return;
+      if (!response.ok || !data?.summary || !Array.isArray(data.agents)) {
         throw new Error('Não foi possível consultar a impressão.');
       }
       setMonitorSnapshot({ scope: connectionScope, data: data as PrintMonitorResponse });
       setError('');
-    } catch (requestError) {
-      if (activeScopeRef.current !== connectionScope) return;
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : 'Não foi possível consultar a impressão.'
-      );
+    } catch {
+      if (ownsRequest()) setError('Não foi possível consultar a impressão.');
     } finally {
-      if (activeScopeRef.current === connectionScope) setLoading(false);
+      window.clearTimeout(timeout);
+      if (ownsRequest()) {
+        monitorRequestRef.current = null;
+        setLoading(false);
+      }
     }
-  }, [apiBaseUrl, authorization, connectionScope]);
+  // connectionScope includes the API origin and every header; a new object
+  // with the same values must not restart the coordinator.
+  }, [apiBaseUrl, connectionScope]);
 
-  const reconcileMonitor = useCallback(() => loadMonitor(false), [loadMonitor]);
-  useIdleReconciliation({
+  const refreshMonitor = useIdleReconciliation({
     isWsConnected,
     eventName: 'koma_print_monitor_refresh',
     // An offline agent cannot emit an event: preserve freshness of its status.
     healthyIntervalMs: 30_000,
-    refresh: reconcileMonitor,
+    refresh: loadMonitor,
   });
 
   const localAgents = useMemo(
@@ -446,43 +465,42 @@ export function PrintMonitorPanel({
   const usbSearchUiTimeoutMs = (
     (monitorData?.command_timeout_seconds || 45) + 5
   ) * 1_000;
-  const hasPendingCommand = Boolean(activePendingCommand?.command);
+  const activeCommandId = activePendingCommand?.command?.id || null;
+  const commandId = pendingCommandId || activeCommandId;
   const pendingCommandAction = activePendingCommand?.command?.action || null;
-  const commandRunning = Boolean(
-    hasPendingCommand
-    && pendingCommandAgeMs <= usbSearchUiTimeoutMs
-  );
+  const commandRunning = Boolean(commandId && commandId !== expiredCommandId);
 
   useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void loadMonitor(false);
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('focus', handleVisibility);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('focus', handleVisibility);
-    };
-  }, [loadMonitor]);
-
-  useEffect(() => {
-    if (!hasPendingCommand && !pendingCommandId) return;
+    if (!commandRunning || !commandId) return;
+    // Keep the fast USB/Bluetooth fallback, but use the SAME monitor GET
+    // coordinator as focus, visibility, WebSocket and post-action refreshes.
     const intervalId = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      void loadMonitor(false);
+      if (!document.hidden) refreshMonitor();
     }, 1_500);
     return () => window.clearInterval(intervalId);
-  }, [hasPendingCommand, loadMonitor, pendingCommandId]);
+  }, [commandRunning, commandId, refreshMonitor]);
 
+  const requestedAgeMs = activeCommandId === commandId ? pendingCommandAgeMs : 0;
+  // Keep the elapsed-time deadline for the same command while snapshots change.
+  const commandDeadlineRef = useRef<{ id: string; at: number } | null>(null);
   useEffect(() => {
-    const activeId = activePendingCommand?.command?.id || null;
-    if (!pendingCommandId && activeId) {
-      setPendingCommandId(activeId);
+    if (!commandRunning || !commandId) {
+      commandDeadlineRef.current = null;
+      return;
     }
-  }, [activePendingCommand, pendingCommandId]);
+    const serverDeadline = performance.now() + Math.max(0, usbSearchUiTimeoutMs - requestedAgeMs);
+    const at = commandDeadlineRef.current?.id === commandId
+      ? Math.min(commandDeadlineRef.current.at, serverDeadline)
+      : serverDeadline;
+    commandDeadlineRef.current = { id: commandId, at };
+    const timer = window.setTimeout(() => {
+      setExpiredCommandId(commandId);
+      setPendingCommandId(current => current === commandId ? null : current);
+      setActionMessage('O comando de impressão não respondeu dentro do prazo.');
+      setActionSuccessful(false);
+    }, Math.max(0, at - performance.now()));
+    return () => window.clearTimeout(timer);
+  }, [commandRunning, commandId, requestedAgeMs, usbSearchUiTimeoutMs]);
 
   useEffect(() => {
     if (!monitorData) return;
@@ -501,27 +519,18 @@ export function PrintMonitorPanel({
         - (parseBackendTimestamp(latestResult.completed_at)?.getTime() ?? 0)
       ) <= 120_000
     );
-    const completed = pendingCommandId
-      ? completedResults.find(result => result.id === pendingCommandId)
-      : latestResultIsRecent
+    const completed = commandId
+      ? completedResults.find(result => result.id === commandId && result.id !== expiredCommandId)
+      : latestResultIsRecent && latestResult?.id !== expiredCommandId
         ? latestResult
         : null;
     if (!completed) return;
     setActionMessage(completed.message);
     setActionSuccessful(completed.success);
     setPendingCommandId(null);
-  }, [localAgents, monitorData, pendingCommandId]);
+  }, [localAgents, monitorData, commandId, expiredCommandId]);
 
-  useEffect(() => {
-    if (!hasPendingCommand || commandRunning) return;
-    setActionMessage(
-      pendingCommandAction === 'test_bluetooth'
-        ? 'O teste Bluetooth não respondeu dentro do prazo e foi encerrado.'
-        : 'A busca USB não respondeu dentro do prazo e foi encerrada.'
-    );
-    setActionSuccessful(false);
-    setPendingCommandId(null);
-  }, [commandRunning, hasPendingCommand, pendingCommandAction]);
+
 
   const queueTotal = useMemo(() => {
     if (!monitorData?.summary) return 0;
@@ -699,7 +708,8 @@ export function PrintMonitorPanel({
     agentId?: string,
     printer?: DetectedPrinter
   ) => {
-    if (pendingCommandId || commandRunning) return;
+    if (requestingCommandRef.current || pendingCommandId || commandRunning) return;
+    requestingCommandRef.current = true;
     setActionMessage('');
     setActionSuccessful(null);
     try {
@@ -723,23 +733,25 @@ export function PrintMonitorPanel({
         }
       );
       const data = await response.json().catch(() => null);
+      if (activeScopeRef.current !== connectionScope) return;
       if (!response.ok) {
         throw new Error(
           friendlyUsbConnectionError(response.status, data?.detail)
         );
       }
-      setError('');
       setPendingCommandId(data?.command?.id || null);
       setActionMessage('Procurando a impressora no USB…');
-      await loadMonitor(false);
+      refreshMonitor();
     } catch (requestError) {
+      if (activeScopeRef.current !== connectionScope) return;
       setActionSuccessful(false);
       setActionMessage(
         requestError instanceof Error
           ? requestError.message
           : 'Não foi possível procurar a impressora USB.'
       );
-      setError('');
+    } finally {
+      requestingCommandRef.current = false;
     }
   };
 
@@ -747,7 +759,8 @@ export function PrintMonitorPanel({
     agentId: string,
     printer: DetectedPrinter
   ) => {
-    if (pendingCommandId || commandRunning) return;
+    if (requestingCommandRef.current || pendingCommandId || commandRunning) return;
+    requestingCommandRef.current = true;
     setActionMessage('');
     setActionSuccessful(null);
     try {
@@ -767,23 +780,25 @@ export function PrintMonitorPanel({
         }
       );
       const data = await response.json().catch(() => null);
+      if (activeScopeRef.current !== connectionScope) return;
       if (!response.ok) {
         throw new Error(
           data?.detail || 'Não foi possível iniciar o teste Bluetooth.'
         );
       }
-      setError('');
       setPendingCommandId(data?.command?.id || null);
       setActionMessage('Enviando teste para a impressora Bluetooth…');
-      await loadMonitor(false);
+      refreshMonitor();
     } catch (requestError) {
+      if (activeScopeRef.current !== connectionScope) return;
       setActionSuccessful(false);
       setActionMessage(
         requestError instanceof Error
           ? requestError.message
           : 'Não foi possível testar a impressora Bluetooth.'
       );
-      setError('');
+    } finally {
+      requestingCommandRef.current = false;
     }
   };
 
@@ -843,10 +858,11 @@ export function PrintMonitorPanel({
     }
 
     window.setTimeout(() => {
+      if (activeScopeRef.current !== connectionScope) return;
       startingAgentRef.current = false;
       setStartingAgent(false);
       void localConnection.refresh();
-      void loadMonitor(false);
+      refreshMonitor();
     }, 3_000);
   };
 
@@ -875,13 +891,12 @@ export function PrintMonitorPanel({
         throw new Error(data?.detail || 'Não foi possível solicitar a reimpressão.');
       }
       if (activeScopeRef.current !== connectionScope) return;
-      setError('');
       setReprintFeedback(data?.status === 'already_queued' || data?.status === 'already_requested'
         ? 'Essa impressão já foi solicitada. Nenhuma cópia extra foi enviada.'
         : data?.status === 'created'
           ? 'Segunda via solicitada. Veja o andamento na fila acima.'
           : 'A resposta não confirmou a segunda via. Confira a fila antes de tentar novamente.');
-      await loadMonitor(false);
+      refreshMonitor();
     } catch (requestError) {
       if (activeScopeRef.current !== connectionScope) return;
       setReprintFeedback(
@@ -915,7 +930,7 @@ export function PrintMonitorPanel({
       }
       setActionSuccessful(true);
       setActionMessage(`${agentId} agora é a impressora principal do restaurante.`);
-      await loadMonitor(false);
+      refreshMonitor();
     } catch (requestError) {
       setActionSuccessful(false);
       setActionMessage(
@@ -963,7 +978,7 @@ export function PrintMonitorPanel({
       setActionSuccessful(true);
       const recoveredCount = data?.retried_job_ids?.length || 0;
       setActionMessage(recoveredCount === 1 ? '1 impressão voltou para a fila.' : `${recoveredCount} impressões voltaram para a fila.`);
-      await loadMonitor(false);
+      refreshMonitor();
     } catch (requestError) {
       setActionSuccessful(false);
       setActionMessage(
@@ -1254,7 +1269,7 @@ export function PrintMonitorPanel({
           </div>
         </section>
 
-        {error && <p role="alert" className="rounded-xl koma-badge-danger px-4 py-2 text-sm sm:px-5">{error}</p>}
+        {error && <p role="alert" className="rounded-xl koma-badge-danger px-4 py-2 text-sm sm:px-5">{error}{monitorData ? ' Mostrando a última informação recebida.' : ''}</p>}
         {actionMessage && (
           <p role={actionSuccessful === false ? 'alert' : 'status'} className={`rounded-xl px-4 py-2 text-sm sm:px-5 ${
             actionSuccessful === false ? 'koma-badge-danger' : actionSuccessful ? 'koma-badge-success' : 'koma-badge-info'

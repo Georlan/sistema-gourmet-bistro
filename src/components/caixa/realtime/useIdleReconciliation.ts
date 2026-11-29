@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { orderUpdateAffects } from '../../../utils/orderUpdate';
 import { createIdleReconciliation } from './idleReconciliation';
 
@@ -40,4 +40,5 @@ export function useIdleReconciliation({ enabled = true, isWsConnected, eventName
     };
   }, [enabled, eventName, refresh, healthyIntervalMs]);
   useEffect(() => { controllerRef.current?.setConnected(isWsConnected); }, [isWsConnected]);
+  return useCallback(() => controllerRef.current?.invalidate(), []);
 }
