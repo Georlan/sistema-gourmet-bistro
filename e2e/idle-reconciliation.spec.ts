@@ -24,7 +24,7 @@ test('real histories and monitor: idle savings, event bursts, offline and cleanu
   // Advance the fake 60s only after the monitor rendered the first response,
   // otherwise the periodic timer may not exist yet under Playwright clock.
   await expect(page.getByRole('region', { name: 'Fila de impressão' })).toContainText('Nenhum trabalho aguardando');
-  await page.clock.runFor(60_000);
+  await page.clock.fastForward(60_000);
   expect(calls.pickup).toBe(1); expect(calls.courier).toBe(1);
   await expect.poll(() => calls.monitor).toBeGreaterThanOrEqual(2);
   const monitorBaseline = calls.monitor;
@@ -37,12 +37,12 @@ test('real histories and monitor: idle savings, event bursts, offline and cleanu
   await page.getByRole('button', {name:'Toggle realtime'}).click();
   await page.clock.runFor(250);
   await expect.poll(() => calls).toEqual({pickup:3,courier:3,monitor:monitorBaseline+2});
-  await page.clock.runFor(30_000);
+  await page.clock.fastForward(30_000);
   await expect.poll(() => calls).toEqual({pickup:4,courier:4,monitor:monitorBaseline+3});
   await page.getByRole('button', {name:'Toggle realtime'}).click();
   await page.clock.runFor(250);
   await expect.poll(() => calls).toEqual({pickup:5,courier:5,monitor:monitorBaseline+4});
-  await page.clock.runFor(30_000);
+  await page.clock.fastForward(30_000);
   await expect.poll(() => calls).toEqual({pickup:5,courier:5,monitor:monitorBaseline+5});
   await page.getByRole('button', {name:'Unmount'}).click();
   await page.clock.runFor(600_000); expect(calls).toEqual({pickup:5,courier:5,monitor:monitorBaseline+5});
