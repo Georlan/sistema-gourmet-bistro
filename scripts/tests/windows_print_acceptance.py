@@ -1,0 +1,391 @@
+"""Opt-in Windows scheduler acceptance. No restaurant, physical printer, or production backend."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections import Counter, deque
+from contextlib import ExitStack, contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[2]
+TOKEN = "koma_ag_windows_acceptance_fixture_not_a_real_token"
+PREFIX = "/api/print-agents/"
+OLD, NEW, REJECTED, EXITED = ("2099.01.01.1", "2099.01.01.2", "2099.01.01.3", "2099.01.01.4")
+AGENT_ID = "koma-agent-gh-windows-synthetic"
+
+
+class State:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.pending = deque()
+        self.accepts = Counter()
+        self.denials = Counter()
+        self.claims = Counter()
+        self.completions = Counter()
+        self.reject = {REJECTED}
+        self.unexpected_paths = []
+
+    def enqueue(self, key):
+        with self.lock:
+            self.pending.append(
+                {"id": key, "idempotency_key": key, "destination": "PADRAO",
+                 "document_type": "PRODUCAO", "payload_text": f"Fixture {key}"}
+            )
+
+    def count(self, group, key):
+        with self.lock:
+            return getattr(self, group)[key]
+
+    def respond(self, method, path, headers, body):
+        if headers.get("X-Agent-Token") != TOKEN:
+            return 401, {"synthetic": True}
+        version = headers.get("User-Agent", "").removeprefix("KomaPrintAgent/")
+        with self.lock:
+            if method == "POST" and path == PREFIX + "heartbeat":
+                if version in self.reject:
+                    self.denials[version] += 1
+                    return 503, {"synthetic": True}
+                diagnostics = body.get("diagnostics", {})
+                if diagnostics.get("agent_version") == version:
+                    self.accepts[version] += 1
+                return 200, {"status": "ok"}
+            if method == "POST" and path == PREFIX + "jobs/claim-batch":
+                self.claims[version] += 1
+                return 200, [self.pending.popleft()] if self.pending else []
+            if method == "POST" and path == PREFIX + "jobs/complete-batch":
+                keys = [entry["job_id"] for entry in body["jobs"]]
+                self.completions.update((version, key) for key in keys)
+                return 200, {"confirmed_job_ids": keys}
+            if method == "GET" and path == PREFIX + "events":
+                # Deliberately exercise normal HTTP polling fallback.
+                return 404, {}
+            self.unexpected_paths.append((method, path))
+            return 404, {}
+
+
+@contextmanager
+def loopback_backend():
+    state = State()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.handle_fixture("GET")
+
+        def do_POST(self):
+            self.handle_fixture("POST")
+
+        def handle_fixture(self, method):
+            size = int(self.headers.get("Content-Length", 0))
+            if size > 40_000:
+                self.send_error(413)
+                return
+            body = json.loads(self.rfile.read(size)) if size else {}
+            status, payload = state.respond(method, urlsplit(self.path).path, self.headers, body)
+            encoded = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            try:
+                self.wfile.write(encoded)
+            except (ConnectionResetError, BrokenPipeError):
+                pass  # A restart can retire a request before reading a harmless response.
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield state, f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+def run_ps(script, *, timeout=45, check=True):
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+         "-Command", "$ErrorActionPreference = 'Stop'; " + script],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+    )
+    if check and result.returncode:
+        raise AssertionError(f"PowerShell exit {result.returncode}\n{result.stdout}\n{result.stderr}")
+    return result
+
+
+def quote(path):
+    return "'" + str(path).replace("'", "''") + "'"
+
+
+TASK_LOOKUP = "$t = Get-ScheduledTask -TaskName KomaPrintAgent -ErrorAction SilentlyContinue"
+
+
+def task():
+    result = run_ps(
+        TASK_LOOKUP + "; if ($t) { @{ state = [string]$t.State; executable = [string]$t.Actions[0].Execute } | ConvertTo-Json -Compress }"
+    )
+    if not result.stdout.strip():
+        return None
+    info = json.loads(result.stdout)
+    return [info["state"], info["executable"]]
+
+
+def instances():
+    result = run_ps(
+        "$s = New-Object -ComObject Schedule.Service; $s.Connect(); "
+        r"$s.GetFolder('\').GetTask('KomaPrintAgent').GetInstances(0).Count"
+    )
+    return int(result.stdout.strip())
+
+
+def wait_for(label, test, seconds=45):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        observed = test()
+        if observed:
+            return observed
+        time.sleep(0.35)
+    raise AssertionError(f"Timeout aguardando: {label} ({seconds}s)")
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+
+
+def fresh_status(path, version, after, state="connected"):
+    value = read_json(path)
+    return (value.get("schema") == 1 and value.get("state") == state
+            and value.get("version") == version
+            and float(value.get("last_contact_at") or 0) > after)
+
+
+def synthesize_package(archive, directory, fixture_url, version):
+    with ZipFile(archive) as wrapped:
+        wrapped.extractall(directory)
+
+    # The actual installer and worker logic are unchanged. Replace only the
+    # default API address and version so an absent config still cannot call
+    # production, and the test can distinguish the candidate from the old build.
+    config = directory / "print-agent" / "config.py"
+    source, changes = re.subn(
+        r'^    api_url: str = "[^"]+"$', f'    api_url: str = "{fixture_url}"',
+        config.read_text(encoding="utf-8"), flags=re.MULTILINE,
+    )
+    assert changes == 1
+    config.write_text(source, encoding="utf-8")
+
+    api = directory / "print-agent" / "api_client.py"
+    source, changes = re.subn(
+        r'^AGENT_VERSION = "[^"]+"$', f'AGENT_VERSION = "{version}"',
+        api.read_text(encoding="utf-8"), flags=re.MULTILINE,
+    )
+    assert changes == 1
+    api.write_text(source, encoding="utf-8")
+
+    if version == EXITED:
+        # Synthetic process that exits cleanly before heartbeat; the installer
+        # and scheduler paths stay real, and no queue is claimed on this path.
+        main = directory / "print-agent" / "main.py"
+        source = main.read_text(encoding="utf-8")
+        assert source.count("    sys.exit(main())") == 1
+        main.write_text(source.replace("    sys.exit(main())", "    sys.exit(0)"), encoding="utf-8")
+
+    # Even an accidental pairing path must not open a real site.
+    pairing = directory / "print-agent" / "pairing.py"
+    source = pairing.read_text(encoding="utf-8")
+    pairing.write_text(
+        re.sub(r"https://(?:[A-Za-z0-9-]+\.)+(?:app|br|com)", fixture_url, source),
+        encoding="utf-8",
+    )
+    return directory / "print-agent" / "install-windows.ps1"
+
+
+def launch(installer, *, update=False, fails=False):
+    script = f"& {quote(installer)}" + (" -Update" if update else "")
+    result = run_ps(script, timeout=180, check=not fails)
+    if fails and result.returncode == 0:
+        raise AssertionError("O instalador declarou sucesso quando deveria falhar")
+    return result
+
+
+def journal_row(journal, key):
+    if not journal.exists():
+        return None
+    with sqlite3.connect(journal.resolve().as_uri() + "?mode=ro", timeout=2, uri=True) as conn:
+        return conn.execute(
+            "SELECT idempotency_key,status,confirmed_backend FROM journal_jobs WHERE job_id=?", (key,)
+        ).fetchone()
+
+
+def stop_disposable_agent():
+    # Solely for this isolated fixture, after each synthetic queue is drained.
+    run_ps("Stop-ScheduledTask -TaskName KomaPrintAgent")
+    wait_for("Agendador Ready", lambda: (task() or ["Missing"])[0] == "Ready")
+    assert instances() == 0
+
+
+def clean_disposable_agent(install, credentials):
+    if not install.exists() and not credentials.exists():
+        return
+    run_ps(
+        TASK_LOOKUP + "; if ($t) { "
+        "Stop-ScheduledTask -TaskName KomaPrintAgent -ErrorAction SilentlyContinue; "
+        "Unregister-ScheduledTask -TaskName KomaPrintAgent -Confirm:$false }; "
+        "Remove-Item -LiteralPath 'HKCU:\\Software\\Classes\\koma-print' "
+        "-Recurse -Force -ErrorAction SilentlyContinue; "
+        f"foreach ($p in @({quote(install)},{quote(credentials)})) {{ "
+        "if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop } }"
+    )
+
+
+def main():
+    for key, expected in {
+        "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
+        "RUNNER_OS": "Windows", "KOMA_PRINT_WINDOWS_ACCEPTANCE": "1", "PIP_NO_INDEX": "1",
+    }.items():
+        if os.environ.get(key) != expected:
+            raise RuntimeError(f"Teste permitido somente no runner descartável opt-in ({key})")
+    if sys.platform != "win32":
+        raise RuntimeError("O Agendador exige Windows nativo")
+    if not Path(os.environ["PIP_FIND_LINKS"]).is_dir():
+        raise RuntimeError("Wheelhouse local obrigatória")
+    # Test has no override or cleanup for another installation.
+    install = Path(os.environ["LOCALAPPDATA"]) / "KomaPrintAgent"
+    credentials = Path(os.environ["APPDATA"]) / "Koma" / "PrintAgent"
+    protocol = run_ps("Test-Path -LiteralPath 'HKCU:\\Software\\Classes\\koma-print'")
+    if task() or install.exists() or credentials.exists() or protocol.stdout.strip() != "False":
+        raise RuntimeError("Instalação/tarefa existente: teste abortado sem alterações")
+    injected_agent_env = [key for key in os.environ if key.upper().startswith("KOMA_")
+                          and key.upper() != "KOMA_PRINT_WINDOWS_ACCEPTANCE"]
+    if injected_agent_env:
+        raise RuntimeError("Fixture recebeu ambiente KOMA pré-configurado")
+    with ExitStack() as test:
+        tmp = test.enter_context(tempfile.TemporaryDirectory(prefix="koma-print-native-", dir=os.environ["RUNNER_TEMP"]))
+        backend, url = test.enter_context(loopback_backend())
+        sandbox = Path(tmp)
+        original_zip = sandbox / "candidate.zip"
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "package_print_agent.py"),
+                        "--output", str(original_zip)], check=True)
+        installers = {
+            version: synthesize_package(original_zip, sandbox / version, url, version)
+            for version in (OLD, NEW, REJECTED, EXITED)
+        }
+        output = sandbox / "tickets"
+        # Clean the scheduled task before closing loopback or deleting its
+        # workspace. The initial exact paths have already proven empty.
+        test.callback(clean_disposable_agent, install, credentials)
+        install.mkdir()
+        credentials.mkdir(parents=True)
+        config_file, token_file = install / "config.json", credentials / "credentials.json"
+        status_file, journal = credentials / "status.json", install / "journal.db"
+        marker = install / ".activation-pending.json"
+        write_json(config_file, {"api_url": url, "output_dir": str(output), "adapter": "file",
+                                 "poll_interval_seconds": 0.25, "heartbeat_interval_seconds": 5})
+        write_json(token_file, {"agent_token": TOKEN, "agent_id": AGENT_ID})
+        before_cfg, before_token = config_file.read_bytes(), token_file.read_bytes()
+
+        started = time.time()
+        launch(installers[OLD])
+        wait_for("heartbeat inicial da versão antiga", lambda: fresh_status(status_file, OLD, started))
+        assert backend.count("accepts", OLD) >= 1
+        original_task = task()
+        assert original_task and original_task[0] == "Running" and instances() == 1
+        assert Path(original_task[1]).is_relative_to(install)
+        run_ps("Start-ScheduledTask -TaskName KomaPrintAgent")
+        assert instances() == 1  # IgnoreNew on the real task, not a mock.
+        print("PASS: instalação a partir do ZIP, execução em tarefa real e heartbeat localhost", flush=True)
+
+        backend.enqueue("old-ticket")
+        wait_for("primeiro cupom sintético", lambda: journal_row(journal, "old-ticket") == ("old-ticket", "printed", 1))
+        first_outputs = {p.name for p in output.glob("ticket_*.txt")}
+        assert len(first_outputs) == 1
+        assert "Fixture old-ticket" in (output / next(iter(first_outputs))).read_text(encoding="utf-8")
+
+        rejected_busy = launch(installers[NEW], update=True, fails=True)
+        assert "ainda pode estar processando cupons" in rejected_busy.stderr + rejected_busy.stdout
+        assert task() == original_task and instances() == 1 and not backend.count("accepts", NEW)
+        assert not marker.exists()
+        assert journal_row(journal, "old-ticket") == ("old-ticket", "printed", 1)
+        print("PASS: atualização ocupada recusada; tarefa anterior continuou ativa", flush=True)
+
+        stop_disposable_agent()
+        started = time.time()
+        launch(installers[NEW], update=True)
+        wait_for("heartbeat novo posterior à troca", lambda: fresh_status(status_file, NEW, started))
+        new_task = task()
+        assert new_task and new_task[0] == "Running" and new_task[1] != original_task[1] and instances() == 1
+        assert backend.count("accepts", NEW) >= 1 and not marker.exists()
+        assert config_file.read_bytes() == before_cfg and token_file.read_bytes() == before_token
+        assert journal_row(journal, "old-ticket") == ("old-ticket", "printed", 1)
+        print("PASS: troca ociosa com versão e heartbeat novos, preservando estado local", flush=True)
+
+        backend.enqueue("old-ticket")
+        wait_for("replay confirmado", lambda: backend.count("completions", (NEW, "old-ticket")) >= 1)
+        assert {p.name for p in output.glob("ticket_*.txt")} == first_outputs
+        backend.enqueue("new-ticket")
+        wait_for("cupom novo confirmado", lambda: journal_row(journal, "new-ticket") == ("new-ticket", "printed", 1))
+        assert len(list(output.glob("ticket_*.txt"))) == 2
+
+        stop_disposable_agent()
+        restarted = time.time()
+        run_ps("Start-ScheduledTask -TaskName KomaPrintAgent")
+        wait_for("heartbeat fresco após reinício da tarefa", lambda: fresh_status(status_file, NEW, restarted))
+        assert task() == new_task and instances() == 1
+        print("PASS: reinício da tarefa e deduplicação no diário. Sem reiniciar a VM.", flush=True)
+
+        stop_disposable_agent()
+        rollback = launch(installers[EXITED], update=True, fails=True)
+        assert "ainda nao confirmou conexao" in rollback.stdout + rollback.stderr
+        assert task() == ["Ready", new_task[1]] and instances() == 0 and not marker.exists()
+        restarted = time.time()
+        run_ps("Start-ScheduledTask -TaskName KomaPrintAgent")
+        wait_for("heartbeat da versão anterior após rollback", lambda: fresh_status(status_file, NEW, restarted))
+        assert task() == new_task and instances() == 1
+        print("PASS: candidato encerrou sem heartbeat; tarefa anterior restaurada e executada", flush=True)
+
+        stop_disposable_agent()
+        # Mesmo uma mensagem antiga da MESMA versão não pode validar a ativação.
+        stale = int(time.time()) - 60
+        write_json(status_file, {"schema": 1, "state": "connected", "version": REJECTED,
+                                 "updated_at": stale, "last_contact_at": stale})
+        no_contact = launch(installers[REJECTED], update=True, fails=True)
+        assert "ainda nao confirmou conexao" in no_contact.stdout + no_contact.stderr
+        assert backend.count("denials", REJECTED) >= 1 and backend.count("accepts", REJECTED) == 0
+        assert instances() == 1
+        assert read_json(marker).get("version") == REJECTED
+        frozen_task = task()
+        attempt = launch(installers[NEW], update=True, fails=True)
+        assert "ativacao anterior ficou sem confirmacao" in attempt.stdout + attempt.stderr
+        assert task() == frozen_task and instances() == 1
+        assert token_file.read_bytes() == before_token and config_file.read_bytes() == before_cfg
+        assert journal_row(journal, "old-ticket") == ("old-ticket", "printed", 1)
+        assert journal_row(journal, "new-ticket") == ("new-ticket", "printed", 1)
+        assert len(list(output.glob("ticket_*.txt"))) == 2
+        assert not backend.unexpected_paths, backend.unexpected_paths
+        print("PASS: heartbeat rejeitado não foi apresentado como atualização bem-sucedida", flush=True)
+    print("PASS: tarefas e dados sintéticos removidos. Não valida papel, pareamento comercial nem binário assinado.")
+
+
+if __name__ == "__main__":
+    main()
