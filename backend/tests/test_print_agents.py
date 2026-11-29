@@ -1213,6 +1213,102 @@ def test_register_and_reprint_stay_in_authenticated_tenant_2():
         current_restaurante_id.reset(tenant_token)
 
 
+def test_monitor_manual_reprint_coalesces_live_and_recent_copy_but_allows_later_copy():
+    client = TestClient(app)
+    headers = jwt_headers("2", 2, "admin")
+    path = "/api/print-agents/jobs/job-2001/reprint"
+
+    def request_copy(path_override=path):
+        response = client.post(path_override, headers=headers)
+        assert response.status_code == 200
+        return response.json()
+
+    first = request_copy()
+    assert first["status"] == "created"  # even while the automatic original is pending
+    assert first["new_job_id"] != "job-2001"
+    expected_reuse = {**first, "status": "already_queued"}
+    assert request_copy() == expected_reuse
+    tenant = current_restaurante_id.set(2)
+    try:
+        with TestingSessionLocal() as db:
+            original = db.get(PrintJob, "job-2001")
+            copy = db.get(PrintJob, first["new_job_id"])
+            assert original.status == "pending"
+            for attr in (
+                "restaurante_id", "document_type", "destination", "source_type",
+                "source_id", "payload_text",
+            ):
+                assert getattr(copy, attr) == getattr(original, attr)
+
+        for status in ("claimed", "printing", "printed"):
+            with TestingSessionLocal() as db:
+                copy = db.get(PrintJob, first["new_job_id"])
+                copy.status = status
+                if status == "printed":
+                    copy.printed_at = datetime.datetime.now(datetime.timezone.utc)
+                db.commit()
+            assert request_copy() == expected_reuse
+
+        # Selecting the fresh copy directly must not bypass the cooldown.
+        manual_copy_path = f'/api/print-agents/jobs/{first["new_job_id"]}/reprint'
+        assert request_copy(manual_copy_path) == expected_reuse
+        with TestingSessionLocal() as db:
+            copy = db.get(PrintJob, first["new_job_id"])
+            copy.printed_at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(
+                seconds=91,
+            )
+            db.commit()
+
+        later = request_copy(manual_copy_path)
+        assert later["status"] == "created"
+        assert later["new_job_id"] != first["new_job_id"]
+        assert request_copy() == {**later, "status": "already_queued"}
+        with TestingSessionLocal() as db:
+            assert db.query(PrintJob).filter(
+                PrintJob.restaurante_id == 2,
+                PrintJob.idempotency_key.startswith("reprint:"),
+            ).count() == 2
+    finally:
+        current_restaurante_id.reset(tenant)
+
+
+def test_monitor_manual_reprint_keeps_tenants_destinations_and_changed_payloads_distinct():
+    client = TestClient(app)
+    headers = jwt_headers("2", 2, "admin")
+    source_id = "cmd-2"
+    payload = "1x Pedido tenant 2"
+    for tenant, job_id, destination, content, key in (
+        (1, "other-tenant-manual-copy", "COZINHA", payload, "reprint:legacy:1"),
+        (2, "other-destination-original", "BAR", payload, "original:bar"),
+        (2, "other-content-original", "COZINHA", "2x Pedido tenant 2", "original:changed"),
+    ):
+        current_tenant = current_restaurante_id.set(tenant)
+        try:
+            with TestingSessionLocal() as db:
+                db.add(PrintJob(
+                    id=job_id, restaurante_id=tenant, document_type="ticket_cozinha",
+                    destination=destination, source_type="comanda", source_id=source_id,
+                    payload_text=content, idempotency_key=key, status="pending",
+                ))
+                db.commit()
+        finally:
+            current_restaurante_id.reset(current_tenant)
+
+    seen = set()
+    for job_id in ("job-2001", "other-destination-original", "other-content-original"):
+        path = f"/api/print-agents/jobs/{job_id}/reprint"
+        created = client.post(path, headers=headers)
+        assert created.status_code == 200
+        data = created.json()
+        assert data["status"] == "created"
+        assert data["new_job_id"] not in seen
+        seen.add(data["new_job_id"])
+
+        duplicate = client.post(path, headers=headers)
+        assert duplicate.status_code == 200
+        assert duplicate.json() == {**data, "status": "already_queued"}
+
+
 def test_print_monitor_reports_tenant_health_delays_and_spooler_state():
     now = datetime.datetime.now(datetime.timezone.utc)
     tenant_token = current_restaurante_id.set(2)

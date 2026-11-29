@@ -12,11 +12,11 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
-from app.database import Base
+from app.database import Base, current_restaurante_id
 from app.models import PrintJob, Restaurante
 from app.routes.print_agents import (
     CompleteJobItem, CompleteJobRequest, CompleteJobsRequest, FailJobRequest,
-    complete_job, complete_job_batch, fail_job,
+    complete_job, complete_job_batch, fail_job, request_reprint,
 )
 
 
@@ -120,6 +120,78 @@ def test_concurrent_failure_waits_for_durable_print_confirmation(batch):
             assert job.last_error is None
     finally:
         release_completion.set()
+        engine.dispose()
+        with admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        admin.dispose()
+
+
+
+def test_concurrent_monitor_reprint_only_creates_one_copy():
+    raw_url = os.getenv("PRINT_TEST_DATABASE_URL")
+    if not raw_url:
+        pytest.skip("Requires disposable local PostgreSQL print-test service")
+    url = make_url(raw_url)
+    assert url.host in {"localhost", "127.0.0.1"}
+    assert url.database == "koma_print_test"
+    schema = "print_reprint_" + uuid.uuid4().hex
+    admin = create_engine(url)
+    engine = create_engine(url, execution_options={"schema_translate_map": {None: schema}})
+    sessions = sessionmaker(bind=engine, autoflush=False)
+    both_requesting = threading.Barrier(2)
+    tenant_id = 99001
+
+    @event.listens_for(engine, "connect")
+    def local_search_path(connection, record):
+        with connection.cursor() as cursor:
+            cursor.execute(f'SET search_path TO "{schema}", public')
+        connection.commit()
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def synchronize_reprint_lock(connection, cursor, statement, parameters, context, many):
+        if "pg_advisory_xact_lock" in statement:
+            both_requesting.wait(timeout=5)
+
+    def reprint():
+        tenant_context = current_restaurante_id.set(tenant_id)
+        try:
+            with sessions() as db:
+                background = BackgroundTasks()
+                response = request_reprint("original-job", background, current_user=None, db=db)
+                return response, len(background.tasks)
+        finally:
+            current_restaurante_id.reset(tenant_context)
+
+    try:
+        with admin.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        Base.metadata.create_all(engine, tables=[Restaurante.__table__, PrintJob.__table__])
+        with sessions() as db:
+            db.add(Restaurante(id=tenant_id, nome="Disposable reprint regression", plano="pocket"))
+            db.flush()
+            db.add(PrintJob(
+                id="original-job", restaurante_id=tenant_id, document_type="fechamento",
+                destination="FECHAMENTO", source_type="mesa", source_id="1",
+                payload_text="Controlled reprint snapshot", status="pending",
+                idempotency_key="original-test-key",
+            ))
+            db.commit()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(reprint)
+            second = pool.submit(reprint)
+            results = dict(
+                (response["status"], (response["new_job_id"], scheduled))
+                for response, scheduled in (first.result(timeout=10), second.result(timeout=10))
+            )
+        assert set(results) == {"created", "already_queued"}
+        created_job_id, scheduled = results["created"]
+        assert scheduled == 1
+        assert results["already_queued"] == (created_job_id, 0)
+        with sessions() as db:
+            assert db.query(PrintJob.id).count() == 2
+            assert db.get(PrintJob, created_job_id).status == "pending"
+    finally:
         engine.dispose()
         with admin.begin() as connection:
             connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
