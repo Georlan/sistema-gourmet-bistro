@@ -77,7 +77,7 @@ def test_restore_allowlist_excludes_live_state_and_candidate_has_required_runtim
     assert names >= {"agent.py", "main.py", "retry_budget.py", "constraints.txt", "journal.py"}
     assert not ({"config.json", "credentials.json", "journal.db", "journal.db-wal", "agent.lock"} & names)
     assert all((ROOT / name).is_file() for name in names)
-    assert 'Register-ScheduledTask -TaskName $taskName -Xml $oldTaskXml' in script
+    assert r"Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Xml $oldTaskXml" in script
     assert '$restoreSafe = $false' in script
 
 
@@ -181,13 +181,14 @@ function Invoke-KomaFixturePreflight($source) {
 }
 function Get-ScheduledTask($TaskName, $ErrorAction) {
     $global:fixtureTrace.Add('GET')
-    [pscustomobject]@{State=$global:fixtureState}
+    [pscustomobject]@{TaskName='KomaPrintAgent'; TaskPath='\'; State=$global:fixtureState;
+      Principal=[pscustomobject]@{UserId=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}}
 }
-function Export-ScheduledTask($TaskName, $ErrorAction) {
+function Export-ScheduledTask($TaskName, $TaskPath, $ErrorAction) {
     $global:fixtureTrace.Add('EXPORT')
     '<fixture />'
 }
-function Disable-ScheduledTask($TaskName, $ErrorAction) {
+function Disable-ScheduledTask($TaskName, $TaskPath, $ErrorAction) {
     $global:fixtureTrace.Add('DISABLE')
     $global:fixtureState = 'Disabled'
 }
@@ -196,7 +197,7 @@ function New-ScheduledTaskTrigger([switch]$AtLogOn, $User) { 'trigger' }
 function New-ScheduledTaskSettingsSet($RestartCount, $RestartInterval, $ExecutionTimeLimit, $MultipleInstances,
     [switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries) { 'settings' }
 function New-ScheduledTaskPrincipal($UserId, $LogonType, $RunLevel) { 'principal' }
-function Register-ScheduledTask($TaskName, $Action, $Trigger, $Settings, $Principal, $Xml,
+function Register-ScheduledTask($TaskName, $TaskPath, $Action, $Trigger, $Settings, $Principal, $Xml,
     [switch]$Force, $ErrorAction) {
     if ($Xml) {
         if ($Xml -ne '<fixture />') { throw 'old task definition missing' }
@@ -206,7 +207,7 @@ function Register-ScheduledTask($TaskName, $Action, $Trigger, $Settings, $Princi
     }
     $global:fixtureState = 'Ready'
 }
-function Start-ScheduledTask($TaskName) {
+function Start-ScheduledTask($TaskName, $TaskPath) {
     $global:fixtureTrace.Add('START')
     $path = Join-Path (Join-Path $env:LOCALAPPDATA 'KomaPrintAgent') 'main.py'
     if ((Get-Content -Raw $path) -ne 'candidate code') { throw 'candidate never activated' }
@@ -255,7 +256,7 @@ def test_new_runtime_remains_available_to_windows_launcher_and_support():
 
 def test_activation_does_not_report_success_from_scheduler_alone():
     script = INSTALLER.read_text(encoding="utf-8")
-    assert 'Start-ScheduledTask -TaskName $taskName\n    $runtimeId = ' in script
+    assert r"Start-ScheduledTask -TaskName $taskName -TaskPath '\'" + "\n    $runtimeId = " in script
     assert script.index('Wait-KomaActivation $taskName $statusPath') < script.index('$activated = $true')
     assert script.index('Write-KomaActivationMarker $activationMarker') < script.index('Disable-ScheduledTask -TaskName')
     assert '[IO.File]::Move($temp, $markerPath)' in script
@@ -446,3 +447,70 @@ if (($global:trace -join ',') -cne $wanted) { throw "Undesired actions: $global:
         check=True, capture_output=True, text=True, timeout=20,
     )
     assert result.stdout.strip() == f"recovery-guard-ok {scenario}"
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        ("missing", "ABSENT"),
+        ("ready", "IDLE"),
+        ("disabled", "IDLE"),
+        ("running", "REFUSED"),
+        ("queued", "REFUSED"),
+        ("unknown", "REFUSED"),
+        ("off-root", "REFUSED"),
+        ("duplicate", "REFUSED"),
+        ("other-owner", "REFUSED"),
+        ("rpc-failure", "REFUSED"),
+    ],
+)
+def test_powershell_scheduler_lookup_does_not_treat_errors_as_missing(tmp_path, monkeypatch, scenario, expected):
+    shell = shutil.which("powershell.exe") or shutil.which("pwsh")
+    if not shell:
+        pytest.skip("PowerShell not installed in this environment")
+    monkeypatch.setenv("KOMA_POWERSHELL_TEST_INSTALLER", str(INSTALLER))
+    monkeypatch.setenv("KOMA_POWERSHELL_TEST_SCENARIO", scenario)
+    probe = r"""
+$ErrorActionPreference = 'Stop'
+$t = $null; $e = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile(
+    $env:KOMA_POWERSHELL_TEST_INSTALLER, [ref]$t, [ref]$e)
+if ($e.Count) { throw ($e | Out-String) }
+foreach ($name in @('Get-KomaLocalTask', 'Assert-KomaTaskIdle')) {
+    $fn = $ast.Find({ param($n)
+       $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name
+    }, $true)
+    if (-not $fn) { throw "Fixture cannot locate $name" }
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+$global:case = $env:KOMA_POWERSHELL_TEST_SCENARIO
+function Assert-KomaTaskOwner($task) {
+    if ($task.Principal.UserId -ne 'fixture-current') { throw 'different owner' }
+}
+function Get-ScheduledTask {
+    [CmdletBinding()]
+    param($TaskName)
+    if ($PSBoundParameters.ContainsKey('TaskName')) { throw 'Must enumerate successfully first' }
+    if ($global:case -eq 'rpc-failure') { Write-Error 'Scheduler RPC unavailable'; return }
+    [pscustomobject]@{TaskName='unrelated'; TaskPath='\'; State='Running'}
+    if ($global:case -eq 'missing') { return }
+    $root = if ($global:case -eq 'off-root') { '\Test\' } else { '\' }
+    $owner = if ($global:case -eq 'other-owner') { 'different' } else { 'fixture-current' }
+    $state = if ($global:case -in @('running','queued','unknown','disabled')) { $global:case } else { 'Ready' }
+    [pscustomobject]@{TaskName='KomaPrintAgent'; TaskPath=$root; State=$state;
+      Principal=[pscustomobject]@{UserId=$owner}}
+    if ($global:case -eq 'duplicate') {
+        [pscustomobject]@{TaskName='komaprintagent'; TaskPath='\Other\'; State='Ready'}
+    }
+}
+try {
+    $task = Get-KomaLocalTask 'KomaPrintAgent'
+    Assert-KomaTaskIdle $task
+    if ($null -eq $task) { 'ABSENT' } else { 'IDLE' }
+} catch { 'REFUSED' }
+"""
+    result = subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-Command", probe],
+        check=True, capture_output=True, text=True, timeout=15,
+    )
+    assert result.stdout.strip() == expected

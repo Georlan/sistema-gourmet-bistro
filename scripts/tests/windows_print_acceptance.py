@@ -15,6 +15,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +31,7 @@ class State:
         self.pending = deque()
         self.accepts = Counter()
         self.denials = Counter()
+        self.heartbeats = Counter()
         self.claims = Counter()
         self.completions = Counter()
         self.reject = {REJECTED}
@@ -52,6 +54,7 @@ class State:
         version = headers.get("User-Agent", "").removeprefix("KomaPrintAgent/")
         with self.lock:
             if method == "POST" and path == PREFIX + "heartbeat":
+                self.heartbeats[version] += 1
                 if version in self.reject:
                     self.denials[version] += 1
                     return 503, {"synthetic": True}
@@ -458,6 +461,8 @@ def main():
         print("PASS: atualização ocupada recusada; tarefa anterior continuou ativa", flush=True)
 
         stop_disposable_agent()
+        old_counts = (backend.count("claims", OLD), backend.count("heartbeats", OLD))
+        assert all(old_counts)
         started = time.time()
         interrupted = synthesize_package(original_zip, sandbox / "Windows interrupted candidate", url, NEW,
                                          halt_after_confirmation=True)
@@ -498,6 +503,22 @@ def main():
         backend.enqueue("new-ticket")
         wait_for("cupom novo confirmado", lambda: journal_row(journal, "new-ticket") == ("new-ticket", "printed", 1))
         assert len(list(output.glob("ticket_*.txt"))) == 2
+        assert (backend.count("claims", OLD), backend.count("heartbeats", OLD)) == old_counts
+        assert backend.count("completions", (NEW, "new-ticket")) == 1
+        assert instance_guids() == runtime_before and task() == new_task
+        old_executable = Path(original_task[1])
+        assert old_executable.is_file()  # Retained runtime is a rollback file, not a process.
+        backups = Path(new_task[1]).parents[2] / "backup"
+        task_xml = ElementTree.fromstring((backups / "scheduled-task.xml").read_text(encoding="utf-8-sig"))
+        saved_actions = task_xml.findall(".//{*}Exec/{*}Command")
+        assert len(saved_actions) == 1 and Path(saved_actions[0].text) == old_executable
+        old_actions = run_ps(
+            f"$old = {quote(old_executable)}; "
+            "@(Get-ScheduledTask -ErrorAction Stop | ForEach-Object { $_.Actions } | "
+            "Where-Object { $_.Execute -ieq $old }).Count"
+        )
+        assert old_actions.stdout.strip() == "0"
+        print("PASS: versao anterior parou heartbeat/claims; runtime mantido somente para rollback", flush=True)
 
         stop_disposable_agent()
         restarted = time.time()
