@@ -84,7 +84,15 @@ Extraia o ZIP e execute a partir da pasta que contém `print-agent/`:
 bash print-agent/install-linux.sh
 ```
 
-Para atualizar com um **novo ZIP** extraído:
+Para atualizar, use um **ZIP com suporte a Linux** e faça a troca numa janela de
+manutenção com a fila vazia e nenhuma impressão em andamento. O instalador
+recusa a troca se o serviço ainda estiver rodando; não force seu encerramento.
+
+```bash
+systemctl --user stop koma-print-agent.service
+```
+
+Extraia o novo pacote e execute:
 
 ```bash
 bash print-agent/install-linux.sh --update
@@ -98,8 +106,18 @@ bash print-agent/install-linux.sh --uninstall
 
 O instalador cria um virtualenv dedicado em
 `~/.local/share/koma-print-agent`, registra o serviço e preserva
-credenciais/configuração durante atualizações. `--purge` apaga esses dados
-locais e só deve ser usado quando isso for realmente solicitado.
+credenciais, configuração e journal durante atualizações. O novo código e
+as dependências são preparados fora da cópia em uso. A nova versão só
+consome a fila depois de confirmar contato com o KÔMA. Se falhar na
+ativação, o instalador restaura o serviço anterior após confirmar que o
+candidato parou. Se a preparação falhar antes da troca, a versão anterior
+continua disponível; caso você já a tenha parado, pode iniciá-la com
+`systemctl --user start koma-print-agent.service`.
+
+O runtime ativo fica em `~/.local/share/koma-print-agent/current`. Para
+diagnóstico, use o Python do runtime ativo com `main.py --status`. A opção
+`--purge` apaga os dados locais e só deve ser usada quando isso for
+realmente solicitado.
 
 ### Bluetooth no Linux
 

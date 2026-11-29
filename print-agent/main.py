@@ -2,6 +2,8 @@
 """Ponto de entrada do Kôma Print Agent multiplataforma."""
 
 import logging
+import os
+from pathlib import Path
 import sys
 
 from config import AgentConfig, parse_cli_args
@@ -41,6 +43,13 @@ def main() -> int:
     except AgentAlreadyRunning:
         print("[KÔMA] O conector já está aberto neste computador.")
         return 0
+
+
+def _activation_pending() -> bool:
+    # Only staged Linux installs set this; never remove the previous worker's
+    # local credential when the candidate has not been activated.
+    activation_file = os.getenv("KOMA_PRINT_ACTIVATION_FILE")
+    return bool(activation_file and not Path(activation_file).is_file())
 
 
 def run(config: AgentConfig, reporter=None) -> int:
@@ -83,7 +92,8 @@ def run(config: AgentConfig, reporter=None) -> int:
         except AgentAuthenticationError:
             from pairing import clear_stored_token
 
-            clear_stored_token(config.agent_token, config.config_path)
+            if not _activation_pending():
+                clear_stored_token(config.agent_token, config.config_path)
             config.agent_token = ""
             config.agent_token_source = ""
             if config.pair_only:
@@ -114,7 +124,8 @@ def run(config: AgentConfig, reporter=None) -> int:
         except AgentAuthenticationError:
             from pairing import clear_stored_token
 
-            clear_stored_token(config.agent_token, config.config_path)
+            if not _activation_pending():
+                clear_stored_token(config.agent_token, config.config_path)
             config.agent_token = ""
             config.agent_token_source = ""
             print(
