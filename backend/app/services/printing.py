@@ -25,6 +25,7 @@ from .order_item_composition import load_item_modifiers, uses_grouped_compositio
 from ..printer_service import ESC_BOLD_OFF, ESC_BOLD_ON, align_center, printer_service
 from ..timezone_utils import get_operational_now, to_operational_local_time
 from .plan_entitlements import ENTITLEMENT_PRINTING, has_plan_entitlement
+from .print_monitor_events import queue_print_monitor_update
 from .atendimentos import (
     AtendimentoError,
     ensure_atendimento_for_comanda,
@@ -569,6 +570,27 @@ def _printing_allowed(db: Session, restaurante_id: int) -> bool:
     )
 
 
+EXPLICIT_ORDER_REPRINT_KEY_PREFIX = "universal:reimpressao:intencao:"
+EXPLICIT_MONITOR_REPRINT_KEY_PREFIX = "reprint:intencao:"
+
+
+def lock_explicit_reprint_request(
+    db: Session, restaurante_id: int, action_key: str,
+) -> None:
+    """Serialize retransmissions of one action, not different intended copies."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            text(
+                "SELECT pg_advisory_xact_lock("
+                "hashtext(:namespace), hashtext(:action_identity))"
+            ),
+            {
+                "namespace": "koma_reprint_action",
+                "action_identity": f"{restaurante_id}:{action_key}",
+            },
+        )
+
+
 def enqueue_print_job(
     db: Session,
     *,
@@ -581,6 +603,7 @@ def enqueue_print_job(
     idempotency_key: str,
     printing_allowed: Optional[bool] = None,
     monitor_reprint: bool = False,
+    explicit_reprint: bool = False,
 ) -> Optional[PrintJob]:
     allowed = _printing_allowed(db, restaurante_id) if printing_allowed is None else printing_allowed
     if not allowed:
@@ -597,8 +620,9 @@ def enqueue_print_job(
     # automática sair ou após alteração/movimentação de itens. Coalesce
     # somente cópias idênticas da mesma reimpressão, sem suprimir documentos
     # distintos (p.ex., diferentes fragmentos de um pedido dividido).
-    if monitor_reprint or (
-        source_type.strip().casefold() == "reimpressao" and document_type == "producao"
+    if not explicit_reprint and (
+        monitor_reprint
+        or (source_type.strip().casefold() == "reimpressao" and document_type == "producao")
     ):
         if db.get_bind().dialect.name == "postgresql":
             # Serializa requisições concorrentes da mesma via/tenant, sem
@@ -669,6 +693,7 @@ def enqueue_print_job(
         if existing:
             return existing
         raise
+    queue_print_monitor_update(db, restaurante_id)
     return job
 
 

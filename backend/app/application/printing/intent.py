@@ -48,3 +48,4 @@ class PrintIntent:
     courier_name: Optional[str] = None
     quantity_added: int = 0
     idempotency_key: Optional[str] = None
+    explicit_reprint: bool = False

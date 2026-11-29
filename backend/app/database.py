@@ -41,6 +41,7 @@ def _close_revoked_websockets(session):
         from .websocket_manager import manager
         for restaurante_id, user_id in revoked:
             manager.revoke(restaurante_id, user_id)
+    session.info.pop("print_monitor_commit_tenants", None)
     pending = session.info.pop("operational_realtime_after_commit", [])
     if pending:
         from .websocket_manager import manager
@@ -56,14 +57,16 @@ def _discard_websocket_revocations(session):
     nested = session.get_nested_transaction()
     snapshots = session.info.get("commit_notification_savepoints", {})
     if nested in snapshots:
-        outbox, revocations, broadcasts = snapshots[nested]
+        outbox, revocations, broadcasts, print_monitors = snapshots[nested]
         session.info["outbox_pending_notification"] = outbox
         session.info["revoked_websocket_sessions"] = set(revocations)
         session.info["operational_realtime_after_commit"] = list(broadcasts)
+        session.info["print_monitor_commit_tenants"] = set(print_monitors)
         return
     session.info.pop("outbox_pending_notification", None)
     session.info.pop("revoked_websocket_sessions", None)
     session.info.pop("operational_realtime_after_commit", None)
+    session.info.pop("print_monitor_commit_tenants", None)
 
 
 @event.listens_for(Session, "after_transaction_create")
@@ -73,6 +76,7 @@ def _snapshot_commit_notifications(session, transaction):
             session.info.get("outbox_pending_notification", False),
             set(session.info.get("revoked_websocket_sessions", set())),
             list(session.info.get("operational_realtime_after_commit", [])),
+            set(session.info.get("print_monitor_commit_tenants", set())),
         )
 
 
@@ -84,6 +88,7 @@ def _clean_commit_notifications(session, transaction):
         session.info.pop("outbox_pending_notification", None)
         session.info.pop("revoked_websocket_sessions", None)
         session.info.pop("operational_realtime_after_commit", None)
+        session.info.pop("print_monitor_commit_tenants", None)
         session.info.pop("commit_notification_savepoints", None)
 
 # ContextVar to track the logical restaurante_id for the current request context

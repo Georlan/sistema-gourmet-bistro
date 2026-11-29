@@ -1309,6 +1309,66 @@ def test_monitor_manual_reprint_keeps_tenants_destinations_and_changed_payloads_
         assert duplicate.json() == {**data, "status": "already_queued"}
 
 
+def test_monitor_reprints_keep_distinct_actions_and_deduplicate_exact_replay():
+    client = TestClient(app)
+    path = "/api/print-agents/jobs/job-2001/reprint"
+    headers = jwt_headers("2", 2, "admin")
+    key_a = "print-aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa"
+    key_b = "print-bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb"
+    def post(key, url=path):
+        return client.post(url, headers={**headers, "Idempotency-Key": key})
+
+    first = post(key_a)
+    assert first.status_code == 200, first.text
+    assert first.json()["status"] == "created"
+    second = post(key_b)
+    assert second.status_code == 200, second.text
+    assert second.json()["status"] == "created"
+    assert first.json()["new_job_id"] != second.json()["new_job_id"]
+    assert post(key_a).json() == {**first.json(), "status": "already_requested"}
+    assert post(key_b).json() == {**second.json(), "status": "already_requested"}
+    assert post("unsafe").status_code == 422
+    assert post(key_a, "/api/print-agents/jobs/job-1001/reprint").status_code == 404
+
+    tenant = current_restaurante_id.set(2)
+    try:
+        with TestingSessionLocal() as db:
+            original = db.get(PrintJob, "job-2001")
+            for result in (first, second):
+                copy = db.get(PrintJob, result.json()["new_job_id"])
+                assert (copy.source_id, copy.payload_text, copy.destination) == (
+                    original.source_id, original.payload_text, original.destination,
+                )
+            original.payload_text = ""
+            db.commit()
+    finally:
+        current_restaurante_id.reset(tenant)
+    assert post(key_a).json() == {**first.json(), "status": "already_requested"}
+    assert post("print-cccccccc-cccc-4ccc-accc-cccccccccccc").status_code == 410
+
+
+@pytest.mark.parametrize("source", ["teste_extremo_cardapio", "teste_extremo_garcom", "teste_impressao"])
+def test_historical_tests_are_not_reprinted_as_generic_jobs(source):
+    original = "job-2001"
+    tenant = current_restaurante_id.set(2)
+    try:
+        with TestingSessionLocal() as db:
+            job = db.get(PrintJob, original)
+            job.source_type = source
+            job.status = "failed"
+            job.agent_id = "agent-target-device"
+            db.commit()
+    finally:
+        current_restaurante_id.reset(tenant)
+    client = TestClient(app)
+    headers = jwt_headers("2", 2, "admin")
+    blocked = client.post(f"/api/print-agents/jobs/{original}/reprint", headers=headers)
+    assert blocked.status_code == 410
+    retried = client.post("/api/print-agents/jobs/retry-batch", headers=headers, json={"job_ids": [original]})
+    assert retried.status_code == 200
+    assert retried.json()["retried_job_ids"] == ([original] if source == "teste_impressao" else [])
+
+
 def test_print_monitor_reports_tenant_health_delays_and_spooler_state():
     now = datetime.datetime.now(datetime.timezone.utc)
     tenant_token = current_restaurante_id.set(2)

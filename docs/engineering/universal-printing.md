@@ -82,6 +82,19 @@ Uma alteração de item usa a mesma entrada sem enviar texto nem impressora:
 O cliente não envia texto, preço, destino de impressora ou nome de formatter.
 Esses dados são reconstruídos do banco e da configuração do restaurante.
 
+Para reimpressões confirmadas pelo operador no Caixa/Garçom e no histórico,
+o cliente envia `Idempotency-Key: print-<UUID v4>`. Cada ação intencional
+tem uma chave nova; uma resposta incerta pode ser consultada novamente com a
+mesma chave pela mesma tela. O servidor reaproveita os trabalhos já criados
+para essa chave, restaurante, pedido/fatia ou documento original, não pelo
+intervalo entre cliques. Clientes antigos sem chave preservam a proteção por
+conteúdo. A deduplicação automática e o diário local continuam independentes.
+
+Uma falha pode ser tentada novamente na fila usando seu trabalho original.
+O operador deve conferir o papel antes de reenviar: o transporte não confirma
+que a via saiu fisicamente. A fila recebe um sinal interno após o commit de
+entrada, reserva e devolução do lote, sem aumentar o polling do agente.
+
 ## Estado atual — 04/09/2026
 
 Os produtores migrados declaram `PrintIntent` e delegam ao
@@ -121,6 +134,12 @@ implementa transporte, fila, recuperação e diagnóstico físico. A rota
 administrativa `POST /api/print-agents/jobs/inject` pode criar um `PrintJob` com
 payload fornecido pelo painel **Imprimir teste** para validar agente, spooler e
 impressora sem depender da existência de um pedido.
+
+No Caixa, **Imprimir teste** usa `POST /impressao/teste?agent_id=...`:
+duas linhas curtas, sem produto, valor, pedido ou dados de cliente, no agente
+conectado deste computador. As duas URLs antigas de teste extremo aceitam
+abas ainda em cache, mas geram somente a mesma amostra curta. A etiqueta
+não substitui validação física, e a aba confirma apenas o envio à fila.
 
 Essa exceção não é API de negócio. Pedido, mesa, caixa, delivery, item, totem,
 marketplace ou qualquer canal futuro não podem usar `/jobs/inject` como atalho;

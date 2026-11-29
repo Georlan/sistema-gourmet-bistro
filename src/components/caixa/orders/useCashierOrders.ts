@@ -1,3 +1,4 @@
+import { createPrintActionRequests, postOrderReprint } from '../../../utils/printActionRequest';
 import { createCoalescedRefresh } from '../../../utils/coalescedRefresh';
 import { confirmKdsBatch } from '../kitchen/confirmKdsBatch';
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
@@ -51,6 +52,7 @@ export function useCashierOrders({
   isLoading,
   setIsLoading,
 }: Props) {
+  const [orderReprintRequests] = useState(createPrintActionRequests);
   const [selectedKanbanOrder, setSelectedKanbanOrder] = useState<any>(null);
   // An ACK from a previous operator/tenant must not mutate the new snapshot.
   const kitchenAuthScopeRef = useRef(authHeaders.Authorization);
@@ -406,6 +408,7 @@ export function useCashierOrders({
 
   const handleQuickPrintOrder = async (order: any, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    if (e && e.detail > 1) return;
     try {
       let url = '';
       if (order.mesaId && Number(order.mesaId) > 0 && order.projectionScope !== 'table') {
@@ -415,7 +418,10 @@ export function useCashierOrders({
       } else {
         url = `${apiBaseUrl}/comandas/${order.id}/imprimir-recibo`;
       }
-      const response = await fetch(url, { method: 'POST', headers: authHeaders });
+      const response = url.includes('/mesas/')
+        ? await fetch(url, { method: 'POST', headers: authHeaders })
+        : await postOrderReprint(orderReprintRequests, authHeaders.Authorization, url, authHeaders);
+      if (!response) return;
       if (response.ok) {
         showToast(
           order.projectionScope === 'launch'
@@ -430,7 +436,7 @@ export function useCashierOrders({
       }
     } catch (err) {
       console.error(err);
-      showToast('Falha na comunicação com o servidor de impressão.', 'error');
+      showToast(err instanceof Error ? err.message : 'Falha na comunicação com o servidor de impressão.', 'error');
     }
   };
 
@@ -1287,7 +1293,10 @@ export function useCashierOrders({
       const printUrl = selectedLaunchId
         ? `${apiBaseUrl}/comandas/lancamentos/${encodeURIComponent(String(selectedLaunchId))}/reimprimir`
         : `${apiBaseUrl}/comandas/${selectedKanbanOrder.comandaId || selectedKanbanOrder.id}/imprimir-recibo`;
-      const res = await fetch(printUrl, { method: 'POST', headers: authHeaders });
+      const res = await postOrderReprint(
+        orderReprintRequests, authHeaders.Authorization, printUrl, authHeaders,
+      );
+      if (!res) return;
       if (res.ok) {
         window.dispatchEvent(new Event('koma_print_monitor_refresh'));
         if (launchId) {
@@ -1297,7 +1306,7 @@ export function useCashierOrders({
       } else showToast('Erro ao solicitar reimpressão.', 'error');
     } catch (err) {
       console.error(err);
-      showToast('Erro ao solicitar reimpressão.', 'error');
+      showToast(err instanceof Error ? err.message : 'Erro ao solicitar reimpressão.', 'error');
     }
   };
 
@@ -1306,10 +1315,10 @@ export function useCashierOrders({
       const printUrl = Number(selectedKanbanOrder.mesaId) > 0
         ? `${apiBaseUrl}/mesas/${selectedKanbanOrder.mesaId}/imprimir-recibo?apenas_valores=false`
         : `${apiBaseUrl}/comandas/${encodeURIComponent(selectedKanbanOrder.comandaId || selectedKanbanOrder.id)}/imprimir-recibo`;
-      const response = await fetch(printUrl, {
-        method: 'POST',
-        headers: authHeaders,
-      });
+      const response = Number(selectedKanbanOrder.mesaId) > 0
+        ? await fetch(printUrl, { method: 'POST', headers: authHeaders })
+        : await postOrderReprint(orderReprintRequests, authHeaders.Authorization, printUrl, authHeaders);
+      if (!response) return;
       if (response.ok) {
         window.dispatchEvent(new Event('koma_print_monitor_refresh'));
         setSelectedKanbanOrder(null);
@@ -1319,7 +1328,7 @@ export function useCashierOrders({
       }
     } catch (err) {
       console.error(err);
-      showToast('Erro ao imprimir comanda inteira.', 'error');
+      showToast(err instanceof Error ? err.message : 'Erro ao imprimir comanda inteira.', 'error');
     }
   };
 

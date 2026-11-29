@@ -397,9 +397,9 @@
     },
     {
       "capability": "printing",
-      "endpoint": "/impressao/teste-extremo-garcom",
+      "endpoint": "/impressao/teste",
       "method": "POST",
-      "description": "Enfileira teste sintético de impressão de comanda do garçom"
+      "description": "Enfileira um teste curto no agente local sem criar pedido"
     }
   ],
   "comparison_matrix": [
