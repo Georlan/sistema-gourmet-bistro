@@ -2752,7 +2752,7 @@ def transfer_primary_agent(
     previous_hash = previous.token_hash
     previous.is_primary = False
     previous.ativo = False
-    # Flush first to respect the existing unique active primary index.
+    # Retire the origin before promoting the destination in this transaction.
     db.flush()
     target.is_primary = True
     db.commit()
