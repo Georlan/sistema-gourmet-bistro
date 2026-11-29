@@ -45,14 +45,14 @@ function LegalFooter() {
 
 function PixAutomaticReturn() {
   useEffect(() => {
-    window.location.replace('/contratar/pro?retorno=mercado-pago');
+    window.location.replace('/contratar/pro');
   }, []);
   return (
     <div className="koma-legal-shell">
       <LegalHeader />
       <main className="koma-legal-main koma-legal-not-found">
-        <span>MERCADO PAGO</span>
-        <h1>CONFIRMANDO SUA AUTORIZAÇÃO.</h1>
+        <span>CONTRATAÇÃO KÔMA</span>
+        <h1>RETORNANDO À CONTRATAÇÃO.</h1>
         <p>Você será levado de volta à contratação. Nenhuma mensalidade fixa é cobrada antes do fim dos 7 dias grátis.</p>
       </main>
     </div>

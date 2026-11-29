@@ -29,82 +29,6 @@ def test_checkout_contract_has_only_card_and_pix():
     assert is_recurring_trial_payment_method("pix") is False
 
 
-def test_saas_pix_uses_platform_gateway_without_split(monkeypatch):
-    request = {}
-
-    class Response:
-        status_code = 201
-        headers = {"content-type": "application/json"}
-
-        def json(self):
-            return {"id": "saas-platform-pix", "collector_id": "platform-owner"}
-
-    class Client:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            pass
-
-        def post(self, url, *, json, headers):
-            request.update(url=url, body=json, headers=headers)
-            return Response()
-
-    service = SimpleNamespace(
-        is_mock=False,
-        _ensure_provider_ready=lambda: None,
-        _client=lambda: Client(),
-        _validate_merchant_identity=lambda result: request.update(validated_collector=result["collector_id"]),
-    )
-    monkeypatch.setattr(saas_pix, "default_saas_mp_service", service)
-    monkeypatch.setattr(saas_pix.settings, "KOMA_PUBLIC_API_URL", "https://api.koma.example")
-    due = dt.datetime(2026, 10, 22, tzinfo=dt.timezone.utc)
-    created = saas_pix._create_pix_payment(
-        restaurante_id=12, amount=Decimal("179.90"), payer_email="payer@example.test", due_at=due
-    )
-    assert created["id"] == "saas-platform-pix"
-    assert request["url"] == "/v1/payments"
-    assert request["body"]["payment_method_id"] == "pix"
-    assert request["body"]["transaction_amount"] == 179.90
-    assert request["body"]["notification_url"].endswith("/api/integrations/saas-pix/mercado-pago/webhook")
-    assert "application_fee" not in request["body"]
-    assert "split" not in request["body"]
-    assert request["validated_collector"] == "platform-owner"
-    assert request["headers"]["X-Idempotency-Key"]
-
-
-def test_expired_saas_pix_can_be_reissued_same_day_without_reusing_idempotency_key(monkeypatch):
-    keys = []
-
-    class Client:
-        def __enter__(self): return self
-        def __exit__(self, *_args): pass
-        def post(self, _url, *, json, headers):
-            keys.append(headers["X-Idempotency-Key"])
-            class Response:
-                status_code = 201
-                headers = {"content-type": "application/json"}
-                def json(self):
-                    return {"id": "pix-generated", "collector_id": "owner"}
-            return Response()
-
-    monkeypatch.setattr(saas_pix, "default_saas_mp_service", SimpleNamespace(
-        is_mock=False, _ensure_provider_ready=lambda: None,
-        _client=lambda: Client(), _validate_merchant_identity=lambda *_args: None,
-    ))
-    due = dt.datetime(2026, 10, 22, tzinfo=dt.timezone.utc)
-    kwargs = {"restaurante_id": 12, "amount": Decimal("179.90"),
-              "payer_email": "payer@example.test", "due_at": due}
-    saas_pix._create_pix_payment(**kwargs)
-    saas_pix._create_pix_payment(**kwargs)
-    saas_pix._create_pix_payment(**kwargs, previous_payment_id="expired-payment-1")
-    saas_pix._create_pix_payment(**kwargs, previous_payment_id="expired-payment-1")
-    saas_pix._create_pix_payment(**kwargs, previous_payment_id="expired-payment-2")
-    assert keys[0] == keys[1]
-    assert keys[2] == keys[3]
-    assert len({keys[0], keys[2], keys[4]}) == 3
-
-
 def test_prior_pix_uncertainty_does_not_start_a_second_payment(monkeypatch):
     from app.services.saas_mercadopago import SaasMercadoPagoError
 
@@ -119,7 +43,7 @@ def test_prior_pix_uncertainty_does_not_start_a_second_payment(monkeypatch):
     assert "Tente novamente" in str(exc.value.detail)
 
 
-def test_missing_prior_pix_can_be_reissued(monkeypatch):
+def test_missing_prior_pix_returns_none_for_migration_review(monkeypatch):
     from app.services.saas_mercadopago import SaasMercadoPagoError
 
     def missing(_payment_id):

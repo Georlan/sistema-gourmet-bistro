@@ -66,15 +66,37 @@ def remind_subscription(db, tenant, sub, now):
         consolidated = db.query(DirectPixFeeInvoice.id).filter(DirectPixFeeInvoice.restaurante_id == tenant,
             DirectPixFeeInvoice.subscription_amount > 0, DirectPixFeeInvoice.subscription_due_at == due).first()
         if event and not consolidated:
-            from .billing_service import tenant_commercial_terms
-            terms = tenant_commercial_terms(db, tenant)
-            if terms:
+            from .billing_service import (
+                FounderPriceConflictError,
+                resolve_tenant_subscription_price,
+                tenant_commercial_terms,
+            )
+            amount = None
+            try:
+                amount = resolve_tenant_subscription_price(db, tenant, subscription=sub).amount
+            except FounderPriceConflictError:
+                logger.warning('Skipping billing reminder due to Founder price conflict tenant=%s', tenant)
+                return
+            except Exception:
+                terms = tenant_commercial_terms(db, tenant)
+                amount = terms.billing_amount if terms else None
+            if amount is not None and amount > 0:
                 enqueue_billing_owner(db, tenant_id=tenant, invoice_id=f'subscription-{due:%Y%m%d}',
-                    period=due.strftime('%Y-%m'), event=event, amount=terms.billing_amount)
+                    period=due.strftime('%Y-%m'), event=event, amount=amount)
+
+
+def _auto_billing_enabled() -> bool:
+    return (
+        os.getenv('KOMA_SAAS_AUTO_BILLING_ENABLED', 'false').strip().lower() == 'true'
+        and os.getenv('KOMA_SAAS_ASAAS_ENABLED', 'false').strip().lower() == 'true'
+        and os.getenv('KOMA_SAAS_BILLING_PROVIDER', 'asaas').strip().lower() == 'asaas'
+    )
 
 
 def sweep():
     from ..database import SessionLocal, tenant_session_scope
+    from .saas_asaas_billing import list_auto_billing_candidate_ids, process_auto_billing_for_tenant
+
     tenant_ids = {int(v.strip()) for v in os.getenv('DIRECT_PIX_BILLING_TENANT_IDS', '').split(',') if v.strip()}
     for tenant in sorted(tenant_ids):
         if tenant <= 0:
@@ -86,6 +108,23 @@ def sweep():
                     db.commit()
         except Exception:
             logger.exception('Billing maintenance failed tenant=%s', tenant)
+
+    if _auto_billing_enabled():
+        raw_allowlist = os.getenv('KOMA_SAAS_AUTO_BILLING_TENANT_IDS', '').strip()
+        allowlist = {int(v.strip()) for v in raw_allowlist.split(',') if v.strip().isdigit() and int(v.strip()) > 0}
+        # Initial release is explicitly scoped; an empty list must not mean every tenant.
+        if not allowlist:
+            logger.warning("SaaS auto billing enabled without explicit tenant allowlist; skipping")
+            return
+        candidate_ids = sorted(allowlist)
+        for tenant in candidate_ids:
+            try:
+                with SessionLocal() as db:
+                    with tenant_session_scope(db, tenant):
+                        res = process_auto_billing_for_tenant(db, tenant, dry_run=False)
+                        logger.info('SaaS auto billing tenant=%s result=%s', tenant, res.get('action'))
+            except Exception:
+                logger.exception('SaaS auto billing failed tenant=%s', tenant)
 
 
 async def run_worker():

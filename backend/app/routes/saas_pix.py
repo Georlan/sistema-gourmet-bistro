@@ -4,11 +4,10 @@ import calendar
 import datetime as dt
 import os
 import re
-import uuid
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -26,8 +25,11 @@ from ..services.billing_service import (
     upsert_billing_setup,
 )
 from ..services.restaurant_provisioning import provision_restaurant_for_contract, resolve_activation_acceptance
+from ..services.saas_asaas import default_saas_asaas_service
 from ..services.saas_billing_policy import SAAS_TRIAL_DAYS
+from ..services.saas_billing_provider import resolve_new_saas_subscription_provider
 from ..services.saas_mercadopago import SaasMercadoPagoError, default_saas_mp_service
+from ..services.saas_pricing_catalog import build_checkout_payment_options, method_availability_flags
 from ..services.signup_notifications import enqueue_release_required
 from ..subscription import legacy_v25_annual_total, legacy_v25_monthly_price
 
@@ -39,7 +41,6 @@ webhook_router = APIRouter(prefix="/api/integrations/saas-pix/mercado-pago", tag
 _PROTOCOL_RE = re.compile(r"^KOMA-CTR-\d{8}-[A-F0-9]{12}$")
 _PIX_REFERENCE_RE = re.compile(r"^KOMA-SAAS-PIX-(\d+)-(\d{8})$")
 _MONEY_QUANTUM = Decimal("0.01")
-_PIX_EXPIRATION_HOURS = 24
 
 
 def _env_flag(name: str, default: bool = False) -> bool:
@@ -83,21 +84,51 @@ def _normalized_money(value: object) -> Decimal | None:
 
 
 def _pix_available() -> tuple[bool, dict[str, Any]]:
-    capabilities = dict(default_saas_mp_service.checkout_capabilities())
-    provider_ready = capabilities.get("providerAuthReady") is not False
-    checkout_enabled = default_saas_mp_service.mock_allowed or _env_flag("KOMA_SAAS_CHECKOUT_ENABLED")
-    webhook_ready = default_saas_mp_service.mock_allowed or bool(settings.KOMA_SAAS_MERCADO_PAGO_WEBHOOK_SECRET)
-    return bool(provider_ready and checkout_enabled and webhook_ready), capabilities
+    asaas_env = (os.getenv("KOMA_SAAS_ASAAS_ENV") or settings.KOMA_SAAS_ASAAS_ENV or "sandbox").strip().lower()
+    api_key = (os.getenv("KOMA_SAAS_ASAAS_API_KEY") or settings.KOMA_SAAS_ASAAS_API_KEY or "").strip()
+    asaas_enabled = _env_flag("KOMA_SAAS_ASAAS_ENABLED", bool(settings.KOMA_SAAS_ASAAS_ENABLED))
+    webhook_token = (os.getenv("KOMA_SAAS_ASAAS_WEBHOOK_TOKEN") or settings.KOMA_SAAS_ASAAS_WEBHOOK_TOKEN or "").strip()
+
+    asaas_ready = bool(asaas_enabled and api_key and webhook_token)
+    if asaas_ready:
+        try:
+            default_saas_asaas_service._ensure_ready()
+        except Exception as exc:
+            asaas_ready = False
+            reason = str(exc)
+        else:
+            reason = "Asaas pronto."
+    elif not asaas_enabled:
+        reason = "Contingência Pix pós-trial auditada ativa até habilitação do gateway Asaas."
+    elif not api_key:
+        reason = "Chave API do Asaas ainda não configurada."
+    else:
+        reason = "Token do webhook Asaas ainda não configurado."
+
+    avail = method_availability_flags()
+    return asaas_ready, {
+        "provider": "asaas",
+        "credit_card": bool(avail["credit_card"][0]),
+        "boleto": bool(avail["boleto"][0]),
+        "pixAutomatic": bool(avail["pix_automatic"][0]),
+        "pix": True,
+        "providerAuthReady": asaas_ready,
+        "providerAuthReason": reason,
+        "environment": asaas_env,
+        "isTestMode": asaas_env == "sandbox",
+    }
 
 
 def _checkout_methods_payload() -> dict[str, Any]:
     pix_ready, capabilities = _pix_available()
     return {
+        "provider": "asaas",
         "credit_card": bool(capabilities.get("credit_card")),
         "pix": True,
+        "boleto": bool(capabilities.get("boleto")),
         "pixAutomaticConfirmationAvailable": pix_ready,
-        "account_money": False,  # descontinuado para novas inscrições; preserva assinaturas existentes
-        "publicKey": str(capabilities.get("publicKey") or ""),
+        "account_money": False,  # Mercado Pago descontinuado para novas assinaturas SaaS
+        "publicKey": "",
         "providerAuthReady": capabilities.get("providerAuthReady"),
         "providerAuthReason": capabilities.get("providerAuthReason"),
         "environment": capabilities.get("environment"),
@@ -106,14 +137,27 @@ def _checkout_methods_payload() -> dict[str, Any]:
         "upfrontPaymentAllowed": False,
         "pixMode": "universal_qr" if pix_ready else "manual_post_trial",
         "pixInteroperable": True,
-        "pixAutomatic": False,
+        "pixAutomatic": bool(capabilities.get("pixAutomatic")),
     }
 
 
 @contract_router.get("/payment-methods-v2")
 def available_checkout_methods():
-    """Expõe apenas cartão e Pix para novas contratações SaaS."""
+    """Expõe apenas os métodos Asaas efetivamente disponíveis para novas contratações SaaS."""
     return _checkout_methods_payload()
+
+
+@contract_router.get("/payment-options")
+def public_contract_payment_options(
+    plan: str = Query(default="pro"),
+    billing_cycle: str = Query(default="mensal"),
+    as_of: dt.date | None = Query(default=None),
+):
+    """Retorna cotações autoritativas do backend com cálculo de tarifas e descontos do catálogo V5."""
+    try:
+        return build_checkout_payment_options(plan_id=plan, billing_cycle=billing_cycle, as_of=as_of)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @contract_router.post("/{protocol}/billing/pix/select")
@@ -157,7 +201,7 @@ def select_contract_pix(protocol: str, request: Request, db: Session = Depends(g
         db,
         protocol=normalized_protocol,
         contract_acceptance_id=str(acceptance["acceptance_id"]),
-        provider="mercado_pago",
+        provider=resolve_new_saas_subscription_provider(),
         payment_method_type="pix",
         status="ready",
         provider_customer_id=None,
@@ -276,75 +320,6 @@ def _payment_qr_payload(payment: dict[str, Any], *, due_at: dt.datetime | None, 
     }
 
 
-def _create_pix_payment(*, restaurante_id: int, amount: Decimal, payer_email: str, due_at: dt.datetime, previous_payment_id: str | None = None) -> dict[str, Any]:
-    service = default_saas_mp_service
-    service._ensure_provider_ready()
-    reference = _pix_reference(restaurante_id, due_at)
-    now = dt.datetime.now(dt.timezone.utc)
-    expiration = now + dt.timedelta(hours=_PIX_EXPIRATION_HOURS)
-
-    if service.is_mock:
-        return {
-            "id": f"mock-pix-{restaurante_id}-{now:%Y%m%d%H%M}",
-            "status": "pending",
-            "payment_method_id": "pix",
-            "external_reference": reference,
-            "transaction_amount": float(amount),
-            "currency_id": "BRL",
-            "date_of_expiration": expiration.isoformat(),
-            "point_of_interaction": {
-                "transaction_data": {
-                    "qr_code": f"000201-KOMA-SAAS-{restaurante_id}-{amount}",
-                    "qr_code_base64": "",
-                    "ticket_url": None,
-                }
-            },
-        }
-
-    notification_url = ""
-    if settings.KOMA_PUBLIC_API_URL:
-        notification_url = f"{settings.KOMA_PUBLIC_API_URL}/api/integrations/saas-pix/mercado-pago/webhook"
-    payload: dict[str, Any] = {
-        "transaction_amount": float(amount),
-        "description": "Mensalidade KÔMA",
-        "payment_method_id": "pix",
-        "external_reference": reference,
-        "date_of_expiration": expiration.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
-        "payer": {"email": payer_email},
-    }
-    if notification_url:
-        payload["notification_url"] = notification_url
-
-    # Chave estável em retentativas da MESMA tentativa, mas diferente após
-    # expiração/cancelamento do Pix anterior (inclusive no mesmo dia).
-    previous_attempt = str(previous_payment_id or "").strip() or "initial"
-    key_source = f"https://komafood.com.br/saas-pix/{restaurante_id}/{due_at.date().isoformat()}/{previous_attempt}"
-    idempotency_key = str(uuid.uuid5(uuid.NAMESPACE_URL, key_source))
-    try:
-        with service._client() as client:
-            response = client.post(
-                "/v1/payments",
-                json=payload,
-                headers={"X-Idempotency-Key": idempotency_key},
-            )
-            if response.status_code >= 400:
-                data = response.json() if response.headers.get("content-type", "").startswith("application/json") else {}
-                detail = data.get("message") or data.get("error") or response.text
-                raise SaasMercadoPagoError(f"Falha ao gerar o Pix: {detail}", status_code=response.status_code)
-            result = response.json()
-            service._validate_merchant_identity(result)
-            if not result.get("id"):
-                raise SaasMercadoPagoError("O gateway não retornou o identificador do Pix.", status_code=502)
-            return result
-    except SaasMercadoPagoError:
-        raise
-    except Exception as exc:
-        raise SaasMercadoPagoError("Erro de comunicação ao gerar o Pix.") from exc
-
-
-_DEFAULT_CREATE_PIX_PAYMENT = _create_pix_payment
-
-
 def _advance_paid_period(subscription: SaaSSubscription, paid_at: dt.datetime) -> None:
     months = 12 if str(subscription.billing_cycle or "").lower() in {"annual", "anual"} else 1
     month_index = paid_at.year * 12 + paid_at.month - 1 + months
@@ -401,7 +376,7 @@ def _reconcile_pix_payment(db: Session, subscription: SaaSSubscription, payment:
 def _get_existing_pix_payment_or_fail(payment_id: str) -> dict[str, Any] | None:
     """Evita criar segundo Pix quando a consulta anterior está incerta.
 
-    Só 404/410 permitem reemissão; indisponibilidade do provedor é bloqueante.
+    Apenas consulta cobranças históricas; nenhuma reemissão pelo Mercado Pago.
     """
     try:
         return default_saas_mp_service.get_payment(payment_id)
@@ -437,24 +412,6 @@ def generate_or_get_subscription_pix(
     if payment_method not in {"pix", "manual_pix", "hosted_invoice"} and provider_name != "manual_pix":
         raise HTTPException(409, "Esta assinatura não utiliza Pix.")
 
-    from ..services.saas_billing_provider import resolve_active_saas_provider
-    active_provider = resolve_active_saas_provider()
-    if (provider_name == "asaas" or active_provider == "asaas") and provider_name != "manual_pix":
-        from ..services.saas_asaas import SaasAsaasError, default_saas_asaas_service
-        from ..services.saas_asaas_billing import ensure_asaas_invoice_charge
-
-        if default_saas_asaas_service.is_configured():
-            payer_email = str(getattr(user, "email", "") or "").strip().lower()
-            try:
-                return ensure_asaas_invoice_charge(
-                    db,
-                    restaurant_id=restaurante_id,
-                    payer_email=payer_email,
-                    billing_type="PIX",
-                )
-            except SaasAsaasError as exc:
-                raise HTTPException(exc.status_code or 502, str(exc)) from exc
-
     now = dt.datetime.now(dt.timezone.utc)
     due_at = _as_utc(subscription.current_period_end) or _as_utc(subscription.trial_ends_at)
     if subscription.trial_started_at is None:
@@ -475,6 +432,24 @@ def generate_or_get_subscription_pix(
             "automaticRenewal": False,
             "message": "Ainda não há cobrança Pix vencida.",
         }
+
+    if due_at is None:
+        raise HTTPException(409, "Assinatura sem vencimento verificável.")
+    if str(subscription.status or "").lower() not in {"trialing", "active", "past_due"}:
+        raise HTTPException(409, "Assinatura não elegível para nova cobrança.")
+    if provider_name == "asaas":
+        from ..services.saas_asaas import SaasAsaasError, default_saas_asaas_service
+        from ..services.saas_asaas_billing import ensure_asaas_invoice_charge
+        if not default_saas_asaas_service.is_configured():
+            raise HTTPException(503, "Asaas indisponível; nenhuma cobrança foi criada em outro provedor.")
+        try:
+            return ensure_asaas_invoice_charge(
+                db, restaurant_id=restaurante_id,
+                payer_email=str(getattr(user, "email", "") or "").strip().lower(),
+                billing_type="PIX",
+            )
+        except SaasAsaasError as exc:
+            raise HTTPException(exc.status_code or 502, str(exc)) from exc
 
     amount = _subscription_amount(db, subscription, restaurante_id)
 
@@ -499,21 +474,11 @@ def generate_or_get_subscription_pix(
             manual=True,
         )
 
-    from ..models import DirectPixFeeInvoice, RestaurantDirectPixConfig
-    from ..services.direct_pix_billing import close_month
-    direct_config = db.query(RestaurantDirectPixConfig).filter(
-        RestaurantDirectPixConfig.restaurante_id == restaurante_id,
-        RestaurantDirectPixConfig.enabled.is_(True),
-    ).one_or_none()
-    if direct_config is not None and subscription.billing_cycle in {'monthly','mensal'}:
-        from zoneinfo import ZoneInfo
-        local_now = now.astimezone(ZoneInfo('America/Sao_Paulo'))
-        period = (local_now.replace(day=1)-dt.timedelta(days=1)).strftime('%Y-%m')
-        try:
-            close_month(db,restaurant_id=restaurante_id,period=period)
-            db.flush()
-        except ValueError as exc:
-            raise HTTPException(409,str(exc)) from exc
+    if provider_name != "mercado_pago":
+        raise HTTPException(409, "Provedor de assinatura não reconhecido; revisão necessária.")
+
+    # Legacy Mercado Pago: only reconcile or return an already-issued payment.
+    from ..models import DirectPixFeeInvoice
     from ..services.direct_pix_billing import create_invoice_pix
     consolidated = db.query(DirectPixFeeInvoice).filter(
         DirectPixFeeInvoice.restaurante_id == restaurante_id,
@@ -555,55 +520,8 @@ def generate_or_get_subscription_pix(
             if not settled_previous_cycle and provider_status not in {"cancelled", "rejected", "expired"}:
                 raise HTTPException(409, "O estado do Pix anterior exige verificação antes de uma nova cobrança.")
 
-    mp_ready = False
-    ensure_ready = getattr(default_saas_mp_service, "_ensure_provider_ready", None)
-    if callable(ensure_ready):
-        try:
-            ensure_ready()
-            mp_ready = True
-        except SaasMercadoPagoError:
-            mp_ready = _create_pix_payment is not _DEFAULT_CREATE_PIX_PAYMENT
-    else:
-        mp_ready = _create_pix_payment is not _DEFAULT_CREATE_PIX_PAYMENT
-
-    if mp_ready:
-        payer_email = str(getattr(user, "email", "") or "").strip().lower()
-        if not payer_email or "@" not in payer_email:
-            raise HTTPException(422, "O administrador precisa ter um e-mail válido para gerar o Pix.")
-        try:
-            payment = _create_pix_payment(
-                restaurante_id=restaurante_id,
-                amount=amount,
-                payer_email=payer_email,
-                due_at=due_at or now,
-                previous_payment_id=existing_payment_id,
-            )
-        except SaasMercadoPagoError as exc:
-            raise HTTPException(502, str(exc)) from exc
-
-        subscription.provider_subscription_id = str(payment["id"])
-        subscription.updated_at = now
-        db.commit()
-        return _payment_qr_payload(payment, due_at=due_at, amount=amount)
-
-    from ..services.direct_pix_billing import create_invoice_pix, ensure_subscription_invoice
-    invoice = ensure_subscription_invoice(db, restaurant_id=restaurante_id, due_at=due_at, amount=amount)
-    if invoice.status == "paid":
-        return {
-            "status": "approved",
-            "invoiceId": invoice.id,
-            "amount": str(amount.quantize(_MONEY_QUANTUM)),
-            "paidUntil": _as_utc(subscription.current_period_end).isoformat() if subscription.current_period_end else None,
-            "paymentMethodType": "pix",
-            "message": "Mensalidade liquidada previamente.",
-        }
-    payer_email = str(getattr(user, "email", "") or "").strip().lower() or "admin@koma.test"
-    return create_invoice_pix(
-        db,
-        restaurant_id=restaurante_id,
-        invoice_id=invoice.id,
-        payer_email=payer_email,
-        manual=True,
+    raise HTTPException(
+        409, "Mercado Pago descontinuado para novas cobranças SaaS. Concilie e migre a assinatura antes do próximo ciclo."
     )
 
 
@@ -624,6 +542,10 @@ def generate_subscription_manual_pix(
         raise HTTPException(404, "Assinatura não encontrada.")
     payment_method = str(subscription.payment_method_type or "").strip().lower()
     provider_name = str(subscription.provider or "").strip().lower()
+    if provider_name != "manual_pix":
+        raise HTTPException(409, "Contingência manual exige migração explícita e conciliação do provedor anterior.")
+    if str(subscription.status or "").lower() not in {"trialing", "active", "past_due", "onboarding"}:
+        raise HTTPException(409, "Assinatura não elegível para cobrança.")
     if payment_method not in {"pix", "manual_pix", "hosted_invoice"} and provider_name != "manual_pix":
         raise HTTPException(409, "Esta assinatura não utiliza Pix.")
 
@@ -650,6 +572,8 @@ def generate_subscription_manual_pix(
             "message": "Ainda não há cobrança Pix vencida.",
         }
 
+    if due_at is None:
+        raise HTTPException(409, "Assinatura sem vencimento verificável.")
     amount = _subscription_amount(db, subscription, restaurante_id)
     from ..services.direct_pix_billing import create_invoice_pix, ensure_subscription_invoice
 
@@ -745,9 +669,9 @@ async def mercado_pago_saas_pix_webhook(
             .with_for_update()
             .one_or_none()
         )
-        if subscription is None or str(subscription.payment_method_type or "").lower() != "pix":
+        if subscription is None or subscription.provider != "mercado_pago" or str(subscription.payment_method_type or "").lower() != "pix":
             return {"status": "received", "reconciled": False, "reason": "subscription_not_found"}
-        if subscription.provider_subscription_id and str(subscription.provider_subscription_id) != payment_id:
+        if str(subscription.provider_subscription_id or "") != payment_id:
             return {"status": "received", "reconciled": False, "reason": "stale_payment"}
         reconciled = _reconcile_pix_payment(db, subscription, payment, restaurante_id=restaurante_id)
         return {"status": "received", "reconciled": reconciled}

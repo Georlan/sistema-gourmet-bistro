@@ -91,6 +91,8 @@ def _plan_changed_invoice_fixture(monkeypatch, *, paid_amount: str):
         protocol="KOMA-CTR-20260901-OLDPRO123456",
     )
     subscription = SimpleNamespace(
+        provider="mercado_pago",
+        provider_subscription_id="sub-77",
         billing_cycle="monthly",
         payment_method_type="credit_card",
         current_period_start=None,
@@ -248,3 +250,13 @@ def test_invoice_payment_method_guard(local_method, provider_method, expected):
         reconciliation._payment_method_matches_subscription(local_method, provider_method)
         is expected
     )
+
+
+def test_late_legacy_invoice_cannot_renew_migrated_asaas_subscription(monkeypatch):
+    db, subscription = _plan_changed_invoice_fixture(monkeypatch, paid_amount="249.00")
+    subscription.provider = "asaas"
+    subscription.provider_subscription_id = "asaas-current"
+    result = reconciliation.reconcile_invoice(db, "invoice-77")
+    assert result == {"status": "received", "reconciled": False, "reason": "legacy_provider_review_required"}
+    assert subscription.current_period_end is None
+    assert db.commits == 0

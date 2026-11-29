@@ -315,7 +315,7 @@ def test_environment_guardrails_reject_sandbox_in_production_and_matching_tokens
         same._ensure_ready()
 
     monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED", "false")
-    assert resolve_active_saas_provider() == "mercado_pago"
+    assert resolve_active_saas_provider() == "manual_pix"
 
 
 def test_founder_price_resolution_and_conflict_fail_closed(db):

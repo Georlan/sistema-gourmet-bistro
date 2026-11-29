@@ -8,19 +8,20 @@ test('Pocket anual publica total de R$ 1.078,92 e confirma 0% de comissão KÔMA
   await expect(page).toHaveURL(/\/contratar\/pocket\?cobranca=anual/);
   await expect(page.getByRole('radio', { name: /^Pocket\b/ })).toContainText('R$ 89,91');
   await expect(page.getByRole('radio', { name: /^Pocket\b/ })).toContainText('0% de comissão KÔMA');
-  await expect(page.getByText('7 dias grátis no componente fixo.')).toBeVisible();
+  await expect(page.getByText('7 dias grátis completos.', { exact: true })).toBeVisible();
   await expect(page.getByRole('radio', { name: /^Anual/ })).toContainText('R$ 1.078,92');
   await expect(page.locator('.koma-sub-summary-card').first()).toContainText('R$ 1.078,92');
 });
 
 test('Pocket novo exige meio de pagamento para a mensalidade', async ({ page }) => {
   await page.route('**/api/contracts/payment-methods-v2', route => route.fulfill({
-    json: { credit_card: false, pix: false, account_money: false, publicKey: '' },
+    json: { provider: 'asaas', credit_card: false, pix: false, account_money: false, publicKey: '' },
   }));
   await page.route('**/api/signups', route => route.fulfill({
     status: 201,
     json: { id: 'pocket-signup-test', token: 'pocket-resume-test', message: 'Inscrição recebida.' },
   }));
+  await page.route('**/api/contracts/payment-options?**', route => route.fulfill({status:503,json:{detail:'Indisponível'}}));
   await page.goto('/contratar/pocket?cobranca=mensal');
   await page.getByRole('button', { name: 'Continuar', exact: true }).click();
   await page.getByLabel('Nome do restaurante', { exact: true }).fill('Bistrô Teste');
@@ -29,8 +30,8 @@ test('Pocket novo exige meio de pagamento para a mensalidade', async ({ page }) 
   await page.getByLabel('E-mail de acesso do administrador').fill('ana@example.com');
   await page.getByLabel('WhatsApp', { exact: true }).fill('85999999999');
   await page.getByRole('button', { name: 'Salvar e continuar' }).click();
-  await expect(page.getByRole('radio', { name: /Cartão de crédito · indisponível no momento/ })).toBeVisible();
-  await expect(page.getByRole('radio', { name: /Pix · indisponível no momento/ })).toBeVisible();
+  await expect(page.getByRole('radio', { name: /^Cartão de crédito/ })).toBeDisabled();
+  await expect(page.getByRole('radio', { name: /^Pix/ })).toBeDisabled();
   await expect(page.getByRole('radio', { name: /Saldo Mercado Pago/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Aceitar e registrar contratação' })).toBeDisabled();
 });

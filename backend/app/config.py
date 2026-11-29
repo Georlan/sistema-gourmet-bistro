@@ -359,7 +359,7 @@ class Settings:
 
     # Provedor SaaS ativo e configuração Asaas (cobrança da empresa KÔMA, nunca de restaurantes)
     KOMA_SAAS_BILLING_PROVIDER: str = (
-        os.getenv("KOMA_SAAS_BILLING_PROVIDER", "mercado_pago").strip().lower() or "mercado_pago"
+        os.getenv("KOMA_SAAS_BILLING_PROVIDER", "asaas").strip().lower() or "asaas"
     )
     KOMA_SAAS_ASAAS_ENV: str = (
         os.getenv("KOMA_SAAS_ASAAS_ENV", "sandbox").strip().lower() or "sandbox"
@@ -368,6 +368,22 @@ class Settings:
     KOMA_SAAS_ASAAS_WEBHOOK_TOKEN: str = os.getenv("KOMA_SAAS_ASAAS_WEBHOOK_TOKEN", "").strip()
     KOMA_SAAS_ASAAS_ENABLED: bool = (
         os.getenv("KOMA_SAAS_ASAAS_ENABLED", "false").strip().lower() == "true"
+    )
+    KOMA_SAAS_ASAAS_DISABLE_NOTIFICATIONS: bool = (
+        os.getenv("KOMA_SAAS_ASAAS_DISABLE_NOTIFICATIONS", "true").strip().lower() != "false"
+    )
+    KOMA_SAAS_AUTO_BILLING_ENABLED: bool = (
+        os.getenv("KOMA_SAAS_AUTO_BILLING_ENABLED", "false").strip().lower() == "true"
+    )
+    KOMA_SAAS_AUTO_BILLING_TENANT_IDS: str = os.getenv("KOMA_SAAS_AUTO_BILLING_TENANT_IDS", "").strip()
+    KOMA_SAAS_ASAAS_BOLETO_ENABLED: bool = (
+        os.getenv("KOMA_SAAS_ASAAS_BOLETO_ENABLED", "false").strip().lower() == "true"
+    )
+    KOMA_SAAS_ASAAS_CARD_ENABLED: bool = (
+        os.getenv("KOMA_SAAS_ASAAS_CARD_ENABLED", "false").strip().lower() == "true"
+    )
+    KOMA_SAAS_ASAAS_PIX_AUTOMATIC_ENABLED: bool = (
+        os.getenv("KOMA_SAAS_ASAAS_PIX_AUTOMATIC_ENABLED", "false").strip().lower() == "true"
     )
 
     KOMA_WHATSAPP_PROVIDER: str = os.getenv(

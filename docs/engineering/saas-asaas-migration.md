@@ -1,31 +1,84 @@
-# Cobrança SaaS KÔMA — transição para Asaas (B5/B6)
+# Cobrança SaaS KÔMA — Arquitetura Billing V5 e Descomissionamento Mercado Pago (B5/B6/B14)
 
-Data da análise: 29/11/2026. Baseline: aa68801f. Escopo: cobrança da empresa KÔMA, não pagamentos do consumidor ao restaurante.
+Data da última atualização: 29/11/2026. Escopo: cobrança da assinatura da plataforma KÔMA (nunca pagamentos dos consumidores aos restaurantes).
 
-## Estado e primeira correção
+---
 
-- A assinatura canônica é SaaSSubscription; SaaSBillingSetup e SaaSSubscription ainda possuem CHECK de provedor exclusivamente Mercado Pago. Não substituir configuração global de pagamentos de restaurantes.
-- O aviso já usa /payments/direct-pix/billing-status. A primeira correção distingue último dia de trial, vencimento no dia e atraso. Datas são calculadas pelo servidor no fuso de faturamento; o aviso não cria cobrança por si só.
-- A autoridade efetiva de novas vendas é OrderApplicationService -> new_sales_allowed. A carência da mensalidade passa a cinco dias, em linha com as condições comerciais; taxa legada avulsa conserva três dias. A obrigação cujo prazo de restrição chega primeiro governa o aviso. A função require_active_subscription existe mas não possui uso nas rotas de operação nesta baseline. Não ativar globalmente ou suspender o tenant para experimentar cobrança.
-- A cobrança Pix manual existente e sua confirmação auditada são contingência, não integração automática com Asaas. A tela de assinatura atual pode solicitar Pix Mercado Pago ao montar: eliminar criação involuntária durante a migração.
-- A resolução de preço do Pix SaaS e da fatura consolidada usa o snapshot contratual. Confirmar precedência de grant Founder ativo e condições aceitas antes de emitir qualquer cobrança Founder. Se houver divergência, não cobrar automaticamente e investigar. Nenhum teste ou escrita no ID 6.
+## 1. Arquitetura vigente após PRs `#1570`, `#1574`, `#1576` e PR 4
 
-## Próxima entrega: adaptador de cobrança SaaS
+1. **Banco PostgreSQL 17 (`alembic/versions/20261129billing5_asaas_saas_billing_foundation.py`):**
+   - `saas_billing_setups` e `saas_subscriptions` suportam `provider IN ('mercado_pago', 'asaas', 'manual_pix')` e `payment_method_type IN ('credit_card', 'pix', 'account_money', 'pix_automatic', 'boleto', 'hosted_invoice')`.
+   - `direct_pix_fee_invoices` mantém fatura única por `(restaurante_id, period)`, `external_reference` único parcial (`KOMA-SAAS-INV-<tenant>-<invoice>`), `provider_payment_id` único parcial, além de `provider_fee_amount`, `net_amount` e `hosted_invoice_url`.
+   - `koma_internal.saas_billing_webhook_events` garante deduplicação por `(provider, provider_event_id)` com RLS e `FORCE ROW LEVEL SECURITY` estritos para `koma_app`.
+2. **Motor Asaas v3 (`saas_asaas.py` + `saas_asaas_billing.py`):**
+   - Notificações externas pagas do Asaas desabilitadas por padrão (`KOMA_SAAS_ASAAS_DISABLE_NOTIFICATIONS=true` + `"postalService": False`), preservando custo efetivo **R$ 0,00** no Pix.
+   - Commit antecipado de `DirectPixFeeInvoice` + `external_reference` antes do POST no Asaas, com lock por tenant (`RLock` + `SELECT ... FOR UPDATE`), `IntegrityError` recovery e reconciliação pós-timeout via `GET /payments?externalReference=...`.
+   - Webhook exclusivo `/api/integrations/saas-billing/asaas/webhook` validado com `asaas-access-token` (`hmac.compare_digest`), consulta autoritativa à API Asaas e diferenciação explícita entre `PAYMENT_CONFIRMED`, `PAYMENT_RECEIVED`, `PAYMENT_OVERDUE`, `PAYMENT_REFUNDED` e `CHARGEBACK`.
+3. **Catálogo de tarifas e preços (`saas_pricing_catalog.py` + `/api/contracts/payment-options` + `/api/subscription/payment-options`):**
+   - Tabela versionada separando tarifas promocionais (válidas até `28/02/2027`) das tarifas padrão (a partir de `01/03/2027`).
+   - Fórmula autoritativa de repasse quando aplicável: `preco_final = (valor_liquido_desejado + tarifa_fixa_total) / (1 - tarifa_percentual)` com `Decimal` e `ROUND_HALF_UP`.
+   - Pix sempre sem acréscimo (`R$ 0,00`); Founders (`R$ 79,90`) e contratos históricos sempre protegidos contra divergência (`FounderPriceConflictError`).
+   - Métodos ainda não homologados (`credit_card`, `boleto`, `pix_automatic`) permanecem bloqueados por flag padrão (`false`) e marcados honestamente como `Em homologação` / `Aguardando KYC`.
+4. **Worker automático server-side (`direct_pix_billing_worker.py` + `saas_asaas_billing.py`):**
+   - Controlado por `KOMA_SAAS_AUTO_BILLING_ENABLED` (gradual; suporta allowlist `KOMA_SAAS_AUTO_BILLING_TENANT_IDS`).
+   - Emite cobranças vencidas automaticamente mesmo sem o cliente abrir Caixa/`Meu Plano`, somente para assinaturas `provider='asaas'` comercialmente elegíveis (`trial_started_at IS NOT NULL`, `due_at <= now` no fuso `America/Fortaleza`, preço resolvido sem divergência, sem cobrança MP conflitante).
+   - Nunca varre cegamente a tabela `restaurantes` por `trial_ends_at` vencido.
 
-1. Usar a mesma assinatura interna, com provedor explícito, referência estável por obrigação/período e unicidade. Atualizar CHECKs e funções SQL por migração compatível, RLS, consultas e reconciliação. Não mexer em RestaurantPaymentAccount, OnlinePaymentIntent, cardápio ou split.
-2. Começar com cobrança hospedada Asaas via POST /v3/payments, ou assinatura /v3/subscriptions após garantir autorização e primeiro vencimento. Usar cliente previamente autorizado e cadastrado, com CPF/CNPJ válido. Não transmitir dados de cartão ao KÔMA. Configurar notificações de teste sem envio a terceiros.
-3. Persistir a fatura antes de criar pagamento; em timeout, buscar externalReference e estado antes de repetir. Um ciclo não pode ser pago duas vezes por MP e Asaas. Não cancelar mandatos anteriores sem conciliar pagamentos pendentes e obter nova autorização quando necessária.
-4. Webhook isolado com asaas-access-token, comparação segura, inbox durável com ID único, validação de payment.id/cliente/valor/referência/tenant e consulta autoritativa quando necessário. PAYMENT_CONFIRMED libera serviço; PAYMENT_RECEIVED registra liquidação sem duplicar receita. Tratar estornos/chargebacks com movimentos auditados e revisão, sem rebaixar o plano ou apagar direitos.
-5. UX: aviso D-3, último dia grátis, vencimento, atraso, quitação; CTA do admin para Meu Plano. Confirmar disponibilidade por API e não por clique, comprovante ou retorno de navegador. Durante carência, operação contratada preservada; após carência, política reversível com escopo específico, preservar fechamento, pedidos já recebidos, faturas, suporte e exportação. Não introduzir restrição pré-vencimento no ID 6.
-6. Sandbox Asaas separado, dados sintéticos, simular confirmação pelo endpoint de sandbox, duplicidade, atraso, estorno, timeout, troca de provedor, isolamento e preço Founder. Produção só após aprovação do titular, configuração de segredos e gates. Se não homologado, usar contingência auditada após verificar o recebimento real, sem fingir integração.
+---
 
-## Fontes oficiais
+## 2. Descomissionamento do Mercado Pago para Assinaturas SaaS
+
+### Removido / desativado para novas assinaturas
+- `POST /api/contracts/{protocol}/billing/setup` (`saas_billing.py`): retorna **HTTP `410 Gone`** bloqueando criação de novos `preapproval`s de cartão, `account_money` ou `pix_automatic` no Mercado Pago.
+- `GET /api/contracts/payment-methods-v2` e `GET /api/contracts/payment-methods`: não retornam mais `publicKey` do Mercado Pago; retornam exclusivamente capacidades/métodos Asaas.
+- `POST /api/contracts/{protocol}/billing/pix/select` e fluxos `contracts.py` (`invite/accept`, `self-accept`): novos registros gravam `resolve_new_saas_subscription_provider()` (`asaas` ou `manual_pix`, nunca `mercado_pago`).
+- `PlanContractPageV2.tsx` e `LegalPage.tsx`: removidos `tokenizeCard()` (chamada direta ao SDK MP), campos crus de cartão/CVV, parâmetro `?retorno=mercado-pago` e chamadas a `/billing/setup`.
+
+### Mantido temporariamente como legado estrito (e condição de retirada)
+| Componente mantido | Finalidade exclusiva | Condição objetiva de retirada |
+|---|---|---|
+| `backend/app/routes/saas_billing.py` (`mercado_pago_saas_webhook`) | Conciliar `subscription_authorized_payment` e eventos de status/cancelamento de assinaturas já existentes com `provider='mercado_pago'` (especialmente **ID 7**, contrato `v3.3` anual `R$ 129,00/mês`). Nunca ativa novas assinaturas. | Retirar após o ID 7 (e eventuais registros MP históricos) ser migrado/liquidado e passar 1 ciclo anual completo sem recorrências `mercado_pago` ativas no banco. |
+| `backend/app/routes/saas_pix.py` (`webhook_router` MP Pix legado) + `saas_invoice_reconciliation.py` + `saas_mercadopago*.py` | Reconciliação e cancelamento/leitura idempotente de cobranças históricas já emitidas em MP (`provider_payment_id` antigo) e proteção contra dupla cobrança MP x Asaas (`_check_no_active_mp_conflict`). | Retirar quando `SELECT count(*) FROM saas_subscriptions WHERE provider='mercado_pago' AND status IN ('active','trialing','past_due')` e faturas abertas MP forem `0`. |
+| `backend/app/services/online_payments/mercado_pago.py` e rotas `/payments/mercado-pago/*` + envs `MERCADO_PAGO_*` | **Pagamentos dos consumidores finais aos restaurantes.** Fora do escopo de assinatura KÔMA. | **Não remover.** |
+
+---
+
+## 3. Regularização controlada sem Super Admin e cenários do ID 6
+
+Script parametrizado (dry-run por padrão; nunca hardcoda tenant no motor):
+
+```bash
+# Cenário A — Último dia grátis integral em 30/11/2026 (cobrança exigível a partir de 01/12/2026)
+python backend/scripts/regularize_commercial_tenant.py \
+  --restaurant-id 6 --cohort founders_5 --monthly-price 79.90 --free-addons \
+  --provider asaas --payment-method pix --billing-cycle monthly \
+  --due-date 2026-11-30
+
+# Cenário B — Cobrança já exigível dentro de 30/11/2026 (vencimento em 29/11 23:59:59 BRT / 30/11 02:59:59 UTC)
+python backend/scripts/regularize_commercial_tenant.py \
+  --restaurant-id 6 --cohort founders_5 --monthly-price 79.90 --free-addons \
+  --provider asaas --payment-method pix --billing-cycle monthly \
+  --due-date 2026-11-29
+```
+
+Adicionar `--apply --actor "founder:<id>" --reason "<justificativa>"` somente após aprovação explícita do fundador (e após validar contrato/aceite aplicável). Para emissão controlada pós-regularização: `python backend/scripts/emit_saas_billing_cycle.py --restaurant-id 6 [--apply ...]`.
+
+---
+
+## 4. Rollback seguro (sem dupla cobrança nem perda de prova)
+
+1. Desativar emissão automática imediatamente: `KOMA_SAAS_AUTO_BILLING_ENABLED=false` e `KOMA_SAAS_ASAAS_ENABLED=false` no Railway.
+2. Pausar entrega automática de webhook no painel Asaas (`Ativo = OFF`).
+3. Não deletar faturas, `saas_billing_webhook_events` nem `SuperAdminAuditLog`; eventual contingência segue por `manual_pix` auditado preservando o mesmo `external_reference` por período.
+
+## 5. Fontes oficiais consultadas
 
 - https://docs.asaas.com/reference/criar-nova-cobranca
 - https://docs.asaas.com/reference/criar-nova-assinatura
+- https://docs.asaas.com/docs/oferta-autom%C3%A1tica-de-pix-autom%C3%A1tico-em-assinaturas-via-api
 - https://docs.asaas.com/docs/diferenca-entre-pix-automatico-e-assinaturas-1
 - https://docs.asaas.com/docs/webhook-para-cobrancas
 - https://docs.asaas.com/docs/como-implementar-idempotencia-em-webhooks
 - https://docs.asaas.com/docs/sandbox
-
-A criação de conta, credenciais, pagamento real, adaptador, migração de provedor e regras novas de bloqueio não fazem parte desta correção inicial.
+- https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2017/lei/l13455.htm
+- https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2013/decreto/d7962.htm

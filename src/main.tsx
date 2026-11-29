@@ -53,6 +53,8 @@ function isPublicCommercialRoute(): boolean {
   const pathname = window.location.pathname;
   const resolved = resolveKomaHost();
   return resolved.surface === "landing"
+    || pathname === "/planos"
+    || pathname === "/planos/"
     || pathname.startsWith("/landing")
     || pathname.startsWith("/legal")
     || pathname.startsWith("/comecar")
@@ -208,6 +210,9 @@ if (!isWhatsAppPrivateRoute) {
 }
 
 const pathname = window.location.pathname;
+if ((pathname === "/planos" || pathname === "/planos/") && resolveKomaHost().surface === "landing" && !window.location.hash) {
+  window.history.replaceState(window.history.state, "", "/#planos");
+}
 const isSmartPosRoute = pathname.startsWith("/smartpos");
 const isPrintSimulatorRoute = pathname.startsWith("/ferramentas/simulador-impressao");
 const isLegalRoute = pathname.startsWith("/legal");

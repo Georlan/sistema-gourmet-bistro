@@ -307,8 +307,7 @@ def test_pocket_zero_rejects_paid_billing_setup_before_provider_call(client_and_
         f"/api/contracts/{protocol}/billing/setup",
         json={"payment_method_type": "credit_card", "card_token_id": "tok_test"},
     )
-    assert response.status_code == 409
-    assert "não possui mensalidade fixa" in response.text
+    assert response.status_code == 410
     assert provider_called is False
     with Session() as db:
         assert get_billing_setup(db, protocol) is None
@@ -316,51 +315,26 @@ def test_pocket_zero_rejects_paid_billing_setup_before_provider_call(client_and_
 
 
 @pytest.mark.parametrize(
-    ("plan", "cycle", "method", "expected_amount", "expected_frequency"),
+    ("method", "extra"),
     [
-        ("pocket", "mensal", "credit_card", 99.90, 1),
-        ("pocket", "mensal", "account_money", 99.90, 1),
-        ("pocket", "anual", "credit_card", 1078.92, 12),
-        ("pocket", "anual", "account_money", 1078.92, 12),
-        ("pro", "mensal", "credit_card", 179.90, 1),
-        ("pro", "mensal", "account_money", 179.90, 1),
-        ("pro", "anual", "credit_card", 1942.92, 12),
-        ("pro", "anual", "account_money", 1942.92, 12),
-        ("premium", "mensal", "credit_card", 299.90, 1),
-        ("premium", "mensal", "account_money", 299.90, 1),
-        ("premium", "anual", "credit_card", 3238.92, 12),
-        ("premium", "anual", "account_money", 3238.92, 12),
+        ("credit_card", {"card_token_id": "tok_decommissioned"}),
+        ("account_money", {}),
     ],
 )
-def test_paid_plan_billing_uses_signed_amount_and_cycle(
-    client_and_session, plan, cycle, method, expected_amount, expected_frequency
+def test_legacy_billing_setup_endpoint_returns_410_and_creates_no_mandate(
+    client_and_session, method, extra
 ):
     client, Session = client_and_session
-    service = saas_billing.default_saas_mp_service
-    protocol = _accept(client, plan, cycle)
+    protocol = _accept(client, "pro", "mensal")
+    response = client.post(
+        f"/api/contracts/{protocol}/billing/setup",
+        json={"payment_method_type": method, **extra},
+    )
+    assert response.status_code == 410, response.text
+    assert "Mercado Pago foi descontinuado" in response.text
     with Session() as db:
-        acceptance = db.query(ContractAcceptance).filter_by(protocol=protocol).one()
-        receipt = json.loads(decrypt_field(acceptance.receipt_snapshot_encrypted))
-        assert float(receipt["commercial"]["billingAmount"]) == expected_amount
-        assert receipt["commercial"]["billingCycle"] == cycle
-    response = client.post(f"/api/contracts/{protocol}/billing/setup", json={
-        "payment_method_type": method,
-        **({"card_token_id": f"tok_{plan}_{cycle}"} if method == "credit_card" else {}),
-    })
-    assert response.status_code == 200, response.text
-    assert response.json()["trialDays"] == 7
-    if method == "account_money":
-        assert response.json()["amountDueToday"] == 0
-    with Session() as db:
-        setup = get_billing_setup(db, protocol)
-        assert setup is not None and setup.provider_subscription_id
-        mandate = service.get_preapproval(setup.provider_subscription_id)
-    recurring = mandate["auto_recurring"]
-    assert recurring["transaction_amount"] == expected_amount
-    assert recurring["frequency"] == expected_frequency
-    assert recurring["frequency_type"] == "months"
-    assert recurring["currency_id"] == "BRL"
-    assert recurring["free_trial"] == {"frequency": 7, "frequency_type": "days"}
+        assert get_billing_setup(db, protocol) is None
+        assert db.query(SaaSSubscription).count() == 0
 
 
 @pytest.mark.parametrize(
@@ -394,14 +368,11 @@ def test_pix_selection_preserves_signed_amount_without_creating_payment(
         assert setup.provider_subscription_id is None
 
 
-def test_card_authorization_waits_for_essential_setup_before_starting_trial(client_and_session):
+def test_pix_selection_waits_for_essential_setup_before_starting_trial(client_and_session):
     client, Session = client_and_session
     protocol = _accept(client, "pro", "mensal")
 
-    response = client.post(
-        f"/api/contracts/{protocol}/billing/setup",
-        json={"payment_method_type": "credit_card", "card_token_id": "tok_test"},
-    )
+    response = client.post(f"/api/contracts/{protocol}/billing/pix/select")
     assert response.status_code == 200, response.text
     data = response.json()
     assert data["status"] == "ready"
@@ -411,7 +382,8 @@ def test_card_authorization_waits_for_essential_setup_before_starting_trial(clie
     with Session() as db:
         setup = get_billing_setup(db, protocol)
         assert setup is not None
-        assert setup.payment_method_type == "credit_card"
+        assert setup.payment_method_type == "pix"
+        assert setup.provider != "mercado_pago"
         assert setup.status == "ready"
         sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == tenant_id).one()
         assert sub.status == "onboarding"
@@ -431,8 +403,7 @@ def test_pix_automatic_cannot_start_a_new_monthly_contract(client_and_session):
         f"/api/contracts/{protocol}/billing/setup",
         json={"payment_method_type": "pix_automatic"},
     )
-    assert response.status_code == 422, response.text
-    assert "Pix Automático legado" in response.text
+    assert response.status_code == 410, response.text
 
     with Session() as db:
         setup = get_billing_setup(db, protocol)
@@ -448,8 +419,7 @@ def test_pix_automatic_cannot_start_a_new_annual_contract(client_and_session):
         f"/api/contracts/{protocol}/billing/setup",
         json={"payment_method_type": "pix_automatic"},
     )
-    assert response.status_code == 422, response.text
-    assert "Pix Automático legado" in response.text
+    assert response.status_code == 410, response.text
     assert float(subscription_annual_total("premium")) > float(subscription_monthly_price("premium"))
 
 
@@ -461,79 +431,18 @@ def test_legacy_upfront_pix_is_rejected_even_for_annual_contract(client_and_sess
         f"/api/contracts/{protocol}/billing/setup",
         json={"payment_method_type": "pix"},
     )
-    assert response.status_code == 422
-    assert "Pix universal usa a seleção dedicada" in response.text
+    assert response.status_code in (410, 422)
 
     with Session() as db:
         assert get_billing_setup(db, protocol) is None
         assert db.query(Restaurante).count() == 0
 
 
-def test_webhook_accepts_query_parameters_data_id(client_and_session):
+def test_pix_select_is_idempotent_after_activation(client_and_session):
     client, Session = client_and_session
     protocol = _accept(client, "pro", "mensal")
-    setup_response = client.post(
-        f"/api/contracts/{protocol}/billing/setup",
-        json={"payment_method_type": "account_money"},
-    )
-    subscription_id = setup_response.json()["subscriptionId"]
-
-    webhook = client.post(
-        f"/api/integrations/saas-billing/mercado-pago/webhook?data.id={subscription_id}&type=subscription_preapproval",
-        json={"action": "updated"},
-    )
-    assert webhook.status_code == 200, webhook.text
-
-    with Session() as db:
-        setup = get_billing_setup(db, protocol)
-        assert setup is not None
-        assert setup.status == "ready"
-
-
-def test_webhook_handles_simulation_preapproval_with_200(client_and_session):
-    client, _Session = client_and_session
-    webhook = client.post(
-        "/api/integrations/saas-billing/mercado-pago/webhook?data.id=123456&type=subscription_preapproval",
-        json={
-            "action": "updated",
-            "application_id": "815955951076095",
-            "data": {"id": "123456"},
-            "date": "2021-11-01T02:02:02Z",
-            "entity": "preapproval",
-            "id": "123456",
-            "type": "subscription_preapproval",
-            "version": 0,
-        },
-    )
-    assert webhook.status_code == 200, webhook.text
-    assert webhook.json().get("status") == "received"
-
-
-def test_webhook_handles_simulation_authorized_payment_with_200(client_and_session):
-    client, _Session = client_and_session
-    webhook = client.post(
-        "/api/integrations/saas-billing/mercado-pago/webhook?data.id=123456&type=subscription_authorized_payment",
-        json={
-            "action": "payment.created",
-            "data": {"id": "123456"},
-            "type": "subscription_authorized_payment",
-        },
-    )
-    assert webhook.status_code == 200, webhook.text
-    assert webhook.json().get("status") == "received"
-
-
-def test_card_setup_is_idempotent_after_activation(client_and_session):
-    client, Session = client_and_session
-    protocol = _accept(client, "pro", "mensal")
-    first = client.post(
-        f"/api/contracts/{protocol}/billing/setup",
-        json={"payment_method_type": "credit_card", "card_token_id": "tok_123"},
-    )
-    second = client.post(
-        f"/api/contracts/{protocol}/billing/setup",
-        json={"payment_method_type": "credit_card", "card_token_id": "tok_123"},
-    )
+    first = client.post(f"/api/contracts/{protocol}/billing/pix/select")
+    second = client.post(f"/api/contracts/{protocol}/billing/pix/select")
     assert first.status_code == 200
     assert second.status_code == 200
     assert second.json()["status"] == "already_activated"
@@ -544,138 +453,27 @@ def test_card_setup_is_idempotent_after_activation(client_and_session):
         assert db.query(SaaSSubscription).count() == 1
 
 
-def test_payment_capabilities_do_not_advertise_upfront_pix(client_and_session):
+def test_payment_capabilities_do_not_advertise_upfront_pix_or_mp_keys(client_and_session):
     client, _Session = client_and_session
     response = client.get("/api/contracts/payment-methods")
     assert response.status_code == 200
     data = response.json()
-    assert data["credit_card"] is True
-    assert data["pix_automatic"] is True
-    assert data["account_money"] is True
-    assert data["pix"] is False
+    assert data["provider"] == "asaas"
+    assert data["credit_card"] is False
+    assert data["account_money"] is False
+    assert data["pix"] is True
+    assert data["publicKey"] == ""
     assert data["trialDays"] == 7
     assert data["upfrontPaymentAllowed"] is False
 
 
-def test_account_money_returns_authorization_url_with_zero_due_today(client_and_session):
+def test_legacy_mp_webhook_does_not_activate_unlinked_setup(client_and_session):
     client, Session = client_and_session
     protocol = _accept(client, "pro", "mensal")
-
-    response = client.post(
-        f"/api/contracts/{protocol}/billing/setup",
-        json={"payment_method_type": "account_money"},
-    )
-    assert response.status_code == 200, response.text
-    data = response.json()
-    assert data["status"] == "authorization_required"
-    assert data["paymentMethodType"] == "account_money"
-    assert data["amountDueToday"] == 0
-    assert data["trialDays"] == 7
-    assert data["authorizationUrl"].startswith("https://www.mercadopago.com.br/")
-
-    with Session() as db:
-        setup = get_billing_setup(db, protocol)
-        assert setup is not None
-        assert setup.payment_method_type == "account_money"
-        assert setup.status == "pending"
-        assert setup.restaurante_id is None
-        assert db.query(SaaSSubscription).count() == 0
-
-
-def test_account_money_webhook_activates_after_provider_confirms_mandate(client_and_session):
-    client, Session = client_and_session
-    protocol = _accept(client, "pro", "anual")
-    setup_response = client.post(
-        f"/api/contracts/{protocol}/billing/setup",
-        json={"payment_method_type": "account_money"},
-    )
-    subscription_id = setup_response.json()["subscriptionId"]
-
     webhook = client.post(
-        "/api/integrations/saas-billing/mercado-pago/webhook",
-        json={"type": "subscription_preapproval", "data": {"id": subscription_id}},
+        "/api/integrations/saas-billing/mercado-pago/webhook?data.id=legacy-sub-1&type=subscription_preapproval",
+        json={"action": "updated", "data": {"id": "legacy-sub-1"}},
     )
-    assert webhook.status_code == 200, webhook.text
-
+    assert webhook.status_code == 200
     with Session() as db:
-        setup = get_billing_setup(db, protocol)
-        assert setup is not None
-        assert setup.status == "ready"
-        assert setup.payment_method_type == "account_money"
-        assert setup.restaurante_id is not None
-        sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == setup.restaurante_id).one()
-        assert sub.status == "onboarding"
-        assert sub.trial_started_at is None
-        assert sub.trial_ends_at is None
-        assert sub.payment_method_type == "account_money"
-
-
-def test_account_money_rejects_mismatched_payment_method(client_and_session, monkeypatch):
-    client, Session = client_and_session
-    protocol = _accept(client, "pro", "mensal")
-    setup_response = client.post(
-        f"/api/contracts/{protocol}/billing/setup",
-        json={"payment_method_type": "account_money"},
-    )
-    subscription_id = setup_response.json()["subscriptionId"]
-
-    # Gateway returns card/visa instead of account_money
-    service = saas_billing.default_saas_mp_service
-    monkeypatch.setattr(
-        service,
-        "get_preapproval",
-        lambda _sub_id: {
-            "id": subscription_id,
-            "status": "authorized",
-            "payer_id": "payer-test",
-            "payment_method_id": "visa",
-            "external_reference": protocol,
-            "auto_recurring": {
-                "frequency": 1,
-                "frequency_type": "months",
-                "transaction_amount": 179.90,
-                "currency_id": "BRL",
-                "free_trial": {"frequency": 7, "frequency_type": "days"},
-            },
-        },
-    )
-
-    webhook = client.post(
-        "/api/integrations/saas-billing/mercado-pago/webhook",
-        json={"type": "subscription_preapproval", "data": {"id": subscription_id}},
-    )
-    assert webhook.status_code == 409
-    assert "não é Saldo Mercado Pago" in webhook.text
-
-
-@pytest.mark.parametrize("wrong_frequency", [1, 6])
-def test_annual_account_money_rejects_wrong_provider_cycle(client_and_session, monkeypatch, wrong_frequency):
-    client, Session = client_and_session
-    protocol = _accept(client, "pro", "anual")
-    setup_response = client.post(
-        f"/api/contracts/{protocol}/billing/setup",
-        json={"payment_method_type": "account_money"},
-    )
-    assert setup_response.status_code == 200, setup_response.text
-    subscription_id = setup_response.json()["subscriptionId"]
-    service = saas_billing.default_saas_mp_service
-    original_get = service.get_preapproval
-
-    def wrong_cycle(sub_id):
-        mandate = original_get(sub_id)
-        return {
-            **mandate,
-            "auto_recurring": {**mandate["auto_recurring"], "frequency": wrong_frequency},
-        }
-
-    monkeypatch.setattr(service, "get_preapproval", wrong_cycle)
-    webhook = client.post(
-        "/api/integrations/saas-billing/mercado-pago/webhook",
-        json={"type": "subscription_preapproval", "data": {"id": subscription_id}},
-    )
-    assert webhook.status_code == 409
-    assert "ciclo diferente" in webhook.text
-    with Session() as db:
-        setup = get_billing_setup(db, protocol)
-        assert setup is not None and setup.status == "pending"
         assert db.query(Restaurante).count() == 0

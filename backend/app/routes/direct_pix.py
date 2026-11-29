@@ -585,7 +585,7 @@ def invoice_payment_status(invoice_id: str, db: Session = Depends(get_db), user:
     from ..services.direct_pix_billing import reconcile_invoice_payment
     from ..services.saas_mercadopago import default_saas_mp_service as provider, SaasMercadoPagoError
     tenant = require_tenant_id()
-    row = db.query(DirectPixFeeInvoice.status, DirectPixFeeInvoice.provider_payment_id).filter(
+    row = db.query(DirectPixFeeInvoice.status, DirectPixFeeInvoice.provider_payment_id, DirectPixFeeInvoice.provider).filter(
         DirectPixFeeInvoice.restaurante_id == tenant, DirectPixFeeInvoice.id == invoice_id).one_or_none()
     if row is None:
         raise HTTPException(404, 'Fatura não encontrada.')
@@ -593,6 +593,11 @@ def invoice_payment_status(invoice_id: str, db: Session = Depends(get_db), user:
         return {'status': 'approved'}
     if not row.provider_payment_id:
         return {'status': 'not_generated'}
+    if row.provider == 'asaas':
+        from ..services.saas_asaas_billing import reconcile_asaas_invoice_status
+        return reconcile_asaas_invoice_status(db, restaurant_id=tenant, invoice_id=invoice_id)
+    if row.provider == 'manual_pix' or str(row.provider_payment_id).startswith('manual-'):
+        return {'status': 'pending', 'provider': 'manual_pix'}
     payment_id = row.provider_payment_id
     # Release the read transaction before waiting for the provider.
     db.commit()

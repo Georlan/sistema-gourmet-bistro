@@ -26,18 +26,19 @@ test('seleção comercial oferece anual com desconto aos três planos', () => {
   assert.doesNotMatch(planContract, /selectedPlanId !== 'pocket'/);
   assert.match(planContract, /O desconto anual não altera a taxa percentual/);
   assert.match(planContract, /annualMonthlyEquivalent/);
-  assert.match(planContract, /Os 7 dias começam depois dos 4 itens essenciais/);
+  assert.match(planContract, /os 7 dias começam depois dos 4 itens essenciais/);
   assert.match(landingPlans, /Pocket, Pro e Premium: valor mensal equivalente/);
   assert.match(landingPlans, /de desconto na assinatura fixa/);
   assert.doesNotMatch(planContract, /12 meses \+ 7 dias|dias adicionais de bônus/);
 });
 
-test('checkout expõe somente cartão e Pix', () => {
-  assert.match(planContract, /type BillingMethod = 'credit_card' \| 'pix'/);
-  assert.match(planContract, /Cartão de crédito/);
+test('checkout usa catálogo autoritativo sem coleta direta de cartão MP', () => {
+  assert.match(planContract, /type BillingMethod = 'pix' \| 'credit_card' \| 'boleto' \| 'pix_automatic'/);
+  assert.match(planContract, /Escolha como pagar/);
   assert.match(planContract, /QR Code \+ Pix Copia e Cola/);
-  assert.doesNotMatch(planContract, /Saldo Mercado Pago/);
+  assert.doesNotMatch(planContract, /Saldo Mercado Pago|api\.mercadopago\.com\/v1\/card_tokens|card_token_id/);
   assert.match(planContract, /payment-methods-v2/);
+  assert.match(planContract, /payment-options/);
   assert.doesNotMatch(planContract, /Pix Automático via Mercado Pago/);
 });
 

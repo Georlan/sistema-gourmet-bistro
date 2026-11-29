@@ -19,6 +19,7 @@
     "GET /api/contracts/invite": "public_possession",
     "GET /api/contracts/payment-methods": "public_intentional",
     "GET /api/contracts/payment-methods-v2": "public_intentional",
+    "GET /api/contracts/payment-options": "public_intentional",
     "GET /api/contracts/readiness": "public_intentional",
     "GET /api/contracts/{protocol}/billing/status": "public_possession",
     "GET /api/print-agents/events": "public_intentional",

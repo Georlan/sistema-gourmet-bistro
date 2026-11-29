@@ -4,19 +4,23 @@ from __future__ import annotations
 import calendar
 import datetime as dt
 import logging
+import os
 import re
 import threading
+import time
 import uuid
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..database import tenant_session_scope
-from ..models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog
+from ..models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog, Usuario
 from ..saas_billing_models import SaaSCommercialGrant, SaaSSubscription
 from ..super_admin_finance_models import SaaSBillingWebhookEvent
 from .billing_service import (
@@ -297,6 +301,18 @@ def _apply_asaas_settlement(
     """Aplica liquidação/confirmação autoritativa Asaas de forma estritamente idempotente."""
     charge = asaas.normalize_payment(payment)
     provider_status = charge.status
+    expected_amount = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(_MONEY_QUANTUM)
+    expected_customer = invoice.provider_customer_id or subscription.provider_customer_id
+    if (
+        invoice.provider != "asaas"
+        or (invoice.provider_payment_id and charge.payment_id != invoice.provider_payment_id)
+        or not invoice.external_reference or charge.external_reference != invoice.external_reference
+        or not expected_customer or charge.customer_id != expected_customer
+        or charge.gross_amount != expected_amount
+    ):
+        raise HTTPException(409, "Identidade ou valor da cobrança Asaas diverge da fatura.")
+    if provider_status not in _CONFIRMED_ASAAS_STATUSES:
+        return False
     invoice.provider = "asaas"
     invoice.provider_payment_id = charge.payment_id
     if charge.customer_id:
@@ -310,8 +326,6 @@ def _apply_asaas_settlement(
     if charge.net_amount is not None:
         invoice.net_amount = charge.net_amount
 
-    if provider_status not in _CONFIRMED_ASAAS_STATUSES and event_type not in {"PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"}:
-        return False
 
     now = dt.datetime.now(dt.timezone.utc)
     confirmed_ts = _parse_asaas_datetime(charge.confirmed_at or payment.get("confirmedDate"), fallback=now)
@@ -461,6 +475,12 @@ def _ensure_asaas_invoice_charge_locked(
         due_at=due_at,
         amount=resolved_price.amount,
     )
+    if utc(invoice.subscription_due_at) != due_at or Decimal(str(invoice.subscription_amount or 0)) != resolved_price.amount:
+        raise HTTPException(409, "Fatura existente não corresponde ao ciclo e preço aceitos.")
+    if invoice.status != "paid" and invoice.provider_payment_id and invoice.provider != "asaas":
+        raise HTTPException(409, "Cobrança anterior de outro provedor ou sem classificação; concilie antes de emitir.")
+    if invoice.status != "paid" and invoice.provider == "manual_pix":
+        raise HTTPException(409, "Fatura manual em aberto; concilie antes de emitir.")
     if not invoice.external_reference or invoice.provider != "asaas":
         invoice.external_reference = invoice.external_reference or asaas_invoice_reference(restaurant_id, invoice.id)
         if invoice.provider is None:
@@ -490,6 +510,10 @@ def _ensure_asaas_invoice_charge_locked(
         )
 
     _check_no_active_mp_conflict(db, subscription=subscription, invoice=invoice)
+    if invoice.provider == "manual_pix" or str(invoice.provider_payment_id or "").startswith("manual-"):
+        raise HTTPException(409, "Fatura Pix manual em aberto; concilie antes de emitir no Asaas.")
+    if invoice.provider == "mercado_pago" and invoice.provider_payment_id:
+        raise HTTPException(409, "Fatura Mercado Pago requer migração explícita.")
 
     reference = invoice.external_reference or asaas_invoice_reference(restaurant_id, invoice.id)
     invoice.external_reference = reference
@@ -1001,4 +1025,398 @@ def migrate_tenant_to_asaas(
         "provider": "asaas",
         "providerCustomerId": customer_id,
         "paymentMethodType": subscription.payment_method_type,
+    }
+
+
+def _resolve_auto_billing_payer(
+    db: Session,
+    *,
+    restaurant_id: int,
+    restaurant: Restaurante,
+    subscription: SaaSSubscription,
+) -> tuple[str, str, str | None]:
+    """Obtém e-mail/nome/CPF-CNPJ de cobrança sem expor dados sensíveis fora do adaptador."""
+    email = ""
+    name = (restaurant.nome or f"Restaurante {restaurant_id}").strip()
+    tax_id = _resolve_customer_tax_id(db, restaurant_id, None)
+
+    admin_user = (
+        db.query(Usuario)
+        .filter(
+            Usuario.restaurante_id == restaurant_id,
+            Usuario.cargo.in_(["admin", "superadmin"]),
+            Usuario.status == "ativo",
+        )
+        .order_by(Usuario.id.asc())
+        .first()
+    )
+    if admin_user is not None and admin_user.email:
+        email = str(admin_user.email).strip().lower()
+        if admin_user.nome:
+            name = str(admin_user.nome).strip() or name
+
+    if not email:
+        try:
+            from ..services.billing_service import tenant_commercial_terms
+
+            _ = tenant_commercial_terms(db, restaurant_id)
+        except Exception:
+            pass
+        if db.get_bind().dialect.name != "postgresql":
+            from ..contract_models import ContractAcceptance, RestaurantContractAcceptance
+
+            link = (
+                db.query(RestaurantContractAcceptance)
+                .filter(RestaurantContractAcceptance.restaurante_id == restaurant_id)
+                .order_by(RestaurantContractAcceptance.linked_at.desc())
+                .first()
+            )
+            if link is not None:
+                acc = db.get(ContractAcceptance, link.acceptance_id)
+                if acc is not None and acc.email:
+                    email = str(acc.email).strip().lower()
+
+    return email, name, tax_id
+
+
+def is_subscription_eligible_for_auto_billing(
+    db: Session,
+    subscription: SaaSSubscription | None,
+    *,
+    now: dt.datetime | None = None,
+) -> tuple[bool, str, dict[str, Any]]:
+    """
+    Valida elegibilidade comercial estrita para emissão automática server-side.
+    Nunca trata restaurantes históricos apenas com trial_ends_at passado como cobráveis.
+    """
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    if subscription is None:
+        return False, "missing_subscription", {}
+
+    rest = db.query(Restaurante).filter(Restaurante.id == subscription.restaurante_id).one_or_none()
+    if rest is None:
+        return False, "missing_restaurant", {}
+    if str(rest.billing_mode or "").strip().lower() != "subscription":
+        return False, "non_subscription_billing_mode", {}
+    if str(rest.saas_status or "").strip().lower() == "canceled":
+        return False, "restaurant_canceled", {}
+
+    provider = str(subscription.provider or "").strip().lower()
+    if provider != "asaas":
+        return False, f"provider_not_asaas:{provider or 'unset'}", {}
+
+    status = str(subscription.status or "").strip().lower()
+    if status not in {"trialing", "active", "past_due"}:
+        return False, f"ineligible_status:{status}", {}
+
+    if subscription.trial_started_at is None:
+        return False, "onboarding_incomplete", {}
+
+    due_at = utc(subscription.current_period_end) or utc(subscription.trial_ends_at)
+    if due_at is None:
+        return False, "missing_due_at", {}
+
+    # Preservar dias grátis completos no fuso operacional (America/Fortaleza).
+    trial_end = utc(subscription.trial_ends_at)
+    if now < due_at or (trial_end is not None and now < trial_end):
+        return False, "before_due_at", {"dueAt": max(due_at, trial_end or due_at).isoformat()}
+
+    method = str(subscription.payment_method_type or "pix").strip().lower()
+    if method == "pix_automatic" and not subscription.provider_subscription_id:
+        return False, "pix_automatic_missing_authorization", {}
+    if method == "credit_card" and not subscription.provider_subscription_id:
+        return False, "credit_card_missing_authorization", {}
+
+    try:
+        resolved_price = resolve_tenant_subscription_price(db, int(subscription.restaurante_id), subscription=subscription)
+    except FounderPriceConflictError as exc:
+        return False, f"founder_price_conflict:{exc}", {}
+    except (ValueError, RuntimeError) as exc:
+        return False, f"unresolved_price:{exc}", {}
+
+    if not resolved_price.contract_protocol:
+        return False, "missing_accepted_contract", {}
+    if method != "pix":
+        return False, "payment_method_pending_homologation", {}
+    if resolved_price.amount <= Decimal("0.00"):
+        return False, "zero_subscription_amount", {}
+
+    return True, "eligible", {
+        "dueAt": due_at,
+        "resolvedPrice": resolved_price,
+        "restaurant": rest,
+        "method": method,
+    }
+
+
+def _cycle_billing_type(method: str) -> str:
+    clean = (method or "pix").strip().lower()
+    if clean == "boleto":
+        return "BOLETO"
+    return "PIX"
+
+
+def process_auto_billing_for_tenant(
+    db: Session,
+    restaurant_id: int,
+    *,
+    now: dt.datetime | None = None,
+    dry_run: bool = False,
+    asaas_service: SaasAsaasService | None = None,
+    max_retries: int = 2,
+) -> dict[str, Any]:
+    """Executa emissão server-side idempotente de cobrança vencida para um único restaurante."""
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    sub = (
+        db.query(SaaSSubscription)
+        .filter(SaaSSubscription.restaurante_id == restaurant_id)
+        .one_or_none()
+    )
+    eligible, reason, meta = is_subscription_eligible_for_auto_billing(db, sub, now=now)
+    if not eligible:
+        if reason.startswith("founder_price_conflict:") and not dry_run:
+            db.add(
+                SuperAdminAuditLog(
+                    restaurante_id=restaurant_id,
+                    actor="worker:saas_auto_billing",
+                    action="SAAS_AUTO_BILLING_CONFLICT_BLOCKED",
+                    reason=reason[:255],
+                    before_data=None,
+                    after_data={"at": now.isoformat(), "reason": reason},
+                )
+            )
+            db.commit()
+        return {"restaurantId": restaurant_id, "action": "skipped", "reason": reason}
+
+    due_at: dt.datetime = meta["dueAt"]
+    resolved_price = meta["resolvedPrice"]
+    restaurant: Restaurante = meta["restaurant"]
+    method: str = meta["method"]
+
+    # Preserve the historical UTC competence key used by ensure_subscription_invoice.
+    period_key = due_at.strftime("%Y-%m")
+    existing_invoice = (
+        db.query(DirectPixFeeInvoice)
+        .filter(
+            DirectPixFeeInvoice.restaurante_id == restaurant_id,
+            DirectPixFeeInvoice.period == period_key,
+        )
+        .one_or_none()
+    )
+
+    if existing_invoice is not None:
+        if existing_invoice.status == "paid":
+            return {
+                "restaurantId": restaurant_id,
+                "action": "skipped",
+                "reason": "period_already_paid",
+                "invoiceId": existing_invoice.id,
+                "period": period_key,
+            }
+        if existing_invoice.provider == "mercado_pago" and existing_invoice.provider_payment_id:
+            return {
+                "restaurantId": restaurant_id,
+                "action": "skipped",
+                "reason": "existing_mp_invoice",
+                "invoiceId": existing_invoice.id,
+                "period": period_key,
+            }
+        payload = existing_invoice.payment_payload if isinstance(existing_invoice.payment_payload, dict) else {}
+        next_retry_raw = payload.get("next_auto_retry_at")
+        if next_retry_raw and not existing_invoice.provider_payment_id:
+            try:
+                next_retry_at = _parse_asaas_datetime(next_retry_raw)
+                if now < next_retry_at:
+                    return {
+                        "restaurantId": restaurant_id,
+                        "action": "skipped",
+                        "reason": "retry_backoff_active",
+                        "invoiceId": existing_invoice.id,
+                        "nextRetryAt": next_retry_at.isoformat(),
+                    }
+            except Exception:
+                pass
+
+    email, name, tax_id = _resolve_auto_billing_payer(
+        db,
+        restaurant_id=restaurant_id,
+        restaurant=restaurant,
+        subscription=sub,
+    )
+    if not sub.provider_customer_id and not tax_id:
+        return {
+            "restaurantId": restaurant_id,
+            "action": "skipped",
+            "reason": "missing_customer_or_fiscal_identity",
+        }
+    if not email:
+        return {
+            "restaurantId": restaurant_id,
+            "action": "skipped",
+            "reason": "missing_payer_email",
+        }
+
+    if dry_run:
+        return {
+            "restaurantId": restaurant_id,
+            "action": "would_emit",
+            "reason": "eligible",
+            "period": period_key,
+            "dueAt": due_at.isoformat(),
+            "amount": f"{resolved_price.amount:.2f}",
+            "planLabel": resolved_price.plan_label,
+            "isFounder": resolved_price.is_founder,
+            "billingCycle": sub.billing_cycle,
+            "paymentMethodType": method,
+            "existingInvoiceId": existing_invoice.id if existing_invoice else None,
+            "hasProviderPaymentId": bool(existing_invoice and existing_invoice.provider_payment_id),
+        }
+
+    billing_type = _cycle_billing_type(method)
+    last_exc: Exception | None = None
+    attempts = max(1, int(max_retries))
+    for attempt in range(attempts):
+        try:
+            res = ensure_asaas_invoice_charge(
+                db,
+                restaurant_id=restaurant_id,
+                payer_email=email,
+                payer_name=name,
+                payer_cpf_cnpj=tax_id,
+                billing_type=billing_type,
+                allow_early=False,
+                now=now,
+                asaas_service=asaas_service,
+            )
+            return {
+                "restaurantId": restaurant_id,
+                "action": "emitted_or_reused",
+                "period": period_key,
+                "invoiceId": res.get("invoiceId"),
+                "paymentId": res.get("paymentId"),
+                "status": res.get("status"),
+                "amount": res.get("amount"),
+            }
+        except HTTPException as exc:
+            last_exc = exc
+            if exc.status_code < 500:
+                db.add(
+                    SuperAdminAuditLog(
+                        restaurante_id=restaurant_id,
+                        actor="worker:saas_auto_billing",
+                        action="SAAS_AUTO_BILLING_REJECTED",
+                        reason=str(exc.detail)[:255],
+                        before_data=None,
+                        after_data={"status_code": exc.status_code, "period": period_key},
+                    )
+                )
+                db.commit()
+                return {
+                    "restaurantId": restaurant_id,
+                    "action": "failed",
+                    "reason": f"http_{exc.status_code}:{exc.detail}",
+                    "period": period_key,
+                }
+        except Exception as exc:
+            last_exc = exc
+
+        if attempt + 1 < attempts:
+            time.sleep(0.05 * (2**attempt))
+
+    # Falha transitória esgotada: registra backoff na fatura e auditoria sem perder external_reference.
+    failed_inv = (
+        db.query(DirectPixFeeInvoice)
+        .filter(
+            DirectPixFeeInvoice.restaurante_id == restaurant_id,
+            DirectPixFeeInvoice.period == period_key,
+        )
+        .one_or_none()
+    )
+    if failed_inv is not None and not failed_inv.provider_payment_id:
+        current_payload = dict(failed_inv.payment_payload or {}) if isinstance(failed_inv.payment_payload, dict) else {}
+        failure_count = int(current_payload.get("auto_retry_count") or 0) + 1
+        backoff_minutes = min(360, 15 * (2 ** min(failure_count - 1, 4)))
+        current_payload["auto_retry_count"] = failure_count
+        current_payload["last_auto_error"] = str(last_exc)[:240]
+        current_payload["next_auto_retry_at"] = (now + dt.timedelta(minutes=backoff_minutes)).isoformat()
+        failed_inv.payment_payload = current_payload
+    db.add(
+        SuperAdminAuditLog(
+            restaurante_id=restaurant_id,
+            actor="worker:saas_auto_billing",
+            action="SAAS_AUTO_BILLING_TRANSIENT_ERROR",
+            reason=str(last_exc)[:255],
+            before_data=None,
+            after_data={"period": period_key, "at": now.isoformat()},
+        )
+    )
+    db.commit()
+    return {
+        "restaurantId": restaurant_id,
+        "action": "error",
+        "reason": str(last_exc)[:240],
+        "period": period_key,
+    }
+
+
+def list_auto_billing_candidate_ids(
+    db: Session,
+    *,
+    tenant_ids: set[int] | None = None,
+) -> list[int]:
+    query = (
+        db.query(SaaSSubscription.restaurante_id)
+        .filter(
+            SaaSSubscription.provider == "asaas",
+            SaaSSubscription.trial_started_at.isnot(None),
+            SaaSSubscription.status.in_(["trialing", "active", "past_due"]),
+        )
+        .order_by(SaaSSubscription.restaurante_id.asc())
+    )
+    if tenant_ids:
+        query = query.filter(SaaSSubscription.restaurante_id.in_(sorted(tenant_ids)))
+    return [int(row[0]) for row in query.all()]
+
+
+def emit_due_subscription_charges(
+    db: Session,
+    *,
+    now: dt.datetime | None = None,
+    dry_run: bool = False,
+    tenant_ids: set[int] | None = None,
+    asaas_service: SaasAsaasService | None = None,
+    max_retries: int = 2,
+) -> dict[str, Any]:
+    """Processa em lote (ou via allowlist) cobranças Asaas elegíveis no servidor."""
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    if tenant_ids is None:
+        raw_allowlist = (
+            os.getenv("KOMA_SAAS_AUTO_BILLING_TENANT_IDS")
+            or getattr(settings, "KOMA_SAAS_AUTO_BILLING_TENANT_IDS", "")
+            or ""
+        )
+        parsed = {int(v.strip()) for v in raw_allowlist.split(",") if v.strip().isdigit() and int(v.strip()) > 0}
+        tenant_ids = parsed or None
+
+    if not dry_run and not tenant_ids:
+        return {"at": now.isoformat(), "dryRun": False, "candidates": [], "results": [], "reason": "explicit_allowlist_required"}
+
+    candidate_ids = list_auto_billing_candidate_ids(db, tenant_ids=tenant_ids)
+    results: list[dict[str, Any]] = []
+    for rid in candidate_ids:
+        res = process_auto_billing_for_tenant(
+            db,
+            rid,
+            now=now,
+            dry_run=dry_run,
+            asaas_service=asaas_service,
+            max_retries=max_retries,
+        )
+        results.append(res)
+
+    return {
+        "at": now.isoformat(),
+        "dryRun": dry_run,
+        "candidates": candidate_ids,
+        "results": results,
     }

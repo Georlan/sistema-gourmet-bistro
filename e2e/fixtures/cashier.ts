@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 
-const API_ORIGIN = 'http://127.0.0.1:8000';
+const API_ORIGIN = process.env.VITE_API_URL || 'http://127.0.0.1:8000';
 const DESKTOP_BREAKPOINT = 769;
 
 const tables = Array.from({ length: 10 }, (_, index) => ({

@@ -57,8 +57,8 @@ def resolve_active_saas_provider() -> str:
     """Resolve o provedor SaaS padrão ativo sem afetar pagamentos dos restaurantes."""
     provider = (
         os.getenv("KOMA_SAAS_BILLING_PROVIDER")
-        or getattr(settings, "KOMA_SAAS_BILLING_PROVIDER", "mercado_pago")
-        or "mercado_pago"
+        or getattr(settings, "KOMA_SAAS_BILLING_PROVIDER", "asaas")
+        or "asaas"
     ).strip().lower()
     raw_enabled = os.getenv("KOMA_SAAS_ASAAS_ENABLED")
     if raw_enabled is None:
@@ -68,4 +68,10 @@ def resolve_active_saas_provider() -> str:
 
     if provider == "asaas" and asaas_enabled:
         return "asaas"
-    return "mercado_pago"
+    # Mercado Pago is a historical provider, never a fallback for new SaaS charges.
+    return "manual_pix"
+
+
+def resolve_new_saas_subscription_provider() -> str:
+    """Resolve o provedor permitido para NOVAS assinaturas SaaS (nunca Mercado Pago)."""
+    return "asaas" if resolve_active_saas_provider() == "asaas" else "manual_pix"

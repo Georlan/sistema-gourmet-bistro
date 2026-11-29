@@ -88,9 +88,12 @@ def plan_change_env(monkeypatch):
     monkeypatch.setenv("KOMA_LEGAL_PROVIDER_LOCATION", "Fortaleza/CE")
     monkeypatch.setattr(settings, "ONLINE_PAYMENT_PLAN_FEES_ENABLED", True)
 
+    from app.routes import saas_pix
+
     app = FastAPI()
     app.include_router(contracts.router)
     app.include_router(saas_billing.router)
+    app.include_router(saas_pix.contract_router)
     app.include_router(subscription_account.router)
     app.include_router(super_admin_contracts.router, prefix="/api/super-admin")
 
@@ -572,8 +575,11 @@ def test_plan_change_acceptance_cannot_enter_initial_billing_checkout(
             "payer_email": "admin-migracao@koma.test",
         },
     )
-    assert setup.status_code == 409
-    assert "mudança de plano" in setup.text
+    assert setup.status_code == 410
+
+    pix_select = client.post(f"/api/contracts/{protocol}/billing/pix/select")
+    assert pix_select.status_code == 409
+    assert "mudança de plano" in pix_select.text
 
     db = Session()
     try:

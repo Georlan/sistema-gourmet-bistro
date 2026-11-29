@@ -147,6 +147,8 @@ def reconcile_invoice(db, invoice_id):
         )
         if sub is None:
             return {"status": "received", "reconciled": False}
+        if sub.provider != "mercado_pago" or str(sub.provider_subscription_id or "") != str(billing.provider_subscription_id or ""):
+            return {"status": "received", "reconciled": False, "reason": "legacy_provider_review_required"}
 
         if verified.get("status") == "approved":
             try:

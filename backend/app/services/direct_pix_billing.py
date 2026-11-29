@@ -180,6 +180,8 @@ def reconcile_invoice_payment(db: Session, *, restaurant_id: int, invoice_id: st
         DirectPixFeeInvoice.id == invoice_id).with_for_update().populate_existing().one_or_none()
     if row is None:
         return False
+    if str(row.provider or "").lower() not in {"", "mercado_pago"}:
+        raise ValueError("Fatura pertence a outro provedor.")
     expected_reference = f"KOMA-FEE-{restaurant_id}-{row.id}"
     if (str(payment.get('external_reference') or '') != expected_reference
         or str(payment.get('id') or '') != row.provider_payment_id
@@ -198,7 +200,7 @@ def reconcile_invoice_payment(db: Session, *, restaurant_id: int, invoice_id: st
         from ..routes.saas_pix import _advance_paid_period
         sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == restaurant_id).with_for_update().one()
         # Do not extend another year when an annual subscriber pays only usage fees.
-        if sub.billing_cycle not in {'monthly','mensal'} or sub.payment_method_type != 'pix':
+        if sub.provider != 'mercado_pago' or sub.billing_cycle not in {'monthly','mensal'} or sub.payment_method_type != 'pix':
             raise ValueError('Assinatura mudou; a fatura exige conciliação antes de renovar.')
         due = row.subscription_due_at
         if due is not None and due.tzinfo is None:
@@ -370,6 +372,24 @@ def create_invoice_pix(db: Session, *, restaurant_id: int, invoice_id: str, paye
             return {'invoiceId': row.id, 'status': 'not_due', 'amount': str(amount),
                 'paymentMethodType': 'pix', 'message': 'O Pix da mensalidade só será gerado depois dos 7 dias grátis.'}
 
+    if row.subscription_amount > 0:
+        sub_provider = str(getattr(sub, "provider", "") or "").lower()
+        invoice_provider = str(row.provider or "").lower()
+        if manual and (sub_provider != "manual_pix" or invoice_provider not in {"", "manual_pix"} or row.external_reference or (row.provider_payment_id and not str(row.provider_payment_id).startswith("manual-"))):
+            raise ValueError("Contingência manual exige migração e conciliação da cobrança anterior.")
+        if not manual and (invoice_provider == "asaas" or (sub_provider == "asaas" and not row.provider_payment_id and invoice_provider in {"", "asaas"})):
+            from .saas_asaas_billing import ensure_asaas_invoice_charge
+            canonical_due = (utc(sub.current_period_end) or utc(sub.trial_ends_at)) if sub else None
+            if not canonical_due or utc(row.subscription_due_at) != canonical_due:
+                raise ValueError("Fatura SaaS não corresponde ao ciclo vigente.")
+            return ensure_asaas_invoice_charge(db, restaurant_id=restaurant_id, payer_email=payer_email)
+        if not manual and sub_provider == "manual_pix" and invoice_provider in {"", "manual_pix"} and not row.external_reference and (not row.provider_payment_id or str(row.provider_payment_id).startswith("manual-")):
+            manual = True
+        if not manual and not row.provider_payment_id:
+            raise ValueError("Mercado Pago descontinuado para novas cobranças SaaS; migre o contrato.")
+        if invoice_provider == "asaas":
+            raise ValueError("Cobrança Asaas exige reconciliação pelo próprio provedor.")
+
     if row.provider_payment_id and str(row.provider_payment_id).startswith("manual-"):
         if row.status == "paid":
             return {"invoiceId": row.id, "status": "approved", "amount": str(amount), "paymentMethodType": "pix"}
@@ -387,7 +407,10 @@ def create_invoice_pix(db: Session, *, restaurant_id: int, invoice_id: str, paye
             # Return the original charge; never create a second charge while an older one can be paid.
             if row.payment_payload:
                 return row.payment_payload
+            raise ValueError('Cobrança anterior pendente; reconcilie antes de emitir outra.')
         elif payment.get('status') in {'cancelled','rejected','expired'}:
+            if row.subscription_amount > 0:
+                raise ValueError('Mercado Pago descontinuado para novas cobranças SaaS; migre o contrato.')
             # Only an authoritative terminal state permits another attempt.
             row.previous_payment_ids = [*(row.previous_payment_ids or []),row.provider_payment_id]
             row.payment_attempt = (row.payment_attempt or 0)+1
@@ -412,6 +435,7 @@ def create_invoice_pix(db: Session, *, restaurant_id: int, invoice_id: str, paye
             amount=amount,
             due_at=row.due_at or now,
         )
+        row.provider = "manual_pix"
         row.provider_payment_id = f"manual-{row.id}"
         row.payment_payload = manual_payload
         db.flush()

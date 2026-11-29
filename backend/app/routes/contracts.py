@@ -916,11 +916,14 @@ def accept_contract_invite(
             )
             created_subscription = False
             invite_payment_method = getattr(invite, "payment_method_type", None)
+            from ..services.saas_billing_provider import resolve_new_saas_subscription_provider
+
+            new_saas_provider = resolve_new_saas_subscription_provider()
             if existing_subscription is None:
                 db.add(
                     SaaSSubscription(
                         restaurante_id=tenant_id,
-                        provider="mercado_pago",
+                        provider=new_saas_provider,
                         provider_customer_id=None,
                         provider_subscription_id=None,
                         payment_method_type=invite_payment_method,
@@ -949,7 +952,7 @@ def accept_contract_invite(
                     db,
                     protocol=protocol,
                     contract_acceptance_id=acceptance_id,
-                    provider="mercado_pago",
+                    provider=new_saas_provider,
                     payment_method_type="pix",
                     status="ready",
                     billing_cycle=canonical_cycle,
@@ -1197,11 +1200,14 @@ def accept_contract_self_service_for_preparation_tenant(
             )
         )
 
+        from ..services.saas_billing_provider import resolve_new_saas_subscription_provider
+
+        new_saas_provider = resolve_new_saas_subscription_provider()
         subscription_status = "onboarding"
         db.add(
             SaaSSubscription(
                 restaurante_id=tenant_id,
-                provider="mercado_pago",
+                provider=new_saas_provider,
                 provider_customer_id=None,
                 provider_subscription_id=None,
                 payment_method_type=payload.payment_method_type,
@@ -1223,7 +1229,7 @@ def accept_contract_self_service_for_preparation_tenant(
                 db,
                 protocol=protocol,
                 contract_acceptance_id=acceptance_id,
-                provider="mercado_pago",
+                provider=new_saas_provider,
                 payment_method_type=payload.payment_method_type,
                 status="ready",
                 billing_cycle=canonical_cycle,

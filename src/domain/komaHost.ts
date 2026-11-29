@@ -214,8 +214,9 @@ export function resolveKomaHost(
     || cleanHost === 'localhost'
     || cleanHost === '127.0.0.1';
   const isExplicitLandingRoute = pathname.startsWith('/landing') || viewParam === 'landing';
+  const isLandingHomeOrPlans = pathname === '/' || pathname === '/planos' || pathname === '/planos/';
 
-  if (isExplicitLandingRoute || (isApexLandingDomain && pathname === '/' && !isExplicitPublicRoute)) {
+  if (isExplicitLandingRoute || (isApexLandingDomain && isLandingHomeOrPlans && !isExplicitPublicRoute)) {
     return {
       kind: 'landing',
       surface: 'landing',
