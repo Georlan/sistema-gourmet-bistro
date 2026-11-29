@@ -55,6 +55,12 @@ export function createIdleReconciliation(options: {
   request();
   return {
     invalidate,
+    pollIfIdle() {
+      // A fallback tick samples current state, not a new event. A read that
+      // already covers it should not queue another after the command ends.
+      if (disposed || running || dirty || !options.visible()) return;
+      void run();
+    },
     resume: invalidate,
     setConnected(value: boolean) {
       if (disposed || connected === value) return;

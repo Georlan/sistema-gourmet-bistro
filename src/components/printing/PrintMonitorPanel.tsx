@@ -348,6 +348,7 @@ function ScopedPrintMonitorPanel({
   const isMobileClient = isMobileClientDevice();
   const activeScopeRef = useRef(connectionScope);
   const monitorRequestRef = useRef<AbortController | null>(null);
+  const latestValidMonitorRef = useRef<PrintMonitorResponse | null>(null);
   useEffect(() => {
     activeScopeRef.current = connectionScope;
     return () => {
@@ -419,7 +420,8 @@ function ScopedPrintMonitorPanel({
       if (!response.ok || !data?.summary || !Array.isArray(data.agents)) {
         throw new Error('Não foi possível consultar a impressão.');
       }
-      setMonitorSnapshot({ scope: connectionScope, data: data as PrintMonitorResponse });
+      latestValidMonitorRef.current = data as PrintMonitorResponse;
+      setMonitorSnapshot({ scope: connectionScope, data: latestValidMonitorRef.current });
       setError('');
     } catch {
       if (ownsRequest()) setError('Não foi possível consultar a impressão.');
@@ -434,7 +436,7 @@ function ScopedPrintMonitorPanel({
   // with the same values must not restart the coordinator.
   }, [apiBaseUrl, connectionScope]);
 
-  const refreshMonitor = useIdleReconciliation({
+  const { invalidate: refreshMonitor, pollIfIdle } = useIdleReconciliation({
     isWsConnected,
     eventName: 'koma_print_monitor_refresh',
     // An offline agent cannot emit an event: preserve freshness of its status.
@@ -476,10 +478,15 @@ function ScopedPrintMonitorPanel({
     // Keep the fast USB/Bluetooth fallback, but use the SAME monitor GET
     // coordinator as focus, visibility, WebSocket and post-action refreshes.
     const intervalId = window.setInterval(() => {
-      if (!document.hidden) refreshMonitor();
+      // Avoid a tick after the matching response but before React cleans up.
+      const completed = latestValidMonitorRef.current?.agents.some(agent => (
+        agent.agent_id === localAgentId && agent.last_command_result?.id === commandId
+        && agent.pending_command?.id !== commandId
+      ));
+      if (!completed) pollIfIdle();
     }, 1_500);
     return () => window.clearInterval(intervalId);
-  }, [commandRunning, commandId, refreshMonitor]);
+  }, [commandRunning, commandId, localAgentId, pollIfIdle]);
 
   const requestedAgeMs = activeCommandId === commandId ? pendingCommandAgeMs : 0;
   // Keep the elapsed-time deadline for the same command while snapshots change.

@@ -65,3 +65,29 @@ test('failure retries and disposal during request never resurrects timers', asyn
   await s.advance(30_000); s.controller.invalidate(); s.controller.dispose(); release(); await flush();
   assert.equal(s.timers.size,0); await s.advance(600_000); assert.equal(s.calls(),4);
 });
+
+test('fallback samples while idle and never leaves a trailing read; genuine invalidations still do', async () => {
+  const s = simulation(); await flush();
+  let release!: () => void;
+  s.hold(() => new Promise<void>(resolve => { release = resolve; }));
+  s.controller.pollIfIdle();
+  assert.equal(s.calls(), 2);
+  for (let i = 0; i < 3; i++) {
+    await s.advance(1_500);
+    s.controller.pollIfIdle();
+  }
+  assert.equal(s.calls(), 2);
+  s.hold(); release(); await s.advance(1_750);
+  assert.equal(s.calls(), 2);
+
+  s.hold(() => new Promise<void>(resolve => { release = resolve; }));
+  s.controller.pollIfIdle();
+  s.controller.resume();
+  s.controller.invalidate();
+  s.controller.pollIfIdle();
+  assert.equal(s.calls(), 3);
+  s.hold(); release(); await s.advance(250);
+  assert.equal(s.calls(), 4);
+  assert.equal(s.peak(), 1);
+  s.controller.dispose();
+});
