@@ -1,16 +1,10 @@
 import { useIdleReconciliation } from '../caixa/realtime/useIdleReconciliation';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  Bluetooth,
-  CheckCircle2,
-  ChevronDown,
   ChevronRight,
   Printer,
   RefreshCw,
-  RotateCcw,
-  Usb,
-  Wifi
+  Usb
 } from 'lucide-react';
 import { parseBackendTimestamp } from '../../utils/dateTime';
 import { useLocalPrintAgent } from './useLocalPrintAgent';
@@ -224,13 +218,14 @@ function jobActivityTimestamp(job: PrintJobHistory): number {
 }
 
 function friendlyDocumentType(value: string): string {
+  if (value === 'producao') return 'Produção';
   return value.replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase());
 }
 
 function friendlyQueueOrigin(job: PrintJobHistory): string {
   if (job.origin_label) return job.origin_label;
   if (job.is_reprint || job.source_type === 'reimpressao') return 'Reimpressão manual';
-  if (job.source_type.startsWith('teste')) return 'Teste';
+  if (job.source_type?.startsWith('teste')) return 'Teste';
   return 'Origem não identificada';
 }
 
@@ -359,7 +354,8 @@ export function PrintMonitorPanel({
   const startingAgentRef = useRef(false);
   const [reprintingId, setReprintingId] = useState<string | null>(null);
   const reprintingRequestRef = useRef(false);
-  const [showHistory, setShowHistory] = useState(false);
+  const [printView, setPrintView] = useState<'queue' | 'history' | 'devices' | 'settings'>('queue');
+  const viewId = useId();
   const [historyQuery, setHistoryQuery] = useState('');
   const [historyStatus, setHistoryStatus] = useState('all');
   const [reprintFeedback, setReprintFeedback] = useState<string | null>(null);
@@ -368,7 +364,6 @@ export function PrintMonitorPanel({
     setHistoryStatus('all');
     setReprintFeedback(null);
   }, [connectionScope]);
-  const [showQueue, setShowQueue] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [settingPrimaryAgentId, setSettingPrimaryAgentId] = useState<string | null>(null);
 
@@ -965,9 +960,8 @@ export function PrintMonitorPanel({
         throw new Error(data?.detail || 'Não foi possível recuperar a fila.');
       }
       setActionSuccessful(true);
-      setActionMessage(
-        `${data?.retried_job_ids?.length || 0} impressão(ões) voltaram para a fila.`
-      );
+      const recoveredCount = data?.retried_job_ids?.length || 0;
+      setActionMessage(recoveredCount === 1 ? '1 impressão voltou para a fila.' : `${recoveredCount} impressões voltaram para a fila.`);
       await loadMonitor(false);
     } catch (requestError) {
       setActionSuccessful(false);
@@ -989,29 +983,29 @@ export function PrintMonitorPanel({
     if (!monitorData || !localAgentResolved) {
       return {
         tone: 'neutral',
-        title: 'Verificando a conexão…',
-        detail: 'Aguarde a identificação do KÔMA Print neste computador.'
+        title: !monitorData && !loading ? 'Conexão não verificada' : 'Verificando a conexão…',
+        detail: !monitorData && !loading ? 'A fila e o histórico ainda não puderam ser consultados.' : 'Aguarde a identificação do KÔMA Print neste aparelho.'
       };
     }
     if (localConnection.status === 'permission_denied') {
       return {
         tone: 'danger',
-        title: 'O navegador bloqueou a conexão com o KÔMA Print.',
-        detail: 'Permita o acesso à rede local neste site. O bloqueio impede a verificação neste navegador, mas não para o agente.'
+        title: 'Conexão local bloqueada',
+        detail: 'Permita o acesso à rede local no navegador para verificar a impressora.'
       };
     }
     if (localConnection.status === 'permission_prompt') {
       return {
         tone: 'warning',
         title: 'Autorize a conexão com o KÔMA Print.',
-        detail: 'Toque em Conectar KÔMA Print e permita o acesso solicitado pelo navegador. Seu vínculo e suas impressoras serão preservados.'
+        detail: 'Selecione Conectar KÔMA Print e permita o acesso à rede local.'
       };
     }
     if (!localAgentId && restaurantPrimary?.online) {
       return {
         tone: 'success',
         title: 'Impressora principal do restaurante conectada',
-        detail: 'A impressão do restaurante continua na máquina principal. Este dispositivo só será identificado se você solicitar a conexão local.'
+        detail: 'Os pedidos continuam saindo na máquina principal do restaurante.'
       };
     }
     if (!localAgentId && !hasOnlineAgent) {
@@ -1093,7 +1087,7 @@ export function PrintMonitorPanel({
       return {
         tone: 'warning',
         title: 'Há impressões aguardando',
-        detail: `${monitorData.summary.delayed} trabalho(s) estão na fila há mais de 2 minutos.`
+        detail: 'Confira os trabalhos em atraso na fila.'
       };
     }
     if (latestJob?.status === 'failed') {
@@ -1116,13 +1110,14 @@ export function PrintMonitorPanel({
     return {
       tone: 'success',
       title: 'Pronta para imprimir',
-      detail: `${readyName} está pronta para imprimir.`
+      detail: firstReady ? readyName : 'O KÔMA Print informou uma impressora pronta neste aparelho.'
     };
   }, [
     commandRunning,
     localAgentId,
     localAgentResolved,
     localConnection.status,
+    loading,
     restaurantPrimary,
     hasFreshPrinterDiagnostics,
     hasOnlineAgent,
@@ -1138,28 +1133,12 @@ export function PrintMonitorPanel({
     readyUsbPrinters
   ]);
 
-  const diagnosticStyle: Record<DiagnosticTone, string> = {
-    success: 'border-emerald-400/80 bg-emerald-50/90 dark:bg-emerald-950/20 text-emerald-900 dark:text-emerald-300',
-    warning: 'border-amber-400/90 bg-amber-50 dark:bg-amber-950/25 text-amber-950 dark:text-amber-200',
-    danger: 'border-rose-400/90 bg-rose-50 dark:bg-rose-950/25 text-rose-950 dark:text-rose-200',
-    neutral: 'border-sky-400/80 bg-sky-50 dark:bg-sky-950/25 text-sky-950 dark:text-sky-200'
+  const diagnosticBadge: Record<DiagnosticTone, string> = {
+    success: 'koma-badge-success',
+    warning: 'koma-badge-warning',
+    danger: 'koma-badge-danger',
+    neutral: 'bg-koma-raised text-koma-muted',
   };
-  const diagnosticIconStyle: Record<DiagnosticTone, string> = {
-    success: 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30',
-    warning: 'bg-amber-500/20 text-amber-900 dark:text-amber-300 border border-amber-500/40',
-    danger: 'bg-rose-500/20 text-rose-900 dark:text-rose-300 border border-rose-500/40',
-    neutral: 'bg-sky-500/20 text-sky-800 dark:text-sky-300 border border-sky-500/30'
-  };
-
-  const queueOrigins = monitorData?.summary.queue_origins;
-  const queueOriginSummary = queueOrigins
-    ? [
-        queueOrigins.automatic > 0 ? `${queueOrigins.automatic} automática(s)` : '',
-        queueOrigins.manual_reprint > 0 ? `${queueOrigins.manual_reprint} reimpressão(ões)` : '',
-        queueOrigins.manual > 0 ? `${queueOrigins.manual} manual(is)` : '',
-        queueOrigins.test > 0 ? `${queueOrigins.test} teste(s)` : ''
-      ].filter(Boolean).join(' · ')
-    : '';
 
   const firstReady = readyPrinters[0] || readyUsbPrinters[0] || null;
   const firstDispatchable = dispatchablePrinters[0] || null;
@@ -1171,12 +1150,9 @@ export function PrintMonitorPanel({
       )) || null)
     : null;
   const activePaperWidthMm = Number(activeEndpoint?.options?.paper_width_mm || 0) || undefined;
-  const activePrinterBadge = activePrinter
-    ? getFriendlyTransportBadge(activeEndpoint?.transport, activePrinter.connection)
-    : null;
   const delayedJobsCount = monitorData?.summary?.delayed || 0;
-  const attentionJobsCount = failedJobs.length + delayedJobsCount;
-  const hasPrintingProblems = attentionJobsCount > 0 || (queueTotal > 0 && Boolean(latestJob?.status === 'failed'));
+  const failedToday = monitorData?.summary.failed || 0;
+  const hasPrintingProblems = failedToday > 0 || failedJobs.length > 0 || delayedJobsCount > 0;
 
   const historyJobs = monitorData?.history_jobs ?? [];
   const query = historyQuery.trim().toLocaleLowerCase('pt-BR');
@@ -1190,110 +1166,60 @@ export function PrintMonitorPanel({
   const diagnosticAge = diagnosticAgent?.diagnostics_age_seconds;
   const heartbeatAge = diagnosticAgent?.seconds_since_heartbeat;
 
+  const workspaceViews = [
+    { key: 'queue', label: 'Fila' },
+    { key: 'history', label: 'Histórico' },
+    { key: 'devices', label: 'Impressoras' },
+    { key: 'settings', label: 'Ajustes' },
+  ] as const;
+  const oldestQueuedAge = monitorData?.summary.oldest_unresolved_seconds;
+  const delayMinutes = (monitorData?.delay_threshold_seconds || 120) / 60;
+  const queueSummary = queueTotal > 0
+    ? `${queueTotal} em aberto${oldestQueuedAge == null ? '' : ` · espera mais longa: ${formatAge(oldestQueuedAge)}`}`
+    : null;
+
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-start">
-      <div className="min-w-0 space-y-4">
-      <div className="rounded-xl border border-koma-border bg-koma-card px-4 py-3 text-xs text-koma-foreground"
-        aria-label="Agente principal do restaurante">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <strong className="block font-bold">Impressora principal do restaurante</strong>
-            <span className="mt-1 block text-koma-muted">
-              {restaurantPrimary
-                ? `${restaurantPrimary.agent_id} — ${restaurantPrimary.online ? 'agente online' : 'sem comunicação'}`
-                : 'Nenhuma instalação principal definida'}
-            </span>
-          </div>
-          {localAgentId && restaurantPrimary?.agent_id !== localAgentId && (
+    <div className="min-w-0 space-y-4">
+      <div className="min-w-0 rounded-2xl border border-koma-border bg-koma-panel">
+        <div role="group" aria-label="Áreas de impressão" className="grid grid-cols-2 gap-1 border-b border-koma-border p-2 min-[360px]:grid-cols-[0.85fr_1.1fr_1.3fr_0.85fr] sm:flex sm:gap-2">
+          {workspaceViews.map(({ key, label }) => (
             <button
+              key={key}
               type="button"
-              onClick={() => void handleSetPrimaryAgent(localAgentId)}
-              disabled={settingPrimaryAgentId !== null}
-              className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl border border-koma-border bg-koma-panel px-3.5 py-2 text-[11px] font-bold text-koma-foreground transition hover:border-emerald-500/50 hover:bg-koma-raised disabled:opacity-50 cursor-pointer"
-            >
-              {settingPrimaryAgentId === localAgentId ? 'Definindo principal…' : 'Usar este aparelho como principal'}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* 1. Estado atual */}
-      <section className="space-y-3 text-left" aria-label="Monitor de impressão">
-        <div className="flex items-center gap-2">
-          <img src="/brand/cashier/detail-print-v2.svg" width={24} height={24} alt="" />
-          <h4 className="font-serif text-sm font-bold text-koma-foreground">Estado atual</h4>
+              aria-pressed={printView === key}
+              aria-controls={`${viewId}-${key}`}
+              onClick={() => setPrintView(key)}
+              className={`min-h-11 min-w-0 rounded-lg px-2 text-center text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-action-bg)] sm:px-4 sm:text-sm ${
+                printView === key
+                  ? 'bg-koma-raised text-koma-foreground ring-1 ring-inset ring-koma-border'
+                  : 'text-koma-muted hover:bg-koma-raised hover:text-koma-foreground'
+              }`}
+            >{label}</button>
+          ))}
         </div>
 
-        {error && (
-          <div role="alert" className="rounded-2xl koma-badge-danger px-4 py-3 text-xs">
-            {error}
-          </div>
-        )}
-
-        <div className={`rounded-2xl border p-4 sm:p-5 shadow-xs transition ${diagnosticStyle[diagnostic.tone]}`}>
-          <div className="flex flex-col gap-3">
-            <div className="flex min-w-0 items-start gap-3.5">
-              <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${diagnosticIconStyle[diagnostic.tone]}`}>
-                <img src="/brand/cashier/print-diagnostics-v1.svg" width={32} height={32} alt="" />
-              </div>
-
-              <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
-                    hasOnlineAgent ? 'koma-badge-success' : 'koma-badge-danger'
-                  }`}>
-                    <span className={`h-1.5 w-1.5 rounded-full ${hasOnlineAgent ? 'bg-emerald-500' : 'bg-rose-500'}`} />
-                    {localConnection.status === 'permission_denied' ? 'Acesso local bloqueado'
-                      : localConnection.status === 'permission_prompt' ? 'Autorização necessária'
-                        : hasOnlineAgent ? 'KÔMA Print conectado' : 'KÔMA Print desconectado'}
-                  </span>
-                  {activePrinterBadge && (
-                    <span className={`rounded-full px-2 py-0.5 text-[9px] font-extrabold ${activePrinterBadge.badgeClass}`}>
-                      {activePrinterBadge.label}
-                    </span>
-                  )}
-                  {activePaperWidthMm && activePaperWidthMm > 0 ? (
-                    <span className="rounded-full border border-koma-border bg-koma-card/80 px-2 py-0.5 text-[9px] font-bold text-koma-muted">
-                      Papel {activePaperWidthMm} mm
-                    </span>
-                  ) : null}
-                </div>
-
-                <strong className={`block text-sm sm:text-base font-bold text-koma-foreground ${connectionNeedsPermission ? 'whitespace-normal' : 'break-words sm:truncate'}`}>
-                  {hasReadyPrinter && firstReady
-                    ? `${friendlyPrinterName(firstReady.name)} — Pronta para imprimir`
-                    : diagnostic.title}
-                </strong>
-
-                <p className="text-[11px] leading-relaxed text-koma-foreground/80 font-medium">
-                  {diagnostic.detail}
-                </p>
-
-                {actionMessage && (
-                  <span className={`mt-2 block text-[11px] font-bold ${
-                    actionSuccessful === false
-                      ? 'text-rose-700 dark:text-rose-300'
-                      : actionSuccessful === true
-                        ? 'text-emerald-700 dark:text-emerald-300'
-                        : 'text-sky-700 dark:text-sky-300'
-                  }`}>
-                    {actionMessage}
-                  </span>
-                )}
+        <section hidden={printView !== 'queue' && printView !== 'devices'} aria-label="Monitor de impressão">
+          <div className="flex min-w-0 flex-col gap-3 border-b border-koma-border p-4 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className={`grid size-10 shrink-0 place-items-center rounded-xl ${diagnosticBadge[diagnostic.tone]}`}>
+                <img src="/brand/cashier/detail-print-v2.svg" width={28} height={28} alt="" />
+              </span>
+              <div className="min-w-0">
+                <h4 className="break-words text-base font-semibold text-koma-foreground">{diagnostic.title}</h4>
+                <p className="mt-1 text-sm leading-snug text-koma-muted">{diagnostic.detail}</p>
               </div>
             </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 sm:pl-[3.625rem]">
+            <div className="flex flex-wrap gap-2 lg:shrink-0">
               {!hasOnlineAgent ? (
                 <button
                   type="button"
                   onClick={startLocalAgent}
                   disabled={startingAgent}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl koma-btn-success px-5 py-2.5 text-xs font-extrabold transition disabled:cursor-wait disabled:opacity-60 cursor-pointer shadow-xs"
+                  className="w-full sm:w-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--koma-action-bg)] text-[var(--koma-action-text)] hover:brightness-95 px-4 py-2 text-sm font-extrabold transition disabled:cursor-wait disabled:opacity-60 cursor-pointer shadow-xs"
                 >
                   {startingAgent
                     ? <RefreshCw size={16} className="animate-spin" />
-                    : <img src="/brand/cashier/print-diagnostics-v1.svg" width={20} height={20} alt="" />}
+                    : null}
                   {startingAgent
                     ? 'Conectando…'
                     : localConnection.status === 'permission_denied'
@@ -1306,7 +1232,7 @@ export function PrintMonitorPanel({
                 </button>
               ) : null}
 
-              {onTestPrint && (
+              {onTestPrint && localAgentId && hasDispatchablePrinter && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1322,560 +1248,493 @@ export function PrintMonitorPanel({
                           ? 'A impressora Bluetooth será conectada somente durante o envio'
                           : 'Conecte ou configure uma impressora primeiro'
                   }
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-panel px-5 py-2.5 text-xs font-bold text-koma-foreground transition hover:border-emerald-500 hover:bg-koma-raised disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer shadow-xs"
+                  className="w-full sm:w-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-panel px-4 py-2 text-sm font-bold text-koma-foreground transition hover:border-emerald-500 hover:bg-koma-raised disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer shadow-xs"
                 >
                   {testInProgress
                     ? <RefreshCw size={16} className="animate-spin" />
-                    : <img src="/brand/cashier/detail-print-v2.svg" width={20} height={20} alt="" />}
+                    : null}
                   {testInProgress ? 'Enviando teste…' : 'Imprimir teste'}
                 </button>
               )}
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* Fila antes das configurações menos frequentes. Acesso negado não é fila vazia. */}
-      {(monitorData || hasPrintingProblems || queueTotal > 0) && (
-        <section className="space-y-3 text-left" aria-label="Problemas de impressão">
-          {hasPrintingProblems && (
-            <div className="rounded-2xl border border-rose-400/80 bg-rose-50 dark:bg-rose-950/25 p-4 sm:p-5 text-rose-950 dark:text-rose-200 shadow-xs">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-900 dark:text-rose-300">
-                    <AlertTriangle size={20} />
-                  </div>
-                  <div>
-                    <strong className="block text-sm font-bold text-koma-foreground">
-                      {attentionJobsCount} {attentionJobsCount === 1 ? 'impressão precisa' : 'impressões precisam'} de atenção
-                    </strong>
-                    <span className="block text-[11px] text-koma-foreground/80 font-medium">
-                      {failedJobs.length > 0 && `${failedJobs.length} com falha no envio`}
-                      {failedJobs.length > 0 && delayedJobsCount > 0 && ' · '}
-                      {delayedJobsCount > 0 && `${delayedJobsCount} aguardando há mais de 2 minutos`}
-                    </span>
-                  </div>
-                </div>
+        {error && <p role="alert" className="border-b border-koma-border koma-badge-danger px-4 py-3 text-sm sm:px-5">{error}</p>}
+        {actionMessage && (
+          <p role={actionSuccessful === false ? 'alert' : 'status'} className={`border-b border-koma-border px-4 py-3 text-sm sm:px-5 ${
+            actionSuccessful === false ? 'koma-badge-danger' : actionSuccessful ? 'koma-badge-success' : 'koma-badge-info'
+          }`}>{actionMessage}</p>
+        )}
 
-                {failedJobs.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void handleRetryFailedJobs()}
-                    disabled={Boolean(reprintingId)}
-                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl koma-btn-danger px-4 py-2 text-xs font-bold transition cursor-pointer disabled:opacity-50 shadow-xs"
-                    id="btn-retry-failed-print-jobs"
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                    <span>Recuperar impressões</span>
-                  </button>
-                )}
-              </div>
+        <section id={`${viewId}-queue`} hidden={printView !== 'queue'} aria-labelledby={`${viewId}-queue-heading`}>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-koma-border px-4 py-3 sm:px-5">
+            <div>
+              <h4 id={`${viewId}-queue-heading`} className="text-base font-semibold text-koma-foreground">Fila de impressão</h4>
+              {queueSummary && <p className="text-sm text-koma-muted">{queueSummary} · mais antiga primeiro</p>}
             </div>
-          )}
-
-          <div className="overflow-hidden rounded-2xl border border-koma-border shadow-xs">
-            <button
-              type="button"
-              onClick={() => setShowQueue(current => !current)}
-              className="flex min-h-12 w-full items-center justify-between gap-3 bg-koma-panel px-4 py-3 text-left transition hover:bg-koma-raised cursor-pointer"
-              aria-expanded={showQueue}
-            >
-              <span className="flex min-w-0 items-center gap-3">
-                <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
-                  attentionJobsCount > 0
-                    ? 'koma-badge-danger'
-                    : queueTotal > 0
-                      ? 'koma-badge-warning'
-                      : 'koma-badge-success'
-                }`}>
-                  <img src="/brand/cashier/print-queue-v1.svg" width={28} height={28} alt="" />
-                </span>
-                <span>
-                  <strong className="block text-xs font-bold text-koma-foreground">
-                    Fila de impressão {queueTotal > 0 ? `(${queueTotal})` : ''}
-                  </strong>
-                  <span className="block text-[10px] font-normal text-koma-muted">
-                    {queueTotal > 0
-                      ? `${queueTotal} aguardando · mais antiga ${formatAge(monitorData?.summary.oldest_unresolved_seconds ?? null)} · mais antiga primeiro`
-                      : 'Nenhum trabalho aguardando'}
-                    {queueOriginSummary ? ` · ${queueOriginSummary}` : ''}
-                    {failedJobs.length > 0 ? ` · ${failedJobs.length} com falha` : ''}
-                  </span>
-                </span>
-              </span>
-              {showQueue ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            </button>
-
-            {showQueue && (
-              <div className="max-h-72 overflow-auto border-t border-koma-border bg-koma-panel">
-                {monitorData?.queue_jobs?.length ? (
-                  <div className="divide-y divide-koma-border">
-                    {monitorData.queue_jobs.map(job => {
-                      const displayStatus = job.display_status || job.status;
-                      return (
-                        <div key={job.id} className="grid grid-cols-[1fr_auto] items-center gap-3 px-4 py-3 sm:grid-cols-[1fr_auto_auto]">
-                          <div className="min-w-0">
-                            <strong className="block truncate text-xs font-bold text-koma-foreground">
-                              {job.reference || friendlyDocumentType(job.document_type)}
-                            </strong>
-                            <span className="text-[10px] text-koma-muted font-medium">
-                              {friendlyQueueOrigin(job)} · {friendlyDocumentType(job.document_type)} · {job.destination} · aguardando {formatAge(job.age_seconds)}
-                            </span>
-                            {job.last_error && (
-                              <span className="mt-1 block truncate text-[9px] text-rose-600 dark:text-rose-300 font-medium" title={job.last_error}>
-                                {job.last_error}
-                              </span>
-                            )}
-                          </div>
-                          <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[9px] font-bold ${STATUS_STYLES[displayStatus] || STATUS_STYLES.cancelled}`}>
-                            {STATUS_LABELS[displayStatus] || displayStatus}
-                          </span>
-                          {job.status === 'failed' ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleRetryFailedJobs()}
-                              disabled={Boolean(reprintingId)}
-                              className="col-span-2 inline-flex min-h-8 items-center justify-center gap-1.5 rounded-lg koma-badge-danger px-2.5 py-1 text-[9px] font-bold transition disabled:opacity-50 sm:col-span-1 cursor-pointer"
-                            >
-                              <RotateCcw size={10} /> Recuperar
-                            </button>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="px-4 py-6 text-center">
-                    <CheckCircle2 size={20} className="mx-auto text-emerald-700 dark:text-emerald-400" />
-                    <strong className="mt-2 block text-xs font-bold text-koma-foreground">Fila vazia</strong>
-                    <span className="text-[10px] text-koma-muted">Nenhuma impressão precisa ser recuperada.</span>
-                  </div>
+            {hasPrintingProblems && (
+              <div className="flex flex-wrap items-center gap-2">
+                {(failedToday > 0 || delayedJobsCount > 0) && <span className="rounded-full koma-badge-warning px-2.5 py-1 text-xs font-semibold">
+                  {failedToday > 0 && `${failedToday} com falha hoje`}
+                  {failedToday > 0 && delayedJobsCount > 0 && ' · '}
+                  {delayedJobsCount > 0 && `${delayedJobsCount} há mais de ${delayMinutes} min`}
+                </span>}
+                {failedJobs.length > 0 && (
+                  <button type="button" id="btn-retry-failed-print-jobs" disabled={Boolean(reprintingId)}
+                    onClick={() => void handleRetryFailedJobs()}
+                    className="min-h-11 rounded-lg border border-koma-border px-3 text-sm font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50">
+                    Recuperar falhas deste aparelho
+                  </button>
                 )}
               </div>
             )}
           </div>
-        </section>
-      )}
-
-      {/* 6. Histórico recente [recolhido por padrão] */}
-      <div className="overflow-hidden rounded-2xl border border-koma-border shadow-xs">
-        <button
-          type="button"
-          onClick={() => setShowHistory(current => !current)}
-          className="flex min-h-11 w-full items-center justify-between gap-2 bg-koma-card px-4 py-2.5 text-[10px] font-bold text-koma-secondary transition hover:bg-koma-raised cursor-pointer"
-          aria-expanded={showHistory}
-        >
-          <span className="flex items-center gap-2">
-            <img src="/brand/cashier/print-history-v1.svg" width={28} height={28} alt="" />
-            Histórico recente
-            <span className="text-[9px] font-normal text-koma-muted">
-              {monitorData ? `Hoje · ${historyJobs.length} de até ${monitorData.history_limit || 20}` : 'Aguardando dados'}
-            </span>
-          </span>
-          {showHistory ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-        </button>
-
-        {showHistory && (
-          <>
-            {historyJobs.length > 0 && (
-              <div className="grid gap-2 border-t border-koma-border px-3 py-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-                <label className="grid gap-1 text-xs font-medium text-koma-muted">
-                  Buscar no histórico de hoje
-                  <input type="search" value={historyQuery} onChange={event => setHistoryQuery(event.target.value)}
-                    placeholder="Pedido, mesa ou impressora"
-                    className="min-h-11 min-w-0 rounded-xl border border-koma-border bg-koma-panel px-3 text-sm text-koma-foreground" />
-                </label>
-                <label className="grid gap-1 text-xs font-medium text-koma-muted">
-                  Estado
-                  <select value={historyStatus} onChange={event => setHistoryStatus(event.target.value)}
-                    className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3 text-sm text-koma-foreground">
-                    <option value="all">Todos</option>
-                    <option value="spooler_accepted">Enviado ao sistema</option>
-                    <option value="failed">Falhou</option>
-                    <option value="cancelled">Cancelado</option>
-                    <option value="expired">Expirado</option>
-                  </select>
-                </label>
-              </div>
-            )}
-            <p role="status" className={reprintFeedback ? 'border-t border-koma-border px-3 py-2 text-xs font-semibold text-koma-foreground' : 'sr-only'}>
-              {reprintFeedback}
-            </p>
-            <div className="max-h-96 overflow-auto">
-            {filteredHistory.length > 0 ? (
-              <table className="w-full text-left">
-                <thead className="sticky top-0 bg-koma-card text-[8px] uppercase tracking-wider text-koma-muted">
-                  <tr>
-                    <th className="px-3 py-2">Referência</th>
-                    <th className="px-3 py-2">Estado</th>
-                    <th className="hidden px-3 py-2 md:table-cell">Impressora</th>
-                    <th className="px-3 py-2">Horário</th>
-                    <th className="px-3 py-2 text-right">Ação</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-koma-border">
-                  {filteredHistory.map(job => {
-                    const displayStatus = job.display_status || job.status;
-                    return (
-                      <tr key={job.id} className={job.delayed ? 'bg-amber-500/5' : ''}>
-                        <td className="px-3 py-2">
-                          <strong className="block text-xs text-koma-secondary">
-                            {job.reference || friendlyDocumentType(job.document_type)}
-                            {job.is_reprint ? ' · Reimpressão' : ''}
-                          </strong>
-                          <span className="text-[10px] text-koma-muted">
-                            {friendlyDocumentType(job.document_type)} · {job.destination}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2">
-                          <span className={`inline-flex rounded-full border px-2 py-1 text-[8px] font-bold ${STATUS_STYLES[displayStatus] || STATUS_STYLES.cancelled}`}>
-                            {STATUS_LABELS[displayStatus] || displayStatus}
-                          </span>
-                          {job.last_error && (
-                            <span title={job.last_error} className="mt-1 block max-w-40 truncate text-[7px] text-red-300">
-                              {job.last_error}
-                            </span>
-                          )}
-                        </td>
-                        <td className="hidden px-3 py-2 text-[8px] text-koma-subtle md:table-cell">
-                          {friendlyPrinterName(job.printer_name)}
-                        </td>
-                        <td className="whitespace-nowrap px-3 py-2 text-[8px] text-koma-subtle">
-                          {formatDate(job.printed_at || job.created_at)}
-                          {job.delayed && (
-                            <span className="block text-amber-600 dark:text-amber-300">
-                              esperando {formatAge(job.age_seconds)}
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-right">
-                          {job.can_reprint ? (
-                            <div className="flex flex-wrap justify-end gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => void requestReprint(job)}
-                                disabled={reprintingId === job.id}
-                                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-koma-border px-2.5 py-1 text-[11px] font-semibold text-koma-secondary transition hover:bg-koma-raised disabled:opacity-50 cursor-pointer"
-                              >
-                                {reprintingId === job.id
-                                  ? <RefreshCw size={10} className="animate-spin" />
-                                  : <img src="/brand/cashier/detail-print-v2.svg" width={18} height={18} alt="" />}
-                                Reimprimir
-                              </button>
-                            </div>
-                          ) : job.accepted_by_spooler ? (
-                            <CheckCircle2 size={13} className="ml-auto text-emerald-400" />
-                          ) : null}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            ) : (
-              <div className="px-4 py-4 text-center text-xs text-koma-muted">
-                {!monitorData ? 'Histórico ainda não consultado.'
-                  : historyJobs.length ? 'Nenhum trabalho corresponde aos filtros.'
-                    : 'Nenhum trabalho de impressão registrado hoje.'}
-              </div>
-            )}
-            </div>
-          </>
-        )}
-      </div>
-
-      </div>
-      <div className="min-w-0 space-y-4">
-      {/* 2. Impressoras */}
-      <section className="space-y-3 text-left" aria-label="Impressoras disponíveis">
-        <div className="flex items-center justify-between gap-3">
-          <h3 className="text-xs font-bold text-koma-foreground">Impressoras</h3>
-          <span className="rounded-full border border-koma-border bg-koma-raised px-2.5 py-1 text-[9px] font-semibold text-koma-muted">
-            {connectionNeedsPermission ? 'Aguardando acesso' : `${allDetectedPrinters.length} encontrada(s)`}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3">
-          {allDetectedPrinters.length ? (
-            allDetectedPrinters.map((printer, index) => {
-              const ready = isPrinterReady(printer);
-              const badge = getFriendlyTransportBadge(undefined, printer.connection);
-              const endpoint = configuredEndpoints.find(item => (
-                item.name === printer.name
-                || (
-                  Boolean(printer.address)
-                  && item.address === printer.address
-                )
-              )) || null;
-              const paperWidthMm = Number(endpoint?.options?.paper_width_mm || 0);
-              const physicallyPresent = Boolean(
-                printer.present === true || printer.available === true
-              );
-              const statusLabel = ready
-                ? 'Pronta para imprimir'
-                : physicallyPresent
-                  ? 'Impressora encontrada'
-                  : 'Desconectada';
-              const statusClass = ready
-                ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
-                : physicallyPresent
-                  ? 'text-amber-700 dark:text-amber-400 font-semibold'
-                  : 'text-koma-muted font-semibold';
-              const Icon = printer.connection === 'bluetooth'
-                ? Bluetooth
-                : printer.connection === 'network'
-                  ? Wifi
-                  : Usb;
-
-              return (
-                <div
-                  key={`${printer.agentId}-${printer.uri || printer.name}-${index}`}
-                  className="rounded-2xl border border-koma-border bg-koma-panel p-4 shadow-xs"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                        ready
-                          ? 'koma-badge-success'
-                          : 'bg-koma-raised text-koma-muted'
-                      }`}>
-                        <Icon size={16} />
-                      </div>
-                      <div className="min-w-0">
-                        <strong className="block truncate text-xs font-bold text-koma-foreground">
-                          {friendlyPrinterName(printer.name)}
-                        </strong>
-                        <span className={`mt-0.5 block text-[9px] ${statusClass}`}>
-                          {statusLabel}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className={`rounded-full px-2 py-0.5 text-[8px] font-extrabold ${badge.badgeClass}`}>
-                        {badge.label}
+          {monitorData?.queue_jobs?.length ? (
+            <div className="divide-y divide-koma-border">
+              {monitorData.queue_jobs.map(job => {
+                const displayStatus = job.display_status || job.status;
+                return (
+                  <div key={job.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 sm:px-5">
+                    <div className="min-w-0">
+                      <strong className="block break-words text-sm font-semibold text-koma-foreground">
+                        {job.reference || friendlyDocumentType(job.document_type)}
+                      </strong>
+                      <span className="text-xs text-koma-muted">
+                        {friendlyQueueOrigin(job)} · {friendlyDocumentType(job.document_type)} · {job.destination}{job.status !== 'failed' && job.age_seconds != null ? ` · há ${formatAge(job.age_seconds)}` : ''}
                       </span>
-                      {paperWidthMm > 0 && (
-                        <span className="rounded-full border border-koma-border bg-koma-raised px-2 py-0.5 text-[8px] font-bold text-koma-muted">
-                          Papel {paperWidthMm} mm
-                        </span>
-                      )}
-                      {printer.is_default && (
-                        <span className="rounded-full koma-badge-success px-2 py-0.5 text-[8px] font-extrabold">
-                          Impressora principal
+                      {job.last_error && (
+                        <span className="mt-1 block [overflow-wrap:anywhere] text-xs text-rose-700 dark:text-rose-300 font-medium" title={job.last_error}>
+                          {job.last_error}
                         </span>
                       )}
                     </div>
+                    <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${STATUS_STYLES[displayStatus] || STATUS_STYLES.cancelled}`}>
+                      {STATUS_LABELS[displayStatus] || displayStatus}
+                    </span>
                   </div>
-
-                  <div className="mt-3 text-[10px] text-koma-muted">
-                    {ready
-                      ? 'O KÔMA pode usar esta impressora nos pedidos.'
-                      : isPrinterDispatchable(printer)
-                        ? 'Configurada. O Bluetooth conecta somente durante a impressão.'
-                        : 'Esta impressora não está disponível agora.'}
-                  </div>
-                </div>
-              );
-            })
+                );
+              })}
+            </div>
           ) : (
-            <div className="flex items-center gap-3 rounded-xl border border-dashed border-koma-border bg-koma-raised/40 px-4 py-2">
-              <img src="/brand/cashier/detail-print-v2.svg" width={48} height={48} alt="" className="h-11 w-11 shrink-0" />
-              <div className="min-w-0">
-                <strong className="block text-sm font-semibold text-koma-foreground">
-                  {connectionNeedsPermission ? 'Impressoras não verificadas' : 'Desconectada'}
-                </strong>
-                <span className="block text-xs text-koma-muted">
-                  {connectionNeedsPermission
-                    ? 'Autorize o navegador para consultar as impressoras deste computador.'
-                    : isMobileClient
-                      ? 'Nenhuma impressora encontrada no app do celular.'
-                      : 'Nenhuma impressora encontrada neste computador.'}
-                </span>
-              </div>
+            <PrintWorkspaceEmpty
+              asset="print-queue-v1"
+              title={!monitorData ? 'Fila não disponível' : queueTotal > 0 || hasPrintingProblems ? 'Sem detalhes dos trabalhos' : 'Nenhum trabalho aguardando'}
+              detail={!monitorData ? 'Ainda não foi possível consultar os trabalhos de impressão.' :
+                queueTotal > 0 || hasPrintingProblems ? 'A contagem acima está disponível, mas a lista não foi retornada.' :
+                  'Novos trabalhos aparecem aqui assim que entram na fila.'}
+            />
+          )}
+        </section>
+
+        <section id={`${viewId}-history`} hidden={printView !== 'history'} aria-labelledby={`${viewId}-history-heading`}>
+          <div className="border-b border-koma-border px-4 py-3 sm:px-5">
+            <h4 id={`${viewId}-history-heading`} className="text-base font-semibold text-koma-foreground">Histórico de hoje</h4>
+            {monitorData && <p className="text-sm text-koma-muted">Até {monitorData.history_limit || 20} registros. “Enviado ao sistema” não confirma a impressão no papel.</p>}
+          </div>
+          {historyJobs.length > 0 && (
+            <div className="grid gap-2 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(10rem,auto)] sm:px-5">
+              <label className="grid gap-1 text-xs font-medium text-koma-muted">
+                Buscar no histórico de hoje
+                <input type="search" value={historyQuery} onChange={event => setHistoryQuery(event.target.value)}
+                  placeholder="Pedido, mesa ou impressora"
+                  className="min-h-11 min-w-0 rounded-xl border border-koma-border bg-koma-panel px-3 text-sm text-koma-foreground" />
+              </label>
+              <label className="grid gap-1 text-xs font-medium text-koma-muted">
+                Estado
+                <select value={historyStatus} onChange={event => setHistoryStatus(event.target.value)}
+                  className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3 text-sm text-koma-foreground">
+                  <option value="all">Todos</option>
+                  <option value="spooler_accepted">Enviado ao sistema</option>
+                  <option value="failed">Falhou</option>
+                  <option value="cancelled">Cancelado</option>
+                  <option value="expired">Expirado</option>
+                </select>
+              </label>
             </div>
           )}
-        </div>
-      </section>
-
-      {setupSlot}
-      {typeof children === 'function' ? children({ activePaperWidthMm }) : children}
-
-      {/* Testes avançados [recolhido por padrão] */}
-      {typeof advancedTestsSlot === 'function'
-        ? advancedTestsSlot({ localAgentId })
-        : advancedTestsSlot}
-
-      {/* 8. Diagnóstico técnico e suporte [recolhido por padrão] */}
-      <div className="overflow-hidden rounded-2xl border border-koma-border shadow-xs">
-        <button
-          type="button"
-          onClick={() => setShowDiagnostics(current => !current)}
-          className="flex min-h-11 w-full items-center justify-between gap-2 bg-koma-card px-4 py-2.5 text-[10px] font-bold text-koma-secondary transition hover:bg-koma-raised cursor-pointer"
-          aria-expanded={showDiagnostics}
-        >
-          <span className="flex items-center gap-2">
-            <img src="/brand/cashier/print-diagnostics-v1.svg" width={28} height={28} alt="" />
-            Diagnóstico técnico e suporte
-
-          </span>
-          {showDiagnostics ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-        </button>
-
-        {showDiagnostics && (
-          <div className="space-y-4 border-t border-koma-border bg-koma-panel p-4 text-left">
-            <div>
-              <h4 className="text-sm font-bold text-koma-foreground">Neste aparelho</h4>
-              {diagnosticAgent ? (
-                <dl className="mt-2 grid grid-cols-2 gap-2 text-xs text-koma-muted">
-                  <div><dt>Versão do agente</dt><dd className="font-semibold text-koma-foreground">{diagnosticAgent.printer_diagnostics?.agent_version || 'Não informada'}</dd></div>
-                  <div><dt>Sistema</dt><dd className="font-semibold text-koma-foreground">{diagnosticAgent.printer_diagnostics?.platform || 'Não informado'}</dd></div>
-                  <div><dt>Último sinal</dt><dd className="font-semibold text-koma-foreground">{heartbeatAge == null ? 'Não registrado' : `há ${formatAge(heartbeatAge)}`}</dd></div>
-                  <div><dt>Diagnóstico da impressora</dt><dd className="font-semibold text-koma-foreground">{diagnosticAge == null ? 'Não recebido' : `há ${formatAge(diagnosticAge)}${diagnosticAgent.diagnostics_fresh === false ? ' · desatualizado' : ''}`}</dd></div>
-                </dl>
-              ) : <p className="mt-1 text-xs text-koma-muted">O agente deste aparelho não foi identificado.</p>}
-            </div>
-            <div>
-              <h4 className="text-xs font-bold text-koma-foreground">Destinos e rotas de impressão</h4>
-              <p className="mt-0.5 text-[10px] text-koma-muted">
-                {Object.keys(configuredDestinations).length === 0 ? 'Nenhum destino local informado.' : 'Vínculos disponíveis neste aparelho.'}
-              </p>
-              {Object.keys(configuredDestinations).length > 0 && (
-                <div className="mt-3 rounded-xl border border-koma-border bg-koma-card p-3">
-                  <span className="block text-[9px] font-bold uppercase tracking-wider text-koma-muted">
-                    Rotas ativas
-                  </span>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {Object.entries(configuredDestinations).map(([destination, endpointId]) => {
-                      const endpoint = configuredEndpoints.find(
-                        item => item.id === endpointId || item.name === endpointId
-                      );
-                      return (
-                        <span
-                          key={destination}
-                          className="rounded-lg border border-koma-border px-2 py-1 text-[9px] text-koma-secondary"
-                        >
-                          {destination} → {endpoint?.display_name || endpoint?.name || endpointId}
-                        </span>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-              {configuredEndpoints.length > 0 && (
-                <div className="mt-3 space-y-2">
-                  {configuredEndpoints.map(ep => {
-                    const badge = getTransportBadge(ep.transport);
-                    return (
-                      <div key={ep.id} className="flex items-center justify-between rounded-xl border border-koma-border bg-koma-card p-2 text-xs">
-                        <div>
-                          <span className="font-bold text-koma-foreground">{ep.name}</span>
-                          {ep.address && (
-                            <span className="ml-2 font-mono text-[10px] text-koma-muted">({ep.address})</span>
-                          )}
-                          <span className="ml-2 text-[9px] text-koma-subtle font-mono">id: {ep.id}</span>
-                          {Number(ep.options?.paper_width_mm || 0) > 0 && (
-                            <span className="ml-2 text-[9px] text-koma-muted">
-                              {String(ep.options?.paper_width_mm)} mm · {String(ep.options?.columns || '?')} col.
-                            </span>
-                          )}
+          <p role="status" className={reprintFeedback ? 'border-t border-koma-border px-3 py-2 text-xs font-semibold text-koma-foreground' : 'sr-only'}>
+            {reprintFeedback}
+          </p>
+          {filteredHistory.length > 0 ? (
+            <ul className="m-0 list-none divide-y divide-koma-border border-t border-koma-border p-0">
+              {filteredHistory.map(job => {
+                const displayStatus = job.display_status || job.status;
+                return (
+                  <li key={job.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(9rem,0.65fr)_7rem] sm:items-center sm:px-5">
+                    <div className="min-w-0">
+                      <strong className="block break-words text-sm font-semibold text-koma-foreground">
+                        {job.reference || friendlyDocumentType(job.document_type)}
+                      </strong>
+                      <span className="block break-words text-xs text-koma-muted">
+                        {friendlyDocumentType(job.document_type)} · {job.destination}{job.is_reprint ? ' · Segunda via' : ''}
+                      </span>
+                      {job.printer_name && <span className="block break-words text-xs text-koma-muted">{friendlyPrinterName(job.printer_name)}</span>}
+                    </div>
+                    <div className="col-span-2 row-start-2 min-w-0 text-xs sm:col-span-1 sm:row-auto">
+                      <span className={`inline-flex rounded-full px-2 py-0.5 font-semibold ${STATUS_STYLES[displayStatus] || STATUS_STYLES.cancelled}`}>
+                        {STATUS_LABELS[displayStatus] || displayStatus}
+                      </span>
+                      <span className="ml-2 text-koma-muted sm:ml-0 sm:mt-1 sm:block">{formatDate(job.printed_at || job.created_at)}</span>
+                      {job.last_error && <p className="mt-1 [overflow-wrap:anywhere] text-rose-700 dark:text-rose-300">{job.last_error}</p>}
+                    </div>
+                    <div className="col-start-2 row-start-1 text-right sm:col-auto sm:row-auto">
+                      {job.can_reprint ? (
+                        <div className="flex flex-wrap justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void requestReprint(job)}
+                            disabled={reprintingId === job.id}
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-koma-border px-3 py-1 text-xs font-semibold text-koma-secondary transition hover:bg-koma-raised disabled:opacity-50 cursor-pointer"
+                          >
+                            {reprintingId === job.id
+                              ? <RefreshCw size={10} className="animate-spin" />
+                              : null}
+                            Reimprimir
+                          </button>
                         </div>
-                        <span className={`rounded-full px-2 py-0.5 text-[8px] font-extrabold ${badge.badgeClass}`}>
-                          {badge.label}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {bluetoothPrinters.length > 0 && (
-              <div>
-                <h4 className="text-xs font-bold text-koma-foreground">
-                  Impressoras Bluetooth (SPP)
-                </h4>
-                <p className="mt-0.5 text-[10px] text-koma-muted">
-                  Conexão sem fio direta via RFCOMM sob demanda, sem necessidade de fila CUPS no sistema.
-                </p>
-                <div className="mt-2 space-y-2">
-                  {bluetoothPrinters.map((printer, i) => (
-                    <div key={`bt-diag-${i}`} className="rounded-xl border border-koma-border bg-koma-card p-2 text-xs">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold">{printer.name}</span>
-                        <span className="rounded-full px-2 py-0.5 text-[8px] font-extrabold koma-badge-info">
-                          Bluetooth SPP
-                        </span>
-                      </div>
-                      <div className="mt-1 font-mono text-[9px] text-koma-muted space-x-2">
-                        {printer.address && <span>MAC: {printer.address}</span>}
-                        <span>Pareada: {printer.paired ? 'sim' : 'não'}</span>
-                        <span>SPP: {printer.spp !== false ? 'sim' : 'não'}</span>
-                        {printer.cups_queue && <span>CUPS: {printer.cups_queue}</span>}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void requestBluetoothTest(printer.agentId, printer)}
-                        disabled={commandRunning || Boolean(pendingCommandId) || !printer.supportsBluetoothTest || !printer.paired}
-                        className="mt-2 inline-flex min-h-8 items-center gap-2 rounded-lg border border-koma-border px-2.5 py-1 text-[9px] font-bold disabled:opacity-50"
-                      >
-                        <Printer size={11} />
-                        Testar esta impressora
-                      </button>
+                      ) : null}
                     </div>
-                  ))}
-                </div>
-              </div>
-            )}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <PrintWorkspaceEmpty
+              asset="print-history-v1"
+              title={!monitorData ? 'Histórico não disponível' : historyJobs.length ? 'Nenhum trabalho corresponde aos filtros.' : 'Nenhum trabalho registrado hoje'}
+              detail={!monitorData ? 'Ainda não foi possível consultar os registros de impressão.' :
+                historyJobs.length ? 'Altere a busca ou o filtro para ver outros resultados.' : 'Os envios e as falhas aparecem aqui quando saem da fila.'}
+            />
+          )}
+        </section>
 
-            {networkPrinters.length > 0 && (
+        <section id={`${viewId}-devices`} hidden={printView !== 'devices'} aria-label="Equipamentos de impressão">
+          <div className="border-b border-koma-border px-4 py-4 text-sm sm:px-5 text-koma-foreground"
+            aria-label="Agente principal do restaurante">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <h4 className="text-xs font-bold text-koma-foreground">
-                  Impressoras de rede (TCP / IP)
-                </h4>
-                <p className="mt-0.5 text-[10px] text-koma-muted">
-                  Impressoras conectadas via cabo de rede Ethernet ou Wi-Fi por socket direto.
-                </p>
-                <div className="mt-2 space-y-2">
-                  {networkPrinters.map((printer, i) => (
-                    <div key={`net-diag-${i}`} className="rounded-xl border border-koma-border bg-koma-card p-2 text-xs">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold">{printer.name}</span>
-                        <span className="rounded-full px-2 py-0.5 text-[8px] font-extrabold koma-badge-info">
-                          Rede TCP
-                        </span>
-                      </div>
-                      <div className="mt-1 font-mono text-[9px] text-koma-muted space-x-2">
-                        {printer.address && <span>Endereço: {printer.address}</span>}
-                        <span>Disponível: {printer.available ? 'sim' : 'não'}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                <strong className="block font-semibold">Impressora principal do restaurante</strong>
+                <span className="mt-1 block text-koma-muted">
+                  {restaurantPrimary
+                    ? `${restaurantPrimary.online ? 'A instalação principal está conectada.' : 'A instalação principal está sem comunicação.'}`
+                    : 'Nenhuma instalação principal definida'}
+                </span>
               </div>
-            )}
-
-            <div>
-              <h4 className="text-xs font-bold text-koma-foreground">
-                Spooler e CUPS do sistema operacional
-              </h4>
-              <p className="mt-0.5 text-[10px] text-koma-muted">
-                Filas locais gerenciadas pelo CUPS (Linux/macOS) ou Spooler (Windows).
-              </p>
-              {hasUsbCommandAgent && (
+              {localAgentId && restaurantPrimary?.agent_id !== localAgentId && (
                 <button
                   type="button"
-                  onClick={() => void requestUsbConnection()}
-                  disabled={commandRunning || Boolean(pendingCommandId)}
-                  className="mt-3 inline-flex min-h-9 items-center gap-2 rounded-lg border border-koma-border bg-koma-card px-3 py-2 text-[10px] font-bold text-koma-foreground disabled:opacity-50"
+                  onClick={() => void handleSetPrimaryAgent(localAgentId)}
+                  disabled={settingPrimaryAgentId !== null}
+                  className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl border border-koma-border bg-koma-panel px-3.5 py-2 text-[11px] font-bold text-koma-foreground transition hover:border-emerald-500/50 hover:bg-koma-raised disabled:opacity-50 cursor-pointer"
                 >
-                  <Usb size={13} />
-                  Preparar conexão USB
+                  {settingPrimaryAgentId === localAgentId ? 'Definindo principal…' : 'Usar este aparelho como principal'}
                 </button>
               )}
             </div>
           </div>
-        )}
+
+              <section className="space-y-3 px-4 py-4 text-left sm:px-5" aria-label="Impressoras disponíveis">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-base font-semibold text-koma-foreground">Impressoras deste aparelho</h3>
+              <span className="rounded-full border border-koma-border bg-koma-raised px-2.5 py-1 text-xs font-semibold text-koma-muted">
+                {connectionNeedsPermission ? 'Aguardando acesso' : `${allDetectedPrinters.length} ${allDetectedPrinters.length === 1 ? 'encontrada' : 'encontradas'}`}
+              </span>
+            </div>
+
+            <div className="space-y-3">
+              {allDetectedPrinters.length ? (
+                allDetectedPrinters.map((printer, index) => {
+                  const ready = isPrinterReady(printer);
+                  const badge = getFriendlyTransportBadge(undefined, printer.connection);
+                  const endpoint = configuredEndpoints.find(item => (
+                    item.name === printer.name
+                    || (
+                      Boolean(printer.address)
+                      && item.address === printer.address
+                    )
+                  )) || null;
+                  const paperWidthMm = Number(endpoint?.options?.paper_width_mm || 0);
+                  const physicallyPresent = Boolean(
+                    printer.present === true || printer.available === true
+                  );
+                  const statusLabel = ready
+                    ? 'Pronta para imprimir'
+                    : physicallyPresent
+                      ? 'Impressora encontrada'
+                      : 'Desconectada';
+                  const statusClass = ready
+                    ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                    : physicallyPresent
+                      ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                      : 'text-koma-muted font-semibold';
+                  return (
+                    <div
+                      key={`${printer.agentId}-${printer.uri || printer.name}-${index}`}
+                      className="border-b border-koma-border pb-3 last:border-b-0 last:pb-0"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                            ready
+                              ? 'koma-badge-success'
+                              : 'bg-koma-raised text-koma-muted'
+                          }`}>
+                            <img src="/brand/cashier/detail-print-v2.svg" width={24} height={24} alt="" />
+                          </div>
+                          <div className="min-w-0">
+                            <strong className="block break-words text-sm font-bold text-koma-foreground">
+                              {friendlyPrinterName(printer.name)}
+                            </strong>
+                            <span className={`mt-0.5 block text-xs ${statusClass}`}>
+                              {statusLabel}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${badge.badgeClass}`}>
+                            {badge.label}
+                          </span>
+                          {paperWidthMm > 0 && (
+                            <span className="rounded-full border border-koma-border bg-koma-raised px-2 py-0.5 text-xs font-bold text-koma-muted">
+                              Papel {paperWidthMm} mm
+                            </span>
+                          )}
+                          {printer.is_default && (
+                            <span className="rounded-full koma-badge-success px-2 py-0.5 text-xs font-extrabold">
+                              Impressora principal
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="mt-3 text-xs text-koma-muted">
+                        {ready
+                          ? 'O KÔMA pode usar esta impressora nos pedidos.'
+                          : isPrinterDispatchable(printer)
+                            ? 'Configurada. O Bluetooth conecta somente durante a impressão.'
+                            : 'Esta impressora não está disponível agora.'}
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <div className="flex items-center gap-3 py-3">
+                  <img src="/brand/cashier/detail-print-v2.svg" width={48} height={48} alt="" className="h-11 w-11 shrink-0" />
+                  <div className="min-w-0">
+                    <strong className="block text-sm font-semibold text-koma-foreground">
+                      {connectionNeedsPermission ? 'Impressoras não verificadas' : 'Desconectada'}
+                    </strong>
+                    <span className="block text-xs text-koma-muted">
+                      {connectionNeedsPermission
+                        ? 'Autorize o navegador para consultar as impressoras deste computador.'
+                        : isMobileClient
+                          ? 'Nenhuma impressora encontrada no app do celular.'
+                          : 'Nenhuma impressora encontrada neste computador.'}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {setupSlot && <div className="empty:hidden px-4 pb-4 sm:px-5">{setupSlot}</div>}
+          <div className="border-t border-koma-border">
+            <button
+              type="button"
+              onClick={() => setShowDiagnostics(current => !current)}
+              className="flex min-h-11 w-full items-center justify-between gap-2 px-4 py-2.5 text-sm sm:px-5 font-bold text-koma-secondary transition hover:bg-koma-raised cursor-pointer"
+              aria-expanded={showDiagnostics}
+            >
+              <span className="flex items-center gap-2">
+                <img src="/brand/cashier/print-diagnostics-v1.svg" width={28} height={28} alt="" />
+                Diagnóstico técnico e suporte
+
+              </span>
+              <ChevronRight size={16} aria-hidden="true" className={showDiagnostics ? "rotate-90" : ""} />
+            </button>
+
+            {showDiagnostics && (
+              <div className="space-y-4 border-t border-koma-border p-4 text-left sm:px-5">
+                <div>
+                  <h4 className="text-sm font-bold text-koma-foreground">Neste aparelho</h4>
+                  {diagnosticAgent ? (
+                    <dl className="mt-2 grid grid-cols-2 gap-2 text-xs text-koma-muted">
+                      <div><dt>Instalação local</dt><dd className="break-all font-semibold text-koma-foreground">{diagnosticAgent.agent_id}</dd></div>
+                      <div><dt>Versão do agente</dt><dd className="font-semibold text-koma-foreground">{diagnosticAgent.printer_diagnostics?.agent_version || 'Não informada'}</dd></div>
+                      <div><dt>Sistema</dt><dd className="font-semibold text-koma-foreground">{diagnosticAgent.printer_diagnostics?.platform || 'Não informado'}</dd></div>
+                      <div><dt>Último sinal</dt><dd className="font-semibold text-koma-foreground">{heartbeatAge == null ? 'Não registrado' : `há ${formatAge(heartbeatAge)}`}</dd></div>
+                      <div><dt>Diagnóstico da impressora</dt><dd className="font-semibold text-koma-foreground">{diagnosticAge == null ? 'Não recebido' : `há ${formatAge(diagnosticAge)}${diagnosticAgent.diagnostics_fresh === false ? ' · desatualizado' : ''}`}</dd></div>
+                    </dl>
+                  ) : <p className="mt-1 text-xs text-koma-muted">O agente deste aparelho não foi identificado.</p>}
+                </div>
+                <div>
+                  <h4 className="text-xs font-bold text-koma-foreground">Destinos e rotas de impressão</h4>
+                  <p className="mt-0.5 text-xs text-koma-muted">
+                    {Object.keys(configuredDestinations).length === 0 ? 'Nenhum destino local informado.' : 'Vínculos disponíveis neste aparelho.'}
+                  </p>
+                  {Object.keys(configuredDestinations).length > 0 && (
+                    <div className="mt-3 rounded-xl border border-koma-border bg-koma-card p-3">
+                      <span className="block text-xs font-bold uppercase tracking-wider text-koma-muted">
+                        Rotas ativas
+                      </span>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {Object.entries(configuredDestinations).map(([destination, endpointId]) => {
+                          const endpoint = configuredEndpoints.find(
+                            item => item.id === endpointId || item.name === endpointId
+                          );
+                          return (
+                            <span
+                              key={destination}
+                              className="rounded-lg border border-koma-border px-2 py-1 text-xs text-koma-secondary"
+                            >
+                              {destination} → {endpoint?.display_name || endpoint?.name || endpointId}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {configuredEndpoints.length > 0 && (
+                    <div className="mt-3 space-y-2">
+                      {configuredEndpoints.map(ep => {
+                        const badge = getTransportBadge(ep.transport);
+                        return (
+                          <div key={ep.id} className="flex items-center justify-between rounded-xl border border-koma-border bg-koma-card p-2 text-xs">
+                            <div>
+                              <span className="font-bold text-koma-foreground">{ep.name}</span>
+                              {ep.address && (
+                                <span className="ml-2 font-mono text-xs text-koma-muted">({ep.address})</span>
+                              )}
+                              <span className="ml-2 text-xs text-koma-subtle font-mono">id: {ep.id}</span>
+                              {Number(ep.options?.paper_width_mm || 0) > 0 && (
+                                <span className="ml-2 text-xs text-koma-muted">
+                                  {String(ep.options?.paper_width_mm)} mm · {String(ep.options?.columns || '?')} col.
+                                </span>
+                              )}
+                            </div>
+                            <span className={`rounded-full px-2 py-0.5 text-xs font-extrabold ${badge.badgeClass}`}>
+                              {badge.label}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {bluetoothPrinters.length > 0 && (
+                  <div>
+                    <h4 className="text-xs font-bold text-koma-foreground">
+                      Impressoras Bluetooth (SPP)
+                    </h4>
+                    <p className="mt-0.5 text-xs text-koma-muted">
+                      Conexão sem fio direta via RFCOMM sob demanda, sem necessidade de fila CUPS no sistema.
+                    </p>
+                    <div className="mt-2 space-y-2">
+                      {bluetoothPrinters.map((printer, i) => (
+                        <div key={`bt-diag-${i}`} className="rounded-xl border border-koma-border bg-koma-card p-2 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold">{printer.name}</span>
+                            <span className="rounded-full px-2 py-0.5 text-xs font-extrabold koma-badge-info">
+                              Bluetooth SPP
+                            </span>
+                          </div>
+                          <div className="mt-1 font-mono text-xs text-koma-muted space-x-2">
+                            {printer.address && <span>MAC: {printer.address}</span>}
+                            <span>Pareada: {printer.paired ? 'sim' : 'não'}</span>
+                            <span>SPP: {printer.spp !== false ? 'sim' : 'não'}</span>
+                            {printer.cups_queue && <span>CUPS: {printer.cups_queue}</span>}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void requestBluetoothTest(printer.agentId, printer)}
+                            disabled={commandRunning || Boolean(pendingCommandId) || !printer.supportsBluetoothTest || !printer.paired}
+                            className="mt-2 inline-flex min-h-8 items-center gap-2 rounded-lg border border-koma-border px-2.5 py-1 text-xs font-bold disabled:opacity-50"
+                          >
+                            <Printer size={11} />
+                            Testar esta impressora
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {networkPrinters.length > 0 && (
+                  <div>
+                    <h4 className="text-xs font-bold text-koma-foreground">
+                      Impressoras de rede (TCP / IP)
+                    </h4>
+                    <p className="mt-0.5 text-xs text-koma-muted">
+                      Impressoras conectadas via cabo de rede Ethernet ou Wi-Fi por socket direto.
+                    </p>
+                    <div className="mt-2 space-y-2">
+                      {networkPrinters.map((printer, i) => (
+                        <div key={`net-diag-${i}`} className="rounded-xl border border-koma-border bg-koma-card p-2 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold">{printer.name}</span>
+                            <span className="rounded-full px-2 py-0.5 text-xs font-extrabold koma-badge-info">
+                              Rede TCP
+                            </span>
+                          </div>
+                          <div className="mt-1 font-mono text-xs text-koma-muted space-x-2">
+                            {printer.address && <span>Endereço: {printer.address}</span>}
+                            <span>Disponível: {printer.available ? 'sim' : 'não'}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <h4 className="text-xs font-bold text-koma-foreground">
+                    Spooler e CUPS do sistema operacional
+                  </h4>
+                  <p className="mt-0.5 text-xs text-koma-muted">
+                    Filas locais gerenciadas pelo CUPS (Linux/macOS) ou Spooler (Windows).
+                  </p>
+                  {hasUsbCommandAgent && (
+                    <button
+                      type="button"
+                      onClick={() => void requestUsbConnection()}
+                      disabled={commandRunning || Boolean(pendingCommandId)}
+                      className="mt-3 inline-flex min-h-9 items-center gap-2 rounded-lg border border-koma-border bg-koma-card px-3 py-2 text-xs font-bold text-koma-foreground disabled:opacity-50"
+                    >
+                      <Usb size={13} />
+                      Preparar conexão USB
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section id={`${viewId}-settings`} hidden={printView !== 'settings'} aria-labelledby={`${viewId}-settings-heading`}>
+          <div className="border-b border-koma-border px-4 py-3 sm:px-5">
+            <h4 id={`${viewId}-settings-heading`} className="text-base font-semibold text-koma-foreground">Ajustes de impressão</h4>
+          </div>
+          <div className="space-y-3 p-4 sm:px-5">
+            {typeof children === 'function' ? children({ activePaperWidthMm }) : children}
+            {typeof advancedTestsSlot === 'function' ? advancedTestsSlot({ localAgentId }) : advancedTestsSlot}
+          </div>
+        </section>
       </div>
+    </div>
+  );
+}
+
+function PrintWorkspaceEmpty({ asset, title, detail }: { asset: string; title: string; detail: string }) {
+  return (
+    <div className="flex items-center gap-3 px-4 py-5 sm:px-5">
+      <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-koma-raised">
+        <img src={`/brand/cashier/${asset}.svg`} width={32} height={32} alt="" />
+      </span>
+      <div className="min-w-0">
+        <p className="text-sm font-semibold text-koma-foreground">{title}</p>
+        <p className="mt-0.5 text-sm text-koma-muted">{detail}</p>
       </div>
     </div>
   );

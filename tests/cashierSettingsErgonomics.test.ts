@@ -97,11 +97,11 @@ test('cashier printing settings keeps every action while prioritizing daily oper
 
   // Contexto 2: Cupom
   assert.match(printing, /aria-labelledby="printing-receipt-heading"/);
-  assert.match(printing, /<Receipt /);
+  assert.match(printing, /detail-print-v2\.svg/);
   assert.match(printing, /Nome do restaurante no cupom:/);
   assert.match(printing, /Onde imprimir o nome:/);
   assert.match(printing, /Mensagem adicional de rodapé:/);
-  assert.match(printing, /SALVO NO RESTAURANTE/);
+  assert.match(printing, /printSettingsSaveState !== 'saved'/);
   assert.match(printing, /Prévia do layout do cupom/);
   assert.match(printing, /Itens do pedido/);
   assert.doesNotMatch(printing, /PEDIDO #305|CLIENTE: PAULO|HEINEKEN/);
@@ -171,9 +171,8 @@ test('printing queue explains FIFO order and job origin', () => {
   assert.match(monitor, /mais antiga primeiro/);
   assert.match(monitor, /friendlyQueueOrigin/);
   assert.match(monitor, /Reimpressão manual/);
-  assert.match(monitor, /queue_origins/);
-  assert.match(monitor, /automática\(s\)/);
-  assert.match(monitor, /reimpressão\(ões\)/);
+  assert.match(monitor, /friendlyQueueOrigin\(job\)/);
+  assert.match(monitor, /recuperar falhas deste aparelho/i);
 });
 
 

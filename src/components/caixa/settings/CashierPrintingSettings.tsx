@@ -8,10 +8,8 @@ import {
   ExternalLink,
   Lock,
   Printer,
-  Receipt,
   RefreshCw,
   Smartphone,
-  Truck,
   X,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -371,10 +369,10 @@ export function CashierPrintingSettings({
               <>
                 {/* 3. Cupom */}
                 <details className="group overflow-hidden rounded-2xl border border-koma-border bg-koma-panel" aria-labelledby="printing-receipt-heading">
-                  <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-4 py-2 text-sm font-bold text-koma-foreground hover:bg-koma-raised [&::-webkit-details-marker]:hidden">
-                    <Receipt size={16} aria-hidden="true" className="shrink-0 text-koma-muted" />
+                  <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 py-2 text-sm font-bold text-koma-foreground hover:bg-koma-raised [&::-webkit-details-marker]:hidden">
+                    <img src="/brand/cashier/detail-print-v2.svg" width={24} height={24} alt="" className="shrink-0" />
                     <span id="printing-receipt-heading" className="flex-1">Cupom</span>
-                    <span
+                    {printSettingsSaveState !== 'saved' && <span
                       className={`self-start sm:self-auto shrink-0 rounded-full px-2.5 py-1 text-[8px] font-extrabold tracking-wider ${
                         printSettingsSaveState === 'error'
                           ? 'koma-badge-danger'
@@ -389,8 +387,8 @@ export function CashierPrintingSettings({
                           ? 'ALTERAÇÕES PENDENTES'
                           : printSettingsSaveState === 'error'
                             ? 'NÃO FOI SALVO'
-                            : 'SALVO NO RESTAURANTE'}
-                    </span>
+                            : ''}
+                    </span>}
                     <ChevronDown size={16} aria-hidden="true" className="shrink-0 text-koma-muted group-open:rotate-180" />
                   </summary>
 
@@ -479,8 +477,7 @@ export function CashierPrintingSettings({
 
                 {/* 4. Delivery */}
                 <details className="group overflow-hidden rounded-2xl border border-koma-border bg-koma-panel" aria-labelledby="printing-delivery-heading">
-                  <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-4 py-2 text-sm font-bold text-koma-foreground hover:bg-koma-raised [&::-webkit-details-marker]:hidden">
-                    <Truck size={16} aria-hidden="true" className="shrink-0 text-koma-muted" />
+                  <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 py-2 text-sm font-bold text-koma-foreground hover:bg-koma-raised [&::-webkit-details-marker]:hidden">
                     <span id="printing-delivery-heading" className="flex-1">Delivery</span>
                     <span className="text-xs font-medium text-koma-muted">{unificarViasDelivery ? 'Via única' : 'Vias separadas'}</span>
                     <ChevronDown size={16} aria-hidden="true" className="shrink-0 text-koma-muted group-open:rotate-180" />
