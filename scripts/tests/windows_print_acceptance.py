@@ -257,12 +257,34 @@ def clean_disposable_agent(install, credentials):
     run_ps(
         TASK_LOOKUP + "; if ($t) { "
         "Stop-ScheduledTask -TaskName KomaPrintAgent -ErrorAction SilentlyContinue; "
-        "Unregister-ScheduledTask -TaskName KomaPrintAgent -Confirm:$false }; "
+        "Unregister-ScheduledTask -TaskName KomaPrintAgent -Confirm:$false }"
+    )
+    assert task() is None
+    # A venv redirector may leave its Python child alive after the registered
+    # task stops, locking a loaded .pyd. Only terminate Python launched with
+    # this exact synthetic installation's main.py, never any other process.
+    entrypoint = quote('"' + str(install / "main.py") + '"')
+    runtime_prefix = quote(str(install / "runtimes") + "\\")
+    run_ps(
+        f"$entry = {entrypoint}; $root = {runtime_prefix}; "
+        "$names = @('python.exe', 'pythonw.exe'); "
+        "$procs = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { "
+        "$_.Name -in $names -and (($_.CommandLine -and "
+        "$_.CommandLine.IndexOf($entry, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or "
+        "($_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, "
+        "[StringComparison]::OrdinalIgnoreCase))) }); "
+        "foreach ($p in $procs) { "
+        "Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue; "
+        "Wait-Process -Id $p.ProcessId -Timeout 8 -ErrorAction SilentlyContinue }; "
         "Remove-Item -LiteralPath 'HKCU:\\Software\\Classes\\koma-print' "
         "-Recurse -Force -ErrorAction SilentlyContinue; "
         f"foreach ($p in @({quote(install)},{quote(credentials)})) {{ "
-        "if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop } }"
+        "for ($attempt = 0; (Test-Path -LiteralPath $p) -and $attempt -lt 8; $attempt++) { "
+        "try { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop } "
+        "catch { if ($attempt -ge 7) { throw }; Start-Sleep -Milliseconds 350 } } }"
     )
+    assert not install.exists() and not credentials.exists()
+
 
 
 def main():
