@@ -281,7 +281,7 @@ def main():
         assert journal_row(journal, first_id) == (first_id, "printed", 1)
         assert backend.count("completions", (VERSION, next_id)) == 1
         assert not backend.unexpected_paths, backend.unexpected_paths
-        print("PASS: CMD → Scheduled Task → Windows Spooler RAW → localhost ESC/POS; journal/ACK and replay without duplicate.")
+        print("PASS: CMD, Scheduled Task and Windows Spooler RAW localhost ESC/POS; journal/ACK and replay without duplicate.")
         print("Not covered: physical printing, browser pairing, USB, Bluetooth, PC reboot or standard-user bootstrap.")
 
 
