@@ -101,9 +101,12 @@ class AgentMaintenance:
                 else "on_demand" if _diagnostics_have_dispatchable_printer(diagnostics)
                 else "unavailable"
             )
+            # A response body can be empty or unexpected even with HTTP 200.
+            # Only the canonical heartbeat acknowledgement confirms contact.
+            heartbeat_confirmed = isinstance(response, dict) and response.get("status") == "ok"
             self.status_reporter.publish(
-                "connected" if isinstance(response, dict) else "unreachable",
-                printer=printer if isinstance(response, dict) else "unknown",
+                "connected" if heartbeat_confirmed else "unreachable",
+                printer=printer if heartbeat_confirmed else "unknown",
             )
         if isinstance(response, dict):
             resolved_agent_id = str(response.get("agent_id") or "").strip()

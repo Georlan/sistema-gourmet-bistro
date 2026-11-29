@@ -27,7 +27,7 @@ const GROUPS = [
     icon: ChartNoAxesCombined,
     title: 'SAIBA COMO SEU NEGÓCIO VAI.',
     text: 'Acompanhe vendas, custos e clientes para decidir com mais clareza.',
-    features: ['Caixa e histórico em todos os planos', 'Estoque, relatórios e financeiro no Pro e Premium', 'Fidelidade e cupons no Premium'],
+    features: ['Caixa e histórico em todos os planos', 'Estoque, compras e relatórios no Pro e Premium', 'Financeiro completo em homologação para o Premium', 'Fidelidade e cupons no Premium'],
   },
 ];
 

@@ -10,8 +10,9 @@ logger = logging.getLogger("koma.subscription")
 
 VALID_SUBSCRIPTION_PLANS = {"pocket", "pro", "premium"}
 LEGACY_PREMIUM_PLANS = {"bistro", "delivery", "gold", "platinum"}
-ANNUAL_DISCOUNT_RATE = Decimal("0.10")
 _PRODUCT_CONTRACT = load_product_catalog()
+ANNUAL_DISCOUNT_RATE = Decimal(str(_PRODUCT_CONTRACT["annual_discount_rate"]))
+LEGACY_ANNUAL_DISCOUNT_RATE = Decimal("0.10")
 _CONTRACT_PLANS = _PRODUCT_CONTRACT["plans"]
 COMMERCIAL_PRICING_VERSION = _PRODUCT_CONTRACT["version"]
 # Isenção operacional: não reescreve os valores dos snapshots assinados.
@@ -87,7 +88,7 @@ def legacy_v25_monthly_price(stored_plan: Optional[str]) -> Decimal:
 def legacy_v25_annual_total(stored_plan: Optional[str]) -> Decimal:
     monthly = legacy_v25_monthly_price(stored_plan)
     return (
-        monthly * Decimal("12") * (Decimal("1") - ANNUAL_DISCOUNT_RATE)
+        monthly * Decimal("12") * (Decimal("1") - LEGACY_ANNUAL_DISCOUNT_RATE)
     ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 

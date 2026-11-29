@@ -19,7 +19,8 @@ test('landing management qualifies advanced features by plan', () => {
   const management = source('src/landing/sections/Management.tsx');
 
   assert.match(management, /KDS e impressão automática no Pro e Premium/);
-  assert.match(management, /Estoque, relatórios e financeiro no Pro e Premium/);
+  assert.match(management, /Estoque, compras e relatórios no Pro e Premium/);
+  assert.match(management, /Financeiro completo em homologação para o Premium/);
   assert.match(management, /Fidelidade e cupons no Premium/);
 });
 
@@ -53,8 +54,8 @@ test('plan cards expose limitations and a canonical feature comparison without d
   assert.match(plans, /0% DE COMISSÃO KÔMA NOS PEDIDOS PRÓPRIOS/);
   assert.match(plans, /Implantação padrão gratuita/);
   assert.match(plans, /Tarifas de pagamento de terceiros são cobradas à parte/);
-  assert.ok(pocket?.limitations.includes('Sem painel dedicado da cozinha e impressão automática'));
-  assert.ok(pocket?.limitations.includes('Sem aplicativo do entregador e fidelidade'));
+  assert.ok(pocket?.limitations.includes('Sem KDS dedicado e impressão automática (adicional em preparação)'));
+  assert.ok(pocket?.limitations.includes('Sem aplicativo do entregador'));
 });
 
 test('plan comparison stays collapsed and exposes a keyboard-friendly horizontal viewport', () => {

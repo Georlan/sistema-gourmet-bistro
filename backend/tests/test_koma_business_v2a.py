@@ -85,20 +85,26 @@ def test_v2a_catalog_prices_and_unavailable_modules_blocked(v2a_env):
     client, _ = v2a_env
     assert subscription_monthly_price("pocket") == Decimal("99.90")
     assert subscription_monthly_price("pro") == Decimal("179.90")
-    assert subscription_monthly_price("premium") == Decimal("329.90")
+    assert subscription_monthly_price("premium") == Decimal("299.90")
     assert subscription_annual_total("pocket") == Decimal("1078.92")
     assert subscription_annual_monthly_equivalent("pocket") == Decimal("89.91")
 
     catalog_resp = client.get("/api/contracts/catalog")
     assert catalog_resp.status_code == 200
     body = catalog_resp.json()
-    assert body["version"] == "2026-11-business-v2a"
+    assert body["version"] == "2026-11-business-v4"
     assert body["onlineOrderCommissionEnabled"] is False
     assert body["onboarding"]["standard_price"] == 0.0
     assert body["onboarding"]["vip_price"] == 299.0
     assert body["plans"]["pocket"]["price"] == 99.9
 
-    for mod in ("connect_ifood", "totem", "loyalty", "finance", "fiscal", "whatsapp", "multi", "api", "ai"):
+    assert set(body["futureModules"]) == {"kitchen_printing", "loyalty", "finance", "connect_ifood", "totem", "tablet_menu", "smartpos", "tef", "fiscal", "additional_brand", "multi"}
+    assert body["futureModules"]["totem"]["included_in_plans"] == []
+    assert body["futureModules"]["totem"]["standalone_price"] == 149.90
+    assert body["futureModules"]["finance"]["included_in_plans"] == ["premium"]
+    for retired in ("whatsapp", "api", "ai"):
+        assert client.post(f"/api/contracts/modules/{retired}/checkout").status_code == 404
+    for mod in body["futureModules"]:
         assert body["futureModules"][mod]["purchasable"] is False
         resp = client.post(f"/api/contracts/modules/{mod}/checkout")
         assert resp.status_code == 409
@@ -210,3 +216,20 @@ def test_pro_includes_courier_app_entitlement_while_pocket_denies(v2a_env):
             assert has_plan_entitlement(db, 103, ENTITLEMENT_COURIER_APP, stored_plan="premium") is True
         finally:
             current_restaurante_id.reset(token)
+
+
+def test_premium_does_not_inherit_new_paid_capability_but_founders_do(v2a_env, monkeypatch):
+    from app.services import plan_entitlements
+
+    client, Session = v2a_env
+    capability = "hypothetical_homologated_extra"
+    monkeypatch.setattr(plan_entitlements, "KNOWN_ENTITLEMENTS", plan_entitlements.KNOWN_ENTITLEMENTS | {capability})
+    with Session() as db:
+        assert not has_plan_entitlement(db, 103, capability, stored_plan="premium")
+    granted = client.post("/api/super-admin/founders/103", json={"reason": "Founder Premium em ambiente isolado"})
+    assert granted.status_code == 201, granted.text
+    with Session() as db:
+        assert has_plan_entitlement(db, 103, capability, stored_plan="premium")
+        assert not has_plan_entitlement(db, 106, capability, stored_plan="pocket")
+        assert effective_catalog_monthly_price(db, 103, "premium") == Decimal("79.90")
+        assert effective_catalog_monthly_price(db, 106, "premium") == Decimal("299.90")

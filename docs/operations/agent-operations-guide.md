@@ -53,7 +53,7 @@ O backend de produção já expõe o servidor MCP stateless oficial em:
 
 | Ferramenta MCP | Parâmetros | Retorno e uso recomendado para a Komandinha |
 |---|---|---|
-| `ops_get_product_contract` | *(nenhum)* | Versão, planos, preços oficiais (`Pocket R$ 99,90`, `Pro R$ 179,90`, `Premium R$ 329,90`, 0% comissão), `founders_program` (`R$ 79,90`), módulos futuros e regras de onboarding. |
+| `ops_get_product_contract` | *(nenhum)* | Versão, planos, preços oficiais (`Pocket R$ 99,90`, `Pro R$ 179,90`, `Premium R$ 299,90`, 0% comissão), `founders_program` (`R$ 79,90`), módulos futuros e regras de onboarding. |
 | `ops_get_system_health` | *(nenhum)* | Saúde em memória (`db_pool`, `realtime_websocket`, `outbox_worker`) com `0` queries no banco. |
 | `ops_get_checkout_outcomes` | `window_minutes` (`15` \| `60` \| `1440`) | Volume agregado de pedidos persistidos e status de pagamento online na janela. |
 | `ops_get_print_flow_summary` | *(nenhum)* | Fila agregada de `print_jobs` (`pending`/`claimed`/`printing`/`delayed`/`failed`) e agentes online nos últimos 90s (`physical_output_verified: false`). |

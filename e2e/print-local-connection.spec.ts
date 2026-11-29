@@ -481,3 +481,130 @@ test('printing separates title, document and metadata without losing reprint at 
     await page.screenshot({ path: join(directory, `${test.info().project.name}-impressao-tema-claro.png`) });
   }
 });
+
+test('monitor retains one follow-up without overlapping a slow GET and preserves last good data on failure', async ({ page }) => {
+  await setup(page, 'denied');
+  const queue = page.getByRole('region', { name: 'Fila de impressão' });
+  await expect(queue).toContainText('Nenhum trabalho aguardando');
+  let requestCount = 0, active = 0, peak = 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/print-agents/monitor?*', async route => {
+    const request = ++requestCount;
+    peak = Math.max(peak, ++active);
+    try {
+      if (request === 1) await held;
+      if (request === 3) await route.fulfill({ status: 503, json: {} });
+      else await route.fulfill({ json: { ...monitor, summary: { ...monitor.summary, pending: request } } });
+    } finally { active--; }
+  });
+  const signal = () => page.evaluate(() => {
+    window.dispatchEvent(new Event('koma_print_monitor_refresh'));
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await signal();
+  await expect.poll(() => requestCount).toBe(1);
+  try {
+    await signal();
+    await signal();
+    await expect(queue).toContainText('Nenhum trabalho aguardando');
+    expect(requestCount).toBe(1);
+  } finally { release(); }
+  await expect(queue).toContainText('2 em aberto');
+  expect(peak).toBe(1);
+  await signal();
+  await expect(page.getByRole('alert')).toContainText('Mostrando a última informação recebida.');
+  await expect(queue).toContainText('2 em aberto');
+  await signal();
+  await expect(queue).toContainText('4 em aberto');
+  await expect(page.getByText('Não foi possível consultar a impressão.', { exact: false })).toHaveCount(0);
+});
+
+test('monitor cancels the old request and ignores its snapshot after an A → B → A switch', async ({ page }) => {
+  let aReads = 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/print-agents/monitor?*', async route => {
+    const tenant = route.request().headers()['x-restaurante-id'];
+    if (tenant === 'A' && ++aReads === 1) {
+      await held;
+      await route.fulfill({ json: { ...monitor, summary: { ...monitor.summary, pending: 99 } } }).catch(() => {});
+      return;
+    }
+    await route.fulfill({ json: { ...monitor, summary: { ...monitor.summary, pending: tenant === 'A' ? 2 : 8 } } });
+  });
+  await page.goto('/e2e/fixtures/print-monitor-scope.html');
+  await expect.poll(() => aReads).toBe(1);
+  const change = page.getByRole('button', { name: 'Trocar restaurante de teste' });
+  const queue = page.getByRole('region', { name: 'Fila de impressão' });
+  try {
+    await change.click();
+    await expect(queue).toContainText('8 em aberto');
+    await change.click();
+    await expect(queue).toContainText('2 em aberto');
+  } finally { release(); }
+  await expect(queue).toContainText('2 em aberto');
+  await expect(queue.getByText('99 em aberto', { exact: false })).toHaveCount(0);
+});
+
+for (const expires of [false, true]) {
+test(`pending USB command ${expires ? 'stops the fallback at timeout' : 'keeps the 1.5 second fallback without overlapping GETs'}`, async ({ page }) => {
+  await setup(page, 'granted');
+  await page.clock.install();
+  const command = { id: 'qa-command', action: 'connect_usb' };
+  const usb = { name: 'USB QA', connection: 'usb', present: true, configured: false, available: false };
+  let pending = false, done = false, holding = false, requestCount = 0, active = 0, peak = 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/print-agents/monitor?*', async route => {
+    requestCount++;
+    peak = Math.max(peak, ++active);
+    try {
+      const currentPending = pending && !done;
+      if (pending && !holding) { holding = true; await held; }
+      const now = new Date().toISOString();
+      await route.fulfill({ json: { ...monitor, generated_at: now, command_timeout_seconds: expires ? 1 : 45,
+        agents: [{ ...agent(localId), supports_usb_commands: true,
+          printer_diagnostics: { printers: [usb] },
+          pending_command: currentPending ? command : null,
+          command_requested_at: currentPending ? now : null,
+          last_command_result: currentPending
+            ? { id: 'old-command', success: true, message: 'Resultado antigo', completed_at: now }
+            : done ? { id: command.id, success: true, message: 'Busca USB concluída em QA.', completed_at: now } : null,
+        }],
+      } });
+    } finally { active--; }
+  });
+  await page.route('**/api/print-agents/actions/connect-usb', route => {
+    pending = true;
+    return route.fulfill({ json: { command } });
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event('koma_print_monitor_refresh')));
+  await page.clock.runFor(250);
+  await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Conectar impressora', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Conectar impressora', exact: true }).click();
+  await expect(page.getByText('Procurando a impressora no USB…')).toBeVisible();
+  await page.clock.runFor(250);
+  await expect.poll(() => holding).toBe(true);
+  const during = requestCount;
+  try {
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.clock.runFor(4_500);
+    expect(requestCount).toBe(during);
+    done = !expires;
+  } finally { release(); }
+  await expect.poll(() => active).toBe(0);
+  await page.clock.runFor(2_000);
+  await expect(page.getByText(expires ? 'O comando de impressão não respondeu dentro do prazo.' : 'Busca USB concluída em QA.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Resultado antigo', { exact: true })).toHaveCount(0);
+  expect(peak).toBe(1);
+  const after = requestCount;
+  await page.clock.runFor(6_000);
+  expect(requestCount).toBe(after);
+});
+}

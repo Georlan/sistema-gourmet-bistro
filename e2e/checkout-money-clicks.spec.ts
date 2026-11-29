@@ -7,8 +7,8 @@ const cases = [
   { plan: 'pocket', cycle: 'anual', method: 'pix', amount: '1078.92' },
   { plan: 'pro', cycle: 'mensal', method: 'credit_card', amount: '179.90' },
   { plan: 'pro', cycle: 'anual', method: 'credit_card', amount: '1942.92' },
-  { plan: 'premium', cycle: 'mensal', method: 'pix', amount: '329.90' },
-  { plan: 'premium', cycle: 'anual', method: 'credit_card', amount: '3562.92' },
+  { plan: 'premium', cycle: 'mensal', method: 'pix', amount: '299.90' },
+  { plan: 'premium', cycle: 'anual', method: 'credit_card', amount: '3238.92' },
 ] as const;
 
 for (const scenario of cases) {
@@ -33,7 +33,7 @@ for (const scenario of cases) {
       const data = route.request().postDataJSON();
       expect(data.plan).toBe(scenario.plan);
       expect(data.billing_cycle).toBe(scenario.cycle);
-      expect(data.legal_version).toBe('3.6');
+      expect(data.legal_version).toBe('3.7');
       expect(data.email).toBe('ana@example.com');
       acceptanceSeen = true;
       await route.fulfill({ status: 201, json: { receipt: {
@@ -41,11 +41,11 @@ for (const scenario of cases) {
         commercial: {
           plan: scenario.plan,
           billingCycle: scenario.cycle,
-          fixedMonthlyPrice: scenario.plan === 'pocket' ? '99.90' : scenario.plan === 'pro' ? '179.90' : '329.90',
+          fixedMonthlyPrice: scenario.plan === 'pocket' ? '99.90' : scenario.plan === 'pro' ? '179.90' : '299.90',
           billingAmount: scenario.amount,
           marketplaceRate: '0.000000',
         },
-        documents: { version: '3.6' },
+        documents: { version: '3.7' },
       } } });
     });
     await page.route(`**/api/contracts/${protocol}/billing/status`, route => route.fulfill({

@@ -466,8 +466,9 @@ test('orderTracking: TTL 24h, alternância entre 2 pedidos anônimos e isolament
 
   const rawSession = sessionStorage.getItem(ACTIVE_ORDERS_STORAGE_KEY) || '';
   assert.doesNotMatch(rawSession, /ord-expired/);
-  assert.doesNotMatch(rawSession, /042/);
-  assert.doesNotMatch(rawSession, /999/);
+  // Numeric timestamps can contain the same digits as a receipt code.
+  assert.doesNotMatch(rawSession, /"delivery_receipt_code"\s*:/);
+  assert.doesNotMatch(rawSession, /"(042|999)"/);
 
   const ordersA = loadStoredOrders(10);
   assert.equal(ordersA.length, 2);

@@ -127,8 +127,8 @@ test('checkout reconhece cartão e Pix universal', () => {
   assert.match(planContract, /payment-methods-v2/);
 });
 
-test('proveniência jurídica fixa commit e blob da Legal 3.6 sem documento fiscal pessoal', () => {
-  assert.match(legalEvidence, /legalContentV36/);
+test('proveniência jurídica fixa commit e blob da Legal 3.7 sem documento fiscal pessoal', () => {
+  assert.match(legalEvidence, /legalContentV37/);
   assert.match(legalEvidence, /LEGAL_SOURCE_COMMIT = '[0-9a-f]{40}'/);
   assert.match(legalEvidence, /LEGAL_SOURCE_BLOB_SHA = '[0-9a-f]{40}'/);
   assert.match(legalEvidence, /requireDocument\('termos'\)/);
@@ -221,7 +221,7 @@ test('Legal 3.5 publica modernização jurídica com CRM, PagBank e Pix Direto',
   const { LEGAL_DOCUMENTS, LEGAL_VERSION } = await import('../src/legal/legalContentV35');
   assert.equal(LEGAL_VERSION, '3.5');
   assert.match(legalV35, /from '\.\/legalContentV34'/);
-  assert.match(readFileSync('src/legal/legalContent.ts', 'utf8'), /export \* from '\.\/legalContentV36'/);
+  assert.match(readFileSync('src/legal/legalContent.ts', 'utf8'), /export \* from '\.\/legalContentV37'/);
   const serialized = JSON.stringify(LEGAL_DOCUMENTS);
   for (const amount of ['79,90', '179,90', '329,90', '862,92', '1.942,92', '3.562,92']) {
     assert.ok(serialized.includes(`R$ ${amount}`), `Preço ausente: ${amount}`);
@@ -336,4 +336,16 @@ test('Legal 3.5 preserva garantias do WhatsApp, estorno de Pix e notificação D
   const planosStr = JSON.stringify(planos);
   assert.doesNotMatch(planosStr, /enquanto vigente a política de comissão zero/);
   assert.doesNotMatch(planosStr, /caso a política de comissão zero seja alterada/);
+});
+
+test('Legal 3.7 apresenta oferta V4 e conserva o compromisso Founders', async () => {
+  const { LEGAL_DOCUMENTS, LEGAL_VERSION } = await import('../src/legal/legalContent');
+  assert.equal(LEGAL_VERSION, '3.7');
+  const commercial = JSON.stringify(LEGAL_DOCUMENTS.find(d => d.slug === 'planos'));
+  for (const amount of ['99,90','179,90','299,90','1.078,92','1.942,92','3.238,92','89,91','161,91','269,91','79,90']) {
+    assert.ok(commercial.includes('R$ ' + amount), 'Preço ausente: ' + amount);
+  }
+  assert.doesNotMatch(commercial, /R\$ (?:329,90|3\.562,92|296,91|862,92)/);
+  assert.match(commercial, /Nenhum totem é incluído nas novas ofertas/);
+  assert.match(commercial, /licenças adicionais homologadas gratuitas/);
 });

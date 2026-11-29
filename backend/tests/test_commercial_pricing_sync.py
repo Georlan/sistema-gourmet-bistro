@@ -18,7 +18,7 @@ FRONTEND_CATALOG = REPO_ROOT / "src" / "config" / "subscriptionPlans.ts"
 EXPECTED_PRICES = {
     "pocket": Decimal("99.90"),
     "pro": Decimal("179.90"),
-    "premium": Decimal("329.90"),
+    "premium": Decimal("299.90"),
 }
 
 EXPECTED_RATES = {

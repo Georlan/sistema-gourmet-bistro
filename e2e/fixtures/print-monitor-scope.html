@@ -1,0 +1,21 @@
+<!doctype html><html><head><title>Print monitor scope fixture</title></head><body>
+<div id="root"></div>
+<script type="module">
+  import React from 'react';
+  import { createRoot } from 'react-dom/client';
+  import { PrintMonitorPanel } from '/src/components/printing/PrintMonitorPanel.tsx';
+  const denied = Object.assign(new EventTarget(), { state: 'denied' });
+  Object.defineProperty(navigator, 'permissions', { value: { query: async () => denied } });
+  function Probe() {
+    const [tenant, setTenant] = React.useState('A');
+    return React.createElement('main', null,
+      React.createElement('button', { onClick: () => setTenant(t => t === 'A' ? 'B' : 'A') }, 'Trocar restaurante de teste'),
+      React.createElement(PrintMonitorPanel, {
+        apiBaseUrl: location.origin,
+        isWsConnected: true,
+        authHeaders: { Authorization: 'Bearer fixture', 'X-Restaurante-Id': tenant },
+      }));
+  }
+  createRoot(document.getElementById('root')).render(React.createElement(Probe));
+</script>
+</body></html>

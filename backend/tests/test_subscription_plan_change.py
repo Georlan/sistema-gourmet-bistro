@@ -270,7 +270,7 @@ def test_legacy_pro_to_premium_preserves_waiver_and_changes_terms_after_atomic_a
     assert applied.status_code == 200, applied.text
     assert applied.json()["status"] == "applied"
     assert applied.json()["marketplaceRate"] == "0.000000"
-    assert provider_updates == [("mock-pro-v25", Decimal("329.90"), "premium")]
+    assert provider_updates == [("mock-pro-v25", Decimal("299.90"), "premium")]
 
     assert _fee(Session) == Decimal("0.00")
     db = Session()

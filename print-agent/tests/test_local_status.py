@@ -53,7 +53,7 @@ def test_maintenance_reports_only_observed_heartbeat_and_no_extra_requests(tmp_p
         "present": False, "available": False,
     }]}
     client = MagicMock()
-    client.heartbeat.side_effect = [None, {}, AgentAuthenticationError("revoked")]
+    client.heartbeat.side_effect = [None, {}, {"status": "error"}, {"status": "ok"}, AgentAuthenticationError("revoked")]
     monkeypatch.setattr(worker, "KomaApiClient", lambda *_: client)
     monkeypatch.setattr(worker, "bind_single_ready_printer", lambda *_: "")
     path = tmp_path / "status.json"
@@ -62,12 +62,16 @@ def test_maintenance_reports_only_observed_heartbeat_and_no_extra_requests(tmp_p
     maintenance.tick()
     assert read_agent_status(path)["state"] == "unreachable"
     maintenance.tick()
+    assert read_agent_status(path)["state"] == "unreachable"
+    maintenance.tick()
+    assert read_agent_status(path)["state"] == "unreachable"
+    maintenance.tick()
     assert read_agent_status(path)["state"] == "connected"
     assert read_agent_status(path)["printer"] == "on_demand"
     assert "must not appear" not in path.read_text()
     with pytest.raises(AgentAuthenticationError):
         maintenance.tick()
-    assert client.heartbeat.call_count == 3
+    assert client.heartbeat.call_count == 5
 
 
 def test_local_command_skips_config_lock_and_network(monkeypatch, capsys, tmp_path):
