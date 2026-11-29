@@ -32,11 +32,18 @@ if ($hasCredentials) {
     # Compatibilidade com um venv legado instalado sem tarefa registrada.
     Start-Process -FilePath $pythonw -ArgumentList @($mainArgument) -WorkingDirectory $installDir -WindowStyle Hidden
 } else {
-    if ($task -and $task.State -notin @("Ready", "Disabled")) {
-        throw "O KOMA Print ainda esta em execucao. Nao foi iniciado outro pareamento."
+    if ($task -and $task.State -ne "Ready") {
+        throw "A tarefa do KOMA Print nao esta disponivel. Nao foi iniciado outro pareamento."
     }
     $python = Join-Path (Split-Path -Parent $pythonw) "python.exe"
-    if (Test-Path -LiteralPath $main -PathType Leaf) {
-        Start-Process -FilePath $python -ArgumentList @($mainArgument, "--pair-only") -WorkingDirectory $installDir
+    if (-not (Test-Path -LiteralPath $main -PathType Leaf) -or -not (Test-Path -LiteralPath $python -PathType Leaf)) {
+        throw "KOMA Print incompleto. Extraia o pacote oficial e instale novamente."
+    }
+    $paired = Start-Process -FilePath $python -ArgumentList @($mainArgument, "--pair-only") -WorkingDirectory $installDir -Wait -PassThru
+    if ($paired.ExitCode -ne 0) {
+        throw "O pareamento neste computador nao foi concluido."
+    }
+    if ($task) {
+        Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
     }
 }
