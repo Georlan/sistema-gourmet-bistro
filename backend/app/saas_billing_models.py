@@ -72,11 +72,11 @@ class SaaSBillingSetup(ContractEvidenceBase):
             name="ck_saas_billing_setups_status",
         ),
         CheckConstraint(
-            "provider IN ('mercado_pago')",
+            "provider IN ('mercado_pago', 'asaas', 'manual_pix')",
             name="ck_saas_billing_setups_provider",
         ),
         CheckConstraint(
-            "payment_method_type IN ('credit_card', 'pix', 'pix_automatic', 'account_money')",
+            "payment_method_type IN ('credit_card', 'pix', 'pix_automatic', 'account_money', 'boleto', 'hosted_invoice')",
             name="ck_saas_billing_setups_payment_method",
         ),
         CheckConstraint(
@@ -143,7 +143,7 @@ class SaaSSubscription(Base):
             name="ck_saas_subscriptions_status",
         ),
         CheckConstraint(
-            "provider IN ('mercado_pago')",
+            "provider IN ('mercado_pago', 'asaas', 'manual_pix')",
             name="ck_saas_subscriptions_provider",
         ),
         CheckConstraint(
@@ -151,7 +151,7 @@ class SaaSSubscription(Base):
             name="ck_saas_subscriptions_billing_cycle",
         ),
         CheckConstraint(
-            "payment_method_type IS NULL OR payment_method_type IN ('credit_card', 'pix', 'pix_automatic', 'account_money')",
+            "payment_method_type IS NULL OR payment_method_type IN ('credit_card', 'pix', 'pix_automatic', 'account_money', 'boleto', 'hosted_invoice')",
             name="ck_saas_subscriptions_payment_method",
         ),
         Index(

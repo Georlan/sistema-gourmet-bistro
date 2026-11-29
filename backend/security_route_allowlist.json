@@ -59,6 +59,7 @@
     "POST /api/contracts/{protocol}/billing/activate-free": "public_possession",
     "POST /api/contracts/{protocol}/billing/pix/select": "public_possession",
     "POST /api/contracts/{protocol}/billing/setup": "public_possession",
+    "POST /api/integrations/saas-billing/asaas/webhook": "public_signed_webhook",
     "POST /api/integrations/saas-billing/mercado-pago/webhook": "public_signed_webhook",
     "POST /api/integrations/saas-pix/mercado-pago/webhook": "public_signed_webhook",
     "POST /api/integrations/whatsapp/central/inbound": "public_signed_webhook",

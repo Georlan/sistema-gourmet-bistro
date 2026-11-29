@@ -1,0 +1,1004 @@
+"""Orquestração Asaas para cobrança SaaS: fatura única, idempotência, webhooks e migração segura."""
+from __future__ import annotations
+
+import calendar
+import datetime as dt
+import logging
+import re
+import threading
+import uuid
+from decimal import Decimal, InvalidOperation
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from ..database import tenant_session_scope
+from ..models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog
+from ..saas_billing_models import SaaSCommercialGrant, SaaSSubscription
+from ..super_admin_finance_models import SaaSBillingWebhookEvent
+from .billing_service import (
+    FounderPriceConflictError,
+    resolve_tenant_subscription_price,
+)
+from .direct_pix_billing import (
+    BILLING_TIMEZONE,
+    NOTICE_LEAD_DAYS,
+    SUBSCRIPTION_GRACE_DAYS,
+    ensure_subscription_invoice,
+    utc,
+)
+from .saas_asaas import SaasAsaasError, SaasAsaasService, default_saas_asaas_service
+from .saas_mercadopago import SaasMercadoPagoError, default_saas_mp_service
+from .signup_notifications import enqueue_billing_owner
+
+logger = logging.getLogger("koma.saas_asaas_billing")
+
+_ASAAS_REF_RE = re.compile(
+    r"^KOMA-SAAS-INV-(\d+)-([a-f0-9-]{36})$",
+    re.IGNORECASE,
+)
+_MONEY_QUANTUM = Decimal("0.01")
+_TERMINAL_ASAAS_STATUSES = {"DELETED", "REFUNDED", "CHARGEBACK_REQUESTED"}
+_CONFIRMED_ASAAS_STATUSES = {"CONFIRMED", "RECEIVED", "RECEIVED_IN_CASH"}
+_ACTIVE_ASAAS_STATUSES = {"PENDING", "OVERDUE", "AWAITING_RISK_ANALYSIS", "DUNNING_REQUESTED"}
+
+_TENANT_CHARGE_LOCKS_GUARD = threading.Lock()
+_TENANT_CHARGE_LOCKS: dict[int, threading.RLock] = {}
+
+
+def _tenant_charge_lock(restaurant_id: int) -> threading.RLock:
+    with _TENANT_CHARGE_LOCKS_GUARD:
+        lock = _TENANT_CHARGE_LOCKS.get(int(restaurant_id))
+        if lock is None:
+            lock = threading.RLock()
+            _TENANT_CHARGE_LOCKS[int(restaurant_id)] = lock
+        return lock
+
+
+def asaas_invoice_reference(restaurant_id: int, invoice_id: str) -> str:
+    return f"KOMA-SAAS-INV-{int(restaurant_id)}-{invoice_id}"
+
+
+def parse_asaas_invoice_reference(reference: str | None) -> tuple[int, str] | None:
+    clean = (reference or "").strip()
+    match = _ASAAS_REF_RE.fullmatch(clean)
+    if not match:
+        return None
+    return int(match.group(1)), match.group(2).lower()
+
+
+def _money(value: object) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    try:
+        parsed = Decimal(str(value)).quantize(_MONEY_QUANTUM)
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+    return parsed if parsed.is_finite() else None
+
+
+def _parse_asaas_datetime(value: object, *, fallback: dt.datetime | None = None) -> dt.datetime:
+    if value:
+        raw = str(value).strip()
+        try:
+            if len(raw) == 10 and raw[4] == "-" and raw[7] == "-":
+                d = dt.date.fromisoformat(raw)
+                return dt.datetime(d.year, d.month, d.day, 12, 0, 0, tzinfo=BILLING_TIMEZONE).astimezone(
+                    dt.timezone.utc
+                )
+            parsed = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            return parsed.replace(tzinfo=dt.timezone.utc) if parsed.tzinfo is None else parsed.astimezone(dt.timezone.utc)
+        except ValueError:
+            pass
+    return fallback or dt.datetime.now(dt.timezone.utc)
+
+
+def advance_paid_period_preserving_anchor(
+    subscription: SaaSSubscription,
+    *,
+    due_at: dt.datetime | None,
+    paid_at: dt.datetime,
+) -> None:
+    """Avança o período contratado preservando âncora local (BRT) e dias grátis restantes.
+
+    - Pagamento antecipado (`paid_at <= due_at`): mantém `due_at` como início do novo período pago,
+      garantindo que nenhum dia restante do trial/ciclo atual seja perdido.
+    - Fevereiro e meses de 28/29/30/31 dias: preserva o dia âncora original com clamp seguro.
+    """
+    paid_utc = utc(paid_at) or dt.datetime.now(dt.timezone.utc)
+    due_utc = utc(due_at) or utc(subscription.current_period_end) or utc(subscription.trial_ends_at) or paid_utc
+    anchor_utc = utc(subscription.trial_ends_at) or due_utc
+    anchor_local = anchor_utc.astimezone(BILLING_TIMEZONE)
+    months = 12 if str(subscription.billing_cycle or "").strip().lower() in {"annual", "anual"} else 1
+
+    def _add_months_anchored(base_local: dt.datetime) -> dt.datetime:
+        month_index = base_local.year * 12 + base_local.month - 1 + months
+        year, month_zero = divmod(month_index, 12)
+        month = month_zero + 1
+        target_day = min(anchor_local.day, calendar.monthrange(year, month)[1])
+        return base_local.replace(
+            year=year,
+            month=month,
+            day=target_day,
+            hour=anchor_local.hour,
+            minute=anchor_local.minute,
+            second=anchor_local.second,
+            microsecond=anchor_local.microsecond,
+        ).astimezone(dt.timezone.utc)
+
+    if paid_utc <= due_utc:
+        period_start = due_utc
+        period_end = _add_months_anchored(due_utc.astimezone(BILLING_TIMEZONE))
+    else:
+        candidate_end = _add_months_anchored(due_utc.astimezone(BILLING_TIMEZONE))
+        if candidate_end > paid_utc:
+            period_start = due_utc
+            period_end = candidate_end
+        else:
+            period_start = paid_utc
+            period_end = _add_months_anchored(paid_utc.astimezone(BILLING_TIMEZONE))
+
+    current_end = utc(subscription.current_period_end)
+    if current_end is None or period_end > current_end:
+        subscription.current_period_start = period_start
+        subscription.current_period_end = period_end
+    if subscription.status not in {"canceled", "suspended"}:
+        subscription.status = "active"
+    subscription.grace_until = None
+    subscription.updated_at = dt.datetime.now(dt.timezone.utc)
+
+
+def _check_no_active_mp_conflict(
+    db: Session,
+    *,
+    subscription: SaaSSubscription,
+    invoice: DirectPixFeeInvoice | None,
+) -> None:
+    if invoice is not None and invoice.provider == "mercado_pago" and invoice.provider_payment_id:
+        pid = str(invoice.provider_payment_id).strip()
+        if not pid.startswith("manual-"):
+            try:
+                mp_payment = default_saas_mp_service.get_payment(pid)
+            except SaasMercadoPagoError as exc:
+                if exc.status_code not in {404, 410}:
+                    raise HTTPException(
+                        502,
+                        "Não foi possível confirmar o encerramento da cobrança Mercado Pago anterior.",
+                    ) from exc
+                mp_payment = None
+            if mp_payment is not None:
+                mp_status = str(mp_payment.get("status") or "").lower()
+                if mp_status in {"pending", "in_process", "approved"}:
+                    raise HTTPException(
+                        409,
+                        "Já existe cobrança Mercado Pago ativa ou aprovada para este ciclo; "
+                        "concilie antes de emitir no Asaas.",
+                    )
+
+    if (
+        str(subscription.provider or "").lower() == "mercado_pago"
+        and subscription.provider_subscription_id
+    ):
+        sub_ref = str(subscription.provider_subscription_id).strip()
+        method = str(subscription.payment_method_type or "").lower()
+        try:
+            if method == "pix":
+                mp_obj = default_saas_mp_service.get_payment(sub_ref)
+            else:
+                mp_obj = default_saas_mp_service.get_preapproval(sub_ref)
+        except SaasMercadoPagoError as exc:
+            if exc.status_code not in {404, 410}:
+                raise HTTPException(
+                    502,
+                    "Não foi possível verificar a assinatura Mercado Pago existente antes de cobrar via Asaas.",
+                ) from exc
+            mp_obj = None
+        if mp_obj is not None:
+            mp_status = str(mp_obj.get("status") or "").lower()
+            if mp_status in {"pending", "in_process", "authorized", "active"}:
+                raise HTTPException(
+                    409,
+                    "Existe recorrência ou cobrança Mercado Pago ativa para este restaurante. "
+                    "Execute a conciliação/migração antes de gerar cobrança no Asaas.",
+                )
+
+
+def _resolve_customer_tax_id(db: Session, restaurant_id: int, explicit_cpf_cnpj: str | None) -> str | None:
+    if explicit_cpf_cnpj and re.sub(r"\D", "", explicit_cpf_cnpj):
+        return explicit_cpf_cnpj
+    if db.get_bind().dialect.name != "postgresql":
+        try:
+            from ..contract_models import ContractAcceptance, RestaurantContractAcceptance
+            from ..crypt import decrypt_field
+
+            link = (
+                db.query(RestaurantContractAcceptance)
+                .filter(RestaurantContractAcceptance.restaurante_id == restaurant_id)
+                .order_by(RestaurantContractAcceptance.linked_at.desc())
+                .first()
+            )
+            if link is not None:
+                acc = db.get(ContractAcceptance, link.acceptance_id)
+                if acc and acc.contracting_party_tax_id_encrypted:
+                    return decrypt_field(acc.contracting_party_tax_id_encrypted)
+        except Exception:
+            return None
+    return None
+
+
+def _charge_response_payload(
+    *,
+    invoice: DirectPixFeeInvoice,
+    subscription: SaaSSubscription,
+    plan_label: str,
+    is_founder: bool,
+    pix_qr: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    total = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(
+        _MONEY_QUANTUM
+    )
+    payload = dict(invoice.payment_payload or {})
+    if pix_qr:
+        if pix_qr.get("payload"):
+            payload["qrCode"] = pix_qr["payload"]
+        if pix_qr.get("encodedImage"):
+            payload["qrCodeBase64"] = pix_qr["encodedImage"]
+        if pix_qr.get("expirationDate"):
+            payload["expiresAt"] = pix_qr["expirationDate"]
+
+    provider_status = str(invoice.provider_status or payload.get("providerStatus") or "PENDING").upper()
+    normalized_status = (
+        "approved"
+        if invoice.status == "paid" or provider_status in _CONFIRMED_ASAAS_STATUSES
+        else "overdue"
+        if provider_status == "OVERDUE"
+        else "pending"
+    )
+    return {
+        "invoiceId": invoice.id,
+        "status": normalized_status,
+        "provider": invoice.provider or "asaas",
+        "providerStatus": provider_status,
+        "paymentId": invoice.provider_payment_id,
+        "externalReference": invoice.external_reference,
+        "hostedInvoiceUrl": invoice.hosted_invoice_url or payload.get("ticketUrl"),
+        "ticketUrl": invoice.hosted_invoice_url or payload.get("ticketUrl"),
+        "amount": str(total),
+        "fees": str(Decimal(str(invoice.fees or 0)).quantize(_MONEY_QUANTUM)),
+        "subscriptionAmount": str(Decimal(str(invoice.subscription_amount or 0)).quantize(_MONEY_QUANTUM)),
+        "grossAmount": str(invoice.gross_amount) if invoice.gross_amount is not None else str(total),
+        "providerFeeAmount": str(invoice.provider_fee_amount) if invoice.provider_fee_amount is not None else None,
+        "netAmount": str(invoice.net_amount) if invoice.net_amount is not None else None,
+        "dueAt": invoice.due_at.isoformat() if invoice.due_at else None,
+        "paidAt": invoice.paid_at.isoformat() if invoice.paid_at else None,
+        "paidUntil": utc(subscription.current_period_end).isoformat() if subscription.current_period_end else None,
+        "qrCode": payload.get("qrCode"),
+        "qrCodeBase64": payload.get("qrCodeBase64") or "",
+        "expiresAt": payload.get("expiresAt"),
+        "paymentMethodType": str(subscription.payment_method_type or "pix"),
+        "planLabel": plan_label,
+        "isFounder": is_founder,
+        "automaticRenewal": False,
+    }
+
+
+def _apply_asaas_settlement(
+    db: Session,
+    *,
+    invoice: DirectPixFeeInvoice,
+    subscription: SaaSSubscription,
+    payment: dict[str, Any],
+    event_type: str,
+    asaas: SaasAsaasService,
+) -> bool:
+    """Aplica liquidação/confirmação autoritativa Asaas de forma estritamente idempotente."""
+    charge = asaas.normalize_payment(payment)
+    provider_status = charge.status
+    invoice.provider = "asaas"
+    invoice.provider_payment_id = charge.payment_id
+    if charge.customer_id:
+        invoice.provider_customer_id = charge.customer_id
+    if charge.hosted_invoice_url:
+        invoice.hosted_invoice_url = charge.hosted_invoice_url
+    invoice.provider_status = provider_status
+    invoice.gross_amount = charge.gross_amount
+    if charge.fee_amount is not None:
+        invoice.provider_fee_amount = charge.fee_amount
+    if charge.net_amount is not None:
+        invoice.net_amount = charge.net_amount
+
+    if provider_status not in _CONFIRMED_ASAAS_STATUSES and event_type not in {"PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"}:
+        return False
+
+    now = dt.datetime.now(dt.timezone.utc)
+    confirmed_ts = _parse_asaas_datetime(charge.confirmed_at or payment.get("confirmedDate"), fallback=now)
+    paid_ts = _parse_asaas_datetime(charge.paid_at or payment.get("paymentDate"), fallback=confirmed_ts)
+
+    if invoice.confirmed_at is None:
+        invoice.confirmed_at = confirmed_ts
+
+    already_paid = invoice.status == "paid"
+    if not already_paid:
+        if Decimal(str(invoice.subscription_amount or 0)) > Decimal("0.00"):
+            due_at = utc(invoice.subscription_due_at) or utc(invoice.due_at) or paid_ts
+            advance_paid_period_preserving_anchor(subscription, due_at=due_at, paid_at=paid_ts)
+        invoice.status = "paid"
+        invoice.paid_at = paid_ts
+        enqueue_billing_owner(
+            db,
+            tenant_id=int(invoice.restaurante_id),
+            invoice_id=invoice.id,
+            period=invoice.period,
+            event="paid",
+            amount=Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0)),
+        )
+        db.add(
+            SuperAdminAuditLog(
+                restaurante_id=int(invoice.restaurante_id),
+                actor="gateway:asaas",
+                action="SAAS_ASAAS_PAYMENT_SETTLED",
+                reason=f"Confirmação financeira Asaas ({event_type or provider_status})",
+                before_data={"invoice_id": invoice.id, "status": "open"},
+                after_data={
+                    "invoice_id": invoice.id,
+                    "provider_payment_id": charge.payment_id,
+                    "provider_status": provider_status,
+                    "gross_amount": str(charge.gross_amount),
+                    "fee_amount": str(charge.fee_amount) if charge.fee_amount is not None else None,
+                    "net_amount": str(charge.net_amount) if charge.net_amount is not None else None,
+                    "subscription_status": subscription.status,
+                    "current_period_end": utc(subscription.current_period_end).isoformat()
+                    if subscription.current_period_end
+                    else None,
+                },
+            )
+        )
+    elif event_type == "PAYMENT_RECEIVED" and invoice.paid_at is None:
+        invoice.paid_at = paid_ts
+
+    return True
+
+
+def ensure_asaas_invoice_charge(
+    db: Session,
+    *,
+    restaurant_id: int,
+    payer_email: str,
+    payer_name: str | None = None,
+    payer_cpf_cnpj: str | None = None,
+    billing_type: str = "PIX",
+    allow_early: bool = False,
+    now: dt.datetime | None = None,
+    asaas_service: SaasAsaasService | None = None,
+) -> dict[str, Any]:
+    """Gera ou reutiliza a cobrança única da assinatura no Asaas (Pix + Fatura hospedada)."""
+    with _tenant_charge_lock(restaurant_id):
+        return _ensure_asaas_invoice_charge_locked(
+            db,
+            restaurant_id=restaurant_id,
+            payer_email=payer_email,
+            payer_name=payer_name,
+            payer_cpf_cnpj=payer_cpf_cnpj,
+            billing_type=billing_type,
+            allow_early=allow_early,
+            now=now,
+            asaas_service=asaas_service,
+        )
+
+
+def _ensure_asaas_invoice_charge_locked(
+    db: Session,
+    *,
+    restaurant_id: int,
+    payer_email: str,
+    payer_name: str | None = None,
+    payer_cpf_cnpj: str | None = None,
+    billing_type: str = "PIX",
+    allow_early: bool = False,
+    now: dt.datetime | None = None,
+    asaas_service: SaasAsaasService | None = None,
+) -> dict[str, Any]:
+    asaas = asaas_service or default_saas_asaas_service
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
+
+    restaurant = (
+        db.query(Restaurante)
+        .filter(Restaurante.id == restaurant_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if restaurant is None:
+        raise HTTPException(404, "Restaurante não encontrado.")
+
+    subscription = (
+        db.query(SaaSSubscription)
+        .filter(SaaSSubscription.restaurante_id == restaurant_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if subscription is None:
+        raise HTTPException(404, "Assinatura não encontrada.")
+    if str(subscription.status or "").lower() == "canceled":
+        raise HTTPException(409, "Assinatura cancelada; nenhuma nova cobrança pode ser emitida.")
+
+    due_at = utc(subscription.current_period_end) or utc(subscription.trial_ends_at)
+    if subscription.trial_started_at is None or str(subscription.status or "").lower() == "onboarding" or due_at is None:
+        return {
+            "status": "not_due",
+            "provider": "asaas",
+            "paymentMethodType": str(subscription.payment_method_type or "pix"),
+            "trialStartsAfterSetup": True,
+            "dueAt": None,
+            "automaticRenewal": False,
+            "message": "A cobrança só será gerada após a implantação e os dias grátis.",
+        }
+
+    early_window_start = due_at - dt.timedelta(days=NOTICE_LEAD_DAYS)
+    if now < due_at and not (allow_early and now >= early_window_start):
+        return {
+            "status": "not_due",
+            "provider": "asaas",
+            "paymentMethodType": str(subscription.payment_method_type or "pix"),
+            "trialStartsAfterSetup": False,
+            "dueAt": due_at.isoformat(),
+            "automaticRenewal": False,
+            "message": "Ainda não há cobrança vencida.",
+        }
+
+    try:
+        resolved_price = resolve_tenant_subscription_price(db, restaurant_id, subscription=subscription)
+    except FounderPriceConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+    invoice = ensure_subscription_invoice(
+        db,
+        restaurant_id=restaurant_id,
+        due_at=due_at,
+        amount=resolved_price.amount,
+    )
+    if not invoice.external_reference or invoice.provider != "asaas":
+        invoice.external_reference = invoice.external_reference or asaas_invoice_reference(restaurant_id, invoice.id)
+        if invoice.provider is None:
+            invoice.provider = "asaas"
+        # Persistir a fatura e sua referência antes da chamada externa para sobreviver a timeouts.
+        db.commit()
+
+    subscription = (
+        db.query(SaaSSubscription)
+        .filter(SaaSSubscription.restaurante_id == restaurant_id)
+        .with_for_update()
+        .one()
+    )
+    invoice = (
+        db.query(DirectPixFeeInvoice)
+        .filter(DirectPixFeeInvoice.id == invoice.id)
+        .with_for_update()
+        .one()
+    )
+
+    if invoice.status == "paid":
+        return _charge_response_payload(
+            invoice=invoice,
+            subscription=subscription,
+            plan_label=resolved_price.plan_label,
+            is_founder=resolved_price.is_founder,
+        )
+
+    _check_no_active_mp_conflict(db, subscription=subscription, invoice=invoice)
+
+    reference = invoice.external_reference or asaas_invoice_reference(restaurant_id, invoice.id)
+    invoice.external_reference = reference
+    invoice.provider = "asaas"
+    db.flush()
+
+    asaas._ensure_ready()
+
+    existing_payment: dict[str, Any] | None = None
+    if invoice.provider_payment_id:
+        try:
+            existing_payment = asaas.get_payment(str(invoice.provider_payment_id))
+        except SaasAsaasError as exc:
+            if exc.status_code not in {404, 410}:
+                raise HTTPException(502, f"Não foi possível consultar a cobrança no Asaas: {exc}") from exc
+            existing_payment = None
+    else:
+        # Recuperação automática após timeout: buscar por externalReference antes de criar nova cobrança.
+        try:
+            existing_payment = asaas.find_payment_by_external_reference(reference)
+        except SaasAsaasError as exc:
+            raise HTTPException(
+                exc.status_code if exc.status_code in {502, 503, 504} else 502,
+                f"Não foi possível verificar cobranças existentes no Asaas: {exc}",
+            ) from exc
+
+    if existing_payment is not None:
+        ext_status = str(existing_payment.get("status") or "").upper()
+        if ext_status in _CONFIRMED_ASAAS_STATUSES:
+            _apply_asaas_settlement(
+                db,
+                invoice=invoice,
+                subscription=subscription,
+                payment=existing_payment,
+                event_type="PAYMENT_CONFIRMED" if ext_status == "CONFIRMED" else "PAYMENT_RECEIVED",
+                asaas=asaas,
+            )
+            db.commit()
+            return _charge_response_payload(
+                invoice=invoice,
+                subscription=subscription,
+                plan_label=resolved_price.plan_label,
+                is_founder=resolved_price.is_founder,
+            )
+        if ext_status in _ACTIVE_ASAAS_STATUSES:
+            invoice.provider_payment_id = str(existing_payment["id"])
+            invoice.provider_customer_id = str(existing_payment.get("customer") or invoice.provider_customer_id or "") or None
+            invoice.hosted_invoice_url = str(existing_payment.get("invoiceUrl") or invoice.hosted_invoice_url or "") or None
+            invoice.provider_status = ext_status
+            pix_qr = None
+            if not (invoice.payment_payload or {}).get("qrCode") and str(existing_payment.get("billingType") or "PIX").upper() in {"PIX", "UNDEFINED"}:
+                try:
+                    pix_qr = asaas.get_pix_qr_code(str(existing_payment["id"]))
+                except SaasAsaasError:
+                    pix_qr = None
+            response = _charge_response_payload(
+                invoice=invoice,
+                subscription=subscription,
+                plan_label=resolved_price.plan_label,
+                is_founder=resolved_price.is_founder,
+                pix_qr=pix_qr,
+            )
+            invoice.payment_payload = response
+            db.commit()
+            return response
+        if ext_status in _TERMINAL_ASAAS_STATUSES and invoice.provider_payment_id:
+            invoice.previous_payment_ids = [*(invoice.previous_payment_ids or []), invoice.provider_payment_id]
+            invoice.payment_attempt = (invoice.payment_attempt or 0) + 1
+            invoice.provider_payment_id = None
+            invoice.provider_status = None
+            invoice.payment_payload = None
+            db.flush()
+
+    customer_id = (
+        invoice.provider_customer_id
+        or (subscription.provider_customer_id if str(subscription.provider or "").lower() == "asaas" else None)
+    )
+    if not customer_id:
+        tax_id = _resolve_customer_tax_id(db, restaurant_id, payer_cpf_cnpj)
+        if not tax_id:
+            raise HTTPException(
+                422,
+                "CPF ou CNPJ do responsável financeiro é obrigatório para emitir cobrança no Asaas.",
+            )
+        try:
+            customer = asaas.ensure_customer(
+                tenant_id=restaurant_id,
+                name=payer_name or restaurant.nome,
+                cpf_cnpj=tax_id,
+                email=payer_email,
+            )
+        except SaasAsaasError as exc:
+            raise HTTPException(exc.status_code or 502, str(exc)) from exc
+        customer_id = customer.customer_id
+        if str(subscription.provider or "").lower() == "asaas" or not subscription.provider_customer_id:
+            subscription.provider_customer_id = customer_id
+
+    total_amount = (
+        Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))
+    ).quantize(_MONEY_QUANTUM)
+    due_local_date = due_at.astimezone(BILLING_TIMEZONE).date()
+    today_local_date = now.astimezone(BILLING_TIMEZONE).date()
+    effective_due_date = max(due_local_date, today_local_date)
+    description = f"{resolved_price.plan_label} — competência {invoice.period}"
+
+    try:
+        created = asaas.create_payment(
+            customer_id=customer_id,
+            value=total_amount,
+            due_date=effective_due_date,
+            description=description,
+            external_reference=reference,
+            billing_type=billing_type,
+        )
+    except SaasAsaasError as exc:
+        raise HTTPException(exc.status_code or 502, str(exc)) from exc
+
+    pix_qr: dict[str, Any] | None = None
+    if str(created.get("billingType") or billing_type).upper() in {"PIX", "UNDEFINED"}:
+        try:
+            pix_qr = asaas.get_pix_qr_code(str(created["id"]))
+        except SaasAsaasError as exc:
+            logger.warning("Pix QR ainda indisponível para cobrança Asaas %s: %s", created.get("id"), exc)
+
+    charge = asaas.normalize_payment(created, pix_qr=pix_qr)
+    invoice.provider = "asaas"
+    invoice.provider_customer_id = customer_id
+    invoice.provider_payment_id = charge.payment_id
+    invoice.hosted_invoice_url = charge.hosted_invoice_url
+    invoice.provider_status = charge.status
+    invoice.gross_amount = charge.gross_amount
+    invoice.provider_fee_amount = charge.fee_amount
+    invoice.net_amount = charge.net_amount
+
+    response_payload = _charge_response_payload(
+        invoice=invoice,
+        subscription=subscription,
+        plan_label=resolved_price.plan_label,
+        is_founder=resolved_price.is_founder,
+        pix_qr=pix_qr,
+    )
+    invoice.payment_payload = response_payload
+
+    if subscription.provider == "asaas" and not subscription.provider_customer_id:
+        subscription.provider_customer_id = customer_id
+    subscription.updated_at = now
+    db.commit()
+    return response_payload
+
+
+def reconcile_asaas_invoice_status(
+    db: Session,
+    *,
+    restaurant_id: int,
+    invoice_id: str | None = None,
+    asaas_service: SaasAsaasService | None = None,
+) -> dict[str, Any]:
+    """Consulta o estado autoritativo no Asaas e reconcilia fatura e assinatura."""
+    asaas = asaas_service or default_saas_asaas_service
+    subscription = (
+        db.query(SaaSSubscription)
+        .filter(SaaSSubscription.restaurante_id == restaurant_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if subscription is None:
+        raise HTTPException(404, "Assinatura não encontrada.")
+
+    query = db.query(DirectPixFeeInvoice).filter(DirectPixFeeInvoice.restaurante_id == restaurant_id)
+    if invoice_id:
+        query = query.filter(DirectPixFeeInvoice.id == invoice_id)
+    else:
+        query = query.order_by(DirectPixFeeInvoice.created_at.desc(), DirectPixFeeInvoice.period.desc())
+    invoice = query.with_for_update().first()
+    if invoice is None:
+        return {"status": "no_invoice", "reconciled": False}
+    if invoice.status == "paid":
+        return {
+            "status": "approved",
+            "invoiceId": invoice.id,
+            "reconciled": False,
+            "paidAt": invoice.paid_at.isoformat() if invoice.paid_at else None,
+            "paidUntil": utc(subscription.current_period_end).isoformat() if subscription.current_period_end else None,
+            "hostedInvoiceUrl": invoice.hosted_invoice_url,
+        }
+    if not invoice.provider_payment_id:
+        return {"status": "not_generated", "invoiceId": invoice.id, "reconciled": False}
+
+    try:
+        verified = asaas.get_payment(str(invoice.provider_payment_id))
+    except SaasAsaasError as exc:
+        raise HTTPException(502, f"Falha ao consultar cobrança no Asaas: {exc}") from exc
+
+    verified_status = str(verified.get("status") or "").upper()
+    if verified_status in _CONFIRMED_ASAAS_STATUSES:
+        settled = _apply_asaas_settlement(
+            db,
+            invoice=invoice,
+            subscription=subscription,
+            payment=verified,
+            event_type="PAYMENT_CONFIRMED" if verified_status == "CONFIRMED" else "PAYMENT_RECEIVED",
+            asaas=asaas,
+        )
+        db.commit()
+        return {
+            "status": "approved",
+            "invoiceId": invoice.id,
+            "providerStatus": verified_status,
+            "reconciled": settled,
+            "paidAt": invoice.paid_at.isoformat() if invoice.paid_at else None,
+            "paidUntil": utc(subscription.current_period_end).isoformat() if subscription.current_period_end else None,
+            "hostedInvoiceUrl": invoice.hosted_invoice_url,
+        }
+
+    invoice.provider_status = verified_status
+    if verified.get("invoiceUrl"):
+        invoice.hosted_invoice_url = str(verified["invoiceUrl"])
+    db.commit()
+    return {
+        "status": "overdue" if verified_status == "OVERDUE" else "pending",
+        "invoiceId": invoice.id,
+        "providerStatus": verified_status,
+        "reconciled": False,
+        "hostedInvoiceUrl": invoice.hosted_invoice_url,
+    }
+
+
+def reconcile_asaas_payment_event(
+    db: Session,
+    *,
+    event_id: str,
+    event_type: str,
+    payment_payload: dict[str, Any],
+    asaas_service: SaasAsaasService | None = None,
+    raw_event_summary: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Processa webhook Asaas com inbox idempotente, consulta autoritativa e isolamento de tenant."""
+    asaas = asaas_service or default_saas_asaas_service
+    clean_event_id = (event_id or "").strip()
+    clean_event_type = (event_type or "").strip().upper()
+    payment_id = str(payment_payload.get("id") or "").strip()
+    if not clean_event_id or not clean_event_type:
+        raise HTTPException(400, "Evento de webhook Asaas inválido.")
+
+    inbox = SaaSBillingWebhookEvent(
+        id=str(uuid.uuid4()),
+        provider="asaas",
+        provider_event_id=clean_event_id[:128],
+        event_type=clean_event_type[:64],
+        provider_payment_id=payment_id[:128] or None,
+        provider_customer_id=str(payment_payload.get("customer") or "")[:100] or None,
+        external_reference=str(payment_payload.get("externalReference") or "")[:128] or None,
+        processing_status="received",
+        payload_summary=raw_event_summary
+        or {
+            "event": clean_event_type,
+            "payment_id": payment_id,
+            "status": payment_payload.get("status"),
+            "externalReference": payment_payload.get("externalReference"),
+        },
+    )
+    try:
+        with db.begin_nested():
+            db.add(inbox)
+            db.flush()
+    except IntegrityError:
+        return {"status": "received", "duplicate": True, "reconciled": False}
+
+    def _finish_event(status_val: str, reason: str, *, restaurant_id: int | None = None, invoice_id: str | None = None):
+        inbox.processing_status = status_val
+        inbox.processing_reason = reason[:255]
+        if restaurant_id is not None:
+            inbox.restaurante_id = restaurant_id
+        if invoice_id is not None:
+            inbox.invoice_id = invoice_id
+        inbox.processed_at = dt.datetime.now(dt.timezone.utc)
+        db.commit()
+
+    if not payment_id:
+        _finish_event("ignored", "missing_payment_id")
+        return {"status": "received", "reconciled": False, "reason": "missing_payment_id"}
+
+    try:
+        verified = asaas.get_payment(payment_id)
+    except SaasAsaasError as exc:
+        if exc.status_code in {400, 404}:
+            _finish_event("ignored", "payment_not_found")
+            return {"status": "received", "reconciled": False, "reason": "payment_not_found"}
+        _finish_event("failed", f"gateway_lookup_failed:{exc.status_code or 502}")
+        raise HTTPException(502, "Não foi possível validar a cobrança no Asaas.") from exc
+
+    external_ref = str(verified.get("externalReference") or "").strip()
+    inbox.external_reference = external_ref[:128] or inbox.external_reference
+    inbox.provider_customer_id = str(verified.get("customer") or inbox.provider_customer_id or "")[:100] or None
+
+    parsed_ref = parse_asaas_invoice_reference(external_ref)
+    if parsed_ref is None:
+        _finish_event("ignored", "foreign_external_reference")
+        return {"status": "received", "reconciled": False, "reason": "foreign_external_reference"}
+
+    restaurant_id, invoice_id = parsed_ref
+
+    with tenant_session_scope(db, restaurant_id):
+        invoice = (
+            db.query(DirectPixFeeInvoice)
+            .filter(
+                DirectPixFeeInvoice.restaurante_id == restaurant_id,
+                DirectPixFeeInvoice.id == invoice_id,
+            )
+            .with_for_update()
+            .one_or_none()
+        )
+        subscription = (
+            db.query(SaaSSubscription)
+            .filter(SaaSSubscription.restaurante_id == restaurant_id)
+            .with_for_update()
+            .one_or_none()
+        )
+        if invoice is None or subscription is None:
+            _finish_event("ignored", "invoice_or_subscription_not_found", restaurant_id=restaurant_id, invoice_id=invoice_id)
+            return {"status": "received", "reconciled": False, "reason": "invoice_or_subscription_not_found"}
+
+        if invoice.provider_payment_id and str(invoice.provider_payment_id) != payment_id:
+            _finish_event("ignored", "stale_payment_id", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": False, "reason": "stale_payment_id"}
+
+        expected_customer = invoice.provider_customer_id or (
+            subscription.provider_customer_id if subscription.provider == "asaas" else None
+        )
+        verified_customer = str(verified.get("customer") or "").strip()
+        if expected_customer and verified_customer and expected_customer != verified_customer:
+            _finish_event("disputed", "customer_mismatch", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": False, "reason": "customer_mismatch"}
+
+        expected_amount = (
+            Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))
+        ).quantize(_MONEY_QUANTUM)
+        verified_amount = _money(verified.get("value"))
+        if verified_amount is None or verified_amount <= 0 or verified_amount != expected_amount:
+            _finish_event("disputed", "amount_mismatch", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": False, "reason": "amount_mismatch"}
+
+        verified_status = str(verified.get("status") or "").upper()
+        invoice.provider_status = verified_status
+        if verified.get("invoiceUrl"):
+            invoice.hosted_invoice_url = str(verified["invoiceUrl"])
+
+        if clean_event_type in {"PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"} and verified_status in _CONFIRMED_ASAAS_STATUSES:
+            settled = _apply_asaas_settlement(
+                db,
+                invoice=invoice,
+                subscription=subscription,
+                payment=verified,
+                event_type=clean_event_type,
+                asaas=asaas,
+            )
+            _finish_event("processed", f"settled:{clean_event_type}", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": settled, "event": clean_event_type}
+
+        if clean_event_type == "PAYMENT_OVERDUE":
+            if invoice.status == "paid":
+                _finish_event("ignored", "overdue_after_paid", restaurant_id=restaurant_id, invoice_id=invoice.id)
+                return {"status": "received", "reconciled": False, "reason": "overdue_after_paid"}
+            due_at = utc(invoice.due_at) or utc(subscription.current_period_end) or utc(subscription.trial_ends_at)
+            if due_at is not None:
+                subscription.grace_until = due_at + dt.timedelta(days=SUBSCRIPTION_GRACE_DAYS)
+            if subscription.status in {"trialing", "active"}:
+                subscription.status = "past_due"
+            subscription.updated_at = dt.datetime.now(dt.timezone.utc)
+            _finish_event("processed", "marked_past_due", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": True, "event": clean_event_type}
+
+        if clean_event_type in {"PAYMENT_REFUNDED", "PAYMENT_PARTIALLY_REFUNDED"}:
+            if clean_event_type == "PAYMENT_REFUNDED" and invoice.status == "paid":
+                invoice.status = "refunded"
+            db.add(
+                SuperAdminAuditLog(
+                    restaurante_id=restaurant_id,
+                    actor="gateway:asaas",
+                    action="SAAS_ASAAS_PAYMENT_REFUNDED",
+                    reason=f"Evento Asaas {clean_event_type} para cobrança {payment_id}",
+                    before_data={"invoice_id": invoice.id, "provider_payment_id": payment_id},
+                    after_data={
+                        "invoice_id": invoice.id,
+                        "status": invoice.status,
+                        "provider_status": verified_status,
+                        "event_type": clean_event_type,
+                    },
+                )
+            )
+            _finish_event("processed", clean_event_type.lower(), restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": True, "event": clean_event_type}
+
+        if "CHARGEBACK" in clean_event_type:
+            db.add(
+                SuperAdminAuditLog(
+                    restaurante_id=restaurant_id,
+                    actor="gateway:asaas",
+                    action="SAAS_ASAAS_CHARGEBACK",
+                    reason=f"Contestação Asaas ({clean_event_type}) para cobrança {payment_id}; revisão necessária",
+                    before_data={"invoice_id": invoice.id, "status": invoice.status},
+                    after_data={
+                        "invoice_id": invoice.id,
+                        "provider_payment_id": payment_id,
+                        "provider_status": verified_status,
+                        "event_type": clean_event_type,
+                    },
+                )
+            )
+            _finish_event("disputed", clean_event_type.lower(), restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": True, "event": clean_event_type}
+
+        _finish_event("ignored", f"unhandled_event:{clean_event_type}", restaurant_id=restaurant_id, invoice_id=invoice.id)
+        return {"status": "received", "reconciled": False, "event": clean_event_type}
+
+
+def migrate_tenant_to_asaas(
+    db: Session,
+    *,
+    restaurant_id: int,
+    actor: str,
+    reason: str,
+    payer_email: str,
+    payer_name: str | None = None,
+    payer_cpf_cnpj: str | None = None,
+    asaas_service: SaasAsaasService | None = None,
+) -> dict[str, Any]:
+    """Migra uma assinatura existente para o Asaas sem perder datas, ciclo ou benefício Founder."""
+    asaas = asaas_service or default_saas_asaas_service
+    asaas._ensure_ready()
+
+    restaurant = (
+        db.query(Restaurante)
+        .filter(Restaurante.id == restaurant_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if restaurant is None:
+        raise HTTPException(404, "Restaurante não encontrado.")
+    subscription = (
+        db.query(SaaSSubscription)
+        .filter(SaaSSubscription.restaurante_id == restaurant_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if subscription is None:
+        raise HTTPException(404, "Assinatura não encontrada.")
+
+    open_mp_invoice = (
+        db.query(DirectPixFeeInvoice)
+        .filter(
+            DirectPixFeeInvoice.restaurante_id == restaurant_id,
+            DirectPixFeeInvoice.status == "open",
+            DirectPixFeeInvoice.provider == "mercado_pago",
+        )
+        .first()
+    )
+    _check_no_active_mp_conflict(db, subscription=subscription, invoice=open_mp_invoice)
+
+    customer_id = subscription.provider_customer_id if subscription.provider == "asaas" else None
+    if not customer_id:
+        tax_id = _resolve_customer_tax_id(db, restaurant_id, payer_cpf_cnpj)
+        if not tax_id:
+            raise HTTPException(422, "CPF ou CNPJ válido é obrigatório para migrar o cliente para o Asaas.")
+        try:
+            customer = asaas.ensure_customer(
+                tenant_id=restaurant_id,
+                name=payer_name or restaurant.nome,
+                cpf_cnpj=tax_id,
+                email=payer_email,
+            )
+        except SaasAsaasError as exc:
+            raise HTTPException(exc.status_code or 502, str(exc)) from exc
+        customer_id = customer.customer_id
+
+    before = {
+        "provider": subscription.provider,
+        "provider_customer_id": subscription.provider_customer_id,
+        "provider_subscription_id": subscription.provider_subscription_id,
+        "payment_method_type": subscription.payment_method_type,
+    }
+    subscription.provider = "asaas"
+    subscription.provider_customer_id = customer_id
+    subscription.provider_subscription_id = None
+    if str(subscription.payment_method_type or "").lower() in {"account_money", "pix_automatic", ""}:
+        subscription.payment_method_type = "pix"
+    subscription.updated_at = dt.datetime.now(dt.timezone.utc)
+
+    after = {
+        "provider": subscription.provider,
+        "provider_customer_id": subscription.provider_customer_id,
+        "provider_subscription_id": subscription.provider_subscription_id,
+        "payment_method_type": subscription.payment_method_type,
+    }
+    db.add(
+        SuperAdminAuditLog(
+            restaurante_id=restaurant_id,
+            actor=actor,
+            action="SAAS_PROVIDER_MIGRATED_TO_ASAAS",
+            reason=reason,
+            before_data=before,
+            after_data=after,
+        )
+    )
+    db.commit()
+    return {
+        "success": True,
+        "restaurantId": restaurant_id,
+        "provider": "asaas",
+        "providerCustomerId": customer_id,
+        "paymentMethodType": subscription.payment_method_type,
+    }

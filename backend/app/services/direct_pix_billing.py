@@ -4,11 +4,16 @@ import datetime as dt
 import calendar
 from decimal import Decimal
 from zoneinfo import ZoneInfo
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from ..models import DirectPixFeeInvoice, DirectPixReceipt, OnlinePaymentIntent, Restaurante
 from ..saas_billing_models import SaaSSubscription
-from .billing_service import tenant_commercial_terms
+from .billing_service import (
+    FounderPriceConflictError,
+    resolve_tenant_subscription_price,
+    tenant_commercial_terms,
+)
 
 # Condições comerciais vigentes: cinco dias de tolerância da mensalidade.
 # Faturas legadas compostas exclusivamente de taxas preservam a regra anterior.
@@ -113,10 +118,20 @@ def close_month(db: Session, *, restaurant_id: int, period: str) -> DirectPixFee
         DirectPixFeeInvoice.period == period).one_or_none()
     if existing:
         return existing
-    terms = tenant_commercial_terms(db, restaurant_id)
     sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == restaurant_id).one_or_none()
-    if terms is None or sub is None:
+    if sub is None:
         raise ValueError('Assinatura e termos comerciais são obrigatórios para faturar.')
+    try:
+        resolved_price = resolve_tenant_subscription_price(
+            db,
+            restaurant_id,
+            subscription=sub,
+            terms_loader=tenant_commercial_terms,
+        )
+    except FounderPriceConflictError as exc:
+        raise ValueError(str(exc)) from exc
+    except ValueError as exc:
+        raise ValueError('Assinatura e termos comerciais são obrigatórios para faturar.') from exc
     # Do not duplicate an existing recurring card/account-money charge.
     if sub.billing_cycle in {'monthly','mensal'} and sub.payment_method_type != 'pix':
         raise ValueError('Mensalidade recorrente existente: consolidação requer migração explícita do billing para Pix.')
@@ -136,9 +151,9 @@ def close_month(db: Session, *, restaurant_id: int, period: str) -> DirectPixFee
     if due and due.tzinfo is None:
         due = due.replace(tzinfo=dt.timezone.utc)
     # Include a monthly installment only in the invoice whose following month contains its due date.
-    fixed = (terms.billing_amount if sub.billing_cycle in {'monthly','mensal'} and due
+    fixed = (resolved_price.amount if sub.billing_cycle in {'monthly','mensal'} and due
              and end_local <= due < next_month_end else Decimal('0.00'))
-    if fixed > 0 and sub.provider_subscription_id:
+    if fixed > 0 and sub.provider_subscription_id and str(sub.provider or 'mercado_pago') == 'mercado_pago':
         from .saas_mercadopago import default_saas_mp_service
         old_payment = default_saas_mp_service.get_payment(str(sub.provider_subscription_id))
         old_reference = f"KOMA-SAAS-PIX-{restaurant_id}-{due:%Y%m%d}"
@@ -225,10 +240,17 @@ def ensure_subscription_invoice(
         return existing
 
     if amount is None:
-        terms = tenant_commercial_terms(db, restaurant_id)
-        if terms is None:
-            raise ValueError("Não é possível emitir mensalidade sem termos comerciais vinculados.")
-        amount = terms.billing_amount
+        try:
+            resolved_price = resolve_tenant_subscription_price(
+                db,
+                restaurant_id,
+                terms_loader=tenant_commercial_terms,
+            )
+        except FounderPriceConflictError as exc:
+            raise ValueError(str(exc)) from exc
+        except ValueError as exc:
+            raise ValueError("Não é possível emitir mensalidade sem termos comerciais vinculados.") from exc
+        amount = resolved_price.amount
 
     invoice = DirectPixFeeInvoice(
         restaurante_id=restaurant_id,
@@ -239,8 +261,23 @@ def ensure_subscription_invoice(
         due_at=due_at,
         status="open",
     )
-    db.add(invoice)
-    db.flush()
+    try:
+        with db.begin_nested():
+            db.add(invoice)
+            db.flush()
+    except IntegrityError:
+        existing = (
+            db.query(DirectPixFeeInvoice)
+            .filter(
+                DirectPixFeeInvoice.restaurante_id == restaurant_id,
+                DirectPixFeeInvoice.period == period,
+            )
+            .with_for_update()
+            .one_or_none()
+        )
+        if existing is not None:
+            return existing
+        raise
     if amount > 0:
         from .signup_notifications import enqueue_billing_owner
         enqueue_billing_owner(
