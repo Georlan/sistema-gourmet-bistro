@@ -44,10 +44,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.KOMA_PRINT_AGENT_DISTRIBUTION_TOKEN }}
           TARGET_REPO: ${{ vars.KOMA_PRINT_AGENT_DISTRIBUTION_REPO }}
+          SIGNING_KEY: ${{ secrets.KOMA_PRINT_AGENT_SIGNING_KEY }}
+          SIGNING_PUBLIC_KEY: ${{ vars.KOMA_PRINT_AGENT_SIGNING_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           : "${GH_TOKEN:?Missing KOMA_PRINT_AGENT_DISTRIBUTION_TOKEN secret}"
           : "${TARGET_REPO:?Missing KOMA_PRINT_AGENT_DISTRIBUTION_REPO variable}"
+          : "${SIGNING_KEY:?Missing official signing key}"
+          : "${SIGNING_PUBLIC_KEY:?Missing pinned signing public key}"
           if [[ ! "$TARGET_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]]; then
             echo "Invalid public distribution repository format; expected OWNER/REPO" >&2
             exit 1
@@ -69,9 +73,27 @@ jobs:
           fi
           gh api "repos/$TARGET_REPO/commits/$target_branch" --silent
           tag="print-agent-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:12}"
+          # The signed metadata binds the actual ZIP digest to this exact
+          # repository, tag, version and source commit. Never export the key.
+          umask 077
+          key_file="$(mktemp)"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key_file"
+          actual_key="$(openssl pkey -in "$key_file" -pubout -outform DER | base64 -w0)"
+          if [[ "$actual_key" != "$SIGNING_PUBLIC_KEY" ]]; then
+            echo "Official signing key does not match the pinned public key" >&2
+            exit 1
+          fi
+          python scripts/create_print_release_manifest.py \
+            --bundle dist/KOMA-print-agent.zip \
+            --repository "$TARGET_REPO" --tag "$tag" --source-sha "$GITHUB_SHA" \
+            --signing-key "$key_file" --output dist/windows-release.json
+          rm -f "$key_file"
+          unset SIGNING_KEY
           gh release create "$tag" \
             dist/KOMA-print-agent.zip \
             dist/KOMA-print-agent.zip.sha256 \
+            dist/windows-release.json \
             --repo "$TARGET_REPO" \
             --title "KOMA Print Agent $tag" \
             --notes "Distribuicao do agente local de impressao KOMA. O codigo principal nao esta incluido. Build da main revisada. SHA do build: ${GITHUB_SHA}." \

@@ -608,3 +608,17 @@ test(`pending USB command ${expires ? 'stops the fallback at timeout' : 'keeps t
   expect(requestCount).toBe(after);
 });
 }
+
+test('desktop offers explicit installation guidance without unverified downloads or automatic writes', async ({ page }) => {
+  const { reads, writes } = await setup(page, 'granted');
+  const download = page.getByRole('button', { name: 'Baixar KÔMA Print para Windows', exact: true });
+  await expect(download).toBeVisible();
+  await expect(download).toBeDisabled();
+  await expect(page.getByText('Download indisponível: nenhuma versão oficial com metadados assinados foi validada.')).toBeVisible();
+  expect(reads).toHaveLength(0);
+  expect(writes).toHaveLength(0);
+  await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Atualizar neste aparelho', exact: true })).toBeDisabled();
+  await expect(page.getByRole('link', { name: /Baixar KÔMA Print/ })).toHaveCount(0);
+  expect(writes).toHaveLength(0);
+});

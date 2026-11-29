@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { parseBackendTimestamp } from '../../utils/dateTime';
 import { useLocalPrintAgent } from './useLocalPrintAgent';
+import { WindowsPrintDownload } from './WindowsPrintDownload';
 
 interface DetectedPrinter {
   name: string;
@@ -814,6 +815,7 @@ function ScopedPrintMonitorPanel({
     if (!isMobileClient) {
       // Desktop: tenta loopback local (127.0.0.1:17654) primeiro
       const result = await localConnection.connect();
+      if (activeScopeRef.current !== connectionScope) return;
       if (result !== 'unavailable') {
         startingAgentRef.current = false;
         setStartingAgent(false);
@@ -1026,16 +1028,16 @@ function ScopedPrintMonitorPanel({
     }
     if (!localAgentId && !hasOnlineAgent) {
       return {
-        tone: 'danger',
-        title: 'Impressora não conectada neste aparelho',
-        detail: 'Prepare a impressão para usar uma impressora aqui.'
+        tone: 'warning',
+        title: 'KÔMA Print não identificado neste aparelho',
+        detail: isMobileClient ? 'Prepare a impressão para conectar o aplicativo deste celular.' : 'Se já instalou, prepare a conexão. Para uma nova instalação, consulte o download abaixo.'
       };
     }
     if (!hasOnlineAgent) {
       return {
         tone: 'danger',
-        title: 'Impressão indisponível',
-        detail: 'Clique em “Preparar impressão” e tente conectar novamente.'
+        title: 'Agente local sem comunicação com o KÔMA',
+        detail: 'O aparelho foi identificado, mas ainda não há um sinal válido desta instalação para o restaurante. Abra o KÔMA Print e verifique o vínculo.'
       };
     }
     if (commandRunning || pendingCommandId) {
@@ -1127,6 +1129,7 @@ function ScopedPrintMonitorPanel({
     };
   }, [
     commandRunning,
+    isMobileClient,
     localAgentId,
     localAgentResolved,
     localConnection.status,
@@ -1267,6 +1270,10 @@ function ScopedPrintMonitorPanel({
               )}
             </div>
           </div>
+          {!isMobileClient && <WindowsPrintDownload
+            localAgentIdentified={Boolean(localAgentId)}
+            installedVersion={localAgents.find(agent => agent.agent_id === localAgentId)?.printer_diagnostics?.agent_version}
+          />}
         </section>
 
         {error && <p role="alert" className="rounded-xl koma-badge-danger px-4 py-2 text-sm sm:px-5">{error}{monitorData ? ' Mostrando a última informação recebida.' : ''}</p>}
