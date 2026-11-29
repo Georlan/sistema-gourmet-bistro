@@ -1054,3 +1054,96 @@ def test_legacy_claim_replay_for_same_agent_remains_idempotent():
     )
     assert response.status_code == 200
     assert response.json()["id"] == "replayed-claim"
+
+
+def _transfer(client, *, source="win-caixa-real", target="lin-suporte-dev", **fields):
+    return client.post(
+        "/api/print-agents/transfer-primary", headers=get_jwt("admin-1", 1),
+        json={"previous_agent_id": source, "agent_id": target,
+              "old_agent_stopped_and_queue_checked": True, **fields},
+    )
+
+
+def test_transfer_revokes_old_token_and_preserves_queued_job_once():
+    mark_agent_ready("ag-lin")
+    with TestingSessionLocal() as db:
+        db.add(PrintJob(id="transfer-queued", restaurante_id=1, document_type="producao",
+                        destination="COZINHA", source_type="pedido", source_id="fixture",
+                        payload_text="Controlled fixture", status="pending",
+                        idempotency_key="transfer-queued"))
+        db.commit()
+    new = {"X-Agent-Token": "token_lin_secondary"}
+    old = {"X-Agent-Token": "token_win_primary"}
+    with TestClient(app) as client:
+        assert client.post("/api/print-agents/jobs/claim-batch", headers=new).json() == []
+        assert _transfer(client).json()["status"] == "transferred"
+        assert _transfer(client).status_code == 200
+        for method, path in [
+            ("POST", "heartbeat"), ("POST", "jobs/claim-batch"), ("POST", "jobs/claim-next"),
+            ("GET", "jobs/next"), ("POST", "jobs/transfer-queued/claim"),
+        ]:
+            assert client.request(method, f"/api/print-agents/{path}", headers=old).status_code == 401
+        response = client.post("/api/print-agents/jobs/claim-batch", headers=new)
+        assert response.status_code == 200, response.text
+        assert [job["id"] for job in response.json()] == ["transfer-queued"]
+        assert client.post("/api/print-agents/jobs/claim-batch", headers=new).json() == []
+        assert client.post("/api/print-agents/jobs/transfer-queued/complete", headers=new, json={}).status_code == 200
+        assert client.post("/api/print-agents/heartbeat", headers={"X-Agent-Token": "token_tenant2_solo"}).status_code == 200
+    with TestingSessionLocal() as db:
+        assert db.get(PrintAgentToken, "ag-win").ativo is False
+        assert db.get(PrintAgentToken, "ag-lin").is_primary is True
+        assert db.get(PrintJob, "transfer-queued").status == "printed"
+
+
+@pytest.mark.parametrize("blocking_state", ["pending", "claimed", "printing", "connected", "hardware", "command", "changed", "other_tenant", "not_confirmed"])
+def test_transfer_does_not_retire_when_preconditions_fail(blocking_state):
+    if blocking_state != "hardware":
+        mark_agent_ready("ag-lin")
+    if blocking_state == "connected":
+        mark_agent_ready("ag-win")
+    with TestingSessionLocal() as db:
+        if blocking_state in ("pending", "claimed", "printing"):
+            db.add(PrintJob(id="transfer-blocking", restaurante_id=1, document_type="producao",
+                            destination="COZINHA", source_type="pedido", source_id="fixture",
+                            payload_text="Controlled fixture", status=blocking_state,
+                            agent_id="win-caixa-real", idempotency_key="transfer-blocking"))
+        if blocking_state == "command":
+            db.get(PrintAgentToken, "ag-win").pending_command = {"id": "fixture"}
+        db.commit()
+    with TestClient(app) as client:
+        kwargs = {"source": "lin-suporte-dev", "target": "win-caixa-real"} if blocking_state == "changed" else {}
+        if blocking_state == "other_tenant":
+            kwargs["target"] = "solo-agent"
+        if blocking_state == "not_confirmed":
+            kwargs["old_agent_stopped_and_queue_checked"] = False
+        response = _transfer(client, **kwargs)
+        assert response.status_code == {"other_tenant": 404, "not_confirmed": 422}.get(blocking_state, 409), response.text
+    with TestingSessionLocal() as db:
+        assert db.get(PrintAgentToken, "ag-win").ativo is True
+        assert db.get(PrintAgentToken, "ag-win").is_primary is True
+        assert db.get(PrintAgentToken, "ag-lin").is_primary is False
+
+
+def test_reversal_requires_new_pairing_and_does_not_reactivate_old_credential():
+    mark_agent_ready("ag-lin")
+    admin = get_jwt("admin-1", 1)
+    with TestClient(app) as client:
+        assert _transfer(client).status_code == 200
+        registered = client.post("/api/print-agents/register", headers=admin,
+                                 json={"agent_id": "win-caixa-real"})
+        assert registered.status_code == 200, registered.text
+        paired = registered.json()
+        assert paired["agent_id"] != "win-caixa-real"
+        assert paired["is_primary"] is False
+        with TestingSessionLocal() as db:
+            former = db.get(PrintAgentToken, "ag-lin")
+            former.last_seen_at = None
+            replacement = db.query(PrintAgentToken).filter_by(agent_id=paired["agent_id"]).one()
+            replacement_id = replacement.id
+            db.commit()
+        mark_agent_ready(replacement_id)
+        response = _transfer(client, source="lin-suporte-dev", target=paired["agent_id"])
+        assert response.status_code == 200, response.text
+        for revoked in ("token_win_primary", "token_lin_secondary"):
+            assert client.post("/api/print-agents/heartbeat", headers={"X-Agent-Token": revoked}).status_code == 401
+        assert client.post("/api/print-agents/heartbeat", headers={"X-Agent-Token": paired["agent_token"]}).status_code == 200

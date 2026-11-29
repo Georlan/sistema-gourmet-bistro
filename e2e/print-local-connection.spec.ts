@@ -713,3 +713,37 @@ test('Imprimir teste sends only the compact endpoint to the positively identifie
   expect(writes.some(url => url.includes('teste-extremo'))).toBe(false);
   await expect(page.getByText('Testes avançados', { exact: true })).toHaveCount(0);
 });
+
+test('transfer requires confirmation, preserves failures and shows success only after backend confirmation', async ({ page }, info) => {
+  test.skip(Boolean(info.project.use.isMobile), 'Workstation transfer is a desktop operation');
+  await setup(page, 'granted');
+  let transferred = false;
+  const requests: unknown[] = [];
+  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
+    ...monitor,
+    agents: transferred ? [{ ...agent(localId), is_primary: true }]
+      : [{ ...agent('remote-fixture'), is_primary: true, online: false }, agent(localId)],
+  } }));
+  await page.route('**/api/print-agents/transfer-primary', route => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) return route.fulfill({ status: 409, json: { detail: 'Ainda há impressão reservada no computador antigo.' } });
+    transferred = true;
+    return route.fulfill({ json: { status: 'transferred', primary_agent_id: localId } });
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
+  await devicesDisclosure(page).click();
+  await page.getByRole('button', { name: 'Transferir impressão para cá' }).click();
+  const submit = page.getByRole('button', { name: 'Confirmar transferência' });
+  await expect(submit).toBeDisabled();
+  expect(requests).toHaveLength(0);
+  await page.getByRole('checkbox', { name: /Parei o agente antigo/ }).check();
+  await submit.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Ainda há impressão reservada' })).toBeVisible();
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(page.getByRole('status').filter({ hasText: 'Impressão transferida' })).toBeVisible();
+  expect(requests).toEqual(Array(2).fill({ agent_id: localId, previous_agent_id: 'remote-fixture',
+    old_agent_stopped_and_queue_checked: true }));
+  await expect(page.getByRole('button', { name: 'Transferir impressão para cá' })).toBeHidden();
+});

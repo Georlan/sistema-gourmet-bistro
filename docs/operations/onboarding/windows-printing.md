@@ -128,3 +128,33 @@ Se o instalador não puder comprovar essa etapa, não encerre o agente à força
 não desinstale e não apague arquivos locais. Procure o suporte KÔMA. O
 instalador não tenta recuperar automaticamente uma troca interrompida antes da
 confirmação, nem altera a fila ou as credenciais durante a verificação.
+
+## Transferir a mesma impressora para outro computador
+
+Isto não é uma atualização na máquina antiga. Use outro pareamento, no mesmo
+restaurante, e faça a troca fora do turno. Não copie token, pasta de pareamento
+ou journal entre máquinas.
+
+1. Confira a fila do KÔMA, o Spooler do Windows antigo e o papel. Resolva
+   trabalhos pendentes no computador antigo e qualquer resultado incerto.
+   O aceite do Spooler não garante que o cupom saiu.
+2. Pare o agente antigo com segurança e desabilite a inicialização automática.
+   Mantenha os arquivos para contingência. Aguarde o Caixa indicar que a
+   instalação principal está sem comunicação. Estar offline, sozinho, **não**
+   prova que o serviço parou, nem que a fila física está vazia.
+3. Conecte a impressora no PC novo, pareie com o restaurante correto e
+   confirme o equipamento local no Caixa. Abra **Impressoras → Transferir
+   impressão para cá**, assinale a confirmação e conclua. O KÔMA recusa
+   trocar de computador se o antigo ainda aparece conectado, há trabalho
+   aberto atribuído a ele, há ação local pendente ou o novo não informa
+   uma impressora pronta para receber trabalhos.
+4. A transferência revoga o pareamento anterior e habilita o novo principal
+   na mesma transação. Não desloca trabalhos reservados nem dispara nova
+   impressão. Verifique um cupom no papel e teste após reiniciar o novo
+   Windows antes de assumir um turno.
+5. Se precisar voltar, faça a mesma conferência, pare o PC novo e pareie
+   o PC antigo novamente antes de transferir no sentido inverso. Não
+   reative as duas instalações juntas, nem reenvie um trabalho incerto.
+
+Este fluxo transfere o papel de principal do restaurante, não usa o nome da
+impressora como identidade global e não executa comandos no PC remoto.
