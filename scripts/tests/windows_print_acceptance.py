@@ -131,7 +131,13 @@ def quote(path):
     return "'" + str(path).replace("'", "''") + "'"
 
 
-TASK_LOOKUP = "$t = Get-ScheduledTask -TaskName KomaPrintAgent -ErrorAction SilentlyContinue"
+# Missing task is the expected clean baseline. An exact CIM lookup returns a
+# nonterminating error on Windows PowerShell and can set -Command exit 1
+# without any output. Enumerate with strict errors, then select the root task.
+TASK_LOOKUP = (
+    r"$t = Get-ScheduledTask -ErrorAction Stop | Where-Object { "
+    r"$_.TaskName -ceq 'KomaPrintAgent' -and $_.TaskPath -eq '\' } | Select-Object -First 1"
+)
 
 
 def task():
