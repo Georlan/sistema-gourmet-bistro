@@ -95,7 +95,7 @@ async function expectNoHorizontalOverflow(page: Page) {
 
 async function mockFulfillmentBackend(
   page: Page,
-  initial: { pickupStatus?: string; deliveryStatus?: string } = {},
+  initial: { pickupStatus?: string; deliveryStatus?: string; pickupPrintFailure?: boolean } = {},
 ) {
   let pickup = makeOrder('pickup-workspace-e2e', 5001, 'Retirada', 48, {
     delivery_status: initial.pickupStatus || 'pendente',
@@ -189,7 +189,14 @@ async function mockFulfillmentBackend(
       if (id === delivery.id) delivery = { ...delivery, delivery_status: next };
       const updated = id === pickup.id ? pickup : delivery;
       await new Promise(resolve => setTimeout(resolve, 80));
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(updated) });
+      await route.fulfill({
+        status: 200,
+        json: {
+          ...updated,
+          impressao_primeira_via_falhou: id === pickup.id && next === 'aceito'
+            && Boolean(initial.pickupPrintFailure),
+        },
+      });
       return;
     }
 
@@ -397,6 +404,18 @@ test('filtros atuam dentro de Pedidos e preservam a busca', async ({ page }) => 
   await expect(search).toHaveValue('Bruno');
   await expect(top.getByRole('button', { name: 'Pedidos', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#cashier-deliveries-workspace, #cashier-pickups-workspace')).toHaveCount(0);
+});
+
+test('Retirada continua aceita e avisa se a via de produção não entrou na fila', async ({ page }) => {
+  await seedCashierSession(page);
+  const state = await mockFulfillmentBackend(page, { pickupPrintFailure: true });
+  await page.goto('/?view=caixa');
+  const pickups = page.locator('#cashier-pickups-workspace');
+  await pickups.getByRole('button', { name: 'Aceitar pedido' }).click();
+  await expect.poll(state.getAcceptCalls).toBe(1);
+  await expect(pickups).toContainText('Aceito · aguardando preparo');
+  await expect(page.getByText(/A via de produção não entrou na fila/)).toBeVisible();
+  await expect(page.getByText(/abra o pedido para reimprimir/)).toBeVisible();
 });
 
 test('Retiradas e Entregas permitem completar o trabalho normal sem voltar ao Kanban', async ({ page }) => {
