@@ -427,3 +427,148 @@ def test_transfer_serializes_with_pre_authenticated_claim(claim_wins, monkeypatc
         with admin.begin() as db:
             db.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
         admin.dispose()
+
+
+def test_exact_route_claim_and_change_cannot_split_the_same_pending_job():
+    import datetime
+    from fastapi import HTTPException
+    from app.models import PrintAgentToken
+    from app.routes.print_agents import (
+        PrintDestinationRoutesRequest, _claim_pending_jobs, _release_stuck_jobs, replace_destination_routes,
+    )
+
+    raw_url = os.getenv("PRINT_TEST_DATABASE_URL")
+    if not raw_url:
+        pytest.skip("Requires disposable local PostgreSQL print-test service")
+    url = make_url(raw_url)
+    assert url.host in {"localhost", "127.0.0.1"} and url.database == "koma_print_test"
+    schema = "print_route_" + uuid.uuid4().hex
+    admin = create_engine(url)
+    engine = create_engine(url, execution_options={"schema_translate_map": {None: schema}})
+    sessions = sessionmaker(bind=engine, autoflush=False)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    has_claim = threading.Event()
+    allow_commit = threading.Event()
+    put_attempted = threading.Event()
+    put_loaded = threading.Event()
+    target = "route-target-agent"
+
+    @event.listens_for(engine, "connect")
+    def local_search_path(connection, record):
+        with connection.cursor() as cursor:
+            cursor.execute(f'SET search_path TO "{schema}", public')
+        connection.commit()
+
+    def claim(agent_id, *, explicit=False):
+        with sessions() as db:
+            return _claim_pending_jobs(db, db.get(PrintAgentToken, agent_id), now,
+                                       limit=10, explicit_endpoint=explicit)
+
+    def clear():
+        with sessions() as db:
+            try:
+                replace_destination_routes(
+                    PrintDestinationRoutesRequest(revision=1, routes=[]),
+                    SimpleNamespace(restaurante_id=99001), db,
+                )
+            except HTTPException as error:
+                return error.status_code
+            return 200
+
+    try:
+        with admin.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        Base.metadata.create_all(engine, tables=[Restaurante.__table__, PrintJob.__table__, PrintAgentToken.__table__])
+        with sessions.begin() as db:
+            db.add(Restaurante(id=99001, nome="QA opt-in", print_destination_routing={
+                "revision":1, "routes":{"BAR":{"agent_id":target, "printer_endpoint_id":"exact-spool"}},
+            }))
+            db.flush()
+            for agent_id, primary in (("qa-main", True), (target, False)):
+                db.add(PrintAgentToken(
+                    id=agent_id, restaurante_id=99001, agent_id=agent_id,
+                    is_primary=primary, ativo=True, token_hash=agent_id,
+                    last_seen_at=now, diagnostics_updated_at=now,
+                    printer_diagnostics={
+                        "capabilities":["explicit_print_endpoint"],
+                        "endpoints":[{"id":"exact-spool","name":"POS80","dispatchable":True,
+                                      "options":{"paper_width_mm":80}}],
+                        "printers":[{"name":"POS80","connection":"usb","present":True,
+                                     "available":True,"configured":True}],
+                    },
+                ))
+            db.add(PrintJob(
+                restaurante_id=99001, id="routing-proof-job", source_type="pedido", source_id="synthetic",
+                destination="BAR", document_type="producao", payload_text="QA",
+                status="pending", idempotency_key="qa-route",
+            ))
+
+        assert claim("qa-main", explicit=True) == []  # same endpoint ID on wrong agent
+        assert claim(target) == []  # old worker, despite a stale capability report
+        with sessions.begin() as db:
+            db.get(PrintAgentToken, target).last_seen_at = now - datetime.timedelta(minutes=5)
+        assert claim(target, explicit=True) == []  # hold offline, no other printer fallback
+        assert claim("qa-main", explicit=True) == []
+        with sessions.begin() as db:
+            db.get(PrintAgentToken, target).last_seen_at = now
+
+        @event.listens_for(engine, "before_cursor_execute")
+        def before_statement(connection, cursor, statement, params, context, many):
+            if "restaurantes" in statement and "FOR UPDATE" in statement:
+                if threading.current_thread().name.startswith("route-put"):
+                    put_attempted.set()
+
+        @event.listens_for(engine, "after_cursor_execute")
+        def after_statement(connection, cursor, statement, params, context, many):
+            name = threading.current_thread().name
+            if name.startswith("route-claim") and "UPDATE " in statement and "FROM candidates" in statement:
+                has_claim.set()
+                assert allow_commit.wait(5)
+            if name.startswith("route-put") and "restaurantes" in statement and "FOR UPDATE" in statement:
+                put_loaded.set()
+
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="route-claim") as claimant, \
+             ThreadPoolExecutor(max_workers=1, thread_name_prefix="route-put") as operator:
+            work = claimant.submit(claim, target, explicit=True)
+            try:
+                assert has_claim.wait(5)
+                put = operator.submit(clear)
+                assert put_attempted.wait(5)
+                assert not put_loaded.wait(.2), "Route update must wait for the claim transaction."
+            finally:
+                allow_commit.set()
+            [routed] = work.result(timeout=5)
+            assert (routed["id"], routed["printer_endpoint_id"]) == ("routing-proof-job", "exact-spool")
+            assert put.result(timeout=5) == 409
+        with sessions() as db:
+            job = db.get(PrintJob, "routing-proof-job")
+            assert (job.agent_id, job.printer_route_agent_id, job.printer_endpoint_id) == (target, target, "exact-spool")
+            assert db.get(Restaurante, 99001).print_destination_routing["revision"] == 1
+
+        # An explicitly unsubmitted release may be reclaimed, but only by
+        # the same target. An expired reservation with uncertain ACK is held.
+        with sessions() as db:
+            release_result = release_job_batch(
+                ReleaseJobsRequest(job_ids=["routing-proof-job"]), db.get(PrintAgentToken, target), db,
+            )
+            assert release_result["released_job_ids"] == ["routing-proof-job"]
+        assert claim("qa-main", explicit=True) == []
+        [routed_again] = claim(target, explicit=True)
+        assert routed_again["printer_endpoint_id"] == "exact-spool"
+        with sessions.begin() as db:
+            db.get(PrintJob, "routing-proof-job").claimed_at = now - datetime.timedelta(minutes=6)
+            db.flush()
+            assert _release_stuck_jobs(db, 99001, now) == 1
+        assert claim("qa-main", explicit=True) == []
+        assert claim(target, explicit=True) == []
+        assert clear() == 409
+        with sessions() as db:
+            held = db.get(PrintJob, "routing-proof-job")
+            assert held.status == "failed" and held.printer_endpoint_id == "exact-spool"
+            assert "Confira o papel" in held.last_error
+    finally:
+        allow_commit.set()
+        engine.dispose()
+        with admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        admin.dispose()

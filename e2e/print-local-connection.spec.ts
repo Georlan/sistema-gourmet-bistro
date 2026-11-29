@@ -744,3 +744,44 @@ test('a paired computer can still configure the first primary', async ({ page })
   await expect(page.getByRole('status').filter({ hasText: 'Este aparelho é o principal' })).toBeVisible();
   expect(assignments).toEqual([{ agent_id: localId }]);
 });
+
+test('destination setup keeps exact printer IDs on different computers and preserves unavailable assignments', async ({ page }) => {
+  await setup(page, 'granted');
+  const requests: unknown[] = [];
+  const routes = [{ destination: 'BAR', agent_id: 'old-pc', printer_endpoint_id: 'bt-locked' }];
+  const endpoints = [
+    { agent_id: 'new-pc', printer_endpoint_id: 'usb-one', label: 'POS80', online: true, eligible: true },
+    { agent_id: 'new-pc', printer_endpoint_id: 'usb-two', label: 'POS80', online: true, eligible: true },
+    { agent_id: 'old-pc', printer_endpoint_id: 'bt-locked', label: 'Térmica BT', online: false, eligible: false },
+  ];
+  const snapshot = { revision: 5, routes, endpoints, available_destinations: ['COZINHA', 'BAR'] };
+  let reads = 0;
+  await page.route('**/api/print-agents/destination-routes', async route => {
+    if (route.request().method() === 'GET') {
+      reads++;
+      return route.fulfill({ json: snapshot });
+    }
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) {
+      return route.fulfill({ status: 409, json: { detail: 'A rota tem uma comanda em andamento.' } });
+    }
+    return route.fulfill({ json: { ...snapshot, revision: 6, routes: (requests[1] as {routes: unknown[]}).routes } });
+  });
+  expect(reads).toBe(0);
+  await devicesDisclosure(page).click();
+  await page.locator('summary').filter({ hasText: /^Impressoras por destino$/ }).click();
+  const kitchen = page.getByRole('combobox', { name: 'Cozinha', exact: true });
+  await expect(kitchen).toBeVisible();
+  await kitchen.selectOption(JSON.stringify(['new-pc', 'usb-two']));
+  const save = page.getByRole('button', { name: 'Salvar impressoras' });
+  await save.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'comanda em andamento' })).toBeVisible();
+  await expect(kitchen).toHaveValue(JSON.stringify(['new-pc', 'usb-two']));
+  await save.click();
+  await expect(page.getByText('Impressoras por destino salvas.', { exact: true })).toBeVisible();
+  expect(requests).toEqual(Array(2).fill({ revision: 5, routes: [
+    { destination: 'COZINHA', agent_id: 'new-pc', printer_endpoint_id: 'usb-two' },
+    ...routes,
+  ] }));
+  await expect(save).toBeDisabled();
+});

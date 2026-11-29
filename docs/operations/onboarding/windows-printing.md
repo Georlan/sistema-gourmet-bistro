@@ -165,3 +165,27 @@ ou journal entre máquinas.
 
 Este fluxo transfere o papel de principal do restaurante, não usa o nome da
 impressora como identidade global e não executa comandos no PC remoto.
+
+## Mais de uma impressora no mesmo restaurante
+
+- Pareie cada computador separadamente com o mesmo restaurante. Não copie
+  arquivos de credencial. Instalar no segundo computador não muda o primeiro.
+- Instale os drivers necessários e confira cada fila física no Windows antes
+  de atribuir comandas. Pode haver duas filas USB separadas. Para Bluetooth
+  no Windows, use a fila do Windows instalada e funcional para a impressora:
+  não suponha que detectar ou parear o rádio prove que há uma fila imprimível.
+- Com agentes que anunciam roteamento por endpoint, abra **Impressoras →
+  Impressoras por destino**. Escolha a fila de cada área pelo computador e
+  pela fila identificada. Deixe **Usar a configuração padrão** onde não
+  quiser mudar a operação. Nesta primeira versão, só filas com perfil de 80 mm
+  reconhecido aparecem como elegíveis. Não altere todos os destinos para
+  testar uma fila.
+- Se uma fila atribuída ficar offline, sua comanda aguarda. As outras filas
+  continuam independentes. Não remapeie nem reenvie trabalhos de resultado
+  incerto sem conferir o papel e o Spooler.
+- Antes de liberar ao restaurante, valide em QA: duas filas USB distintas;
+  USB e uma fila Bluetooth instalada; dois computadores com o mesmo
+  restaurante; impressora desconectada e retorno; trabalhos concorrentes; e
+  reinício do Windows com o usuário de operação. Em cada caso confirme o
+  destino e a quantidade em papel. O smoke do servidor e o aceite do Spooler
+  não substituem esse aceite.

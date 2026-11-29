@@ -10,6 +10,7 @@ import { parseBackendTimestamp } from '../../utils/dateTime';
 import { createPrintActionRequests, PRINT_ACTION_UNCONFIRMED } from '../../utils/printActionRequest';
 import { useLocalPrintAgent } from './useLocalPrintAgent';
 import { WindowsPrintDownload } from './WindowsPrintDownload';
+import { PrintDestinationRouting } from './PrintDestinationRouting';
 
 interface DetectedPrinter {
   name: string;
@@ -1560,6 +1561,9 @@ function ScopedPrintMonitorPanel({
               )}
             </div>
           </div>
+
+              <PrintDestinationRouting key={connectionScope} apiBaseUrl={apiBaseUrl}
+                authHeaders={authHeaders} enabled={!!monitorData} />
 
               <section className="space-y-3 px-4 py-4 text-left sm:px-5" aria-label="Impressoras disponíveis">
             <div className="flex items-center justify-between gap-3">

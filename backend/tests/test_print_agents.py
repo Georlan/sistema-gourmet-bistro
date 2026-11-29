@@ -2976,3 +2976,106 @@ def test_register_returns_primary_and_restaurant_name_for_first_mobile_device():
 
 
 
+
+
+def test_destination_configuration_requires_exact_eligible_tenant_pair_and_cas():
+    cli = TestClient(app)
+    url = "/api/print-agents/destination-routes"
+    headers = jwt_headers("2", 2, "admin")
+    now = datetime.datetime.now(datetime.timezone.utc)
+    with TestingSessionLocal() as db:
+        for tenant, agent, endpoint in (
+            (2, "qa-local", "endpoint-local"), (2, "qa-peer", "endpoint-peer"),
+            (1, "qa-outside", "endpoint-outside"),
+        ):
+            db.add(PrintAgentToken(
+                id=agent, restaurante_id=tenant, agent_id=agent,
+                token_hash=hash_token(agent), ativo=True, last_seen_at=now,
+                diagnostics_updated_at=now, printer_diagnostics={
+                    "capabilities": ["explicit_print_endpoint"],
+                    "endpoints": [{"id": endpoint, "name": "Same display name", "dispatchable": True,
+                                   "options": {"paper_width_mm": 80}}],
+                    "printers": [{"name":"Same display name", "connection":"usb", "available":True,
+                                  "present":True, "configured":True}],
+                },
+            ))
+        local = db.new
+        # Same friendly label cannot pair cross-tenant, and a ready 58mm
+        # endpoint cannot enter this initial 80mm-only routing pilot.
+        qa_local = next(row for row in local if isinstance(row, PrintAgentToken) and row.id == "qa-local")
+        qa_local.printer_diagnostics["endpoints"].append({
+            "id":"narrow", "name":"POS58", "dispatchable":True,
+            "options":{"paper_width_mm":58},
+        })
+        db.commit()
+    empty = cli.get(url, headers=headers)
+    assert empty.status_code == 200, empty.text
+    snapshot = empty.json()
+    assert snapshot["revision"] == 0 and snapshot["routes"] == []
+    assert set(row["agent_id"] for row in snapshot["endpoints"]) == {"qa-local", "qa-peer"}
+    narrow = next(row for row in snapshot["endpoints"] if row["printer_endpoint_id"] == "narrow")
+    assert narrow["eligible"] is False and narrow["reason"] == "paper_profile_unsupported"
+    assert cli.get(url, headers=jwt_headers("garcom-2", 2, "garcom")).status_code == 403
+
+    route = {"destination":"BAR", "agent_id":"qa-local", "printer_endpoint_id":"endpoint-local"}
+    foreign = {"destination":"BAR", "agent_id":"qa-outside", "printer_endpoint_id":"endpoint-outside"}
+    mislabeled = {**route, "printer_endpoint_id": "Same display name"}
+    for invalid in (foreign, mislabeled, {**route, "printer_endpoint_id":"endpoint-peer"}, {**route, "printer_endpoint_id":"narrow"}):
+        assert cli.put(url, headers=headers, json={"revision":0, "routes":[invalid]}).status_code == 422
+
+    approved = cli.put(url, headers=headers, json={"revision":0, "routes":[route]})
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["revision"] == 1 and approved.json()["routes"] == [route]
+    assert cli.put(url, headers=headers, json={"revision":0, "routes":[]}).status_code == 409
+    assert cli.put(url, headers=headers, json={"revision":1, "routes":[route, route]}).status_code == 422
+    tenant_context = current_restaurante_id.set(2)
+    try:
+        with TestingSessionLocal() as db:
+            db.get(PrintAgentToken, "qa-local").last_seen_at = now - datetime.timedelta(minutes=3)
+            db.commit()
+    finally:
+        current_restaurante_id.reset(tenant_context)
+    added = {"destination":"ENTREGA", "agent_id":"qa-peer", "printer_endpoint_id":"endpoint-peer"}
+    preserved = cli.put(url, headers=headers, json={"revision":1, "routes":[route, added]})
+    assert preserved.status_code == 200, preserved.text
+    assert preserved.json()["revision"] == 2 and preserved.json()["routes"] == [route, added]
+    assert next(row for row in preserved.json()["endpoints"] if row["agent_id"] == "qa-local")["eligible"] is False
+
+    removed = cli.put(url, headers=headers, json={"revision":2, "routes":[]})
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["revision"] == 3 and removed.json()["routes"] == []
+
+
+def test_legacy_agent_endpoints_cannot_claim_explicit_route_even_on_same_installation():
+    client = TestClient(app)
+    auth = {"X-Agent-Token": "qa-local-dedicated"}
+    now = datetime.datetime.now(datetime.timezone.utc)
+    with TestingSessionLocal() as db:
+        db.add(PrintAgentToken(
+            id="qa-dedicated", restaurante_id=2, agent_id="qa-dedicated", is_primary=True,
+            token_hash=hash_token("qa-local-dedicated"), ativo=True, last_seen_at=now,
+            diagnostics_updated_at=now, printer_diagnostics={
+                "capabilities":["explicit_print_endpoint"],
+                "endpoints":[{"id":"qa-ep", "name":"POS80", "dispatchable":True,
+                              "options":{"paper_width_mm":80}}],
+                "printers":[{"name":"POS80", "connection":"usb", "available":True,
+                             "present":True, "configured":True}],
+            },
+        ))
+        db.get(Restaurante, 2).print_destination_routing = {
+            "revision": 1, "routes":{"COZINHA":{"agent_id":"qa-dedicated","printer_endpoint_id":"qa-ep"}},
+        }
+        db.commit()
+    tenant_context = current_restaurante_id.set(None)
+    try:
+        assert client.get("/api/print-agents/jobs/next", headers=auth).json() is None
+        assert client.post("/api/print-agents/jobs/claim-next", headers=auth).json() is None
+        assert client.post("/api/print-agents/jobs/claim-batch", headers=auth).json() == []
+        direct = client.post("/api/print-agents/jobs/job-2001/claim", headers=auth)
+        assert direct.status_code == 409, direct.text
+        claimed = client.post("/api/print-agents/jobs/claim-batch?explicit_endpoint=true", headers=auth)
+        assert claimed.status_code == 200, claimed.text
+        assert [(row["id"], row["printer_endpoint_id"]) for row in claimed.json()] == [("job-2001", "qa-ep")]
+        assert client.post("/api/print-agents/jobs/job-2001/claim", headers=auth).status_code == 409
+    finally:
+        current_restaurante_id.reset(tenant_context)
