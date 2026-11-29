@@ -161,10 +161,29 @@ def synthetic_spooler_queue(port):
                 $_.Name -ceq $queue -and $_.PortName -ceq $portName -and $_.DriverName -ceq $driver
             })
             if ($owned.Count -eq 1) { Remove-Printer -Name $queue -ErrorAction Stop }
-            if (Get-PrinterPort -ErrorAction SilentlyContinue | Where-Object {$_.Name -ceq $portName}) {
-                Remove-PrinterPort -Name $portName -ErrorAction Stop
+            # The queue can disappear before tcpmon releases the port.
+            # Try the inbox administrative script when the cmdlet cannot
+            # remove a known local port (never contact a remote server).
+            $prnport = Join-Path $env:WINDIR 'System32\Printing_Admin_Scripts\en-US\prnport.vbs'
+            $cscript = Join-Path $env:WINDIR 'System32\cscript.exe'
+            for ($attempt = 0; $attempt -lt 8; $attempt++) {
+                $present = @(Get-PrinterPort -ErrorAction Stop | Where-Object {$_.Name -ceq $portName})
+                if ($present.Count -eq 0) { return }
+                if (@(Get-Printer -ErrorAction Stop | Where-Object {$_.PortName -ceq $portName}).Count -eq 0) {
+                    try {
+                        Remove-PrinterPort -Name $portName -ErrorAction Stop
+                    } catch {
+                        if (Test-Path -LiteralPath $prnport -PathType Leaf) {
+                            & $cscript '//NoLogo' $prnport '-d' '-r' $portName | Out-Null
+                        }
+                    }
+                }
+                Start-Sleep -Milliseconds 700
             }
-        """, timeout=40)
+            if (@(Get-PrinterPort -ErrorAction Stop | Where-Object {$_.Name -ceq $portName}).Count -ne 0) {
+                throw 'LAB_CLEANUP_FAILED: the temporary local RAW port remained present.'
+            }
+        """, timeout=55)
 
 
 def expected_escpos(text: str) -> bytes:
