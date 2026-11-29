@@ -1,13 +1,15 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type TestInfo } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
-const EVIDENCE_DIR = '/home/testuser/.gemini/antigravity/brain/0362f5ae-104f-45ff-8ae9-fe023161650b/billing-v5-evidence';
-
-function saveEvidence(projectName: string, name: string) {
-  fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
-  return path.join(EVIDENCE_DIR, `${name}-${projectName}.png`);
+function evidencePath(testInfo: TestInfo, name: string) {
+  const customDir = process.env.BILLING_V5_EVIDENCE_DIR;
+  if (customDir) {
+    fs.mkdirSync(customDir, { recursive: true });
+    return path.join(customDir, `${name}-${testInfo.project.name}.png`);
+  }
+  return testInfo.outputPath(`${name}-${testInfo.project.name}.png`);
 }
 
 test('admin visualiza aviso de último dia grátis Founder, abre Meu Plano e gera cobrança Asaas sem auto-POST', async ({ page }, testInfo) => {
@@ -124,7 +126,7 @@ test('admin visualiza aviso de último dia grátis Founder, abre Meu Plano e ger
   await expect(notice).toBeVisible();
   await expect(notice).toContainText('Hoje é o último dia do seu período grátis');
   await expect(notice).toContainText(/KÔMA Founders — R\$\s*79,90/);
-  await page.screenshot({ path: saveEvidence(testInfo.project.name, 'notice-last-free-day') });
+  await page.screenshot({ path: evidencePath(testInfo, 'notice-last-free-day') });
 
   // Nunca cria cobrança automaticamente antes do clique explícito
   expect(autoChargeCalled).toBe(0);
@@ -141,7 +143,7 @@ test('admin visualiza aviso de último dia grátis Founder, abre Meu Plano e ger
     'https://sandbox.asaas.com/i/pay_sandbox_founder_1',
   );
   await expect(panel.getByLabel('Pix Copia e Cola')).toContainText('sandbox.asaas.com');
-  await page.screenshot({ path: saveEvidence(testInfo.project.name, 'meu-plano-asaas-charge') });
+  await page.screenshot({ path: evidencePath(testInfo, 'meu-plano-asaas-charge') });
 
   await panel.getByRole('button', { name: 'Verificar confirmação' }).click();
   await expect(panel).toContainText('Pagamento confirmado');
@@ -266,5 +268,5 @@ test('Super Admin exibe painel Asaas com assinaturas, bruto/taxa/líquido e webh
   await expect(billingPanel).toContainText('Restaurante Founder Sintético');
   await expect(billingPanel).toContainText('KÔMA Founders');
   await expect(billingPanel).toContainText(/Líq\.\s*R\$\s*78,91/);
-  await page.screenshot({ path: saveEvidence(testInfo.project.name, 'super-admin-billing') });
+  await page.screenshot({ path: evidencePath(testInfo, 'super-admin-billing') });
 });
