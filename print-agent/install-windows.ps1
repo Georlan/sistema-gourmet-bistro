@@ -10,7 +10,6 @@ $scriptPath = $MyInvocation.MyCommand.Path
 $scriptDir = if ($scriptPath) { Split-Path -Parent $scriptPath } else { $null }
 $installDir = Join-Path $env:LOCALAPPDATA "KomaPrintAgent"
 $adapterDir = Join-Path $installDir "adapters"
-$venvDir = Join-Path $installDir ".venv"
 $taskName = "KomaPrintAgent"
 $protocolRoot = "HKCU:\Software\Classes\koma-print"
 $credentialsDir = Join-Path $env:APPDATA "Koma\PrintAgent"
@@ -98,43 +97,22 @@ if (-not (Test-KomaPython $pythonCommand)) {
 }
 
 $requiredFiles = @(
-    "main.py", "config.py", "endpoints.py", "printer_profiles.py", "pairing.py", "worker.py", "wake_listener.py", "simulator.py", "dispatcher.py", "agent_runtime.py",
-    "api_client.py", "journal.py", "requirements.txt", "constraints.txt",
+    "agent.py", "main.py", "config.py", "endpoints.py", "printer_profiles.py", "pairing.py", "worker.py", "wake_listener.py", "simulator.py", "dispatcher.py", "agent_runtime.py",
+    "api_client.py", "retry_budget.py", "journal.py", "requirements.txt", "constraints.txt",
     "koma-print-launcher.ps1", "check-windows.ps1", "hardware_preflight.py"
 )
 $adapterFiles = @(
     "__init__.py", "base.py", "escpos.py", "file.py", "linux.py", "windows.py", "transports.py"
 )
 
-foreach ($file in $requiredFiles) {
-    if (-not (Test-Path (Join-Path $scriptDir $file))) {
+$runtimeFiles = @($requiredFiles) + @($adapterFiles | ForEach-Object { "adapters\$_" })
+foreach ($file in $runtimeFiles) {
+    if (-not (Test-Path -LiteralPath (Join-Path $scriptDir $file) -PathType Leaf)) {
         throw "Arquivo de impressao ausente: $file"
     }
 }
 
-$venvPython = Join-Path $venvDir "Scripts\python.exe"
-$pythonw = Join-Path $venvDir "Scripts\pythonw.exe"
-
-if ($Update) {
-    Write-Host "[KOMA] Atualizando o Koma Print Agent..."
-} else {
-    Write-Host "[KOMA] Preparando a impressao neste computador..."
-}
-$existingTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-if ($existingTask) {
-    Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-}
-New-Item -ItemType Directory -Force -Path $installDir | Out-Null
-New-Item -ItemType Directory -Force -Path $adapterDir | Out-Null
-
-foreach ($file in $requiredFiles) {
-    Copy-Item -Force (Join-Path $scriptDir $file) (Join-Path $installDir $file)
-}
-foreach ($file in $adapterFiles) {
-    Copy-Item -Force (Join-Path $scriptDir "adapters\$file") (Join-Path $adapterDir $file)
-}
-
-if (-not (Test-Path $venvPython)) {
+function Install-KomaCandidate($pythonCommand, $sourceDir, $venvDir) {
     if ($pythonCommand.Name -eq "py.exe") {
         & $pythonCommand.Source -3 -m venv $venvDir
     } else {
@@ -144,56 +122,204 @@ if (-not (Test-Path $venvPython)) {
     if ($LASTEXITCODE -ne 0) {
         throw "Nao foi possivel preparar o ambiente local de impressao."
     }
-}
-& $venvPython -m pip install --disable-pip-version-check --quiet -r (Join-Path $installDir "requirements.txt")
-if ($LASTEXITCODE -ne 0) {
-    throw "Nao foi possivel instalar as dependencias. Verifique a internet e execute novamente."
-}
-
-# Verifica se o agente ja possui credencial local para nao abrir navegador desnecessariamente
-$hasStoredConfig = (Test-Path (Join-Path $installDir "config.json")) -or (Test-Path $credentialsFile)
-if ($hasStoredConfig) {
-    Write-Host "[KOMA] Credencial local detectada; validando conexao..."
-    Push-Location $installDir
-    try {
-        & $venvPython main.py --pair-only
-    } catch {
-        # Prossegue mesmo se validacao inicial falhar temporariamente
-    } finally {
-        Pop-Location
+    $candidatePython = Join-Path $venvDir "Scripts\python.exe"
+    & $candidatePython -m pip install --disable-pip-version-check --quiet -r (Join-Path $sourceDir "requirements.txt")
+    if ($LASTEXITCODE -ne 0) {
+        throw "Nao foi possivel instalar as dependencias da nova versao. A instalacao anterior nao foi alterada."
     }
-} else {
-    Write-Host "[KOMA] Conectando este computador ao restaurante..."
-    Push-Location $installDir
+    if (-not (Test-Path -LiteralPath (Join-Path $venvDir "Scripts\pythonw.exe") -PathType Leaf)) {
+        throw "O ambiente da nova versao nao tem o inicializador do Windows."
+    }
+    Push-Location $sourceDir
     try {
-        & $venvPython main.py --pair-only
+        # Importar nao inicia loop, nao le pareamento e nao faz chamada ao KOMA.
+        & $candidatePython -B -c 'import agent, main, retry_budget, adapters.windows; import win32print, win32file'
         if ($LASTEXITCODE -ne 0) {
-            throw "O computador ainda nao foi conectado. Conclua o pareamento no Koma e execute novamente."
+            throw "O programa da nova versao falhou na verificacao local. A instalacao anterior nao foi alterada."
         }
     } finally {
         Pop-Location
     }
 }
 
-# Configura execucao automatica em background sem janela (pythonw)
-$action = New-ScheduledTaskAction -Execute $pythonw -Argument ("`"{0}`"" -f (Join-Path $installDir "main.py")) -WorkingDirectory $installDir
-$currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUser
-$settings = New-ScheduledTaskSettingsSet `
-    -RestartCount 999 `
-    -RestartInterval (New-TimeSpan -Minutes 1) `
-    -ExecutionTimeLimit ([TimeSpan]::Zero) `
-    -MultipleInstances IgnoreNew `
-    -AllowStartIfOnBatteries `
-    -DontStopIfGoingOnBatteries
-$principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
-Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
+function Assert-KomaTaskIdle($task) {
+    if ($task -and [string]$task.State -notin @("Ready", "Disabled")) {
+        # Versoes antigas nao confirmam que terminaram de entregar ao spooler.
+        # Interromper o processo aqui pode repetir impressao de aceite incerto.
+        throw "O KOMA Print ainda pode estar processando cupons. A versao atual continuou instalada. Solicite ao suporte uma atualizacao em janela segura."
+    }
+}
 
-Start-ScheduledTask -TaskName $taskName
-Start-Sleep -Seconds 2
-$task = Get-ScheduledTask -TaskName $taskName
-if ($task.State -notin @("Running", "Ready")) {
-    throw "O Koma Print nao iniciou. Verifique o Agendador de Tarefas do Windows."
+if ($Update) {
+    Write-Host "[KOMA] Preparando a atualizacao do Koma Print Agent..."
+} else {
+    Write-Host "[KOMA] Preparando a impressao neste computador..."
+}
+
+New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+$installLock = $null
+$workerLock = $null
+$candidateDir = $null
+$existingTask = $null
+$oldTaskXml = $null
+$taskChanged = $false
+$filesMayHaveChanged = $false
+$registrationAttempted = $false
+$activated = $false
+$restoreSafe = $true
+$backedFiles = @()
+try {
+    # Nao permite que dois instaladores concorrentes substituam ou restaurem os mesmos arquivos.
+    try {
+        $installLock = [IO.File]::Open((Join-Path $installDir ".installer.lock"), "OpenOrCreate", "ReadWrite", "None")
+    } catch {
+        throw "Outra preparacao do KOMA Print esta em andamento. Aguarde e execute novamente."
+    }
+
+    # O caminho final do venv nao muda: venvs Windows podem registrar caminhos absolutos.
+    $candidateDir = Join-Path (Join-Path $installDir "runtimes") ([Guid]::NewGuid().ToString("N"))
+    $stagedSource = Join-Path $candidateDir "staged"
+    $backup = Join-Path $candidateDir "backup"
+    $venvDir = Join-Path $candidateDir ".venv"
+    $venvPython = Join-Path $venvDir "Scripts\python.exe"
+    $pythonw = Join-Path $venvDir "Scripts\pythonw.exe"
+    $cachePrefix = Join-Path $candidateDir "pycache"
+    New-Item -ItemType Directory -Force -Path (Join-Path $stagedSource "adapters"), (Join-Path $backup "adapters") | Out-Null
+    foreach ($file in $runtimeFiles) {
+        Copy-Item -LiteralPath (Join-Path $scriptDir $file) -Destination (Join-Path $stagedSource $file) -Force
+    }
+    Install-KomaCandidate $pythonCommand $stagedSource $venvDir
+
+    $existingTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    Assert-KomaTaskIdle $existingTask
+    if ($existingTask) {
+        $oldTaskXml = Export-ScheduledTask -TaskName $taskName -ErrorAction Stop
+        if (-not $oldTaskXml) {
+            throw "Nao foi possivel guardar a tarefa anterior. A instalacao anterior nao foi alterada."
+        }
+        Set-Content -LiteralPath (Join-Path $backup "scheduled-task.xml") -Value $oldTaskXml -Encoding UTF8
+        # Nao interrompe uma instancia que surgiu entre a leitura e o bloqueio.
+        $taskChanged = $true
+        Disable-ScheduledTask -TaskName $taskName -ErrorAction Stop | Out-Null
+        Assert-KomaTaskIdle (Get-ScheduledTask -TaskName $taskName -ErrorAction Stop)
+    }
+    # O lock do consumidor pode estar ocupado por uma execucao iniciada fora da tarefa.
+    # So le/sonda o arquivo existente; nao altera o journal, config ou credenciais.
+    $workerLockPath = Join-Path $credentialsDir "agent.lock"
+    if (Test-Path -LiteralPath $workerLockPath -PathType Leaf) {
+        try {
+            $workerLock = [IO.File]::Open($workerLockPath, "Open", "ReadWrite", "ReadWrite")
+            $workerLock.Lock(0, 1)
+        } catch {
+            throw "O KOMA Print ainda esta em execucao neste computador; nenhum arquivo ativo foi substituido."
+        }
+    }
+
+    foreach ($file in $runtimeFiles) {
+        $active = Join-Path $installDir $file
+        if (Test-Path -LiteralPath $active -PathType Leaf) {
+            Copy-Item -LiteralPath $active -Destination (Join-Path $backup $file) -Force
+            $backedFiles += $file
+        }
+    }
+    New-Item -ItemType Directory -Force -Path $adapterDir | Out-Null
+    $filesMayHaveChanged = $true
+    foreach ($file in $runtimeFiles) {
+        Copy-Item -LiteralPath (Join-Path $stagedSource $file) -Destination (Join-Path $installDir $file) -Force
+    }
+
+    if ($workerLock) { $workerLock.Dispose(); $workerLock = $null }
+    $hasStoredConfig = (Test-Path (Join-Path $installDir "config.json")) -or (Test-Path $credentialsFile)
+    if (-not $existingTask -and -not $hasStoredConfig) {
+        Write-Host "[KOMA] Conectando este computador ao restaurante..."
+        Push-Location $installDir
+        try {
+            & $venvPython -B -X "pycache_prefix=$cachePrefix" main.py --pair-only
+            if ($LASTEXITCODE -ne 0) {
+                throw "O computador ainda nao foi conectado. Conclua o pareamento no Koma e execute novamente."
+            }
+        } finally {
+            Pop-Location
+        }
+    }
+
+    # Uma versao nao pode ler bytecode gerado pela versao anterior.
+    $actionArgs = ('-B -X "pycache_prefix={0}" "{1}"' -f $cachePrefix, (Join-Path $installDir "main.py"))
+    $action = New-ScheduledTaskAction -Execute $pythonw -Argument $actionArgs -WorkingDirectory $installDir
+    $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUser
+    $settings = New-ScheduledTaskSettingsSet `
+        -RestartCount 999 `
+        -RestartInterval (New-TimeSpan -Minutes 1) `
+        -ExecutionTimeLimit ([TimeSpan]::Zero) `
+        -MultipleInstances IgnoreNew `
+        -AllowStartIfOnBatteries `
+        -DontStopIfGoingOnBatteries
+    $principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
+    $registrationAttempted = $true
+    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
+    Start-ScheduledTask -TaskName $taskName
+    Start-Sleep -Seconds 3
+    $task = Get-ScheduledTask -TaskName $taskName
+    if ($task.State -ne "Running") {
+        throw "O processo local do novo KOMA Print nao ficou em execucao."
+    }
+    $activated = $true
+} catch {
+    $originalError = $_
+    if ($registrationAttempted) {
+        # Se ainda pode estar consumindo a fila, nao force o Windows a terminar
+        # o processo e nao restaure arquivos de baixo de um processo vivo.
+        try {
+            $candidateTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+            Assert-KomaTaskIdle $candidateTask
+            if ($candidateTask) {
+                Disable-ScheduledTask -TaskName $taskName -ErrorAction Stop | Out-Null
+                Assert-KomaTaskIdle (Get-ScheduledTask -TaskName $taskName -ErrorAction Stop)
+            }
+        } catch {
+            $restoreSafe = $false
+            Write-Warning "A nova tarefa ainda pode estar executando. Nao houve reversao forcada; preserve a fila e acione o suporte."
+        }
+    }
+    if ($restoreSafe) {
+        try {
+            if ($filesMayHaveChanged) {
+                foreach ($file in $runtimeFiles) {
+                    $active = Join-Path $installDir $file
+                    if ($file -in $backedFiles) {
+                        Copy-Item -LiteralPath (Join-Path $backup $file) -Destination $active -Force
+                    } elseif (Test-Path -LiteralPath $active -PathType Leaf) {
+                        Remove-Item -LiteralPath $active -Force
+                    }
+                }
+            }
+            if ($taskChanged) {
+                Register-ScheduledTask -TaskName $taskName -Xml $oldTaskXml -Force -ErrorAction Stop | Out-Null
+            } elseif ($registrationAttempted) {
+                Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+            }
+        } catch {
+            $restoreSafe = $false
+            Write-Warning "Nao foi possivel restaurar automaticamente os arquivos ou a tarefa anterior. Acione o suporte antes de tentar de novo."
+        }
+    }
+    throw $originalError
+} finally {
+    if ($candidateDir) {
+        if ($activated) {
+            Remove-Item -LiteralPath $stagedSource -Recurse -Force -ErrorAction SilentlyContinue
+            # Nao descarte os arquivos anteriores sem confirmacao do heartbeat.
+            # A tarefa anterior e seus arquivos ficam locais para recuperacao.
+            if (-not $existingTask -and -not $backedFiles.Count) {
+                Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        } elseif ($restoreSafe) {
+            Remove-Item -LiteralPath $candidateDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    if ($workerLock) { $workerLock.Dispose() }
+    if ($installLock) { $installLock.Dispose() }
 }
 
 # Registra protocolo URL silencioso koma-print:// via WScript
@@ -213,7 +339,7 @@ Set-Item -Path $commandKey -Value ("wscript.exe `"{0}`" `"%1`"" -f $protocolLaun
 
 Write-Host ""
 if ($Update) {
-    Write-Host "[OK] Koma Print Agent atualizado e reativado com sucesso."
+    Write-Host "[OK] Processo local da nova versao iniciado. Confirme a versao e a conexao no Caixa."
 } else {
     Write-Host "[OK] Impressao instalada e configurada para iniciar automaticamente em segundo plano."
 }

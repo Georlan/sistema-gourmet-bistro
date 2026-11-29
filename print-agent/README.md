@@ -157,7 +157,9 @@ Depois de instalar, execute no PowerShell:
 
 ```powershell
 & "$env:LOCALAPPDATA\KomaPrintAgent\check-windows.ps1"
-& "$env:LOCALAPPDATA\KomaPrintAgent\.venv\Scripts\python.exe" "$env:LOCALAPPDATA\KomaPrintAgent\hardware_preflight.py" --report "$env:TEMP\koma-hardware-preflight.json"
+$task = Get-ScheduledTask -TaskName KomaPrintAgent
+$runtimeDir = Split-Path -Parent $task.Actions[0].Execute
+& (Join-Path $runtimeDir "python.exe") "$env:LOCALAPPDATA\KomaPrintAgent\hardware_preflight.py" --report "$env:TEMP\koma-hardware-preflight.json"
 ```
 
 O diagnóstico mostra tarefa, fila memorizada e impressora padrão. O preflight
