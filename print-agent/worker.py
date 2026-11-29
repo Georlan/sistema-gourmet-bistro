@@ -12,6 +12,7 @@ from config import AgentConfig, is_automatic_printer_name
 from endpoints import PrinterEndpoint
 from api_client import AgentAuthenticationError, KomaApiClient
 from journal import PrintJournal
+from agent_runtime import read_agent_status
 from adapters import get_adapter
 from dispatcher import dispatch_claimed_jobs
 from wake_listener import PrintWakeupListener
@@ -49,10 +50,11 @@ class AgentMaintenance:
     the spooler accept tickets while Windows runs its slow PnP discovery.
     """
 
-    def __init__(self, config, adapter, hardware_lock):
+    def __init__(self, config, adapter, hardware_lock, status_reporter=None):
         self.config = config
         self.adapter = adapter
         self.hardware_lock = hardware_lock
+        self.status_reporter = status_reporter
         self.client = KomaApiClient(config.api_url, config.agent_token)
         self.snapshot = ({}, 0.0)
         self.last_heartbeat = None
@@ -90,6 +92,22 @@ class AgentMaintenance:
             return
         self.last_heartbeat = now
         response = self.client.heartbeat(diagnostics=self.snapshot[0])
+        if self.status_reporter is not None:
+            diagnostics = self.snapshot[0]
+            printer = (
+                "simulation" if not getattr(self.adapter, "requires_physical_printer", True)
+                else "unknown" if diagnostics.get("error")
+                else "ready" if _diagnostics_have_ready_printer(diagnostics)
+                else "on_demand" if _diagnostics_have_dispatchable_printer(diagnostics)
+                else "unavailable"
+            )
+            # A response body can be empty or unexpected even with HTTP 200.
+            # Only the canonical heartbeat acknowledgement confirms contact.
+            heartbeat_confirmed = isinstance(response, dict) and response.get("status") == "ok"
+            self.status_reporter.publish(
+                "connected" if heartbeat_confirmed else "unreachable",
+                printer=printer if heartbeat_confirmed else "unknown",
+            )
         if isinstance(response, dict):
             resolved_agent_id = str(response.get("agent_id") or "").strip()
             if resolved_agent_id and resolved_agent_id != self.config.agent_id:
@@ -489,7 +507,7 @@ def process_shadow_simulation(
     return processed
 
 
-def run_agent_loop(config: AgentConfig, max_loops: int = None):
+def run_agent_loop(config: AgentConfig, max_loops: int | None = None, *, status_reporter=None):
     """Drain tickets independently of slow diagnostics and cloud acknowledgments.
 
     The journal is committed before queuing acknowledgments. On restart its
@@ -500,7 +518,7 @@ def run_agent_loop(config: AgentConfig, max_loops: int = None):
     journal = PrintJournal(db_path=str(Path(config.config_path).resolve().with_name("journal.db")))
     adapter = get_adapter(config.adapter, output_dir=config.output_dir)
     hardware_lock = Lock()
-    maintenance = AgentMaintenance(config, adapter, hardware_lock)
+    maintenance = AgentMaintenance(config, adapter, hardware_lock, status_reporter)
     wakeup_event = Event()
     wakeup_listener = None
     simulator_server = None
@@ -516,6 +534,7 @@ def run_agent_loop(config: AgentConfig, max_loops: int = None):
         simulator_server = start_simulator_server(
             type(adapter).__name__,
             agent_id_provider=lambda: config.agent_id,
+            status_provider=(lambda: read_agent_status(status_reporter.path)) if status_reporter is not None else None,
         )
     pending = {}
     ack_future = maintenance_future = None

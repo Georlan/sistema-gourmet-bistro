@@ -52,6 +52,27 @@ substitui os arquivos do serviço. Em caso de autorização recusada, use
 `config.json`, `credentials.json`, ZIP de código completo do SaaS nem
 credenciais ou tokens de GitHub.
 
+## Ver o estado neste computador
+
+Com uma versão que inclua esta tela e o serviço ligado, abra
+`http://127.0.0.1:17654/agent/status`. Se a primeira porta estiver ocupada,
+use a porta informada no log da ponte local. A tela reutiliza essa ponte e
+não consulta o KÔMA: usa o último estado registrado pelo próprio agente.
+A fila e **Imprimir teste** continuam no Caixa do KÔMA, não na tela local.
+
+Se a página não abrir, consulte o último estado pelo terminal, a partir da
+pasta da instalação, com o Python do agente:
+
+- Linux: `.venv/bin/python main.py --status`
+- Windows (PowerShell): `& .\.venv\Scripts\python.exe .\main.py --status`
+
+Use `--status-json` para automação local. O comando só lê o estado; não
+inicia serviço, não usa credenciais, não conecta impressora e não dispara
+impressão. “Conectado” pede um sinal confirmado recente; não confirma
+disponibilidade física do papel. Sem sinal recente, o estado é desconhecido,
+não uma fila vazia. O modo de teste é identificado como tal. Nenhum token,
+endereço de impressora ou conteúdo de pedido é gravado neste relatório.
+
 ## Instalação no Linux
 
 O agente roda silenciosamente em segundo plano como serviço `systemd --user`.
