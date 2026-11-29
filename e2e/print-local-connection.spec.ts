@@ -228,3 +228,22 @@ test('printing prioritizes status and queue, with optional settings collapsed', 
   await expect(delivery.getByRole('radiogroup')).toBeVisible();
   expect(writes.filter(url => url.includes('/print-agents/') || url.includes('/caixa/configuracoes'))).toHaveLength(0);
 });
+
+test('print updates after reconciliation signal without a refresh indicator', async ({ page }) => {
+  const { writes } = await setup(page, 'denied');
+  const panel = page.getByRole('region', { name: 'Monitor de impressão' });
+  await expect(panel.getByText('Estado atual', { exact: true })).toBeVisible();
+  await expect(panel.getByText(/Status atualizado automaticamente|Atualização automática/)).toHaveCount(0);
+  const queue = page.getByRole('button', { name: /Fila de impressão/ });
+  await expect(queue).toContainText('Nenhum trabalho aguardando');
+  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({
+    json: {
+      ...monitor,
+      generated_at: new Date().toISOString(),
+      summary: { ...monitor.summary, pending: 2, oldest_unresolved_seconds: 18 },
+    },
+  }));
+  await page.evaluate(() => window.dispatchEvent(new Event('koma_print_monitor_refresh')));
+  await expect(queue).toContainText('2 aguardando');
+  expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
+});

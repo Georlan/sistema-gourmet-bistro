@@ -1036,7 +1036,7 @@ export function PrintMonitorPanel({
       return {
         tone: 'warning',
         title: 'Verificando as impressoras',
-        detail: 'O KÔMA Print está atualizando o estado dos equipamentos conectados.'
+        detail: 'Verificando os equipamentos conectados.'
       };
     }
     if (!hasReadyPrinter && presentUsbPrinters.length > 0) {
@@ -1073,7 +1073,7 @@ export function PrintMonitorPanel({
         tone: 'warning',
         title: 'Kôma Print conectado; nenhuma impressora disponível',
         detail: (
-          'Ligue ou conecte uma impressora e o estado será atualizado automaticamente.'
+          'Ligue ou conecte uma impressora.'
         )
       };
     }
@@ -1186,7 +1186,7 @@ export function PrintMonitorPanel({
               disabled={settingPrimaryAgentId !== null}
               className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-xl border border-koma-border bg-koma-panel px-3.5 py-2 text-[11px] font-bold text-koma-foreground transition hover:border-emerald-500/50 hover:bg-koma-raised disabled:opacity-50 cursor-pointer"
             >
-              {settingPrimaryAgentId === localAgentId ? 'Atualizando…' : 'Usar este aparelho como principal'}
+              {settingPrimaryAgentId === localAgentId ? 'Definindo principal…' : 'Usar este aparelho como principal'}
             </button>
           )}
         </div>
@@ -1194,15 +1194,9 @@ export function PrintMonitorPanel({
 
       {/* 1. Estado atual */}
       <section className="space-y-3 text-left" aria-label="Monitor de impressão">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2">
-            <Printer size={16} className="text-emerald-700 dark:text-emerald-400" />
-            <h4 className="font-serif text-sm font-bold text-koma-foreground">Estado atual</h4>
-          </div>
-          <span className="inline-flex items-center gap-2 rounded-xl border border-koma-border bg-koma-card px-3 py-1.5 text-[10px] font-bold text-koma-muted shadow-xs">
-            <span className="h-1.5 w-1.5 rounded-full bg-koma-muted" aria-hidden="true" />
-            Status atualizado automaticamente
-          </span>
+        <div className="flex items-center gap-2">
+          <Printer size={16} aria-hidden="true" className="text-emerald-700 dark:text-emerald-400" />
+          <h4 className="font-serif text-sm font-bold text-koma-foreground">Estado atual</h4>
         </div>
 
         {error && (
