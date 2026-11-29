@@ -27,9 +27,10 @@ def test_linux_installer_has_persistence_update_and_uninstall():
     # Silent background & non-interactive behavior
     assert 'systemctl --user start "$SERVICE"' in installer
     assert 'systemctl --user enable "$SERVICE"' in installer
-    assert 'main.py" --pair-only' in installer
-    assert "KOMA_PRINT_ACTIVATION_FILE" in installer
-    assert installer.index('pip install') < installer.index('pending=1\nmv -Tf')
+    assert 'activation pair' in installer
+    assert 'linux_activation.py\\" serve' in installer
+    assert installer.index('pip install') < installer.index('activation prepare "$prev_state"')
+    assert installer.index('systemctl --user enable "$SERVICE"') < installer.index('activation commit')
 
     # Preservação de arquivos essenciais e dependências
     assert "retry_budget.py" in installer

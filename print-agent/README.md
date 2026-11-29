@@ -108,10 +108,17 @@ O instalador cria um virtualenv dedicado em
 `~/.local/share/koma-print-agent`, registra o serviço e preserva
 credenciais, configuração e journal durante atualizações. O novo código e
 as dependências são preparados fora da cópia em uso. A nova versão só
-consome a fila depois de confirmar contato com o KÔMA. Se falhar na
-ativação, o instalador restaura o serviço anterior após confirmar que o
-candidato parou. Se a preparação falhar antes da troca, a versão anterior
-continua disponível; caso você já a tenha parado, pode iniciá-la com
+consome a fila depois de confirmar o acesso ao KÔMA e gravar a decisão de
+ativação. Antes disso, o serviço candidato não anuncia presença, não executa
+comandos de hardware e não toca na fila ou no journal. Se o instalador
+for interrompido antes da decisão, o serviço restaura a versão anterior
+automaticamente na próxima inicialização. Em uma primeira instalação
+interrompida, o serviço incompleto é retirado sem apagar o pareamento;
+execute o instalador novamente. Após a decisão, uma reinicialização
+preserva a nova versão e o mesmo journal, sem reimprimir trabalhos incertos.
+
+Se a preparação falhar antes da troca, a versão anterior continua
+disponível; caso você já a tenha parado, pode iniciá-la com
 `systemctl --user start koma-print-agent.service`.
 
 O runtime ativo fica em `~/.local/share/koma-print-agent/current`. Para

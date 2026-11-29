@@ -18,7 +18,7 @@ mkdir "$testroot/wheelhouse" "$testroot/fixture"
 python -m pip download --only-binary=:all: -r print-agent/requirements.txt --dest "$testroot/wheelhouse"
 python scripts/package_print_agent.py --output "$testroot/candidate.zip"
 unzip -q "$testroot/candidate.zip" -d "$testroot/package"
-cp scripts/tests/{windows_print_acceptance,linux_print_systemd_acceptance}.py "$testroot/fixture/"
+cp scripts/tests/{windows_print_acceptance,linux_print_acceptance,linux_print_systemd_acceptance}.py "$testroot/fixture/"
 sudo useradd --create-home --shell /bin/bash "$user"
 uid="$(id -u "$user")"
 sudo loginctl enable-linger "$user"
@@ -42,6 +42,7 @@ if (( ! ready )); then
   exit 1
 fi
 sudo --user "$user" --set-home env -u DBUS_SESSION_BUS_ADDRESS \
+  -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME \
   XDG_RUNTIME_DIR="/run/user/$uid" \
   KOMA_PRINT_EPHEMERAL_SYSTEMD_TEST=1 \
   PIP_NO_INDEX=1 PIP_FIND_LINKS="$testroot/wheelhouse" \

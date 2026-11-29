@@ -10,12 +10,15 @@ import json
 import os
 from pathlib import Path
 import pwd
+import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
 
+from linux_print_acceptance import LinuxState
 from windows_print_acceptance import AGENT_ID, TOKEN, loopback_backend
 
 UNIT = "koma-print-agent.service"
@@ -44,6 +47,7 @@ def main() -> None:
     home = Path(account.pw_dir)
     assert Path.home() == home
     package = Path(sys.argv[1]).resolve()
+    check_crash = "--expect-crash-recovery" in sys.argv[2:]
     app = home / ".local/share/koma-print-agent"
     config_dir = home / ".config/koma-print-agent"
     assert not app.exists() and not config_dir.exists()
@@ -52,7 +56,7 @@ def main() -> None:
     assert package.is_dir() and (package / "install-linux.sh").is_file()
     runtime = sys.executable
 
-    with tempfile.TemporaryDirectory(dir=home) as folder, loopback_backend() as (backend, url):
+    with tempfile.TemporaryDirectory(dir=home) as folder, loopback_backend(LinuxState) as (backend, url):
         notes = Path(folder)
         output = notes / "tickets"
         config_dir.mkdir(parents=True, mode=0o700)
@@ -112,6 +116,69 @@ def main() -> None:
             final = set(output.glob("*.txt"))
             assert len(final) == 2 and printed.issubset(final)
             print("PASS: native Linux user service, heartbeat, real systemd stop/start, journal and dedup; no reboot or paper.", flush=True)
+            if check_crash:
+                # A thin wrapper creates a barrier at installer enable. All
+                # other commands still go to the *real* user service manager.
+                shims = notes / "installer-barrier"
+                shims.mkdir()
+                shim = shims / "systemctl"
+                shim.write_text("""#!/usr/bin/env bash
+set -eu
+if [[ "$*" == "--user enable koma-print-agent.service" ]]; then
+    : > "$KOMA_TEST_ENABLE_REACHED"
+    sleep 55
+    exit 92
+fi
+exec "$KOMA_TEST_REAL_SYSTEMCTL" "$@"
+""")
+                shim.chmod(0o755)
+                original_target = (app / "current").readlink()
+                original_unit = (home / ".config/systemd/user" / UNIT).read_bytes()
+                original_credentials = credentials.read_bytes()
+                original_configuration = settings.read_bytes()
+                original_inode = journal.stat().st_ino
+                systemctl("stop", UNIT)
+                assert ctl_state() == "inactive"
+                reached = notes / "enable-reached"
+                real_systemctl = shutil.which("systemctl")
+                assert real_systemctl is not None
+                fixture_env = env | {
+                    "PATH": str(shims) + os.pathsep + env["PATH"],
+                    "KOMA_TEST_ENABLE_REACHED": str(reached),
+                    "KOMA_TEST_REAL_SYSTEMCTL": real_systemctl,
+                }
+                backend.enqueue("during-install")
+                with subprocess.Popen(
+                    ["bash", str(package / "install-linux.sh"), "--update"],
+                    env=fixture_env, start_new_session=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                ) as interrupted:
+                    try:
+                        wait_for(reached.exists, "candidate never reached pre-commit enable barrier")
+                        assert set(output.glob("*.txt")) == final
+                    finally:
+                        if interrupted.poll() is None:
+                            # Only the fixture installer process group is
+                            # terminated. systemd owns a separate process.
+                            os.killpg(interrupted.pid, signal.SIGKILL)
+                        captured, _ = interrupted.communicate(timeout=20)
+                        print(captured, flush=True)
+                # Restart real service to drop the candidate's in-memory
+                # state. This does not reboot the hosted runner.
+                systemctl("restart", UNIT, check=False)
+                wait_for(lambda: (app / "current").is_symlink()
+                         and (app / "current").readlink() == original_target
+                         and connected(), "approved predecessor did not resume on real systemd")
+                assert (home / ".config/systemd/user" / UNIT).read_bytes() == original_unit
+                assert journal.stat().st_ino == original_inode
+                assert credentials.read_bytes() == original_credentials
+                assert settings.read_bytes() == original_configuration
+                wait_for(lambda: completed("before", "after", "during-install"),
+                         "real recovery did not consume the held synthetic document")
+                after_crash = set(output.glob("*.txt"))
+                assert len(after_crash) == 3 and final.issubset(after_crash)
+                print("PASS: actual systemd recovered from abrupt installer interruption, no duplicate and queue resumed.", flush=True)
+
         except Exception:
             diagnostic = subprocess.run(
                 ["journalctl", "--user", "-u", UNIT, "--no-pager", "-n", "35"],

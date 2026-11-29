@@ -8,6 +8,7 @@ CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 INSTALL_DIR="$DATA_HOME/koma-print-agent"
 SERVICE=koma-print-agent.service
 ACTIVE_LINK="$INSTALL_DIR/current"
+ACTIVATION_PENDING="$INSTALL_DIR/.linux-activation-pending"
 RUNTIMES_DIR="$INSTALL_DIR/runtimes"
 UNIT_DIR="$CONFIG_HOME/systemd/user"
 UNIT_FILE="$UNIT_DIR/koma-print-agent.service"
@@ -28,6 +29,13 @@ for arg in "$@"; do
 done
 
 if [[ "$ACTION" == "uninstall" || "$ACTION" == "purge" ]]; then
+    if [[ -d "$INSTALL_DIR" ]]; then
+        exec 8>"$INSTALL_DIR/.install.lock"
+        if ! flock -n 8 || [[ -e "$ACTIVATION_PENDING" ]]; then
+            echo "[ERRO] Ativação de impressão em andamento ou interrompida. Não remova os dados; aguarde a recuperação." >&2
+            exit 1
+        fi
+    fi
     echo "[KÔMA] Desinstalando o Kôma Print Agent..."
     systemctl --user stop koma-print-agent.service >/dev/null 2>&1 || true
     systemctl --user disable koma-print-agent.service >/dev/null 2>&1 || true
@@ -55,7 +63,7 @@ if [[ ! -f "$SCRIPT_DIR/main.py" ]]; then
     exit 1
 fi
 
-required_commands=("$PYTHON_BIN" systemctl install flock mktemp cp mv readlink)
+required_commands=("$PYTHON_BIN" systemctl install flock mktemp sync)
 for command_name in "${required_commands[@]}"; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
         echo "[ERRO] Comando obrigatório não encontrado: $command_name" >&2
@@ -75,6 +83,7 @@ required_files=(
     retry_budget.py
     hardware_preflight.py
     journal.py
+    linux_activation.py
     requirements.txt
     constraints.txt
     agent_runtime.py
@@ -130,73 +139,57 @@ if ! flock -n 8; then
     exit 1
 fi
 
+if [[ -e "$ACTIVATION_PENDING" ]]; then
+    # A retry can recover before preparing dependencies; it never stops a
+    # running process. If the service is active let its guard recover first.
+    case "$(service_state)" in
+        inactive|failed)
+            "$PYTHON_BIN" "$SCRIPT_DIR/linux_activation.py" recover "$INSTALL_DIR" "$UNIT_FILE"
+            echo "[INFO] Instalação interrompida recuperada. Confira o serviço antes de tentar novamente." >&2 ;;
+        *)
+            echo "[ERRO] Ativação em recuperação. Aguarde o serviço antes de tentar novamente." >&2 ;;
+    esac
+    exit 1
+fi
+
 # Preserve custom legacy files, including config.json, journal.db and .venv.
 # A nova unidade passa o config explicitamente; o worker mantém o mesmo journal.
 candidate="$(mktemp -d "$RUNTIMES_DIR/runtime.XXXXXXXX")"
-candidate_rel="runtimes/${candidate##*/}"
 backup="$(mktemp -d "$UNIT_DIR/.koma-print-install.XXXXXXXX")"
 pending=0
-committed=0
-had_unit=0
-had_active_link=0
+staged=0
 previous_enabled=0
 credential_file="$HOME/.config/koma-print-agent/credentials.json"
 status_file="$HOME/.config/koma-print-agent/status.json"
-safe_to_remove=1
 prev_state=""
 
-set_current() {
-    ln -s -- "$1" "$candidate/.current-link" &&
-    mv -Tf -- "$candidate/.current-link" "$ACTIVE_LINK"
+activation() {
+    "$python_candidate" "$candidate/linux_activation.py" "$1" "$INSTALL_DIR" "$UNIT_FILE" "${@:2}"
 }
 
 finish() {
     local original_rc=$? state
     trap - EXIT HUP INT TERM
     set +e
-    if (( pending && ! committed )); then
-        # Stop the candidate and prove the manager has actually released it
-        # before restoring anything that could launch the previous worker.
-        safe_to_remove=0
-        if systemctl --user stop "$SERVICE" &&
-                state="$(service_state)" &&
-                [[ "$state" == inactive || "$state" == failed ]]; then
-            if (( had_unit )); then
-                if cp -p -- "$backup/previous.service" "$backup/restore.service" &&
-                        mv -Tf -- "$backup/restore.service" "$UNIT_FILE"; then
-                    safe_to_remove=1
-                fi
-            elif rm -f -- "$UNIT_FILE"; then
-                safe_to_remove=1
-            fi
-            if (( safe_to_remove )); then
-                if (( had_active_link )); then
-                    set_current "$(cat "$backup/previous-target")" || safe_to_remove=0
-                else
-                    rm -f -- "$ACTIVE_LINK" || safe_to_remove=0
-                fi
-            fi
-            if (( safe_to_remove )) && systemctl --user daemon-reload; then
-                if (( had_unit && previous_enabled )) && [[ "$prev_state" == inactive ]]; then
-                    if systemctl --user start "$SERVICE"; then
-                        echo "[INFO] Instalação anterior restaurada e reiniciada." >&2
-                    else
-                        echo "[ERRO] Instalação anterior restaurada, mas não foi possível reiniciar o serviço." >&2
-                    fi
-                else
-                    echo "[INFO] Configuração anterior restaurada sem iniciar outro agente." >&2
-                fi
-            else
-                safe_to_remove=0
+    if (( pending )) && [[ ! -f "$candidate/.activated" && -f "$ACTIVATION_PENDING" ]]; then
+        # The installer still owns the lock. Prove the staged candidate has
+        # stopped before allowing the previous unit to run again.
+        if (( staged )); then
+            state="$(service_state)"
+            if [[ "$state" != inactive && "$state" != failed ]] &&
+                    ! { activation is-staged "$(systemctl --user show "$SERVICE" -p MainPID --value)" &&
+                        systemctl --user stop "$SERVICE" && state="$(service_state)" &&
+                        [[ "$state" == inactive || "$state" == failed ]]; }; then
+                echo "[ERRO] Ativação aguardando recuperação. Não inicie outro agente." >&2
+                exit 1
             fi
         fi
-        if (( ! safe_to_remove )); then
-            echo "[ERRO] Não foi seguro concluir a restauração automática. Não inicie outro agente; verifique o serviço e o histórico." >&2
-            echo "[INFO] A cópia anterior foi preservada em $backup." >&2
+        if ! activation recover; then
+            echo "[ERRO] Ativação aguardando recuperação. A cópia anterior foi preservada." >&2
             exit 1
         fi
     fi
-    if (( ! committed && safe_to_remove )); then
+    if [[ ! -f "$candidate/.activated" ]]; then
         rm -rf -- "$candidate"
     fi
     rm -rf -- "$backup"
@@ -241,24 +234,16 @@ case "$prev_state" in
         echo "[INFO] Agende a troca com a fila vazia e nenhuma impressão em andamento. Sem forçar encerramento." >&2
         exit 1 ;;
 esac
-if [[ -f "$UNIT_FILE" ]]; then
-    cp -p -- "$UNIT_FILE" "$backup/previous.service"
-    had_unit=1
-    if systemctl --user is-enabled --quiet "$SERVICE"; then
-        previous_enabled=1
-    fi
+if [[ -f "$UNIT_FILE" ]] && systemctl --user is-enabled --quiet "$SERVICE"; then
+    previous_enabled=1
 fi
-if [[ -L "$ACTIVE_LINK" ]]; then
-    readlink -- "$ACTIVE_LINK" > "$backup/previous-target"
-    had_active_link=1
-fi
-# New pairing is a first-install action. An update must not open the browser or
-# replace an existing installation's authorization.
-if (( ! had_unit && ! had_active_link )) && [[ ! -f "$INSTALL_DIR/config.json" && ! -f "$credential_file" ]]; then
+# A primeira instalação é a única que pode solicitar pareamento. O probe
+# instalado valida a autorização sem anúncio de presença.
+if [[ ! -f "$UNIT_FILE" && ! -L "$ACTIVE_LINK" && ! -f "$INSTALL_DIR/config.json" && ! -f "$credential_file" ]]; then
     echo "[KÔMA] Conectando este computador ao restaurante..."
     (
         cd "$INSTALL_DIR"
-        KOMA_CONFIG_FILE="$INSTALL_DIR/config.json" "$python_candidate" "$candidate/main.py" --pair-only
+        KOMA_CONFIG_FILE="$INSTALL_DIR/config.json" activation pair
     )
 fi
 
@@ -275,9 +260,8 @@ fi
         'Environment=PYTHONUNBUFFERED=1' \
         'Environment=KOMA_HB_SEC=5' \
         "Environment=\"KOMA_CONFIG_FILE=$INSTALL_DIR/config.json\"" \
-        "Environment=\"KOMA_PRINT_ACTIVATION_FILE=$candidate/.activated\"" \
         'Environment=PATH=/usr/local/bin:/usr/bin:/bin' \
-        "ExecStart=\"$python_candidate\" \"$candidate/main.py\"" \
+        "ExecStart=\"$python_candidate\" \"$candidate/linux_activation.py\" serve \"$INSTALL_DIR\" \"$UNIT_FILE\"" \
         'Restart=always' \
         'RestartSec=3' \
         'RestartPreventExitStatus=2' \
@@ -297,12 +281,37 @@ case "$(service_state)" in
     *) echo "[ERRO] O agente voltou a rodar. Nenhuma versão foi trocada." >&2; exit 1 ;;
 esac
 pending=1
-mv -Tf -- "$backup/candidate.service" "$UNIT_FILE"
-set_current "$candidate_rel"
-# Never accept a heartbeat left by a previous process or same-version repair.
+activation prepare "$prev_state" "$previous_enabled"
+# Never present the previous heartbeat as the newly staged version. Do
+# this before installing its unit: recovery will republish prior status.
 rm -f -- "$status_file"
+staged=1
+activation stage "$backup/candidate.service"
 systemctl --user daemon-reload
 systemctl --user start "$SERVICE"
+
+for ((attempt=0; attempt<30; attempt++)); do
+    state="$(service_state)"
+    if [[ "$state" == active && -f "$candidate/.activation-probed" ]]; then
+        break
+    fi
+    if [[ "$state" == failed || "$state" == inactive ]]; then
+        break
+    fi
+    sleep 1
+done
+if [[ "$state" != active || ! -f "$candidate/.activation-probed" ]]; then
+    echo "[ERRO] A nova versão não confirmou acesso ao KÔMA. Nenhum trabalho foi processado por ela." >&2
+    exit 1
+fi
+# The service manager does not own the installer lock. Close its copy so
+# an abruptly dead installer cannot leave the guard waiting for enable.
+systemctl --user enable "$SERVICE" 8>&-
+sync -f -- "$candidate" "$UNIT_DIR"
+# This durable choice is the last rollback-safe step. After it the worker
+# may dispatch real jobs; never switch back automatically from this point.
+activation commit
+exec 8>&-
 
 confirmed=0
 for ((attempt=0; attempt<30; attempt++)); do
@@ -327,13 +336,9 @@ PY_STATUS
     sleep 1
 done
 if (( ! confirmed )); then
-    echo "[ERRO] A nova versão não confirmou conexão com o KÔMA. A atualização não foi concluída." >&2
+    echo "[ERRO] A nova versão foi ativada, mas ainda não confirmou presença. Confira o serviço e a fila; não repita impressões incertas." >&2
     exit 1
 fi
-systemctl --user enable "$SERVICE"
-# Keep the queue paused until candidate start and acknowledgement are proven.
-: > "$candidate/.activated"
-committed=1
 
 mkdir -p "$APPLICATION_DIR"
 {

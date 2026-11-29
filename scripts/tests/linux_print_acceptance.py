@@ -8,13 +8,17 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+from zipfile import ZipFile
 
-from windows_print_acceptance import AGENT_ID, TOKEN, loopback_backend
+from collections import Counter
+
+from windows_print_acceptance import AGENT_ID, TOKEN, State, loopback_backend
 
 ROOT = Path(__file__).resolve().parents[2]
 UNIT_NAME = "koma-print-agent.service"
@@ -36,7 +40,16 @@ def active():
         return False
 cmd = sys.argv[2]
 if cmd == "show":
-    print("active" if active() else "inactive")
+    if ((home / "hold-approved-check").exists() and os.getenv("KOMA_LAB_HOLD_COMMITTED")):
+        app = pathlib.Path(os.environ["XDG_DATA_HOME"]) / "koma-print-agent"
+        if (app / "current" / ".activated").is_file():
+            (home / "approved-check-entered").touch()
+            while not (home / "approved-check-release").exists():
+                time.sleep(.05)
+    if "MainPID" in sys.argv:
+        print(pidpath.read_text() if active() else "0")
+    else:
+        print("active" if active() else "inactive")
 elif cmd == "stop":
     if active():
         os.kill(int(pidpath.read_text()), signal.SIGTERM)
@@ -55,11 +68,45 @@ elif cmd == "start":
             elif line.startswith(("ExecStart=", "WorkingDirectory=")):
                 key, value = line.split("=", 1)
                 data[key] = shlex.split(value) if key == "ExecStart" else [value]
+        # Only inside this fixture; real user units use the declared system PATH.
+        env["PATH"] = os.environ["PATH"]
         with (home / "worker.log").open("a") as f:
             process = subprocess.Popen(data["ExecStart"], cwd=data["WorkingDirectory"][0], env=env,
                                        stdin=subprocess.DEVNULL, stdout=f, stderr=f, start_new_session=True)
         pidpath.write_text(str(process.pid))
+elif cmd == "restart":
+    assert "--no-block" in sys.argv, "restart would deadlock on the same unit"
+    # Manager schedules the new instance after its current ExecStart exits.
+    code = """ + repr("""
+import pathlib, subprocess, sys, time
+pid_file, systemctl, service = sys.argv[1:]
+end = time.monotonic() + 12
+while time.monotonic() < end:
+    try:
+        pid = int(pathlib.Path(pid_file).read_text())
+        alive = pathlib.Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1][0] != "Z"
+    except FileNotFoundError:
+        alive = False
+    if not alive:
+        subprocess.run([systemctl, "--user", "start", service], check=True)
+        break
+    time.sleep(.02)
+else:
+    raise RuntimeError("guard did not exit for queued restart")
+""") + """
+    with (home / "worker.log").open("a") as f:
+        subprocess.Popen([sys.executable, "-c", code, str(pidpath), __file__, "koma-print-agent.service"],
+                         stdout=f, stderr=f, stdin=subprocess.DEVNULL, start_new_session=True)
 elif cmd == "enable":
+    if os.getenv("KOMA_LAB_HOLD_COMMITTED"):
+        (home / "hold-approved-check").touch()
+    if os.getenv("KOMA_LAB_HOLD_ENABLE"):
+        # Enablement might already be persisted when the installer dies.
+        enabled.touch()
+        (home / "held-enable-entered").touch()
+        end = time.monotonic() + 15
+        while not (home / "held-enable-release").exists() and time.monotonic() < end:
+            time.sleep(.05)
     if os.getenv("KOMA_LAB_FAIL_ENABLE"):
         # The parent confirms the queue has not dispatched while the candidate
         # is online but not yet committed.
@@ -69,6 +116,8 @@ elif cmd == "enable":
             time.sleep(.05)
         sys.exit(1)
     enabled.touch()
+elif cmd == "disable":
+    enabled.unlink(missing_ok=True)
 elif cmd == "is-enabled":
     sys.exit(not enabled.exists())
 elif cmd == "daemon-reload":
@@ -77,6 +126,35 @@ elif cmd == "daemon-reload":
 else:
     raise AssertionError(cmd)
 """
+
+
+
+class LinuxState(State):
+    def __init__(self):
+        super().__init__()
+        self.probes = Counter()
+        self.heartbeats = Counter()
+        self.command_calls = Counter()
+
+    def respond(self, method, path, headers, body):
+        version = headers.get("User-Agent", "").removeprefix("KomaPrintAgent/")
+        if headers.get("X-Agent-Token") == TOKEN:
+            with self.lock:
+                if method == "GET" and path == "/api/print-agents/simulator/agent-feed":
+                    observed = "2026-11-29T18:00:00+00:00"
+                    self.probes[version] += 1
+                    return 200, {"observed_at": observed, "cursor": {"created_at": observed, "id": ""}, "items": []}
+                if method == "POST" and path == "/api/print-agents/heartbeat":
+                    self.heartbeats[version] += 1
+                if method == "POST" and path.startswith("/api/print-agents/actions/"):
+                    self.command_calls[version] += 1
+        status, payload = super().respond(method, path, headers, body)
+        if status == 200 and path == "/api/print-agents/heartbeat":
+            # A pending hardware instruction must not be ordered or acknowledged
+            # by a staging process. Tests assert zero presence and commands.
+            payload["command"] = {"id": "stage-do-not-run", "action": "unsupported-fixture"}
+        return status, payload
+
 
 
 def wait(predicate, label, timeout=15):
@@ -88,12 +166,17 @@ def wait(predicate, label, timeout=15):
     raise AssertionError(label)
 
 
-def main():
-    agent = ROOT / "print-agent"
-    expected = next(line.split('"')[1] for line in (agent / "api_client.py").read_text().splitlines()
-                    if line.startswith("AGENT_VERSION"))
-    with tempfile.TemporaryDirectory(prefix="koma-linux-acceptance-") as dirpath, loopback_backend() as (backend, url):
+def acceptance(*, clean_interrupt=False):
+    with tempfile.TemporaryDirectory(prefix="koma-linux-acceptance-") as dirpath, loopback_backend(LinuxState) as (backend, url):
         temp = Path(dirpath)
+        bundle = temp / "KOMA-print-agent.zip"
+        subprocess.run([sys.executable, str(ROOT / "scripts/package_print_agent.py"),
+                        "--output", str(bundle)], check=True, capture_output=True, timeout=20)
+        with ZipFile(bundle) as archive:
+            archive.extractall(temp / "bundle")
+        agent = temp / "bundle/print-agent"
+        expected = next(line.split('"')[1] for line in (agent / "api_client.py").read_text().splitlines()
+                        if line.startswith("AGENT_VERSION"))
         home = temp / "home with space"
         data = home / ".local/share"
         config = home / ".config"
@@ -119,6 +202,7 @@ def main():
         env.update(XDG_RUNTIME_DIR=str(runtime), HOME=str(home), XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(data),
                    PATH=str(command_dir) + os.pathsep + env["PATH"], PYTHON_BIN=sys.executable)
         installed = app / "current"
+        pending = app / ".linux-activation-pending"
         module = installed / "retry_budget.py"
         journal = app / "journal.db"
         status = cred.with_name("status.json")
@@ -140,6 +224,35 @@ def main():
                 return db.execute("SELECT job_id, confirmed_backend FROM journal_jobs ORDER BY job_id").fetchall()
 
         try:
+            if clean_interrupt:
+                # A first install has no approved predecessor. Preserve local
+                # authorization/config but never leave a ghost enabled service.
+                backend.enqueue("first-retry-after-crash")
+                saved = (cred.read_bytes(), cfg.read_bytes())
+                with subprocess.Popen(["bash", str(agent / "install-linux.sh")],
+                                      env=env | {"KOMA_LAB_HOLD_ENABLE": "1"}, text=True,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as interrupted:
+                    try:
+                        wait(lambda: (home / "held-enable-entered").exists(), "clean installer never reached enable")
+                        assert pending.exists() and (home / "enabled").exists()
+                        assert (installed / ".activation-probed").exists() and not status.exists()
+                        interrupted.kill()
+                    finally:
+                        (home / "held-enable-release").touch()
+                    print(interrupted.communicate(timeout=10)[0], flush=True)
+                    assert interrupted.returncode == -signal.SIGKILL
+                wait(lambda: not pending.exists(), "clean install never recovered its interrupted activation")
+                wait(lambda: ctl("show", UNIT_NAME).stdout.strip() == "inactive", "guard did not finish")
+                assert not user_unit.exists() and not installed.is_symlink() and not (home / "enabled").exists()
+                assert (cred.read_bytes(), cfg.read_bytes()) == saved
+                assert not journal.exists() and not status.exists()
+                assert all(backend.count(group, expected) == 0 for group in ("claims", "heartbeats", "command_calls"))
+                check(install(agent), ok=True)
+                wait(lambda: rows() == [("first-retry-after-crash", 1)], "retry did not recover the queued job")
+                assert len(set(output.glob("*.txt"))) == 1
+                print("Linux cold install: interrupted enablement retired; untouched queue, pairing and config recovered on retry.", flush=True)
+                return
+
             # No previous runtime: pin dependencies, prove main imports before
             # starting and launch the package's actual process.
             check(install(agent), ok=True)
@@ -149,6 +262,22 @@ def main():
             tree = set(output.glob("*.txt"))
             assert len(tree) == 1
             persisted = (cred.read_bytes(), cfg.read_bytes(), journal.stat().st_ino)
+            # Preserve and restore a legacy unit which has no new guard.
+            # It still uses the ordinary production main.py and worker lock.
+            ctl("stop", UNIT_NAME)
+            old_version = "2099.09.09.1"
+            runtime_dir = installed.resolve()
+            old_api = runtime_dir / "api_client.py"
+            old_api.write_text(old_api.read_text().replace(f'AGENT_VERSION = "{expected}"',
+                                                          f'AGENT_VERSION = "{old_version}"'))
+            shutil.rmtree(runtime_dir / "__pycache__", ignore_errors=True)
+            text = user_unit.read_text()
+            line = next(line for line in text.splitlines() if line.startswith("ExecStart="))
+            text = text.replace(line, f'ExecStart="{runtime_dir}/.venv/bin/python" "{runtime_dir}/main.py"')
+            user_unit.write_text(text)
+            ctl("daemon-reload")
+            ctl("start", UNIT_NAME)
+            wait(lambda: backend.count("accepts", old_version) > 0, "legacy daemon did not start")
             predecessor = (installed.readlink(), user_unit.read_bytes(), (home / "pid").read_text())
             launches = (home / "systemctl.log").read_text().splitlines().count("start")
 
@@ -170,6 +299,8 @@ def main():
             # The shell double counts requests through the real loopback API.
             backend.enqueue("rollback-job")
             seen_claims = backend.count("claims", expected)
+            seen_heartbeats = backend.count("heartbeats", expected)
+            seen_commands = backend.count("command_calls", expected)
             with subprocess.Popen(["bash", str(agent / "install-linux.sh"), "--update"],
                                   env=env | {"KOMA_LAB_FAIL_ENABLE": "1"}, text=True,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as failed:
@@ -177,6 +308,9 @@ def main():
                     wait(lambda: (home / "failed-enable-entered").exists(), "activation never reached enable")
                     time.sleep(1.5)
                     assert backend.count("claims", expected) == seen_claims
+                    assert backend.count("heartbeats", expected) == seen_heartbeats
+                    assert backend.count("command_calls", expected) == seen_commands
+                    assert not status.exists()
                     assert set(output.glob("*.txt")) == tree
                 finally:
                     (home / "failed-enable-release").touch()
@@ -184,9 +318,42 @@ def main():
                 assert failed.returncode != 0
             assert installed.readlink() == predecessor[0] and user_unit.read_bytes() == predecessor[1]
             assert (home / "pid").read_text() != predecessor[2]
+            assert not pending.exists()
             wait(lambda: rows() == [("first-job", 1), ("rollback-job", 1)], "rolled-back worker did not process")
             assert backend.count("claims", expected) >= seen_claims
             assert len(set(output.glob("*.txt"))) == 2
+
+            # Crash after the installed service authenticated but before the
+            # activation decision. Simulate the manager losing that process
+            # as well, then starting exactly the pending unit on restart.
+            ctl("stop", UNIT_NAME)
+            backend.enqueue("after-crash")
+            baseline = tuple(backend.count(group, expected)
+                             for group in ("claims", "heartbeats", "command_calls"))
+            with subprocess.Popen(["bash", str(agent / "install-linux.sh"), "--update"],
+                                  env=env | {"KOMA_LAB_HOLD_ENABLE": "1"}, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as interrupted:
+                try:
+                    wait(lambda: (home / "held-enable-entered").exists(), "installer never reached enable")
+                    assert pending.exists() and not (installed / ".activated").exists()
+                    assert (installed / ".activation-probed").is_file() and not status.exists()
+                    assert tuple(backend.count(group, expected)
+                                 for group in ("claims", "heartbeats", "command_calls")) == baseline
+                    ctl("stop", UNIT_NAME)
+                    interrupted.kill()
+                finally:
+                    (home / "held-enable-release").touch()
+                print(interrupted.communicate(timeout=10)[0], flush=True)
+                assert interrupted.returncode == -signal.SIGKILL
+            ctl("start", UNIT_NAME)
+            wait(lambda: rows() == [("after-crash", 1), ("first-job", 1), ("rollback-job", 1)],
+                 "ordinary systemd restart did not restore and run the previous runtime")
+            assert installed.readlink() == predecessor[0] and user_unit.read_bytes() == predecessor[1]
+            assert not pending.exists() and (home / "enabled").exists()
+            assert tuple(backend.count(group, expected)
+                         for group in ("claims", "heartbeats", "command_calls")) == baseline
+            assert backend.count("completions", (old_version, "after-crash")) == 1
+            assert len(set(output.glob("*.txt"))) == 3
 
             # A successful replacement must leave the shared journal and
             # credentials intact; replay the old work and send new work.
@@ -196,14 +363,52 @@ def main():
             assert (cred.read_bytes(), cfg.read_bytes(), journal.stat().st_ino) == persisted
             backend.enqueue("first-job")
             backend.enqueue("next-job")
-            wait(lambda: rows() == [("first-job", 1), ("next-job", 1), ("rollback-job", 1)],
+            wait(lambda: rows() == [("after-crash", 1), ("first-job", 1), ("next-job", 1), ("rollback-job", 1)],
                  "new worker did not complete the next job")
             files = set(output.glob("*.txt"))
-            assert len(files) == 3 and tree.issubset(files)
+            assert len(files) == 4 and tree.issubset(files)
+            # Interrupt just after the approved choice, when the real worker
+            # may already touch the queue. A restart must keep the new runtime
+            # and must not replay a job the journal already acknowledged.
+            ctl("stop", UNIT_NAME)
+            with subprocess.Popen(["bash", str(agent / "install-linux.sh"), "--update"],
+                                  env=env | {"KOMA_LAB_HOLD_COMMITTED": "1"}, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as interrupted:
+                try:
+                    wait(lambda: (home / "approved-check-entered").exists(), "installer never committed")
+                    approved = installed.readlink()
+                    approved_unit = user_unit.read_bytes()
+                    assert (installed / ".activated").exists() and not pending.exists()
+                    backend.enqueue("committed-before-death")
+                    wait(lambda: backend.count("completions", (expected, "committed-before-death")) == 1,
+                         "committed runtime never processed work")
+                    interrupted.kill()
+                finally:
+                    (home / "approved-check-release").touch()
+                print(interrupted.communicate(timeout=10)[0], flush=True)
+                assert interrupted.returncode == -signal.SIGKILL
+            committed_files = set(output.glob("*.txt"))
+            assert len(committed_files) == 5
+            ctl("stop", UNIT_NAME)
+            backend.enqueue("committed-before-death")
+            backend.enqueue("committed-after-restart")
+            ctl("start", UNIT_NAME)
+            wait(lambda: backend.count("completions", (expected, "committed-after-restart")) == 1,
+                 "approved runtime did not resume after restart")
+            assert installed.readlink() == approved and user_unit.read_bytes() == approved_unit
+            assert (cred.read_bytes(), cfg.read_bytes(), journal.stat().st_ino) == persisted
+            assert len(set(output.glob("*.txt"))) == 6 and committed_files.issubset(set(output.glob("*.txt")))
             print("Linux acceptance passed: clean bootstrap, blocked active upgrade, failure before and during activation, rollback, preserved state and no duplicate.", flush=True)
+        except Exception:
+            for filename in ("worker.log", "systemctl.log"):
+                log = home / filename
+                if log.exists():
+                    print(f"{filename}:\n" + log.read_text(), flush=True)
+            raise
         finally:
             ctl("stop", UNIT_NAME)
 
 
 if __name__ == "__main__":
-    main()
+    acceptance()
+    acceptance(clean_interrupt=True)
