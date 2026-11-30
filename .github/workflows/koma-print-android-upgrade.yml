@@ -1,0 +1,54 @@
+name: Android Print in-place upgrade
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'print-android/app/build.gradle.kts'
+      - '.github/workflows/koma-print-android-upgrade.yml'
+      - 'scripts/tests/android_print_emulator_upgrade.sh'
+permissions:
+  contents: read
+concurrency:
+  group: android-print-upgrade-${{ github.event.pull_request.head.ref }}
+  cancel-in-progress: true
+jobs:
+  upgrade:
+    name: Android package update preserves data
+    if: ${{ !github.event.repository.private && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: android-prior
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: '9.5.0'
+      - name: Set up Android tools
+        shell: bash
+        run: |
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "system-images;android-35;google_apis;x86_64"
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+      - name: Compile prior and candidate APK in same disposable signing environment
+        run: |
+          gradle -p android-prior/print-android :app:assembleDebug --no-daemon
+          gradle -p print-android :app:assembleDebug --no-daemon
+      - name: Exercise package manager and preserve fixtures
+        run: bash scripts/tests/android_print_emulator_upgrade.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: android-print-qa-same-signer-pair
+          path: |
+            android-prior/print-android/app/build/outputs/apk/debug/app-debug.apk
+            print-android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

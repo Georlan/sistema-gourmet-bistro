@@ -11,9 +11,12 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import br.com.koma.print.core.AgentRevokedException
 import br.com.koma.print.core.AndroidPrintWorker
+import br.com.koma.print.core.AndroidPrintWakeup
+import br.com.koma.print.core.androidPrintClaimIntervalMs
 import br.com.koma.print.core.FilePrintJournal
 import br.com.koma.print.core.JdkPrintAgentHttpTransport
 import br.com.koma.print.core.KomaPrintAgentClient
@@ -100,116 +103,162 @@ class KomaPrintForegroundService : Service() {
         val journal = FilePrintJournal(storageFile = journalPath)
         val btAdapter = AndroidBluetoothSppAdapter(this)
 
-        var lastHeartbeatEpochMs = 0L
+        var nextHeartbeat = 0L
+        var nextClaim = 0L
+        var forcedClaim = true
+        var connection: Pair<String, String>? = null
+        var wakeup: AndroidPrintWakeup? = null
         var consecutiveErrors = 0
         var consecutiveEmptyCycles = 0
 
-        while (running.get() && !Thread.currentThread().isInterrupted) {
-            val cfg = store.load()
-            if (!cfg.isConfigured) {
-                updateStatusAndNotification(
-                    store,
-                    "Aguardando login/vinculação do agente KÔMA no aplicativo.",
-                )
-                sleepQuietly(5_000L)
-                continue
-            }
-
-            val now = System.currentTimeMillis()
-            val shouldSendHeartbeat = (now - lastHeartbeatEpochMs) >= HEARTBEAT_INTERVAL_MS
-
-            var sleepNextMs = IDLE_POLL_INTERVAL_MS
-            withCycleWakeLock {
-                try {
-                    val transport = JdkPrintAgentHttpTransport(baseUrl = cfg.backendUrl)
-                    val apiClient = KomaPrintAgentClient(
-                        transport = transport,
-                        agentTokenProvider = { cfg.agentToken },
-                        agentVersion = "${BuildConfig.VERSION_NAME}-android",
-                    )
-                    val worker = AndroidPrintWorker(
-                        apiClient = apiClient,
-                        bluetoothTransport = btAdapter,
-                        journal = journal,
-                        restaurantDisplayName = cfg.restaurantName,
-                    )
-
-                    val outcome = worker.runCycle(
-                        preferredPrinterAddress = cfg.preferredPrinterAddress,
-                        batchLimit = 5,
-                        includeHeartbeat = shouldSendHeartbeat,
-                    )
-                    if (shouldSendHeartbeat) {
-                        lastHeartbeatEpochMs = System.currentTimeMillis()
-                        store.recordBackendContact()
-                    }
-                    consecutiveErrors = 0
-
-                    val statusText = when {
-                        !outcome.printerDispatchable ->
-                            "Aguardando impressora Bluetooth 58mm (${cfg.preferredPrinterName.ifBlank { "Kapbom KA-1445" }})"
-                        outcome.failedJobId != null ->
-                            "Reconectando Bluetooth: ${outcome.failureReason ?: "falha temporária"}"
-                        outcome.printedAndSentCount > 0 ->
-                            "Impresso(s) ${outcome.printedAndSentCount} pedido(s) na ${cfg.preferredPrinterName}"
-                        else ->
-                            "Pronto (${cfg.preferredPrinterName}) • monitorando fila KÔMA"
-                    }
-                    updateStatusAndNotification(store, statusText)
-
-                    if (outcome.claimedCount > 0 || outcome.executedCommandId != null || outcome.failedJobId != null) {
-                        consecutiveEmptyCycles = 0
-                    } else {
-                        consecutiveEmptyCycles = (consecutiveEmptyCycles + 1).coerceAtMost(10)
-                    }
-
-                    sleepNextMs = when {
-                        outcome.failedJobId != null -> ERROR_BASE_BACKOFF_MS
-                        outcome.claimedCount >= 5 -> FAST_BATCH_FOLLOWUP_MS
-                        outcome.claimedCount > 0 || outcome.executedCommandId != null -> IDLE_POLL_INTERVAL_MS
-                        else -> nextIdlePollIntervalMs(
-                            consecutiveEmptyCycles = consecutiveEmptyCycles,
-                            baseIntervalMs = IDLE_POLL_INTERVAL_MS,
-                            maxIntervalMs = MAX_IDLE_POLL_INTERVAL_MS,
-                        )
-                    }
-                } catch (revoked: AgentRevokedException) {
-                    if (revoked.statusCode == 401) {
-                        // A credencial recusada não pode voltar a ser usada após
-                        // reinício, permissão Bluetooth ou toque em Ativar.
-                        // Se houve novo pareamento, preserve a nova credencial.
-                        if (!store.invalidateRevokedCredentials(cfg.agentToken)) {
-                            return@withCycleWakeLock
-                        }
-                        updateStatusAndNotification(
-                            store,
-                            "Vínculo expirado ou revogado. Reconecte pelo Caixa KÔMA.",
-                        )
-                    } else {
-                        // 403 não prova revogação; preserve o vínculo.
-                        if (store.load().agentToken != cfg.agentToken) {
-                            return@withCycleWakeLock
-                        }
-                        store.setAutoStartEnabled(false)
-                        updateStatusAndNotification(
-                            store,
-                            "Acesso à impressão bloqueado pelo servidor. Verifique o Caixa KÔMA.",
-                        )
-                    }
-                    running.set(false)
-                    stopSelf()
-                } catch (err: Throwable) {
-                    consecutiveErrors = (consecutiveErrors + 1).coerceAtMost(5)
-                    val backoff = min(ERROR_BASE_BACKOFF_MS * (1L shl (consecutiveErrors - 1)), MAX_BACKOFF_MS)
+        try {
+            while (running.get() && !Thread.currentThread().isInterrupted) {
+                val cfg = store.load()
+                if (!cfg.isConfigured) {
+                    wakeup?.close()
+                    wakeup = null
+                    connection = null
                     updateStatusAndNotification(
                         store,
-                        "Sem conexão com servidor KÔMA (tentando novamente em ${backoff / 1000}s).",
+                        "Aguardando login/vinculação do agente KÔMA no aplicativo.",
                     )
-                    sleepNextMs = backoff
+                    sleepQuietly(5_000L)
+                    continue
+                }
+
+                val identity = cfg.backendUrl to cfg.agentToken
+                if (identity != connection) {
+                    wakeup?.close()
+                    wakeup = runCatching { AndroidPrintWakeup(cfg.backendUrl, cfg.agentToken) }.getOrNull()
+                    connection = identity
+                    nextHeartbeat = 0L
+                    nextClaim = 0L
+                    consecutiveEmptyCycles = 0
+                    forcedClaim = true
+                }
+                val now = SystemClock.elapsedRealtime()
+                val shouldSendHeartbeat = now >= nextHeartbeat
+                val shouldClaim = forcedClaim || now >= nextClaim
+                forcedClaim = false
+                var errorSleep: Long? = null
+                withCycleWakeLock {
+                    try {
+                        val transport = JdkPrintAgentHttpTransport(baseUrl = cfg.backendUrl)
+                        val apiClient = KomaPrintAgentClient(
+                            transport = transport,
+                            agentTokenProvider = { cfg.agentToken },
+                            agentVersion = "${BuildConfig.VERSION_NAME}-android",
+                        )
+                        val worker = AndroidPrintWorker(
+                            apiClient = apiClient,
+                            bluetoothTransport = btAdapter,
+                            journal = journal,
+                            restaurantDisplayName = cfg.restaurantName,
+                        )
+
+                        val outcome = worker.runCycle(
+                            preferredPrinterAddress = cfg.preferredPrinterAddress,
+                            batchLimit = 5,
+                            includeHeartbeat = shouldSendHeartbeat,
+                            claimJobs = shouldClaim,
+                        )
+                        if (shouldSendHeartbeat) {
+                            nextHeartbeat = SystemClock.elapsedRealtime() + HEARTBEAT_INTERVAL_MS
+                            store.recordBackendContact()
+                        }
+                        consecutiveErrors = 0
+
+                        val statusText = when {
+                            !outcome.printerDispatchable ->
+                                "Aguardando impressora Bluetooth 58mm (${cfg.preferredPrinterName.ifBlank { "Kapbom KA-1445" }})"
+                            outcome.failedJobId != null ->
+                                "Reconectando Bluetooth: ${outcome.failureReason ?: "falha temporária"}"
+                            outcome.printedAndSentCount > 0 ->
+                                "Impresso(s) ${outcome.printedAndSentCount} pedido(s) na ${cfg.preferredPrinterName}"
+                            else ->
+                                "Pronto (${cfg.preferredPrinterName}) • monitorando fila KÔMA"
+                        }
+                        updateStatusAndNotification(store, statusText)
+
+                        if (shouldClaim) {
+                            if (outcome.claimedCount > 0 || outcome.executedCommandId != null || outcome.failedJobId != null) {
+                                consecutiveEmptyCycles = 0
+                            } else {
+                                consecutiveEmptyCycles = (consecutiveEmptyCycles + 1).coerceAtMost(10)
+                            }
+
+                            val sleepNextMs = when {
+                                outcome.failedJobId != null -> ERROR_BASE_BACKOFF_MS
+                                outcome.claimedCount >= 5 -> FAST_BATCH_FOLLOWUP_MS
+                                outcome.claimedCount > 0 || outcome.executedCommandId != null -> IDLE_POLL_INTERVAL_MS
+                                else -> nextIdlePollIntervalMs(
+                                    consecutiveEmptyCycles = consecutiveEmptyCycles,
+                                    baseIntervalMs = IDLE_POLL_INTERVAL_MS,
+                                    maxIntervalMs = MAX_IDLE_POLL_INTERVAL_MS,
+                                )
+                            }
+                            val hasActivity = outcome.claimedCount > 0 || outcome.failedJobId != null || outcome.executedCommandId != null
+                            nextClaim = SystemClock.elapsedRealtime() + androidPrintClaimIntervalMs(
+                                sleepNextMs, wakeup?.signal?.available == true, hasActivity,
+                            )
+                        }
+                    } catch (revoked: AgentRevokedException) {
+                        if (revoked.statusCode == 401) {
+                            // A credencial recusada não pode voltar a ser usada após
+                            // reinício, permissão Bluetooth ou toque em Ativar.
+                            // Se houve novo pareamento, preserve a nova credencial.
+                            if (!store.invalidateRevokedCredentials(cfg.agentToken)) {
+                                return@withCycleWakeLock
+                            }
+                            updateStatusAndNotification(
+                                store,
+                                "Vínculo expirado ou revogado. Reconecte pelo Caixa KÔMA.",
+                            )
+                        } else {
+                            // 403 não prova revogação; preserve o vínculo.
+                            if (store.load().agentToken != cfg.agentToken) {
+                                return@withCycleWakeLock
+                            }
+                            store.setAutoStartEnabled(false)
+                            updateStatusAndNotification(
+                                store,
+                                "Acesso à impressão bloqueado pelo servidor. Verifique o Caixa KÔMA.",
+                            )
+                        }
+                        running.set(false)
+                        stopSelf()
+                    } catch (err: Throwable) {
+                        consecutiveErrors = (consecutiveErrors + 1).coerceAtMost(5)
+                        val backoff = min(ERROR_BASE_BACKOFF_MS * (1L shl (consecutiveErrors - 1)), MAX_BACKOFF_MS)
+                        updateStatusAndNotification(
+                            store,
+                            "Sem conexão com servidor KÔMA (tentando novamente em ${backoff / 1000}s).",
+                        )
+                        errorSleep = backoff
+                        forcedClaim = true
+                    }
+                }
+
+                if (!running.get()) break
+                if (errorSleep != null) {
+                    sleepQuietly(errorSleep ?: IDLE_POLL_INTERVAL_MS)
+                } else {
+                    val end = min(nextClaim, nextHeartbeat)
+                    val waitMs = (end - SystemClock.elapsedRealtime()).coerceAtLeast(250L)
+                    forcedClaim = try {
+                        val currentWakeup = wakeup
+                        if (currentWakeup == null) {
+                            sleepQuietly(waitMs)
+                            false
+                        } else currentWakeup.signal.await(waitMs)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        false
+                    }
                 }
             }
-
-            sleepQuietly(sleepNextMs)
+        } finally {
+            wakeup?.close()
         }
     }
 

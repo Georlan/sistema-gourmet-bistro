@@ -100,6 +100,17 @@ correta, loja já com impressora principal e rede intermitente. Usar apenas loja
 e impressora de laboratório. O painel deve mostrar o celular só após receber
 seu sinal, não após gerar o link.
 
+### Economizar requisições sem atrasar pedidos
+
+O Android 1.4.1 usa o mesmo canal de aviso do agente desktop. Com o canal
+saudável, um novo pedido acorda o agente; a busca de segurança da fila em
+repouso cai para uma vez por minuto. O sinal de vida de 30 segundos e os
+ACKs pendentes permanecem ativos, mas não disparam busca da fila por si só.
+Se cair, o agente volta ao polling adaptativo de 4 a 12 segundos. Em operação,
+meça disponibilidade do canal, volume de claims (sem dados de pedidos) e
+p95 de chegada ao agente; não confundir redução teórica em repouso com tráfego
+ou economia de bateria comprovados numa loja.
+
 Sobre o APK de CI: app-debug.apk é um build de teste. A assinatura debug
 pode mudar entre runners do GitHub e impedir atualização sobre outra build.
 Não desinstale um agente com trabalhos pendentes: reconcilie a fila antes de
