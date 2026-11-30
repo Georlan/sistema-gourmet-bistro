@@ -734,6 +734,7 @@ def delete_usuario(
 from pydantic import BaseModel, Field
 from typing import Optional
 from ..models import Comanda, RascunhoPedido, MensagemWhatsApp
+from ..services.clientes import buscar_cliente_por_telefone
 
 class GdprOptOutRequest(BaseModel):
     telefone: str = Field(min_length=8, max_length=32)
@@ -754,19 +755,24 @@ def gdpr_opt_out(
     """
     target_phone = req.telefone.strip()
 
-    # 1. Locate all matching messages (check decrypted values)
-    messages = db.query(MensagemWhatsApp).all()
+    tenant_id = require_tenant_id()
+    digits = re.sub(r"[^0-9]", "", target_phone)
+    if not re.fullmatch(r"[+0-9() .-]+", target_phone) or not 8 <= len(digits) <= 15:
+        raise HTTPException(422, "Informe um telefone válido.")
+    messages = db.query(MensagemWhatsApp).filter_by(restaurante_id=tenant_id).all()
     matched_msgs = [msg for msg in messages if msg.cliente_telefone == target_phone]
+    drafts = db.query(RascunhoPedido).filter_by(restaurante_id=tenant_id).all()
+    matched_drafts = [draft for draft in drafts if draft.cliente_telefone == target_phone]
 
-    # 2. Locate matching drafts
-    drafts = db.query(RascunhoPedido).all()
-    matched_drafts = [d for d in drafts if d.cliente_telefone == target_phone]
-
-    # 3. Locate matching comandas by name
+    # Older records without a customer link require individual review.
+    national_phone = digits[2:] if len(digits) in {12, 13} and digits.startswith("55") else digits
     matched_comandas = []
-    if req.nome:
-        comandas = db.query(Comanda).all()
-        matched_comandas = [c for c in comandas if c.identificador and c.identificador.strip().lower() == req.nome.strip().lower()]
+    if req.nome and len(national_phone) in {10, 11}:
+        customer = buscar_cliente_por_telefone(db, restaurante_id=tenant_id, telefone=national_phone)
+        if customer is not None:
+            matched_comandas = db.query(Comanda).filter_by(
+                restaurante_id=tenant_id, cliente_id=customer.id,
+            ).all()
 
     try:
         # Apply action
@@ -797,7 +803,7 @@ def gdpr_opt_out(
         # Registra a operação sem reintroduzir o telefone do titular no log.
         log = ActivityLog(
             restaurante_id=current_restaurante_id.get(),
-            garcom_id="admin",
+            garcom_id=current_user.id,
             action="PRIVACY_REQUEST",
             details=(
                 f"{detail_msg} mensagens={len(matched_msgs)}; "
