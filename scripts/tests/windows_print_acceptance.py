@@ -77,8 +77,8 @@ class State:
 
 
 @contextmanager
-def loopback_backend():
-    state = State()
+def loopback_backend(state_factory=State):
+    state = state_factory()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):

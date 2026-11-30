@@ -31,6 +31,7 @@ def test_print_distribution_allowlist(tmp_path):
         "print-agent/install-linux.sh",
         "print-agent/check-windows.ps1",
         "print-agent/koma-print-launcher.sh",
+        "print-agent/linux_activation.py",
         "print-agent/hardware_preflight.py",
         "print-agent/requirements.txt",
         "print-agent/constraints.txt",

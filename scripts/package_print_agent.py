@@ -31,6 +31,7 @@ AGENT_FILES = (
     "install-linux.sh",
     "install-windows.ps1",
     "journal.py",
+    "linux_activation.py",
     "koma-print-launcher.ps1",
     "koma-print-launcher.sh",
     "main.py",
