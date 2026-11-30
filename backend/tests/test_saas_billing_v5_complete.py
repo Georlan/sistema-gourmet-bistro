@@ -494,8 +494,8 @@ def test_server_side_auto_billing_emits_without_ui_and_blocks_ineligible_and_con
 def test_regularize_commercial_tenant_cli_dry_run_apply_and_both_date_scenarios():
     due_nov30_end = _parse_due_at(due_date="2026-11-30", due_at_iso=None)
     due_nov29_end = _parse_due_at(due_date="2026-11-29", due_at_iso=None)
-    assert due_nov30_end == dt.datetime(2026, 12, 1, 2, 59, 59, tzinfo=dt.timezone.utc)
-    assert due_nov29_end == dt.datetime(2026, 11, 30, 2, 59, 59, tzinfo=dt.timezone.utc)
+    assert due_nov30_end == dt.datetime(2026, 12, 1, 3, 0, 0, tzinfo=dt.timezone.utc)
+    assert due_nov29_end == dt.datetime(2026, 11, 30, 3, 0, 0, tzinfo=dt.timezone.utc)
 
     db = SessionLocal()
     try:

@@ -54,11 +54,7 @@ python backend/scripts/regularize_commercial_tenant.py \
   --provider asaas --payment-method pix --billing-cycle monthly \
   --due-date 2026-11-30
 
-# Cenário B — Cobrança já exigível dentro de 30/11/2026 (vencimento em 29/11 23:59:59 BRT / 30/11 02:59:59 UTC)
-python backend/scripts/regularize_commercial_tenant.py \
-  --restaurant-id 6 --cohort founders_5 --monthly-price 79.90 --free-addons \
-  --provider asaas --payment-method pix --billing-cycle monthly \
-  --due-date 2026-11-29
+
 ```
 
 Adicionar `--apply --actor "founder:<id>" --reason "<justificativa>"` somente após aprovação explícita do fundador (e após validar contrato/aceite aplicável). Para emissão controlada pós-regularização: `python backend/scripts/emit_saas_billing_cycle.py --restaurant-id 6 [--apply ...]`.

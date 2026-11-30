@@ -35,8 +35,7 @@ def _parse_due_at(*, due_date: str | None, due_at_iso: str | None) -> dt.datetim
         return parsed.astimezone(dt.timezone.utc)
     if due_date:
         day = dt.date.fromisoformat(due_date.strip())
-        # Fim do dia comercial no fuso America/Fortaleza (UTC-3 => 02:59:59+00 do dia seguinte).
-        local_end = dt.datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=BILLING_TZ)
+        local_end = dt.datetime.combine(day + dt.timedelta(days=1), dt.time.min, tzinfo=BILLING_TZ)
         return local_end.astimezone(dt.timezone.utc)
     raise ValueError("Informe --due-date (YYYY-MM-DD) ou --due-at-iso.")
 
@@ -326,7 +325,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--provider", default="asaas", choices=["asaas", "manual_pix"])
     parser.add_argument("--payment-method", default="pix", choices=["pix"])
     parser.add_argument("--billing-cycle", default="monthly", choices=["monthly", "annual"])
-    parser.add_argument("--due-date", help="Data limite/vencimento no fuso America/Fortaleza (YYYY-MM-DD).")
+    parser.add_argument("--due-date", help="Último dia grátis integral no fuso America/Fortaleza (YYYY-MM-DD).")
     parser.add_argument("--due-at-iso", help="Timestamp ISO explícito com timezone.")
     parser.add_argument("--trial-days", type=int, default=7)
     parser.add_argument("--verified-trial-started-at", help="Timestamp ISO do início comprovado, com fuso explícito; cite a evidência em --reason.")

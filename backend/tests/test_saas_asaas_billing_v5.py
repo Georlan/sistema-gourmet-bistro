@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from app.contract_models import ContractAcceptance, ContractEvidenceBase, RestaurantContractAcceptance
 from app.crypt import encrypt_field
-from app.database import SessionLocal
+from app.database import SessionLocal, tenant_session_scope
 from app.main import app
 from app.models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog, Usuario
 from app.saas_billing_models import SaaSBillingSetup, SaaSCommercialGrant, SaaSSubscription
@@ -203,6 +203,7 @@ def _link_contract(db, *, tenant_id: int, amount: str, plan: str = "pocket", cyc
     acc_id = str(uuid.uuid4())
     protocol = f"KOMA-CTR-20261129-{uuid.uuid4().hex[:12].upper()}"
     receipt = {
+        "contractingParty": {"taxId": tax_id},
         "commercial": {
             "plan": plan,
             "billingCycle": cycle,
@@ -357,33 +358,36 @@ def test_founder_full_lifecycle_last_free_day_early_payment_and_grace_restoratio
     assert summary_free["new_sales_allowed"] is True
 
     # Pagamento antecipado permitido na janela D-3 sem perder os dias grátis restantes
-    charge = ensure_asaas_invoice_charge(
-        db,
-        restaurant_id=TENANT_ID,
-        payer_email="founder@sintetico.test",
-        allow_early=True,
-        now=last_free_day,
-        asaas_service=svc,
-    )
+    with tenant_session_scope(db, TENANT_ID):
+        charge = ensure_asaas_invoice_charge(
+            db,
+            restaurant_id=TENANT_ID,
+            payer_email="founder@sintetico.test",
+            allow_early=True,
+            now=last_free_day,
+            asaas_service=svc,
+        )
     assert charge["amount"] == "79.90"
     assert charge["hostedInvoiceUrl"].startswith("https://sandbox.asaas.com/i/")
     assert "000201" in charge["qrCode"]
     assert charge["isFounder"] is True
 
     # Repetição idempotente retorna a mesma cobrança
-    charge_repeat = ensure_asaas_invoice_charge(
-        db,
-        restaurant_id=TENANT_ID,
-        payer_email="founder@sintetico.test",
-        allow_early=True,
-        now=last_free_day,
-        asaas_service=svc,
-    )
+    with tenant_session_scope(db, TENANT_ID):
+        charge_repeat = ensure_asaas_invoice_charge(
+            db,
+            restaurant_id=TENANT_ID,
+            payer_email="founder@sintetico.test",
+            allow_early=True,
+            now=last_free_day,
+            asaas_service=svc,
+        )
     assert charge_repeat["paymentId"] == charge["paymentId"]
     assert len(fake.payments) == 1
 
     # Confirma via sandbox -> webhook PAYMENT_CONFIRMED -> preserva período integral até 31/12 BRT
     svc.confirm_sandbox_payment(charge["paymentId"])
+    fake.payments[charge["paymentId"]]["status"] = "CONFIRMED"
     fake.unavailable = True
     with pytest.raises(HTTPException) as unavailable:
         reconcile_asaas_payment_event(
@@ -410,6 +414,8 @@ def test_founder_full_lifecycle_last_free_day_early_payment_and_grace_restoratio
     assert start_utc == trial_end  # Não perdeu o último dia grátis!
     assert end_utc.month == 12 and end_utc.day == 31 or (end_utc.astimezone(dt.timezone(dt.timedelta(hours=-3))).month == 12)
 
+    invoice = db.get(DirectPixFeeInvoice, charge["invoiceId"])
+    assert invoice.confirmed_at and invoice.paid_at is None
     # Webhook duplicado e PAYMENT_RECEIVED subsequente NÃO estendem novamente
     dup = reconcile_asaas_payment_event(
         db,
@@ -419,6 +425,7 @@ def test_founder_full_lifecycle_last_free_day_early_payment_and_grace_restoratio
         asaas_service=svc,
     )
     assert dup["duplicate"] is True
+    fake.payments[charge["paymentId"]].update(status="RECEIVED", creditDate="2026-12-02")
     received = reconcile_asaas_payment_event(
         db,
         event_id="evt_early_2",
@@ -427,6 +434,8 @@ def test_founder_full_lifecycle_last_free_day_early_payment_and_grace_restoratio
         asaas_service=svc,
     )
     assert received["reconciled"] is True
+    db.refresh(invoice)
+    assert invoice.paid_at.date() == dt.date(2026, 12, 2)
     db.refresh(sub)
     end_after = sub.current_period_end.replace(tzinfo=dt.timezone.utc) if sub.current_period_end.tzinfo is None else sub.current_period_end
     assert end_after == end_utc
@@ -438,13 +447,14 @@ def test_grace_expiration_restores_after_payment_and_ignores_out_of_order_overdu
     due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
     _seed_founder_subscription(db, trial_end=due)
 
-    charge = ensure_asaas_invoice_charge(
-        db,
-        restaurant_id=TENANT_ID,
-        payer_email="founder@sintetico.test",
-        now=due,
-        asaas_service=svc,
-    )
+    with tenant_session_scope(db, TENANT_ID):
+        charge = ensure_asaas_invoice_charge(
+            db,
+            restaurant_id=TENANT_ID,
+            payer_email="founder@sintetico.test",
+            now=due,
+            asaas_service=svc,
+        )
     # Durante carência de 5 dias: vendas permitidas
     assert new_sales_allowed(db, TENANT_ID, now=due + dt.timedelta(days=5)) is True
     # Após 5 dias: restrito

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import calendar
+import json
 import datetime as dt
 import logging
 import os
@@ -14,7 +15,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import or_
+from sqlalchemy import or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -213,23 +214,32 @@ def _check_no_active_mp_conflict(
 def _resolve_customer_tax_id(db: Session, restaurant_id: int, explicit_cpf_cnpj: str | None) -> str | None:
     if explicit_cpf_cnpj and re.sub(r"\D", "", explicit_cpf_cnpj):
         return explicit_cpf_cnpj
-    if db.get_bind().dialect.name != "postgresql":
-        try:
-            from ..contract_models import ContractAcceptance, RestaurantContractAcceptance
-            from ..crypt import decrypt_field
+    from ..crypt import decrypt_field
 
-            link = (
-                db.query(RestaurantContractAcceptance)
-                .filter(RestaurantContractAcceptance.restaurante_id == restaurant_id)
-                .order_by(RestaurantContractAcceptance.linked_at.desc())
-                .first()
-            )
-            if link is not None:
-                acc = db.get(ContractAcceptance, link.acceptance_id)
-                if acc and acc.contracting_party_tax_id_encrypted:
-                    return decrypt_field(acc.contracting_party_tax_id_encrypted)
-        except Exception:
+    if db.get_bind().dialect.name == "postgresql":
+        # The same tenant-scoped receipt used by Meu Plano. Global acceptance
+        # tables intentionally remain inaccessible to the application role.
+        encrypted = db.execute(text(
+            "SELECT receipt_snapshot_encrypted FROM koma_internal.current_contract_receipt() "
+            "WHERE current_setting('app.current_restaurante_id', true) = :tenant"
+        ), {"tenant": str(restaurant_id)}).scalar_one_or_none()
+        if not encrypted:
             return None
+        try:
+            receipt = json.loads(decrypt_field(encrypted))
+        except (TypeError, ValueError):
+            return None
+        party = receipt.get("contractingParty") if isinstance(receipt, dict) else None
+        return party.get("taxId") if isinstance(party, dict) else None
+
+    from ..contract_models import ContractAcceptance, RestaurantContractAcceptance
+    link = db.query(RestaurantContractAcceptance).filter_by(restaurante_id=restaurant_id).order_by(
+        RestaurantContractAcceptance.linked_at.desc(), RestaurantContractAcceptance.id.desc(),
+    ).first()
+    if link is not None:
+        acc = db.get(ContractAcceptance, link.acceptance_id)
+        if acc and acc.contracting_party_tax_id_encrypted:
+            return decrypt_field(acc.contracting_party_tax_id_encrypted)
     return None
 
 
@@ -333,6 +343,10 @@ def _apply_asaas_settlement(
 
     if invoice.confirmed_at is None:
         invoice.confirmed_at = confirmed_ts
+    # Financial reports recognize a gateway receipt only when funds are credited.
+    if provider_status == "RECEIVED" and charge.billing_type != "RECEIVED_IN_CASH":
+        if invoice.paid_at is None:
+            invoice.paid_at = _parse_asaas_datetime(payment.get("creditDate"), fallback=now)
 
     already_paid = invoice.status == "paid"
     if not already_paid:
@@ -340,7 +354,6 @@ def _apply_asaas_settlement(
             due_at = utc(invoice.subscription_due_at) or utc(invoice.due_at) or paid_ts
             advance_paid_period_preserving_anchor(subscription, due_at=due_at, paid_at=paid_ts)
         invoice.status = "paid"
-        invoice.paid_at = paid_ts
         enqueue_billing_owner(
             db,
             tenant_id=int(invoice.restaurante_id),
@@ -353,7 +366,7 @@ def _apply_asaas_settlement(
             SuperAdminAuditLog(
                 restaurante_id=int(invoice.restaurante_id),
                 actor="gateway:asaas",
-                action="SAAS_ASAAS_PAYMENT_SETTLED",
+                action="SAAS_ASAAS_PAYMENT_CONFIRMED",
                 reason=f"Confirmação financeira Asaas ({event_type or provider_status})",
                 before_data={"invoice_id": invoice.id, "status": "open"},
                 after_data={
@@ -370,8 +383,6 @@ def _apply_asaas_settlement(
                 },
             )
         )
-    elif event_type == "PAYMENT_RECEIVED" and invoice.paid_at is None:
-        invoice.paid_at = paid_ts
 
     return True
 
@@ -418,6 +429,9 @@ def _ensure_asaas_invoice_charge_locked(
     asaas = asaas_service or default_saas_asaas_service
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
 
+    if billing_type != "PIX":
+        raise HTTPException(409, "Modalidade indisponível para emissão de fatura da assinatura.")
+
     restaurant = (
         db.query(Restaurante)
         .filter(Restaurante.id == restaurant_id)
@@ -450,6 +464,9 @@ def _ensure_asaas_invoice_charge_locked(
             "message": "A cobrança só será gerada após a implantação e os dias grátis.",
         }
 
+    trial_end = utc(subscription.trial_ends_at)
+    if trial_end and trial_end > due_at:
+        due_at = trial_end
     early_window_start = due_at - dt.timedelta(days=NOTICE_LEAD_DAYS)
     if now < due_at and not (allow_early and now >= early_window_start):
         return {
@@ -469,6 +486,8 @@ def _ensure_asaas_invoice_charge_locked(
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(409, str(exc)) from exc
 
+    if not resolved_price.contract_protocol:
+        raise HTTPException(409, "É necessário vincular a condição comercial aceita antes de emitir a fatura.")
     invoice = ensure_subscription_invoice(
         db,
         restaurant_id=restaurant_id,
@@ -690,7 +709,7 @@ def reconcile_asaas_invoice_status(
     invoice = query.with_for_update().first()
     if invoice is None:
         return {"status": "no_invoice", "reconciled": False}
-    if invoice.status == "paid":
+    if invoice.status == "paid" and (invoice.provider != "asaas" or invoice.provider_status != "CONFIRMED"):
         return {
             "status": "approved",
             "invoiceId": invoice.id,

@@ -151,6 +151,8 @@ def _build_finance_snapshot(db, period: str) -> dict:
                 .filter(
                     DirectPixFeeInvoice.restaurante_id == tenant_id,
                     DirectPixFeeInvoice.status == 'paid',
+                    or_(DirectPixFeeInvoice.provider.is_(None), DirectPixFeeInvoice.provider != 'asaas',
+                        DirectPixFeeInvoice.provider_status == 'RECEIVED'),
                     DirectPixFeeInvoice.paid_at >= start,
                     DirectPixFeeInvoice.paid_at < end,
                 )
@@ -163,7 +165,9 @@ def _build_finance_snapshot(db, period: str) -> dict:
                 receipts += val
                 gateway_fees_total += fee_val
                 received_by_channel['pix'] += val
-                received_by_source['direct_pix_fees'] += val
+                base = Decimal(str(inv.subscription_amount or 0))
+                received_by_source['recurring_plans'] += base
+                received_by_source['direct_pix_fees'] += val - base
                 invoices['paid']['count'] += 1
                 invoices['paid']['amount'] += val
 
