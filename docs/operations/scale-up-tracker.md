@@ -10,7 +10,7 @@
 
 > Atualizado continuamente durante a execução das Waves 1 a 5 a partir de `origin/main`.
 
-**Retomada V5.1 (30/11/2026).** O Sandbox confirmou na rodada anterior a cobrança automática, o webhook e a renovação. A chave aleatória segue pendente e o painel retornou 504 no cadastro. O #1584 comprovou a recuperação sem callback usando a API do Sandbox e inclui um simulador testado localmente. Exigir QR dinâmico, jornada de pagamento entre duas contas Sandbox e estorno final antes de liberar produção. A tarifa do Pix dinâmico de produção continua a confirmar. Registrar separadamente código, testes simulados, homologação e deploy.
+**Retomada V5.1 (30/11/2026).** O Sandbox confirmou na rodada anterior a cobrança automática, o webhook e a renovação. A chave aleatória segue pendente e o painel retornou 504 no cadastro. O #1584 comprovou a recuperação sem callback usando a API do Sandbox e inclui um simulador testado localmente. Exigir QR dinâmico, jornada de pagamento entre duas contas Sandbox e estorno final antes de liberar produção. A tarifa do Pix dinâmico de produção continua a confirmar. Registrar separadamente código, testes simulados, homologação e deploy. A regra do fundador para V5.2 usa tarifas padrão na formação de preço. Promoções servem à comparação de custo e líquido, sem mudança no valor apresentado ou pactuado.
 
 ## Baseline Verificado vs Estado Pós-Scale Up (Métricas Observáveis)
 
