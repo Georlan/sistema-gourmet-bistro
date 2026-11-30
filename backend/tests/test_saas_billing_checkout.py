@@ -443,6 +443,44 @@ def test_legacy_upfront_pix_is_rejected_even_for_annual_contract(client_and_sess
         assert db.query(Restaurante).count() == 0
 
 
+@pytest.mark.parametrize(
+    ("prior_status", "payment_reference", "subscription_reference"),
+    [
+        ("pending", None, None),
+        ("ready", None, None),
+        ("failed", "legacy-pix-ref", None),
+        ("failed", None, "legacy-sub-ref"),
+    ],
+)
+def test_pix_selection_preserves_setup_during_provider_change(
+    client_and_session, monkeypatch, prior_status, payment_reference, subscription_reference
+):
+    client, Session = client_and_session
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "manual_pix")
+    protocol = _accept(client, "pro", "mensal")
+    with Session.begin() as db:
+        upsert_billing_setup(
+            db,
+            protocol=protocol,
+            provider="mercado_pago",
+            payment_method_type="pix",
+            status=prior_status,
+            provider_payment_method_reference=payment_reference,
+            provider_subscription_id=subscription_reference,
+        )
+
+    response = client.post(f"/api/contracts/{protocol}/billing/pix/select")
+
+    assert response.status_code == 409
+    with Session() as db:
+        setup = get_billing_setup(db, protocol)
+        assert setup.provider == "mercado_pago"
+        assert setup.status == prior_status
+        assert setup.provider_payment_method_reference == payment_reference
+        assert setup.provider_subscription_id == subscription_reference
+        assert db.query(Restaurante).count() == 0
+
+
 def test_pix_select_is_idempotent_after_activation(client_and_session):
     client, Session = client_and_session
     protocol = _accept(client, "pro", "mensal")

@@ -157,8 +157,17 @@ def select_contract_pix(protocol: str, request: Request, db: Session = Depends(g
     raw_cycle = str(acceptance.get("billing_cycle") or "mensal").strip().lower()
     canonical_cycle = "annual" if raw_cycle in {"annual", "anual"} else "monthly"
     existing = get_billing_setup(db, normalized_protocol)
-    if existing and existing.status in {"pending", "ready"} and existing.payment_method_type != "pix":
-        raise HTTPException(409, "Já existe outro meio financeiro em andamento. Cancele-o antes de selecionar Pix.")
+    if existing is not None:
+        has_external_payment = bool(
+            existing.provider_payment_method_reference or existing.provider_subscription_id
+        )
+        changing_setup = existing.provider != provider or existing.payment_method_type != "pix"
+        if has_external_payment or (changing_setup and existing.status in {"pending", "ready"}):
+            raise HTTPException(
+                409,
+                "Já existe uma configuração financeira para este contrato. "
+                "Concilie a tentativa anterior antes de selecionar outro Pix.",
+            )
 
     upsert_billing_setup(
         db,
