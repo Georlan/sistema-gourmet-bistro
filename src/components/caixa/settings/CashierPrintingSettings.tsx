@@ -4,7 +4,6 @@ import {
   Check,
   ChevronDown,
   Copy,
-  ExternalLink,
   Lock,
   RefreshCw,
   Smartphone,
@@ -72,11 +71,10 @@ export function CashierPrintingSettings({
   const [copiedMobileLink, setCopiedMobileLink] = useState(false);
 
   const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-  const isAndroidClient = /android/i.test(userAgent);
   const isIosClient = /iphone|ipad|ipod/i.test(userAgent)
     || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1 && /macintosh/i.test(userAgent));
 
-  const showMobilePrinterSetup = isAndroidClient || isIosClient;
+  const showMobilePrinterSetup = isIosClient;
 
   if (printingSettingsTab !== 'impressao') {
     return null;
@@ -113,10 +111,6 @@ export function CashierPrintingSettings({
 
       setMobileDeepLink(deepLink);
 
-      // Apenas Android suporta o app nativo Bluetooth Classic SPP via intent.
-      if (isAndroidClient) {
-        window.location.href = deepLink;
-      }
     } catch (err) {
       setMobileConnectError(err instanceof Error ? err.message : 'Falha ao gerar conexão.');
     } finally {
@@ -244,7 +238,7 @@ export function CashierPrintingSettings({
                         Conectar Celular ao KÔMA Print
                       </h4>
                       <p className="text-[11px] text-koma-muted leading-relaxed">
-                        Aponte a câmera do celular Android para o QR Code abaixo ou abra diretamente no app.
+                        Aponte a câmera do celular Android para o código abaixo.
                       </p>
                     </div>
 
@@ -253,15 +247,6 @@ export function CashierPrintingSettings({
                     </div>
 
                     <div className="flex flex-col gap-2 pt-1">
-                      {!isIosClient && (
-                        <a
-                          href={mobileDeepLink}
-                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer"
-                        >
-                          <ExternalLink size={15} />
-                          Abrir no KÔMA Print deste celular
-                        </a>
-                      )}
                       <button
                         type="button"
                         onClick={async () => {

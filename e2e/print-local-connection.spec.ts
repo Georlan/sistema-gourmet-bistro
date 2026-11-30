@@ -177,21 +177,63 @@ test('desktop hides mobile printer setup even at phone width', async ({ page }) 
   await capture(page, 'desktop-without-android');
 });
 
-test('Android keeps its connection action and reveals the guide on demand', async ({ page }) => {
+test('Android guides installation at the top without probing a desktop bridge', async ({ page }) => {
   await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/145.0 Mobile', 5);
-  const { writes } = await setup(page, 'denied');
-  await devicesDisclosure(page).click();
+  const { reads, writes } = await setup(page, 'prompt');
   const mobileSetup = page.getByRole('region', { name: mobilePrinterSetup });
   await expect(mobileSetup).toBeVisible();
-  await expect(mobileSetup.getByRole('button', { name: 'Conectar Celular', exact: true })).toBeVisible();
-  const bluetooth = mobileSetup.getByText('1. Parear Bluetooth', { exact: true });
-  await expect(bluetooth).toBeHidden();
-  await mobileSetup.getByText('Ver passos de configuração', { exact: true }).click();
-  await expect(bluetooth).toBeVisible();
+  await expect(mobileSetup.getByRole('button', { name: 'Já instalei. Vincular celular' })).toBeVisible();
+  const install = mobileSetup.getByRole('link', { name: 'Instalar pela Google Play' });
+  if (process.env.VITE_KOMA_PRINT_ANDROID_PLAY_ENABLED === 'true') {
+    await expect(install).toHaveAttribute('href', 'https://play.google.com/store/apps/details?id=br.com.koma.print.app');
+  } else {
+    await expect(install).toHaveCount(0);
+  }
+  await expect(page.getByText('Permita o acesso à impressora', { exact: true })).toHaveCount(0);
+  await expect(mobileSetup.getByText(/Pareie a térmica/)).toBeHidden();
+  await mobileSetup.getByText('Ajuda para instalar e imprimir', { exact: true }).click();
+  await expect(mobileSetup.getByText(/Pareie a térmica/)).toBeVisible();
+  expect(reads).toHaveLength(0);
   expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
-  await mobileSetup.getByText('Ver passos de configuração', { exact: true }).click();
+  await mobileSetup.getByText('Ajuda para instalar e imprimir', { exact: true }).click();
   await capture(page, 'android-compact');
 });
+
+for (const wrongTenant of [false, true]) {
+  test(`Android only opens a prepared link for the active restaurant (wrong tenant: ${wrongTenant})`, async ({ page }) => {
+    await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/145.0 Mobile', 5);
+    const { reads, writes } = await setup(page, 'denied');
+    await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
+      ...monitor, restaurante_id: 42,
+    } }));
+    await page.reload();
+    let registers = 0;
+    await page.route('**/api/print-agents/register', async route => {
+      registers++;
+      const body = route.request().postDataJSON();
+      expect(body.is_primary).toBe(false);
+      await route.fulfill({ json: { restaurante_id: wrongTenant ? 43 : 42,
+        agent_id: body.agent_id, agent_token: 'koma_synthetic_token', restaurant_name: 'Loja de teste' } });
+    });
+    const connect = page.getByRole('button', { name: 'Já instalei. Vincular celular' });
+    await expect(connect).toBeEnabled();
+    expect(writes.filter(url => url.includes('/print-agents/register'))).toHaveLength(0);
+    await connect.evaluate((e: HTMLButtonElement) => { e.click(); e.click(); });
+    if (wrongTenant) {
+      await expect(page.getByRole('alert').getByText(/O KÔMA não confirmou/)).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Abrir KÔMA Print' })).toHaveCount(0);
+    } else {
+      const launch = page.getByRole('link', { name: 'Abrir KÔMA Print' });
+      await expect(launch).toHaveAttribute('href', /^intent:\/\/connect\?.*tenant=42.*#Intent;scheme=koma-print;package=br\.com\.koma\.print\.app;/);
+      const ln = await launch.getAttribute('href');
+      const fallback = decodeURIComponent(ln?.match(/S\.browser_fallback_url=([^;]+)/)?.[1] ?? '');
+      expect(fallback).not.toContain('koma_synthetic_token');
+      expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('koma_synthetic_token');
+    }
+    expect(registers).toBe(1);
+    expect(reads).toHaveLength(0);
+  });
+}
 
 test('iPad with desktop user agent keeps the iOS guidance', async ({ page }) => {
   await emulatePrintDevice(page, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari/605.1.15', 5);
@@ -211,7 +253,7 @@ test('printing prioritizes status and queue, with optional settings collapsed', 
   await expect(queue.getByText('Nenhum trabalho aguardando')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Impressões de hoje' })).toBeVisible();
   await expect(page.getByRole('group', { name: 'Áreas de impressão' })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: mobilePrinterSetup })).toBeHidden();
+  await expect(page.getByRole('region', { name: mobilePrinterSetup })).toBeVisible();
   await capture(page, 'painel-fila');
   await devicesDisclosure(page).focus();
   await page.keyboard.press('Enter');
@@ -678,7 +720,7 @@ for (const [device, userAgent, platform] of [
       Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: { platform } });
     }, { userAgent, platform });
     await setup(page, 'denied');
-    await expect(page.getByText('Sem acesso à impressora neste aparelho', { exact: true })).toBeVisible();
+    await expect(page.getByText(device === 'Android' ? 'Impressão neste Android' : 'Sem acesso à impressora neste aparelho', { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'KÔMA Print para Windows', exact: true })).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Fila de impressão' })).toBeVisible();
   });

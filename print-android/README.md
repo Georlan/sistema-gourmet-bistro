@@ -52,6 +52,31 @@ Atualizações: o APK precisa ser atualizado para instalar mudanças do aplicati
 Alterações do texto da comanda no backend passam a valer para novos pedidos
 sem nova instalação.
 
+### Distribuição oficial e instalação sem suporte
+
+O caminho padrão é **Caixa → Configurações → Impressão** no próprio Android:
+**Instalar pela Google Play → Já instalei. Vincular celular → Abrir KÔMA Print**.
+A abertura exige um toque depois de gerar o vínculo; o Android pode bloquear
+a tentativa de abrir o app automaticamente depois de uma requisição.
+A loja é confirmada no app antes de salvar o vínculo. Não envie links de
+pareamento a clientes por mensagens.
+
+O botão de instalação fica desligado enquanto a listagem pública do pacote
+`br.com.koma.print.app` não for verificada. Para habilitar, publique via Play
+Console com chave de upload protegida e Play App Signing, valide o canal
+em uma conta Android comum e então ative
+`VITE_KOMA_PRINT_ANDROID_PLAY_ENABLED=true` no build do Caixa.
+Nunca use APK debug ou um link de arquivo de CI como download oficial.
+O vínculo abre o pacote do app e, se não abrir, o navegador retorna à
+configuração ou à Play Store quando o canal estiver habilitado.
+
+Aceite sem dados de produção: instalação do zero, atualização sobre build
+assinada anterior (sem perder vínculo/diário), Bluetooth sem permissão e
+liberado, impressora pareada/desconectada, papel, tela bloqueada, reinício,
+outra impressora principal preservada e confirmação de que repetir o toque
+não gera segundo vínculo. Use uma loja e fila isoladas. Registre modelo,
+versão Android, versão do app e confirmação do papel sem dados de pedidos.
+
 Sobre o APK de CI: app-debug.apk é um build de teste. A assinatura debug
 pode mudar entre runners do GitHub e impedir atualização sobre outra build.
 Não desinstale um agente com trabalhos pendentes: reconcilie a fila antes de
