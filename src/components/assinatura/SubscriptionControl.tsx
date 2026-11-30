@@ -1,85 +1,196 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { CheckCircle2, ExternalLink, RefreshCw, ShieldAlert } from 'lucide-react';
 import { API_BASE_URL } from '../../config/api';
 import { getOperatorAccessToken } from '../../utils/authSession';
 
-type Subscription = {
+type CurrentInvoice = {
+  id: string;
+  period: string;
   status: string;
-  billingCycle?: 'monthly' | 'annual' | 'mensal' | 'anual' | null;
-  paymentMethodType?: 'credit_card' | 'pix' | 'account_money' | 'pix_automatic' | null;
-  paidUntil: string | null;
-  trialEndsAt: string | null;
-  trialStartsAfterSetup?: boolean;
-  canCancel: boolean;
+  provider?: string | null;
+  providerStatus?: string | null;
+  hostedInvoiceUrl?: string | null;
+  amount: string;
+  dueAt?: string | null;
+  paidAt?: string | null;
 };
 
-type PixCharge = {
+type Subscription = {
   status: string;
+  provider?: string | null;
+  billingCycle?: 'monthly' | 'annual' | 'mensal' | 'anual' | null;
+  paymentMethodType?: 'credit_card' | 'pix' | 'account_money' | 'pix_automatic' | 'boleto' | 'hosted_invoice' | null;
+  paidUntil: string | null;
+  trialEndsAt: string | null;
+  graceUntil?: string | null;
+  trialStartsAfterSetup?: boolean;
+  canCancel: boolean;
+  planLabel?: string | null;
+  expectedAmount?: string | null;
+  isFounder?: boolean;
+  priceConflict?: string | null;
+  currentInvoice?: CurrentInvoice | null;
+};
+
+type ChargePayload = {
+  invoiceId?: string;
+  status: string;
+  provider?: string;
+  providerStatus?: string;
+  paymentId?: string | null;
+  externalReference?: string | null;
+  hostedInvoiceUrl?: string | null;
   amount?: string;
   dueAt?: string | null;
+  paidAt?: string | null;
   qrCode?: string | null;
   qrCodeBase64?: string | null;
   ticketUrl?: string | null;
   expiresAt?: string | null;
   paidUntil?: string | null;
+  planLabel?: string | null;
+  isFounder?: boolean;
   message?: string;
 };
+
+type AccessPolicy = {
+  delinquency?: {
+    restricted: boolean;
+    restricted_scopes: string[];
+    preserved_scopes: string[];
+  };
+};
+
+const brl = (raw?: string | null) => {
+  if (!raw) return '';
+  const n = Number(raw);
+  return Number.isFinite(n) ? n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : raw;
+};
+
+const brtDate = (raw?: string | null) =>
+  raw ? new Date(raw).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '';
 
 export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   const token = accessToken || getOperatorAccessToken();
   const [subscription, setSubscription] = useState<Subscription | null>(null);
-  const [pixCharge, setPixCharge] = useState<PixCharge | null>(null);
-  const [pixBusy, setPixBusy] = useState(false);
+  const [accessPolicy, setAccessPolicy] = useState<AccessPolicy | null>(null);
+  const [charge, setCharge] = useState<ChargePayload | null>(null);
+  const [chargeBusy, setChargeBusy] = useState(false);
+  const [statusBusy, setStatusBusy] = useState(false);
   const [pixCopied, setPixCopied] = useState(false);
+  const [cpfCnpj, setCpfCnpj] = useState('');
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
-  const loadPix = async () => {
+  const loadSubscription = useCallback(async (signal?: AbortSignal) => {
     if (!token) return;
-    setPixBusy(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/subscription/pix`, {
-        method: 'POST',
+      const [subRes, policyRes] = await Promise.all([
+        fetch(`${API_BASE_URL}/api/subscription`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal,
+        }),
+        fetch(`${API_BASE_URL}/api/subscription/access-policy`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal,
+        }),
+      ]);
+      if (subRes.ok) {
+        const data = await subRes.json();
+        setSubscription((data?.subscription as Subscription | null) ?? null);
+      }
+      if (policyRes.ok) {
+        setAccessPolicy(await policyRes.json());
+      }
+    } catch {
+      /* Preserve existing controls when network check is unavailable. */
+    }
+  }, [token]);
+
+  // Nunca criar cobrança automaticamente ao montar a aba.
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadSubscription(controller.signal);
+    return () => controller.abort();
+  }, [loadSubscription]);
+
+  const requestCharge = async (allowEarly = true) => {
+    if (!token) return;
+    setChargeBusy(true);
+    setErrorMsg('');
+    setNotice('');
+    try {
+      const useAsaas = subscription?.provider === 'asaas';
+      const endpoint = useAsaas ? '/api/subscription/asaas/charge' : '/api/subscription/pix';
+      const init: RequestInit = useAsaas
+        ? {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              billing_type: 'PIX',
+              allow_early: allowEarly,
+              ...(cpfCnpj.trim() ? { payer_cpf_cnpj: cpfCnpj.trim() } : {}),
+            }),
+          }
+        : {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+          };
+
+      const response = await fetch(`${API_BASE_URL}${endpoint}`, init);
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(typeof data?.detail === 'string' ? data.detail : 'Não foi possível obter a cobrança.');
+      }
+      setCharge(data);
+      if (data?.status === 'approved') {
+        setNotice('Pagamento confirmado pelo provedor. Seu período contratado já foi atualizado.');
+        await loadSubscription();
+      }
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : 'Não foi possível obter a cobrança.');
+    } finally {
+      setChargeBusy(false);
+    }
+  };
+
+  const verifyPaymentStatus = async () => {
+    if (!token) return;
+    setStatusBusy(true);
+    setErrorMsg('');
+    try {
+      const invoiceParam = charge?.invoiceId || subscription?.currentInvoice?.id;
+      const query = invoiceParam ? `?invoice_id=${encodeURIComponent(invoiceParam)}` : '';
+      const response = await fetch(`${API_BASE_URL}/api/subscription/asaas/status${query}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) {
-        throw new Error(typeof data?.detail === 'string' ? data.detail : 'Não foi possível gerar o Pix.');
+        throw new Error(typeof data?.detail === 'string' ? data.detail : 'Não foi possível consultar o status agora.');
       }
-      setPixCharge(data);
-      if (data?.status === 'approved' && data?.paidUntil) {
-        setSubscription(previous => previous ? { ...previous, status: 'active', paidUntil: data.paidUntil } : previous);
+      if (data?.status === 'approved') {
+        setCharge(prev => (prev ? { ...prev, ...data, status: 'approved' } : data));
+        setNotice('Pagamento confirmado! As permissões e o novo ciclo já estão ativos.');
+        await loadSubscription();
+      } else {
+        setNotice('Pagamento ainda não compensado no provedor. Assim que o webhook ou a consulta confirmar, o acesso será atualizado.');
       }
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'Não foi possível gerar o Pix.');
+      setErrorMsg(error instanceof Error ? error.message : 'Erro ao consultar confirmação.');
     } finally {
-      setPixBusy(false);
+      setStatusBusy(false);
     }
   };
 
-  useEffect(() => {
-    if (!token) return;
-    const controller = new AbortController();
-    fetch(`${API_BASE_URL}/api/subscription`, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: controller.signal,
-    })
-      .then(async response => {
-        if (!response.ok) return;
-        const next = (await response.json()).subscription as Subscription | null;
-        setSubscription(next);
-        if (next?.paymentMethodType === 'pix' && next.status !== 'canceled') void loadPix();
-      })
-      .catch(() => { /* Other account controls remain available. */ });
-    return () => controller.abort();
-    // loadPix intentionally uses the same stable access token resolved above.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
-
   const copyPix = async () => {
-    if (!pixCharge?.qrCode) return;
+    if (!charge?.qrCode) return;
     try {
-      await navigator.clipboard.writeText(pixCharge.qrCode);
+      await navigator.clipboard.writeText(charge.qrCode);
       setPixCopied(true);
       window.setTimeout(() => setPixCopied(false), 1500);
     } catch {
@@ -89,6 +200,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
 
   const cancel = async () => {
     setBusy(true);
+    setErrorMsg('');
     try {
       const response = await fetch(`${API_BASE_URL}/api/subscription/cancel`, {
         method: 'POST',
@@ -98,12 +210,12 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
       if (!response.ok) {
         throw new Error(typeof data.detail === 'string' ? data.detail : 'Não foi possível cancelar. Tente novamente.');
       }
-      setSubscription(previous => previous ? { ...previous, status: 'canceled', canCancel: false } : null);
-      setPixCharge(null);
+      setSubscription(previous => (previous ? { ...previous, status: 'canceled', canCancel: false } : null));
+      setCharge(null);
       setConfirm(false);
       setNotice(data.message);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'Não foi possível cancelar.');
+      setErrorMsg(error instanceof Error ? error.message : 'Não foi possível cancelar.');
     } finally {
       setBusy(false);
     }
@@ -112,118 +224,221 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   if (!subscription) return null;
 
   const setupPending = Boolean(subscription.trialStartsAfterSetup);
+  const isAnnual = ['annual', 'anual'].includes(String(subscription.billingCycle || '').toLowerCase());
   const isPix = subscription.paymentMethodType === 'pix';
-  const isAnnualPix = isPix && ['annual', 'anual'].includes(String(subscription.billingCycle || '').toLowerCase());
-  const isCanceled = subscription.status === 'canceled';
+  const isAnnualPix = isPix && isAnnual;
   const pixPeriodLabel = isAnnualPix ? 'anuidade' : 'mensalidade';
-  const summary = isCanceled
-    ? 'Renovação cancelada.'
-    : setupPending
-      ? 'Seus 7 dias grátis ainda não começaram.'
-      : isPix
-        ? isAnnualPix
-          ? 'Pagamento anual por Pix.'
-          : 'Pagamento mensal por Pix.'
-        : subscription.canCancel
-          ? 'Cobrança recorrente autorizada.'
-          : 'Sem renovação automática.';
+  const isCanceled = subscription.status === 'canceled';
+  const isRestricted = Boolean(accessPolicy?.delinquency?.restricted);
+  const currentInv = subscription.currentInvoice;
+  const hostedUrl = charge?.hostedInvoiceUrl || charge?.ticketUrl || currentInv?.hostedInvoiceUrl;
 
   return (
-    <section className="my-5 rounded-xl border border-koma-border p-4 text-sm">
-      <h2 className="font-bold">Sua assinatura</h2>
-      <p className="my-2">
-        {summary}{' '}
-        {setupPending
-          ? 'Conclua os 4 itens essenciais da implantação. Depois disso, a equipe KÔMA revisa, libera a operação e inicia o período grátis.'
-          : subscription.paidUntil
-            ? `Período vigente até ${new Date(subscription.paidUntil).toLocaleDateString('pt-BR')}.`
-            : ''}
-      </p>
-      {setupPending && !isCanceled && (
-        <p className="mb-3 text-xs text-koma-muted">
-          Enquanto você configura dados, horários e cardápio, nenhum dia do trial é consumido e nenhuma cobrança Pix é criada.
-        </p>
-      )}
+    <section
+      data-testid="subscription-control-panel"
+      className="my-4 rounded-2xl border border-koma-border bg-koma-panel p-5 text-sm text-koma-foreground space-y-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-serif text-base font-bold">Sua assinatura e cobranças</h3>
+            {subscription.isFounder && (
+              <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                KÔMA Founders
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-xs text-koma-muted">
+            {subscription.planLabel ? `${subscription.planLabel} · ` : ''}
+            {subscription.expectedAmount ? `${brl(subscription.expectedAmount)} / ${isAnnual ? 'ano' : 'mês'} · ` : ''}
+            {isCanceled
+              ? 'Renovação cancelada.'
+              : setupPending
+                ? 'Período grátis ainda não iniciado (aguardando implantação).'
+                : subscription.paidUntil
+                  ? `Período vigente até ${brtDate(subscription.paidUntil)}.`
+                  : ''}
+            {subscription.graceUntil && subscription.status === 'past_due'
+              ? ` Tolerância até ${brtDate(subscription.graceUntil)}.`
+              : ''}
+          </p>
+        </div>
+
+        {!isCanceled && !setupPending && !subscription.priceConflict && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={chargeBusy}
+              onClick={() => void requestCharge(true)}
+              className="min-h-11 rounded-xl koma-btn-success px-4 text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+            >
+              {chargeBusy ? 'Gerando cobrança…' : 'Ver ou pagar cobrança'}
+            </button>
+            {(charge?.invoiceId || currentInv?.provider === 'asaas') && currentInv?.status !== 'paid' && (
+              <button
+                type="button"
+                disabled={statusBusy}
+                onClick={() => void verifyPaymentStatus()}
+                className="min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-koma-border bg-koma-raised px-3 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${statusBusy ? 'animate-spin' : ''}`} />
+                Verificar confirmação
+              </button>
+            )}
+          </div>
+        )}
+      </div>
 
       {isPix && !isCanceled && (
-        <p className="mb-3 text-xs text-koma-muted">
+        <p className="text-xs text-koma-muted">
           {isAnnualPix
             ? 'No plano anual, um único Pix do valor anual é gerado depois dos 7 dias grátis e quita os próximos 12 meses.'
             : 'No plano mensal, cada vencimento gera um novo QR Code/Pix Copia e Cola.'}
         </p>
       )}
 
-      {isPix && !isCanceled && pixCharge && (
-        <div className="my-4 rounded-xl border border-koma-border p-4">
-          {pixCharge.status === 'not_due' ? (
-            <p>
-              {pixCharge.message || 'Ainda não há Pix para pagar.'}
-              {pixCharge.dueAt ? ` Próxima cobrança em ${new Date(pixCharge.dueAt).toLocaleDateString('pt-BR')}.` : ''}
+      {subscription.priceConflict && (
+        <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs">
+          <strong>Emissão automática pausada:</strong> {subscription.priceConflict}
+        </div>
+      )}
+
+      {isRestricted && (
+        <div role="status" className="flex items-start gap-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs">
+          <ShieldAlert className="h-4 w-4 shrink-0 text-rose-500 mt-0.5" />
+          <div>
+            <strong>Recursos restringidos por atraso além da carência:</strong> novas vendas, campanhas de cupons e metas estão temporariamente bloqueadas até a quitação. Pedidos já recebidos, fechamento de caixa, histórico e esta tela continuam funcionando normalmente.
+          </div>
+        </div>
+      )}
+
+      {currentInv && currentInv.status === 'paid' && !charge && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+            Fatura {currentInv.period} quitada ({brl(currentInv.amount)})
+            {currentInv.paidAt ? ` em ${brtDate(currentInv.paidAt)}` : ''}.
+          </span>
+          {currentInv.hostedInvoiceUrl && (
+            <a href={currentInv.hostedInvoiceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline">
+              Ver comprovante <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
+        </div>
+      )}
+
+      {subscription.provider === 'asaas' && !isCanceled && !setupPending && !charge && (
+        <div className="flex flex-wrap items-end gap-2 text-xs">
+          <label className="block">
+            <span className="block text-koma-muted mb-1">CPF ou CNPJ do pagador (caso seja a primeira cobrança no Asaas)</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={cpfCnpj}
+              onChange={e => setCpfCnpj(e.target.value)}
+              placeholder="Somente números"
+              className="min-h-10 rounded-lg border border-koma-border bg-koma-page px-3 py-1.5 text-xs"
+            />
+          </label>
+        </div>
+      )}
+
+      {!isCanceled && charge && (
+        <div className="rounded-xl border border-koma-border bg-koma-page p-4 space-y-3">
+          {charge.status === 'not_due' ? (
+            <p className="text-xs">
+              {charge.message || 'Ainda não há cobrança disponível.'}
+              {charge.dueAt ? ` Próximo vencimento em ${brtDate(charge.dueAt)}.` : ''}
             </p>
-          ) : pixCharge.status === 'approved' ? (
-            <p>Pix confirmado. {isAnnualPix ? 'Os próximos 12 meses estão quitados.' : 'Seu período mensal pago foi atualizado.'}</p>
+          ) : charge.status === 'approved' ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-4 w-4" />
+                Pagamento confirmado. Período atualizado{charge.paidUntil ? ` até ${brtDate(charge.paidUntil)}` : ''}.
+              </span>
+              {hostedUrl && (
+                <a href={hostedUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline">
+                  Abrir comprovante <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
           ) : (
             <div className="space-y-3">
-              <div>
-                <strong>Pix da {pixPeriodLabel}</strong>
-                {pixCharge.amount && <p>Valor: R$ {pixCharge.amount.replace('.', ',')}</p>}
-                <p className="text-xs text-koma-muted">Leia com qualquer banco/PSP compatível com Pix ou use o Copia e Cola.</p>
-                {isAnnualPix && <p className="text-xs text-koma-muted">Após a confirmação, este pagamento cobre 12 meses de assinatura.</p>}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <strong>Pix da {pixPeriodLabel}</strong>
+                  {charge.amount && <p className="text-sm font-bold mt-0.5">{brl(charge.amount)}</p>}
+                  {charge.dueAt && <p className="text-xs text-koma-muted">Vencimento: {brtDate(charge.dueAt)}. Pagamento antecipado preserva integralmente os dias grátis restantes.</p>}
+                </div>
+                {hostedUrl && (
+                  <a
+                    href={hostedUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="min-h-10 inline-flex items-center gap-1.5 rounded-lg border border-koma-border bg-koma-raised px-3 text-xs font-semibold"
+                  >
+                    Abrir fatura hospedada <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                )}
               </div>
-              {pixCharge.qrCodeBase64 && (
+              {charge.qrCodeBase64 && (
                 <img
-                  src={`data:image/png;base64,${pixCharge.qrCodeBase64}`}
-                  alt={`QR Code Pix da ${pixPeriodLabel} KÔMA`}
-                  className="h-52 w-52 rounded-lg bg-white p-2"
+                  src={`data:image/png;base64,${charge.qrCodeBase64}`}
+                  alt="QR Code Pix da assinatura KÔMA"
+                  className="h-48 w-48 rounded-lg bg-white p-2"
                 />
               )}
-              {pixCharge.qrCode && (
+              {charge.qrCode && (
                 <div>
                   <textarea
                     readOnly
-                    value={pixCharge.qrCode}
+                    value={charge.qrCode}
                     aria-label="Pix Copia e Cola"
-                    className="min-h-24 w-full rounded border border-koma-border bg-transparent p-2 text-xs"
+                    className="min-h-20 w-full rounded border border-koma-border bg-koma-panel p-2 text-xs font-mono"
                   />
-                  <button type="button" className="mt-2 underline" onClick={() => void copyPix()}>
+                  <button type="button" className="mt-2 text-xs underline cursor-pointer" onClick={() => void copyPix()}>
                     {pixCopied ? 'Código Pix copiado' : 'Copiar Pix Copia e Cola'}
                   </button>
                 </div>
               )}
-              {pixCharge.expiresAt && <p className="text-xs text-koma-muted">Este QR expira em {new Date(pixCharge.expiresAt).toLocaleString('pt-BR')}.</p>}
-              {pixCharge.ticketUrl && <a className="underline" href={pixCharge.ticketUrl} target="_blank" rel="noreferrer">Abrir instruções do Pix</a>}
+              {charge.expiresAt && (
+                <p className="text-xs text-koma-muted">Expiração do QR: {new Date(charge.expiresAt).toLocaleString('pt-BR')}.</p>
+              )}
             </div>
           )}
         </div>
       )}
 
-      {isPix && !isCanceled && !setupPending && (!pixCharge || (pixCharge.status !== 'pending' && pixCharge.status !== 'in_process')) && (
-        <button className="mb-3 underline" disabled={pixBusy} onClick={() => void loadPix()}>
-          {pixBusy ? 'Verificando Pix…' : 'Atualizar cobrança Pix'}
-        </button>
-      )}
-
       {subscription.canCancel && (!confirm ? (
-        <button className="underline" onClick={() => setConfirm(true)}>Cancelar renovação</button>
+        <button type="button" className="text-xs underline text-koma-muted hover:text-koma-foreground cursor-pointer" onClick={() => setConfirm(true)}>
+          Cancelar renovação
+        </button>
       ) : (
-        <div>
+        <div className="rounded-xl border border-koma-border bg-koma-page p-3 space-y-2 text-xs">
           <p>
             Confirme para interromper as próximas cobranças.
             {setupPending
               ? ' Como o trial ainda não começou, nenhum dia grátis será perdido.'
-              : ' O acesso permanece até o fim do período vigente. Isso não solicita reembolso de cobranças anteriores.'}
+              : ' O acesso permanece até o fim do período vigente.'}
           </p>
-          <button
-            className="mt-2 rounded border border-koma-border px-3 py-2"
-            disabled={busy}
-            onClick={() => void cancel()}
-          >
-            {busy ? 'Cancelando…' : 'Confirmar cancelamento'}
-          </button>
-          <button className="ml-3" disabled={busy} onClick={() => setConfirm(false)}>Manter assinatura</button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="rounded-lg border border-koma-border px-3 py-1.5 font-semibold cursor-pointer"
+              disabled={busy}
+              onClick={() => void cancel()}
+            >
+              {busy ? 'Cancelando…' : 'Confirmar cancelamento'}
+            </button>
+            <button type="button" className="px-3 py-1.5 cursor-pointer" disabled={busy} onClick={() => setConfirm(false)}>
+              Manter assinatura
+            </button>
+          </div>
         </div>
       ))}
-      {notice && <p role="status" className="mt-2">{notice}</p>}
+
+      {errorMsg && <p role="alert" className="text-xs text-rose-500">{errorMsg}</p>}
+      {notice && <p role="status" className="text-xs text-emerald-700 dark:text-emerald-300">{notice}</p>}
     </section>
   );
 }

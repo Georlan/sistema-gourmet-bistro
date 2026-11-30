@@ -17,15 +17,21 @@ um manifesto fechado de arquivos e publica **somente**:
 
 - `KOMA-print-agent.zip` (instaladores e agente executável)
 - `KOMA-print-agent.zip.sha256` (verificação de integridade)
+- `windows-release.json` (metadados da versão assinados e vinculados ao SHA-256)
 
 A equipe deve configurar `KOMA_PRINT_AGENT_DISTRIBUTION_REPO` como `OWNER/REPO`
 de um repositório público realmente criado, e
 `KOMA_PRINT_AGENT_DISTRIBUTION_TOKEN` com permissão **Contents: write
 somente no repositório público de distribuição**, preferencialmente no
-environment `print-agent-public-release`. Nenhum token é enviado ao cliente.
+environment `print-agent-public-release`. Nenhum token é enviado ao cliente. Para habilitar a distribuição Windows,
+configure também a chave RSA privada em `KOMA_PRINT_AGENT_SIGNING_KEY` e a
+chave pública correspondente em `KOMA_PRINT_AGENT_SIGNING_PUBLIC_KEY`.
+A chave privada nunca entra no ZIP nem no frontend. Veja
+[distribuição Windows](../docs/engineering/print-windows-distribution.md).
 Veja `docs/operations/private-repository-cutover.md`.
 
-**O repositório público ainda precisa ser criado e a primeira release
+**O repositório dedicado [Georlan/koma-print-distribution](https://github.com/Georlan/koma-print-distribution)
+foi criado sem o código do SaaS. A primeira release ainda precisa ser aprovada,
 publicada e validada antes de privar o projeto principal.** Até lá, o
 workflow interno `Print agent` produz um ZIP que só pode ser baixado por
 alguém com acesso ao repositório. Não confundir artefatos privados de Actions
@@ -38,13 +44,34 @@ Não usar o antigo `raw.githubusercontent.com/Georlan/sistema-gourmet-bistro`.
 
 Os instaladores executam **apenas a partir do ZIP completo extraído**.
 A atualização não apaga o pareamento.
-A versão 2026.11.24.1 identifica o build nas requisições HTTP (inclusive 401)
+A versão do agente identifica o build nas requisições HTTP (inclusive 401)
 e preserva o código de saída de pareamento também pelo atalho legado `agent.py`.
 Agentes já instalados precisam de atualização local; um deploy do SaaS não
 substitui os arquivos do serviço. Em caso de autorização recusada, use
 **Preparar impressão** para parear novamente somente o computador afetado. Nunca divulgar
 `config.json`, `credentials.json`, ZIP de código completo do SaaS nem
 credenciais ou tokens de GitHub.
+
+## Ver o estado neste computador
+
+Com uma versão que inclua esta tela e o serviço ligado, abra
+`http://127.0.0.1:17654/agent/status`. Se a primeira porta estiver ocupada,
+use a porta informada no log da ponte local. A tela reutiliza essa ponte e
+não consulta o KÔMA: usa o último estado registrado pelo próprio agente.
+A fila e **Imprimir teste** continuam no Caixa do KÔMA, não na tela local.
+
+Se a página não abrir, consulte o último estado pelo terminal, a partir da
+pasta da instalação, com o Python do agente:
+
+- Linux: `.venv/bin/python main.py --status`
+- Windows (PowerShell): `& .\.venv\Scripts\python.exe .\main.py --status`
+
+Use `--status-json` para automação local. O comando só lê o estado; não
+inicia serviço, não usa credenciais, não conecta impressora e não dispara
+impressão. “Conectado” pede um sinal confirmado recente; não confirma
+disponibilidade física do papel. Sem sinal recente, o estado é desconhecido,
+não uma fila vazia. O modo de teste é identificado como tal. Nenhum token,
+endereço de impressora ou conteúdo de pedido é gravado neste relatório.
 
 ## Instalação no Linux
 
@@ -57,7 +84,15 @@ Extraia o ZIP e execute a partir da pasta que contém `print-agent/`:
 bash print-agent/install-linux.sh
 ```
 
-Para atualizar com um **novo ZIP** extraído:
+Para atualizar, use um **ZIP com suporte a Linux** e faça a troca numa janela de
+manutenção com a fila vazia e nenhuma impressão em andamento. O instalador
+recusa a troca se o serviço ainda estiver rodando; não force seu encerramento.
+
+```bash
+systemctl --user stop koma-print-agent.service
+```
+
+Extraia o novo pacote e execute:
 
 ```bash
 bash print-agent/install-linux.sh --update
@@ -71,8 +106,27 @@ bash print-agent/install-linux.sh --uninstall
 
 O instalador cria um virtualenv dedicado em
 `~/.local/share/koma-print-agent`, registra o serviço e preserva
-credenciais/configuração durante atualizações. `--purge` apaga esses dados
-locais e só deve ser usado quando isso for realmente solicitado.
+credenciais, configuração e journal durante atualizações. O novo código e
+as dependências são preparados fora da cópia em uso. A nova versão só
+consome a fila depois de confirmar o acesso ao KÔMA e gravar a decisão de
+ativação. Antes disso, o serviço candidato não anuncia presença, não executa
+comandos de hardware e não toca na fila ou no journal. Se o instalador
+for interrompido antes da decisão, o systemd aciona a recuperação local
+na próxima inicialização do serviço. A recuperação fica separada do
+processo de impressão: não acessa a rede, o journal ou as impressoras e
+não força a parada de um agente anterior. Em uma primeira instalação
+interrompida, o serviço incompleto é retirado sem apagar o pareamento;
+execute o instalador novamente. Após a decisão, uma reinicialização
+preserva a nova versão e o mesmo journal, sem reimprimir trabalhos incertos.
+
+Se a preparação falhar antes da troca, a versão anterior continua
+disponível; caso você já a tenha parado, pode iniciá-la com
+`systemctl --user start koma-print-agent.service`.
+
+O runtime ativo fica em `~/.local/share/koma-print-agent/current`. Para
+diagnóstico, use o Python do runtime ativo com `main.py --status`. A opção
+`--purge` apaga os dados locais e só deve ser usada quando isso for
+realmente solicitado.
 
 ### Bluetooth no Linux
 
@@ -100,7 +154,19 @@ INSTALAR-KOMA-WINDOWS.cmd
 ```
 
 Para atualizar, obtenha o **ZIP da versão nova**, extraia todo o conteúdo
-em pasta própria e execute `ATUALIZAR-KOMA-WINDOWS.cmd`.
+em pasta própria e abra o mesmo `INSTALAR-KOMA-WINDOWS.cmd`. O instalador
+reconhece o agente anterior, mantém configuração, pareamento e diário local e
+confirma a nova versão pelo sinal de conexão. Não é necessário desinstalar.
+`ATUALIZAR-KOMA-WINDOWS.cmd` continua disponível para compatibilidade.
+
+Se o Agendador mostrar que o agente está executando ou enfileirado, o
+instalador mantém o anterior. Ele não pode provar se um cupom acabou de entrar
+na impressora. A tarefa “Pronta” ou “Desabilitada” diz apenas que o processo
+local não está executando; não comprova que a fila do KÔMA está drenada.
+Confira a fila no Caixa, atualize fora da operação e não finalize a tarefa
+à força. Se o agente permanecer ativo, peça uma parada segura ao suporte e
+só depois abra o mesmo instalador.
+
 Para desinstalar preservando o pareamento, execute
 `DESINSTALAR-KOMA-WINDOWS.cmd`. Não faça `irm ... | iex` nem baixe
 arquivos da branch `main` por URL pública.
@@ -157,7 +223,9 @@ Depois de instalar, execute no PowerShell:
 
 ```powershell
 & "$env:LOCALAPPDATA\KomaPrintAgent\check-windows.ps1"
-& "$env:LOCALAPPDATA\KomaPrintAgent\.venv\Scripts\python.exe" "$env:LOCALAPPDATA\KomaPrintAgent\hardware_preflight.py" --report "$env:TEMP\koma-hardware-preflight.json"
+$task = Get-ScheduledTask -TaskName KomaPrintAgent
+$runtimeDir = Split-Path -Parent $task.Actions[0].Execute
+& (Join-Path $runtimeDir "python.exe") "$env:LOCALAPPDATA\KomaPrintAgent\hardware_preflight.py" --report "$env:TEMP\koma-hardware-preflight.json"
 ```
 
 O diagnóstico mostra tarefa, fila memorizada e impressora padrão. O preflight
@@ -281,3 +349,19 @@ Rotas usadas pelo agente:
 
 As rotas legadas `GET /jobs/next` e `POST /jobs/{id}/claim` permanecem
 disponíveis durante a atualização de instalações antigas.
+
+### Confirmação de ativação e interrupção no Windows
+
+O instalador aguarda até 75 segundos por um heartbeat reconhecido pelo KÔMA,
+com a versão exata do pacote e horário posterior ao início da tarefa. Ver
+a tarefa como “Em execução” por si só não comprova a atualização. Isso
+também não confirma saída em papel.
+
+Se falhar e a nova tarefa estiver ociosa, o instalador tenta restaurar a
+tarefa e os arquivos anteriores sem mexer em configuração ou journal.
+Se a tarefa ainda puder estar consumindo a fila, ou se o instalador for
+interrompido durante a troca, o marcador local
+`.activation-pending.json` impede outra instalação por cima. Preserve o
+estado e os backups locais e procure o suporte. Não apague o marcador,
+não force a parada do agente em produção e não reenvie cupons de aceite
+incerto. Não há promessa de rollback automático após queda abrupta.

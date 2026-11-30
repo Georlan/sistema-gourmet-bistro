@@ -110,3 +110,14 @@ Revisar este ROPA quando ocorrer qualquer um dos eventos abaixo:
 - mudança relevante na coleta do cardápio;
 - nova finalidade de marketing ou perfilamento;
 - incidente que revele tratamento não documentado.
+
+## 9. Revisão Billing V5, telemetria e IA
+
+| Tratamento e estado | Dados, finalidade e papel a verificar | Evidência que falta |
+|---|---|---|
+| Asaas, adaptador SaaS integrado e ativação comercial pendente | Representante/pagador, nome, e-mail, CPF/CNPJ quando exigido, referência, valor e estados de cobrança. KÔMA administra sua própria assinatura. Asaas tem atribuições próprias conforme o serviço. Acesso da equipe financeira por função. | Contrato da conta, papéis por finalidade, regiões e subprocessadores, prazos de retenção, extrato de teste, procedimento de direitos e exclusão aplicável. |
+| PostHog, integração presente em `src/analytics/posthog.ts` | Eventos operacionais, propriedades de grupo/identidade e erros. Código configura filtragem de campos pessoais, autocaptura de cliques desativada e persistência em cookie/armazenamento local. | Captura de rede por superfície e escolha do usuário, projeto/região, retenção efetiva, acesso e exportação/exclusão de identidade. Privacidade deve documentar a base legal por finalidade. |
+| Ferramentas de IA usadas pela equipe | Nesta revisão, Antigravity recebeu um recorte de código de integração. Documentar por ferramenta dados enviados, finalidade de assistência, titular da conta e controles. A IA operacional de restaurante exige inventário por fluxo. | Identificar contas e fornecedores realmente ativos, contratos de tratamento, região, treinamento/retenção e acesso. Verificar mensageria e transcrição separadamente. |
+| Infraestrutura, mensageria e pagamentos | Railway e Supabase constam no ambiente. Cloudflare entrega o frontend. Há configuração de Evolution, Resend, Mercado Pago e PagBank. Registrar cada serviço apenas nos fluxos em que efetivamente trata dados. | Arquivar DPA e anexos correspondentes à conta, evidência de configuração, lista de subprocessadores e mecanismo internacional por fluxo. Apurar também Google Fonts, Sentry e integrações opcionais conforme o carregamento efetivo. |
+
+O responsável por privacidade deve registrar origem, recebedor, papel, acesso, região, prazo e prova de descarte para cada fluxo acima. Para registros de acesso, verificar a aplicabilidade do art. 15 do Marco Civil e o prazo de seis meses no enquadramento previsto. Dados de pedidos, conteúdo de mensagens e backups exigem prazos próprios.

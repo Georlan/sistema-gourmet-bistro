@@ -25,12 +25,14 @@ import {
   getSubscriptionPlan,
   FeatureComparisonRow,
   ANNUAL_DISCOUNT_RATE,
+  ONBOARDING_OFFER,
   formatCurrency,
   formatPercentage,
   getSubscriptionPricing
 } from '../../config/subscriptionPlans';
 import { KOMA_LANDING_CONFIG } from '../../landing/config/landingConfig';
 import { ContractDocumentsPanel } from './ContractDocumentsPanel';
+import { CommercialModulesCatalog } from './CommercialModulesCatalog';
 
 interface AssinaturaPixTabProps {
   currentPlanId: SubscriptionPlanId;
@@ -166,6 +168,7 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
       {/* 2. SUB-ABA 1: MEU PLANO & CONSUMO DO MÊS */}
       {activeSubTab === 'meu_plano' && (
         <div className="space-y-6 animate-fade-in">
+          <SubscriptionControl />
           {/* RESUMO COMPACTO DO PLANO ATUAL */}
           <div className="bg-koma-panel border border-koma-border p-5 rounded-3xl space-y-4 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-koma-border pb-4">
@@ -227,7 +230,9 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
         </div>
       )}
 
-      {activeSubTab === 'contrato_documentos' && <><SubscriptionControl /><ContractDocumentsPanel /></>}
+      {(activeSubTab === 'meu_plano' || activeSubTab === 'planos_upgrade') && <CommercialModulesCatalog />}
+
+      {activeSubTab === 'contrato_documentos' && <ContractDocumentsPanel />}
 
       {/* 3. SUB-ABA 2: PLANOS & UPGRADE */}
       {activeSubTab === 'planos_upgrade' && (
@@ -260,7 +265,7 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
               customVariants={revealVariants}
               className="text-xs text-koma-subtle"
             >
-              Sem taxa de implantação e sem add-ons. 0% de comissão KÔMA nos pedidos online dos três planos.
+              Implantação padrão gratuita. Adicionais avulsos em preparação. 0% de comissão KÔMA nos pedidos online dos três planos.
             </TimelineContent>
 
             {/* CHAVEADOR ANIMADO DE PERÍODO (MENSAL / ANUAL) */}
@@ -335,7 +340,7 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
                         <p className="mt-0.5 sm:mt-1 min-h-4 text-[10px] leading-4 text-koma-muted font-medium">
                           {isYearly
                             ? `${formatCurrency(pricing.annualTotal)} cobrados anualmente`
-                            : 'Cobrança mensal · sem taxa de implantação'}
+                            : 'Cobrança mensal · implantação padrão gratuita'}
                         </p>
                         <p className="mt-1 text-[10px] leading-4 text-koma-muted">
                           Taxa KÔMA: <strong className="text-emerald-700 dark:text-emerald-400">{plan.splitFeeRate === 0 ? '0%' : formatPercentage(plan.splitFeeRate)}</strong> por pedido online pago
@@ -386,6 +391,12 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
                             </li>
                           ))}
                         </ul>
+                        {plan.upcomingFeatures.length > 0 && (
+                          <div className="space-y-1 border-t border-koma-border pt-2">
+                            <span className="text-[10px] font-bold text-koma-muted">Em preparação — fora da oferta atual</span>
+                            {plan.upcomingFeatures.map(feature => <p key={feature} className="text-xs text-koma-muted">{feature}</p>)}
+                          </div>
+                        )}
                       </div>
 
                       <div className="border-t border-koma-border pt-3" aria-label={`Pagamento online do ${plan.name}`}>
@@ -395,7 +406,7 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
                           <strong className="text-emerald-700 dark:text-emerald-400">{plan.splitFeeRate === 0 ? '0%' : formatPercentage(plan.splitFeeRate)}</strong>
                         </div>
                         <p className="mt-3 text-[10px] leading-4 text-koma-muted">
-                          Sem implantação e sem add-ons. Custos do provedor de pagamento são separados.
+                          Implantação padrão gratuita. Adicionais avulsos em preparação. Custos do provedor de pagamento são separados.
                         </p>
                       </div>
                     </CardContent>
@@ -409,12 +420,12 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
           <div className="p-5 bg-koma-panel border border-koma-border rounded-3xl text-left space-y-3 shadow-sm">
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
-                <strong className="text-koma-foreground font-serif text-sm block">Sem taxa de implantação</strong>
-                <p className="text-xs text-koma-muted mt-1">A entrada não tem cobrança separada de implantação.</p>
+                <strong className="text-koma-foreground font-serif text-sm block">Implantação padrão gratuita</strong>
+                <p className="text-xs text-koma-muted mt-1">Implantação VIP opcional: {formatCurrency(ONBOARDING_OFFER.vip_price)}.</p>
               </div>
               <div>
-                <strong className="text-koma-foreground font-serif text-sm block">Sem add-ons</strong>
-                <p className="text-xs text-koma-muted mt-1">Recursos avançados são liberados ao subir de plano, sem módulos avulsos.</p>
+                <strong className="text-koma-foreground font-serif text-sm block">Adicionais especializados</strong>
+                <p className="text-xs text-koma-muted mt-1">Confira o catálogo de módulos em preparação; a contratação avulsa depende de homologação.</p>
               </div>
               <div>
                 <strong className="text-koma-foreground font-serif text-sm block">0% de comissão KÔMA</strong>

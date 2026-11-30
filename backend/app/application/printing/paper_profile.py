@@ -7,7 +7,7 @@ from typing import Any, Mapping, Optional
 from sqlalchemy.orm import Session
 
 from ...config import settings
-from ...models import PrintAgentToken
+from ...models import PrintAgentToken, Restaurante
 
 _COMPACT_58_PRINTER_RE = re.compile(
     r"(?:^|\b|_)(?:"
@@ -60,6 +60,37 @@ def _endpoint_matches_58mm(endpoint: Mapping[str, Any]) -> bool:
     )
 
 
+def supported_explicit_endpoint_paper_width(endpoint: Mapping[str, Any]) -> Optional[int]:
+    """Pilot opt-in: only known wide profiles cover all document renderers."""
+    if _endpoint_matches_58mm(endpoint):
+        return None
+    if isinstance(options := endpoint.get("options"), Mapping):
+        if _positive_int(options.get("paper_width_mm")) == 80:
+            return 80
+    names = f"{endpoint.get('name') or ''} {endpoint.get('display_name') or ''}"
+    if re.search(r"(?:^|[^A-Z0-9])(?:POS[-_\s]?80|80\s*MM)(?:$|[^A-Z0-9])", names, re.IGNORECASE):
+        return 80
+    return None
+
+
+def _configured_print_route(db: Session, restaurant_id: int, destination: Optional[str]) -> Optional[Mapping]:
+    if not destination:
+        return None
+    query = db.query(Restaurante.print_destination_routing).filter(Restaurante.id == restaurant_id)
+
+    def route_in(routing):
+        if isinstance(routing, Mapping) and isinstance(routes := routing.get("routes"), Mapping):
+            pair = routes.get(destination.strip().upper())
+            return pair if isinstance(pair, Mapping) else None
+        return None
+
+    if route_in(query.scalar()):
+        # Keep an explicit wide layout and its destination together until
+        # the PrintJob commit. Default legacy rendering does not take a lock.
+        return route_in(query.with_for_update(read=True).scalar())
+    return None
+
+
 def _select_endpoint(
     diagnostics: Mapping[str, Any],
     destination: Optional[str],
@@ -109,6 +140,16 @@ def resolve_printer_paper_profile(
 
     if db is None or not restaurante_id or not hasattr(db, "query"):
         return default_profile
+
+    try:
+        explicit = _configured_print_route(db, int(restaurante_id), destination)
+        if explicit:
+            # A wide target must not borrow a 58mm hint from a different
+            # physical device. Old/pending snapshots use the same profile.
+            return PrinterPaperProfile(width=48, compact_58=False)
+    except (AttributeError, TypeError):
+        # A legacy caller may use a minimal fake Session for local rendering.
+        pass
 
     try:
         agents = (

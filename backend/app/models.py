@@ -56,6 +56,7 @@ class Restaurante(Base):
     longitude = Column(Float, nullable=True)
     status_override = Column(String, default="Automático")
     saas_status = Column(String(20), default="active", server_default="active", nullable=False)
+    print_destination_routing = Column(JSON, nullable=True)  # explicit opt-in; absent = legacy
     socials = Column(JSON, nullable=True)
     horarios_funcionamento = Column(JSON, nullable=True)
     formas_pagamento_aceitas = Column(JSON, nullable=True)
@@ -2148,6 +2149,8 @@ class PrintJob(Base):
     idempotency_key = Column(String, nullable=False, index=True)
     agent_id = Column(String, nullable=True)
     printer_name = Column(String, nullable=True)
+    printer_route_agent_id = Column(String(200), nullable=True)
+    printer_endpoint_id = Column(String(120), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc))
     claimed_at = Column(DateTime(timezone=True), nullable=True)
     printed_at = Column(DateTime(timezone=True), nullable=True)
@@ -2355,18 +2358,48 @@ class DirectPixFeeInvoice(Base):
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     restaurante_id = Column(Integer, ForeignKey("restaurantes.id"), nullable=False, default=lambda: current_restaurante_id.get())
     period = Column(String(7), nullable=False)
+    provider = Column(String(32), nullable=True)
+    provider_customer_id = Column(String(100), nullable=True)
     provider_payment_id = Column(String(128), nullable=True)
+    external_reference = Column(String(128), nullable=True)
+    hosted_invoice_url = Column(String(512), nullable=True)
+    provider_status = Column(String(32), nullable=True)
     payment_payload = Column(JSON, nullable=True)
     payment_attempt = Column(Integer, nullable=False, default=0)
     previous_payment_ids = Column(JSON, nullable=True)
+    confirmed_at = Column(DateTime(timezone=True), nullable=True)
     paid_at = Column(DateTime(timezone=True), nullable=True)
     subscription_due_at = Column(DateTime(timezone=True), nullable=True)
     due_at = Column(DateTime(timezone=True), nullable=True)
     fees = Column(Numeric(14,2), nullable=False)
     subscription_amount = Column(Numeric(14,2), nullable=False)
+    gross_amount = Column(Numeric(14,2), nullable=True)
+    provider_fee_amount = Column(Numeric(14,2), nullable=True)
+    net_amount = Column(Numeric(14,2), nullable=True)
     status = Column(String(16), nullable=False, default="open")
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.datetime.now(datetime.timezone.utc))
-    __table_args__ = (UniqueConstraint("restaurante_id","period", name="uq_direct_pix_invoice_period"),)
+    __table_args__ = (
+        UniqueConstraint("restaurante_id","period", name="uq_direct_pix_invoice_period"),
+        CheckConstraint(
+            "provider IS NULL OR provider IN ('mercado_pago', 'asaas', 'manual_pix')",
+            name="ck_direct_pix_fee_invoices_provider",
+        ),
+        Index(
+            "uq_direct_pix_invoices_provider_payment",
+            "provider",
+            "provider_payment_id",
+            unique=True,
+            postgresql_where=text("provider IS NOT NULL AND provider_payment_id IS NOT NULL"),
+            sqlite_where=text("provider IS NOT NULL AND provider_payment_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_direct_pix_invoices_external_ref",
+            "external_reference",
+            unique=True,
+            postgresql_where=text("external_reference IS NOT NULL"),
+            sqlite_where=text("external_reference IS NOT NULL"),
+        ),
+    )
 
 
 class DirectPixReceipt(Base):

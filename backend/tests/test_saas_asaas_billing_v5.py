@@ -1,0 +1,832 @@
+"""Matriz completa de testes KÔMA Billing V5 — Asaas, Founder, Fatura Única e Webhooks."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import threading
+import uuid
+from decimal import Decimal
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from app.contract_models import ContractAcceptance, ContractEvidenceBase, RestaurantContractAcceptance
+from app.crypt import encrypt_field
+from app.database import SessionLocal
+from app.main import app
+from app.models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog, Usuario
+from app.saas_billing_models import SaaSBillingSetup, SaaSCommercialGrant, SaaSSubscription
+from app.security import create_access_token
+from app.services.billing_service import FounderPriceConflictError, resolve_tenant_subscription_price
+from app.services.direct_pix_billing import billing_summary, new_sales_allowed
+from app.services.saas_asaas import SaasAsaasError, SaasAsaasService
+from app.services.saas_asaas_billing import (
+    advance_paid_period_preserving_anchor,
+    asaas_invoice_reference,
+    ensure_asaas_invoice_charge,
+    migrate_tenant_to_asaas,
+    reconcile_asaas_invoice_status,
+    reconcile_asaas_payment_event,
+)
+from app.services.saas_billing_provider import resolve_active_saas_provider
+from app.super_admin_finance_models import FinanceBase, SaaSBillingWebhookEvent
+
+TENANT_ID = 98701
+OTHER_TENANT_ID = 98702
+WEBHOOK_TOKEN = "whsec_koma_asaas_test_token_1234567890abcdef"
+API_KEY = "$aact_hmlg_test_api_key_9876543210"
+
+
+class FakeAsaasBackend:
+    """Simula a API v3 oficial do Asaas via httpx.MockTransport."""
+
+    def __init__(self):
+        self.customers: dict[str, dict] = {}
+        self.payments: dict[str, dict] = {}
+        self.subscriptions: dict[str, dict] = {}
+        self.calls: list[tuple[str, str]] = []
+        self.fail_next_post_payment_timeout = False
+        self.create_timeout_but_persisted = False
+        self.unavailable = False
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/v3")
+        self.calls.append((request.method, path))
+
+        if request.headers.get("access_token") != API_KEY:
+            return httpx.Response(401, json={"errors": [{"description": "Invalid access_token"}]})
+
+        if self.unavailable:
+            return httpx.Response(503, json={"errors": [{"description": "Service Unavailable"}]})
+
+        if request.method == "GET" and path == "/customers":
+            ref = request.url.params.get("externalReference", "")
+            matches = [c for c in self.customers.values() if c.get("externalReference") == ref]
+            return httpx.Response(200, json={"data": matches})
+
+        if request.method == "POST" and path == "/customers":
+            body = json.loads(request.content.decode())
+            cid = f"cus_{len(self.customers) + 1:06d}"
+            customer = {"id": cid, **body}
+            self.customers[cid] = customer
+            return httpx.Response(200, json=customer)
+
+        if request.method == "GET" and path == "/payments":
+            ref = request.url.params.get("externalReference", "")
+            matches = [p for p in self.payments.values() if p.get("externalReference") == ref]
+            return httpx.Response(200, json={"data": matches})
+
+        if request.method == "POST" and path == "/payments":
+            body = json.loads(request.content.decode())
+            if self.fail_next_post_payment_timeout:
+                self.fail_next_post_payment_timeout = False
+                if self.create_timeout_but_persisted:
+                    self.create_timeout_but_persisted = False
+                    pid = f"pay_{len(self.payments) + 1:06d}"
+                    self.payments[pid] = {
+                        "id": pid,
+                        "status": "PENDING",
+                        "invoiceUrl": f"https://sandbox.asaas.com/i/{pid}",
+                        "netValue": round(float(body["value"]) - 0.99, 2),
+                        **body,
+                    }
+                raise httpx.ReadTimeout("Simulated read timeout")
+            pid = f"pay_{len(self.payments) + 1:06d}"
+            payment = {
+                "id": pid,
+                "status": "PENDING",
+                "invoiceUrl": f"https://sandbox.asaas.com/i/{pid}",
+                "netValue": round(float(body["value"]) - 0.99, 2),
+                **body,
+            }
+            self.payments[pid] = payment
+            return httpx.Response(200, json=payment)
+
+        if request.method == "GET" and path.startswith("/payments/") and path.endswith("/pixQrCode"):
+            pid = path.split("/")[2]
+            if pid not in self.payments:
+                return httpx.Response(404, json={"errors": [{"description": "Not found"}]})
+            p = self.payments[pid]
+            return httpx.Response(
+                200,
+                json={
+                    "encodedImage": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                    "payload": f"00020101021226830014br.gov.bcb.pix2561sandbox.asaas.com/{pid}5204000053039865405{p['value']:.2f}5802BR",
+                    "expirationDate": "2026-12-31 23:59:59",
+                },
+            )
+
+        if request.method == "GET" and path.startswith("/payments/"):
+            pid = path.split("/")[2]
+            if pid not in self.payments:
+                return httpx.Response(404, json={"errors": [{"description": "Not found"}]})
+            return httpx.Response(200, json=self.payments[pid])
+
+        if request.method == "POST" and path.startswith("/sandbox/payment/") and path.endswith("/confirm"):
+            pid = path.split("/")[3]
+            if pid not in self.payments:
+                return httpx.Response(404, json={"errors": [{"description": "Not found"}]})
+            self.payments[pid]["status"] = "RECEIVED"
+            self.payments[pid]["confirmedDate"] = "2026-11-30"
+            self.payments[pid]["paymentDate"] = "2026-11-30"
+            return httpx.Response(200, json=self.payments[pid])
+
+        if request.method == "DELETE" and path.startswith("/subscriptions/"):
+            sid = path.split("/")[2]
+            return httpx.Response(200, json={"deleted": True, "id": sid})
+
+        return httpx.Response(404, json={"errors": [{"description": f"Unhandled {request.method} {path}"}]})
+
+    def service(self) -> SaasAsaasService:
+        return SaasAsaasService(
+            api_key=API_KEY,
+            webhook_token=WEBHOOK_TOKEN,
+            asaas_env="sandbox",
+            enabled=True,
+            transport=httpx.MockTransport(self.handler),
+        )
+
+
+@pytest.fixture(autouse=True)
+def setup_clean_tenants(monkeypatch):
+    from app.database import engine
+
+    ContractEvidenceBase.metadata.create_all(bind=engine)
+    FinanceBase.metadata.create_all(bind=engine)
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED", "true")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_ENV", "sandbox")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_API_KEY", API_KEY)
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_WEBHOOK_TOKEN", WEBHOOK_TOKEN)
+
+    db = SessionLocal()
+    try:
+        for tid in (TENANT_ID, OTHER_TENANT_ID):
+            db.query(SuperAdminAuditLog).filter_by(restaurante_id=tid).delete()
+            db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tid).delete()
+            db.query(SaaSCommercialGrant).filter_by(restaurante_id=tid).delete()
+            db.query(SaaSSubscription).filter_by(restaurante_id=tid).delete()
+            db.query(RestaurantContractAcceptance).filter_by(restaurante_id=tid).delete()
+            db.query(SaaSBillingSetup).filter_by(restaurante_id=tid).delete()
+            db.query(Usuario).filter_by(restaurante_id=tid).delete()
+            db.query(Restaurante).filter_by(id=tid).delete()
+        db.query(SaaSBillingWebhookEvent).delete()
+        db.commit()
+
+        r1 = Restaurante(id=TENANT_ID, nome="Restaurante Founder Sintetico", plano="pocket", billing_mode="subscription", saas_status="active")
+        r2 = Restaurante(id=OTHER_TENANT_ID, nome="Restaurante Isolado B", plano="pro", billing_mode="subscription", saas_status="active")
+        db.add_all([r1, r2])
+        u1 = Usuario(id=f"adm-{TENANT_ID}", email="founder@sintetico.test", nome="Founder Admin", cargo="admin", restaurante_id=TENANT_ID, status="ativo")
+        u2 = Usuario(id=f"adm-{OTHER_TENANT_ID}", email="outro@sintetico.test", nome="Outro Admin", cargo="admin", restaurante_id=OTHER_TENANT_ID, status="ativo")
+        db.add_all([u1, u2])
+        db.commit()
+        yield
+    finally:
+        db.query(SaaSBillingWebhookEvent).delete()
+        for tid in (TENANT_ID, OTHER_TENANT_ID):
+            db.query(SuperAdminAuditLog).filter_by(restaurante_id=tid).delete()
+            db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tid).delete()
+            db.query(SaaSCommercialGrant).filter_by(restaurante_id=tid).delete()
+            db.query(SaaSSubscription).filter_by(restaurante_id=tid).delete()
+            db.query(RestaurantContractAcceptance).filter_by(restaurante_id=tid).delete()
+            db.query(SaaSBillingSetup).filter_by(restaurante_id=tid).delete()
+            db.query(Usuario).filter_by(restaurante_id=tid).delete()
+            db.query(Restaurante).filter_by(id=tid).delete()
+        db.commit()
+        db.close()
+
+
+def _link_contract(db, *, tenant_id: int, amount: str, plan: str = "pocket", cycle: str = "monthly", tax_id: str = "52998224725"):
+    acc_id = str(uuid.uuid4())
+    protocol = f"KOMA-CTR-20261129-{uuid.uuid4().hex[:12].upper()}"
+    receipt = {
+        "commercial": {
+            "plan": plan,
+            "billingCycle": cycle,
+            "fixedMonthlyPrice": amount if cycle == "monthly" else "79.90",
+            "billingAmount": amount,
+            "annualMonthlyEquivalent": "71.91" if cycle == "annual" else None,
+            "marketplaceRate": "0.000000",
+            "pricingVersion": "2026-11-business-v4",
+        },
+        "documents": {"version": "v3.7"},
+    }
+    db.add(
+        ContractAcceptance(
+            id=acc_id,
+            protocol=protocol,
+            request_id=str(uuid.uuid4()),
+            restaurant_name="Restaurante Sintetico",
+            contracting_party_name="Restaurante Sintetico LTDA",
+            contracting_party_tax_id_encrypted=encrypt_field(tax_id),
+            contracting_party_tax_id_last4=tax_id[-4:],
+            representative_name="Representante Sintetico",
+            representative_tax_id_encrypted=encrypt_field(tax_id),
+            representative_tax_id_last4=tax_id[-4:],
+            representative_role="socio",
+            email="founder@sintetico.test",
+            phone="85999990000",
+            plan=plan,
+            billing_cycle=cycle,
+            fixed_monthly_price=Decimal(amount),
+            billing_amount=Decimal(amount),
+            marketplace_rate=Decimal("0.000000"),
+            legal_version="v3.7",
+            terms_hash="a" * 64,
+            commercial_hash="b" * 64,
+            dpa_hash="c" * 64,
+            privacy_hash="d" * 64,
+            terms_snapshot="{}",
+            commercial_snapshot="{}",
+            dpa_snapshot="{}",
+            privacy_snapshot="{}",
+            legal_source_commit="0" * 40,
+            legal_source_blob_sha="0" * 40,
+            source_ip_encrypted=encrypt_field("127.0.0.1"),
+            source_ip_hash="e" * 64,
+            user_agent="pytest",
+            user_agent_hash="f" * 64,
+            receipt_snapshot_encrypted=encrypt_field(json.dumps(receipt)),
+        )
+    )
+    db.add(
+        RestaurantContractAcceptance(
+            id=str(uuid.uuid4()),
+            acceptance_id=acc_id,
+            restaurante_id=tenant_id,
+        )
+    )
+    db.flush()
+    return protocol
+
+
+def _seed_founder_subscription(db, *, tenant_id: int = TENANT_ID, trial_end: dt.datetime, cycle: str = "monthly", with_contract: str | None = "79.90"):
+    if with_contract is not None:
+        _link_contract(db, tenant_id=tenant_id, amount=with_contract, cycle=cycle)
+    db.add(
+        SaaSCommercialGrant(
+            restaurante_id=tenant_id,
+            cohort_code="founders_5",
+            fixed_monthly_price=Decimal("79.90"),
+            free_addon_licenses=True,
+            active=True,
+            granted_by="superadmin",
+            reason="Founder historico sintetico",
+        )
+    )
+    sub = SaaSSubscription(
+        restaurante_id=tenant_id,
+        provider="asaas",
+        payment_method_type="pix",
+        billing_cycle=cycle,
+        status="trialing",
+        trial_started_at=trial_end - dt.timedelta(days=7),
+        trial_ends_at=trial_end,
+        current_period_start=trial_end - dt.timedelta(days=7),
+        current_period_end=trial_end,
+    )
+    db.add(sub)
+    db.commit()
+    return sub
+
+
+@pytest.fixture
+def db():
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.rollback()
+        session.close()
+
+
+def test_environment_guardrails_reject_sandbox_in_production_and_matching_tokens(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    svc = SaasAsaasService(api_key="$aact_hmlg_123", webhook_token="tok_abc", asaas_env="sandbox", enabled=True)
+    with pytest.raises(SaasAsaasError, match="proibido em ambiente de produção"):
+        svc._ensure_ready()
+
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    same = SaasAsaasService(api_key="secret123", webhook_token="secret123", asaas_env="sandbox", enabled=True)
+    with pytest.raises(SaasAsaasError, match="não pode ser igual"):
+        same._ensure_ready()
+
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED", "false")
+    assert resolve_active_saas_provider() == "mercado_pago"
+
+
+def test_founder_price_resolution_and_conflict_fail_closed(db):
+    trial_end = dt.datetime(2026, 12, 1, 2, 59, 59, tzinfo=dt.timezone.utc)
+    _seed_founder_subscription(db, trial_end=trial_end, with_contract="79.90")
+    resolved = resolve_tenant_subscription_price(db, TENANT_ID)
+    assert resolved.amount == Decimal("79.90")
+    assert resolved.is_founder is True
+    assert resolved.plan_label == "KÔMA Founders"
+
+    # Divergência entre grant (79.90) e contrato (99.90) deve abortar emissão automática
+    _link_contract(db, tenant_id=OTHER_TENANT_ID, amount="99.90")
+    db.add(
+        SaaSCommercialGrant(
+            restaurante_id=OTHER_TENANT_ID,
+            cohort_code="founders_5",
+            fixed_monthly_price=Decimal("79.90"),
+            free_addon_licenses=True,
+            active=True,
+            granted_by="superadmin",
+            reason="Conflito proposital",
+        )
+    )
+    db.commit()
+    with pytest.raises(FounderPriceConflictError):
+        resolve_tenant_subscription_price(db, OTHER_TENANT_ID)
+
+
+def test_founder_full_lifecycle_last_free_day_early_payment_and_grace_restoration(db):
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    # Último dia grátis: 30/11/2026 em BRT (trial_ends_at = 01/12 02:59:59 UTC = 30/11 23:59:59 BRT)
+    trial_end = dt.datetime(2026, 12, 1, 2, 59, 59, tzinfo=dt.timezone.utc)
+    _seed_founder_subscription(db, trial_end=trial_end)
+
+    last_free_day = dt.datetime(2026, 11, 30, 15, 0, tzinfo=dt.timezone.utc)
+    summary_free = billing_summary(db, TENANT_ID, now=last_free_day)
+    assert summary_free["last_trial_day"] is True
+    assert summary_free["new_sales_allowed"] is True
+
+    # Pagamento antecipado permitido na janela D-3 sem perder os dias grátis restantes
+    charge = ensure_asaas_invoice_charge(
+        db,
+        restaurant_id=TENANT_ID,
+        payer_email="founder@sintetico.test",
+        allow_early=True,
+        now=last_free_day,
+        asaas_service=svc,
+    )
+    assert charge["amount"] == "79.90"
+    assert charge["hostedInvoiceUrl"].startswith("https://sandbox.asaas.com/i/")
+    assert "000201" in charge["qrCode"]
+    assert charge["isFounder"] is True
+
+    # Repetição idempotente retorna a mesma cobrança
+    charge_repeat = ensure_asaas_invoice_charge(
+        db,
+        restaurant_id=TENANT_ID,
+        payer_email="founder@sintetico.test",
+        allow_early=True,
+        now=last_free_day,
+        asaas_service=svc,
+    )
+    assert charge_repeat["paymentId"] == charge["paymentId"]
+    assert len(fake.payments) == 1
+
+    # Confirma via sandbox -> webhook PAYMENT_CONFIRMED -> preserva período integral até 31/12 BRT
+    svc.confirm_sandbox_payment(charge["paymentId"])
+    res = reconcile_asaas_payment_event(
+        db,
+        event_id="evt_early_1",
+        event_type="PAYMENT_CONFIRMED",
+        payment_payload=fake.payments[charge["paymentId"]],
+        asaas_service=svc,
+    )
+    assert res["reconciled"] is True
+    sub = db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_ID).one()
+    assert sub.status == "active"
+    start_utc = sub.current_period_start.replace(tzinfo=dt.timezone.utc) if sub.current_period_start.tzinfo is None else sub.current_period_start
+    end_utc = sub.current_period_end.replace(tzinfo=dt.timezone.utc) if sub.current_period_end.tzinfo is None else sub.current_period_end
+    assert start_utc == trial_end  # Não perdeu o último dia grátis!
+    assert end_utc.month == 12 and end_utc.day == 31 or (end_utc.astimezone(dt.timezone(dt.timedelta(hours=-3))).month == 12)
+
+    # Webhook duplicado e PAYMENT_RECEIVED subsequente NÃO estendem novamente
+    dup = reconcile_asaas_payment_event(
+        db,
+        event_id="evt_early_1",
+        event_type="PAYMENT_CONFIRMED",
+        payment_payload=fake.payments[charge["paymentId"]],
+        asaas_service=svc,
+    )
+    assert dup["duplicate"] is True
+    received = reconcile_asaas_payment_event(
+        db,
+        event_id="evt_early_2",
+        event_type="PAYMENT_RECEIVED",
+        payment_payload=fake.payments[charge["paymentId"]],
+        asaas_service=svc,
+    )
+    assert received["reconciled"] is True
+    db.refresh(sub)
+    end_after = sub.current_period_end.replace(tzinfo=dt.timezone.utc) if sub.current_period_end.tzinfo is None else sub.current_period_end
+    assert end_after == end_utc
+
+
+def test_grace_expiration_restores_after_payment_and_ignores_out_of_order_overdue(db):
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
+    _seed_founder_subscription(db, trial_end=due)
+
+    charge = ensure_asaas_invoice_charge(
+        db,
+        restaurant_id=TENANT_ID,
+        payer_email="founder@sintetico.test",
+        now=due,
+        asaas_service=svc,
+    )
+    # Durante carência de 5 dias: vendas permitidas
+    assert new_sales_allowed(db, TENANT_ID, now=due + dt.timedelta(days=5)) is True
+    # Após 5 dias: restrito
+    expired = due + dt.timedelta(days=5, seconds=1)
+    assert new_sales_allowed(db, TENANT_ID, now=expired) is False
+    assert billing_summary(db, TENANT_ID, now=expired)["status"] == "restricted"
+
+    # Webhook PAYMENT_OVERDUE marca past_due com grace_until
+    reconcile_asaas_payment_event(
+        db,
+        event_id="evt_overdue_1",
+        event_type="PAYMENT_OVERDUE",
+        payment_payload=fake.payments[charge["paymentId"]],
+        asaas_service=svc,
+    )
+    sub = db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_ID).one()
+    assert sub.status == "past_due"
+
+    # Pagamento confirmado restaura imediatamente
+    svc.confirm_sandbox_payment(charge["paymentId"])
+    reconcile_asaas_payment_event(
+        db,
+        event_id="evt_paid_1",
+        event_type="PAYMENT_CONFIRMED",
+        payment_payload=fake.payments[charge["paymentId"]],
+        asaas_service=svc,
+    )
+    db.refresh(sub)
+    assert sub.status == "active"
+    assert sub.grace_until is None
+    assert new_sales_allowed(db, TENANT_ID, now=expired) is True
+
+    # Webhook OVERDUE fora de ordem após quitação é ignorado
+    ooo = reconcile_asaas_payment_event(
+        db,
+        event_id="evt_ooo_overdue",
+        event_type="PAYMENT_OVERDUE",
+        payment_payload=fake.payments[charge["paymentId"]],
+        asaas_service=svc,
+    )
+    assert ooo["reconciled"] is False
+    assert ooo["reason"] == "overdue_after_paid"
+    db.refresh(sub)
+    assert sub.status == "active"
+
+
+def test_timeout_recovery_by_external_reference_and_concurrent_requests(db):
+    fake = FakeAsaasBackend()
+    fake.fail_next_post_payment_timeout = True
+    fake.create_timeout_but_persisted = True
+    svc = fake.service()
+    due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
+    _seed_founder_subscription(db, trial_end=due)
+
+    # Primeira chamada sofre ReadTimeout depois que Asaas criou a cobrança
+    with pytest.raises(HTTPException) as exc_info:
+        ensure_asaas_invoice_charge(
+            db,
+            restaurant_id=TENANT_ID,
+            payer_email="founder@sintetico.test",
+            now=due,
+            asaas_service=svc,
+        )
+    assert exc_info.value.status_code == 504
+    db.rollback()
+    assert len(fake.payments) == 1
+
+    # Segunda chamada recupera via externalReference sem duplicar no Asaas!
+    recovered = ensure_asaas_invoice_charge(
+        db,
+        restaurant_id=TENANT_ID,
+        payer_email="founder@sintetico.test",
+        now=due,
+        asaas_service=svc,
+    )
+    assert len(fake.payments) == 1
+    assert recovered["paymentId"] == next(iter(fake.payments))
+    assert db.query(DirectPixFeeInvoice).filter_by(restaurante_id=TENANT_ID).count() == 1
+
+
+def test_webhook_security_cross_tenant_amount_mismatch_refund_and_chargeback(db, monkeypatch):
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
+    _seed_founder_subscription(db, trial_end=due)
+
+    charge = ensure_asaas_invoice_charge(
+        db,
+        restaurant_id=TENANT_ID,
+        payer_email="founder@sintetico.test",
+        now=due,
+        asaas_service=svc,
+    )
+    pid = charge["paymentId"]
+
+    # Webhook HTTP sem token válido -> 401
+    with TestClient(app) as client:
+        r_bad = client.post(
+            "/api/integrations/saas-billing/asaas/webhook",
+            json={"id": "evt_unauth", "event": "PAYMENT_CONFIRMED", "payment": {"id": pid}},
+            headers={"asaas-access-token": "wrong_token"},
+        )
+        assert r_bad.status_code == 401
+
+    # Valor divergente no provedor -> disputed, não quita
+    fake.payments[pid]["value"] = 50.00
+    fake.payments[pid]["status"] = "RECEIVED"
+    mismatch = reconcile_asaas_payment_event(
+        db,
+        event_id="evt_mismatch",
+        event_type="PAYMENT_RECEIVED",
+        payment_payload=fake.payments[pid],
+        asaas_service=svc,
+    )
+    assert mismatch["reconciled"] is False
+    assert mismatch["reason"] == "amount_mismatch"
+    assert db.query(DirectPixFeeInvoice).filter_by(id=charge["invoiceId"]).one().status == "open"
+
+    # Pagamento pertencente a outro customer -> disputed
+    fake.payments[pid]["value"] = 79.90
+    orig_customer = fake.payments[pid]["customer"]
+    fake.payments[pid]["customer"] = "cus_other_tenant_hijack"
+    hijack = reconcile_asaas_payment_event(
+        db,
+        event_id="evt_hijack",
+        event_type="PAYMENT_RECEIVED",
+        payment_payload=fake.payments[pid],
+        asaas_service=svc,
+    )
+    assert hijack["reconciled"] is False
+    assert hijack["reason"] == "customer_mismatch"
+
+    # Restaura customer legítimo e confirma -> quita -> estorno e chargeback auditados
+    fake.payments[pid]["customer"] = orig_customer
+    reconcile_asaas_payment_event(
+        db,
+        event_id="evt_ok",
+        event_type="PAYMENT_RECEIVED",
+        payment_payload=fake.payments[pid],
+        asaas_service=svc,
+    )
+    assert db.query(DirectPixFeeInvoice).filter_by(id=charge["invoiceId"]).one().status == "paid"
+
+    fake.payments[pid]["status"] = "REFUNDED"
+    ref_res = reconcile_asaas_payment_event(
+        db,
+        event_id="evt_refund",
+        event_type="PAYMENT_REFUNDED",
+        payment_payload=fake.payments[pid],
+        asaas_service=svc,
+    )
+    assert ref_res["reconciled"] is True
+    assert db.query(DirectPixFeeInvoice).filter_by(id=charge["invoiceId"]).one().status == "refunded"
+    assert db.query(SaaSCommercialGrant).filter_by(restaurante_id=TENANT_ID, active=True).count() == 1
+
+    cb_res = reconcile_asaas_payment_event(
+        db,
+        event_id="evt_cb",
+        event_type="PAYMENT_CHARGEBACK_REQUESTED",
+        payment_payload=fake.payments[pid],
+        asaas_service=svc,
+    )
+    assert cb_res["reconciled"] is True
+    assert db.query(SuperAdminAuditLog).filter_by(restaurante_id=TENANT_ID, action="SAAS_ASAAS_CHARGEBACK").count() == 1
+
+
+def test_mp_conflict_prevention_and_safe_migration_to_asaas(db, monkeypatch):
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
+    _link_contract(db, tenant_id=TENANT_ID, amount="99.90")
+    sub = SaaSSubscription(
+        restaurante_id=TENANT_ID,
+        provider="mercado_pago",
+        provider_subscription_id="mp_preapproval_active_1",
+        payment_method_type="credit_card",
+        billing_cycle="monthly",
+        status="active",
+        trial_started_at=due - dt.timedelta(days=30),
+        trial_ends_at=due - dt.timedelta(days=23),
+        current_period_start=due - dt.timedelta(days=30),
+        current_period_end=due,
+    )
+    db.add(sub)
+    db.commit()
+
+    mp_state = {"status": "authorized"}
+    monkeypatch.setattr(
+        "app.services.saas_asaas_billing.default_saas_mp_service.get_preapproval",
+        lambda _id: {"id": _id, "status": mp_state["status"]},
+    )
+
+    with pytest.raises(HTTPException) as conflict_exc:
+        ensure_asaas_invoice_charge(
+            db,
+            restaurant_id=TENANT_ID,
+            payer_email="founder@sintetico.test",
+            now=due,
+            asaas_service=svc,
+        )
+    assert conflict_exc.value.status_code == 409
+
+    # Após cancelamento da recorrência MP, migração para Asaas funciona sem perder datas
+    mp_state["status"] = "cancelled"
+    mig = migrate_tenant_to_asaas(
+        db,
+        restaurant_id=TENANT_ID,
+        actor="superadmin",
+        reason="Migração para Asaas após encerramento MP",
+        payer_email="founder@sintetico.test",
+        asaas_service=svc,
+    )
+    assert mig["provider"] == "asaas"
+    db.refresh(sub)
+    assert sub.provider == "asaas"
+    assert sub.provider_subscription_id is None
+    assert sub.current_period_end is not None
+
+
+def test_february_leap_30_31_and_annual_brt_period_advancement():
+    sub_monthly = SaaSSubscription(
+        restaurante_id=TENANT_ID,
+        billing_cycle="monthly",
+        status="active",
+        trial_ends_at=dt.datetime(2026, 1, 31, 15, 0, tzinfo=dt.timezone.utc),
+    )
+    # Jan 31 -> Fev 28 (2026 não é bissexto) -> Mar 31 (recupera âncora 31!)
+    advance_paid_period_preserving_anchor(
+        sub_monthly,
+        due_at=dt.datetime(2026, 1, 31, 15, 0, tzinfo=dt.timezone.utc),
+        paid_at=dt.datetime(2026, 1, 31, 16, 0, tzinfo=dt.timezone.utc),
+    )
+    assert sub_monthly.current_period_end.astimezone(dt.timezone(dt.timedelta(hours=-3))).date() == dt.date(2026, 2, 28)
+
+    advance_paid_period_preserving_anchor(
+        sub_monthly,
+        due_at=sub_monthly.current_period_end,
+        paid_at=sub_monthly.current_period_end + dt.timedelta(minutes=5),
+    )
+    assert sub_monthly.current_period_end.astimezone(dt.timezone(dt.timedelta(hours=-3))).date() == dt.date(2026, 3, 31)
+
+    # Anual
+    sub_annual = SaaSSubscription(
+        restaurante_id=TENANT_ID,
+        billing_cycle="annual",
+        status="trialing",
+        trial_ends_at=dt.datetime(2026, 11, 30, 15, 0, tzinfo=dt.timezone.utc),
+    )
+    advance_paid_period_preserving_anchor(
+        sub_annual,
+        due_at=dt.datetime(2026, 11, 30, 15, 0, tzinfo=dt.timezone.utc),
+        paid_at=dt.datetime(2026, 11, 30, 15, 1, tzinfo=dt.timezone.utc),
+    )
+    assert sub_annual.current_period_end.astimezone(dt.timezone(dt.timedelta(hours=-3))).date() == dt.date(2027, 11, 30)
+
+
+def test_asaas_unavailable_and_restart_recovery_and_cancel(db):
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
+    _seed_founder_subscription(db, trial_end=due)
+
+    fake.unavailable = True
+    with pytest.raises(HTTPException) as exc_down:
+        ensure_asaas_invoice_charge(
+            db,
+            restaurant_id=TENANT_ID,
+            payer_email="founder@sintetico.test",
+            now=due,
+            asaas_service=svc,
+        )
+    assert exc_down.value.status_code == 503
+    db.rollback()
+
+    # Gateway volta -> emissão e consulta funcionam normalmente
+    fake.unavailable = False
+    charge = ensure_asaas_invoice_charge(
+        db,
+        restaurant_id=TENANT_ID,
+        payer_email="founder@sintetico.test",
+        now=due,
+        asaas_service=svc,
+    )
+    svc.confirm_sandbox_payment(charge["paymentId"])
+    # Simula reinício de backend (reconciliação via /status sem webhook)
+    status_res = reconcile_asaas_invoice_status(db, restaurant_id=TENANT_ID, invoice_id=charge["invoiceId"], asaas_service=svc)
+    assert status_res["status"] == "approved"
+    assert status_res["reconciled"] is True
+
+    # Cancelamento via /api/subscription/cancel funciona para assinatura Asaas
+    token = create_access_token(f"adm-{TENANT_ID}", TENANT_ID, role="admin")
+    with TestClient(app) as client:
+        r_cancel = client.post("/api/subscription/cancel", headers={"Authorization": f"Bearer {token}"})
+        assert r_cancel.status_code == 200
+        assert r_cancel.json()["status"] == "canceled"
+
+
+def test_concurrent_charge_requests_and_manual_pix_contingency_guards(db):
+    from app.routes.super_admin import ManualPixPaymentRequest, confirm_invoice_manual_pix
+
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
+    _seed_founder_subscription(db, trial_end=due)
+
+    # Duas solicitações paralelas/concorrentes para o mesmo ciclo -> apenas 1 fatura e 1 cobrança no Asaas
+    results: list[dict] = []
+    errors: list[Exception] = []
+    lock = threading.Lock()
+
+    def _worker():
+        worker_db = SessionLocal()
+        try:
+            res = ensure_asaas_invoice_charge(
+                worker_db,
+                restaurant_id=TENANT_ID,
+                payer_email="founder@sintetico.test",
+                now=due,
+                asaas_service=svc,
+            )
+            with lock:
+                results.append(res)
+        except Exception as exc:
+            with lock:
+                errors.append(exc)
+        finally:
+            worker_db.close()
+
+    t1 = threading.Thread(target=_worker)
+    t2 = threading.Thread(target=_worker)
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+    assert not errors
+    assert len(results) == 2
+    assert results[0]["invoiceId"] == results[1]["invoiceId"]
+    assert results[0]["paymentId"] == results[1]["paymentId"]
+    assert len(fake.payments) == 1
+
+    # Contingência manual Pix NÃO pode duplicar cobrança Asaas ativa
+    with pytest.raises(HTTPException) as manual_block:
+        confirm_invoice_manual_pix(
+            restaurant_id=TENANT_ID,
+            invoice_id=results[0]["invoiceId"],
+            payload=ManualPixPaymentRequest(
+                amount=Decimal("79.90"),
+                bank_reference="E2E_DUP_ASAAS_0001",
+                reason="Tentativa indevida com Asaas ativo",
+            ),
+            admin={"user": "superadmin", "role": "superadmin"},
+        )
+    assert manual_block.value.status_code == 409
+
+    # Em faturas manuais (sem Asaas), reutilizar mesma referência bancária em outra fatura é bloqueado
+    inv_a = DirectPixFeeInvoice(
+        restaurante_id=OTHER_TENANT_ID,
+        period="2026-11",
+        fees=Decimal("0.00"),
+        subscription_amount=Decimal("99.90"),
+        due_at=due,
+        status="open",
+    )
+    inv_b = DirectPixFeeInvoice(
+        restaurante_id=OTHER_TENANT_ID,
+        period="2026-12",
+        fees=Decimal("0.00"),
+        subscription_amount=Decimal("99.90"),
+        due_at=due + dt.timedelta(days=30),
+        status="open",
+    )
+    db.add_all([inv_a, inv_b])
+    db.commit()
+
+    confirm_invoice_manual_pix(
+        restaurant_id=OTHER_TENANT_ID,
+        invoice_id=inv_a.id,
+        payload=ManualPixPaymentRequest(
+            amount=Decimal("99.90"),
+            bank_reference="E2E_UNIQUE_BANK_REF_999",
+            reason="Recebimento verificado no extrato oficial.",
+        ),
+        admin={"user": "superadmin", "role": "superadmin"},
+    )
+    with pytest.raises(HTTPException) as dup_ref_exc:
+        confirm_invoice_manual_pix(
+            restaurant_id=OTHER_TENANT_ID,
+            invoice_id=inv_b.id,
+            payload=ManualPixPaymentRequest(
+                amount=Decimal("99.90"),
+                bank_reference="E2E_UNIQUE_BANK_REF_999",
+                reason="Tentativa de reuso de comprovante bancário.",
+            ),
+            admin={"user": "superadmin", "role": "superadmin"},
+        )
+    assert dup_ref_exc.value.status_code == 409

@@ -7,6 +7,7 @@ from ..database import get_db, require_tenant_id
 from ..models import Usuario, ConfiguracaoRestaurante, Motoboy
 from ..security import require_entitled_permission, require_permission
 from ..services.capabilities import has_capability
+from ..services.delinquency_policy import require_delinquency_clear
 
 router = APIRouter(prefix="/relatorios", tags=["relatorios"])
 
@@ -19,7 +20,8 @@ def set_meta_mensal(
         "relatorios:administrar",
         "advanced_reports",
         detail="Relatórios avançados não estão disponíveis no plano atual.",
-    ))
+    )),
+    _delinquency_clear: None = Depends(require_delinquency_clear("expansion_settings")),
 ):
     rest_id = require_tenant_id()
     meta_val = float(payload.get("meta_mensal", 0.0))

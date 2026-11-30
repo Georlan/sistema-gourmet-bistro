@@ -1,24 +1,236 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Clock, CreditCard, ShieldAlert } from 'lucide-react';
 import { authFetch } from '../../../utils/authRequest';
-type Billing = {status:string; open_total:string; due_at:string|null; new_sales_allowed:boolean; invoice_id:string|null};
-export function KomaBillingNotice({apiBaseUrl,authHeaders,onOpenBilling}:{apiBaseUrl:string;authHeaders:Record<string,string>;onOpenBilling:(consolidated:boolean)=>void}) {
-  const [billing,setBilling] = useState<Billing|null>(null);
-  const load = useCallback(async()=>{
+
+export type Billing = {
+  status: string;
+  open_total: string | null;
+  due_at: string | null;
+  grace_until?: string | null;
+  due_today?: boolean;
+  last_trial_day?: boolean;
+  new_sales_allowed: boolean;
+  invoice_id: string | null;
+  can_manage_billing?: boolean;
+  plan_label?: string | null;
+  expected_amount?: string | null;
+  is_founder?: boolean;
+  price_conflict?: string | null;
+  payment_provider?: string | null;
+  payment_state?: 'none' | 'pending' | 'processing' | 'confirmed' | 'overdue' | 'gateway_error' | string;
+  hosted_invoice_url?: string | null;
+  recently_confirmed?: boolean;
+  gateway_error?: boolean;
+};
+
+const dateLabel = (value?: string | null) =>
+  value ? new Date(value).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '';
+
+const currencyLabel = (value?: string | null) => {
+  if (!value) return '';
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '';
+  return num.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+};
+
+export function billingNoticeTitle(billing: Billing): string {
+  if (billing.gateway_error || billing.payment_state === 'gateway_error') {
+    return 'Falha temporária ao consultar o provedor de cobrança';
+  }
+  if (billing.status === 'restricted') {
+    return billing.can_manage_billing === false
+      ? 'Novas vendas temporariamente restringidas'
+      : 'Regularize a fatura para liberar novas vendas';
+  }
+  if (billing.payment_state === 'processing') {
+    return 'Pagamento da assinatura em processamento';
+  }
+  if (billing.payment_state === 'confirmed' && billing.recently_confirmed) {
+    return 'Pagamento da assinatura confirmado';
+  }
+  if (billing.status === 'overdue') {
+    return billing.due_today ? 'Sua fatura KÔMA vence hoje' : 'Sua fatura KÔMA venceu';
+  }
+  if (billing.last_trial_day) {
+    return 'Hoje é o último dia do seu período grátis';
+  }
+  if (billing.due_today) {
+    return 'Sua fatura KÔMA vence hoje';
+  }
+  if (billing.payment_state === 'pending' && billing.invoice_id) {
+    return 'Cobrança da assinatura aguardando pagamento';
+  }
+  return 'Sua fatura KÔMA está próxima do vencimento';
+}
+
+export function billingNoticeDescription(billing: Billing): string {
+  if (billing.can_manage_billing === false) {
+    return 'Solicite ao administrador do restaurante que verifique Meu Plano para regularizar a assinatura. Pedidos em andamento e fechamento de caixa continuam normais.';
+  }
+  if (billing.gateway_error || billing.payment_state === 'gateway_error') {
+    return 'Não foi possível atualizar os dados com o gateway agora. Seu histórico e a página Meu Plano continuam acessíveis.';
+  }
+  if (billing.payment_state === 'confirmed' && billing.recently_confirmed) {
+    return 'Recebimento confirmado e permissões operacionais mantidas. O comprovante permanece disponível em Meu Plano.';
+  }
+  if (billing.payment_state === 'processing') {
+    return 'O provedor financeiro acusou o envio e está finalizando a compensação. Nenhuma nova cobrança duplicada será gerada.';
+  }
+
+  const planPrefix = billing.plan_label
+    ? `${billing.plan_label}${billing.expected_amount ? ` — ${currencyLabel(billing.expected_amount)}` : ''}. `
+    : '';
+
+  if (billing.last_trial_day && billing.status !== 'restricted') {
+    return `${planPrefix}Consulte sua próxima cobrança em Meu Plano.`;
+  }
+
+  const amountPart =
+    billing.invoice_id && billing.open_total
+      ? `${currencyLabel(billing.open_total)} em aberto. `
+      : billing.expected_amount
+        ? `Valor previsto ${currencyLabel(billing.expected_amount)}. `
+        : '';
+  const duePart = billing.due_at ? `Vencimento ${dateLabel(billing.due_at)}. ` : '';
+  const gracePart =
+    billing.status === 'overdue' && billing.grace_until
+      ? `Tolerância contratual até ${dateLabel(billing.grace_until)}. `
+      : '';
+  const suffix =
+    billing.status === 'restricted'
+      ? 'Pedidos já recebidos, fechamento de caixa, histórico e assinatura continuam disponíveis.'
+      : 'Consulte sua próxima cobrança e faturas em Meu Plano.';
+
+  return `${planPrefix}${amountPart}${duePart}${gracePart}${suffix}`;
+}
+
+export function shouldRenderBillingNotice(billing: Billing | null): boolean {
+  if (!billing) return false;
+  if (billing.can_manage_billing === false) {
+    return billing.status === 'restricted';
+  }
+  return Boolean(
+    ['due_soon', 'overdue', 'restricted'].includes(billing.status) ||
+      billing.last_trial_day ||
+      billing.due_today ||
+      billing.gateway_error ||
+      billing.payment_state === 'pending' ||
+      billing.payment_state === 'processing' ||
+      (billing.payment_state === 'confirmed' && billing.recently_confirmed),
+  );
+}
+
+export function KomaBillingNotice({
+  apiBaseUrl,
+  authHeaders,
+  onOpenBilling,
+}: {
+  apiBaseUrl: string;
+  authHeaders: Record<string, string>;
+  onOpenBilling: (consolidated: boolean) => void;
+}) {
+  const [billing, setBilling] = useState<Billing | null>(null);
+
+  const load = useCallback(async () => {
     try {
-      const response=await authFetch(`${apiBaseUrl}/payments/direct-pix/billing-status`,{headers:authHeaders});
-      if(response.ok) setBilling(await response.json());
-    } catch { /* Do not replace financial state with a presumed successful payment. */ }
-  },[apiBaseUrl,authHeaders]);
-  useEffect(()=>{
+      const response = await authFetch(`${apiBaseUrl}/payments/direct-pix/billing-status`, {
+        headers: authHeaders,
+      });
+      if (response.ok) {
+        setBilling(await response.json());
+      } else if (response.status >= 500) {
+        setBilling(prev =>
+          prev
+            ? { ...prev, gateway_error: true, payment_state: 'gateway_error' }
+            : {
+                status: 'current',
+                open_total: null,
+                due_at: null,
+                new_sales_allowed: true,
+                invoice_id: null,
+                can_manage_billing: true,
+                gateway_error: true,
+                payment_state: 'gateway_error',
+              },
+        );
+      }
+    } catch {
+      /* Preserve existing confirmed state without fabricating success. */
+    }
+  }, [apiBaseUrl, authHeaders]);
+
+  useEffect(() => {
     void load();
-    const refresh=()=>{if(!document.hidden) void load();};
-    const timer=window.setInterval(refresh,15*60*1000);
-    document.addEventListener('visibilitychange',refresh);
-    return ()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',refresh);};
-  },[load]);
-  if(!billing || !['due_soon','overdue','restricted'].includes(billing.status)) return null;
-  return <section role="status" aria-label="Cobrança KÔMA" className="mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-koma-panel p-4 text-sm text-koma-foreground">
-    <div><strong>{billing.status==='restricted' ? 'Regularize a fatura para liberar novas vendas' : billing.status==='overdue' ? 'Sua fatura KÔMA venceu · tolerância de 3 dias' : 'Sua fatura KÔMA está próxima do vencimento'}</strong><p className="mt-1 text-xs text-koma-muted">{billing.invoice_id ? `${Number(billing.open_total).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})} em faturas · ` : ''}Vencimento {billing.due_at ? new Date(billing.due_at).toLocaleDateString('pt-BR') : ''}. Faturas e histórico continuam disponíveis.</p></div>
-    <button type="button" onClick={()=>onOpenBilling(Boolean(billing.invoice_id))} className="min-h-11 rounded-lg border border-koma-border px-4 text-xs font-bold">Ver fatura e pagar</button>
-  </section>;
+    const refresh = () => {
+      if (!document.hidden) void load();
+    };
+    const timer = window.setInterval(refresh, 15 * 60 * 1000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [load]);
+
+  if (!shouldRenderBillingNotice(billing) || !billing) return null;
+
+  const isRestricted = billing.status === 'restricted';
+  const isConfirmed = billing.payment_state === 'confirmed' && billing.recently_confirmed;
+  const isError = Boolean(billing.gateway_error || billing.payment_state === 'gateway_error');
+
+  const borderClass = isRestricted
+    ? 'border-rose-500/50'
+    : isConfirmed
+      ? 'border-emerald-500/40'
+      : isError
+        ? 'border-koma-border-strong'
+        : 'border-amber-500/40';
+
+  const Icon = isRestricted
+    ? ShieldAlert
+    : isConfirmed
+      ? CheckCircle2
+      : billing.payment_state === 'processing'
+        ? Clock
+        : isError
+          ? AlertTriangle
+          : CreditCard;
+
+  return (
+    <section
+      role="status"
+      aria-label="Cobrança KÔMA"
+      data-testid="koma-billing-notice"
+      className={`mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border ${borderClass} bg-koma-panel p-4 text-sm text-koma-foreground`}
+    >
+      <div className="flex items-start gap-3 min-w-0 flex-1">
+        <Icon className="mt-0.5 h-5 w-5 shrink-0 text-koma-secondary" aria-hidden="true" />
+        <div className="min-w-0">
+          <strong className="block">{billingNoticeTitle(billing)}</strong>
+          <p className="mt-1 text-xs text-koma-muted">{billingNoticeDescription(billing)}</p>
+        </div>
+      </div>
+      {billing.can_manage_billing !== false && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {billing.hosted_invoice_url && !isConfirmed && (
+            <a
+              href={billing.hosted_invoice_url}
+              target="_blank"
+              rel="noreferrer"
+              className="min-h-11 inline-flex items-center rounded-lg border border-koma-border px-3 text-xs font-semibold hover:bg-koma-raised"
+            >
+              Abrir fatura
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={() => onOpenBilling(Boolean(billing.invoice_id))}
+            className="min-h-11 rounded-lg border border-koma-border bg-koma-raised px-4 text-xs font-bold hover:border-koma-border-strong cursor-pointer"
+          >
+            {isConfirmed ? 'Ver Meu Plano' : 'Ir para Meu Plano'}
+          </button>
+        </div>
+      )}
+    </section>
+  );
 }

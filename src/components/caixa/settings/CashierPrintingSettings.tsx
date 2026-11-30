@@ -3,11 +3,8 @@ import { useState } from 'react';
 import {
   Check,
   ChevronDown,
-  ChevronRight,
   Copy,
-  ExternalLink,
   Lock,
-  Printer,
   RefreshCw,
   Smartphone,
   X,
@@ -68,21 +65,16 @@ export function CashierPrintingSettings({
   unificarViasDelivery,
   setUnificarViasDelivery,
 }: BoundaryProps) {
-  const [isTestingWaiterPrinter, setIsTestingWaiterPrinter] = useState(false);
-  const [waiterTestFeedback, setWaiterTestFeedback] = useState('');
-  const [showAdvancedTests, setShowAdvancedTests] = useState(false);
-
   const [isConnectingMobile, setIsConnectingMobile] = useState(false);
   const [mobileConnectError, setMobileConnectError] = useState('');
   const [mobileDeepLink, setMobileDeepLink] = useState<string | null>(null);
   const [copiedMobileLink, setCopiedMobileLink] = useState(false);
 
   const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '';
-  const isAndroidClient = /android/i.test(userAgent);
   const isIosClient = /iphone|ipad|ipod/i.test(userAgent)
     || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1 && /macintosh/i.test(userAgent));
 
-  const showMobilePrinterSetup = isAndroidClient || isIosClient;
+  const showMobilePrinterSetup = isIosClient;
 
   if (printingSettingsTab !== 'impressao') {
     return null;
@@ -119,45 +111,10 @@ export function CashierPrintingSettings({
 
       setMobileDeepLink(deepLink);
 
-      // Apenas Android suporta o app nativo Bluetooth Classic SPP via intent.
-      if (isAndroidClient) {
-        window.location.href = deepLink;
-      }
     } catch (err) {
       setMobileConnectError(err instanceof Error ? err.message : 'Falha ao gerar conexão.');
     } finally {
       setIsConnectingMobile(false);
-    }
-  };
-
-  const handleTestWaiterPrinter = async (agentId: string | null) => {
-    if (isTestingWaiterPrinter) return;
-    if (!agentId) {
-      setWaiterTestFeedback('Este computador ainda não foi identificado pelo KÔMA Print.');
-      return;
-    }
-    setIsTestingWaiterPrinter(true);
-    setWaiterTestFeedback('');
-    try {
-      const response = await fetch(
-        `${apiBaseUrl}/impressao/teste-extremo-garcom?agent_id=${encodeURIComponent(agentId)}`,
-        {
-          method: 'POST',
-          headers: authHeaders,
-        }
-      );
-      const payload = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new Error(payload?.detail || 'Não foi possível enviar o teste extremo do garçom.');
-      }
-      window.dispatchEvent(new Event('koma_print_monitor_refresh'));
-      setWaiterTestFeedback('Teste extremo do App do Garçom enviado para a impressora.');
-    } catch (error) {
-      setWaiterTestFeedback(
-        error instanceof Error ? error.message : 'Não foi possível comunicar com a fila de impressão.',
-      );
-    } finally {
-      setIsTestingWaiterPrinter(false);
     }
   };
 
@@ -281,7 +238,7 @@ export function CashierPrintingSettings({
                         Conectar Celular ao KÔMA Print
                       </h4>
                       <p className="text-[11px] text-koma-muted leading-relaxed">
-                        Aponte a câmera do celular Android para o QR Code abaixo ou abra diretamente no app.
+                        Aponte a câmera do celular Android para o código abaixo.
                       </p>
                     </div>
 
@@ -290,15 +247,6 @@ export function CashierPrintingSettings({
                     </div>
 
                     <div className="flex flex-col gap-2 pt-1">
-                      {!isIosClient && (
-                        <a
-                          href={mobileDeepLink}
-                          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer"
-                        >
-                          <ExternalLink size={15} />
-                          Abrir no KÔMA Print deste celular
-                        </a>
-                      )}
                       <button
                         type="button"
                         onClick={async () => {
@@ -317,53 +265,6 @@ export function CashierPrintingSettings({
               )}
               </>
             }
-            advancedTestsSlot={({ localAgentId }) => (
-              <div className="overflow-hidden rounded-2xl border border-koma-border bg-koma-panel shadow-xs">
-                <button
-                  type="button"
-                  onClick={() => setShowAdvancedTests(current => !current)}
-                  className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-koma-raised cursor-pointer"
-                  aria-expanded={showAdvancedTests}
-                >
-                  <span>
-                    <strong className="block text-xs font-bold text-koma-foreground">Testes avançados</strong>
-                    <span className="block text-[10px] text-koma-muted">
-                      Ferramentas de homologação; não são necessárias na operação diária.
-                    </span>
-                  </span>
-                  {showAdvancedTests ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                </button>
-
-                {showAdvancedTests && (
-                  <div className="flex flex-col gap-3 border-t border-koma-border p-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="space-y-1">
-                      <strong className="text-xs font-bold text-koma-foreground">Teste extremo do App do Garçom</strong>
-                      <p className="text-[11px] text-koma-muted leading-relaxed">
-                        Gera uma comanda sintética extrema sem criar pedido real, estoque ou movimento de caixa.
-                      </p>
-                      {waiterTestFeedback && (
-                        <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-300">
-                          {waiterTestFeedback}
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isTestingWaiterPrinter}
-                      onClick={() => void handleTestWaiterPrinter(localAgentId)}
-                      className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-card px-4 text-xs font-bold text-koma-foreground transition hover:border-emerald-500/40 hover:text-emerald-600 disabled:cursor-wait disabled:opacity-60 dark:hover:text-emerald-300 cursor-pointer"
-                    >
-                      {isTestingWaiterPrinter ? (
-                        <RefreshCw size={15} className="animate-spin text-emerald-500" />
-                      ) : (
-                        <Printer size={15} />
-                      )}
-                      {isTestingWaiterPrinter ? 'Enviando…' : 'Gerar comanda de teste'}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
           >
             {({ activePaperWidthMm }) => (
               <>

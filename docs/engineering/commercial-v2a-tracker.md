@@ -1,4 +1,6 @@
-# KÔMA Business V2-A & V2-B — Tracker Comercial e Financeiro KÔMA
+# KÔMA Business V2-A & V2-B — Registro histórico comercial e financeiro
+
+> Oferta histórica: não usar como preço vigente. A nova oferta Business V4 é definida em product-contract.json; snapshots e direitos anteriores permanecem preservados.
 
 - **Data:** 2026-11-26
 - **Catálogo Canônico:** `2026-11-business-v2a` (`product-contract.json`)

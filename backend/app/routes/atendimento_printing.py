@@ -15,6 +15,8 @@ from ..application.printing import (
 from ..database import get_db, require_tenant_id
 from ..models import Comanda, Item, Lancamento, Usuario
 from ..security import get_current_user
+from ..services.printing import EXPLICIT_ORDER_REPRINT_KEY_PREFIX
+from .print_request_identity import PrintActionKey
 from ..waiter_permissions import require_waiter_permission
 
 
@@ -28,7 +30,14 @@ def _enqueue_reprint(
     lancamento_id: str,
     current_user: Usuario,
     table_id: Optional[int] = None,
+    action_key: str | None = None,
 ):
+    # Uma retransmissão usa a mesma intenção para todos os destinos do
+    # documento. Mesa/fatia integra a identidade, sem misturar pedidos.
+    intent_key = (
+        f"{EXPLICIT_ORDER_REPRINT_KEY_PREFIX}{lancamento_id}:{table_id or '-'}:{action_key}"
+        if action_key else None
+    )
     try:
         jobs = PrintingApplicationService.request_print(
             db,
@@ -39,6 +48,8 @@ def _enqueue_reprint(
                 action=PrintAction.REPRINT,
                 table_id=table_id,
                 requested_by=current_user.nome,
+                idempotency_key=intent_key,
+                explicit_reprint=bool(intent_key),
             ),
         )
         db.commit()
@@ -78,6 +89,7 @@ def reimprimir_comanda_compatibilidade(
     comanda_id: str,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
+    action_key: PrintActionKey = None,
 ):
     """Compatibilidade para Caixas antigos sem reintroduzir formatter legado.
 
@@ -99,6 +111,7 @@ def reimprimir_comanda_compatibilidade(
         restaurante_id=rid,
         lancamento_id=comanda_id,
         current_user=current_user,
+        action_key=action_key,
     )
     return _reprint_response(jobs)
 
@@ -113,6 +126,7 @@ def reimprimir_lancamento_na_mesa_atual(
     mesa_id: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
+    action_key: PrintActionKey = None,
 ):
     """Alias compatível de reimpressão para o Core Universal de Impressão.
 
@@ -132,6 +146,7 @@ def reimprimir_lancamento_na_mesa_atual(
             restaurante_id=rid,
             lancamento_id=lancamento_id,
             current_user=current_user,
+            action_key=action_key,
         )
         return _reprint_response(jobs)
 
@@ -163,6 +178,7 @@ def reimprimir_lancamento_na_mesa_atual(
             restaurante_id=rid,
             lancamento_id=lancamento_id,
             current_user=current_user,
+            action_key=action_key,
         )
         return _reprint_response(jobs)
 
@@ -214,5 +230,6 @@ def reimprimir_lancamento_na_mesa_atual(
         lancamento_id=lancamento_id,
         current_user=current_user,
         table_id=target_table,
+        action_key=action_key,
     )
     return _reprint_response(jobs, mesa_id=target_table)

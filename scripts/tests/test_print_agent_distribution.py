@@ -31,6 +31,7 @@ def test_print_distribution_allowlist(tmp_path):
         "print-agent/install-linux.sh",
         "print-agent/check-windows.ps1",
         "print-agent/koma-print-launcher.sh",
+        "print-agent/linux_activation.py",
         "print-agent/hardware_preflight.py",
         "print-agent/requirements.txt",
         "print-agent/constraints.txt",
@@ -97,3 +98,44 @@ def test_public_publisher_is_manual_and_never_pushes_private_source():
     assert "gh api" in publish
     assert "github.com/Georlan/sistema-gourmet-bistro" not in publish
     assert "git push" not in publish
+
+
+def test_windows_release_manifest_binds_actual_bundle_to_version_and_source(tmp_path):
+    import base64
+    import hashlib
+    import json
+    import runpy
+    import shutil
+    import pytest
+
+    if not shutil.which("openssl"):
+        pytest.skip("Requires openssl for test-only signing")
+    bundle = tmp_path / "KOMA-print-agent.zip"
+    runpy.run_path(str(ROOT / "scripts/package_print_agent.py"))["build_bundle"](bundle)
+    private = tmp_path / "test-signing.key"
+    public = tmp_path / "test-signing-public.pem"
+    subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(private)],
+                   check=True, capture_output=True)
+    subprocess.run(["openssl", "pkey", "-in", str(private), "-pubout", "-out", str(public)],
+                   check=True, capture_output=True)
+    create = runpy.run_path(str(ROOT / "scripts/create_print_release_manifest.py"))["create_manifest"]
+    source = "b3364d032105438fb444f942a141a6eec59d25ba"
+    envelope = create(bundle, "Georlan/test-distribution", "print-agent-123-b3364d032105", source, private)
+    payload = json.loads(envelope["payload"])
+    assert payload["sha256"] == hashlib.sha256(bundle.read_bytes()).hexdigest()
+    assert payload["source_sha"] == source
+    assert payload["asset"] == bundle.name
+    with ZipFile(bundle) as archive:
+        assert f'AGENT_VERSION = "{payload["version"]}"' in archive.read("print-agent/api_client.py").decode()
+    signature = tmp_path / "signature.bin"
+    signature.write_bytes(base64.b64decode(envelope["signature"]))
+    result = subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(public), "-signature", str(signature)],
+                            input=envelope["payload"].encode(), capture_output=True)
+    assert result.returncode == 0
+    altered = subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(public), "-signature", str(signature)],
+                             input=(envelope["payload"] + " ").encode(), capture_output=True)
+    assert altered.returncode != 0
+    with pytest.raises(ValueError):
+        create(bundle, "Georlan/sistema-gourmet-bistro", "print-agent-123-b3364d032105", source, private)
+    with pytest.raises(ValueError):
+        create(bundle, "Georlan/test-distribution", "print-agent-123-deadbeefdead", source, private)

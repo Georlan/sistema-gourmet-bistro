@@ -9,7 +9,7 @@ from retry_budget import RetryBudget
 
 log = logging.getLogger("print-agent.api")
 AGENT_CAPABILITIES = ["connect_usb", "test_bluetooth"]
-AGENT_VERSION = "2026.11.24.1"
+AGENT_VERSION = "2026.11.29.7"
 
 
 class AgentAuthenticationError(RuntimeError):
@@ -234,7 +234,7 @@ class KomaApiClient:
         """Busca e reserva atomicamente o próximo job em uma única chamada."""
         if not self.agent_token or not self._claim_retry.ready():
             return None
-        url = f"{self.api_url}/api/print-agents/jobs/claim-next"
+        url = f"{self.api_url}/api/print-agents/jobs/claim-next?explicit_endpoint=true"
         try:
             resp = self.session.post(url, headers=self.headers, timeout=5)
             self._check_auth(resp)
@@ -277,7 +277,7 @@ class KomaApiClient:
         safe_limit = max(1, min(int(limit), 10))
         url = (
             f"{self.api_url}/api/print-agents/jobs/claim-batch"
-            f"?limit={safe_limit}"
+            f"?limit={safe_limit}&explicit_endpoint=true"
         )
         try:
             resp = self.session.post(

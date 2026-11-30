@@ -11,8 +11,10 @@ from ..database import tenant_session_scope
 from ..saas_billing_models import SaaSSubscription
 from ..super_admin_finance_models import SaaSCompanyReceipt
 from .billing_service import (
+    FounderPriceConflictError,
     contract_billing_terms,
     get_billing_setup_by_provider_sub,
+    resolve_tenant_subscription_price,
     tenant_commercial_terms,
 )
 from .saas_billing_policy import is_recurring_trial_payment_method
@@ -86,15 +88,27 @@ def reconcile_invoice(db, invoice_id):
         }
 
     with tenant_session_scope(db, billing.restaurante_id):
+        current_terms = None
         try:
             amount = Decimal(str(verified.get("transaction_amount")))
             current_terms = tenant_commercial_terms(
                 db,
                 int(billing.restaurante_id),
             )
-            if current_terms is not None:
-                expected = Decimal(str(current_terms.billing_amount))
-            else:
+            try:
+                resolved_price = resolve_tenant_subscription_price(
+                    db,
+                    int(billing.restaurante_id),
+                    terms_loader=lambda _db, _rid: current_terms,
+                )
+                expected = resolved_price.amount
+            except FounderPriceConflictError:
+                return {
+                    "status": "received",
+                    "reconciled": False,
+                    "reason": "founders_contract_conflict",
+                }
+            except ValueError:
                 # Compatibilidade somente para tenant sem aceite atual. O protocolo
                 # original continua sendo a evidência da autorização do provider.
                 expected = Decimal(

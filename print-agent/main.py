@@ -2,12 +2,14 @@
 """Ponto de entrada do Kôma Print Agent multiplataforma."""
 
 import logging
+import os
+from pathlib import Path
 import sys
 
 from config import AgentConfig, parse_cli_args
-from api_client import AgentAuthenticationError, KomaApiClient
+from api_client import AGENT_VERSION, AgentAuthenticationError, KomaApiClient
 from worker import run_agent_loop
-from agent_runtime import AgentAlreadyRunning, single_instance, configure_file_logging
+from agent_runtime import AgentAlreadyRunning, AgentStatus, single_instance, configure_file_logging, show_agent_status
 
 logging.basicConfig(
     level=logging.INFO,
@@ -22,11 +24,14 @@ PAIRING_REQUIRED_EXIT = 2
 
 
 def main() -> int:
+    if sys.argv[1:] in (["--status"], ["--status-json"]):
+        return show_agent_status(json_output=sys.argv[1] == "--status-json")
     config = parse_cli_args(AgentConfig.load())
     try:
         with single_instance():
             configure_file_logging()
-            exit_code = run(config)
+            reporter = AgentStatus(AGENT_VERSION) if not config.pair_only else None
+            exit_code = run(config, reporter)
             # No Windows, o Agendador de Tarefas executa pythonw main.py em background.
             # Se o processo retornar código != 0, o Windows considera falha e aciona
             # RestartCount 999 a cada 1 minuto. Encerrar o processo com 0 quando
@@ -40,7 +45,16 @@ def main() -> int:
         return 0
 
 
-def run(config: AgentConfig) -> int:
+def _activation_pending() -> bool:
+    # Only staged Linux installs set this; never remove the previous worker's
+    # local credential when the candidate has not been activated.
+    activation_file = os.getenv("KOMA_PRINT_ACTIVATION_FILE")
+    return bool(activation_file and not Path(activation_file).is_file())
+
+
+def run(config: AgentConfig, reporter=None) -> int:
+    if reporter is not None:
+        reporter.publish("checking")
 
     while True:
         if not config.agent_token:
@@ -49,6 +63,8 @@ def run(config: AgentConfig) -> int:
                     "[PAREAMENTO] Este computador precisa ser autorizado. "
                     "Use 'Preparar impressão' no Kôma para iniciar uma única conexão segura."
                 )
+                if reporter is not None:
+                    reporter.publish("pairing_required")
                 return PAIRING_REQUIRED_EXIT
 
             from pairing import pair_agent
@@ -76,7 +92,8 @@ def run(config: AgentConfig) -> int:
         except AgentAuthenticationError:
             from pairing import clear_stored_token
 
-            clear_stored_token(config.agent_token, config.config_path)
+            if not _activation_pending():
+                clear_stored_token(config.agent_token, config.config_path)
             config.agent_token = ""
             config.agent_token_source = ""
             if config.pair_only:
@@ -89,6 +106,8 @@ def run(config: AgentConfig) -> int:
                 "[PAREAMENTO] A autorização anterior foi revogada. "
                 "Use 'Preparar impressão' para autorizar este computador novamente."
             )
+            if reporter is not None:
+                reporter.publish("pairing_required")
             return PAIRING_REQUIRED_EXIT
 
         if config.pair_only:
@@ -96,18 +115,25 @@ def run(config: AgentConfig) -> int:
             return 0
 
         try:
-            run_agent_loop(config)
+            if reporter is None:
+                run_agent_loop(config)
+            else:
+                run_agent_loop(config, status_reporter=reporter)
+                reporter.publish("stopped")
             return 0
         except AgentAuthenticationError:
             from pairing import clear_stored_token
 
-            clear_stored_token(config.agent_token, config.config_path)
+            if not _activation_pending():
+                clear_stored_token(config.agent_token, config.config_path)
             config.agent_token = ""
             config.agent_token_source = ""
             print(
                 "[PAREAMENTO] A autorização deste computador foi revogada. "
                 "O serviço foi pausado sem abrir navegador; use 'Preparar impressão'."
             )
+            if reporter is not None:
+                reporter.publish("pairing_required")
             return PAIRING_REQUIRED_EXIT
 
 

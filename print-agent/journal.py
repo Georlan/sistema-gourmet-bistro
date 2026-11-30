@@ -64,6 +64,17 @@ class PrintJournal:
                 )
             return cursor.fetchone() is not None
 
+    def get_printed_printer_name(self, job_id: str, idempotency_key: str) -> Optional[str]:
+        """Use the original receipt when retrying a job whose binding disappeared."""
+        with self._get_connection() as conn:
+            row = conn.execute(
+                """SELECT printer_name FROM journal_jobs
+                   WHERE (job_id = ? OR idempotency_key = ?) AND status = 'printed'
+                   ORDER BY (job_id = ?) DESC, printed_at DESC LIMIT 1""",
+                (job_id, idempotency_key, job_id),
+            ).fetchone()
+            return (row["printer_name"] or "") if row is not None else None
+
     def is_confirmed(self, job_id: str) -> bool:
         """Verifica se a impressão já foi confirmada no backend."""
         with self._get_connection() as conn:

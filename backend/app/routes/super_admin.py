@@ -724,6 +724,37 @@ def confirm_invoice_manual_pix(
                     "message": "Fatura já liquidada previamente.",
                 }
 
+            # Bloquear duplicação caso a fatura possua cobrança ativa/confirmada em gateway externo (Asaas/MP)
+            if invoice.provider == "asaas" and invoice.provider_payment_id:
+                if str(invoice.provider_status or "").upper() in {"CONFIRMED", "RECEIVED", "RECEIVED_IN_CASH"}:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Cobrança já confirmada no Asaas; execute a conciliação em vez de baixa manual.",
+                    )
+                raise HTTPException(
+                    status_code=409,
+                    detail="Fatura possui cobrança Asaas ativa vinculada; concilie ou cancele no gateway antes da baixa manual.",
+                )
+
+            existing_logs = (
+                db.query(SuperAdminAuditLog)
+                .filter(
+                    SuperAdminAuditLog.restaurante_id == restaurant_id,
+                    SuperAdminAuditLog.action == "invoice_manual_pix_confirmed",
+                )
+                .all()
+            )
+            for audit_entry in existing_logs:
+                after_map = audit_entry.after_data if isinstance(audit_entry.after_data, dict) else {}
+                if (
+                    str(after_map.get("bank_reference") or "").strip() == clean_reference
+                    and str(after_map.get("invoice_id") or "") != str(invoice.id)
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Esta referência bancária já foi utilizada na quitação de outra fatura.",
+                    )
+
             if payload_amount != total_due:
                 raise HTTPException(
                     status_code=400,
@@ -745,12 +776,13 @@ def confirm_invoice_manual_pix(
                 .one_or_none()
             )
 
-            # Se a fatura continha valor de assinatura, avança o período coberto
+            # Se a fatura continha valor de assinatura, avança o período coberto preservando âncora
             if invoice.subscription_amount > Decimal("0.00") and sub is not None:
+                from ..services.saas_asaas_billing import advance_paid_period_preserving_anchor
                 due = invoice.subscription_due_at or payment_time
                 if due.tzinfo is None:
                     due = due.replace(tzinfo=datetime.timezone.utc)
-                _advance_paid_period(sub, due)
+                advance_paid_period_preserving_anchor(sub, due_at=due, paid_at=payment_time)
 
             invoice.status = "paid"
             invoice.paid_at = payment_time

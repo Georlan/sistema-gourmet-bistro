@@ -177,21 +177,59 @@ test('desktop hides mobile printer setup even at phone width', async ({ page }) 
   await capture(page, 'desktop-without-android');
 });
 
-test('Android keeps its connection action and reveals the guide on demand', async ({ page }) => {
+test('Android guides installation at the top without probing a desktop bridge', async ({ page }) => {
   await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/145.0 Mobile', 5);
-  const { writes } = await setup(page, 'denied');
-  await devicesDisclosure(page).click();
+  const { reads, writes } = await setup(page, 'prompt');
   const mobileSetup = page.getByRole('region', { name: mobilePrinterSetup });
   await expect(mobileSetup).toBeVisible();
-  await expect(mobileSetup.getByRole('button', { name: 'Conectar Celular', exact: true })).toBeVisible();
-  const bluetooth = mobileSetup.getByText('1. Parear Bluetooth', { exact: true });
-  await expect(bluetooth).toBeHidden();
-  await mobileSetup.getByText('Ver passos de configuração', { exact: true }).click();
-  await expect(bluetooth).toBeVisible();
+  await expect(mobileSetup.getByRole('button', { name: 'Já instalei. Vincular celular' })).toBeVisible();
+  const download = mobileSetup.getByRole('link', { name: 'Baixar APK oficial' });
+  await expect(download).toBeVisible();
+  await expect(download).toHaveAttribute('href', /^https:\/\/github\.com\/Georlan\/koma-print-distribution\/releases\/download\/print-android-[0-9]+-[0-9a-f]{12}\/KOMA-Print-Android\.apk$/);
+  await expect(page.getByText('Permita o acesso à impressora', { exact: true })).toHaveCount(0);
+  await expect(mobileSetup.getByText(/Pareie a térmica/)).toBeHidden();
+  await mobileSetup.getByText('Ajuda para instalar e imprimir', { exact: true }).click();
+  await expect(mobileSetup.getByText(/Pareie a térmica/)).toBeVisible();
+  expect(reads).toHaveLength(0);
   expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
-  await mobileSetup.getByText('Ver passos de configuração', { exact: true }).click();
+  await mobileSetup.getByText('Ajuda para instalar e imprimir', { exact: true }).click();
   await capture(page, 'android-compact');
 });
+
+for (const wrongTenant of [false, true]) {
+  test(`Android uses a temporary code only for the active restaurant (wrong tenant: ${wrongTenant})`, async ({ page }) => {
+    await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/145.0 Mobile', 5);
+    const { reads, writes } = await setup(page, 'denied');
+    await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
+      ...monitor, restaurante_id: 42,
+    } }));
+    await page.route('**/api/print-agents/android-pairing', route => {
+      expect(route.request().postData()).toBeNull();
+      return route.fulfill({ json: { restaurante_id: wrongTenant ? 43 : 42,
+        restaurant_name: 'Loja de teste', code: 'synthetic_code_'.repeat(7), expires_in: 300, agent_id: 'android-bt-' + 'a'.repeat(32) } });
+    });
+    await page.reload();
+    await expect(page.getByRole('link', { name: 'Baixar APK oficial' })).toBeVisible();
+    const connect = page.getByRole('button', { name: 'Já instalei. Vincular celular' });
+    await expect(connect).toBeEnabled();
+    await connect.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+    const launch = page.getByRole('link', { name: 'Abrir KÔMA Print' });
+    if (wrongTenant) {
+      await expect(page.getByRole('alert').getByText(/O KÔMA não confirmou/)).toBeVisible();
+      await expect(launch).toHaveCount(0);
+    } else {
+      await expect(launch).toHaveAttribute('href', /^intent:\/\/pair\?.*tenant=42.*code=synthetic_code_/);
+      const href = await launch.getAttribute('href');
+      expect(href).not.toContain('agent_token');
+      const fallback = decodeURIComponent(href?.match(/S\.browser_fallback_url=([^;]+)/)?.[1] ?? '');
+      expect(fallback).not.toContain('synthetic_code_');
+      expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('synthetic_code_');
+    }
+    expect(writes.filter(url => url.includes('/print-agents/register'))).toHaveLength(0);
+    expect(writes.filter(url => url.endsWith('/print-agents/android-pairing'))).toHaveLength(1);
+    expect(reads).toHaveLength(0);
+  });
+}
 
 test('iPad with desktop user agent keeps the iOS guidance', async ({ page }) => {
   await emulatePrintDevice(page, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari/605.1.15', 5);
@@ -211,7 +249,7 @@ test('printing prioritizes status and queue, with optional settings collapsed', 
   await expect(queue.getByText('Nenhum trabalho aguardando')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Impressões de hoje' })).toBeVisible();
   await expect(page.getByRole('group', { name: 'Áreas de impressão' })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: mobilePrinterSetup })).toBeHidden();
+  await expect(page.getByRole('region', { name: mobilePrinterSetup })).toBeVisible();
   await capture(page, 'painel-fila');
   await devicesDisclosure(page).focus();
   await page.keyboard.press('Enter');
@@ -352,7 +390,7 @@ test('local diagnostics show agent version and signal from the monitor only', as
   await capture(page,'operations-diagnostic');
 });
 
-test('queue shows pending jobs and offers one batch recovery for this device only', async ({ page }) => {
+test('queue shows pending jobs and retries only the selected failed document', async ({ page }) => {
   const { writes } = await setup(page, 'granted');
   const job = {
     id: 'qa-local-failed', age_seconds: 150, created_at: new Date().toISOString(),
@@ -387,7 +425,7 @@ test('queue shows pending jobs and offers one batch recovery for this device onl
   const order = await queue.getByText(/Comanda da cozinha QA #427|Pedido QA #999/).allTextContents();
   expect(order).toEqual(['Comanda da cozinha QA #427', 'Pedido QA #999']);
   await expect(queue.getByText('2 com falha hoje · 1 há mais de 2 min')).toBeVisible();
-  const recover = queue.getByRole('button', { name: 'Tentar de novo neste aparelho', exact: true });
+  const recover = queue.getByRole('button', { name: 'Tentar novamente: Comanda da cozinha QA #427', exact: true });
   await expect(recover).toHaveCount(1);
   expect(await queue.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await expect(page.getByText('A fila local da impressora não aceitou o cupom.', { exact: false })).toHaveCount(0);
@@ -401,6 +439,26 @@ test('queue shows pending jobs and offers one batch recovery for this device onl
   expect(writes.filter(url => url.endsWith('/retry-batch'))).toHaveLength(1);
   await page.getByRole('button', { name: 'Detalhes para o suporte' }).click();
   await expect(page.getByText('A fila local da impressora não aceitou o cupom.', { exact: false }).first()).toBeVisible();
+});
+
+test('waiting for the first monitor read is not a queue or history error', async ({ page }) => {
+  await setup(page, 'denied');
+  let unblock!: () => void;
+  const held = new Promise<void>(resolve => { unblock = resolve; });
+  await page.route('**/api/print-agents/monitor?*', async route => {
+    await held;
+    await route.fulfill({ json: monitor });
+  });
+  await page.reload();
+  try {
+    await expect(page.getByText('Consultando fila de impressão…', { exact: true })).toBeVisible();
+    await expect(page.getByText('Consultando impressões de hoje…', { exact: true })).toBeVisible();
+    await expect(page.getByText('Fila não disponível', { exact: true })).toHaveCount(0);
+  } finally {
+    unblock();
+  }
+  await expect(page.getByText('Nenhum trabalho aguardando', { exact: true })).toBeVisible();
+  await expect(page.getByText('Nenhum trabalho registrado hoje', { exact: true })).toBeVisible();
 });
 
 test('missing monitor data is never presented as an empty queue or history', async ({ page }) => {
@@ -480,4 +538,288 @@ test('printing separates title, document and metadata without losing reprint at 
     await history.scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(directory, `${test.info().project.name}-impressao-tema-claro.png`) });
   }
+});
+
+test('monitor retains one follow-up without overlapping a slow GET and preserves last good data on failure', async ({ page }) => {
+  await setup(page, 'denied');
+  const queue = page.getByRole('region', { name: 'Fila de impressão' });
+  await expect(queue).toContainText('Nenhum trabalho aguardando');
+  let requestCount = 0, active = 0, peak = 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/print-agents/monitor?*', async route => {
+    const request = ++requestCount;
+    peak = Math.max(peak, ++active);
+    try {
+      if (request === 1) await held;
+      if (request === 3) await route.fulfill({ status: 503, json: {} });
+      else await route.fulfill({ json: { ...monitor, summary: { ...monitor.summary, pending: request } } });
+    } finally { active--; }
+  });
+  const signal = () => page.evaluate(() => {
+    window.dispatchEvent(new Event('koma_print_monitor_refresh'));
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await signal();
+  await expect.poll(() => requestCount).toBe(1);
+  try {
+    await signal();
+    await signal();
+    await expect(queue).toContainText('Nenhum trabalho aguardando');
+    expect(requestCount).toBe(1);
+  } finally { release(); }
+  await expect(queue).toContainText('2 em aberto');
+  expect(peak).toBe(1);
+  await signal();
+  await expect(page.getByRole('alert')).toContainText('Mostrando a última informação recebida.');
+  await expect(queue).toContainText('2 em aberto');
+  await signal();
+  await expect(queue).toContainText('4 em aberto');
+  await expect(page.getByText('Não foi possível consultar a impressão.', { exact: false })).toHaveCount(0);
+});
+
+test('monitor cancels the old request and ignores its snapshot after an A → B → A switch', async ({ page }) => {
+  let aReads = 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/print-agents/monitor?*', async route => {
+    const tenant = route.request().headers()['x-restaurante-id'];
+    if (tenant === 'A' && ++aReads === 1) {
+      await held;
+      await route.fulfill({ json: { ...monitor, summary: { ...monitor.summary, pending: 99 } } }).catch(() => {});
+      return;
+    }
+    await route.fulfill({ json: { ...monitor, summary: { ...monitor.summary, pending: tenant === 'A' ? 2 : 8 } } });
+  });
+  await page.goto('/e2e/fixtures/print-monitor-scope.html');
+  await expect.poll(() => aReads).toBe(1);
+  const change = page.getByRole('button', { name: 'Trocar restaurante de teste' });
+  const queue = page.getByRole('region', { name: 'Fila de impressão' });
+  try {
+    await change.click();
+    await expect(queue).toContainText('8 em aberto');
+    await change.click();
+    await expect(queue).toContainText('2 em aberto');
+  } finally { release(); }
+  await expect(queue).toContainText('2 em aberto');
+  await expect(queue.getByText('99 em aberto', { exact: false })).toHaveCount(0);
+});
+
+for (const [description, expires, externalInvalidation] of [
+  ['stops fallback polling after a completion without a new event', false, false],
+  ['retains exactly one focus/visibility refresh during completion', false, true],
+  ['stops fallback polling at timeout and retains the focus/visibility refresh', true, true],
+] as const) {
+test(`pending USB command ${description}`, async ({ page }) => {
+  await setup(page, 'granted');
+  await page.clock.install();
+  const command = { id: 'qa-command', action: 'connect_usb' };
+  const usb = { name: 'USB QA', connection: 'usb', present: true, configured: false, available: false };
+  let pending = false, done = false, holdFallback = false, holding = false, requestCount = 0, active = 0, peak = 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/print-agents/monitor?*', async route => {
+    requestCount++;
+    peak = Math.max(peak, ++active);
+    try {
+      if (pending && holdFallback && !holding) { holding = true; await held; }
+      const currentPending = pending && !done;
+      const now = new Date().toISOString();
+      await route.fulfill({ json: { ...monitor, generated_at: now, command_timeout_seconds: expires ? 2 : 45,
+        agents: [{ ...agent(localId), supports_usb_commands: true,
+          printer_diagnostics: { printers: [usb] },
+          pending_command: currentPending ? command : null,
+          command_requested_at: currentPending ? now : null,
+          last_command_result: currentPending
+            ? { id: 'old-command', success: true, message: 'Resultado antigo', completed_at: now }
+            : done ? { id: command.id, success: true, message: 'Busca USB concluída em QA.', completed_at: now } : null,
+        }],
+      } });
+    } finally { active--; }
+  });
+  await page.route('**/api/print-agents/actions/connect-usb', route => {
+    pending = true;
+    return route.fulfill({ json: { command } });
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event('koma_print_monitor_refresh')));
+  await page.clock.runFor(250);
+  await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Conectar impressora', exact: true })).toBeVisible();
+  // Leave a margin for heavily loaded browser workers before pausing;
+  // the USB command and its fast timer have not started yet.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 2_000));
+  const beforeCommand = requestCount;
+  await page.getByRole('button', { name: 'Conectar impressora', exact: true }).click();
+  await expect(page.getByText('Procurando a impressora no USB…')).toBeVisible();
+
+  // Consume the immediate post-action refresh, then prove that the fast timer
+  // really starts a GET before the normal 30-second reconciliation.
+  await page.clock.runFor(250);
+  await expect.poll(() => requestCount).toBe(beforeCommand + 1);
+  await expect.poll(() => active).toBe(0);
+  holdFallback = true;
+  await page.clock.runFor(1_500);
+  await expect.poll(() => holding).toBe(true);
+  const during = requestCount;
+  expect(during).toBe(beforeCommand + 2);
+  try {
+    if (externalInvalidation) {
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event('focus'));
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    }
+    // Poll several times while the fallback GET itself is in flight; these
+    // timer ticks must not queue a GET that survives command completion.
+    await page.clock.runFor(4_000);
+    expect(requestCount).toBe(during);
+    done = !expires;
+  } finally { release(); }
+  await expect.poll(() => active).toBe(0);
+  if (expires) await page.clock.runFor(1_500);
+  await expect(page.getByText(expires ? 'O comando de impressão não respondeu dentro do prazo.' : 'Busca USB concluída em QA.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Resultado antigo', { exact: true })).toHaveCount(0);
+  // Do not set a baseline while a retained focus refresh is still about to
+  // fire. Assert exactly one when it was sent and zero for timer-only traffic.
+  await page.clock.runFor(1_000);
+  await expect.poll(() => requestCount).toBe(during + Number(externalInvalidation));
+  expect(peak).toBe(1);
+  await page.clock.runFor(6_000);
+  expect(requestCount).toBe(during + Number(externalInvalidation));
+});
+}
+
+test('Windows desktop offers the pinned official installer without automatic writes', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' });
+  });
+  const { reads, writes } = await setup(page, 'granted');
+  const download = page.getByRole('link', { name: /Baixar.*Windows/ });
+  await expect(download).toHaveAttribute('href', /^https:\/\/github\.com\/Georlan\/koma-print-distribution\/releases\/download\/print-agent-[^/]+\/KOMA-print-agent\.zip$/);
+  expect(reads).toHaveLength(0);
+  expect(writes).toHaveLength(0);
+  await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
+  await expect(download).toBeVisible();
+  await expect(page.getByRole('button', { name: /Baixar.*Windows/ })).toHaveCount(0);
+  expect(writes).toHaveLength(0);
+});
+
+for (const [device, userAgent, platform] of [
+  ['Linux', 'X11; Linux x86_64', 'Linux'],
+  ['Android', 'Linux; Android 15', 'Android'],
+  ['Mac', 'Macintosh; Intel Mac OS X 14_0', 'macOS'],
+] as const) {
+  test(`${device} never shows the Windows installation block`, async ({ page }) => {
+    await page.addInitScript(({ userAgent, platform }) => {
+      Object.defineProperty(navigator, 'userAgent', { configurable: true, value: userAgent });
+      Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: { platform } });
+    }, { userAgent, platform });
+    await setup(page, 'denied');
+    await expect(page.getByText(device === 'Android' ? 'Impressão neste Android' : 'Sem acesso à impressora neste aparelho', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'KÔMA Print para Windows', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Fila de impressão' })).toBeVisible();
+  });
+}
+
+test('Windows client hint still shows the download when the browser hides Windows in its user agent', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0' });
+    Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: { platform: 'Windows' } });
+  });
+  await setup(page, 'granted');
+  await expect(page.getByRole('heading', { name: 'KÔMA Print para Windows', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Baixar.*Windows/ })).toBeVisible();
+});
+
+test('Imprimir teste sends only the compact endpoint to the positively identified local device', async ({ page }) => {
+  const { writes } = await setup(page, 'granted');
+  const target: string[] = [];
+  await page.route('**/impressao/teste?*', async route => {
+    target.push(new URL(route.request().url()).searchParams.get('agent_id') || '');
+    await route.fulfill({ json: { status: 'enqueued', job_id: 'short-test-fixture' } });
+  });
+  await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
+  const button = page.getByRole('button', { name: 'Imprimir teste', exact: true });
+  await expect(button).toBeEnabled();
+  await button.evaluate(el => {
+    (el as HTMLButtonElement).click();
+    (el as HTMLButtonElement).click();
+  });
+  await expect(page.getByText('Teste enviado para a fila.', { exact: true })).toBeVisible();
+  expect(target).toEqual([localId]);
+  expect(writes.some(url => url.includes('teste-extremo'))).toBe(false);
+  await expect(page.getByText('Testes avançados', { exact: true })).toHaveCount(0);
+});
+
+for (const hasMultipleQueues of [false, true]) {
+  test(`a paired secondary cannot move the whole principal from the cashier (multiple queues: ${hasMultipleQueues})`, async ({ page }) => {
+    const { writes } = await setup(page, 'granted');
+    await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
+      ...monitor,
+      agents: [{ ...agent('remote-fixture'), is_primary: true, online: false, has_multiple_print_queues: hasMultipleQueues }, agent(localId)],
+    } }));
+    await page.reload();
+    await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
+    await devicesDisclosure(page).click();
+    await expect(page.getByText('Impressora principal do restaurante', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Transferir impressão para cá' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Usar este aparelho como principal' })).toHaveCount(0);
+    expect(writes.filter(url => /transfer-primary|set-primary/.test(url))).toHaveLength(0);
+  });
+}
+
+test('a paired computer can still configure the first primary', async ({ page }) => {
+  await setup(page, 'granted');
+  const assignments: unknown[] = [];
+  await page.route('**/api/print-agents/set-primary', route => {
+    assignments.push(route.request().postDataJSON());
+    return route.fulfill({ json: { status: 'updated', primary_agent_id: localId } });
+  });
+  await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
+  await devicesDisclosure(page).click();
+  await page.getByRole('button', { name: 'Usar este aparelho como principal' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Este aparelho é o principal' })).toBeVisible();
+  expect(assignments).toEqual([{ agent_id: localId }]);
+});
+
+test('destination setup keeps exact printer IDs on different computers and preserves unavailable assignments', async ({ page }) => {
+  await setup(page, 'granted');
+  const requests: unknown[] = [];
+  const routes = [{ destination: 'BAR', agent_id: 'old-pc', printer_endpoint_id: 'bt-locked' }];
+  const endpoints = [
+    { agent_id: 'new-pc', printer_endpoint_id: 'usb-one', label: 'POS80', online: true, eligible: true },
+    { agent_id: 'new-pc', printer_endpoint_id: 'usb-two', label: 'POS80', online: true, eligible: true },
+    { agent_id: 'old-pc', printer_endpoint_id: 'bt-locked', label: 'Térmica BT', online: false, eligible: false },
+  ];
+  const snapshot = { revision: 5, routes, endpoints, available_destinations: ['COZINHA', 'BAR'] };
+  let reads = 0;
+  await page.route('**/api/print-agents/destination-routes', async route => {
+    if (route.request().method() === 'GET') {
+      reads++;
+      return route.fulfill({ json: snapshot });
+    }
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) {
+      return route.fulfill({ status: 409, json: { detail: 'A rota tem uma comanda em andamento.' } });
+    }
+    return route.fulfill({ json: { ...snapshot, revision: 6, routes: (requests[1] as {routes: unknown[]}).routes } });
+  });
+  expect(reads).toBe(0);
+  await devicesDisclosure(page).click();
+  await page.locator('summary').filter({ hasText: /^Impressoras por destino$/ }).click();
+  const kitchen = page.getByRole('combobox', { name: 'Cozinha', exact: true });
+  await expect(kitchen).toBeVisible();
+  await kitchen.selectOption(JSON.stringify(['new-pc', 'usb-two']));
+  const save = page.getByRole('button', { name: 'Salvar impressoras' });
+  await save.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'comanda em andamento' })).toBeVisible();
+  await expect(kitchen).toHaveValue(JSON.stringify(['new-pc', 'usb-two']));
+  await save.click();
+  await expect(page.getByText('Impressoras por destino salvas.', { exact: true })).toBeVisible();
+  expect(requests).toEqual(Array(2).fill({ revision: 5, routes: [
+    { destination: 'COZINHA', agent_id: 'new-pc', printer_endpoint_id: 'usb-two' },
+    ...routes,
+  ] }));
+  await expect(save).toBeDisabled();
 });

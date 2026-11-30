@@ -6,6 +6,9 @@ on:
     paths:
       - 'print-android/**'
       - '.github/workflows/koma-print-android.yml'
+      - '.github/workflows/koma-print-android-release.yml'
+      - 'scripts/create_android_print_release_manifest.py'
+      - 'scripts/tests/test_android_print_release_manifest.py'
   workflow_dispatch:
 
 concurrency:
@@ -32,7 +35,30 @@ jobs:
       - name: Install Android SDK platform
         run: '${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "build-tools;36.0.0"'
       - name: Test print core and build debug APK
-        run: gradle -p print-android test :app:assembleDebug --no-daemon
+        run: gradle -p print-android test :app:assembleDebug :app:assembleRelease --no-daemon
+      - name: Test release manifest validation
+        run: |
+          python -m pip install "pytest>=8,<9"
+          python -m pytest -q scripts/tests/test_android_print_release_manifest.py
+      - name: Sign and verify a disposable Android release candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          tools="${ANDROID_HOME}/build-tools/36.0.0"
+          password='ci-fixture-key-only'
+          keytool -genkeypair -keystore "$work/test.p12" -storetype PKCS12 -storepass "$password" \
+            -alias ci-fixture -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=KOMA CI fixture, O=Test only'
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/metadata.pem" 2>/dev/null
+          "$tools/zipalign" -f -p 4 print-android/app/build/outputs/apk/release/app-release-unsigned.apk "$work/aligned.apk"
+          "$tools/apksigner" sign --ks "$work/test.p12" --ks-key-alias ci-fixture --ks-pass "pass:$password" \
+            --out "$work/KOMA-Print-Android.apk" "$work/aligned.apk"
+          fingerprint="$(keytool -exportcert -keystore "$work/test.p12" -storepass "$password" -alias ci-fixture | sha256sum | cut -d' ' -f1)"
+          python scripts/create_android_print_release_manifest.py --apk "$work/KOMA-Print-Android.apk" \
+            --android-tools "$tools" --certificate "$fingerprint" --source "$GITHUB_SHA" \
+            --key "$work/metadata.pem" --output "$work/android-release.json"
+          echo 'PASS: release APK signed with disposable key; exact package, version and certificate verified. Nothing published.'
       - uses: actions/upload-artifact@v6
         with:
           name: koma-print-android-debug-apk

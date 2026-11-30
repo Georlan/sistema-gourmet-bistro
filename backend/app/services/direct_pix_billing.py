@@ -4,11 +4,27 @@ import datetime as dt
 import calendar
 from decimal import Decimal
 from zoneinfo import ZoneInfo
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from ..models import DirectPixFeeInvoice, DirectPixReceipt, OnlinePaymentIntent, Restaurante
 from ..saas_billing_models import SaaSSubscription
-from .billing_service import tenant_commercial_terms
+from .billing_service import (
+    FounderPriceConflictError,
+    resolve_tenant_subscription_price,
+    tenant_commercial_terms,
+)
+
+# Condições comerciais vigentes: cinco dias de tolerância da mensalidade.
+# Faturas legadas compostas exclusivamente de taxas preservam a regra anterior.
+SUBSCRIPTION_GRACE_DAYS = 5
+LEGACY_FEE_GRACE_DAYS = 3
+NOTICE_LEAD_DAYS = 3
+BILLING_TIMEZONE = ZoneInfo("America/Sao_Paulo")
+
+
+def _invoice_grace_days(invoice):
+    return SUBSCRIPTION_GRACE_DAYS if invoice.subscription_amount > 0 else LEGACY_FEE_GRACE_DAYS
 
 
 def utc(value):
@@ -37,39 +53,57 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
         DirectPixFeeInvoice.due_at, DirectPixFeeInvoice.id).all()
     total = sum((row.fees + row.subscription_amount for row in rows), Decimal('0.00'))
     oldest = next((row for row in rows if row.due_at is not None), rows[0] if rows else None)
-    due = utc(oldest.due_at) if oldest else None
-    payable_invoice = oldest
-    sub_due = utc(sub.current_period_end) or utc(sub.trial_ends_at) if sub else None
+    sub_due = (utc(sub.current_period_end) or utc(sub.trial_ends_at)) if sub else None
     subscription_owed = bool(sub and subscription_row[1] == 'subscription' and sub.trial_started_at
         and sub.status in {'active','trialing','past_due'} and sub_due)
-    if subscription_owed and (due is None or sub_due < due):
-        due = sub_due
-        payable_invoice = None
-    grace = due + dt.timedelta(days=3) if due else None
+    # The obligation that reaches restriction first controls the notice. The
+    # earliest due date alone is insufficient when grace periods differ.
+    obligations = [
+        (utc(row.due_at) + dt.timedelta(days=_invoice_grace_days(row)), utc(row.due_at), row)
+        for row in rows if row.due_at is not None
+    ]
+    if subscription_owed:
+        obligations.append((sub_due + dt.timedelta(days=SUBSCRIPTION_GRACE_DAYS), sub_due, None))
+    if obligations:
+        grace, due, payable_invoice = min(obligations, key=lambda item: (item[0], item[1], item[2] is None))
+    else:
+        grace, due, payable_invoice = None, None, oldest
     state = ('restricted' if grace and now > grace else 'overdue' if due and now > due
-        else 'due_soon' if due and now >= due - dt.timedelta(days=3) else 'open' if oldest else 'current')
+        else 'due_soon' if due and now >= due - dt.timedelta(days=NOTICE_LEAD_DAYS) else 'open' if oldest else 'current')
+    local_today = utc(now).astimezone(BILLING_TIMEZONE).date()
+    trial_end = utc(sub.trial_ends_at) if sub else None
+    # At a midnight boundary the preceding calendar day is the final free day.
+    last_trial_day = bool(subscription_owed and sub.status == 'trialing' and sub.trial_started_at
+        and trial_end and now < trial_end
+        and local_today == (trial_end - dt.timedelta(microseconds=1)).astimezone(BILLING_TIMEZONE).date())
     return {'status': state, 'new_sales_allowed': state != 'restricted',
         'open_total': str(total), 'open_count': len(rows), 'invoice_id': payable_invoice.id if payable_invoice else None,
         'due_at': due.isoformat() if due else None, 'grace_until': grace.isoformat() if grace else None,
+        'due_today': bool(due and due.astimezone(BILLING_TIMEZONE).date() == local_today),
+        'last_trial_day': last_trial_day,
         'subscription_status': sub.status if sub else 'unconfigured',
         'subscription_owed': subscription_owed,
-        'subscription_due_at': (utc(sub.current_period_end) or utc(sub.trial_ends_at)).isoformat()
-            if sub and (sub.current_period_end or sub.trial_ends_at) else None}
+        'subscription_due_at': sub_due.isoformat() if sub_due else None}
 
 
 def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
-    cutoff = (now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(days=3)
-    fee_overdue = db.query(db.query(DirectPixFeeInvoice.id).filter(
+    now = now or dt.datetime.now(dt.timezone.utc)
+    fee_cutoff = now - dt.timedelta(days=LEGACY_FEE_GRACE_DAYS)
+    subscription_cutoff = now - dt.timedelta(days=SUBSCRIPTION_GRACE_DAYS)
+    invoice_overdue = db.query(db.query(DirectPixFeeInvoice.id).filter(
         DirectPixFeeInvoice.restaurante_id == restaurant_id, DirectPixFeeInvoice.status == 'open',
-        DirectPixFeeInvoice.due_at < cutoff).exists()).scalar()
-    if fee_overdue:
+        or_(
+            (DirectPixFeeInvoice.subscription_amount > 0) & (DirectPixFeeInvoice.due_at < subscription_cutoff),
+            (DirectPixFeeInvoice.subscription_amount <= 0) & (DirectPixFeeInvoice.due_at < fee_cutoff),
+        )).exists()).scalar()
+    if invoice_overdue:
         return False
     from sqlalchemy import func
     subscription_overdue = db.query(db.query(SaaSSubscription.restaurante_id).join(
         Restaurante, Restaurante.id == SaaSSubscription.restaurante_id).filter(
         SaaSSubscription.restaurante_id == restaurant_id, Restaurante.billing_mode == 'subscription',
         SaaSSubscription.trial_started_at.isnot(None), SaaSSubscription.status.in_(['active','trialing','past_due']),
-        func.coalesce(SaaSSubscription.current_period_end, SaaSSubscription.trial_ends_at) < cutoff).exists()).scalar()
+        func.coalesce(SaaSSubscription.current_period_end, SaaSSubscription.trial_ends_at) < subscription_cutoff).exists()).scalar()
     return not subscription_overdue
 
 
@@ -84,10 +118,20 @@ def close_month(db: Session, *, restaurant_id: int, period: str) -> DirectPixFee
         DirectPixFeeInvoice.period == period).one_or_none()
     if existing:
         return existing
-    terms = tenant_commercial_terms(db, restaurant_id)
     sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == restaurant_id).one_or_none()
-    if terms is None or sub is None:
+    if sub is None:
         raise ValueError('Assinatura e termos comerciais são obrigatórios para faturar.')
+    try:
+        resolved_price = resolve_tenant_subscription_price(
+            db,
+            restaurant_id,
+            subscription=sub,
+            terms_loader=tenant_commercial_terms,
+        )
+    except FounderPriceConflictError as exc:
+        raise ValueError(str(exc)) from exc
+    except ValueError as exc:
+        raise ValueError('Assinatura e termos comerciais são obrigatórios para faturar.') from exc
     # Do not duplicate an existing recurring card/account-money charge.
     if sub.billing_cycle in {'monthly','mensal'} and sub.payment_method_type != 'pix':
         raise ValueError('Mensalidade recorrente existente: consolidação requer migração explícita do billing para Pix.')
@@ -107,9 +151,9 @@ def close_month(db: Session, *, restaurant_id: int, period: str) -> DirectPixFee
     if due and due.tzinfo is None:
         due = due.replace(tzinfo=dt.timezone.utc)
     # Include a monthly installment only in the invoice whose following month contains its due date.
-    fixed = (terms.billing_amount if sub.billing_cycle in {'monthly','mensal'} and due
+    fixed = (resolved_price.amount if sub.billing_cycle in {'monthly','mensal'} and due
              and end_local <= due < next_month_end else Decimal('0.00'))
-    if fixed > 0 and sub.provider_subscription_id:
+    if fixed > 0 and sub.provider_subscription_id and str(sub.provider or 'mercado_pago') == 'mercado_pago':
         from .saas_mercadopago import default_saas_mp_service
         old_payment = default_saas_mp_service.get_payment(str(sub.provider_subscription_id))
         old_reference = f"KOMA-SAAS-PIX-{restaurant_id}-{due:%Y%m%d}"
@@ -196,10 +240,17 @@ def ensure_subscription_invoice(
         return existing
 
     if amount is None:
-        terms = tenant_commercial_terms(db, restaurant_id)
-        if terms is None:
-            raise ValueError("Não é possível emitir mensalidade sem termos comerciais vinculados.")
-        amount = terms.billing_amount
+        try:
+            resolved_price = resolve_tenant_subscription_price(
+                db,
+                restaurant_id,
+                terms_loader=tenant_commercial_terms,
+            )
+        except FounderPriceConflictError as exc:
+            raise ValueError(str(exc)) from exc
+        except ValueError as exc:
+            raise ValueError("Não é possível emitir mensalidade sem termos comerciais vinculados.") from exc
+        amount = resolved_price.amount
 
     invoice = DirectPixFeeInvoice(
         restaurante_id=restaurant_id,
@@ -210,8 +261,23 @@ def ensure_subscription_invoice(
         due_at=due_at,
         status="open",
     )
-    db.add(invoice)
-    db.flush()
+    try:
+        with db.begin_nested():
+            db.add(invoice)
+            db.flush()
+    except IntegrityError:
+        existing = (
+            db.query(DirectPixFeeInvoice)
+            .filter(
+                DirectPixFeeInvoice.restaurante_id == restaurant_id,
+                DirectPixFeeInvoice.period == period,
+            )
+            .with_for_update()
+            .one_or_none()
+        )
+        if existing is not None:
+            return existing
+        raise
     if amount > 0:
         from .signup_notifications import enqueue_billing_owner
         enqueue_billing_owner(

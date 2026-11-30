@@ -43,6 +43,7 @@ export interface SubscriptionPlan {
   recommended?: boolean;
   features: string[];
   limitations: string[];
+  upcomingFeatures: string[];
 }
 
 export const ANNUAL_DISCOUNT_RATE = productContract.annual_discount_rate ?? 0.1;
@@ -50,6 +51,16 @@ export const COMMERCIAL_PRICING_VERSION = productContract.version;
 export const ONLINE_ORDER_COMMISSION_ENABLED = productContract.online_order_commission_enabled;
 export const ONBOARDING_OFFER = productContract.onboarding;
 export const FUTURE_MODULES = productContract.future_modules;
+
+export const COMMERCIAL_MODULES = Object.values(FUTURE_MODULES);
+
+export function commercialModuleStatus(module: typeof COMMERCIAL_MODULES[number]): string {
+  if (module.status === 'available_in_plan_only') return 'Incluso nos planos indicados; avulso em preparação';
+  if (module.status === 'pending_homologation') return 'Em homologação';
+  if (module.status === 'pending_quotation') return 'Sob cotação';
+  return 'Planejado';
+}
+
 
 export function getSubscriptionPricing(monthlyPrice: number) {
   const monthlyPriceInCents = Math.round(monthlyPrice * 100);
@@ -89,6 +100,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     tagline: productContract.plans.pocket.tagline,
     features: [...productContract.plans.pocket.features],
     limitations: [...productContract.plans.pocket.limitations],
+    upcomingFeatures: [...productContract.plans.pocket.upcoming_features],
   },
   {
     id: 'pro',
@@ -99,6 +111,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     recommended: productContract.plans.pro.recommended,
     features: [...productContract.plans.pro.features],
     limitations: [...productContract.plans.pro.limitations],
+    upcomingFeatures: [...productContract.plans.pro.upcoming_features],
   },
   {
     id: 'premium',
@@ -108,6 +121,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     tagline: productContract.plans.premium.tagline,
     features: [...productContract.plans.premium.features],
     limitations: [...productContract.plans.premium.limitations],
+    upcomingFeatures: [...productContract.plans.premium.upcoming_features],
   },
 ];
 

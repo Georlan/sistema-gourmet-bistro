@@ -526,6 +526,8 @@ def test_linux_adapter_deduplicates_cups_bluetooth_queue_with_bluez_device(
             **bluetooth_printer,
             "is_default": True,
             "cups_queue": "Kapbom",
+            "detected_paper_width_mm": 58,
+            "paper_detection_source": "model_hint",
         }
     ]
     assert diagnostics["default_printer"] == "KA-1445"
@@ -572,6 +574,8 @@ def test_linux_adapter_classifies_unmatched_cups_bluetooth_queue(temp_dir):
             "present": False,
             "configured": True,
             "cups_queue": "Kapbom",
+            "detected_paper_width_mm": None,
+            "paper_detection_source": "unknown",
         }
     ]
 
@@ -613,6 +617,8 @@ def test_linux_adapter_reports_cups_usb_printer(temp_dir):
             "name": "G250",
             "connection": "usb",
             "uri": "usb://GERTEC/G250",
+            "detected_paper_width_mm": 80,
+            "paper_detection_source": "model_hint",
             "is_default": True,
             "available": True,
             "present": True,
@@ -725,6 +731,8 @@ def test_linux_adapter_does_not_treat_stale_cups_queue_as_connected(
             "name": "G250",
             "connection": "usb",
             "uri": "usb://GERTEC/G250",
+            "detected_paper_width_mm": 80,
+            "paper_detection_source": "model_hint",
             "is_default": True,
             "available": False,
             "present": False,
@@ -786,6 +794,8 @@ def test_linux_adapter_does_not_match_an_unrelated_usb_printer(
             "name": "G250",
             "connection": "usb",
             "uri": "usb://GERTEC/G250",
+            "detected_paper_width_mm": 80,
+            "paper_detection_source": "model_hint",
             "is_default": True,
             "available": False,
             "present": False,
@@ -795,6 +805,8 @@ def test_linux_adapter_does_not_match_an_unrelated_usb_printer(
             "name": "EPSON TM-T20",
             "connection": "usb",
             "uri": "sysfs://usb/1-2",
+            "detected_paper_width_mm": None,
+            "paper_detection_source": "unknown",
             "is_default": False,
             "available": False,
             "present": True,
@@ -840,6 +852,8 @@ def test_linux_adapter_deduplicates_sysfs_and_direct_usb_port(temp_dir):
             "name": "EPSON TM-T20",
             "connection": "usb",
             "uri": "/dev/usb/lp0",
+            "detected_paper_width_mm": None,
+            "paper_detection_source": "unknown",
             "is_default": False,
             "available": True,
             "present": True,
@@ -1604,6 +1618,7 @@ def test_worker_does_not_claim_jobs_without_physical_printer(temp_dir):
         client.heartbeat.assert_called_once_with(
             diagnostics={
                 **diagnostics,
+                "capabilities": ["explicit_print_endpoint"],
                 "endpoints": [],
                 "destinations": {},
             }
@@ -1895,3 +1910,60 @@ def test_maintenance_reports_endpoints_and_destinations_after_reconciliation(tmp
         and endpoint["name"] == "KA-1445"
         for endpoint in diagnostics["endpoints"]
     )
+
+
+def test_linux_cups_does_not_bind_disconnected_same_model_and_separates_paper_hint(temp_dir):
+    linux_adapter = get_adapter("linux", output_dir=temp_dir)
+    device = {
+        "name": "Fabricante POS-58",
+        "serial": "fixture-a",
+        "uri": "sysfs://usb/001",
+    }
+    commands = [
+        MagicMock(returncode=0, stdout=b"system default destination: Desligada\n", stderr=b""),
+        MagicMock(returncode=0, stdout=b"direct usb://Fabricante/POS-58?serial=fixture-a\n", stderr=b""),
+        MagicMock(returncode=0, stdout=(
+            b"device for Cozinha: usb://Fabricante/POS-58?serial=fixture-a\n"
+            b"device for Desligada: usb://Fabricante/POS-58?serial=fixture-b\n"
+            b"device for Expedicao: usb://Outro/Termica?serial=POS-80\n"
+            b"device for Bar_G250: usb://Fabricante/POS-58?serial=fixture-a\n"
+            b"device for Desconhecida: dnssd://Termica._ipp._tcp.local/\n"
+        ), stderr=b""),
+    ]
+    with (
+        patch("adapters.linux._run_cups_command", side_effect=commands),
+        patch("adapters.linux._discover_sysfs_usb_printers", return_value=[device]),
+        patch("adapters.linux._discover_bluetooth_spp_printers", return_value=[]),
+        patch("adapters.linux.glob.glob", return_value=[]),
+    ):
+        results = {entry["name"]: entry for entry in linux_adapter.get_diagnostics()["printers"]}
+
+    assert results["Cozinha"]["connection"] == "usb"
+    assert results["Cozinha"]["present"] is True
+    assert results["Desligada"]["present"] is False
+    assert results["Desligada"]["available"] is False
+    assert results["Cozinha"]["detected_paper_width_mm"] == 58
+    assert results["Cozinha"]["paper_detection_source"] == "model_hint"
+    for name in ("Expedicao", "Bar_G250", "Desconhecida"):
+        assert results[name]["detected_paper_width_mm"] is None
+        assert results[name]["paper_detection_source"] == "unknown"
+    assert results["Desconhecida"]["connection"] == "unknown"
+
+
+def test_explicit_linux_usb_target_cannot_fall_back_to_another_sole_printer(temp_dir):
+    adapter = get_adapter("linux", output_dir=temp_dir)
+    selected = {
+        "name": "Cozinha", "connection": "usb", "uri": "usb://Maker/POS-58?serial=gone",
+        "present": False, "available": False, "configured": True,
+    }
+    with (
+        patch.object(adapter, "get_diagnostics", return_value={"printers": [selected]}),
+        patch("adapters.linux._discover_live_cups_usb_uris",
+              return_value=["usb://Maker/POS-58?serial=wrong"]),
+        patch("adapters.linux._run_cups_command") as command,
+    ):
+        result = adapter.connect_usb(requested_name=selected["name"], requested_uri=selected["uri"])
+
+    assert result["success"] is False
+    assert result["code"] == "usb_not_found"
+    command.assert_not_called()

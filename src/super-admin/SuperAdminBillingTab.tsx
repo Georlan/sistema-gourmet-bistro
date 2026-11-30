@@ -1,6 +1,8 @@
 import React from "react";
 import { SuperAdminFinance } from "./SuperAdminFinance";
+import { SuperAdminAsaasBillingPanel } from "./SuperAdminAsaasBillingPanel";
 import { SuperAdminFoundersPanel } from "./SuperAdminFoundersPanel";
+import { CommercialModulesCatalog } from "../components/assinatura/CommercialModulesCatalog";
 import {
   ReceiptText,
   CheckCircle2,
@@ -27,7 +29,9 @@ export function SuperAdminBillingTab({
   return (
     <div className="space-y-6">
       <SuperAdminFinance tenants={tenants} />
+      <SuperAdminAsaasBillingPanel />
       <SuperAdminFoundersPanel tenants={tenants} />
+      <CommercialModulesCatalog />
       <details>
         <summary className="cursor-pointer text-sm font-bold text-koma-muted">Catálogo vigente para novas contratações</summary>
         <p className="my-2 text-xs text-koma-muted">Referência mensal do catálogo: não é receita recebida e não representa os contratos dos tenants.</p>
@@ -100,6 +104,12 @@ export function SuperAdminBillingTab({
                         <span>{f}</span>
                       </div>
                     ))}
+                    {plan.upcomingFeatures.length > 0 && (
+                      <div className="space-y-1 border-t border-koma-border pt-2">
+                        <span className="text-xs font-semibold text-koma-muted">Em preparação — fora da oferta atual</span>
+                        {plan.upcomingFeatures.map(feature => <p key={feature} className="text-xs text-koma-muted">{feature}</p>)}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

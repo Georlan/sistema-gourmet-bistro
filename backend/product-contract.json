@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "version": "2026-11-business-v2a",
+  "version": "2026-11-business-v4",
   "online_order_commission_enabled": false,
   "annual_discount_rate": 0.1,
-  "description": "Contrato canônico de produto, planos comerciais e capabilities do KÔMA (Business V2-A).",
+  "description": "Contrato canônico de produto e catálogo modular KÔMA Business V4; somente ofertas homologadas podem ser contratadas.",
   "founders_program": {
     "cohort_code": "founders_5",
     "name": "KÔMA Founders",
@@ -32,13 +32,18 @@
         "Cardápio digital e QR Code na mesa",
         "Delivery próprio e retirada integrados",
         "Fila de preparo organizada na tela da cozinha",
-        "Controle de equipe e fechamento de caixa"
+        "Controle de equipe e fechamento de caixa",
+        "Cadastro e histórico de clientes",
+        "Combos e promoções de produtos",
+        "Importação rápida de cardápio"
       ],
       "limitations": [
-        "Sem painel dedicado da cozinha e impressão automática",
-        "Sem controle de estoque e custo dos pratos",
-        "Sem aplicativo do entregador e fidelidade"
-      ]
+        "Sem KDS dedicado e impressão automática (adicional em preparação)",
+        "Sem estoque, custos e relatórios avançados",
+        "Sem aplicativo do entregador",
+        "Sem fidelidade e cashback (adicional em preparação)"
+      ],
+      "upcoming_features": []
     },
     "pro": {
       "id": "pro",
@@ -61,16 +66,21 @@
         "Controle de estoque e baixa por receita",
         "Custo real e margem de cada prato",
         "Aplicativo do entregador no celular",
-        "Relatórios completos de vendas e horários"
+        "Relatórios completos de vendas e horários",
+        "Inventário, compras e fornecedores",
+        "Importação de XML de notas de entrada"
       ],
       "limitations": [
         "Sem programa de fidelidade, cashback e cupons"
+      ],
+      "upcoming_features": [
+        "Produção por lotes, rendimento, validade e perdas (em homologação)"
       ]
     },
     "premium": {
       "id": "premium",
       "name": "Kôma Premium",
-      "price": 329.9,
+      "price": 299.9,
       "split_fee_rate": 0.0,
       "tagline": "Operação completa e ferramentas para o cliente voltar.",
       "capabilities": [
@@ -88,108 +98,213 @@
         "Programa de fidelidade com pontos e cashback",
         "Cupons promocionais e campanhas de recompra",
         "Segmentação de clientes e histórico completo",
-        "Atendimento prioritário em horário comercial",
-        "Preparado para os módulos especializados futuros"
+        "Atendimento prioritário em horário comercial"
       ],
-      "limitations": []
+      "limitations": [
+        "Totem, tablet e integrações especializadas são adicionais, quando liberados"
+      ],
+      "upcoming_features": [
+        "Financeiro completo: contas a pagar e receber, DRE e fluxo de caixa (em homologação)",
+        "Automações avançadas de recompra (em desenvolvimento)"
+      ]
     }
   },
   "future_modules": {
-    "connect_ifood": {
-      "id": "connect_ifood",
-      "name": "KÔMA Connect (iFood)",
-      "status": "planned",
-      "available": false,
-      "purchasable": false,
-      "addon_price_by_plan": {
-        "pocket": 39.9,
-        "pro": 0.0,
-        "premium": 0.0
-      },
-      "summary": "Recebimento e sincronização oficial com iFood (incluso no Pro e Premium após homologação)."
-    },
-    "totem": {
-      "id": "totem",
-      "name": "KÔMA Totem",
-      "status": "planned",
-      "available": false,
-      "purchasable": false,
-      "unit_price": 59.9,
-      "billing_unit": "terminal",
-      "included_in_plans": {
-        "premium": 1
-      },
-      "summary": "Autoatendimento por terminal (1 licença prevista no Premium após homologação; hardware não incluso)."
-    },
-    "loyalty": {
-      "id": "loyalty",
-      "name": "KÔMA Loyalty",
+    "kitchen_printing": {
+      "id": "kitchen_printing",
+      "name": "Cozinha e impressão",
       "status": "available_in_plan_only",
       "available": true,
       "purchasable": false,
-      "standalone_price": 39.9,
+      "standalone_price": 49.9,
+      "billing_unit": "loja",
+      "included_in_plans": [
+        "pro",
+        "premium"
+      ],
+      "eligible_plans": [
+        "pocket"
+      ],
+      "capabilities": [
+        "kds",
+        "printing"
+      ],
+      "summary": "KDS dedicado e impressão automática por setor; contratação avulsa em preparação."
+    },
+    "loyalty": {
+      "id": "loyalty",
+      "name": "Fidelidade e marketing",
+      "status": "available_in_plan_only",
+      "available": true,
+      "purchasable": false,
+      "standalone_price": 79.9,
+      "billing_unit": "loja",
       "included_in_plans": [
         "premium"
       ],
-      "summary": "Pontos, cashback e cupons (atualmente exclusivo do plano Premium)."
+      "eligible_plans": [
+        "pocket",
+        "pro"
+      ],
+      "capabilities": [
+        "loyalty",
+        "coupons"
+      ],
+      "summary": "Pontos, cashback, cupons e ferramentas de recompra; contratação avulsa em preparação. Automação externa ainda não liberada."
     },
     "finance": {
       "id": "finance",
-      "name": "KÔMA Finance",
-      "status": "planned",
+      "name": "Financeiro completo",
+      "status": "pending_homologation",
       "available": false,
       "purchasable": false,
-      "standalone_price": 59.9,
+      "standalone_price": 79.9,
+      "billing_unit": "loja",
       "included_in_plans": [
         "premium"
       ],
-      "summary": "Contas a pagar, contas a receber, fluxo de caixa e DRE gerencial real (em desenvolvimento)."
+      "eligible_plans": [
+        "pocket",
+        "pro"
+      ],
+      "capabilities": [],
+      "summary": "Contas a pagar e receber, DRE e fluxo de caixa. Motor B8 integrado; oferta avulsa e direitos futuros condicionados à homologação, sem revogar acessos existentes."
+    },
+    "connect_ifood": {
+      "id": "connect_ifood",
+      "name": "Integração iFood",
+      "status": "planned",
+      "available": false,
+      "purchasable": false,
+      "standalone_price": 49.9,
+      "billing_unit": "loja",
+      "included_in_plans": [],
+      "eligible_plans": [
+        "pocket",
+        "pro",
+        "premium"
+      ],
+      "capabilities": [],
+      "summary": "Recebimento e sincronização oficial com iFood, após credenciamento e homologação."
+    },
+    "totem": {
+      "id": "totem",
+      "name": "Totem de autoatendimento",
+      "status": "planned",
+      "available": false,
+      "purchasable": false,
+      "standalone_price": 149.9,
+      "billing_unit": "terminal",
+      "included_in_plans": [],
+      "eligible_plans": [
+        "pocket",
+        "pro",
+        "premium"
+      ],
+      "capabilities": [],
+      "summary": "Licença por terminal. Hardware não incluso; nenhuma unidade inclusa nas novas ofertas."
+    },
+    "tablet_menu": {
+      "id": "tablet_menu",
+      "name": "Cardápio no tablet",
+      "status": "planned",
+      "available": false,
+      "purchasable": false,
+      "standalone_price": 39.9,
+      "billing_unit": "aparelho",
+      "included_in_plans": [],
+      "eligible_plans": [
+        "pocket",
+        "pro",
+        "premium"
+      ],
+      "capabilities": [],
+      "summary": "Cardápio e pedidos na mesa em tablet dedicado; hardware não incluso."
+    },
+    "smartpos": {
+      "id": "smartpos",
+      "name": "Garçom na maquininha",
+      "status": "pending_homologation",
+      "available": false,
+      "purchasable": false,
+      "standalone_price": null,
+      "billing_unit": "terminal",
+      "included_in_plans": [],
+      "eligible_plans": [
+        "pocket",
+        "pro",
+        "premium"
+      ],
+      "capabilities": [],
+      "summary": "Pedidos e pagamentos em SmartPOS homologado; preço depende do parceiro."
+    },
+    "tef": {
+      "id": "tef",
+      "name": "Pagamento integrado (TEF)",
+      "status": "planned",
+      "available": false,
+      "purchasable": false,
+      "standalone_price": null,
+      "billing_unit": "terminal",
+      "included_in_plans": [],
+      "eligible_plans": [
+        "pocket",
+        "pro",
+        "premium"
+      ],
+      "capabilities": [],
+      "summary": "Integração de pagamento com terminal homologado; preço a definir."
     },
     "fiscal": {
       "id": "fiscal",
-      "name": "KÔMA Fiscal",
+      "name": "Emissão fiscal",
       "status": "pending_quotation",
       "available": false,
       "purchasable": false,
-      "price": null,
-      "quotas_pending": true,
-      "summary": "Emissão de NFC-e integrada (preço e franquia pendentes de cotação com provedores)."
+      "standalone_price": null,
+      "billing_unit": "emissor",
+      "included_in_plans": [],
+      "eligible_plans": [
+        "pocket",
+        "pro",
+        "premium"
+      ],
+      "capabilities": [],
+      "summary": "Emissão NFC-e; preço, franquia e disponibilidade dependem de provedor e homologação."
     },
-    "whatsapp": {
-      "id": "whatsapp",
-      "name": "KÔMA WhatsApp",
+    "additional_brand": {
+      "id": "additional_brand",
+      "name": "Marca digital adicional",
       "status": "planned",
       "available": false,
       "purchasable": false,
-      "price": null,
-      "summary": "Automação oficial via Meta Cloud API (produto futuro)."
+      "standalone_price": 49.9,
+      "billing_unit": "marca",
+      "included_in_plans": [],
+      "eligible_plans": [
+        "pocket",
+        "pro",
+        "premium"
+      ],
+      "capabilities": [],
+      "summary": "Vitrine de marca adicional sobre a operação existente; escopo a validar."
     },
     "multi": {
       "id": "multi",
-      "name": "KÔMA Multi",
+      "name": "Gestão de redes e franquias",
       "status": "planned",
       "available": false,
       "purchasable": false,
-      "price": null,
-      "summary": "Gestão consolidada para redes e franquias (produto futuro)."
-    },
-    "api": {
-      "id": "api",
-      "name": "KÔMA API",
-      "status": "planned",
-      "available": false,
-      "purchasable": false,
-      "price": null,
-      "summary": "Acesso programático e webhooks externos (produto futuro)."
-    },
-    "ai": {
-      "id": "ai",
-      "name": "KÔMA AI",
-      "status": "planned",
-      "available": false,
-      "purchasable": false,
-      "price": null,
-      "summary": "Assistentes operacionais e de cardápio com IA (produto futuro)."
+      "standalone_price": null,
+      "billing_unit": "rede",
+      "included_in_plans": [],
+      "eligible_plans": [
+        "pocket",
+        "pro",
+        "premium"
+      ],
+      "capabilities": [],
+      "summary": "Gestão consolidada de estabelecimentos, sob cotação."
     }
   },
   "capabilities": {
@@ -282,28 +397,152 @@
     },
     {
       "capability": "printing",
-      "endpoint": "/impressao/teste-extremo-garcom",
+      "endpoint": "/impressao/teste",
       "method": "POST",
-      "description": "Enfileira teste sintético de impressão de comanda do garçom"
+      "description": "Enfileira um teste curto no agente local sem criar pedido"
     }
   ],
   "comparison_matrix": [
-    { "category": "Operação de Salão", "feature": "Caixa, Mesas, Comandas e Balcão", "pocket": true, "pro": true, "premium": true },
-    { "category": "Operação de Salão", "feature": "Fechamento de Caixa e Turno", "pocket": true, "pro": true, "premium": true },
-    { "category": "Operação de Salão", "feature": "Retirada e Delivery com Endereço, Taxa e Status", "pocket": true, "pro": true, "premium": true },
-    { "category": "Impressão & Cozinha", "feature": "Fila de Preparo na Tela, sem Impressora", "pocket": true, "pro": true, "premium": true },
-    { "category": "Impressão & Cozinha", "feature": "Painel da Cozinha e Impressão Automática", "pocket": false, "pro": true, "premium": true },
-    { "category": "Gestão & Equipe", "feature": "App do Garçom para Salão e Comandas", "pocket": true, "pro": true, "premium": true },
-    { "category": "Gestão & Equipe", "feature": "Gestão de Funcionários e Permissões por Cargo", "pocket": true, "pro": true, "premium": true },
-    { "category": "Gestão & Equipe", "feature": "Relatórios Completos de Vendas", "pocket": false, "pro": true, "premium": true },
-    { "category": "Gestão & Equipe", "feature": "Estoque e Custo dos Pratos", "pocket": false, "pro": true, "premium": true },
-    { "category": "Cardápio Digital", "feature": "Cardápio Online & Pedidos via QR Code", "pocket": true, "pro": true, "premium": true },
-    { "category": "Cardápio Digital", "feature": "Aceite de Pedidos Digitais no Caixa", "pocket": true, "pro": true, "premium": true },
-    { "category": "Pagamento Online", "feature": "Taxa KÔMA por pedido online pago", "pocket": "0%", "pro": "0%", "premium": "0%" },
-    { "category": "Entrega", "feature": "App do Entregador", "pocket": false, "pro": true, "premium": true },
-    { "category": "Clientes", "feature": "Cadastro e Histórico de Clientes", "pocket": true, "pro": true, "premium": true },
-    { "category": "Clientes", "feature": "Pontos, Cashback e Cupons", "pocket": false, "pro": false, "premium": true },
-    { "category": "Suporte", "feature": "Atendimento Prioritário", "pocket": false, "pro": false, "premium": true }
+    {
+      "category": "Operação de Salão",
+      "feature": "Caixa, Mesas, Comandas e Balcão",
+      "pocket": true,
+      "pro": true,
+      "premium": true
+    },
+    {
+      "category": "Operação de Salão",
+      "feature": "Fechamento de Caixa e Turno",
+      "pocket": true,
+      "pro": true,
+      "premium": true
+    },
+    {
+      "category": "Operação de Salão",
+      "feature": "Retirada e Delivery com Endereço, Taxa e Status",
+      "pocket": true,
+      "pro": true,
+      "premium": true
+    },
+    {
+      "category": "Impressão & Cozinha",
+      "feature": "Fila de Preparo na Tela, sem Impressora",
+      "pocket": true,
+      "pro": true,
+      "premium": true
+    },
+    {
+      "category": "Impressão & Cozinha",
+      "feature": "Painel da Cozinha e Impressão Automática",
+      "pocket": false,
+      "pro": true,
+      "premium": true
+    },
+    {
+      "category": "Gestão & Equipe",
+      "feature": "App do Garçom para Salão e Comandas",
+      "pocket": true,
+      "pro": true,
+      "premium": true
+    },
+    {
+      "category": "Gestão & Equipe",
+      "feature": "Gestão de Funcionários e Permissões por Cargo",
+      "pocket": true,
+      "pro": true,
+      "premium": true
+    },
+    {
+      "category": "Gestão & Equipe",
+      "feature": "Relatórios Completos de Vendas",
+      "pocket": false,
+      "pro": true,
+      "premium": true
+    },
+    {
+      "category": "Gestão & Equipe",
+      "feature": "Estoque e Custo dos Pratos",
+      "pocket": false,
+      "pro": true,
+      "premium": true
+    },
+    {
+      "category": "Cardápio Digital",
+      "feature": "Cardápio Online & Pedidos via QR Code",
+      "pocket": true,
+      "pro": true,
+      "premium": true
+    },
+    {
+      "category": "Cardápio Digital",
+      "feature": "Aceite de Pedidos Digitais no Caixa",
+      "pocket": true,
+      "pro": true,
+      "premium": true
+    },
+    {
+      "category": "Pagamento Online",
+      "feature": "Taxa KÔMA por pedido online pago",
+      "pocket": "0%",
+      "pro": "0%",
+      "premium": "0%"
+    },
+    {
+      "category": "Entrega",
+      "feature": "App do Entregador",
+      "pocket": false,
+      "pro": true,
+      "premium": true
+    },
+    {
+      "category": "Clientes",
+      "feature": "Cadastro e Histórico de Clientes",
+      "pocket": true,
+      "pro": true,
+      "premium": true
+    },
+    {
+      "category": "Clientes",
+      "feature": "Pontos, Cashback e Cupons",
+      "pocket": false,
+      "pro": false,
+      "premium": true
+    },
+    {
+      "category": "Suporte",
+      "feature": "Atendimento Prioritário",
+      "pocket": false,
+      "pro": false,
+      "premium": true
+    },
+    {
+      "category": "Cardápio Digital",
+      "feature": "Combos e promoções de produtos",
+      "pocket": true,
+      "pro": true,
+      "premium": true
+    },
+    {
+      "category": "Gestão & Equipe",
+      "feature": "Compras, fornecedores e importação XML",
+      "pocket": false,
+      "pro": true,
+      "premium": true
+    },
+    {
+      "category": "Gestão & Equipe",
+      "feature": "Produção por lotes, rendimento e perdas",
+      "pocket": false,
+      "pro": "Em homologação",
+      "premium": "Em homologação"
+    },
+    {
+      "category": "Gestão & Equipe",
+      "feature": "Financeiro completo (DRE, contas e fluxo de caixa)",
+      "pocket": "Adicional futuro",
+      "pro": "Adicional futuro; acessos existentes preservados",
+      "premium": "Em homologação"
+    }
   ],
   "commercial_comparison_rules": [
     {

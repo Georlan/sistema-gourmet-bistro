@@ -491,8 +491,93 @@ def invoice_statement(invoice_id: str, db: Session = Depends(get_db), user: Usua
 
 @router.get('/billing-status')
 def read_billing_status(db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
+    from ..models import DirectPixFeeInvoice
+    from ..security import ensure_permission
+    from ..services.billing_service import FounderPriceConflictError, resolve_tenant_subscription_price
     from ..services.direct_pix_billing import billing_summary
-    return billing_summary(db, require_tenant_id())
+
+    tenant = require_tenant_id()
+    summary = billing_summary(db, tenant)
+    role = str(getattr(user, 'cargo', None) or getattr(user, 'role', '') or '').strip().lower()
+    can_manage_billing = role in {'admin', 'superadmin'}
+    if not can_manage_billing:
+        try:
+            ensure_permission(user, 'configuracoes:administrar')
+            can_manage_billing = True
+        except HTTPException:
+            can_manage_billing = False
+
+    if not can_manage_billing:
+        return {
+            'status': 'restricted' if not summary.get('new_sales_allowed', True) else 'current',
+            'new_sales_allowed': bool(summary.get('new_sales_allowed', True)),
+            'can_manage_billing': False,
+            'open_total': None,
+            'open_count': 0,
+            'invoice_id': None,
+            'due_at': None,
+            'grace_until': None,
+            'due_today': False,
+            'last_trial_day': False,
+        }
+
+    plan_label = None
+    expected_amount = None
+    is_founder = False
+    price_conflict = None
+    try:
+        resolved = resolve_tenant_subscription_price(db, tenant)
+        plan_label = resolved.plan_label
+        expected_amount = str(resolved.amount)
+        is_founder = resolved.is_founder
+    except FounderPriceConflictError as exc:
+        price_conflict = str(exc)
+        plan_label = 'KÔMA Founders'
+        is_founder = True
+    except Exception:
+        pass
+
+    latest_invoice = (
+        db.query(DirectPixFeeInvoice)
+        .filter(DirectPixFeeInvoice.restaurante_id == tenant)
+        .order_by(DirectPixFeeInvoice.created_at.desc(), DirectPixFeeInvoice.period.desc())
+        .first()
+    )
+    payment_state = 'none'
+    hosted_invoice_url = None
+    recently_confirmed = False
+    payment_provider = None
+    if latest_invoice is not None:
+        payment_provider = latest_invoice.provider
+        hosted_invoice_url = latest_invoice.hosted_invoice_url
+        prov_status = str(latest_invoice.provider_status or '').upper()
+        if latest_invoice.status == 'paid':
+            payment_state = 'confirmed'
+            if latest_invoice.paid_at is not None:
+                import datetime as dt
+                paid_at = latest_invoice.paid_at
+                if paid_at.tzinfo is None:
+                    paid_at = paid_at.replace(tzinfo=dt.timezone.utc)
+                recently_confirmed = (dt.datetime.now(dt.timezone.utc) - paid_at) <= dt.timedelta(hours=48)
+        elif prov_status in {'AWAITING_RISK_ANALYSIS', 'CONFIRMED'}:
+            payment_state = 'processing'
+        elif prov_status == 'OVERDUE' or summary.get('status') in {'overdue', 'restricted'}:
+            payment_state = 'overdue'
+        elif latest_invoice.provider_payment_id:
+            payment_state = 'pending'
+
+    return {
+        **summary,
+        'can_manage_billing': True,
+        'plan_label': plan_label,
+        'expected_amount': expected_amount,
+        'is_founder': is_founder,
+        'price_conflict': price_conflict,
+        'payment_provider': payment_provider,
+        'payment_state': payment_state,
+        'hosted_invoice_url': hosted_invoice_url,
+        'recently_confirmed': recently_confirmed,
+    }
 
 
 @router.get('/invoices/{invoice_id}/payment-status')

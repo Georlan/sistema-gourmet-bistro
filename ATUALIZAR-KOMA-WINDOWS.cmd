@@ -25,3 +25,4 @@ if not "%KOMA_EXIT%"=="0" (
 
 echo [OK] Atualizacao concluida com sucesso.
 pause
+exit /b %KOMA_EXIT%

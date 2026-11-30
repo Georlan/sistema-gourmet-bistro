@@ -76,7 +76,9 @@ test('daily printing status refresh is automatic and websocket-driven', () => {
 
 test('monitor shows the physical paper profile without exposing layout internals', () => {
   assert.match(monitor, /paper_width_mm/);
-  assert.match(monitor, /Papel \{paperWidthMm\} mm/);
+  assert.match(monitor, /Papel em uso:/);
+  assert.match(monitor, /Modelo indica/);
+  assert.match(monitor, /Largura não identificada/);
   assert.match(monitor, /options\?\.columns/);
 });
 

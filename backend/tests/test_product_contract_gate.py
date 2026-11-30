@@ -1,5 +1,7 @@
-import pytest
+import datetime
 from decimal import Decimal
+
+import pytest
 from fastapi.testclient import TestClient
 
 from app.database import SessionLocal, current_restaurante_id
@@ -109,17 +111,23 @@ def setup_gate_tenants():
                     PrintAgentToken.agent_id == agent_id,
                 ).first()
                 if not agent:
-                    db.add(
-                        PrintAgentToken(
-                            id=f"contract-gate-token-{r_id}",
-                            restaurante_id=r_id,
-                            agent_id=agent_id,
-                            token_hash=f"contract-gate-hash-{r_id}",
-                            ativo=True,
-                        )
+                    agent = PrintAgentToken(
+                        id=f"contract-gate-token-{r_id}",
+                        restaurante_id=r_id,
+                        agent_id=agent_id,
+                        token_hash=f"contract-gate-hash-{r_id}",
+                        ativo=True,
                     )
+                    db.add(agent)
                 else:
                     agent.ativo = True
+                now = datetime.datetime.now(datetime.timezone.utc)
+                agent.last_seen_at = now
+                agent.diagnostics_updated_at = now
+                agent.printer_diagnostics = {"printers": [{
+                    "name": "USB de teste", "connection": "usb",
+                    "available": True, "present": True, "configured": True,
+                }]}
                 db.commit()
         finally:
             current_restaurante_id.reset(token)
@@ -224,7 +232,7 @@ def test_endpoints_enforce_plan_capabilities_fail_closed():
 
         for plan_id, (tenant_id, headers) in tenant_map.items():
             path = endpoint_template.replace("{motoboy_id}", str(mb_ids[tenant_id]))
-            if path == "/impressao/teste-extremo-garcom":
+            if path == "/impressao/teste":
                 path = f"{path}?agent_id=contract-gate-agent-{tenant_id}"
             resp = _exec(method, path, headers, payload)
 

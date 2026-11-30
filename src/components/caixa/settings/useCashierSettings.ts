@@ -127,7 +127,7 @@ export function useCashierSettings({ apiBaseUrl, authHeaders, showToast, setChec
     setIsTestingPrinter(true);
     try {
       const res = await fetch(
-        `${apiBaseUrl}/impressao/teste-extremo-cardapio?agent_id=${encodeURIComponent(agentId)}`,
+        `${apiBaseUrl}/impressao/teste?agent_id=${encodeURIComponent(agentId)}`,
         {
           method: 'POST',
           headers: authHeaders,
@@ -135,10 +135,10 @@ export function useCashierSettings({ apiBaseUrl, authHeaders, showToast, setChec
       );
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.detail || 'Erro ao colocar o teste extremo na fila.');
+        throw new Error(data?.detail || 'Não foi possível colocar o teste na fila.');
       }
       window.dispatchEvent(new Event('koma_print_monitor_refresh'));
-      showToast('Teste extremo do Cardápio Online enviado para a impressora.', 'success');
+      showToast('Teste enviado para a fila.', 'success');
     } catch (error) {
       console.error(error);
       showToast(

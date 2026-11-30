@@ -253,6 +253,42 @@ def _matches_present_usb_device(
     return False
 
 
+def _has_unique_named_usb_device(printer_name: str, devices: list[dict[str, str]]) -> bool:
+    # PnP heuristics can keep a legacy single-printer setup usable, but must
+    # not create explicit destinations from generic or ambiguous device names.
+    name = re.sub(r"^koma[ _-]+", "", (printer_name or "").casefold()).strip()
+    if name in {"", "impressora usb", "usb printer", "generic / text only", "generic usb printer"}:
+        return False
+    normalized = _normalize_device_name(name)
+    return len([
+        device for device in devices
+        if device.get("instance_id") and normalized == _normalize_device_name(device.get("name") or "")
+    ]) == 1
+
+
+def _pnp_usb_port(instance_id: str) -> str:
+    match = re.search(r"(?:[&\\])(USB[0-9]+)$", instance_id or "", re.IGNORECASE)
+    return match[1].upper() if match else ""
+
+
+def _devices_on_usb_port(port_name: str, devices: list[dict[str, str]]) -> list[dict[str, str]]:
+    port = (port_name or "").strip().rstrip(":").upper()
+    if not re.fullmatch(r"USB[0-9]+", port):
+        return []
+    return [device for device in devices if _pnp_usb_port(device.get("instance_id") or "") == port]
+
+
+def _has_unique_usb_route(printer_name: str, port_name: str, devices: list[dict[str, str]]) -> bool:
+    matching = _devices_on_usb_port(port_name, devices)
+    if matching:
+        return len(matching) == 1 and str(matching[0].get("status") or "OK").upper() == "OK"
+    # Never use a similar name to contradict a known PnP port.
+    return _has_unique_named_usb_device(
+        printer_name,
+        [device for device in devices if not _pnp_usb_port(device.get("instance_id") or "")],
+    )
+
+
 class WindowsPrinterAdapter(BasePrinterAdapter):
     def __init__(self, output_dir: str = "print_output"):
         self.output_dir = output_dir
@@ -356,7 +392,8 @@ class WindowsPrinterAdapter(BasePrinterAdapter):
                     else "unknown"
                 )
                 if connection == "usb":
-                    present = _matches_present_usb_device(
+                    port_devices = _devices_on_usb_port(port_name, present_usb_devices)
+                    present = len(port_devices) == 1 or _matches_present_usb_device(
                         str(name),
                         present_usb_devices,
                     )
@@ -369,7 +406,8 @@ class WindowsPrinterAdapter(BasePrinterAdapter):
                     if present:
                         for device in present_usb_devices:
                             if (
-                                _matches_present_usb_device(
+                                (len(port_devices) == 1 and device in port_devices)
+                                or _matches_present_usb_device(
                                     str(name),
                                     [device],
                                 )
@@ -393,6 +431,8 @@ class WindowsPrinterAdapter(BasePrinterAdapter):
                     "present": present,
                     "configured": True,
                 }
+                if connection == "usb" and not _has_unique_usb_route(str(name), port_name, present_usb_devices):
+                    printer["routing_ambiguous"] = True
                 printers.append(printer)
                 if connection == "usb":
                     configured_usb_candidates.append(
