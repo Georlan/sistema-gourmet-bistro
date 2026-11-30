@@ -21,6 +21,7 @@ jobs:
           python3 - <<'PY'
           import json
           import os
+          import re
           import urllib.error
           import urllib.request
           from decimal import Decimal
@@ -38,10 +39,13 @@ jobs:
 
           client = urllib.request.build_opener(NoRedirect)
 
-          def read(path, key):
+          def read(path, key, payload=None):
+              if payload is not None and path != "pix/qrCodes/decode":
+                  raise SystemExit("Only the official read-only QR decoder accepts a body.")
               request = urllib.request.Request(
                   "https://api-sandbox.asaas.com/v3/" + path,
-                  headers={"Access_Token": key, "Accept": "application/json", "User-Agent": "KOMA-Billing-V55-QA/1.0"},
+                  data=json.dumps(payload).encode() if payload is not None else None,
+                  headers={"Access_Token": key, "Accept": "application/json", "Content-Type": "application/json", "User-Agent": "KOMA-Billing-V55-QA/1.0"},
               )
               try:
                   with client.open(request, timeout=15) as response:
@@ -74,4 +78,32 @@ jobs:
           print("Receiver has an active random Sandbox Pix key:", any(k.get("type") == "EVP" for k in active))
           if not active:
               raise SystemExit("No active receiver Pix key in Sandbox.")
+          for role, key in (("receiver", receiver), ("payer", payer)):
+              statuses = read("myAccount/status/", key)
+              fields = ("commercialInfo", "bankAccountInfo", "documentation", "general")
+              allowed = {"APPROVED", "PENDING", "AWAITING_APPROVAL", "REJECTED", "NOT_REQUIRED", "IN_PROGRESS"}
+              print("Registration", role, *[f"{f}={statuses[f] if statuses.get(f) in allowed else 'not_classified'}" for f in fields])
+
+          payment_id = "pay_0_zmwnb3s4opih17"
+          invoice_reference = "KOMA-SAAS-INV-187940906-bce81dd6-dcfb-495f-9d48-8e0d1f1a0afc"
+          charge = read(f"payments/{payment_id}", receiver)
+          if charge.get("id") != payment_id or charge.get("externalReference") != invoice_reference or charge.get("billingType") != "PIX" or Decimal(str(charge.get("value"))) != Decimal("79.90"):
+              raise SystemExit("Sandbox fixture not matched; no QR operation performed.")
+          known = {"PENDING", "OVERDUE", "CONFIRMED", "RECEIVED", "REFUNDED", "DELETED"}
+          charge_status = charge.get("status")
+          print("Worker invoice status:", charge_status if charge_status in known else "not_classified")
+          if charge_status not in {"PENDING", "OVERDUE"} or charge.get("deleted"):
+              raise SystemExit("Fixture is not payable; no decode performed.")
+          qr = read(f"payments/{payment_id}/pixQrCode", receiver)
+          payload = str(qr.get("payload") or "").strip()
+          if len(payload) > 2048 or not payload.startswith("000201") or not re.search(r"6304[0-9A-Fa-f]{4}$", payload):
+              raise SystemExit("Missing structured EMV QR payload; no decode performed.")
+          exp = str(qr.get("expirationDate") or "")
+          print("QR expiration date:", exp[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", exp) else "not_classified")
+          print("QR signature class:", "BRADESCO" if "bradesco" in payload.lower() else "ASAAS" if "asaas.com" in payload.lower() else "unclassified")
+          decoded = read("pix/qrCodes/decode", payer, {"payload": payload})
+          value = next((decoded.get(k) for k in ("finalValue", "value", "totalValue") if isinstance(decoded.get(k), (Decimal, int))), None)
+          print("Payer QR decode returned successfully:", isinstance(decoded, dict))
+          print("Decoded value matches 79.90:", "not_classified" if value is None else value == Decimal("79.90"))
+          print("No transfer or payment was requested.")
           PY
