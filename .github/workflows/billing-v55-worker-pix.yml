@@ -215,6 +215,7 @@ jobs:
                       "pricingVersion": "2026-11-business-v4",
                   },
                   "documents": {"version": "3.7"},
+              "contractingParty": {"taxId": "52998224725"},
               }
               db.add(
                   ContractAcceptance(
