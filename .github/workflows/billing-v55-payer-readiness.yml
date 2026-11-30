@@ -51,6 +51,23 @@ jobs:
                   with client.open(request, timeout=15) as response:
                       return json.load(response, parse_float=Decimal)
               except urllib.error.HTTPError as error:
+                  if path == "pix/qrCodes/decode":
+                      raw = error.read(8192).decode("utf-8", errors="replace")
+                      try:
+                          body = json.loads(raw)
+                      except ValueError:
+                          body = {}
+                      errors = body.get("errors") or [] if isinstance(body, dict) else []
+                      allowed_codes = {"invalid_action", "invalid_object", "not_found", "forbidden", "access_denied", "unauthorized", "invalid_token", "invalid_qr_code", "invalid_payload", "restricted_access"}
+                      codes = [e.get("code") for e in errors if isinstance(e, dict) and isinstance(e.get("code"), str)]
+                      print("Decode response JSON:", bool(body))
+                      print("Known decode error codes:", ",".join(c if c in allowed_codes else "other_code" for c in codes) or "none")
+                      signals = {"ip_policy": r"whitelist|ip .{0,30}n[aã]o autoriz|unauthorized ip|ip address .{0,25}denied",
+                                 "formal_permission": r"n[aã]o possui permiss[aã]o|permission.{0,30}(denied|required)|recurso.{0,25}(bloqueado|habilitado)",
+                                 "qr_not_found": r"qr.{0,35}(n[aã]o encontrado|not found)",
+                                 "action_token": r"a[cç][aã]o cr[ií]tica|critical action|token sms",
+                                 "edge_block": r"cloudflare|request blocked|attention required"}
+                      print("Decode error category signals:", ",".join(k for k,rexp in signals.items() if re.search(rexp, raw, re.I)) or "none")
                   raise SystemExit(f"Sandbox rejected {path} (HTTP {error.code}).") from None
               except (ValueError, OSError):
                   raise SystemExit(f"Sandbox read failed for {path}.") from None
