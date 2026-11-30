@@ -139,3 +139,36 @@ def test_windows_release_manifest_binds_actual_bundle_to_version_and_source(tmp_
         create(bundle, "Georlan/sistema-gourmet-bistro", "print-agent-123-b3364d032105", source, private)
     with pytest.raises(ValueError):
         create(bundle, "Georlan/test-distribution", "print-agent-123-deadbeefdead", source, private)
+
+
+def test_windows_bootstrap_is_explicit_and_hash_checked(tmp_path):
+    import hashlib
+    import runpy
+    import pytest
+
+    stage = tmp_path / "bootstrap"
+    wheels = stage / "wheels"
+    wheels.mkdir(parents=True)
+    runtime = stage / "runtime.zip"
+    runtime.write_bytes(b"fixture only")
+    check = stage / "runtime.sha256"
+    check.write_text(hashlib.sha256(runtime.read_bytes()).hexdigest())
+    (stage / "requirements.lock").write_text("# fixture")
+    for name in ("certifi", "charset_normalizer", "idna", "requests", "urllib3"):
+        (wheels / f"{name}-1.0-py3-none-any.whl").touch()
+    (wheels / "pywin32-312-cp314-cp314-win_amd64.whl").touch()
+    tools = runpy.run_path(str(ROOT / "scripts/package_print_agent.py"))
+    output = tmp_path / "official.zip"
+    tools["build_bundle"](output, stage)
+    with ZipFile(output) as z:
+        assert z.testzip() is None
+        files = [n for n in z.namelist() if n.startswith("print-agent/windows-bootstrap/")]
+        assert len(files) == 9
+    extra = wheels / "credential.txt"
+    extra.touch()
+    with pytest.raises(ValueError, match="Unexpected Windows wheel"):
+        tools["build_bundle"](output, stage)
+    extra.unlink()
+    check.write_text("0" * 64)
+    with pytest.raises(ValueError, match="runtime hash"):
+        tools["build_bundle"](output, stage)

@@ -171,7 +171,15 @@ Para desinstalar preservando o pareamento, execute
 `DESINSTALAR-KOMA-WINDOWS.cmd`. Não faça `irm ... | iex` nem baixe
 arquivos da branch `main` por URL pública.
 
-Se Python 3.10+ não estiver disponível, o instalador tenta instalar Python
+No pacote oficial para Windows x64, o ambiente do Python e as dependências
+já vêm no ZIP. Abra o mesmo instalador após extrair todos os arquivos; sem
+WinGet, terminal manual ou acesso ao PyPI no computador. O ambiente privado
+fica no perfil do usuário e é reaproveitado ao atualizar. Não muda PATH,
+o Python de outros programas, a impressora padrão ou drivers. A conexão
+ao restaurante ainda requer internet. O APK de Android e o pacote Linux
+não dependem deste ambiente.
+
+Nos pacotes antigos ou sem os componentes Windows x64, se Python 3.10+ não estiver disponível, o instalador tenta instalar Python
 3.12 para o usuário via `winget`.
 
 O cliente não precisa escolher CUPS, RFCOMM, Spooler ou URI. Essas informações
