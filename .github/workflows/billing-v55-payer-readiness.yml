@@ -1,0 +1,68 @@
+name: Billing V5.5 Sandbox payer readiness
+
+on:
+  push:
+    branches: [qa/billing-v55-cloud-20261130]
+    paths: [.github/workflows/billing-v55-payer-readiness.yml]
+
+permissions: {}
+
+jobs:
+  payer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: billing-v55-sandbox
+    steps:
+      - name: Verify two different Sandbox accounts and sufficient fictitious balance
+        env:
+          ASAAS_SANDBOX_RECEIVER_KEY: ${{ secrets.ASAAS_SANDBOX_RECEIVER_KEY }}
+          ASAAS_SANDBOX_PAYER_KEY: ${{ secrets.ASAAS_SANDBOX_PAYER_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+          from decimal import Decimal
+
+          receiver = os.environ["ASAAS_SANDBOX_RECEIVER_KEY"]
+          payer = os.environ["ASAAS_SANDBOX_PAYER_KEY"]
+          if not all(key.startswith("$aact_hmlg_") for key in (receiver, payer)):
+              raise SystemExit("Both Sandbox credentials are required.")
+          if receiver == payer:
+              raise SystemExit("The two accounts must use distinct credentials.")
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          client = urllib.request.build_opener(NoRedirect)
+
+          def read(path, key):
+              request = urllib.request.Request(
+                  "https://api-sandbox.asaas.com/v3/" + path,
+                  headers={"Access_Token": key, "Accept": "application/json", "User-Agent": "KOMA-Billing-V55-QA/1.0"},
+              )
+              try:
+                  with client.open(request, timeout=15) as response:
+                      return json.load(response, parse_float=Decimal)
+              except urllib.error.HTTPError as error:
+                  raise SystemExit(f"Sandbox rejected {path} (HTTP {error.code}).") from None
+              except (ValueError, OSError):
+                  raise SystemExit(f"Sandbox read failed for {path}.") from None
+
+          def account(key):
+              response = read("myAccount/accountNumber", key)
+              parts = tuple(str(response.get(field) or "").strip()
+                            for field in ("agency", "account", "accountDigit"))
+              if not parts[1]:
+                  raise SystemExit("Account identity could not be verified.")
+              return parts
+
+          if account(receiver) == account(payer):
+              raise SystemExit("The two keys identify the same Sandbox account.")
+          balance = Decimal(str(read("finance/balance", payer).get("balance", "-1")))
+          if not balance.is_finite() or balance < Decimal("79.90"):
+              raise SystemExit("Fictitious balance is below the R$ 79.90 invoice.")
+          print("Distinct Sandbox accounts confirmed. Payer has at least R$ 79.90 in fictitious balance.")
+          PY
