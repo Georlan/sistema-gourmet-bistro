@@ -7,13 +7,30 @@
 ## Portões de revisão (internos, não fazem parte do contrato)
 
 - Confirmar identidade, natureza jurídica, endereço, canais e documentos fiscais do prestador real. Não inventar identificação nem publicar CPF/CNPJ pessoal no repositório.
-- Confirmar a data de vigência, versões/hashes, prova de aceite, acesso ao comprovante, comunicação material e regras de coexistência de contratos. Não atualizar clientes antigos por simples troca da versão.
-- Compatibilizar com PR #1584 e homologação financeira: não anunciar Pix, boleto, cartão ou Pix Automático se não estiver efetivamente disponível. Confirmar tarifa, incidência fiscal, condições de reembolso e política de preços com advogado/contador.
+- Confirmar a data de vigência, versões/hashes, prova de aceite, acesso ao comprovante, comunicação material e regras de coexistência de contratos. Não atualizar clientes antigos por simples troca da versão. Identificar o prestador efetivo por comprovante privado e verificar a informação exibida antes do aceite; nome e município no código não comprovam natureza jurídica, registro fiscal ou endereço.
+- Compatibilizar com PR #1584 e homologação financeira: não anunciar Pix, boleto, cartão ou Pix Automático se não estiver efetivamente disponível. Confirmar tarifa-padrão contratada, incidência fiscal, condições de reembolso e política de preços com advogado/contador. Promoções do provedor servem à apuração e à previsão interna de custos; não constituem base da tabela ofertada. Preservar o checkout anterior ao cutover e as condições históricas, inclusive Founder de R$ 79,90 e o restaurante ID 6. Nenhuma mudança no faturamento dos consumidores dos restaurantes.
 - Confirmar enquadramento da LGPD, papéis por fluxo, bases legais (especialmente dados de saúde), encarregado ou canal de direitos, fornecedores ativos, países, retenção e mecanismos de transferência com evidência contratual. As descrições condicionais não comprovam ativação.
 - Validar a efetiva aplicação de restrições no cardápio, opt-out, cookies, direitos do titular, retenção, exportação, incidentes e permissões. PR #1597 ainda não comprova homologação.
 - Revisar cláusulas herdadas de limitação de responsabilidade, foro, mudança de fornecedor, cancelamento anual, reajuste, comunicações e identificação jurídica. Não declarar aprovação profissional.
 - Confirmar operação de suporte e exportação compatíveis com as promessas. Usar dados sintéticos; preservar ID 6 e contratos existentes.
 - Após aprovação, implementar novo snapshot Legal 3.8 separado do 3.7, paridade frontend/backend, versão e hash imutáveis, evidência do aceite e teste da jornada. A minuta não altera src/legal/legalEvidence.ts.
+
+### Evidência exigida antes de liberar a 3.8
+
+Conferência em 30/11/2026: na main `fd8beedac07691ce6107b84ed889b63c8ff4c74b`, frontend, backend e evidência de aceite ainda apontam para 3.7; fonte congelada `03427cae3ff5ee38c177d90b02fb9b2cbe7e9904`, blob `ef71bf434db62906db0d0430a1afbbd08b634347`. O catálogo Business V4 é a referência de preço-base, não de disponibilidade de cada meio. O PR #1584 é uma frente separada; CI verde não substitui homologação financeira nem valida o preço de oferta.
+
+| Peça | Evidência de saída antes de vigência |
+|---|---|
+| Termos de Contratação | Identificação do prestador antes do aceite; teste de trial, cancelamento, comprovante e preservação do snapshot antigo. |
+| Condições Comerciais | Preço total igual no resumo, aceite, fatura e comprovante; parcelas e vencimentos visíveis; teste de troca de modalidade sem reaproveitar aceite anterior; preservar contratos históricos. |
+| Privacidade do KÔMA | Conferir o ROPA por finalidade e validar o canal de direitos, papéis e dados efetivamente coletados, inclusive faturamento. |
+| DPA | Exercitar isolamento, direitos atendidos por identidade verificada e sem dados de terceiros, aviso de 24h e exportação no encerramento. |
+| Suboperadores | Conferir fornecedor, fluxo, papel, região, retenção e instrumento efetivamente aplicável; DPA público não comprova adesão. |
+| Cookies | Verificar no navegador o que é persistido ou enviado antes do consentimento, após aceitar, após recusar e após revogar, por superfície. |
+| Termos do Cardápio | Verificar identidade do restaurante e preço total antes do pedido; testar restrição etária no fluxo autorizado e direito de atendimento sem renúncia genérica. |
+| Privacidade do Cardápio | Conferir segregação de entrega, CRM, dados de saúde e marketing; testar direitos com dados sintéticos e sem cruzamento entre restaurantes. |
+
+Teste de paridade a preservar: `tests/legalVersionParity.test.ts`. Na futura ativação, comparar versão, commit e blob em frontend/backend; resolver comprovantes Legais 3.7 e 3.8 pelo snapshot aceito; demonstrar que um aceite histórico não ganha texto, preço, data ou hash novos. A minuta não cria a versão ativa, o aceite ou a oferta. A revisão profissional e a data de entrada em vigor permanecem portões separados.
 
 ## Fontes oficiais para validação
 
@@ -342,7 +359,7 @@ Pix convencional gera fatura por ciclo no momento aplicável, sem autorização 
 
 O preço final pode variar conforme o instrumento ou prazo de pagamento, respeitados a lei, a oferta e o contrato. Antes do aceite, o resumo apresentará o preço-base, desconto, adicionais, diferença por modalidade, quantidade e valor de parcelas, total, periodicidade e vencimentos. A condição aceita será registrada no comprovante. Tarifas promocionais não autorizam alteração unilateral automática de contrato anterior.
 
-O Pix convencional não terá acréscimo enquanto a oferta informar tarifa zero e não prever outro encargo legítimo. As condições históricas Founders e as tarifas absorvidas nos termos acordados serão preservadas. No teste gratuito, o pagamento antecipado não é requisito para começar a usar o serviço.
+O instrumento de pagamento, por si só, não implica tarifa zero nem autoriza acréscimo automático. Se a oferta indicar que o KÔMA absorve o custo da modalidade, não haverá diferença por esse motivo. Para novas ofertas, modalidades mais onerosas podem ter preço final distinto, informado antes do aceite. Uma diferença não exibida e aceita não será cobrada. As condições históricas Founder e os valores anteriormente aceitos permanecem preservados. O teste gratuito não exige pagamento antecipado.
 
 
 ### 7. Teste gratuito de 7 dias
@@ -612,7 +629,7 @@ O OPERADOR notificará o CONTROLADOR em até 24 (vinte e quatro) horas a partir 
 
 A notificação inicial conterá as informações preliminares disponíveis sobre a natureza do evento, categorias de dados potencialmente afetadas e medidas imediatas de contenção adotadas, facultada a complementação progressiva das informações à medida que a apuração técnica avançar, sem que a ausência de conclusão integral da investigação justifique o atraso no aviso inicial.
 
-O prazo contratual de até 24 horas previsto nesta cláusula destina-se a viabilizar a cooperação técnica entre as partes e não se confunde com o prazo regulatório legal (em regra, de 3 dias úteis conforme a Resolução CD/ANPD nº 15/2024) conferido ao Controlador para eventual comunicação formal à Autoridade Nacional de Proteção de Dados (ANPD) e aos titulares de dados.
+O aviso contratual de até 24 horas é do operador ao controlador e não substitui a comunicação regulatória. Quando o incidente puder acarretar risco ou dano relevante aos titulares, cabe ao controlador comunicar a ANPD e os titulares, em regra em até três dias úteis, observados o marco da ciência pelo controlador, as regras específicas e as flexibilizações legalmente aplicáveis. O operador fornecerá as informações necessárias sem demora.
 
 A ciência qualificada e o horário-limite de aviso serão registrados. O operador cooperará com a avaliação do risco, a comunicação cabível e as medidas de contenção, sem confundir o prazo de 24 horas assumido entre as partes com o prazo regulatório do controlador.
 
@@ -848,7 +865,7 @@ Na modalidade Pix Direto, compete ao estabelecimento recebedor realizar os proce
 
 O KÔMA não retém comissão ou split financeiro sobre os pedidos online.
 
-Solicitações de cancelamento, arrependimento, reembolso ou solução de controvérsias serão avaliadas conforme a legislação de defesa do consumidor, a natureza perecível dos alimentos preparados e o estágio de execução do pedido.
+O canal de atendimento receberá e registrará solicitações de cancelamento, arrependimento, reembolso e solução de controvérsias. As circunstâncias do pedido, inclusive o estágio de execução e a natureza dos produtos, podem ser consideradas na análise, sem excluir direitos legais em bloco nem estabelecer renúncia antecipada ao direito de arrependimento quando aplicável.
 
 Quando houver cancelamento com reembolso em pagamento intermediado por adquirente ou gateway externo, a devolução será processada de acordo com os prazos e regras do provedor financeiro utilizado na transação.
 
