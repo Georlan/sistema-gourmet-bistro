@@ -251,7 +251,7 @@ def test_pricing_catalog_gross_up_promo_expiry_and_founder_protection():
 def test_provider_fee_verification_and_exact_annual_installments():
     from dataclasses import replace
 
-    pix = resolve_fee_rule(method="pix", cycle="monthly", as_of=dt.date(2026, 11, 30))
+    pix = resolve_fee_rule(method="pix_automatic", cycle="monthly", as_of=dt.date(2026, 11, 30))
     quote = calculate_final_price(net_desired=Decimal("79.90"), rule=pix)
     assert quote["final_total"] == Decimal("79.90")
     assert quote["estimated_fee"] is None and quote["estimated_net"] is None
@@ -269,6 +269,10 @@ def test_provider_fee_verification_and_exact_annual_installments():
         options = build_checkout_payment_options(plan_id="pocket", as_of=day)["options"]
         boleto = next(option for option in options if option["method"] == "boleto")
         assert boleto["totalAmount"] == "101.49"
+        pix_option = next(option for option in options if option["method"] == "pix")
+        assert pix_option["totalAmount"] == "99.90" and pix_option["isPromotionalFee"] is False
+        actual_pix = resolve_fee_rule(method="pix", cycle="monthly", as_of=day)
+        assert actual_pix.fixed_fee == Decimal("0.79" if day.month == 2 else "1.59")
     annual_card = resolve_fee_rule(method="credit_card", cycle="annual", installments=12, as_of=dt.date(2027, 3, 1))
     partial = replace(annual_card, absorption_policy="partial", partial_absorption_share=Decimal("0.50"),
                       fixed_fee_incidence="per_installment")

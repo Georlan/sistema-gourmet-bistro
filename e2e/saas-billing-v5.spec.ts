@@ -225,9 +225,9 @@ test('Super Admin exibe painel Asaas com assinaturas, bruto/taxa/líquido e webh
       expect(query.get('plan')).toBe('founders');
       expect(query.get('cycle')).toBe('monthly');
       return route.fulfill({ json: {
-        total: '79.90', installments: ['79.90'], gatewayFeeEstimate: null,
-        netAfterGatewayEstimate: null, feeAbsorbedEstimate: null, differenceVsPix: '0.00',
-        settlementDays: null, feeEffectiveUntil: null, feeSource: 'Condição de produção não confirmada',
+        total: '79.90', installments: ['79.90'], gatewayFeeEstimate: '1.59',
+        netAfterGatewayEstimate: '78.31', feeAbsorbedEstimate: '1.59', differenceVsPix: '0.00',
+        settlementDays: null, feeEffectiveUntil: null, feeSource: 'Painel Asaas',
       } });
     }
     if (pathname === '/api/super-admin/billing/webhooks') {
@@ -284,7 +284,7 @@ test('Super Admin exibe painel Asaas com assinaturas, bruto/taxa/líquido e webh
   await expect(billingPanel.getByLabel('Ciclo', { exact: true })).toBeDisabled();
   await billingPanel.getByRole('button', { name: 'Simular', exact: true }).click();
   await expect(billingPanel.getByRole('status').filter({ hasText: 'Cliente paga' })).toContainText(/R\$\s*79,90/);
-  await expect(billingPanel.getByRole('status').filter({ hasText: 'Cliente paga' })).toContainText('Tarifa estimada A confirmar');
+  await expect(billingPanel.getByRole('status').filter({ hasText: 'Cliente paga' })).toContainText(/Tarifa estimada R\$\s*1,59/);
   await page.screenshot({ path: evidencePath(testInfo, 'super-admin-billing') });
 });
 

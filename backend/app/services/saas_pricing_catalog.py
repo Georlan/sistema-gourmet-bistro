@@ -53,25 +53,39 @@ FEE_CATALOG_VERSION = "2026-11-asaas-v3"
 # Referência comercial Asaas (conta KÔMA em 29/11/2026 + fallback padrão após 28/02/2027).
 # Tarifas promocionais nunca são tratadas como constantes permanentes.
 FEE_SCHEDULE_RULES: tuple[FeeScheduleRule, ...] = (
-    # --- Pix convencional: preço-base com absorção de tarifa ainda não verificada. ---
+    # Pix dinâmico, por cobrança recebida. As regras de Pix estático são distintas.
     FeeScheduleRule(
-        id="asaas-pix-unverified",
+        id="asaas-pix-dynamic-promo-202702",
         catalog_version=FEE_CATALOG_VERSION,
         provider="asaas",
         method="pix",
         cycle="any",
         installments_min=1,
         installments_max=1,
-        percent_fee=None,
-        fixed_fee=None,
-        fixed_fee_incidence="none",
+        percent_fee=Decimal("0"),
+        fixed_fee=Decimal("0.79"),
+        fixed_fee_incidence="per_charge",
         effective_from=dt.date(2026, 11, 1),
-        effective_until=None,
-        settlement_days=None,
+        effective_until=dt.date(2027, 2, 28),
+        settlement_days=0,
         absorption_policy="absorb",
-        notes="Tarifa de produção ainda não verificada. Eventual tarifa é absorvida.",
-        source="Condição de produção não confirmada",
-        verification="unverified",
+        is_promotional=True,
+    ),
+    FeeScheduleRule(
+        id="asaas-pix-dynamic-standard",
+        catalog_version=FEE_CATALOG_VERSION,
+        provider="asaas",
+        method="pix",
+        cycle="any",
+        installments_min=1,
+        installments_max=1,
+        percent_fee=Decimal("0"),
+        fixed_fee=Decimal("1.59"),
+        fixed_fee_incidence="per_charge",
+        effective_from=dt.date(2027, 3, 1),
+        effective_until=None,
+        settlement_days=0,
+        absorption_policy="absorb",
     ),
     # --- Pix Automático (dependente de KYC/Open Finance + homologação) ---
     FeeScheduleRule(

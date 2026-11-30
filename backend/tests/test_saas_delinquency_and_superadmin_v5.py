@@ -289,7 +289,7 @@ def test_super_admin_billing_v5_and_finance_monthly_contract_no_double_count(mon
         assert fin_body["gateway_fees_total"] == "0.99"
         assert fin_body["net_received_after_gateway"] == "78.91"
 
-def test_super_admin_pricing_simulation_is_read_only_and_keeps_unknown_pix_fee():
+def test_super_admin_pricing_simulation_is_read_only_and_preserves_founder_pix_total():
     from app.routes import super_admin_billing_v5
 
     sa_app = FastAPI()
@@ -301,7 +301,7 @@ def test_super_admin_pricing_simulation_is_read_only_and_keeps_unknown_pix_fee()
         founder = client.get(endpoint, params={"plan": "founders", "cycle": "monthly", "method": "pix", "absorption": "0"})
         assert founder.status_code == 200
         result = founder.json()
-        assert result["total"] == "79.90" and result["gatewayFeeEstimate"] is None and result["netAfterGatewayEstimate"] is None
+        assert result["total"] == "79.90" and result["gatewayFeeEstimate"] == "1.59" and result["netAfterGatewayEstimate"] == "78.31"
         card = client.get(endpoint, params={"plan": "pocket", "cycle": "annual", "method": "credit_card", "installments": 11, "absorption": "0"})
         assert card.status_code == 200
         result = card.json()
