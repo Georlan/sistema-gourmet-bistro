@@ -133,7 +133,15 @@ confirmação, nem altera a fila ou as credenciais durante a verificação.
 
 No Caixa, abra **Impressão → Impressoras → Trocar de computador**. A opção
 aparece para um principal Windows sem comunicação quando outro Windows do
-restaurante relata impressora pronta. O pareamento sozinho preserva o principal.
+restaurante relata impressora pronta.
+
+Na instalação em um novo Windows, mantenha aberta a aba de pareamento do Caixa.
+Quando esse computador informar a impressora pronta, a aba oferece a substituição
+do principal Windows anterior se ele estiver sem comunicação e não tiver múltiplas
+filas identificadas. Confira a fila local e as dependências do antigo antes de
+confirmar. Cancelar mantém a nova instalação como adicional. Se o diagnóstico
+demorar, a manutenção continua disponível pelo caminho acima. Atualizações no
+mesmo PC preservam o vínculo existente.
 
 Use a troca completa somente se nenhuma outra impressora do KÔMA depender
 do PC antigo. O sistema bloqueia o desligamento de um principal com mais

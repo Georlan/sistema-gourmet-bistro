@@ -299,6 +299,15 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   );
 
   const printPairingStartedRef = useRef(false);
+  const [pairingProgressScope, setPairingProgressScope] = useState<string | null>(null);
+  const pairingSession = useMemo(() => ({ scope: operationalScopeKey }), [operationalScopeKey]);
+  const latestPairingSession = useRef(pairingSession);
+  latestPairingSession.current = pairingSession;
+  const pairingMounted = useRef(true);
+  useEffect(() => {
+    pairingMounted.current = true;
+    return () => { pairingMounted.current = false; };
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -318,6 +327,13 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         return;
       }
 
+      if (hasInternalSupportSessionContext()) {
+        window.alert('Abra o Caixa com a conta da loja para autorizar este computador.');
+        return;
+      }
+      const currentSession = () => pairingMounted.current && pairingSession === latestPairingSession.current
+        && sessionStorage.getItem('koma_caixa_token') === jwt && !hasInternalSupportSessionContext();
+      if (!currentSession()) return;
       try {
         const registerResponse = await fetch(`${API_BASE_URL}/api/print-agents/register`, {
           method: 'POST',
@@ -330,7 +346,10 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
           })
         });
         const registration = await registerResponse.json().catch(() => null);
-        if (!registerResponse.ok || !registration?.agent_token) {
+        if (!currentSession()) return;
+        if (!registerResponse.ok || !registration?.agent_token || !registration.agent_id
+          || !Number.isInteger(registration.restaurante_id) || registration.restaurante_id <= 0
+          || (activeRestaurantId > 0 && activeRestaurantId !== registration.restaurante_id)) {
           throw new Error('Não foi possível configurar a impressão neste computador.');
         }
 
@@ -347,6 +366,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
           throw new Error('Não foi possível concluir a configuração da impressão.');
         }
 
+        if (!currentSession()) return;
         params.delete('pair_print_agent');
         params.delete('agent_port');
         const query = params.toString();
@@ -355,18 +375,28 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
           '',
           `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`
         );
-        window.alert('Impressão configurada. O teste já pode ser enviado.');
+        if (registration.is_primary === false) {
+          setPairingProgressScope(pairingSession.scope);
+          const { finishWindowsPairing } = await import('./components/printing/computerReplacement');
+          const result = await finishWindowsPairing(API_BASE_URL, { Authorization: `Bearer ${jwt}` },
+            registration.restaurante_id, registration.agent_id, currentSession);
+          if (currentSession() && result) window.alert(result);
+        } else {
+          window.alert('Impressão configurada. O teste já pode ser enviado.');
+        }
       } catch (error) {
         printPairingStartedRef.current = false;
         const message = error instanceof Error
           ? error.message
           : 'Não foi possível configurar a impressão.';
-        window.alert(message);
+        if (currentSession()) window.alert(message);
+      } finally {
+        if (pairingMounted.current) setPairingProgressScope(null);
       }
     };
 
     void authorizePrintAgent();
-  }, [isAuthenticated]);
+  }, [isAuthenticated, pairingSession, activeRestaurantId]);
 
   const fetchPagamentosPendentes = async () => {
     const requestScopeKey = operationalScopeKey;
@@ -1845,6 +1875,11 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     return (
       <div className={`management-shell w-full bg-koma-page text-koma-foreground flex flex-col font-sans ${fontSize === 'grande' ? 'font-large' : fontSize === 'gigante' ? 'font-huge' : ''}`}>
         <SupportSessionBanner />
+        {pairingProgressScope === operationalScopeKey && (
+          <p role="status" className="bg-koma-panel px-4 py-2 text-sm font-semibold">
+            Computador pareado. Mantenha esta aba aberta enquanto o KÔMA verifica a impressora e o principal.
+          </p>
+        )}
         <React.Suspense fallback={<CashierLoading />}>
           <MemoizedCaixaPanel
             initialDigitalSnapshot={digitalBootstrap.data}
