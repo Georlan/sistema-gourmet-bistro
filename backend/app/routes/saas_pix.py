@@ -161,8 +161,14 @@ def select_contract_pix(protocol: str, request: Request, db: Session = Depends(g
         has_external_payment = bool(
             existing.provider_payment_method_reference or existing.provider_subscription_id
         )
-        changing_setup = existing.provider != provider or existing.payment_method_type != "pix"
-        if has_external_payment or (changing_setup and existing.status in {"pending", "ready"}):
+        changing_provider = existing.provider != provider
+        changing_setup = changing_provider or existing.payment_method_type != "pix"
+        has_foreign_customer = changing_provider and bool(existing.provider_customer_id)
+        if (
+            has_external_payment
+            or has_foreign_customer
+            or (changing_setup and existing.status in {"pending", "ready"})
+        ):
             raise HTTPException(
                 409,
                 "Já existe uma configuração financeira para este contrato. "

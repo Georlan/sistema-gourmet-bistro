@@ -84,7 +84,8 @@ Ao selecionar Pix, um protocolo com configuração pendente ou pronta não pode
 ser transferido para outro provedor ou método. Se já existir referência de
 pagamento ou de assinatura no provedor, a seleção retorna conflito mesmo
 quando a configuração local foi marcada como falha. A referência original
-fica disponível para conciliação antes de qualquer nova tentativa.
+fica disponível para conciliação antes de qualquer nova tentativa. IDs de clientes
+do provedor anterior também impedem a troca de provedor.
 
 O checkout publicado permanece na revisão atual enquanto o substituto é validado.
 Não publicar a substituição até demonstrar continuidade, homologar QR/pagamento

@@ -444,16 +444,17 @@ def test_legacy_upfront_pix_is_rejected_even_for_annual_contract(client_and_sess
 
 
 @pytest.mark.parametrize(
-    ("prior_status", "payment_reference", "subscription_reference"),
+    ("prior_status", "payment_reference", "subscription_reference", "customer_reference"),
     [
-        ("pending", None, None),
-        ("ready", None, None),
-        ("failed", "legacy-pix-ref", None),
-        ("failed", None, "legacy-sub-ref"),
+        ("pending", None, None, None),
+        ("ready", None, None, None),
+        ("failed", "legacy-pix-ref", None, None),
+        ("failed", None, "legacy-sub-ref", None),
+        ("failed", None, None, "legacy-customer-ref"),
     ],
 )
 def test_pix_selection_preserves_setup_during_provider_change(
-    client_and_session, monkeypatch, prior_status, payment_reference, subscription_reference
+    client_and_session, monkeypatch, prior_status, payment_reference, subscription_reference, customer_reference
 ):
     client, Session = client_and_session
     monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "manual_pix")
@@ -467,6 +468,7 @@ def test_pix_selection_preserves_setup_during_provider_change(
             status=prior_status,
             provider_payment_method_reference=payment_reference,
             provider_subscription_id=subscription_reference,
+            provider_customer_id=customer_reference,
         )
 
     response = client.post(f"/api/contracts/{protocol}/billing/pix/select")
@@ -478,6 +480,7 @@ def test_pix_selection_preserves_setup_during_provider_change(
         assert setup.status == prior_status
         assert setup.provider_payment_method_reference == payment_reference
         assert setup.provider_subscription_id == subscription_reference
+        assert setup.provider_customer_id == customer_reference
         assert db.query(Restaurante).count() == 0
 
 
