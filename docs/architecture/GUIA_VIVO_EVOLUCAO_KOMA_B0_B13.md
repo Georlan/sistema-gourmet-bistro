@@ -660,7 +660,7 @@ Consulta de 30/11/2026 na main [2058d9a1](https://github.com/Georlan/sistema-gou
 
 O PR #1584 validou em bancada a recusa de mudança de plano no checkout inicial
 nos dois estados do corte, com preservação da contratação publicada antes dele.
-A homologação financeira exige a mesma fatura do worker até o extrato e o estorno.
+A homologação financeira exige a mesma fatura do worker até o extrato e o estorno. Em 30/11/2026, [a execução em nuvem](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46534369887/job/142256480267) comprovou trial de sete dias sem emissão antecipada, primeira fatura de R$ 79,90 pelo worker, reutilização da referência e QR dinâmico. O pagamento pelo QR ainda bloqueia: API da pagadora retornou HTTP 403; [no ensaio seguinte](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46534877754/job/142258230613), o painel Sandbox exibiu “QR Code não encontrado” após a autorização, sem débito. Não homologado.
 
 | Frente | Evidência atual | Condição de liberação |
 |---|---|---|

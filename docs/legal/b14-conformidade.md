@@ -87,3 +87,10 @@ concluído, registrar motivo, referência, valor, datas e decisão de acesso ant
 de mudar a assinatura. Preservar consulta e exportação durante eventual revisão.
 Submeter o prazo de comunicação, a base contratual e o tratamento contábil de
 cada caso à aprovação antes do piloto.
+
+
+### Evidência de bancada Billing V5.5 — 30/11/2026
+
+A decisão do fundador autoriza preparar preço final superior em modalidades mais onerosas. Não autoriza publicação nem vigência de nova oferta. Pix mantém o preço-base com custo absorvido na preparação. Cartão não entra no piloto. A simulação de cartão mensal a 2,99% + R$ 0,49, antes do impacto fiscal, resulta em R$ 103,48 (Pocket), R$ 185,95 (Pro) e R$ 309,65 (Premium); confirmar tarifa permanente e tratamento fiscal antes de publicar. Não usar a tarifa de teste do Sandbox como comprovação de tarifa padrão.
+
+[O worker emitiu uma fatura sintética Pix de R$ 79,90 com QR dinâmico](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46534369887/job/142256480267), mas [o pagamento não completou no Sandbox](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46534877754/job/142258230613). A Legal 3.7 continua vigente; a minuta 3.8 segue sem homologação de oferta, decisão final de acesso pós-estorno ou revisão contábil/jurídica formal. Não usar a evidência técnica isolada para abrir contratação Pix.

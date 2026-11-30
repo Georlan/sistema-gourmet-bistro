@@ -2,7 +2,8 @@
 
 ## Billing V5 e B14 — primeira cobrança
 
-- Integrados #1570, #1574 e #1576. A continuação do Antigravity está no PR #1584. Homologação externa e aprovação jurídica da nova oferta permanecem abertas.
+- Integrados #1570, #1574 e #1576. A continuação está no PR #1584. Homologação externa e aprovação jurídica da nova oferta permanecem abertas.
+- **BILL-02 (30/11, nuvem):** [saldo fictício suficiente em conta distinta](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46526039389/job/142251433482); [trial, ausência de emissão antecipada e fatura única de R$ 79,90 do worker com QR dinâmico verificados](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46534369887/job/142256480267). API da pagadora retornou HTTP 403; no [ensaio pelo painel](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46534877754/job/142258230613), a prévia leu a fatura, mas a finalização retornou “QR Code não encontrado” e não debitou. Callback real conciliado, extrato, renovação e estorno desta fatura continuam abertos. Não substituir por confirmação simulada.
 - **Próxima evidência financeira:** fatura de tenant sintético no Sandbox, callback autenticado, acesso restaurado, lançamento líquido confrontado com extrato e reversão auditada.
 - **Próxima evidência jurídica:** resolver Pix convencional frente à seção 6 de Planos 3.7, confirmar identificação prévia, aprovar cláusulas e demonstrar recuperação do comprovante. Nenhum contrato anterior deve ser reescrito.
 - A [matriz B14](../legal/b14-conformidade.md) atribui os demais controles e os critérios de encerramento.
