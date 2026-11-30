@@ -170,11 +170,11 @@ class KomaPrintForegroundService : Service() {
 
                         val statusText = when {
                             !outcome.printerDispatchable ->
-                                "Aguardando impressora Bluetooth 58mm (${cfg.preferredPrinterName.ifBlank { "Kapbom KA-1445" }})"
+                                "Aguardando impressora Bluetooth (${cfg.preferredPrinterName.ifBlank { "Kapbom KA-1445" }})"
                             outcome.failedJobId != null ->
                                 "Reconectando Bluetooth: ${outcome.failureReason ?: "falha temporária"}"
                             outcome.printedAndSentCount > 0 ->
-                                "Impresso(s) ${outcome.printedAndSentCount} pedido(s) na ${cfg.preferredPrinterName}"
+                                "Enviado(s) ${outcome.printedAndSentCount} pedido(s) para ${cfg.preferredPrinterName}"
                             else ->
                                 "Pronto (${cfg.preferredPrinterName}) • monitorando fila KÔMA"
                         }

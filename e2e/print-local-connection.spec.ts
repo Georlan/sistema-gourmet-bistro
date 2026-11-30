@@ -231,6 +231,62 @@ for (const wrongTenant of [false, true]) {
   });
 }
 
+test('Android disables new pairing if the official release cannot be verified', async ({ page }) => {
+  await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 16; Pixel 8) Chrome/145.0 Mobile', 5);
+  await page.addInitScript(() => {
+    Object.defineProperty(SubtleCrypto.prototype, 'verify', { configurable: true, value: async () => false });
+  });
+  const { writes } = await setup(page, 'denied');
+  const mobile = page.getByRole('region', { name: mobilePrinterSetup });
+  await expect(mobile.getByText(/Não foi possível verificar a versão oficial/)).toBeVisible();
+  await expect(mobile.getByRole('link', { name: 'Baixar APK oficial' })).toHaveCount(0);
+  const pair = mobile.getByRole('button', { name: 'Já instalei. Vincular celular' });
+  await expect(pair).toBeDisabled();
+  await pair.evaluate(button => { (button as HTMLButtonElement).click(); });
+  expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
+});
+
+test('Android moves from this phone to the test receipt only on fresh local printer diagnostics', async ({ page }) => {
+  await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 16; Pixel 8) Chrome/145.0 Mobile', 5);
+  const { writes } = await setup(page, 'denied');
+  let localPrinterReported = false;
+  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
+    ...monitor,
+    restaurante_id: 42,
+    agents: [
+      { ...agent('different-online-device'), is_primary: true },
+      { ...agent(localId), online: true, last_seen_at: new Date().toISOString(),
+        printer_diagnostics: { ...agent(localId).printer_diagnostics, agent_version: '1.4.1',
+          printers: localPrinterReported ? agent(localId).printer_diagnostics.printers : [] } },
+    ],
+  } }));
+  await page.evaluate(id => localStorage.setItem('koma_print_mobile_agent_id:42', id), localId);
+  await page.reload();
+  const mobile = page.getByRole('region', { name: mobilePrinterSetup });
+  const current = mobile.locator('[aria-current="step"]');
+  await expect(current).toContainText('Selecionar impressora');
+  await expect(mobile.getByText(/Dispositivos próximos/).first()).toBeVisible();
+  await expect(mobile.getByRole('link', { name: 'Abrir KÔMA Print' })).toHaveAttribute('href', /^intent:\/\/start/);
+  await expect(mobile.getByRole('button', { name: 'Imprimir teste' })).toHaveCount(0);
+
+  localPrinterReported = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('koma_print_monitor_refresh')));
+  await expect(current).toContainText('Imprimir teste');
+  await expect(mobile.getByText(/confira a via no papel/)).toBeVisible();
+  const target: string[] = [];
+  await page.route('**/impressao/teste?*', route => {
+    target.push(new URL(route.request().url()).searchParams.get('agent_id') || '');
+    return route.fulfill({ json: { status: 'enqueued', job_id: 'android-test-fixture' } });
+  });
+  const print = mobile.getByRole('button', { name: 'Imprimir teste', exact: true });
+  await expect(print).toBeEnabled();
+  await print.evaluate(el => { (el as HTMLButtonElement).click(); (el as HTMLButtonElement).click(); });
+  await expect(page.getByText('Teste enviado para a fila.', { exact: true })).toBeVisible();
+  expect(target).toEqual([localId]);
+  expect(writes.some(url => url.includes('teste-extremo'))).toBe(false);
+});
+
+
 test('iPad with desktop user agent keeps the iOS guidance', async ({ page }) => {
   await emulatePrintDevice(page, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari/605.1.15', 5);
   await setup(page, 'denied');
