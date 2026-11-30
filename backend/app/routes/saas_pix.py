@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import calendar
 import datetime as dt
-import os
 import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -25,9 +24,9 @@ from ..services.billing_service import (
     upsert_billing_setup,
 )
 from ..services.restaurant_provisioning import provision_restaurant_for_contract, resolve_activation_acceptance
-from ..services.saas_asaas import default_saas_asaas_service
+from ..services.saas_asaas import SaasAsaasError, default_saas_asaas_service
 from ..services.saas_billing_policy import SAAS_TRIAL_DAYS
-from ..services.saas_billing_provider import resolve_new_saas_subscription_provider
+from ..services.saas_billing_provider import resolve_active_saas_provider
 from ..services.saas_mercadopago import SaasMercadoPagoError, default_saas_mp_service
 from ..services.saas_pricing_catalog import build_checkout_payment_options, method_availability_flags
 from ..services.signup_notifications import enqueue_release_required
@@ -41,13 +40,6 @@ webhook_router = APIRouter(prefix="/api/integrations/saas-pix/mercado-pago", tag
 _PROTOCOL_RE = re.compile(r"^KOMA-CTR-\d{8}-[A-F0-9]{12}$")
 _PIX_REFERENCE_RE = re.compile(r"^KOMA-SAAS-PIX-(\d+)-(\d{8})$")
 _MONEY_QUANTUM = Decimal("0.01")
-
-
-def _env_flag(name: str, default: bool = False) -> bool:
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _normalize_protocol(protocol: str) -> str:
@@ -83,61 +75,28 @@ def _normalized_money(value: object) -> Decimal | None:
     return result if result.is_finite() else None
 
 
-def _pix_available() -> tuple[bool, dict[str, Any]]:
-    asaas_env = (os.getenv("KOMA_SAAS_ASAAS_ENV") or settings.KOMA_SAAS_ASAAS_ENV or "sandbox").strip().lower()
-    api_key = (os.getenv("KOMA_SAAS_ASAAS_API_KEY") or settings.KOMA_SAAS_ASAAS_API_KEY or "").strip()
-    asaas_enabled = _env_flag("KOMA_SAAS_ASAAS_ENABLED", bool(settings.KOMA_SAAS_ASAAS_ENABLED))
-    webhook_token = (os.getenv("KOMA_SAAS_ASAAS_WEBHOOK_TOKEN") or settings.KOMA_SAAS_ASAAS_WEBHOOK_TOKEN or "").strip()
-
-    asaas_ready = bool(asaas_enabled and api_key and webhook_token)
-    if asaas_ready:
-        try:
-            default_saas_asaas_service._ensure_ready()
-        except Exception as exc:
-            asaas_ready = False
-            reason = str(exc)
-        else:
-            reason = "Asaas pronto."
-    elif not asaas_enabled:
-        reason = "Contingência Pix pós-trial auditada ativa até habilitação do gateway Asaas."
-    elif not api_key:
-        reason = "Chave API do Asaas ainda não configurada."
-    else:
-        reason = "Token do webhook Asaas ainda não configurado."
-
-    avail = method_availability_flags()
-    return asaas_ready, {
-        "provider": "asaas",
-        "credit_card": bool(avail["credit_card"][0]),
-        "boleto": bool(avail["boleto"][0]),
-        "pixAutomatic": bool(avail["pix_automatic"][0]),
-        "pix": True,
-        "providerAuthReady": asaas_ready,
-        "providerAuthReason": reason,
-        "environment": asaas_env,
-        "isTestMode": asaas_env == "sandbox",
-    }
-
-
 def _checkout_methods_payload() -> dict[str, Any]:
-    pix_ready, capabilities = _pix_available()
+    provider = resolve_active_saas_provider()
+    capabilities = method_availability_flags()
+    asaas_configured = provider == "asaas"
+    asaas_env = default_saas_asaas_service.asaas_env
     return {
         "provider": "asaas",
-        "credit_card": bool(capabilities.get("credit_card")),
-        "pix": True,
-        "boleto": bool(capabilities.get("boleto")),
-        "pixAutomaticConfirmationAvailable": pix_ready,
-        "account_money": False,  # Mercado Pago descontinuado para novas assinaturas SaaS
+        "credit_card": capabilities["credit_card"][0],
+        "pix": capabilities["pix"][0],
+        "boleto": capabilities["boleto"][0],
+        "pixAutomaticConfirmationAvailable": asaas_configured,
+        "account_money": False,
         "publicKey": "",
-        "providerAuthReady": capabilities.get("providerAuthReady"),
-        "providerAuthReason": capabilities.get("providerAuthReason"),
-        "environment": capabilities.get("environment"),
-        "isTestMode": bool(capabilities.get("isTestMode")),
+        "providerAuthReady": asaas_configured,
+        "providerAuthReason": capabilities["pix"][2],
+        "environment": asaas_env,
+        "isTestMode": asaas_env == "sandbox",
         "trialDays": SAAS_TRIAL_DAYS,
         "upfrontPaymentAllowed": False,
-        "pixMode": "universal_qr" if pix_ready else "manual_post_trial",
-        "pixInteroperable": True,
-        "pixAutomatic": bool(capabilities.get("pixAutomatic")),
+        "pixMode": {"asaas": "universal_qr", "manual_pix": "manual_post_trial"}.get(provider, "unavailable"),
+        "pixInteroperable": capabilities["pix"][0],
+        "pixAutomatic": capabilities["pix_automatic"][0],
     }
 
 
@@ -165,7 +124,6 @@ def select_contract_pix(protocol: str, request: Request, db: Session = Depends(g
     """Seleciona Pix universal sem criar cobrança durante onboarding/trial."""
     from .saas_billing import _billing_mutation_limiter
     _billing_mutation_limiter.check(request, key_suffix=protocol.strip().upper()[:64])
-    pix_ready, _ = _pix_available()
 
     normalized_protocol = _normalize_protocol(protocol)
     acceptance = resolve_activation_acceptance(db, normalized_protocol)
@@ -191,6 +149,11 @@ def select_contract_pix(protocol: str, request: Request, db: Session = Depends(g
             "message": "Este contrato já foi ativado previamente.",
         }
 
+    provider = resolve_active_saas_provider()
+    if provider == "unavailable":
+        raise HTTPException(503, "Cobrança da assinatura temporariamente indisponível.")
+    pix_ready = provider == "asaas"
+
     raw_cycle = str(acceptance.get("billing_cycle") or "mensal").strip().lower()
     canonical_cycle = "annual" if raw_cycle in {"annual", "anual"} else "monthly"
     existing = get_billing_setup(db, normalized_protocol)
@@ -201,7 +164,7 @@ def select_contract_pix(protocol: str, request: Request, db: Session = Depends(g
         db,
         protocol=normalized_protocol,
         contract_acceptance_id=str(acceptance["acceptance_id"]),
-        provider=resolve_new_saas_subscription_provider(),
+        provider=provider,
         payment_method_type="pix",
         status="ready",
         provider_customer_id=None,
@@ -438,7 +401,6 @@ def generate_or_get_subscription_pix(
     if str(subscription.status or "").lower() not in {"trialing", "active", "past_due"}:
         raise HTTPException(409, "Assinatura não elegível para nova cobrança.")
     if provider_name == "asaas":
-        from ..services.saas_asaas import SaasAsaasError, default_saas_asaas_service
         from ..services.saas_asaas_billing import ensure_asaas_invoice_charge
         if not default_saas_asaas_service.is_configured():
             raise HTTPException(503, "Asaas indisponível; nenhuma cobrança foi criada em outro provedor.")

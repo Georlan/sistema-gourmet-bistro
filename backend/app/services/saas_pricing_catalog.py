@@ -2,13 +2,11 @@
 from __future__ import annotations
 
 import datetime as dt
-import os
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Literal
 
-from ..config import settings
 from ..subscription import (
     ANNUAL_DISCOUNT_RATE,
     FOUNDERS_MONTHLY_PRICE,
@@ -361,18 +359,18 @@ def calculate_final_price(
     }
 
 
-def _env_flag(name: str, default: bool = False) -> bool:
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() == "true"
-
-
 def method_availability_flags() -> dict[str, tuple[bool, AvailabilityStatus, str | None]]:
     """Retorna disponibilidade real sem nunca simular métodos ainda bloqueados/não homologados."""
-    asaas_live = _env_flag("KOMA_SAAS_ASAAS_ENABLED", bool(settings.KOMA_SAAS_ASAAS_ENABLED)) and bool(
-        (os.getenv("KOMA_SAAS_ASAAS_API_KEY") or settings.KOMA_SAAS_ASAAS_API_KEY or "").strip()
-    )
+    from .saas_billing_provider import resolve_active_saas_provider
+
+    provider = resolve_active_saas_provider()
+    asaas_live = provider == "asaas"
+    pix_available = provider != "unavailable"
+    pix_status = "available" if pix_available else "pending_homologation"
+    pix_reason = {
+        "unavailable": "Pix temporariamente indisponível.",
+        "manual_pix": "Contingência Pix pós-trial auditada ativa até liberação final do gateway.",
+    }.get(provider)
     # Until a verified hosted/recurring flow persists the accepted price and authorization,
     # configuration flags alone cannot publish a payment method.
     boleto_enabled = False
@@ -380,11 +378,7 @@ def method_availability_flags() -> dict[str, tuple[bool, AvailabilityStatus, str
     pix_auto_enabled = False
 
     return {
-        "pix": (
-            True,
-            "available",
-            None if asaas_live else "Contingência Pix pós-trial auditada ativa até liberação final do gateway.",
-        ),
+        "pix": (pix_available, pix_status, pix_reason),
         "credit_card": (
             bool(asaas_live and card_enabled),
             "available" if (asaas_live and card_enabled) else "pending_homologation",

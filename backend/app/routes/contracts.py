@@ -829,6 +829,15 @@ def get_contract_invite(
         db.close()
 
 
+def _new_subscription_provider() -> str:
+    from ..services.saas_billing_provider import SaaSBillingProviderError, resolve_new_saas_subscription_provider
+
+    try:
+        return resolve_new_saas_subscription_provider()
+    except SaaSBillingProviderError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
 @router.post("/invite/accept", status_code=status.HTTP_201_CREATED)
 def accept_contract_invite(
     payload: ContractInviteAcceptRequest,
@@ -916,9 +925,9 @@ def accept_contract_invite(
             )
             created_subscription = False
             invite_payment_method = getattr(invite, "payment_method_type", None)
-            from ..services.saas_billing_provider import resolve_new_saas_subscription_provider
-
-            new_saas_provider = resolve_new_saas_subscription_provider()
+            new_saas_provider = (
+                _new_subscription_provider() if existing_subscription is None else existing_subscription.provider
+            )
             if existing_subscription is None:
                 db.add(
                     SaaSSubscription(
@@ -1200,9 +1209,7 @@ def accept_contract_self_service_for_preparation_tenant(
             )
         )
 
-        from ..services.saas_billing_provider import resolve_new_saas_subscription_provider
-
-        new_saas_provider = resolve_new_saas_subscription_provider()
+        new_saas_provider = _new_subscription_provider()
         subscription_status = "onboarding"
         db.add(
             SaaSSubscription(

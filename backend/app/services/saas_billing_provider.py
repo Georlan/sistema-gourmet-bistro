@@ -54,24 +54,28 @@ class SaaSBillingProvider(Protocol):
 
 
 def resolve_active_saas_provider() -> str:
-    """Resolve o provedor SaaS padrão ativo sem afetar pagamentos dos restaurantes."""
+    """Resolve o provedor SaaS com base na configuração local, sem consultar o gateway."""
+    from .saas_asaas import default_saas_asaas_service
+
     provider = (
         os.getenv("KOMA_SAAS_BILLING_PROVIDER")
-        or getattr(settings, "KOMA_SAAS_BILLING_PROVIDER", "asaas")
-        or "asaas"
+        or settings.KOMA_SAAS_BILLING_PROVIDER
     ).strip().lower()
-    raw_enabled = os.getenv("KOMA_SAAS_ASAAS_ENABLED")
-    if raw_enabled is None:
-        asaas_enabled = bool(getattr(settings, "KOMA_SAAS_ASAAS_ENABLED", False))
-    else:
-        asaas_enabled = raw_enabled.strip().lower() in {"1", "true", "yes", "on"}
-
-    if provider == "asaas" and asaas_enabled:
+    if provider == "manual_pix" or (
+        provider == "asaas" and not default_saas_asaas_service.enabled
+    ):
+        return "manual_pix"
+    if provider == "asaas" and default_saas_asaas_service.is_configured():
         return "asaas"
-    # Mercado Pago is a historical provider, never a fallback for new SaaS charges.
-    return "manual_pix"
+    return "unavailable"
 
 
 def resolve_new_saas_subscription_provider() -> str:
-    """Resolve o provedor permitido para NOVAS assinaturas SaaS (nunca Mercado Pago)."""
-    return "asaas" if resolve_active_saas_provider() == "asaas" else "manual_pix"
+    """Falha de configuração após habilitar Asaas jamais troca o provedor de uma nova assinatura."""
+    provider = resolve_active_saas_provider()
+    if provider == "unavailable":
+        raise SaaSBillingProviderError(
+            "Cobrança da assinatura temporariamente indisponível. Tente novamente mais tarde.",
+            status_code=503,
+        )
+    return provider

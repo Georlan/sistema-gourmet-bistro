@@ -29,6 +29,53 @@ def test_checkout_contract_has_only_card_and_pix():
     assert is_recurring_trial_payment_method("pix") is False
 
 
+@pytest.mark.parametrize(
+    ("provider", "enabled", "key", "token", "app_env", "expected_provider", "expected_mode"),
+    [
+        ("asaas", "false", "", "", "test", "manual_pix", "manual_post_trial"),
+        ("asaas", "true", "sandbox-key", "webhook-token", "test", "asaas", "universal_qr"),
+        ("asaas", "true", "sandbox-key", "", "test", "unavailable", "unavailable"),
+        ("asaas", "true", "same-token", "same-token", "test", "unavailable", "unavailable"),
+        ("asaas", "true", "$aact_prod_example", "webhook-token", "test", "unavailable", "unavailable"),
+        ("asaas", "true", "sandbox-key", "webhook-token", "production", "unavailable", "unavailable"),
+        ("mercado_pago", "false", "", "", "test", "unavailable", "unavailable"),
+    ],
+)
+def test_checkout_provider_configuration_is_consistent(
+    monkeypatch, provider, enabled, key, token, app_env, expected_provider, expected_mode
+):
+    from app.config import settings
+    from app.services.saas_billing_provider import (
+        SaaSBillingProviderError,
+        resolve_new_saas_subscription_provider,
+    )
+
+    monkeypatch.setattr(settings, "KOMA_SAAS_ASAAS_API_KEY", "")
+    monkeypatch.setattr(settings, "KOMA_SAAS_ASAAS_WEBHOOK_TOKEN", "")
+    monkeypatch.setenv("ENVIRONMENT", app_env)
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", provider)
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED", enabled)
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_ENV", "sandbox")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_API_KEY", key)
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_WEBHOOK_TOKEN", token)
+
+    payload = saas_pix._checkout_methods_payload()
+    checkout = saas_pix.public_contract_payment_options(plan="pocket", billing_cycle="mensal", as_of=None)
+    assert payload["pixMode"] == expected_mode
+    assert payload["pix"] is (expected_provider != "unavailable")
+    assert payload["providerAuthReady"] is (expected_provider == "asaas")
+    assert not any(payload[method] for method in ("credit_card", "boleto", "pixAutomatic", "account_money"))
+    pix_quote = next(option for option in checkout["options"] if option["method"] == "pix")
+    assert pix_quote["available"] is payload["pix"]
+
+    if expected_provider == "unavailable":
+        with pytest.raises(SaaSBillingProviderError) as exc:
+            resolve_new_saas_subscription_provider()
+        assert exc.value.status_code == 503
+    else:
+        assert resolve_new_saas_subscription_provider() == expected_provider
+
+
 def test_prior_pix_uncertainty_does_not_start_a_second_payment(monkeypatch):
     from app.services.saas_mercadopago import SaasMercadoPagoError
 

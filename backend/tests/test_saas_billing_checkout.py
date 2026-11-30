@@ -352,7 +352,12 @@ def test_pix_selection_preserves_signed_amount_without_creating_payment(
     client_and_session, monkeypatch, plan, cycle, expected_amount, expected_cycle
 ):
     client, Session = client_and_session
-    monkeypatch.setattr(saas_pix, "_pix_available", lambda: (True, {}))
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED", "true")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_ENV", "sandbox")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_API_KEY", "sandbox-test-key")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_WEBHOOK_TOKEN", "sandbox-test-webhook")
     protocol = _accept(client, plan, cycle)
     response = client.post(f"/api/contracts/{protocol}/billing/pix/select")
     assert response.status_code == 200, response.text

@@ -72,11 +72,41 @@ Adicionar `--apply --actor "founder:<id>" --reason "<justificativa>"` somente ap
 
 ---
 
-## 4. Rollback seguro (sem dupla cobrança nem perda de prova)
+## 4. Continuidade do checkout e rollback
 
-1. Desativar emissão automática imediatamente: `KOMA_SAAS_AUTO_BILLING_ENABLED=false` e `KOMA_SAAS_ASAAS_ENABLED=false` no Railway.
-2. Pausar entrega automática de webhook no painel Asaas (`Ativo = OFF`).
-3. Não deletar faturas, `saas_billing_webhook_events` nem `SuperAdminAuditLog`; eventual contingência segue por `manual_pix` auditado preservando o mesmo `external_reference` por período.
+O PR #1584 remove a criação de novas cobranças SaaS pelo Mercado Pago. Na branch de
+validação, habilitar Asaas com chave, token ou ambiente inválidos desabilita o Pix
+para novas contratações e retorna 503 se a etapa de seleção for chamada diretamente.
+O desligamento explícito do Asaas mantém o modo manual da branch. A verificação de
+configuração é local e não comprova disponibilidade da API, QR, KYC ou webhook.
+
+O checkout publicado permanece na revisão atual enquanto o substituto é validado.
+Não publicar a substituição até demonstrar continuidade, homologar QR/pagamento
+entre contas Sandbox, validar a minuta jurídica e aprovar a ativação comercial.
+Na preparação do release, preservar uma versão capaz de conciliar todos os
+provedores que já emitiram cobranças.
+
+### Pagamentos e telas
+
+| Fluxo | Entradas e responsabilidades |
+| --- | --- |
+| Contratação da assinatura | Planos e aceite em `PlanContractPageV2`; escolha Pix em `/api/contracts/{protocol}/billing/pix/select`; emissão separada e posterior ao trial. |
+| Fatura da assinatura | `AssinaturaPixTab` → Meu Plano → `SubscriptionControl`; aviso no Caixa aponta para Meu Plano; o worker pode emitir a fatura elegível sem depender da tela. |
+| Operação financeira | Super Admin → Cobranças → painel Asaas; conciliação e trilha de eventos pelo provedor que emitiu a fatura. |
+| Pix dos pedidos | Rotas `/payments`, contas de pagamento do restaurante, pedidos do cardápio e webhooks do consumidor. Fora da migração SaaS. |
+
+### Reversão após ativação
+
+1. Interromper novas contratações ou emissões da modalidade afetada e desativar
+   a emissão automática com `KOMA_SAAS_AUTO_BILLING_ENABLED=false`. Faturas já
+   emitidas continuam vinculadas ao provedor de origem.
+2. Manter os webhooks e a consulta de cobranças emitidas. Preservar eventos,
+   faturas, referências externas e trilha de auditoria. Conciliar cobranças
+   pendentes antes de cancelar, migrar ou reemitir qualquer ciclo.
+3. Reverter os serviços para uma revisão compatível com as cobranças existentes.
+   Se a versão anterior não tratar Asaas, conservar o reconciliador Asaas em
+   serviço até concluir os pagamentos abertos. Revalidar aceite, Meu Plano,
+   financeiro e Pix do cardápio antes de reabrir a oferta.
 
 ## 5. Fontes oficiais consultadas
 

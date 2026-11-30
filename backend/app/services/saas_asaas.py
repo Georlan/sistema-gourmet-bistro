@@ -112,7 +112,11 @@ class SaasAsaasService:
         return ASAAS_PRODUCTION_BASE_URL if self.asaas_env == "production" else ASAAS_SANDBOX_BASE_URL
 
     def is_configured(self) -> bool:
-        return bool(self.enabled and self.api_key and self.webhook_token)
+        try:
+            self._ensure_ready()
+        except SaasAsaasError:
+            return False
+        return True
 
     def status_summary(self) -> dict[str, Any]:
         return {
