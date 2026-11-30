@@ -390,8 +390,8 @@ def is_billing_ready(db: Session, protocol: str) -> bool:
 def resolve_tenant_entitlement(db: Session, restaurante_id: int) -> TenantEntitlement:
     """
     Fonte canônica de autoridade sobre o acesso do tenant às operações (Caixa/Salão).
-    Avalia a assinatura formal; caso não exista, diferencia estritamente entre
-    tenants legados (billing_mode='legacy') e novos tenants (billing_mode='subscription').
+    Avalia a assinatura formal e preserva acesso sem registro canônico durante
+    a migração, exceto para tenants explicitamente incluídos no enforcement.
     """
     now = datetime.datetime.now(datetime.timezone.utc)
 
@@ -489,8 +489,17 @@ def resolve_tenant_entitlement(db: Session, restaurante_id: int) -> TenantEntitl
     if billing_mode == "legacy":
         return TenantEntitlement(allowed=True, reason="legacy_grandfathered", billing_status="active")
 
-    # Para novos restaurantes (billing_mode='subscription') sem assinatura válida:
     if is_billing_enforcement_enabled():
+        enforcement_ids = {
+            value.strip()
+            for value in settings.KOMA_SAAS_BILLING_ENFORCEMENT_TENANT_IDS.split(",")
+        }
+        if sub is None and str(restaurante_id) not in enforcement_ids:
+            return TenantEntitlement(
+                allowed=True,
+                reason="outside_billing_enforcement",
+                billing_status="pending",
+            )
         return TenantEntitlement(
             allowed=False,
             reason="subscription_required",

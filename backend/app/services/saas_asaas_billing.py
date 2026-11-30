@@ -536,6 +536,9 @@ def _ensure_asaas_invoice_charge_locked(
             is_founder=resolved_price.is_founder,
         )
 
+    if invoice.status == "refunded":
+        raise HTTPException(409, "Ciclo estornado no Asaas; reemissão exige revisão administrativa.")
+
     _check_no_active_mp_conflict(db, subscription=subscription, invoice=invoice)
     if invoice.provider == "manual_pix" or str(invoice.provider_payment_id or "").startswith("manual-"):
         raise HTTPException(409, "Fatura Pix manual em aberto; concilie antes de emitir no Asaas.")
@@ -571,6 +574,8 @@ def _ensure_asaas_invoice_charge_locked(
 
     if existing_payment is not None:
         ext_status = str(existing_payment.get("status") or "").upper()
+        if ext_status in {"REFUNDED", "CHARGEBACK_REQUESTED"}:
+            raise HTTPException(409, "Cobrança anterior estornada ou contestada; revise antes de reemitir.")
         if ext_status in _CONFIRMED_ASAAS_STATUSES:
             _apply_asaas_settlement(
                 db,
@@ -695,11 +700,37 @@ def _ensure_asaas_invoice_charge_locked(
     return response_payload
 
 
+def _record_full_asaas_refund(db: Session, invoice: DirectPixFeeInvoice) -> bool:
+    """Registra uma única transição de estorno integral já verificado no provedor."""
+    if invoice.status == "refunded":
+        return False
+    previous_status = invoice.status
+    invoice.status = "refunded"
+    invoice.provider_status = "REFUNDED"
+    db.add(
+        SuperAdminAuditLog(
+            restaurante_id=invoice.restaurante_id,
+            actor="gateway:asaas",
+            action="SAAS_ASAAS_PAYMENT_REFUNDED",
+            reason="Estorno integral confirmado pelo Asaas",
+            before_data={"invoice_id": invoice.id, "status": previous_status},
+            after_data={
+                "invoice_id": invoice.id,
+                "provider_payment_id": invoice.provider_payment_id,
+                "status": "refunded",
+                "provider_status": "REFUNDED",
+            },
+        )
+    )
+    return True
+
+
 def reconcile_asaas_invoice_status(
     db: Session,
     *,
     restaurant_id: int,
     invoice_id: str | None = None,
+    refresh_settled: bool = False,
     asaas_service: SaasAsaasService | None = None,
 ) -> dict[str, Any]:
     """Consulta o estado autoritativo no Asaas e reconcilia fatura e assinatura."""
@@ -721,7 +752,12 @@ def reconcile_asaas_invoice_status(
     invoice = query.with_for_update().first()
     if invoice is None:
         return {"status": "no_invoice", "reconciled": False}
-    if invoice.status == "paid" and (invoice.provider != "asaas" or invoice.provider_status != "CONFIRMED"):
+    if invoice.status == "refunded":
+        return {"status": "refunded", "invoiceId": invoice.id, "reconciled": False}
+    if invoice.status == "paid" and (
+        invoice.provider != "asaas"
+        or (invoice.provider_status != "CONFIRMED" and not refresh_settled)
+    ):
         return {
             "status": "approved",
             "invoiceId": invoice.id,
@@ -741,6 +777,11 @@ def reconcile_asaas_invoice_status(
     verified_status = str(verified.get("status") or "").upper()
     if verified_status not in _CONFIRMED_ASAAS_STATUSES:
         _validate_asaas_invoice_charge(invoice, subscription, asaas.normalize_payment(verified))
+    if verified_status == "REFUNDED":
+        changed = _record_full_asaas_refund(db, invoice)
+        db.commit()
+        return {"status": "refunded", "invoiceId": invoice.id, "providerStatus": verified_status, "reconciled": changed}
+
     if verified_status in _CONFIRMED_ASAAS_STATUSES:
         settled = _apply_asaas_settlement(
             db,
@@ -923,6 +964,11 @@ def reconcile_asaas_payment_event(
             return {"status": "received", "reconciled": False, "reason": "amount_mismatch"}
 
         verified_status = str(verified.get("status") or "").upper()
+        if invoice.status == "refunded" and clean_event_type in {
+            "PAYMENT_CONFIRMED", "PAYMENT_RECEIVED", "PAYMENT_OVERDUE", "PAYMENT_PARTIALLY_REFUNDED",
+        }:
+            _finish_event("ignored", "event_after_refund", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": False, "reason": "event_after_refund"}
         if clean_event_type == "PAYMENT_OVERDUE" and invoice.status == "paid":
             _finish_event("ignored", "overdue_after_paid", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": False, "reason": "overdue_after_paid"}
@@ -961,9 +1007,12 @@ def reconcile_asaas_payment_event(
             _finish_event("processed", "marked_past_due", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": True, "event": clean_event_type}
 
-        if clean_event_type in {"PAYMENT_REFUNDED", "PAYMENT_PARTIALLY_REFUNDED"}:
-            if clean_event_type == "PAYMENT_REFUNDED" and invoice.status == "paid":
-                invoice.status = "refunded"
+        if clean_event_type == "PAYMENT_REFUNDED":
+            changed = _record_full_asaas_refund(db, invoice)
+            _finish_event("processed", "payment_refunded", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": changed, "event": clean_event_type}
+
+        if clean_event_type == "PAYMENT_PARTIALLY_REFUNDED":
             db.add(
                 SuperAdminAuditLog(
                     restaurante_id=restaurant_id,

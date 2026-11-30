@@ -142,7 +142,58 @@ repositório. Produção e contas bancárias reais ficam fora do ensaio.
 - https://docs.asaas.com/docs/testar-pagamento-de-qrcodes-pix
 - https://docs.asaas.com/docs/como-adicionar-dinheiro-para-testes
 
-## 6. Fontes oficiais consultadas
+## 6. Controles do piloto e reversão
+
+### Isolamento da exigência de assinatura
+
+`KOMA_SAAS_BILLING_ENFORCEMENT_ENABLED` vem desligada. Se for ligada, um
+tenant sem assinatura canônica só pode ser bloqueado por essa ausência se
+estiver explicitamente em `KOMA_SAAS_BILLING_ENFORCEMENT_TENANT_IDS`.
+Lista vazia preserva o acesso de tenants sem assinatura durante a migração.
+Suspensões administrativas, períodos pagos e estados de assinaturas canônicas
+continuam avaliados pelas regras aplicáveis. O gate de novos aceites permanece
+separado da avaliação de acesso de tenants existentes.
+
+O ID 6 é excluído da seleção inicial. Uma regularização deve localizar ou
+registrar o aceite verdadeiro, confirmar condição Founder, preservar a data de
+elegibilidade e apresentar dry-run ao fundador. Qualquer gravação ou emissão
+depende de autorização específica. Nenhuma exceção por ID foi adicionada ao código.
+
+### Sequência de release
+
+1. Concluir o teste integrado Sandbox e a prova de compatibilidade entre
+   versões de cliente e servidor. Faturamento e checkout publicado permanecem
+   na revisão vigente enquanto o caminho anterior não estiver protegido.
+2. Após revisão e autorização, integrar e publicar código com as chaves de
+   ativação desligadas. Verificar checkout vigente, pedidos on-line e webhooks
+   históricos. Prosseguir só após confirmar continuidade nos dois serviços.
+3. Criar credenciais produtivas pelo painel autorizado do Asaas e armazenar em
+   variáveis protegidas do serviço. Usar token de webhook distinto, manter
+   as notificações conforme a política aprovada e validar a entrega no endpoint
+   produtivo antes de habilitar cobrança. Registrar apenas nomes e presença.
+   A chave Pix pretendida requer conferência de titularidade e de vínculo.
+4. Primeiro piloto com Pix convencional e conta autorizada, em lista explícita.
+   Revisar condição e aceite, data elegível, ausência de cobrança prévia,
+   cliente, referência e versão tarifária. Medir status de fatura e callback
+   antes de aumentar o grupo. Primeira cobrança real depende de autorização
+   operacional separada.
+5. Em incidentes, interromper novas emissões e retirar o piloto da allowlist.
+   Manter callbacks, consultas e conciliação para cobranças já emitidas.
+   Nenhuma reemissão pode preceder a verificação autoritativa do ciclo anterior.
+   A sequência detalhada de rollback está na seção 4.
+
+### Recuperação de estorno
+
+Em Financeiro do Super Admin, a reconciliação de uma fatura Asaas liquidada
+consulta novamente o provedor e valida pagamento, cliente, referência e valor.
+Um estorno integral confirmado muda a fatura para estornada uma única vez.
+Callback atrasado e evento de recebimento fora de ordem preservam a transição.
+O registro de auditoria conserva o estado anterior. O período da assinatura
+fica sujeito à política comercial de estorno, ainda pendente de validação.
+Lançamento reverso no financeiro, estorno parcial, falha e chargeback
+continuam com validações pendentes.
+
+## 7. Fontes oficiais consultadas
 
 - https://docs.asaas.com/reference/criar-nova-cobranca
 - https://docs.asaas.com/reference/criar-nova-assinatura
@@ -153,3 +204,6 @@ repositório. Produção e contas bancárias reais ficam fora do ensaio.
 - https://docs.asaas.com/docs/sandbox
 - https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2017/lei/l13455.htm
 - https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2013/decreto/d7962.htm
+
+- https://docs.asaas.com/reference/confirmar-estorno
+- https://docs.asaas.com/reference/falhar-estorno

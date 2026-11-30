@@ -278,6 +278,7 @@ def super_admin_reconcile_invoice(
                 db,
                 restaurant_id=restaurant_id,
                 invoice_id=invoice_id,
+                refresh_settled=True,
             )
             db.add(
                 SuperAdminAuditLog(

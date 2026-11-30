@@ -17,8 +17,16 @@ seleções Pix em vez de gravar um provedor alternativo. O cenário foi exercita
 em PG17 isolado e a jornada de interface passou em 390 e 1366 px com API simulada.
 Produção permanece sem as variáveis de ativação verificadas. A publicação do
 checkout segue condicionada à continuidade operacional e à aprovação jurídica.
-As sessões Asaas redirecionaram para login; a EVP, o Pix entre contas Sandbox
-e a conclusão do estorno aguardam retomada após autenticação.
+A EVP foi ativada na retomada do Sandbox. O Pix dinâmico de R$ 5,00 foi
+pago entre duas contas e o estorno sintético de R$ 79,90 foi concluído no
+painel. Ainda falta a prova de uma única fatura emitida e conciliada pelo KÔMA.
+
+**Retomada V5.4 (30/11/2026).** O bloqueio por ausência de assinatura
+canônica exige inclusão expressa na allowlist de enforcement. Conciliação
+manual de fatura Asaas liquidada pode recuperar estorno integral sem
+webhook, com deduplicação e proteção contra evento de recebimento tardio.
+Os dois caminhos foram testados com dados locais sintéticos. O PR segue em
+rascunho enquanto a transição do checkout e o ensaio integrado estão abertos.
 
 
 ## Baseline Verificado vs Estado Pós-Scale Up (Métricas Observáveis)

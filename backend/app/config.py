@@ -337,6 +337,11 @@ class Settings:
     KOMA_SAAS_BILLING_ENFORCEMENT_ENABLED: bool = (
         os.getenv("KOMA_SAAS_BILLING_ENFORCEMENT_ENABLED", "false").lower() == "true"
     )
+    # Exigência de registro canônico para tenants sem assinatura. Vazio preserva
+    # o acesso existente durante a migração do histórico comercial.
+    KOMA_SAAS_BILLING_ENFORCEMENT_TENANT_IDS: str = os.getenv(
+        "KOMA_SAAS_BILLING_ENFORCEMENT_TENANT_IDS", ""
+    ).strip()
     # Mantém o pagamento e o provisionamento como etapas separadas. Quando
     # habilitado, somente o SuperAdmin pode criar o restaurante depois que o
     # gateway confirmar a cobrança.

@@ -53,3 +53,17 @@ Base de comparação: oito documentos efetivos exportados por `src/legal/legalCo
 - O prazo geral do controlador para incidente com risco ou dano relevante é de três dias úteis. Verificar regras específicas e eventual enquadramento de pequeno porte. Registrar separadamente o aviso contratual operador–controlador. [ANPD sobre incidentes](https://www.gov.br/anpd/pt-br/canais_atendimento/agente-de-tratamento/comunicado-de-incidente-de-seguranca-cis).
 - Venda de álcool a menores, acessibilidade digital, fiscal e marca. [ECA, art. 243](https://www.planalto.gov.br/ccivil_03/leis/l8069compilado.htm), [LBI, art. 63](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13146.htm), [Portal Nacional da NFS-e](https://www.gov.br/nfse/pt-br) e [INPI](https://www.gov.br/inpi/pt-br/servicos/marcas/guia-basico).
 - O Asaas permite testar estornos no Sandbox. Para chargeback, o suporte de integrações solicita o ID da cobrança de teste. [Matriz do Sandbox Asaas](https://docs.asaas.com/docs/o-que-pode-ser-testado).
+
+## Evidência Billing V5.4 em 30/11/2026
+
+No Asaas Sandbox, uma fatura de R$ 5,00 emitida no painel foi paga via
+QR Pix dinâmico entre duas contas de teste. O estorno integral sintético de
+R$ 79,90 foi concluído no painel. A conciliação no KÔMA da mesma fatura
+emitida pelo seu backend ainda depende de homologação. A Legal 3.7 permanece
+vigente e a minuta 3.8 do PR #1602 requer revisão antes de publicação.
+
+Tarifa padrão do provedor serve para formar preços. Promoções servem à
+previsão e à apuração de custo. Repasse, informação prévia no checkout,
+efeitos do cancelamento e tratamento de acesso após estorno exigem validação
+jurídica. A classificação contábil do bruto, tarifa, líquido e estorno em
+períodos distintos exige validação contábil.

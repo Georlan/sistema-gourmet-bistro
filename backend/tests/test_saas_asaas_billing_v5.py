@@ -636,6 +636,47 @@ def test_webhook_security_cross_tenant_amount_mismatch_refund_and_chargeback(db,
     assert db.query(SuperAdminAuditLog).filter_by(restaurante_id=TENANT_ID, action="SAAS_ASAAS_CHARGEBACK").count() == 1
 
 
+def test_admin_reconciles_refund_without_webhook_and_ignores_late_receipt(db):
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
+    _seed_founder_subscription(db, trial_end=due)
+    charge = ensure_asaas_invoice_charge(
+        db, restaurant_id=TENANT_ID, payer_email="founder@sintetico.test",
+        now=due, asaas_service=svc,
+    )
+    pid = charge["paymentId"]
+    fake.payments[pid]["status"] = "RECEIVED"
+    def webhook(event_id, event_type):
+        return reconcile_asaas_payment_event(
+            db, event_id=event_id, event_type=event_type,
+            payment_payload=fake.payments[pid], asaas_service=svc,
+        )
+
+    assert webhook("evt_first_receipt", "PAYMENT_RECEIVED")["reconciled"] is True
+    sub = db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_ID).one()
+    paid_until = sub.current_period_end
+    fake.payments[pid]["status"] = "REFUNDED"
+    result = reconcile_asaas_invoice_status(
+        db, restaurant_id=TENANT_ID, invoice_id=charge["invoiceId"],
+        asaas_service=svc, refresh_settled=True,
+    )
+    assert result["status"] == "refunded"
+    assert result["reconciled"] is True
+    assert webhook("evt_refund_arrived_late", "PAYMENT_REFUNDED")["reconciled"] is False
+
+    fake.payments[pid]["status"] = "RECEIVED"
+    late_receipt = webhook("evt_late_receipt", "PAYMENT_RECEIVED")
+    assert late_receipt["reason"] == "event_after_refund"
+    invoice = db.query(DirectPixFeeInvoice).filter_by(id=charge["invoiceId"]).one()
+    assert invoice.status == "refunded"
+    assert invoice.provider_status == "REFUNDED"
+    assert sub.current_period_end == paid_until
+    assert db.query(SuperAdminAuditLog).filter_by(
+        restaurante_id=TENANT_ID, action="SAAS_ASAAS_PAYMENT_REFUNDED",
+    ).count() == 1
+
+
 def test_mp_conflict_prevention_and_safe_migration_to_asaas(db, monkeypatch):
     fake = FakeAsaasBackend()
     svc = fake.service()
