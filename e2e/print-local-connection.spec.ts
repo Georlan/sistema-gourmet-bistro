@@ -183,7 +183,9 @@ test('Android guides installation at the top without probing a desktop bridge', 
   const mobileSetup = page.getByRole('region', { name: mobilePrinterSetup });
   await expect(mobileSetup).toBeVisible();
   await expect(mobileSetup.getByRole('button', { name: 'Já instalei. Vincular celular' })).toBeVisible();
-  await expect(mobileSetup.getByRole('link', { name: 'Baixar APK oficial' })).toHaveCount(0);
+  const download = mobileSetup.getByRole('link', { name: 'Baixar APK oficial' });
+  await expect(download).toBeVisible();
+  await expect(download).toHaveAttribute('href', /^https:\/\/github\.com\/Georlan\/koma-print-distribution\/releases\/download\/print-android-[0-9]+-[0-9a-f]{12}\/KOMA-Print-Android\.apk$/);
   await expect(page.getByText('Permita o acesso à impressora', { exact: true })).toHaveCount(0);
   await expect(mobileSetup.getByText(/Pareie a térmica/)).toBeHidden();
   await mobileSetup.getByText('Ajuda para instalar e imprimir', { exact: true }).click();
@@ -195,62 +197,39 @@ test('Android guides installation at the top without probing a desktop bridge', 
 });
 
 for (const wrongTenant of [false, true]) {
-  test(`Android only opens a prepared link for the active restaurant (wrong tenant: ${wrongTenant})`, async ({ page }) => {
+  test(`Android uses a temporary code only for the active restaurant (wrong tenant: ${wrongTenant})`, async ({ page }) => {
     await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/145.0 Mobile', 5);
     const { reads, writes } = await setup(page, 'denied');
     await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
       ...monitor, restaurante_id: 42,
     } }));
-    await page.reload();
-    let registers = 0;
-    await page.route('**/api/print-agents/register', async route => {
-      registers++;
-      const body = route.request().postDataJSON();
-      expect(body.is_primary).toBe(false);
-      await route.fulfill({ json: { restaurante_id: wrongTenant ? 43 : 42,
-        agent_id: body.agent_id, agent_token: 'koma_synthetic_token', restaurant_name: 'Loja de teste' } });
+    await page.route('**/api/print-agents/android-pairing', route => {
+      expect(route.request().postData()).toBeNull();
+      return route.fulfill({ json: { restaurante_id: wrongTenant ? 43 : 42,
+        restaurant_name: 'Loja de teste', code: 'synthetic_code_'.repeat(7), expires_in: 300, agent_id: 'android-bt-' + 'a'.repeat(32) } });
     });
+    await page.reload();
+    await expect(page.getByRole('link', { name: 'Baixar APK oficial' })).toBeVisible();
     const connect = page.getByRole('button', { name: 'Já instalei. Vincular celular' });
     await expect(connect).toBeEnabled();
-    expect(writes.filter(url => url.includes('/print-agents/register'))).toHaveLength(0);
-    await connect.evaluate((e: HTMLButtonElement) => { e.click(); e.click(); });
+    await connect.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
+    const launch = page.getByRole('link', { name: 'Abrir KÔMA Print' });
     if (wrongTenant) {
       await expect(page.getByRole('alert').getByText(/O KÔMA não confirmou/)).toBeVisible();
-      await expect(page.getByRole('link', { name: 'Abrir KÔMA Print' })).toHaveCount(0);
+      await expect(launch).toHaveCount(0);
     } else {
-      const launch = page.getByRole('link', { name: 'Abrir KÔMA Print' });
-      await expect(launch).toHaveAttribute('href', /^intent:\/\/connect\?.*tenant=42.*#Intent;scheme=koma-print;package=br\.com\.koma\.print\.app;/);
-      const ln = await launch.getAttribute('href');
-      const fallback = decodeURIComponent(ln?.match(/S\.browser_fallback_url=([^;]+)/)?.[1] ?? '');
-      expect(fallback).not.toContain('koma_synthetic_token');
-      expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('koma_synthetic_token');
+      await expect(launch).toHaveAttribute('href', /^intent:\/\/pair\?.*tenant=42.*code=synthetic_code_/);
+      const href = await launch.getAttribute('href');
+      expect(href).not.toContain('agent_token');
+      const fallback = decodeURIComponent(href?.match(/S\.browser_fallback_url=([^;]+)/)?.[1] ?? '');
+      expect(fallback).not.toContain('synthetic_code_');
+      expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('synthetic_code_');
     }
-    expect(registers).toBe(1);
+    expect(writes.filter(url => url.includes('/print-agents/register'))).toHaveLength(0);
+    expect(writes.filter(url => url.endsWith('/print-agents/android-pairing'))).toHaveLength(1);
     expect(reads).toHaveLength(0);
   });
 }
-
-test('Android verified 1.4 setup sends only a temporary code and does not register on the web', async ({ page }) => {
-  test.skip(!process.env.KOMA_PRINT_ANDROID_PAIRING_E2E, 'requires a separately signed synthetic 1.4 manifest');
-  await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/145.0 Mobile', 5);
-  const { writes } = await setup(page, 'denied');
-  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
-    ...monitor, restaurante_id: 42,
-  } }));
-  await page.route('**/api/print-agents/android-pairing', route => route.fulfill({ json: {
-    restaurante_id: 42, restaurant_name: 'Loja de teste', code: 'synthetic_code_'.repeat(7),
-    expires_in: 300, agent_id: 'android-bt-' + 'a'.repeat(32),
-  } }));
-  await page.reload();
-  await expect(page.getByRole('link', { name: 'Baixar APK oficial' })).toBeVisible();
-  await page.getByRole('button', { name: 'Já instalei. Vincular celular' }).click();
-  const launch = page.getByRole('link', { name: 'Abrir KÔMA Print' });
-  await expect(launch).toHaveAttribute('href', /^intent:\/\/pair\?.*tenant=42.*code=synthetic_code_/);
-  expect(await launch.getAttribute('href')).not.toContain('agent_token');
-  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('synthetic_code_');
-  expect(writes.filter(url => url.includes('/print-agents/register'))).toHaveLength(0);
-  expect(writes.filter(url => url.endsWith('/print-agents/android-pairing'))).toHaveLength(1);
-});
 
 test('iPad with desktop user agent keeps the iOS guidance', async ({ page }) => {
   await emulatePrintDevice(page, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari/605.1.15', 5);

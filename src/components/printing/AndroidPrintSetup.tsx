@@ -2,12 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { Smartphone } from 'lucide-react';
 import { snapshotFetch as fetch } from '../../utils/snapshotFetch';
 
-import { ANDROID_PRINT_PACKAGE, androidPrintDownloadUrl, androidPrintUpdateAvailable, verifyAndroidApk, verifyAndroidRelease, type AndroidRelease } from './androidPrintRelease';
+import { ANDROID_PRINT_PACKAGE, androidPrintDownloadUrl, androidPrintUpdateAvailable, verifyAndroidApk, resolveAndroidPrintRelease, type AndroidRelease } from './androidPrintRelease';
+import publishedAndroidRelease from './androidPrintPublishedRelease.json';
 
-const releasePromise = verifyAndroidRelease(
-  import.meta.env.VITE_KOMA_PRINT_ANDROID_RELEASE_PUBLIC_KEY,
-  import.meta.env.VITE_KOMA_PRINT_ANDROID_RELEASE,
-  import.meta.env.VITE_KOMA_PRINT_ANDROID_APK_CERT_SHA256,
+const releasePromise = resolveAndroidPrintRelease(
+  [
+    import.meta.env.VITE_KOMA_PRINT_ANDROID_RELEASE_PUBLIC_KEY,
+    import.meta.env.VITE_KOMA_PRINT_ANDROID_RELEASE,
+    import.meta.env.VITE_KOMA_PRINT_ANDROID_APK_CERT_SHA256,
+  ],
+  publishedAndroidRelease,
 );
 
 function mobileAgentKey(restaurantId: number) {
@@ -65,6 +69,7 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
     && androidPrintUpdateAvailable(release.version, '1.4.0') === false;
   const update = release ? androidPrintUpdateAvailable(installedVersion, release.version) : null;
   const download = release && update !== false ? androidPrintDownloadUrl(release) : null;
+  const legacy = androidPrintUpdateAvailable(installedVersion, '1.4.1') === true;
   if (online && !download) return null;
 
   async function prepareLink() {
@@ -130,7 +135,7 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
         </div>
         <div className="flex flex-col gap-2 sm:flex-row">
           {download && <a href={download} rel="noreferrer"
-            className={paired ? secondaryClass : primaryClass}>{update ? 'Baixar atualização Android' : 'Baixar APK oficial'}</a>}
+            className={paired ? secondaryClass : primaryClass}>{update && !legacy ? 'Baixar atualização Android' : 'Baixar APK oficial'}</a>}
           {!online && (link || paired ? <a href={link || androidIntent('start')} className={primaryClass}
             rel="noreferrer" referrerPolicy="no-referrer"><Smartphone size={16} aria-hidden="true" />Abrir KÔMA Print</a>
             : <button type="button" onClick={() => void prepareLink()} disabled={pending || !restaurantId}
@@ -163,6 +168,9 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
           </label>
           {apkCheck && <p role="status" className="text-sm text-koma-muted">{apkCheck}</p>}
         </div>}
+        {legacy && download && <p className="mt-2 text-sm text-koma-muted">
+          O APK oficial pode não substituir uma edição de teste antiga. Não desinstale a versão em uso; fale com o KÔMA antes de trocar.
+        </p>}
         {release && <p className="mt-2 text-sm text-koma-muted">Versão oficial: {release.version}. Para atualizar, não desinstale a versão antiga. Se o Android recusar a assinatura, deixe a instalação antiga intacta e procure o KÔMA.</p>}
         <p className="mt-2 text-sm text-koma-muted">Se o app não abrir, volte aqui no Chrome do Android. Se não sair papel, confira se escolheu a térmica correta no app.</p>
       </details>
