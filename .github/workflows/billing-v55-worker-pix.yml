@@ -124,7 +124,7 @@ jobs:
     name: Asaas Sandbox webhook preflight
     needs: receiver-access
     runs-on: ubuntu-latest
-    timeout-minutes: 16
+    timeout-minutes: 22
     environment: billing-v55-sandbox
     env:
       ENVIRONMENT: test
@@ -305,6 +305,19 @@ jobs:
               before_balance = money(payer._request("GET", "/finance/balance").get("balance"))
               require(before_balance >= AMOUNT, "insufficient_payer_balance")
           
+          
+              # Close the prior, unpaid fixture once, only if its immutable identity matches this mission.
+              prior_id = "pay_0_7kve1i2wjpqf82"
+              prior = receiver.get_payment(prior_id)
+              require(prior.get("externalReference") ==
+                      "KOMA-SAAS-INV-189797114-8486fcdb-2862-4aad-82e5-0e67411e6484"
+                      and money(prior.get("value")) == AMOUNT and prior.get("billingType") == "PIX",
+                      "previous_fixture_identity_mismatch")
+              if prior.get("deleted") is not True:
+                  require(prior.get("status") in {"PENDING", "OVERDUE"}, "previous_fixture_not_unpaid")
+                  canceled = receiver.cancel_payment(prior_id)
+                  require(canceled.get("deleted") is True, "previous_fixture_not_removed")
+              print("BILL02: closed the earlier unpaid fixture after verifying its identity.", flush=True)
               # Random high ID isolates external test customer references from past runs.
               tenant = 100_000_000 + secrets.randbelow(100_000_000)
               require(not receiver.find_customer_by_external_reference(f"KOMA-TENANT-{tenant}"), "sandbox_customer_collision")
@@ -317,7 +330,7 @@ jobs:
                       db, UniversalProvisioningInput(
                           name=f"KOMA BILL02 QA {tenant}", plan="pocket", operation_profile="generic",
                           address="Endereço fictício de bancada, sem entrega",
-                          admin_name="KOMA QA Cliente Sintetico", admin_email=f"qa-{tenant}@example.com",
+                          admin_name="KOMA BILL02 Navegador QA", admin_email=f"qa-{tenant}@example.com",
                           admin_password=secrets.token_urlsafe(24), requested_restaurant_id=tenant,
                           order_types=["retirada"], operating_hours=[{"day":"segunda","open":"09:00","close":"18:00"}],
                           menu_items=[{"name":"Item sintético","category":"Bancada","price":10}],
@@ -385,36 +398,34 @@ jobs:
               qr = receiver.get_pix_qr_code(payment_id)
               require(qr.get("success", True) is not False and isinstance(qr.get("payload"), str) and
                       30 < len(qr["payload"]) < 2048 and qr.get("encodedImage"), "dynamic_qr_unavailable")
-              # The payer submits once; if the outcome is ambiguous, inspect evidence before any retry.
-              print("BILL02: dynamic QR and Copia e Cola verified; submitting once from second Sandbox account.", flush=True)
-              tx = payer._request("POST", "/pix/qrCodes/pay",
-                                  json_body={"qrCode":{"payload":qr["payload"]}, "value":79.90})
-              txid = kid(tx.get("id"))
-              print(f"BILL02: payer transaction accepted id={txid}; awaiting final status and authenticated callback.", flush=True)
-              for attempt in range(35):
-                  status = payer._request("GET", f"/pix/transactions/{txid}").get("status")
+              # The payer uses the official Sandbox UI while this exact database and webhook stay alive.
+              # Never place the hosted payment URL, QR code or copy/paste payload in logs or artifacts.
+              print("BILL02: dynamic worker invoice ready for Sandbox panel payment.", flush=True)
+              status = "unverified"
+              for attempt in range(160):
                   with SessionLocal() as db, tenant_session_scope(db, tenant):
                       event = db.query(SaaSBillingWebhookEvent).filter_by(provider="asaas", provider_payment_id=payment_id,
                                event_type="PAYMENT_RECEIVED", processing_status="processed", restaurante_id=tenant).first()
                       inv = db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tenant,id=invoice_id).one()
                       sub = db.query(SaaSSubscription).filter_by(restaurante_id=tenant).one()
-                      if status in {"DONE", "CONFIRMED"} and event and inv.paid_at and inv.status == "paid" and sub.status == "active":
+                      if event and inv.paid_at and inv.status == "paid" and sub.status == "active":
                           require(event.invoice_id == invoice_id and event.external_reference == ref
                                   and event.provider_customer_id == inv.provider_customer_id == payment["customer"],
                                   "callback_identity_mismatch")
                           require(money(inv.gross_amount) == AMOUNT and money(inv.net_amount) + money(inv.provider_fee_amount) == AMOUNT,
                                   "local_settlement_mismatch")
                           event_id = kid(event.provider_event_id)
+                          status = inv.provider_status
                           net = money(inv.net_amount)
                           fee = money(inv.provider_fee_amount)
                           next_due = sub.current_period_end
                           break
-                  time.sleep(3)
+                  time.sleep(5)
               else:
                   require(False, "authenticated_PAYMENT_RECEIVED_or_settlement_timeout")
               payment = receiver.get_payment(payment_id)
               require(payment["status"] == "RECEIVED" and money(payment["netValue"]) == net, "provider_settlement_mismatch")
-              print(f"BILL02: callback={event_id} payer_status={status} gross={AMOUNT} fee={fee} net={net} active=true.", flush=True)
+              print(f"BILL02: callback={event_id} receiver_status={status} gross={AMOUNT} fee={fee} net={net} active=true.", flush=True)
               assert_documented_receipt(receiver, payment_id, net)
               after = money(payer._request("GET", "/finance/balance").get("balance"))
               require(before_balance - after >= AMOUNT, "payer_debit_not_verified")
