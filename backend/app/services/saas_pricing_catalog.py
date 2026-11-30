@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 from dataclasses import dataclass
+from zoneinfo import ZoneInfo
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Literal
 
@@ -33,40 +34,44 @@ class FeeScheduleRule:
     cycle: str  # monthly | annual | any
     installments_min: int
     installments_max: int
-    percent_fee: Decimal
-    fixed_fee: Decimal
+    percent_fee: Decimal | None
+    fixed_fee: Decimal | None
     fixed_fee_incidence: FixedFeeIncidence
     effective_from: dt.date
     effective_until: dt.date | None
-    settlement_days: int
+    settlement_days: int | None
     absorption_policy: AbsorptionPolicy
     partial_absorption_share: Decimal = Decimal("0.00")
     is_promotional: bool = False
     notes: str = ""
+    source: str = "Painel Asaas KÔMA — Taxas e prazos, 30/11/2026"
+    verification: Literal["account_observed", "unverified"] = "account_observed"
 
 
-FEE_CATALOG_VERSION = "2026-11-asaas-v1"
+FEE_CATALOG_VERSION = "2026-11-asaas-v2"
 
 # Referência comercial Asaas (conta KÔMA em 29/11/2026 + fallback padrão após 28/02/2027).
 # Tarifas promocionais nunca são tratadas como constantes permanentes.
 FEE_SCHEDULE_RULES: tuple[FeeScheduleRule, ...] = (
-    # --- Pix convencional (gratuito; absorvido integralmente) ---
+    # --- Pix convencional: preço-base com absorção de tarifa ainda não verificada. ---
     FeeScheduleRule(
-        id="asaas-pix-promo",
+        id="asaas-pix-unverified",
         catalog_version=FEE_CATALOG_VERSION,
         provider="asaas",
         method="pix",
         cycle="any",
         installments_min=1,
         installments_max=1,
-        percent_fee=Decimal("0.0000"),
-        fixed_fee=Decimal("0.00"),
+        percent_fee=None,
+        fixed_fee=None,
         fixed_fee_incidence="none",
         effective_from=dt.date(2026, 11, 1),
         effective_until=None,
-        settlement_days=0,
+        settlement_days=None,
         absorption_policy="absorb",
-        notes="Pix dinâmico gratuito na conta Asaas KÔMA; acréscimo R$ 0,00.",
+        notes="Tarifa de produção ainda não verificada. Eventual tarifa é absorvida.",
+        source="Condição de produção não confirmada",
+        verification="unverified",
     ),
     # --- Pix Automático (dependente de KYC/Open Finance + homologação) ---
     FeeScheduleRule(
@@ -77,14 +82,16 @@ FEE_SCHEDULE_RULES: tuple[FeeScheduleRule, ...] = (
         cycle="monthly",
         installments_min=1,
         installments_max=1,
-        percent_fee=Decimal("0.0000"),
-        fixed_fee=Decimal("0.00"),
+        percent_fee=None,
+        fixed_fee=None,
         fixed_fee_incidence="none",
         effective_from=dt.date(2026, 11, 1),
         effective_until=None,
-        settlement_days=0,
+        settlement_days=None,
         absorption_policy="absorb",
-        notes="Oferta pós-primeiro Pix mediante autorização oficial no Asaas.",
+        notes="Tarifa e disponibilidade da conta ainda não verificadas.",
+        source="Condição de produção não confirmada",
+        verification="unverified",
     ),
     # --- Boleto Bancário (promo R$ 0,79 até 28/02/2027; padrão R$ 1,59 depois) ---
     FeeScheduleRule(
@@ -249,7 +256,7 @@ def resolve_fee_rule(
     provider: str = "asaas",
     as_of: dt.date | None = None,
 ) -> FeeScheduleRule:
-    ref_date = as_of or dt.datetime.now(dt.timezone.utc).date()
+    ref_date = as_of or dt.datetime.now(ZoneInfo("America/Fortaleza")).date()
     clean_method = method.strip().lower()
     clean_cycle = "annual" if cycle.strip().lower() in {"annual", "anual"} else "monthly"
 
@@ -277,62 +284,57 @@ def calculate_final_price(
     rule: FeeScheduleRule,
     installments: int = 1,
     force_absorb: bool = False,
-) -> dict[str, Decimal | int | str]:
-    """Aplica gross-up oficial: preco_final = (valor_liquido_desejado + tarifa_fixa_total) / (1 - tarifa_percentual)."""
-    base_net = _quantize_money(Decimal(str(net_desired)))
-    if base_net <= Decimal("0.00"):
-        return {
-            "net_desired": Decimal("0.00"),
-            "fixed_fee_total": Decimal("0.00"),
-            "percent_fee": Decimal("0.0000"),
-            "surcharge": Decimal("0.00"),
-            "final_total": Decimal("0.00"),
-            "installment_amount": Decimal("0.00"),
-            "installments": max(1, installments),
-            "applied_policy": "absorb",
-        }
-
-    fixed_fee_total = (
-        rule.fixed_fee * max(1, installments)
-        if rule.fixed_fee_incidence == "per_installment"
-        else rule.fixed_fee
-        if rule.fixed_fee_incidence == "per_charge"
-        else Decimal("0.00")
-    )
-    fixed_fee_total = _quantize_money(fixed_fee_total)
-
-    effective_policy: AbsorptionPolicy = "absorb" if force_absorb else rule.absorption_policy
-    if effective_policy == "absorb" or (rule.percent_fee == 0 and fixed_fee_total == 0):
-        final_total = base_net
-    else:
-        denominator = _PERCENT_SCALE - rule.percent_fee
-        if denominator <= Decimal("0"):
-            raise ValueError("Tarifa percentual inválida (>= 100%).")
-        full_gross_up = _quantize_money((base_net + fixed_fee_total) / denominator)
-        if effective_policy == "pass_through":
-            final_total = full_gross_up
-        else:
-            share = min(max(rule.partial_absorption_share, Decimal("0.00")), Decimal("1.00"))
-            surcharge_full = full_gross_up - base_net
-            final_total = _quantize_money(base_net + surcharge_full * (Decimal("1.00") - share))
-
-    # Garantia invariante: se a taxa do provedor é zero (Pix), nunca há acréscimo.
-    if rule.percent_fee == 0 and fixed_fee_total == 0:
-        final_total = base_net
-
-    surcharge = _quantize_money(max(Decimal("0.00"), final_total - base_net))
+) -> dict[str, Decimal | int | str | tuple[Decimal, ...] | None]:
+    """A absorção parcial incide sobre a tarifa efetiva estimada do provedor."""
+    base_net = max(Decimal("0.00"), _quantize_money(Decimal(str(net_desired))))
     count = max(1, int(installments))
-    installment_amount = _quantize_money(final_total / Decimal(count))
+    policy = "absorb" if force_absorb else rule.absorption_policy
+    known_fee = rule.percent_fee is not None and rule.fixed_fee is not None
+    final_total = base_net
+    fixed_total = None
+    fee_total = None
 
+    if known_fee:
+        rate = rule.percent_fee
+        fixed = rule.fixed_fee
+        if not Decimal("0") <= rate < _PERCENT_SCALE or fixed < 0:
+            raise ValueError("Tarifa do provedor inválida.")
+        multiplier = {"per_charge": 1, "per_installment": count, "none": 0}[rule.fixed_fee_incidence]
+        fixed_total = _quantize_money(fixed * multiplier)
+        absorption = {
+            "absorb": Decimal("1"),
+            "pass_through": Decimal("0"),
+            "partial": rule.partial_absorption_share,
+        }[policy]
+        if not Decimal("0") <= absorption <= _PERCENT_SCALE:
+            raise ValueError("Percentual de absorção inválido.")
+        passed_share = _PERCENT_SCALE - absorption
+        if base_net:
+            final_total = _quantize_money(
+                (base_net + fixed_total * passed_share) / (_PERCENT_SCALE - rate * passed_share)
+            )
+        fee_total = _quantize_money(final_total * rate + fixed_total) if final_total else Decimal("0.00")
+    elif policy != "absorb":
+        raise ValueError("Não é permitido repassar tarifa ainda não verificada.")
+
+    cents, remainder = divmod(int(final_total * 100), count)
+    installments_amounts = tuple(
+        Decimal(cents + (index < remainder)).scaleb(-2) for index in range(count)
+    )
+    surcharge = final_total - base_net
     return {
         "net_desired": base_net,
-        "fixed_fee_total": fixed_fee_total,
+        "fixed_fee_total": fixed_total,
         "percent_fee": rule.percent_fee,
         "surcharge": surcharge,
         "final_total": final_total,
-        "installment_amount": installment_amount,
+        "installment_amount": installments_amounts[0],
+        "installment_amounts": installments_amounts,
         "installments": count,
-        "applied_policy": effective_policy,
+        "applied_policy": policy,
+        "estimated_fee": fee_total,
+        "estimated_net": final_total - fee_total if fee_total is not None else None,
+        "absorbed_fee": fee_total - surcharge if fee_total is not None else None,
     }
 
 
@@ -454,10 +456,13 @@ def build_checkout_payment_options(
                 "cycle": clean_cycle,
                 "installments": installments,
                 "installmentAmount": f"{quote['installment_amount']:.2f}",
+                "installmentAmounts": [f"{amount:.2f}" for amount in quote["installment_amounts"]],
                 "totalAmount": f"{final_total:.2f}",
                 "surchargeAmount": f"{quote['surcharge']:.2f}",
                 "differenceVsPix": f"{diff_vs_pix:.2f}",
                 "appliedPolicy": quote["applied_policy"],
+                "feeVerification": rule.verification,
+                "feeSource": rule.source,
                 "feeRuleId": rule.id,
                 "feeCatalogVersion": rule.catalog_version,
                 "isPromotionalFee": rule.is_promotional,

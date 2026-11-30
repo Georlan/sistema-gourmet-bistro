@@ -288,3 +288,24 @@ def test_super_admin_billing_v5_and_finance_monthly_contract_no_double_count(mon
         assert fin_body["received"] == "79.90"
         assert fin_body["gateway_fees_total"] == "0.99"
         assert fin_body["net_received_after_gateway"] == "78.91"
+
+def test_super_admin_pricing_simulation_is_read_only_and_keeps_unknown_pix_fee():
+    from app.routes import super_admin_billing_v5
+
+    sa_app = FastAPI()
+    sa_app.include_router(super_admin_billing_v5.router, prefix="/api/super-admin")
+    endpoint = "/api/super-admin/billing/pricing-simulation"
+    with TestClient(sa_app) as client:
+        assert client.get(endpoint, params={"plan": "founders", "cycle": "monthly", "method": "pix"}).status_code in {401, 403}
+        sa_app.dependency_overrides[super_admin_billing_v5.get_current_admin] = lambda: {"user": "qa@sintetico.test"}
+        founder = client.get(endpoint, params={"plan": "founders", "cycle": "monthly", "method": "pix", "absorption": "0"})
+        assert founder.status_code == 200
+        result = founder.json()
+        assert result["total"] == "79.90" and result["gatewayFeeEstimate"] is None and result["netAfterGatewayEstimate"] is None
+        card = client.get(endpoint, params={"plan": "pocket", "cycle": "annual", "method": "credit_card", "installments": 11, "absorption": "0"})
+        assert card.status_code == 200
+        result = card.json()
+        assert sum(map(Decimal, result["installments"])) == Decimal(result["total"])
+        assert result["feeAbsorbedEstimate"] == "0.00"
+        wrong = client.get(endpoint, params={"plan": "pocket", "cycle": "monthly", "method": "boleto", "installments": 2})
+        assert wrong.status_code == 422

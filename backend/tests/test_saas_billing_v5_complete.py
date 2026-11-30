@@ -248,6 +248,31 @@ def test_pricing_catalog_gross_up_promo_expiry_and_founder_protection():
         assert opt["totalAmount"] == "79.90"
 
 
+def test_provider_fee_verification_and_exact_annual_installments():
+    from dataclasses import replace
+
+    pix = resolve_fee_rule(method="pix", cycle="monthly", as_of=dt.date(2026, 11, 30))
+    quote = calculate_final_price(net_desired=Decimal("79.90"), rule=pix)
+    assert quote["final_total"] == Decimal("79.90")
+    assert quote["estimated_fee"] is None and quote["estimated_net"] is None
+    verified_zero = replace(pix, fixed_fee=Decimal("0"), percent_fee=Decimal("0"))
+    assert calculate_final_price(net_desired=Decimal("79.90"), rule=verified_zero)["estimated_fee"] == 0
+
+    for plan in ("pocket", "pro", "premium"):
+        for day in (dt.date(2027, 2, 28), dt.date(2027, 3, 1)):
+            for option in build_checkout_payment_options(plan_id=plan, billing_cycle="annual", as_of=day)["options"]:
+                assert sum(map(Decimal, option["installmentAmounts"])) == Decimal(option["totalAmount"])
+                if option["method"] != "pix":
+                    assert option["isPromotionalFee"] == (day.month == 2)
+                    assert option["available"] is False
+    annual_card = resolve_fee_rule(method="credit_card", cycle="annual", installments=12, as_of=dt.date(2027, 3, 1))
+    partial = replace(annual_card, absorption_policy="partial", partial_absorption_share=Decimal("0.50"),
+                      fixed_fee_incidence="per_installment")
+    quote = calculate_final_price(net_desired=Decimal("1078.92"), rule=partial, installments=12)
+    assert quote["fixed_fee_total"] == Decimal("5.88")
+    assert abs(quote["surcharge"] - quote["estimated_fee"] / 2) <= Decimal("0.01")
+
+
 def test_public_and_authenticated_payment_options_endpoints_and_no_mp_keys():
     client = TestClient(app)
     pub_caps = client.get("/api/contracts/payment-methods-v2")

@@ -219,6 +219,17 @@ test('Super Admin exibe painel Asaas com assinaturas, bruto/taxa/líquido e webh
         },
       });
     }
+    if (pathname === '/api/super-admin/billing/pricing-simulation') {
+      const query = new URL(route.request().url()).searchParams;
+      expect(route.request().method()).toBe('GET');
+      expect(query.get('plan')).toBe('founders');
+      expect(query.get('cycle')).toBe('monthly');
+      return route.fulfill({ json: {
+        total: '79.90', installments: ['79.90'], gatewayFeeEstimate: null,
+        netAfterGatewayEstimate: null, feeAbsorbedEstimate: null, differenceVsPix: '0.00',
+        settlementDays: null, feeEffectiveUntil: null, feeSource: 'Condição de produção não confirmada',
+      } });
+    }
     if (pathname === '/api/super-admin/billing/webhooks') {
       return route.fulfill({
         json: {
@@ -268,6 +279,12 @@ test('Super Admin exibe painel Asaas com assinaturas, bruto/taxa/líquido e webh
   await expect(billingPanel).toContainText('Restaurante Founder Sintético');
   await expect(billingPanel).toContainText('KÔMA Founders');
   await expect(billingPanel).toContainText(/Líq\.\s*R\$\s*78,91/);
+  await billingPanel.getByText('Simular preços e tarifas', { exact: true }).click();
+  await billingPanel.getByLabel('Plano', { exact: true }).selectOption('founders');
+  await expect(billingPanel.getByLabel('Ciclo', { exact: true })).toBeDisabled();
+  await billingPanel.getByRole('button', { name: 'Simular', exact: true }).click();
+  await expect(billingPanel.getByRole('status').filter({ hasText: 'Cliente paga' })).toContainText(/R\$\s*79,90/);
+  await expect(billingPanel.getByRole('status').filter({ hasText: 'Cliente paga' })).toContainText('Tarifa estimada A confirmar');
   await page.screenshot({ path: evidencePath(testInfo, 'super-admin-billing') });
 });
 

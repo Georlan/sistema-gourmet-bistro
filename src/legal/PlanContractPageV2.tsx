@@ -54,6 +54,7 @@ type BackendPaymentOption = {
   cycle: string;
   installments: number;
   installmentAmount: string;
+  installmentAmounts?: string[];
   totalAmount: string;
   surchargeAmount: string;
   differenceVsPix: string;
@@ -931,6 +932,14 @@ export default function PlanContractPageV2() {
                         const totalValue = Number.parseFloat(option.totalAmount);
                         const installmentValue = Number.parseFloat(option.installmentAmount);
                         const diffValue = Number.parseFloat(option.differenceVsPix);
+                        const installmentAmounts = option.installmentAmounts ?? [];
+                        const installmentGroups = new Map<string, number>();
+                        for (const amount of installmentAmounts) {
+                          installmentGroups.set(amount, (installmentGroups.get(amount) ?? 0) + 1);
+                        }
+                        const installmentLabel = installmentGroups.size
+                          ? [...installmentGroups].map(([amount, count]) => `${count}x de ${formatCurrency(Number(amount))}`).join(' + ')
+                          : `${option.installments}x de ${formatCurrency(installmentValue)}`;
                         return (
                           <button
                             key={option.id}
@@ -950,13 +959,13 @@ export default function PlanContractPageV2() {
                               <strong>
                                 {option.label} —{' '}
                                 {option.installments > 1
-                                  ? `${option.installments}x de ${formatCurrency(installmentValue)} (total ${formatCurrency(totalValue)})`
+                                  ? `${installmentLabel} (total ${formatCurrency(totalValue)})`
                                   : `${formatCurrency(totalValue)}${activeBillingCycle === 'anual' ? ' por ano' : ' por mês'}`}
                                 {!isAvailable ? ' · estimativa, em homologação' : ''}
                               </strong>
                               <small>
                                 {option.description}
-                                {diffValue > 0 ? ` · acréscimo de tarifa ${formatCurrency(diffValue)}` : ' · sem tarifa adicional'}
+                                {diffValue > 0 ? ` · acréscimo de tarifa ${formatCurrency(diffValue)}` : ' · sem acréscimo ao cliente'}
                                 {option.availabilityReason ? ` · ${option.availabilityReason}` : ''}
                               </small>
                             </div>
@@ -969,7 +978,7 @@ export default function PlanContractPageV2() {
                           <span className="koma-sub-method-radio" /><QrCode size={19} />
                           <div>
                             <strong>Pix — {formatCurrency(activeBillingCycle === 'anual' ? pricing.annualTotal : pricing.monthly)}{activeBillingCycle === 'anual' ? ' à vista por ano' : ' por mês'}</strong>
-                            <small>{pixManualMode ? 'Pix pós-teste · instruções oficiais no KÔMA · sem tarifa adicional' : 'QR Code + Pix Copia e Cola via Asaas · pague com qualquer banco · sem tarifa adicional · R$ 0 hoje'}</small>
+                            <small>{pixManualMode ? 'Pix pós-teste · instruções oficiais no KÔMA · sem acréscimo ao cliente' : 'QR Code + Pix Copia e Cola via Asaas · pague com qualquer banco · sem acréscimo ao cliente · R$ 0 hoje'}</small>
                           </div>
                         </button>
                         {!linkedTenant && (

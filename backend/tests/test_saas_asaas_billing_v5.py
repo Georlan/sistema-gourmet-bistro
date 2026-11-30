@@ -866,3 +866,51 @@ def test_concurrent_charge_requests_and_manual_pix_contingency_guards(db):
             admin={"user": "superadmin", "role": "superadmin"},
         )
     assert dup_ref_exc.value.status_code == 409
+
+
+def test_worker_reconciles_without_webhook_and_finishes_credit_without_advancing_twice(db, monkeypatch):
+    from app.services.direct_pix_billing_worker import reconcile_tenant_invoices
+
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    monkeypatch.setattr("app.services.saas_asaas_billing.default_saas_asaas_service", svc)
+    due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
+    _seed_founder_subscription(db, trial_end=due)
+    with tenant_session_scope(db, TENANT_ID):
+        charge = ensure_asaas_invoice_charge(
+            db, restaurant_id=TENANT_ID, payer_email="founder@sintetico.test", now=due, asaas_service=svc,
+        )
+        payment = fake.payments[charge["paymentId"]]
+        payment["status"] = "CONFIRMED"
+        poll = due + dt.timedelta(days=6)
+        assert not new_sales_allowed(db, TENANT_ID, now=poll)
+        reconcile_tenant_invoices(db, TENANT_ID, now=poll)
+        invoice = db.get(DirectPixFeeInvoice, charge["invoiceId"])
+        subscription = db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_ID).one()
+        assert invoice.status == "paid" and invoice.paid_at is None
+        assert new_sales_allowed(db, TENANT_ID, now=poll)
+        end = subscription.current_period_end
+
+        payment["status"] = "RECEIVED"
+        reconcile_tenant_invoices(db, TENANT_ID, now=poll + dt.timedelta(hours=1))
+        assert invoice.paid_at is not None
+        assert invoice.net_amount == Decimal("78.91") and invoice.provider_fee_amount == Decimal("0.99")
+        assert subscription.current_period_end == end
+        assert len(fake.payments) == 1
+
+
+def test_automatic_billing_does_not_reissue_provider_cancellation(db):
+    from app.services.saas_asaas_billing import process_auto_billing_for_tenant
+
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
+    _seed_founder_subscription(db, trial_end=due)
+    with tenant_session_scope(db, TENANT_ID):
+        charge = ensure_asaas_invoice_charge(
+            db, restaurant_id=TENANT_ID, payer_email="founder@sintetico.test", now=due, asaas_service=svc,
+        )
+        fake.payments[charge["paymentId"]]["status"] = "DELETED"
+        result = process_auto_billing_for_tenant(db, TENANT_ID, now=due, asaas_service=svc)
+        assert result["action"] != "emitted_or_reused"
+        assert fake.calls.count(("POST", "/payments")) == 1

@@ -11,7 +11,7 @@ Data da última atualização: 29/11/2026. Escopo: cobrança da assinatura da pl
    - `direct_pix_fee_invoices` mantém fatura única por `(restaurante_id, period)`, `external_reference` único parcial (`KOMA-SAAS-INV-<tenant>-<invoice>`), `provider_payment_id` único parcial, além de `provider_fee_amount`, `net_amount` e `hosted_invoice_url`.
    - `koma_internal.saas_billing_webhook_events` garante deduplicação por `(provider, provider_event_id)` com RLS e `FORCE ROW LEVEL SECURITY` estritos para `koma_app`.
 2. **Motor Asaas v3 (`saas_asaas.py` + `saas_asaas_billing.py`):**
-   - Notificações externas pagas do Asaas desabilitadas por padrão (`KOMA_SAAS_ASAAS_DISABLE_NOTIFICATIONS=true` + `"postalService": False`), preservando custo efetivo **R$ 0,00** no Pix.
+   - Notificações externas pagas do Asaas desabilitadas por padrão (`KOMA_SAAS_ASAAS_DISABLE_NOTIFICATIONS=true` + `"postalService": False`), evitando cobranças de notificação. A tarifa da cobrança Pix depende das condições da conta.
    - Commit antecipado de `DirectPixFeeInvoice` + `external_reference` antes do POST no Asaas, com lock por tenant (`RLock` + `SELECT ... FOR UPDATE`), `IntegrityError` recovery e reconciliação pós-timeout via `GET /payments?externalReference=...`.
    - Webhook exclusivo `/api/integrations/saas-billing/asaas/webhook` validado com `asaas-access-token` (`hmac.compare_digest`), consulta autoritativa à API Asaas e diferenciação explícita entre `PAYMENT_CONFIRMED`, `PAYMENT_RECEIVED`, `PAYMENT_OVERDUE`, `PAYMENT_REFUNDED` e `CHARGEBACK`.
 3. **Catálogo de tarifas e preços (`saas_pricing_catalog.py` + `/api/contracts/payment-options` + `/api/subscription/payment-options`):**
@@ -25,6 +25,13 @@ Data da última atualização: 29/11/2026. Escopo: cobrança da assinatura da pl
    - Nunca varre cegamente a tabela `restaurantes` por `trial_ends_at` vencido.
 
 ---
+
+## V5.1 — conciliação independente e simulação de preços
+
+- A manutenção horária consulta até cinco faturas Asaas por tenant da allowlist. Prioriza as que há mais tempo não são consultadas, inclui pagamentos confirmados sem crédito e usa a consulta autoritativa com validação de identidade, valor e vínculo. A emissão automática não recria cobrança após cancelamento ou retorno inconclusivo da cobrança anterior.
+- O simulador em Financeiro do Super Admin reutiliza o catálogo de tarifas e o cálculo Decimal. Absorção parcial incide sobre a tarifa estimada do provedor. A divisão em centavos preserva o total. Estimativa após gateway não inclui impostos. Founders preservam o preço mensal e absorção. A promoção do provedor não altera aceites históricos.
+- Preço Pix ofertado sem acréscimo, custo de produção desconhecido. O Sandbox registrou R$ 0,99 no ensaio anterior. Tarifa desconhecida gera estimativa de taxa e líquido indisponível, sem estimar contribuição zero. Não habilitar modalidades adicionais pela existência de uma simulação.
+- Em produção, manter o Asaas desligado até QR, pagamento real entre contas Sandbox, estorno final e reconciliação sem webhook homologados. Se precisar reverter, desligar a autoemissão, retirar a allowlist e preservar os callbacks/consultas das faturas já emitidas antes de retomar qualquer meio de cobrança.
 
 ## 2. Descomissionamento do Mercado Pago para Assinaturas SaaS
 

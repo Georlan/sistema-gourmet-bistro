@@ -299,6 +299,19 @@ def _charge_response_payload(
     }
 
 
+def _validate_asaas_invoice_charge(invoice, subscription, charge) -> None:
+    expected_amount = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(_MONEY_QUANTUM)
+    expected_customer = invoice.provider_customer_id or subscription.provider_customer_id
+    if (
+        invoice.provider != "asaas"
+        or (invoice.provider_payment_id and charge.payment_id != invoice.provider_payment_id)
+        or not invoice.external_reference or charge.external_reference != invoice.external_reference
+        or not expected_customer or charge.customer_id != expected_customer
+        or charge.gross_amount != expected_amount
+    ):
+        raise HTTPException(409, "Identidade ou valor da cobrança Asaas diverge da fatura.")
+
+
 def _apply_asaas_settlement(
     db: Session,
     *,
@@ -311,16 +324,7 @@ def _apply_asaas_settlement(
     """Aplica liquidação/confirmação autoritativa Asaas de forma estritamente idempotente."""
     charge = asaas.normalize_payment(payment)
     provider_status = charge.status
-    expected_amount = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(_MONEY_QUANTUM)
-    expected_customer = invoice.provider_customer_id or subscription.provider_customer_id
-    if (
-        invoice.provider != "asaas"
-        or (invoice.provider_payment_id and charge.payment_id != invoice.provider_payment_id)
-        or not invoice.external_reference or charge.external_reference != invoice.external_reference
-        or not expected_customer or charge.customer_id != expected_customer
-        or charge.gross_amount != expected_amount
-    ):
-        raise HTTPException(409, "Identidade ou valor da cobrança Asaas diverge da fatura.")
+    _validate_asaas_invoice_charge(invoice, subscription, charge)
     if provider_status not in _CONFIRMED_ASAAS_STATUSES:
         return False
     invoice.provider = "asaas"
@@ -398,6 +402,7 @@ def ensure_asaas_invoice_charge(
     allow_early: bool = False,
     now: dt.datetime | None = None,
     asaas_service: SaasAsaasService | None = None,
+    allow_reissue: bool = True,
 ) -> dict[str, Any]:
     """Gera ou reutiliza a cobrança única da assinatura no Asaas (Pix + Fatura hospedada)."""
     with _tenant_charge_lock(restaurant_id):
@@ -409,6 +414,7 @@ def ensure_asaas_invoice_charge(
             payer_cpf_cnpj=payer_cpf_cnpj,
             billing_type=billing_type,
             allow_early=allow_early,
+            allow_reissue=allow_reissue,
             now=now,
             asaas_service=asaas_service,
         )
@@ -425,6 +431,7 @@ def _ensure_asaas_invoice_charge_locked(
     allow_early: bool = False,
     now: dt.datetime | None = None,
     asaas_service: SaasAsaasService | None = None,
+    allow_reissue: bool = True,
 ) -> dict[str, Any]:
     asaas = asaas_service or default_saas_asaas_service
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
@@ -549,6 +556,8 @@ def _ensure_asaas_invoice_charge_locked(
         except SaasAsaasError as exc:
             if exc.status_code not in {404, 410}:
                 raise HTTPException(502, f"Não foi possível consultar a cobrança no Asaas: {exc}") from exc
+            if not allow_reissue:
+                raise HTTPException(409, "Cobrança anterior indisponível; revise antes de reemitir.") from exc
             existing_payment = None
     else:
         # Recuperação automática após timeout: buscar por externalReference antes de criar nova cobrança.
@@ -599,6 +608,8 @@ def _ensure_asaas_invoice_charge_locked(
             invoice.payment_payload = response
             db.commit()
             return response
+        if not allow_reissue:
+            raise HTTPException(409, "Cobrança anterior exige revisão antes da reemissão automática.")
         if ext_status in _TERMINAL_ASAAS_STATUSES and invoice.provider_payment_id:
             invoice.previous_payment_ids = [*(invoice.previous_payment_ids or []), invoice.provider_payment_id]
             invoice.payment_attempt = (invoice.payment_attempt or 0) + 1
@@ -719,7 +730,7 @@ def reconcile_asaas_invoice_status(
             "paidUntil": utc(subscription.current_period_end).isoformat() if subscription.current_period_end else None,
             "hostedInvoiceUrl": invoice.hosted_invoice_url,
         }
-    if not invoice.provider_payment_id:
+    if invoice.provider != "asaas" or not invoice.provider_payment_id:
         return {"status": "not_generated", "invoiceId": invoice.id, "reconciled": False}
 
     try:
@@ -728,6 +739,8 @@ def reconcile_asaas_invoice_status(
         raise HTTPException(502, f"Falha ao consultar cobrança no Asaas: {exc}") from exc
 
     verified_status = str(verified.get("status") or "").upper()
+    if verified_status not in _CONFIRMED_ASAAS_STATUSES:
+        _validate_asaas_invoice_charge(invoice, subscription, asaas.normalize_payment(verified))
     if verified_status in _CONFIRMED_ASAAS_STATUSES:
         settled = _apply_asaas_settlement(
             db,
@@ -748,10 +761,11 @@ def reconcile_asaas_invoice_status(
             "hostedInvoiceUrl": invoice.hosted_invoice_url,
         }
 
-    invoice.provider_status = verified_status
-    if verified.get("invoiceUrl"):
-        invoice.hosted_invoice_url = str(verified["invoiceUrl"])
-    db.commit()
+    # Status reads must never undo a confirmed invoice or import a different provider's data.
+    if invoice.status != "paid" and invoice.provider == "asaas":
+        if invoice.provider_status != verified_status:
+            invoice.provider_status = verified_status
+            db.commit()
     return {
         "status": "overdue" if verified_status == "OVERDUE" else "pending",
         "invoiceId": invoice.id,
@@ -1346,6 +1360,7 @@ def process_auto_billing_for_tenant(
                 payer_cpf_cnpj=tax_id,
                 billing_type=billing_type,
                 allow_early=False,
+                allow_reissue=False,
                 now=now,
                 asaas_service=asaas_service,
             )
@@ -1465,14 +1480,15 @@ def emit_due_subscription_charges(
     candidate_ids = list_auto_billing_candidate_ids(db, tenant_ids=tenant_ids)
     results: list[dict[str, Any]] = []
     for rid in candidate_ids:
-        res = process_auto_billing_for_tenant(
-            db,
-            rid,
-            now=now,
-            dry_run=dry_run,
-            asaas_service=asaas_service,
-            max_retries=max_retries,
-        )
+        with tenant_session_scope(db, rid):
+            res = process_auto_billing_for_tenant(
+                db,
+                rid,
+                now=now,
+                dry_run=dry_run,
+                asaas_service=asaas_service,
+                max_retries=max_retries,
+            )
         results.append(res)
 
     return {

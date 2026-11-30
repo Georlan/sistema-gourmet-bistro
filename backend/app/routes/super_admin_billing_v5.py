@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import replace
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -23,10 +24,73 @@ from ..services.saas_asaas_billing import (
     reconcile_asaas_payment_event,
 )
 from ..services.saas_billing_provider import resolve_active_saas_provider
+from ..services.saas_pricing_catalog import calculate_final_price, resolve_fee_rule
+from ..subscription import FOUNDERS_MONTHLY_PRICE, subscription_annual_total, subscription_monthly_price
 from ..super_admin_finance_models import SaaSBillingWebhookEvent
 from .super_admin import _discover_restaurant_ids, get_current_admin
 
 router = APIRouter(prefix="/billing", tags=["SuperAdmin Billing V5"])
+
+
+@router.get("/pricing-simulation")
+def super_admin_billing_pricing_simulation(
+    plan: Literal["pocket", "pro", "premium", "founders"],
+    cycle: Literal["monthly", "annual"],
+    method: Literal["pix", "boleto", "credit_card"],
+    installments: int = Query(default=1, ge=1, le=12),
+    discount: Decimal = Query(default=Decimal("0"), ge=0, le=100),
+    absorption: Decimal = Query(default=Decimal("100"), ge=0, le=100),
+    fee_period: Literal["promotional", "standard"] = "standard",
+    admin: dict = Depends(get_current_admin),
+):
+    """Simulação isolada. O contrato e o checkout não consomem esta oferta."""
+    if plan == "founders":
+        if cycle != "monthly" or discount:
+            raise HTTPException(422, "Simule Founders na condição mensal histórica.")
+        base = FOUNDERS_MONTHLY_PRICE
+    else:
+        base = subscription_annual_total(plan) if cycle == "annual" else subscription_monthly_price(plan)
+
+    if installments > 1 and (method != "credit_card" or cycle != "annual"):
+        raise HTTPException(422, "Parcelas são simuladas apenas em cartão anual.")
+    try:
+        rule = resolve_fee_rule(
+            method=method, cycle=cycle, installments=installments,
+            as_of=dt.date(2027, 2, 28) if fee_period == "promotional" else dt.date(2027, 3, 1),
+        )
+        discounted_base = Decimal(str(base)) * (1 - discount / 100)
+        if plan == "founders" or method == "pix":
+            absorption = Decimal("100")
+        share = absorption / 100
+        price = calculate_final_price(
+            net_desired=discounted_base,
+            rule=replace(
+                rule,
+                absorption_policy="partial",
+                partial_absorption_share=share,
+            ),
+            installments=installments,
+            force_absorb=share == 1,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    def money(value):
+        return f"{value:.2f}" if value is not None else None
+
+    return {
+        "total": money(price["final_total"]),
+        "installments": [money(value) for value in price["installment_amounts"]],
+        "gatewayFeeEstimate": money(price["estimated_fee"]),
+        "netAfterGatewayEstimate": money(price["estimated_net"]),
+        "feeAbsorbedEstimate": money(price["absorbed_fee"]),
+        "differenceVsPix": money(price["surcharge"]),
+        "settlementDays": rule.settlement_days,
+        "isPromotional": rule.is_promotional,
+        "feeSource": rule.source,
+        "feeVerification": rule.verification,
+        "feeEffectiveUntil": rule.effective_until.isoformat() if rule.effective_until else None,
+    }
 
 
 @router.get("/overview")

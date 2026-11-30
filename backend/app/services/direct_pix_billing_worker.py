@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, or_
 
 logger = logging.getLogger('koma.direct_pix_billing')
+_RECONCILIATION_BATCH_SIZE = 5
+_LAST_RECONCILIATION = 'last_auto_reconciliation_at'
 
 
 def maintain_tenant(db, tenant, *, now=None):
@@ -93,9 +95,49 @@ def _auto_billing_enabled() -> bool:
     )
 
 
+def reconcile_tenant_invoices(db, tenant, *, now):
+    from ..models import DirectPixFeeInvoice
+    from .saas_asaas_billing import reconcile_asaas_invoice_status
+
+    last_checked = DirectPixFeeInvoice.payment_payload[_LAST_RECONCILIATION].as_string()
+    invoice_ids = [
+        invoice_id for (invoice_id,) in db.query(DirectPixFeeInvoice.id)
+        .filter(
+            DirectPixFeeInvoice.restaurante_id == tenant,
+            DirectPixFeeInvoice.provider == 'asaas',
+            DirectPixFeeInvoice.provider_payment_id.isnot(None),
+            DirectPixFeeInvoice.subscription_amount > 0,
+            or_(
+                (DirectPixFeeInvoice.status == 'open')
+                & or_(
+                    DirectPixFeeInvoice.provider_status.is_(None),
+                    DirectPixFeeInvoice.provider_status.not_in(('DELETED', 'REFUNDED', 'CHARGEBACK_REQUESTED')),
+                ),
+                (DirectPixFeeInvoice.status == 'paid')
+                & (DirectPixFeeInvoice.provider_status == 'CONFIRMED'),
+            ),
+        )
+        .order_by(last_checked.asc().nulls_first(), DirectPixFeeInvoice.created_at, DirectPixFeeInvoice.id)
+        .limit(_RECONCILIATION_BATCH_SIZE)
+        .all()
+    ]
+    for invoice_id in invoice_ids:
+        try:
+            reconcile_asaas_invoice_status(db, restaurant_id=tenant, invoice_id=invoice_id)
+        except Exception:
+            db.rollback()
+            logger.warning('Asaas reconciliation deferred tenant=%s invoice=%s', tenant, invoice_id)
+        # Rotate through unresolved invoices even if a gateway request fails.
+        invoice = db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tenant, id=invoice_id).with_for_update().one_or_none()
+        if invoice is not None:
+            payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+            invoice.payment_payload = {**payload, _LAST_RECONCILIATION: now.isoformat()}
+        db.commit()
+
+
 def sweep():
     from ..database import SessionLocal, tenant_session_scope
-    from .saas_asaas_billing import list_auto_billing_candidate_ids, process_auto_billing_for_tenant
+    from .saas_asaas_billing import process_auto_billing_for_tenant
 
     tenant_ids = {int(v.strip()) for v in os.getenv('DIRECT_PIX_BILLING_TENANT_IDS', '').split(',') if v.strip()}
     for tenant in sorted(tenant_ids):
@@ -121,7 +163,9 @@ def sweep():
             try:
                 with SessionLocal() as db:
                     with tenant_session_scope(db, tenant):
-                        res = process_auto_billing_for_tenant(db, tenant, dry_run=False)
+                        now = dt.datetime.now(dt.timezone.utc)
+                        reconcile_tenant_invoices(db, tenant, now=now)
+                        res = process_auto_billing_for_tenant(db, tenant, now=now, dry_run=False)
                         logger.info('SaaS auto billing tenant=%s result=%s', tenant, res.get('action'))
             except Exception:
                 logger.exception('SaaS auto billing failed tenant=%s', tenant)
