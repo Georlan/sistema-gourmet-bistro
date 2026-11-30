@@ -161,6 +161,7 @@ class AndroidPrintWorker(
         preferredPrinterAddress: String? = null,
         batchLimit: Int = 5,
         includeHeartbeat: Boolean = true,
+        claimJobs: Boolean = true,
     ): PrintCycleOutcome {
         val printers = resolvePrinters(preferredPrinterAddress)
         var executedCommandId: String? = null
@@ -183,6 +184,11 @@ class AndroidPrintWorker(
             )
         }
 
+        if (!claimJobs) return PrintCycleOutcome(
+            backendConfirmedCount = reconciledCount,
+            executedCommandId = executedCommandId,
+            printerDispatchable = true,
+        )
         val claimedJobs = apiClient.claimBatch(limit = batchLimit)
         if (claimedJobs.isEmpty()) {
             return PrintCycleOutcome(

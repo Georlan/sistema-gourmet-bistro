@@ -257,6 +257,22 @@ class KomaPrintAndroidCoreTest {
     }
 
     @Test
+    fun `heartbeat-only maintenance reconciles ACKs without polling the idle queue`() {
+        val journal = FilePrintJournal(Files.createTempDirectory("koma-ack-only").resolve("journal.properties"))
+        journal.recordSentToTransport("before-upgrade", "fixture-idempotency", "Térmica QA")
+        val http = FakePrintAgentHttpTransport()
+        val printer = FakeBluetoothSppTransport()
+        val worker = AndroidPrintWorker(KomaPrintAgentClient(http, agentTokenProvider = { "fixture" }), printer, journal)
+        worker.runCycle(includeHeartbeat = true, claimJobs = false)
+        assertTrue(http.requests.contains("/api/print-agents/heartbeat"))
+        assertTrue(http.completedJobIds.contains("before-upgrade"))
+        assertFalse(http.requests.any { it.startsWith("/api/print-agents/jobs/claim-batch") })
+        assertTrue(printer.sentPayloads.isEmpty())
+        worker.runCycle(includeHeartbeat = false, claimJobs = true)
+        assertEquals(1, http.requests.count { it.startsWith("/api/print-agents/jobs/claim-batch") })
+    }
+
+    @Test
     fun `AndroidPrintWorker reconciles unconfirmed jobs and prevents duplicate Bluetooth print`() {
         val tempDir = Files.createTempDirectory("koma-worker-dedup-test")
         val journal = FilePrintJournal(tempDir.resolve("journal.properties"))
@@ -524,12 +540,14 @@ private class FakePrintAgentHttpTransport(
     private val claimedJobsJson: String = "[]",
     private val heartbeatCommandJson: String = "null",
 ) : PrintAgentHttpTransport {
+    val requests = mutableListOf<String>()
     val completedJobIds = mutableListOf<String>()
     val failedJobIds = mutableListOf<String>()
     val releasedJobIds = mutableListOf<String>()
     val completedCommandIds = mutableListOf<String>()
 
     override fun post(path: String, body: String, headers: Map<String, String>): HttpResponsePayload {
+        requests.add(path)
         return when {
             path == "/api/print-agents/heartbeat" -> HttpResponsePayload(
                 statusCode = 200,
