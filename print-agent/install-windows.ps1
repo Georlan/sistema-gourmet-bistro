@@ -65,10 +65,17 @@ function Test-KomaBootstrapPython($command) {
         if (-not $path -or $path -like '*\Microsoft\WindowsApps\*') { return $false }
         $arguments = @()
         if ($command.Name -eq "py.exe") { $arguments += '-3.14' }
-        $arguments += @('-I', '-c', 'import sys, struct, ssl, venv, ensurepip; assert sys.version_info[:2] == (3,14) and sys.version_info.micro >= 10 and struct.calcsize("P") == 8')
-        & $path @arguments 2>$null | Out-Null
-        return $LASTEXITCODE -eq 0
-    } catch { return $false }
+        $arguments += @('-I', '-c', 'import sys, ssl, sqlite3, venv, ensurepip; assert sys.version_info[:2] == (3,14) and sys.version_info.micro >= 10 and sys.maxsize > 4294967296')
+        # Windows PowerShell 5.1 strips unescaped quotes around arguments to
+        # native programs. The Python probe intentionally has no inner quotes.
+        & $path @arguments
+        if ($LASTEXITCODE -eq 0) { return $true }
+        Write-Host "[KOMA] O ambiente de impressao nao passou na verificacao inicial (codigo $LASTEXITCODE)."
+        return $false
+    } catch {
+        Write-Host "[KOMA] Nao foi possivel iniciar o ambiente privado de impressao."
+        return $false
+    }
 }
 
 function Get-KomaBootstrapPython($bundle, $root) {
