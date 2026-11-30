@@ -7,3 +7,5 @@ f2b780331629ba12a804eeb46ac58aaec7117b26:backend/tests/test_super_admin_integrat
 bbfa797170317f0a0b5f7b428c0108604d9ea71f:backend/tests/test_pagbank_evidence_sanitization.py:generic-api-key:47
 # Same synthetic CPF in the squash commit; fixture wording is corrected afterwards.
 800fd98a0244e55ad625e038ea748ccc65c9fc7e:backend/tests/test_pagbank_evidence_sanitization.py:generic-api-key:47
+# Mock signup response in Playwright. The literal was never issued by the application.
+c36a4c48f3f63689830fdea45964d9da326f6339:e2e/saas-billing-v5.spec.ts:generic-api-key:364

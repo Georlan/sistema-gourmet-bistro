@@ -361,7 +361,7 @@ test('jornada pública /planos e /contratar/pro exibe opções calculadas pelo s
       status: 201,
       json: {
         id: '11111111-1111-4111-8111-111111111111',
-        token: 'tok-signup-v5',
+        token: 'fixture',
         message: 'Inscrição salva.',
       },
     }),

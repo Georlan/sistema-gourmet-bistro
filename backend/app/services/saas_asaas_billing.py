@@ -755,7 +755,7 @@ def reconcile_asaas_payment_event(
     clean_event_id = (event_id or "").strip()
     clean_event_type = (event_type or "").strip().upper()
     payment_id = str(payment_payload.get("id") or "").strip()
-    if not clean_event_id or not clean_event_type:
+    if not 0 < len(clean_event_id) <= 128 or not 0 < len(clean_event_type) <= 64 or len(payment_id) > 128:
         raise HTTPException(400, "Evento de webhook Asaas inválido.")
 
     inbox = SaaSBillingWebhookEvent(
@@ -780,7 +780,21 @@ def reconcile_asaas_payment_event(
             db.add(inbox)
             db.flush()
     except IntegrityError:
-        return {"status": "received", "duplicate": True, "reconciled": False}
+        existing = db.query(SaaSBillingWebhookEvent).filter_by(
+            provider="asaas", provider_event_id=clean_event_id,
+        ).with_for_update().populate_existing().one_or_none()
+        if existing is None:
+            raise
+        if existing.event_type != clean_event_type or existing.provider_payment_id != (payment_id or None):
+            raise HTTPException(409, "O identificador do evento pertence a outra notificação.")
+        if existing.processing_status not in {"failed", "received"}:
+            return {"status": "received", "duplicate": True, "reconciled": False}
+        inbox = existing
+        summary = dict(inbox.payload_summary or {})
+        summary["retry_count"] = int(summary.get("retry_count", 0)) + 1
+        if inbox.processing_status == "failed":
+            summary["last_failure"] = inbox.processing_reason
+        inbox.payload_summary = summary
 
     def _finish_event(status_val: str, reason: str, *, restaurant_id: int | None = None, invoice_id: str | None = None):
         inbox.processing_status = status_val
@@ -816,7 +830,20 @@ def reconcile_asaas_payment_event(
 
     restaurant_id, invoice_id = parsed_ref
 
+    # Switching tenant opens a fresh transaction. Make delivery durable first;
+    # a concurrent redelivery can finish a received row left by a stopped worker.
+    inbox.restaurante_id = restaurant_id
+    inbox.invoice_id = invoice_id
+    inbox.processing_status = "received"
+    row_id = inbox.id
+    db.commit()
+
     with tenant_session_scope(db, restaurant_id):
+        inbox = db.query(SaaSBillingWebhookEvent).filter_by(
+            id=row_id, restaurante_id=restaurant_id,
+        ).with_for_update().populate_existing().one()
+        if inbox.processing_status != "received":
+            return {"status": "received", "duplicate": True, "reconciled": False}
         invoice = (
             db.query(DirectPixFeeInvoice)
             .filter(
@@ -840,11 +867,16 @@ def reconcile_asaas_payment_event(
             _finish_event("ignored", "stale_payment_id", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": False, "reason": "stale_payment_id"}
 
+        if (invoice.provider != "asaas" or invoice.external_reference != external_ref
+                or str(verified.get("id") or "") != payment_id):
+            _finish_event("disputed", "payment_identity_mismatch", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": False, "reason": "payment_identity_mismatch"}
+
         expected_customer = invoice.provider_customer_id or (
             subscription.provider_customer_id if subscription.provider == "asaas" else None
         )
         verified_customer = str(verified.get("customer") or "").strip()
-        if expected_customer and verified_customer and expected_customer != verified_customer:
+        if not expected_customer or expected_customer != verified_customer:
             _finish_event("disputed", "customer_mismatch", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": False, "reason": "customer_mismatch"}
 
@@ -857,6 +889,18 @@ def reconcile_asaas_payment_event(
             return {"status": "received", "reconciled": False, "reason": "amount_mismatch"}
 
         verified_status = str(verified.get("status") or "").upper()
+        if clean_event_type == "PAYMENT_OVERDUE" and invoice.status == "paid":
+            _finish_event("ignored", "overdue_after_paid", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": False, "reason": "overdue_after_paid"}
+        required_status = {
+            "PAYMENT_OVERDUE": "OVERDUE",
+            "PAYMENT_REFUNDED": "REFUNDED",
+            "PAYMENT_CHARGEBACK_REQUESTED": "CHARGEBACK_REQUESTED",
+        }.get(clean_event_type)
+        if required_status and verified_status != required_status:
+            _finish_event("ignored", "superseded_status", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": False, "reason": "superseded_status"}
+
         invoice.provider_status = verified_status
         if verified.get("invoiceUrl"):
             invoice.hosted_invoice_url = str(verified["invoiceUrl"])
@@ -874,9 +918,6 @@ def reconcile_asaas_payment_event(
             return {"status": "received", "reconciled": settled, "event": clean_event_type}
 
         if clean_event_type == "PAYMENT_OVERDUE":
-            if invoice.status == "paid":
-                _finish_event("ignored", "overdue_after_paid", restaurant_id=restaurant_id, invoice_id=invoice.id)
-                return {"status": "received", "reconciled": False, "reason": "overdue_after_paid"}
             due_at = utc(invoice.due_at) or utc(subscription.current_period_end) or utc(subscription.trial_ends_at)
             if due_at is not None:
                 subscription.grace_until = due_at + dt.timedelta(days=SUBSCRIPTION_GRACE_DAYS)

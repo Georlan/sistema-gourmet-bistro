@@ -375,7 +375,7 @@ export function SuperAdminAsaasBillingPanel() {
                   <td className="p-2">{ev.restauranteId ?? '—'}</td>
                   <td className="p-2">{ev.processingStatus} ({ev.processingReason || '—'})</td>
                   <td className="p-2">
-                    {ev.providerPaymentId && (
+                    {ev.processingStatus === "failed" && ev.providerPaymentId && (
                       <button
                         type="button"
                         disabled={busy}

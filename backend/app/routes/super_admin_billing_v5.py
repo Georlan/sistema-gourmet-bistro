@@ -228,10 +228,11 @@ def super_admin_reprocess_webhook(
         if not row.provider_payment_id:
             raise HTTPException(409, "Evento sem identificador de pagamento para reprocessamento.")
 
-        reprocess_event_id = f"{row.provider_event_id}:reprocess:{int(dt.datetime.now(dt.timezone.utc).timestamp())}"
+        if row.processing_status != "failed":
+            raise HTTPException(409, "Somente eventos com falha técnica admitem reprocessamento.")
         result = reconcile_asaas_payment_event(
             db,
-            event_id=reprocess_event_id,
+            event_id=row.provider_event_id,
             event_type=row.event_type,
             payment_payload={
                 "id": row.provider_payment_id,

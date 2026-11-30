@@ -384,6 +384,14 @@ def test_founder_full_lifecycle_last_free_day_early_payment_and_grace_restoratio
 
     # Confirma via sandbox -> webhook PAYMENT_CONFIRMED -> preserva período integral até 31/12 BRT
     svc.confirm_sandbox_payment(charge["paymentId"])
+    fake.unavailable = True
+    with pytest.raises(HTTPException) as unavailable:
+        reconcile_asaas_payment_event(
+            db, event_id="evt_early_1", event_type="PAYMENT_CONFIRMED",
+            payment_payload=fake.payments[charge["paymentId"]], asaas_service=svc,
+        )
+    assert unavailable.value.status_code == 502
+    fake.unavailable = False
     res = reconcile_asaas_payment_event(
         db,
         event_id="evt_early_1",
@@ -392,6 +400,9 @@ def test_founder_full_lifecycle_last_free_day_early_payment_and_grace_restoratio
         asaas_service=svc,
     )
     assert res["reconciled"] is True
+    inbox = db.query(SaaSBillingWebhookEvent).filter_by(provider_event_id="evt_early_1").one()
+    assert inbox.processing_status == "processed"
+    assert inbox.payload_summary["retry_count"] == 1
     sub = db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_ID).one()
     assert sub.status == "active"
     start_utc = sub.current_period_start.replace(tzinfo=dt.timezone.utc) if sub.current_period_start.tzinfo is None else sub.current_period_start
@@ -441,6 +452,7 @@ def test_grace_expiration_restores_after_payment_and_ignores_out_of_order_overdu
     assert new_sales_allowed(db, TENANT_ID, now=expired) is False
     assert billing_summary(db, TENANT_ID, now=expired)["status"] == "restricted"
 
+    fake.payments[charge["paymentId"]]["status"] = "OVERDUE"
     # Webhook PAYMENT_OVERDUE marca past_due com grace_until
     reconcile_asaas_payment_event(
         db,
@@ -589,6 +601,7 @@ def test_webhook_security_cross_tenant_amount_mismatch_refund_and_chargeback(db,
     assert db.query(DirectPixFeeInvoice).filter_by(id=charge["invoiceId"]).one().status == "refunded"
     assert db.query(SaaSCommercialGrant).filter_by(restaurante_id=TENANT_ID, active=True).count() == 1
 
+    fake.payments[pid]["status"] = "CHARGEBACK_REQUESTED"
     cb_res = reconcile_asaas_payment_event(
         db,
         event_id="evt_cb",
