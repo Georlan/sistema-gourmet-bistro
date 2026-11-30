@@ -226,7 +226,9 @@ def test_super_admin_billing_v5_and_finance_monthly_contract_no_double_count(mon
     db = SessionLocal()
     inv = db.query(DirectPixFeeInvoice).filter_by(restaurante_id=TENANT_ID).one()
     inv.status = "paid"
-    inv.paid_at = dt.datetime.now(dt.timezone.utc)
+    inv.provider_status = "CONFIRMED"
+    inv.confirmed_at = dt.datetime.now(dt.timezone.utc)
+    inv.paid_at = None
     inv.gross_amount = Decimal("79.90")
     inv.provider_fee_amount = Decimal("0.99")
     inv.net_amount = Decimal("78.91")
@@ -265,6 +267,16 @@ def test_super_admin_billing_v5_and_finance_monthly_contract_no_double_count(mon
         ov_body = ov.json()
         assert ov_body["counts"]["founders"] == 1
         assert ov_body["tenants"][0]["latestInvoice"]["netAmount"] == "78.91"
+
+        confirmed_only = client.get(f"/api/super-admin/finance?period={period}")
+        assert confirmed_only.status_code == 200
+        assert confirmed_only.json()["received"] == "0.00"
+
+        with SessionLocal() as db:
+            settled = db.query(DirectPixFeeInvoice).filter_by(restaurante_id=TENANT_ID).one()
+            settled.provider_status = "RECEIVED"
+            settled.paid_at = dt.datetime.now(dt.timezone.utc)
+            db.commit()
 
         wh = client.get("/api/super-admin/billing/webhooks")
         assert wh.status_code == 200

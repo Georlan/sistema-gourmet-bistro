@@ -47,11 +47,11 @@ def main() -> int:
         cpf_cnpj=cpf_cnpj,
         email=email,
     )
-    print(f"      customer_id={customer.customer_id}")
+    print("      cliente sintético confirmado")
 
     ref = f"KOMA-SAAS-SANDBOX-{tenant_id}-{run_id}"
     due_date = dt.date.today() + dt.timedelta(days=1)
-    print(f"[2/5] Emitindo cobrança Pix Founder R$ 79,90 (ref={ref})...")
+    print("[2/5] Emitindo cobrança Pix Founder R$ 79,90...")
     payment = asaas.create_payment(
         customer_id=customer.customer_id,
         value=Decimal("79.90"),
@@ -61,13 +61,16 @@ def main() -> int:
         billing_type="PIX",
     )
     payment_id = str(payment["id"])
-    print(f"      payment_id={payment_id} status={payment.get('status')} invoiceUrl={payment.get('invoiceUrl')}")
+    print(f"      status={payment.get('status')}")
 
     print("[3/5] Obtendo QR Code Pix e validando recuperação por externalReference...")
     qr = asaas.get_pix_qr_code(payment_id)
     found = asaas.find_payment_by_external_reference(ref)
-    assert found and str(found.get("id")) == payment_id
-    print(f"      qrCode_len={len(str(qr.get('payload') or ''))} lookup_ok=True")
+    if not (qr.get("payload") and qr.get("encodedImage")):
+        raise RuntimeError("Pix Sandbox sem imagem ou código copia e cola.")
+    if not found or str(found.get("id")) != payment_id:
+        raise RuntimeError("Não foi possível recuperar a mesma cobrança por referência.")
+    print("      imagem e copia e cola retornados, referência recuperada")
 
     print("[4/5] Confirmando pagamento via endpoint oficial de Sandbox...")
     confirmed = asaas.confirm_sandbox_payment(payment_id)
@@ -76,6 +79,13 @@ def main() -> int:
     print("[5/5] Consultando estado autoritativo final no Asaas Sandbox...")
     final_payment = asaas.get_payment(payment_id)
     normalized = asaas.normalize_payment(final_payment, pix_qr=qr)
+    if (
+        normalized.status not in {"CONFIRMED", "RECEIVED"}
+        or normalized.gross_amount != Decimal("79.90")
+        or normalized.customer_id != customer.customer_id
+        or normalized.external_reference != ref
+    ):
+        raise RuntimeError("Estado, valor ou identidade no Asaas divergiu da cobrança de teste.")
     print(
         f"      final_status={normalized.status} gross={normalized.gross_amount} "
         f"fee={normalized.fee_amount} net={normalized.net_amount}"
@@ -84,4 +94,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SaasAsaasError as exc:
+        print(f"Falha do Asaas Sandbox (HTTP {exc.status_code or 'indisponível'}).", file=sys.stderr)
+        raise SystemExit(1) from None

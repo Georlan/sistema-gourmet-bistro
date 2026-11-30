@@ -345,11 +345,11 @@ def test_founder_price_resolution_and_conflict_fail_closed(db):
         resolve_tenant_subscription_price(db, OTHER_TENANT_ID)
 
 
-def test_founder_full_lifecycle_last_free_day_early_payment_and_grace_restoration(db):
+def test_founder_full_lifecycle_no_charge_during_trial_and_grace_restoration(db):
     fake = FakeAsaasBackend()
     svc = fake.service()
-    # Último dia grátis: 30/11/2026 em BRT (trial_ends_at = 01/12 02:59:59 UTC = 30/11 23:59:59 BRT)
-    trial_end = dt.datetime(2026, 12, 1, 2, 59, 59, tzinfo=dt.timezone.utc)
+    # Último dia grátis: 30/11/2026 inteiro em Fortaleza.
+    trial_end = dt.datetime(2026, 12, 1, 3, 0, tzinfo=dt.timezone.utc)
     _seed_founder_subscription(db, trial_end=trial_end)
 
     last_free_day = dt.datetime(2026, 11, 30, 15, 0, tzinfo=dt.timezone.utc)
@@ -357,14 +357,27 @@ def test_founder_full_lifecycle_last_free_day_early_payment_and_grace_restoratio
     assert summary_free["last_trial_day"] is True
     assert summary_free["new_sales_allowed"] is True
 
-    # Pagamento antecipado permitido na janela D-3 sem perder os dias grátis restantes
+    # A janela de pagamento antecipado de renovações não autoriza cobrar no trial.
+    with tenant_session_scope(db, TENANT_ID):
+        before_due = ensure_asaas_invoice_charge(
+            db,
+            restaurant_id=TENANT_ID,
+            payer_email="founder@sintetico.test",
+            allow_early=True,
+            now=trial_end - dt.timedelta(microseconds=1),
+            asaas_service=svc,
+        )
+    assert before_due["status"] == "not_due"
+    assert not fake.payments
+    assert db.query(DirectPixFeeInvoice).filter_by(restaurante_id=TENANT_ID).count() == 0
+
     with tenant_session_scope(db, TENANT_ID):
         charge = ensure_asaas_invoice_charge(
             db,
             restaurant_id=TENANT_ID,
             payer_email="founder@sintetico.test",
             allow_early=True,
-            now=last_free_day,
+            now=trial_end,
             asaas_service=svc,
         )
     assert charge["amount"] == "79.90"
@@ -379,7 +392,7 @@ def test_founder_full_lifecycle_last_free_day_early_payment_and_grace_restoratio
             restaurant_id=TENANT_ID,
             payer_email="founder@sintetico.test",
             allow_early=True,
-            now=last_free_day,
+            now=trial_end,
             asaas_service=svc,
         )
     assert charge_repeat["paymentId"] == charge["paymentId"]
@@ -391,20 +404,20 @@ def test_founder_full_lifecycle_last_free_day_early_payment_and_grace_restoratio
     fake.unavailable = True
     with pytest.raises(HTTPException) as unavailable:
         reconcile_asaas_payment_event(
-            db, event_id="evt_early_1", event_type="PAYMENT_CONFIRMED",
+            db, event_id="evt_first_cycle_1", event_type="PAYMENT_CONFIRMED",
             payment_payload=fake.payments[charge["paymentId"]], asaas_service=svc,
         )
     assert unavailable.value.status_code == 502
     fake.unavailable = False
     res = reconcile_asaas_payment_event(
         db,
-        event_id="evt_early_1",
+        event_id="evt_first_cycle_1",
         event_type="PAYMENT_CONFIRMED",
         payment_payload=fake.payments[charge["paymentId"]],
         asaas_service=svc,
     )
     assert res["reconciled"] is True
-    inbox = db.query(SaaSBillingWebhookEvent).filter_by(provider_event_id="evt_early_1").one()
+    inbox = db.query(SaaSBillingWebhookEvent).filter_by(provider_event_id="evt_first_cycle_1").one()
     assert inbox.processing_status == "processed"
     assert inbox.payload_summary["retry_count"] == 1
     sub = db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_ID).one()
@@ -412,14 +425,14 @@ def test_founder_full_lifecycle_last_free_day_early_payment_and_grace_restoratio
     start_utc = sub.current_period_start.replace(tzinfo=dt.timezone.utc) if sub.current_period_start.tzinfo is None else sub.current_period_start
     end_utc = sub.current_period_end.replace(tzinfo=dt.timezone.utc) if sub.current_period_end.tzinfo is None else sub.current_period_end
     assert start_utc == trial_end  # Não perdeu o último dia grátis!
-    assert end_utc.month == 12 and end_utc.day == 31 or (end_utc.astimezone(dt.timezone(dt.timedelta(hours=-3))).month == 12)
+    assert end_utc == dt.datetime(2027, 1, 1, 3, 0, tzinfo=dt.timezone.utc)
 
     invoice = db.get(DirectPixFeeInvoice, charge["invoiceId"])
     assert invoice.confirmed_at and invoice.paid_at is None
     # Webhook duplicado e PAYMENT_RECEIVED subsequente NÃO estendem novamente
     dup = reconcile_asaas_payment_event(
         db,
-        event_id="evt_early_1",
+        event_id="evt_first_cycle_1",
         event_type="PAYMENT_CONFIRMED",
         payment_payload=fake.payments[charge["paymentId"]],
         asaas_service=svc,

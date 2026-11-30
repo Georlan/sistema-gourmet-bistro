@@ -468,7 +468,8 @@ def _ensure_asaas_invoice_charge_locked(
     if trial_end and trial_end > due_at:
         due_at = trial_end
     early_window_start = due_at - dt.timedelta(days=NOTICE_LEAD_DAYS)
-    if now < due_at and not (allow_early and now >= early_window_start):
+    within_trial = trial_end is not None and now < trial_end
+    if now < due_at and (within_trial or not (allow_early and now >= early_window_start)):
         return {
             "status": "not_due",
             "provider": "asaas",
