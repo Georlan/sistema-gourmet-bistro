@@ -196,7 +196,7 @@ jobs:
           from app.saas_billing_models import SaaSCommercialGrant, SaaSSubscription
           from app.services import onboarding_trial
           from app.services.saas_asaas import ASAAS_SANDBOX_BASE_URL, SaasAsaasService
-          from app.services.saas_asaas_billing import asaas_invoice_reference, emit_due_subscription_charges
+          from app.services.saas_asaas_billing import asaas_invoice_reference, process_auto_billing_for_tenant
           from app.services.universal_provisioning import UniversalProvisioningInput, provision_restaurant
           from app.super_admin_finance_models import SaaSBillingWebhookEvent
           
@@ -350,10 +350,9 @@ jobs:
               require(release["trialStarted"] and release["subscription"]["status"] == "trialing", "trial_start_failed")
           
               def emit(when):
-                  with SessionLocal() as db:
-                      run = emit_due_subscription_charges(db, now=when, dry_run=False, tenant_ids={tenant}, asaas_service=receiver)
-                      require(len(run["results"]) == 1, "worker_result_count")
-                      row = run["results"][0]
+                  with SessionLocal() as db, tenant_session_scope(db, tenant):
+                      row = process_auto_billing_for_tenant(
+                          db, tenant, now=when, dry_run=False, asaas_service=receiver, max_retries=1)
                       require(row["restaurantId"] == tenant, "worker_cross_tenant")
                       return row
           
@@ -433,6 +432,23 @@ jobs:
                           db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tenant).count() == 1, "replay_changed_billing")
               require(next_due and next_due > due, "renewal_period_not_advanced")
               print("BILL02: redelivery did not change the period or invoice count; next cycle advanced.", flush=True)
+          
+              renewal = emit(next_due + dt.timedelta(seconds=1))
+              require(renewal.get("action") == "emitted_or_reused", "renewal_emission_failed")
+              renewed_id, renewed_payment = kid(renewal["invoiceId"]), kid(renewal["paymentId"])
+              require(renewed_id != invoice_id and renewed_payment != payment_id and
+                      money(renewal["amount"]) == AMOUNT, "incorrect_renewal")
+              try:
+                  repeated = emit(next_due + dt.timedelta(seconds=2))
+                  require((repeated.get("invoiceId"),repeated.get("paymentId")) == (renewed_id,renewed_payment),
+                          "duplicate_renewal")
+                  print(f"BILL02: next cycle has one renewal invoice={renewed_id} asaas={renewed_payment}.", flush=True)
+              finally:
+                  renewed = receiver.get_payment(renewed_payment)
+                  if renewed.get("status") in {"PENDING", "OVERDUE"} and renewed.get("externalReference") == asaas_invoice_reference(tenant, renewed_id):
+                      canceled = receiver.cancel_payment(renewed_payment)
+                      require(canceled.get("deleted") is True, "renewal_cleanup_not_verified")
+                      print("BILL02: cancelled the unpaid synthetic renewal after verification.", flush=True)
           
           
           def assert_documented_receipt(receiver, payment_id, net):
