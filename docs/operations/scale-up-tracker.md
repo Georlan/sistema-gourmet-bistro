@@ -10,6 +10,8 @@
 
 > Atualizado continuamente durante a execução das Waves 1 a 5 a partir de `origin/main`.
 
+**Retomada V5.1 (30/11/2026).** O Sandbox confirmou na rodada anterior a cobrança automática, o webhook e a renovação. A chave aleatória segue pendente e o painel retornou 504 no cadastro. O #1584 inclui reconciliação periódica e simulador em validação. Exigir QR dinâmico, jornada de pagamento entre duas contas Sandbox, estorno final e evidência de recuperação sem callback antes de liberar produção. A tarifa do Pix dinâmico de produção continua a confirmar. Registrar separadamente código, testes simulados, homologação e deploy.
+
 ## Baseline Verificado vs Estado Pós-Scale Up (Métricas Observáveis)
 
 | Fluxo / Métrica | Antes (`origin/main` `0c067614`) | Depois (Waves 1–3) | Redução / Ganho |
