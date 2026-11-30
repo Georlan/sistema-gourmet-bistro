@@ -10,6 +10,7 @@ import { parseBackendTimestamp } from '../../utils/dateTime';
 import { createPrintActionRequests, PRINT_ACTION_UNCONFIRMED } from '../../utils/printActionRequest';
 import { useLocalPrintAgent } from './useLocalPrintAgent';
 import { WindowsPrintDownload } from './WindowsPrintDownload';
+import { AndroidPrintSetup, readStoredMobileAgent } from './AndroidPrintSetup';
 import { PrintDestinationRouting } from './PrintDestinationRouting';
 
 interface DetectedPrinter {
@@ -357,9 +358,11 @@ function ScopedPrintMonitorPanel({
   setupSlot,
   connectionScope,
 }: PrintMonitorPanelProps & { connectionScope: string }) {
-  const isMobileClient = isMobileClientDevice();
   const clientNavigator = typeof navigator === 'undefined' ? undefined
     : navigator as Navigator & { userAgentData?: { platform?: string } };
+  const isAndroidClient = Boolean(clientNavigator
+    && (clientNavigator.userAgentData?.platform === 'Android' || /Android/i.test(clientNavigator.userAgent)));
+  const isMobileClient = isAndroidClient || isMobileClientDevice();
   const isWindowsClient = Boolean(!isMobileClient && clientNavigator
     && !/Windows Phone/i.test(clientNavigator.userAgent)
     && (clientNavigator.userAgentData?.platform === 'Windows' || /Windows NT/i.test(clientNavigator.userAgent)));
@@ -414,7 +417,7 @@ function ScopedPrintMonitorPanel({
     setSettingPrimaryAgentId(null);
   }, [connectionScope]);
 
-  const localConnection = useLocalPrintAgent(connectionScope);
+  const localConnection = useLocalPrintAgent(connectionScope, !isMobileClient);
   const detectedMobileAgentId = useMemo(() => {
     if (!isMobileClient || !monitorData || typeof window === 'undefined') return null;
     // Never guess "this phone" from the first online agent: that could be
@@ -422,9 +425,9 @@ function ScopedPrintMonitorPanel({
     // The device ID is stored only after an explicit pairing and must also
     // exist in the currently authenticated restaurant's monitor.
     const stored = monitorData.restaurante_id
-      ? localStorage.getItem(`koma_print_mobile_agent_id:${monitorData.restaurante_id}`)
+      ? readStoredMobileAgent(monitorData.restaurante_id)
       : null;
-    return stored && monitorData.agents.some(agent => agent.agent_id === stored)
+    return stored && monitorData.agents.some(agent => agent.agent_id === stored && (agent.online || Boolean(agent.last_seen_at)))
       ? stored : null;
   }, [isMobileClient, monitorData]);
   const localAgentId = localConnection.identity?.agent_id || detectedMobileAgentId || null;
@@ -849,55 +852,21 @@ function ScopedPrintMonitorPanel({
     if (startingAgentRef.current) return;
     startingAgentRef.current = true;
     setStartingAgent(true);
-    setActionMessage(isMobileClient ? 'Conectando ao app KÔMA Print no celular…' : 'Preparando a impressão…');
+    setActionMessage('Preparando a impressão…');
     setActionSuccessful(null);
 
-    if (!isMobileClient) {
-      // Desktop: tenta loopback local (127.0.0.1:17654) primeiro
-      const result = await localConnection.connect();
-      if (activeScopeRef.current !== connectionScope) return;
-      if (result !== 'unavailable') {
-        startingAgentRef.current = false;
-        setStartingAgent(false);
-        setActionMessage('');
-        return;
-      }
+    const result = await localConnection.connect();
+    if (activeScopeRef.current !== connectionScope) return;
+    if (result !== 'unavailable') {
+      startingAgentRef.current = false;
+      setStartingAgent(false);
+      setActionMessage('');
+      return;
     }
-
-    if (isMobileClient) {
-      let targetUrl = 'koma-print://start';
-      try {
-        const suffix = Math.random().toString(36).substring(2, 7);
-        const requestedAgentId = `android-bt-${suffix}`;
-        const response = await fetch(`${apiBaseUrl}/api/print-agents/register`, {
-          method: 'POST',
-          headers: {
-            ...authHeaders,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ agent_id: requestedAgentId, is_primary: false }),
-        });
-        const data = await response.json().catch(() => null);
-        if (response.ok && data?.agent_token) {
-          const tenantId = data.restaurante_id || 1;
-          const agentId = data.agent_id || requestedAgentId;
-          const agentToken = data.agent_token;
-          if (typeof window !== 'undefined') {
-            localStorage.setItem(`koma_print_mobile_agent_id:${tenantId}`, agentId);
-          }
-          const restaurantName = (data as Record<string, unknown>)?.restaurant_name as string || 'KOMA GOURMET';
-          targetUrl = `koma-print://connect?backend=${encodeURIComponent(apiBaseUrl)}&tenant=${tenantId}&name=${encodeURIComponent(restaurantName)}&agent_id=${encodeURIComponent(agentId)}&token=${encodeURIComponent(agentToken)}`;
-        }
-      } catch {
-        // Fallback para koma-print://start
-      }
-      window.location.href = targetUrl;
-    } else {
-      const launcher = document.createElement('a');
-      launcher.href = 'koma-print://start';
-      launcher.click();
-      setActionMessage('Se o KÔMA Print não abrir, confira se ele está instalado neste computador.');
-    }
+    const launcher = document.createElement('a');
+    launcher.href = 'koma-print://start';
+    launcher.click();
+    setActionMessage('Se o KÔMA Print não abrir, confira se ele está instalado neste computador.');
 
     window.setTimeout(() => {
       if (activeScopeRef.current !== connectionScope) return;
@@ -1062,6 +1031,15 @@ function ScopedPrintMonitorPanel({
         detail: !monitorData && !loading ? 'A fila e o histórico ainda não puderam ser consultados.' : 'Aguarde a identificação do KÔMA Print neste aparelho.'
       };
     }
+    if (isAndroidClient && !localAgentId) {
+      return {
+        tone: 'neutral',
+        title: restaurantPrimary?.online ? 'Impressora principal conectada' : 'Impressão neste Android',
+        detail: restaurantPrimary?.online
+          ? 'Vincular este celular não substitui a impressora principal.'
+          : 'Use o app KÔMA Print para conectar sua térmica Bluetooth.'
+      };
+    }
     if (localConnection.status === 'permission_denied') {
       return {
         tone: 'danger',
@@ -1088,7 +1066,7 @@ function ScopedPrintMonitorPanel({
         tone: 'warning',
         title: 'KÔMA Print não identificado neste aparelho',
         detail: isMobileClient
-          ? 'Prepare a impressão para conectar o aplicativo deste celular.'
+          ? 'Para imprimir, conecte um Android pela seção Impressoras.'
           : isWindowsClient
             ? 'Se já instalou, prepare a conexão. Para uma nova instalação, consulte o download abaixo.'
             : 'Abra o KÔMA Print neste computador e prepare a conexão.'
@@ -1098,7 +1076,8 @@ function ScopedPrintMonitorPanel({
       return {
         tone: 'danger',
         title: 'Agente local sem comunicação com o KÔMA',
-        detail: 'O aparelho foi identificado, mas ainda não há um sinal válido desta instalação para o restaurante. Abra o KÔMA Print e verifique o vínculo.'
+        detail: isAndroidClient ? 'Abra o KÔMA Print e confira a conexão do celular e da impressora.'
+          : 'O aparelho foi identificado, mas ainda não há um sinal válido desta instalação para o restaurante. Abra o KÔMA Print e verifique o vínculo.'
       };
     }
     if (commandRunning || pendingCommandId) {
@@ -1190,6 +1169,7 @@ function ScopedPrintMonitorPanel({
     };
   }, [
     commandRunning,
+    isAndroidClient,
     isMobileClient,
     isWindowsClient,
     localAgentId,
@@ -1274,7 +1254,7 @@ function ScopedPrintMonitorPanel({
               </div>
             </div>
             <div className="flex flex-wrap gap-2 sm:shrink-0">
-              {!hasOnlineAgent ? (
+              {!isMobileClient && !hasOnlineAgent ? (
                 <button
                   type="button"
                   onClick={startLocalAgent}
@@ -1291,9 +1271,7 @@ function ScopedPrintMonitorPanel({
                       ? 'Como permitir acesso'
                       : connectionNeedsPermission
                         ? 'Conectar'
-                        : isMobileClient
-                          ? 'Preparar impressão no Celular'
-                          : 'Preparar impressão'}
+                        : 'Preparar impressão'}
                 </button>
               ) : null}
 
@@ -1332,6 +1310,14 @@ function ScopedPrintMonitorPanel({
               )}
             </div>
           </div>
+          {isAndroidClient && <AndroidPrintSetup
+            apiBaseUrl={apiBaseUrl}
+            authHeaders={authHeaders}
+            restaurantId={monitorData?.restaurante_id}
+            paired={Boolean(localAgentId)}
+            online={hasOnlineAgent}
+            installedVersion={localAgents.find(agent => agent.agent_id === localAgentId)?.printer_diagnostics?.agent_version}
+          />}
           {isWindowsClient && <WindowsPrintDownload
             localAgentIdentified={Boolean(localAgentId)}
             installedVersion={localAgents.find(agent => agent.agent_id === localAgentId)?.printer_diagnostics?.agent_version}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { probeLocalAgent, queryLoopbackPermission, type LocalConnection } from './localAgentConnection';
 
 /** Scope is the authenticated session: callbacks from a previous store are ignored. */
-export function useLocalPrintAgent(scope: string) {
+export function useLocalPrintAgent(scope: string, enabled = true) {
   const scopeRef = useRef(scope); scopeRef.current = scope;
   const permissionRef = useRef<PermissionStatus | null>(null);
   // Never discover this computer just because someone opened a tenant's settings.
@@ -17,7 +17,7 @@ export function useLocalPrintAgent(scope: string) {
   }, [scope]);
 
   const refresh = useCallback(async (interactive = false) => {
-    if (scopeRef.current !== scope || requestRef.current) return null;
+    if (!enabled || scopeRef.current !== scope || requestRef.current) return null;
     explicitlyConnectedRef.current = true;
     const permission = permissionRef.current?.state || 'unsupported';
     if (permission === 'denied' || (permission === 'prompt' && !interactive)) {
@@ -40,9 +40,10 @@ export function useLocalPrintAgent(scope: string) {
     } finally {
       if (requestRef.current === controller) requestRef.current = null;
     }
-  }, [scope, publish]);
+  }, [scope, publish, enabled]);
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     let permission: PermissionStatus | null = null;
     const changed = () => {
@@ -78,8 +79,9 @@ export function useLocalPrintAgent(scope: string) {
       permission?.removeEventListener('change', changed);
       requestRef.current?.abort(); requestRef.current = null;
     };
-  }, [scope, refresh, publish]);
+  }, [scope, refresh, publish, enabled]);
 
-  const connection: LocalConnection = snapshot.scope === scope ? snapshot : { status: 'checking', identity: null };
+  const connection: LocalConnection = !enabled ? { status: 'unavailable', identity: null }
+    : snapshot.scope === scope ? snapshot : { status: 'checking', identity: null };
   return { ...connection, refresh, connect: () => refresh(true) };
 }

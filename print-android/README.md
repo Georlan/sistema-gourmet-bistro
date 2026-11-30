@@ -52,6 +52,36 @@ Atualizações: o APK precisa ser atualizado para instalar mudanças do aplicati
 Alterações do texto da comanda no backend passam a valer para novos pedidos
 sem nova instalação.
 
+### Instalar e atualizar fora de lojas
+
+Em **Caixa → Configurações → Impressão**, no Android, baixe o APK oficial,
+abra o arquivo e confirme a instalação do sistema. Autorize a origem somente
+se o Android pedir. Depois, vincule a loja, abra o app e confira o papel.
+Em atualizações, use o mesmo arquivo e **não desinstale o anterior**. Android
+aceita a atualização sobre o mesmo pacote e certificado, com versão nova.
+Se a assinatura não coincidir (inclusive um APK antigo de debug), o sistema
+deve recusar; preserve o app e o diário. Planeje migração assistida somente
+depois de reconciliar a fila e verificar se saiu papel.
+
+O pacote permanece `br.com.koma.print.app`. O app guarda vínculo em
+SharedPreferences e o diário no armazenamento privado. Ao substituir o
+pacote, o receptor de atualização tenta retomar a impressão automática
+se já habilitada; confira no aparelho, incluindo permissões e tela bloqueada.
+Se um fabricante impedir a retomada, abra o app uma vez.
+
+O workflow manual **Build approved Android Print APK** usa a chave Android
+persistente e o certificado esperado no ambiente protegido. Produz APK
+assinado e manifesto assinado com pacote, versionCode, SHA da origem, SHA-256
+do arquivo e do certificado. Ele não publica. Depois de teste físico isolado,
+publique o APK com o nome e a tag exatos do manifesto no repositório separado
+`Georlan/koma-print-distribution`. Somente então configure as três variáveis
+`VITE_KOMA_PRINT_ANDROID_*` com a chave pública de metadados, envelope e
+certificado público correto. Sem manifesto verificado, o Caixa não oferece
+arquivo. Nunca substitua uma chave de distribuição só para passar o build.
+Teste limpo, substituição sobre o APK anterior, Bluetooth e retorno da
+impressão após reinício são gates antes de liberar. Em fila ativa ou aceite
+incerto, aguarde e confira o papel antes de atualizar fora de turno.
+
 Sobre o APK de CI: app-debug.apk é um build de teste. A assinatura debug
 pode mudar entre runners do GitHub e impedir atualização sobre outra build.
 Não desinstale um agente com trabalhos pendentes: reconcilie a fila antes de
