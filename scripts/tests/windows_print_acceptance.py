@@ -411,15 +411,33 @@ def main():
         original_zip = sandbox / "candidate.zip"
         subprocess.run([sys.executable, str(ROOT / "scripts" / "package_print_agent.py"),
                         "--output", str(original_zip)], check=True)
+        bundled_zip = sandbox / "bundled.zip"
+        bootstrap = Path(os.environ["PRINT_WINDOWS_BOOTSTRAP"])
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "package_print_agent.py"),
+                        "--output", str(bundled_zip), "--windows-bootstrap", str(bootstrap)], check=True)
         installers = {
-            version: synthesize_package(original_zip, sandbox / ("Windows candidate " + version), url, version)
+            version: synthesize_package(original_zip if version == OLD else bundled_zip,
+                                        sandbox / ("Windows candidate " + version), url, version)
             for version in (OLD, NEW, REJECTED, EXITED)
         }
         assert_interrupted_legacy_launcher_is_blocked(installers[OLD], sandbox)
+        # Probe the real clean install entry point with no config, cached
+        # bundled runtime or preinstalled Python involved in the selection.
+        clean_version = "2099.01.01.5"
+        clean_installer = synthesize_package(bundled_zip, sandbox / "Instalação Windows limpa", url, clean_version)
+        test.callback(clean_disposable_agent, install, credentials)
+        clean_started = time.time()
+        clean = launch(clean_installer)
+        assert "componentes incluidos no pacote" in clean.stdout
+        clean_status = credentials / "status.json"
+        wait_for("bundled Python first installation", lambda: fresh_status(clean_status, clean_version, clean_started))
+        assert instances() == 1
+        assert any((install / "prerequisites").glob("cpython-x64-*/python.exe"))
+        clean_disposable_agent(install, credentials)
+        print("PASS: clean Windows install uses private Python and offline wheels", flush=True)
         output = sandbox / "tickets"
         # Clean the scheduled task before closing loopback or deleting its
         # workspace. The initial exact paths have already proven empty.
-        test.callback(clean_disposable_agent, install, credentials)
         install.mkdir()
         credentials.mkdir(parents=True)
         config_file, token_file = install / "config.json", credentials / "credentials.json"
@@ -464,7 +482,7 @@ def main():
         old_counts = (backend.count("claims", OLD), backend.count("heartbeats", OLD))
         assert all(old_counts)
         started = time.time()
-        interrupted = synthesize_package(original_zip, sandbox / "Windows interrupted candidate", url, NEW,
+        interrupted = synthesize_package(bundled_zip, sandbox / "Windows interrupted candidate", url, NEW,
                                          halt_after_confirmation=True)
         launch(interrupted, fails=True)
         confirmed = read_json(marker)

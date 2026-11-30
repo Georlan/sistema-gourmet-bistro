@@ -16,7 +16,7 @@ a integridade do ZIP com o SHA-256 registrado na execução que o gerou.
 - Usuário Windows que ficará conectado durante o expediente; tarefa inicia no **logon**, não antes de entrar no usuário.
 - Internet e navegador com administrador do restaurante certo para parear.
 - Impressora térmica ESC/POS conectada, ligada, com papel e fila física instalada no Spooler. Faça primeiro um teste do Windows/driver.
-- Python 3.10+; se ausente, instalador tenta Python 3.12 pelo winget no perfil do usuário. Se winget não existir/falhar, instalar Python 3.10+ e repetir.
+- No pacote oficial x64 com dependências incluídas, não instale Python nem WinGet: o próprio instalador configura o ambiente privado do KÔMA. Builds antigos ou sem esse conteúdo mantêm o caminho anterior de Python 3.10+.
 
 Não avançar se o Windows não conseguir imprimir ou se houver apenas fila PDF/virtual.
 Use a fila existente do fabricante/Anota AI; não criar duas filas na mesma porta
