@@ -94,7 +94,11 @@ function Get-KomaBootstrapPython($bundle, $root) {
     New-Item -ItemType Directory -Path $privateRoot -Force | Out-Null
     $staging = Join-Path $privateRoot (".staging-" + [Guid]::NewGuid().ToString("N"))
     try {
-        Expand-Archive -LiteralPath $runtimeZip -DestinationPath $staging
+        # Windows PowerShell 5.1 can load an Archive module that expects a
+        # newer ExtractToDirectory overload. The staging directory is new:
+        # the two-argument .NET Framework API is sufficient and never overwrites.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($runtimeZip, $staging)
         $item = Get-Item -LiteralPath (Join-Path $staging "python.exe")
         if (-not (Test-KomaBootstrapPython $item)) {
             throw "O Windows nao conseguiu preparar os componentes do KOMA Print. Nenhuma configuracao foi alterada."
