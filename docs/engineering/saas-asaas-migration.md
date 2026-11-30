@@ -188,10 +188,13 @@ Em Financeiro do Super Admin, a reconciliação de uma fatura Asaas liquidada
 consulta novamente o provedor e valida pagamento, cliente, referência e valor.
 Um estorno integral confirmado muda a fatura para estornada uma única vez.
 Callback atrasado e evento de recebimento fora de ordem preservam a transição.
-O registro de auditoria conserva o estado anterior. O período da assinatura
-fica sujeito à política comercial de estorno, ainda pendente de validação.
-Lançamento reverso no financeiro, estorno parcial, falha e chargeback
-continuam com validações pendentes.
+O registro de auditoria conserva o estado anterior. Estornos parciais são
+auditados pelo incremento do total de itens `DONE` retornados na consulta
+do Asaas, tanto no callback quanto na conciliação manual. Valores pendentes
+ou cancelados ficam fora do total confirmado. O período da assinatura fica
+sujeito à política comercial de estorno, ainda pendente de validação.
+Lançamento reverso no financeiro e homologação externa de estorno parcial,
+falha e chargeback continuam pendentes.
 
 ## 7. Fontes oficiais consultadas
 
@@ -207,3 +210,5 @@ continuam com validações pendentes.
 
 - https://docs.asaas.com/reference/confirmar-estorno
 - https://docs.asaas.com/reference/falhar-estorno
+
+- https://docs.asaas.com/docs/estornos
