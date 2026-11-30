@@ -65,4 +65,13 @@ jobs:
           if not balance.is_finite() or balance < Decimal("79.90"):
               raise SystemExit("Fictitious balance is below the R$ 79.90 invoice.")
           print("Distinct Sandbox accounts confirmed. Payer has at least R$ 79.90 in fictitious balance.")
+          page = read("pix/addressKeys?limit=100&status=ACTIVE", receiver)
+          keys = page.get("data")
+          if not isinstance(keys, list):
+              raise SystemExit("Receiver Pix key status could not be verified.")
+          active = [k for k in keys if k.get("status") == "ACTIVE"]
+          print("Receiver has an active Sandbox Pix key:", bool(active))
+          print("Receiver has an active random Sandbox Pix key:", any(k.get("type") == "EVP" for k in active))
+          if not active:
+              raise SystemExit("No active receiver Pix key in Sandbox.")
           PY
