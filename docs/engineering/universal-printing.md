@@ -172,7 +172,7 @@ esses fluxos devem criar `PrintIntent` e passar pelo `PrintingApplicationService
   nova via. Aceite pelo spooler não confirma papel; preservar journal,
   credenciais e a rota anterior para reversão.
 
-- **Troca integral de computador (manutenção autorizada, fora do Caixa):** a primeira fase
+- **Troca integral de computador (manutenção autorizada em Impressão → Impressoras):** a primeira fase
   é operacional, com parada segura e conferência das filas KÔMA/Windows;
   não há parada remota. A segunda usa `POST /api/print-agents/transfer-primary`
   com o principal esperado e o novo destino pronto no mesmo restaurante.
