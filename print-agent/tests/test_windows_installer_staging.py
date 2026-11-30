@@ -10,6 +10,52 @@ ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "install-windows.ps1"
 
 
+@pytest.mark.parametrize(
+    ("versions", "expected"),
+    [
+        (("Python39", "Python312"), "Python312"),
+        (("Python312",), "Python312"),
+        (("Python39",), "NONE"),
+    ],
+)
+def test_powershell_post_winget_discovery_skips_incompatible_installations(tmp_path, monkeypatch, versions, expected):
+    shell = shutil.which("powershell.exe") or shutil.which("pwsh")
+    if not shell:
+        pytest.skip("PowerShell not installed in this environment")
+    local_app_data = tmp_path / "Local App Data"
+    monkeypatch.setenv("LOCALAPPDATA", str(local_app_data))
+    monkeypatch.setenv("KOMA_POWERSHELL_TEST_INSTALLER", str(INSTALLER))
+    for version in versions:
+        path = local_app_data / "Programs" / "Python" / version / "python.exe"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    # Run the exact fallback statement from the installer without invoking
+    # WinGet, launching Python, touching installed software, or registering a task.
+    probe = r"""
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    $env:KOMA_POWERSHELL_TEST_INSTALLER, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw ($errors | Out-String) }
+$lookup = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+    $node.Left.Extent.Text -eq '$pythonExecutable' -and
+    $node.Right.Extent.Text -like 'Get-ChildItem*'
+}, $true)
+if (-not $lookup) { throw 'Missing post-WinGet discovery' }
+function Test-KomaPython($command) { return $command.Directory.Name -eq 'Python312' }
+. ([Scriptblock]::Create($lookup.Extent.Text))
+if ($pythonExecutable) { $pythonExecutable.Directory.Name } else { 'NONE' }
+"""
+    result = subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-Command", probe],
+        check=True, capture_output=True, text=True, timeout=15,
+    )
+    assert result.stdout.strip() == expected
+
+
 def test_existing_consumer_is_not_interrupted_or_overwritten_during_preparation():
     script = INSTALLER.read_text(encoding="utf-8").split("function Get-KomaPythonPath", 1)[1]
     stage = script.index("Install-KomaCandidate $pythonCommand $stagedSource $venvDir")
@@ -31,7 +77,7 @@ def test_restore_allowlist_excludes_live_state_and_candidate_has_required_runtim
     assert names >= {"agent.py", "main.py", "retry_budget.py", "constraints.txt", "journal.py"}
     assert not ({"config.json", "credentials.json", "journal.db", "journal.db-wal", "agent.lock"} & names)
     assert all((ROOT / name).is_file() for name in names)
-    assert 'Register-ScheduledTask -TaskName $taskName -Xml $oldTaskXml' in script
+    assert r"Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Xml $oldTaskXml" in script
     assert '$restoreSafe = $false' in script
 
 
@@ -94,7 +140,7 @@ def test_windows_transaction_faults_preserve_existing_data(
     # preserving the real staging, active task guard, backup and rollback paths.
     script = INSTALLER.read_text(encoding="utf-8")
     bootstrap_start = script.index("$pythonCommand = Get-Command py")
-    bootstrap_stop = script.index("$requiredFiles = @(", bootstrap_start)
+    bootstrap_stop = script.index("# Validar arquivos antes de preparar o ambiente candidato.", bootstrap_start)
     script = script[:bootstrap_start] + "$pythonCommand = $null\n" + script[bootstrap_stop:]
     preflight = "Install-KomaCandidate $pythonCommand $stagedSource $venvDir"
     assert script.count(preflight) == 1
@@ -135,13 +181,14 @@ function Invoke-KomaFixturePreflight($source) {
 }
 function Get-ScheduledTask($TaskName, $ErrorAction) {
     $global:fixtureTrace.Add('GET')
-    [pscustomobject]@{State=$global:fixtureState}
+    [pscustomobject]@{TaskName='KomaPrintAgent'; TaskPath='\'; State=$global:fixtureState;
+      Principal=[pscustomobject]@{UserId=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}}
 }
-function Export-ScheduledTask($TaskName, $ErrorAction) {
+function Export-ScheduledTask($TaskName, $TaskPath, $ErrorAction) {
     $global:fixtureTrace.Add('EXPORT')
     '<fixture />'
 }
-function Disable-ScheduledTask($TaskName, $ErrorAction) {
+function Disable-ScheduledTask($TaskName, $TaskPath, $ErrorAction) {
     $global:fixtureTrace.Add('DISABLE')
     $global:fixtureState = 'Disabled'
 }
@@ -150,7 +197,7 @@ function New-ScheduledTaskTrigger([switch]$AtLogOn, $User) { 'trigger' }
 function New-ScheduledTaskSettingsSet($RestartCount, $RestartInterval, $ExecutionTimeLimit, $MultipleInstances,
     [switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries) { 'settings' }
 function New-ScheduledTaskPrincipal($UserId, $LogonType, $RunLevel) { 'principal' }
-function Register-ScheduledTask($TaskName, $Action, $Trigger, $Settings, $Principal, $Xml,
+function Register-ScheduledTask($TaskName, $TaskPath, $Action, $Trigger, $Settings, $Principal, $Xml,
     [switch]$Force, $ErrorAction) {
     if ($Xml) {
         if ($Xml -ne '<fixture />') { throw 'old task definition missing' }
@@ -160,7 +207,7 @@ function Register-ScheduledTask($TaskName, $Action, $Trigger, $Settings, $Princi
     }
     $global:fixtureState = 'Ready'
 }
-function Start-ScheduledTask($TaskName) {
+function Start-ScheduledTask($TaskName, $TaskPath) {
     $global:fixtureTrace.Add('START')
     $path = Join-Path (Join-Path $env:LOCALAPPDATA 'KomaPrintAgent') 'main.py'
     if ((Get-Content -Raw $path) -ne 'candidate code') { throw 'candidate never activated' }
@@ -209,12 +256,12 @@ def test_new_runtime_remains_available_to_windows_launcher_and_support():
 
 def test_activation_does_not_report_success_from_scheduler_alone():
     script = INSTALLER.read_text(encoding="utf-8")
-    assert 'Start-ScheduledTask -TaskName $taskName\n    Wait-KomaActivation' in script
+    assert r"Start-ScheduledTask -TaskName $taskName -TaskPath '\'" + "\n    $runtimeId = " in script
     assert script.index('Wait-KomaActivation $taskName $statusPath') < script.index('$activated = $true')
     assert script.index('Write-KomaActivationMarker $activationMarker') < script.index('Disable-ScheduledTask -TaskName')
     assert '[IO.File]::Move($temp, $markerPath)' in script
     assert '$stream.Flush($true)' in script
-    assert '$activationMarked -and ($activated -or $restoreSafe)' in script
+    assert '$activationMarked -and -not $activated -and $restoreSafe' in script
 
 
 def test_powershell_activation_rejects_stale_wrong_version_and_future_contact(tmp_path):
@@ -290,3 +337,180 @@ def test_desktop_launcher_checks_interrupted_activation_before_either_runtime_pa
     assert gate < launcher.index("Start-Process")
     assert "ativacao anterior ficou sem confirmacao" in launcher[gate:launcher.index("Get-ScheduledTask")]
     assert "Remove-Item" not in launcher
+
+
+@pytest.mark.parametrize("scenario", ["confirmed", "pending", "tampered", "restarted", "no-heartbeat", "protocol-fails"])
+def test_powershell_confirmed_activation_recovers_only_unambiguous_state(tmp_path, monkeypatch, scenario):
+    shell = shutil.which("powershell.exe") or shutil.which("pwsh")
+    if not shell:
+        pytest.skip("PowerShell not installed in this environment")
+    monkeypatch.setenv("KOMA_POWERSHELL_TEST_INSTALLER", str(INSTALLER))
+    monkeypatch.setenv("KOMA_POWERSHELL_TEST_SANDBOX", str(tmp_path))
+    monkeypatch.setenv("KOMA_POWERSHELL_TEST_SCENARIO", scenario)
+    probe = r"""
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    $env:KOMA_POWERSHELL_TEST_INSTALLER, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw ($errors | Out-String) }
+foreach ($name in @('Write-KomaActivationMarker', 'Complete-KomaConfirmedActivation',
+  'Get-KomaCandidateVersion', 'Get-KomaSha256Hash', 'Get-KomaRecoveryFileHashes', 'Assert-KomaRecoveryFileHashes')) {
+    $fn = $ast.Find({ param($node)
+       $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+    }, $true)
+    if (-not $fn) { throw "Missing function $name" }
+    . ([Scriptblock]::Create($fn.Extent.Text))
+}
+$global:scenario = $env:KOMA_POWERSHELL_TEST_SCENARIO
+$global:trace = [Collections.Generic.List[string]]::new()
+function Get-KomaRecoveryInstance($root, $runtimeDir) {
+    $global:trace.Add('task')
+    if ($global:scenario -eq 'restarted' -and $global:trace.Count -gt 1) { 'new-instance' } else { 'same-instance' }
+}
+function Wait-KomaActivation($taskName, $statusPath, $version, $after, $runtimeId) {
+    $global:trace.Add('heartbeat')
+    if ($runtimeId -ne ('a' * 32) -or $version -ne '2026.11.29.3' -or $after -lt $global:contact) {
+        throw 'Wrong identity for heartbeat validation'
+    }
+    if ($global:scenario -eq 'no-heartbeat') { throw 'No fresh heartbeat' }
+}
+function Register-KomaLocalProtocol {
+    $global:trace.Add('protocol')
+    if ($global:scenario -eq 'protocol-fails') { throw 'Registry unavailable' }
+}
+$root = $env:KOMA_POWERSHELL_TEST_SANDBOX
+$runtime = Join-Path (Join-Path $root 'runtimes') ('a' * 32)
+$staged = Join-Path $runtime 'staged'
+$files = @('api_client.py', 'main.py')
+$fakeVenv = @('.venv\pyvenv.cfg', '.venv\Scripts\python.exe', '.venv\Scripts\pythonw.exe')
+$marker = Join-Path $root '.activation-pending.json'
+New-Item -ItemType Directory -Force -Path $root, $staged | Out-Null
+function Get-FileHash { throw 'This fixture has no Get-FileHash cmdlet' }
+$empty = Join-Path $root 'witness-empty'
+[IO.File]::WriteAllBytes($empty, [byte[]]@())
+if ((Get-KomaSha256Hash $empty) -cne 'E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855') {
+    throw 'Incorrect SHA-256 computation'
+}
+# The installer must not retain an open stream after checking the file.
+[IO.File]::Delete($empty)
+Set-Content -LiteralPath (Join-Path $root 'api_client.py') -Value 'AGENT_VERSION = "2026.11.29.3"'
+Set-Content -LiteralPath (Join-Path $root 'main.py') -Value 'synthetic candidate'
+foreach ($name in $files) { Copy-Item -LiteralPath (Join-Path $root $name) -Destination (Join-Path $staged $name) }
+foreach ($name in $fakeVenv) {
+    $file = Join-Path $runtime $name
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
+    Set-Content -LiteralPath $file -Value 'synthetic runtime bytes'
+}
+Write-KomaActivationMarker $marker $runtime '2026.11.29.3'
+if ((Get-Content -Raw -LiteralPath $marker | ConvertFrom-Json).state -cne 'activation_pending') {
+    throw 'Precommit marker is not pending'
+}
+$global:contact = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 1
+if ($global:scenario -ne 'pending') {
+    $hashes = Get-KomaRecoveryFileHashes $root $runtime $files -VerifyStaged
+    Write-KomaActivationMarker $marker $runtime '2026.11.29.3' @{ contact = $global:contact; hashes = $hashes }
+    if ((Get-Content -Raw -LiteralPath $marker | ConvertFrom-Json).phase -cne 'confirmed') {
+        throw 'Durable promotion did not preserve confirmed phase'
+    }
+}
+if ($global:scenario -eq 'tampered') {
+    Set-Content -LiteralPath (Join-Path $root 'main.py') -Value 'synthetic tampered bytes'
+}
+$before = Get-KomaSha256Hash $marker
+$failed = $false
+try {
+    Complete-KomaConfirmedActivation $marker $root 'KomaPrintAgent' 'mock-status' $files 'mock-protocol'
+} catch {
+    $failed = $true
+    if ($global:scenario -eq 'confirmed') { throw }
+}
+if ($global:scenario -eq 'confirmed') {
+    if ($failed -or (Test-Path -LiteralPath $marker)) { throw 'Confirmed recovery did not complete' }
+} else {
+    if (-not $failed -or (Get-KomaSha256Hash $marker) -ne $before) {
+        throw 'Ambiguous change must preserve marker'
+    }
+}
+$wanted = switch ($global:scenario) {
+    'confirmed' { 'task,heartbeat,task,protocol' }
+    'protocol-fails' { 'task,heartbeat,task,protocol' }
+    'restarted' { 'task,heartbeat,task' }
+    'no-heartbeat' { 'task,heartbeat' }
+    default { '' }
+}
+if (($global:trace -join ',') -cne $wanted) { throw "Undesired actions: $global:trace" }
+"recovery-guard-ok $global:scenario"
+"""
+    result = subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-Command", probe],
+        check=True, capture_output=True, text=True, timeout=20,
+    )
+    assert result.stdout.strip() == f"recovery-guard-ok {scenario}"
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        ("missing", "ABSENT"),
+        ("ready", "IDLE"),
+        ("disabled", "IDLE"),
+        ("running", "REFUSED"),
+        ("queued", "REFUSED"),
+        ("unknown", "REFUSED"),
+        ("off-root", "REFUSED"),
+        ("duplicate", "REFUSED"),
+        ("other-owner", "REFUSED"),
+        ("rpc-failure", "REFUSED"),
+    ],
+)
+def test_powershell_scheduler_lookup_does_not_treat_errors_as_missing(tmp_path, monkeypatch, scenario, expected):
+    shell = shutil.which("powershell.exe") or shutil.which("pwsh")
+    if not shell:
+        pytest.skip("PowerShell not installed in this environment")
+    monkeypatch.setenv("KOMA_POWERSHELL_TEST_INSTALLER", str(INSTALLER))
+    monkeypatch.setenv("KOMA_POWERSHELL_TEST_SCENARIO", scenario)
+    probe = r"""
+$ErrorActionPreference = 'Stop'
+$t = $null; $e = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile(
+    $env:KOMA_POWERSHELL_TEST_INSTALLER, [ref]$t, [ref]$e)
+if ($e.Count) { throw ($e | Out-String) }
+foreach ($name in @('Get-KomaLocalTask', 'Assert-KomaTaskIdle')) {
+    $fn = $ast.Find({ param($n)
+       $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name
+    }, $true)
+    if (-not $fn) { throw "Fixture cannot locate $name" }
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+$global:case = $env:KOMA_POWERSHELL_TEST_SCENARIO
+function Assert-KomaTaskOwner($task) {
+    if ($task.Principal.UserId -ne 'fixture-current') { throw 'different owner' }
+}
+function Get-ScheduledTask {
+    [CmdletBinding()]
+    param($TaskName)
+    if ($PSBoundParameters.ContainsKey('TaskName')) { throw 'Must enumerate successfully first' }
+    if ($global:case -eq 'rpc-failure') { Write-Error 'Scheduler RPC unavailable'; return }
+    [pscustomobject]@{TaskName='unrelated'; TaskPath='\'; State='Running'}
+    if ($global:case -eq 'missing') { return }
+    $root = if ($global:case -eq 'off-root') { '\Test\' } else { '\' }
+    $owner = if ($global:case -eq 'other-owner') { 'different' } else { 'fixture-current' }
+    $state = if ($global:case -in @('running','queued','unknown','disabled')) { $global:case } else { 'Ready' }
+    [pscustomobject]@{TaskName='KomaPrintAgent'; TaskPath=$root; State=$state;
+      Principal=[pscustomobject]@{UserId=$owner}}
+    if ($global:case -eq 'duplicate') {
+        [pscustomobject]@{TaskName='komaprintagent'; TaskPath='\Other\'; State='Ready'}
+    }
+}
+try {
+    $task = Get-KomaLocalTask 'KomaPrintAgent'
+    Assert-KomaTaskIdle $task
+    if ($null -eq $task) { 'ABSENT' } else { 'IDLE' }
+} catch { 'REFUSED' }
+"""
+    result = subprocess.run(
+        [shell, "-NoProfile", "-NonInteractive", "-Command", probe],
+        check=True, capture_output=True, text=True, timeout=15,
+    )
+    assert result.stdout.strip() == expected

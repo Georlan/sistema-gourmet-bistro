@@ -15,9 +15,11 @@ android {
         applicationId = "br.com.koma.print.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 6
+        versionName = "1.4.1"
     }
+
+    buildFeatures { buildConfig = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

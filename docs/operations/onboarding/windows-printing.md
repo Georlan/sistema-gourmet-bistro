@@ -115,3 +115,77 @@ falhar, guardar erro e corrigir a causa antes de repetir; não apagar credenciai
 4. Agente antigo/erro de dependências: atualizar pelo ZIP novo validado e repetir diagnóstico/teste.
 5. Job pendente/falho: guardar ID, hora, estado e erro. Confira se houve papel antes de reimprimir pela ação do painel; não apagar jobs, journal ou credenciais.
 6. Sem recuperação: seguir [incidentes](../first-client-incident-response.md); registrar bloqueio, responsável e prazo. Logs compartilhados devem ter segredos/dados pessoais removidos.
+
+
+### Se a instalação for interrompida
+
+Abra novamente o mesmo instalador. Se a troca já tinha sido confirmada antes da
+interrupção, ele verifica os arquivos instalados, a única tarefa em execução e
+um novo sinal de conexão da mesma versão. Com essas evidências, finaliza a
+preparação sem reiniciar o agente.
+
+Se o instalador não puder comprovar essa etapa, não encerre o agente à força,
+não desinstale e não apague arquivos locais. Procure o suporte KÔMA. O
+instalador não tenta recuperar automaticamente uma troca interrompida antes da
+confirmação, nem altera a fila ou as credenciais durante a verificação.
+
+## Troca integral de computador: procedimento de manutenção
+
+A troca integral não é exibida no Caixa. Ela permanece uma operação de
+manutenção autorizada, não uma etapa de instalação ou atualização.
+
+Use a troca completa somente se nenhuma outra impressora do KÔMA depender
+do PC antigo. O sistema bloqueia o desligamento de um principal com mais
+de uma fila identificada; a troca individual de rota não é este comando.
+
+Isto não é uma atualização na máquina antiga. Use outro pareamento, no mesmo
+restaurante, e faça a troca fora do turno. Não copie token, pasta de pareamento
+ou journal entre máquinas.
+
+1. Confira a fila do KÔMA, o Spooler do Windows antigo e o papel. Resolva
+   trabalhos pendentes no computador antigo e qualquer resultado incerto.
+   O aceite do Spooler não garante que o cupom saiu.
+2. Pare o agente antigo com segurança e desabilite a inicialização automática.
+   Mantenha os arquivos para contingência. Aguarde o Caixa indicar que a
+   instalação principal está sem comunicação. Estar offline, sozinho, **não**
+   prova que o serviço parou, nem que a fila física está vazia.
+3. Conecte a impressora no PC novo, pareie com o restaurante correto e
+   confirme o equipamento local no Caixa. Solicite a manutenção autorizada
+   depois de conferir as precondições. O KÔMA recusa
+   trocar de computador se o antigo ainda aparece conectado, há trabalho
+   aberto atribuído a ele, há ação local pendente ou o novo não informa
+   uma impressora pronta para receber trabalhos.
+4. A transferência revoga o pareamento anterior e habilita o novo principal
+   na mesma transação. Não desloca trabalhos reservados nem dispara nova
+   impressão. Verifique um cupom no papel e teste após reiniciar o novo
+   Windows antes de assumir um turno.
+5. Se precisar voltar, faça a mesma conferência, pare o PC novo e pareie
+   o PC antigo novamente antes de transferir no sentido inverso. Não
+   reative as duas instalações juntas, nem reenvie um trabalho incerto.
+
+Este fluxo transfere o papel de principal do restaurante, não usa o nome da
+impressora como identidade global e não executa comandos no PC remoto.
+
+## Mais de uma impressora no mesmo restaurante
+
+- Pareie cada computador separadamente com o mesmo restaurante. Não copie
+  arquivos de credencial. Instalar no segundo computador não muda o primeiro.
+- Instale os drivers necessários e confira cada fila física no Windows antes
+  de atribuir comandas. Pode haver duas filas USB separadas. Para Bluetooth
+  no Windows, use a fila do Windows instalada e funcional para a impressora:
+  não suponha que detectar ou parear o rádio prove que há uma fila imprimível.
+- Com agentes que anunciam roteamento por endpoint, abra **Impressoras →
+  Impressoras por destino**. Escolha a fila de cada área pelo computador e
+  pela fila identificada. Deixe **Usar a configuração padrão** onde não
+  quiser mudar a operação. Nesta primeira versão, só filas com perfil de 80 mm
+  reconhecido aparecem como elegíveis. Não altere todos os destinos para
+  testar uma fila.
+- Se uma fila atribuída ficar offline, sua comanda aguarda. As outras filas
+  continuam independentes. Não remapeie nem reenvie trabalhos de resultado
+  incerto sem conferir o papel e o Spooler.
+- Antes de liberar ao restaurante, valide em QA: duas filas USB distintas;
+  USB e uma fila Bluetooth instalada; dois computadores com o mesmo
+  restaurante; impressora desconectada e retorno; trabalhos concorrentes; e
+  reinício do Windows com o usuário de operação. Em cada caso confirme o
+  destino e a quantidade em papel. O smoke do servidor e o aceite do Spooler
+  não substituem esse aceite.

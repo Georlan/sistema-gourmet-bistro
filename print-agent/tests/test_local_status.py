@@ -1,7 +1,8 @@
 import json
+from pathlib import PureWindowsPath
 from unittest.mock import MagicMock
 
-from agent_runtime import AgentStatus, read_agent_status
+from agent_runtime import AgentStatus, managed_windows_runtime_id, read_agent_status
 from api_client import AgentAuthenticationError
 from config import AgentConfig
 import main as agent_main
@@ -166,3 +167,24 @@ def test_real_http_heartbeat_updates_local_status_without_new_calls(tmp_path, mo
         backend.shutdown()
         backend.server_close()
         thread.join()
+
+
+def test_managed_windows_runtime_identity_is_strict_and_opaque(tmp_path, monkeypatch):
+    local = r"C:\Users\Operador QA\AppData\Local"
+    runtime = "a1" * 16
+    managed = str(PureWindowsPath(local) / "KomaPrintAgent" / "runtimes" / runtime / ".venv" / "Scripts" / "pythonw.exe")
+    assert managed_windows_runtime_id(managed, local) == runtime
+    assert managed_windows_runtime_id(managed, local + "2") is None
+    assert managed_windows_runtime_id(managed.replace("runtimes", "backups"), local) is None
+    assert managed_windows_runtime_id(managed.replace(runtime, "user-input"), local) is None
+    assert managed_windows_runtime_id(managed.replace("pythonw.exe", "other.exe"), local) is None
+    assert managed_windows_runtime_id(managed + r"\other.py", local) is None
+
+    monkeypatch.setattr("agent_runtime.sys.platform", "win32")
+    monkeypatch.setattr("agent_runtime.sys.executable", managed)
+    monkeypatch.setenv("LOCALAPPDATA", local)
+    status = tmp_path / "status.json"
+    AgentStatus("2026.11.29.3", status).publish("connected", now=100)
+    raw = status.read_text(encoding="utf-8")
+    assert json.loads(raw)["runtime_id"] == runtime and "Operador" not in raw
+    assert "runtime_id" not in read_agent_status(status, now=100)
