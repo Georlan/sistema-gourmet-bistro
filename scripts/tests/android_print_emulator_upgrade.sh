@@ -29,8 +29,19 @@ new="$(read_code "$candidate")"
 read_cert() { "$tools/apksigner" verify --print-certs "$1" | sed -n 's/Signer #1 certificate SHA-256 digest: //p'; }
 cert="$(read_cert "$prior")"
 [[ "${#cert}" == 64 && "$cert" == "$(read_cert "$candidate")" ]]
-printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n koma-print-lab -k 'system-images;android-35;google_apis;x86_64' --force
+# Both Java AvdManager and the emulator must resolve the same disposable AVD home.
+unset ANDROID_SDK_HOME
+export ANDROID_USER_HOME="$work/android-home"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n koma-print-lab \
+  -k 'system-images;android-35;google_apis;x86_64' -p "$ANDROID_AVD_HOME/koma-print-lab.avd" --force
 emulator_bin="$ANDROID_HOME/emulator/emulator"
+if ! "$emulator_bin" -list-avds | grep -Fx 'koma-print-lab'; then
+  echo "AVD not registered under the isolated Android user home"
+  find "$ANDROID_USER_HOME" -maxdepth 3 -type f
+  exit 1
+fi
 "$emulator_bin" -accel-check
 "$adb_bin" start-server
 "$emulator_bin" -avd koma-print-lab -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -cores 2 -memory 2048 >"$work/emulator.log" 2>&1 &
