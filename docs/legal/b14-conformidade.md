@@ -79,3 +79,11 @@ reabrir a fatura estornada por callback atrasado e não emitir nova cobrança
 automaticamente. Produto, jurídico e financeiro devem aprovar a política,
 a comunicação e o efeito por cenário antes da aplicação. Esta proposta não
 altera a Legal 3.7 nem dá vigência à minuta 3.8.
+
+Separar estorno solicitado, em processamento, negado e concluído. Falha ou
+pendência conserva o acesso vigente e não gera reversão financeira. No parcial
+concluído, registrar o incremento estornado e o crédito original. No integral
+concluído, registrar motivo, referência, valor, datas e decisão de acesso antes
+de mudar a assinatura. Preservar consulta e exportação durante eventual revisão.
+Submeter o prazo de comunicação, a base contratual e o tratamento contábil de
+cada caso à aprovação antes do piloto.

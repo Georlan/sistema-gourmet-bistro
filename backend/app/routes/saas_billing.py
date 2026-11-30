@@ -299,9 +299,6 @@ def _setup_contract_billing(protocol, payload, background_tasks, db):
     autorização hoje, R$ 0 de mensalidade fixa durante a implantação e início
     dos 7 dias grátis somente após os 4 itens essenciais e o início confirmado pelo administrador.
     """
-    if not default_saas_mp_service.checkout_capabilities().get(payload.payment_method_type):
-        raise HTTPException(503, "Inscrição salva. Este método recorrente está temporariamente indisponível; tente novamente mais tarde.")
-
     normalized_protocol = _normalize_protocol(protocol)
     acceptance = resolve_activation_acceptance(db, normalized_protocol)
     if acceptance is None:
@@ -314,6 +311,9 @@ def _setup_contract_billing(protocol, payload, background_tasks, db):
                 "e não pode criar billing setup de contratação inicial."
             ),
         )
+
+    if not default_saas_mp_service.checkout_capabilities().get(payload.payment_method_type):
+        raise HTTPException(503, "Inscrição salva. Este método recorrente está temporariamente indisponível; tente novamente mais tarde.")
 
     existing_tenant_id = acceptance.get("linked_restaurante_id")
     if existing_tenant_id is not None:

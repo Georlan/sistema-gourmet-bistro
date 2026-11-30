@@ -194,6 +194,12 @@ depende de autorização específica. Nenhuma exceção por ID foi adicionada ao
   explícito e Asaas incompleto, o novo fluxo recusa a emissão; não troca
   silenciosamente para Mercado Pago ou Pix manual. O Pix manual depende de
   escolha explícita e não assume faturas de outro provedor.
+- Com o corte desligado, a rota recorrente publicada aceita contratação
+  inicial válida e devolve HTTP 409 para protocolo de mudança de plano, antes
+  da consulta de capacidade ao Mercado Pago. Com o corte ligado, a rota antiga
+  devolve HTTP 410. A seleção Pix da contratação devolve HTTP 409 para o
+  protocolo de mudança de plano nos dois estados. A regressão verifica ausência
+  de consulta ao provedor, novo setup, assinatura e fatura.
 - Antes de desligar emissão num rollback, registrar os tenants autorizados
   com faturas Asaas em `KOMA_SAAS_ASAAS_RECONCILIATION_TENANT_IDS` (sem ID 6).
   Desligar `KOMA_SAAS_AUTO_BILLING_ENABLED` e limpar a allowlist de emissão.
@@ -248,6 +254,15 @@ A homologação externa dos estornos integral e parcial, falha e chargeback
 permanece pendente.
 
 ## 7. Fontes oficiais consultadas
+
+- Para uma fatura Pix liquidada, a API oficial permite estorno integral ou
+  sucessivos estornos parciais até o total recebido. Nos testes de estorno
+  pendente, o Sandbox oferece confirmação e falha pela API. Usar esses
+  endpoints somente para o desfecho do estorno após pagamento pelo QR dinâmico.
+  Exercitar primeiro a falha, depois um parcial confirmado e o saldo restante,
+  com registro de callback, repetição e recuperação por consulta.
+- [Estornar cobrança pelo Asaas](https://docs.asaas.com/reference/estornar-cobranca)
+- [Confirmar o estorno no Sandbox](https://docs.asaas.com/reference/confirmar-estorno)
 
 - https://docs.asaas.com/reference/criar-nova-cobranca
 - https://docs.asaas.com/reference/criar-nova-assinatura

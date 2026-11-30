@@ -37,6 +37,11 @@ vigência, aprovação e snapshots que não alteram checkout ou contratos aceito
 Essa cobertura é local: falta comprovar callback
 final, parcial, falha e estorno da mesma fatura emitida pelo KÔMA no Sandbox.
 
+**Validação do corte no #1584 (30/11/2026).** O checkout publicado continua
+disponível antes do corte. Protocolos de mudança de plano são barrados antes
+do provedor. Com o corte ligado, a rota recorrente antiga retorna HTTP 410.
+A suíte focal verifica que a rejeição não altera assinatura ou cria fatura.
+
 Formação de preço usa a tabela padrão: Pix dinâmico R$ 1,59; boleto
 R$ 1,59; cartão 1x R$ 0,49 + 2,99%, 2–6x R$ 0,49 + 3,49% e 7–12x
 R$ 0,49 + 3,99%. Promoções e descontos do provedor alimentam somente

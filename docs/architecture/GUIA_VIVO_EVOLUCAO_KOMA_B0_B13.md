@@ -658,6 +658,10 @@ Não transformar essa sequência em bloqueio burocrático: B7 e B10 podem seguir
 
 Consulta de 30/11/2026 na main [2058d9a1](https://github.com/Georlan/sistema-gourmet-bistro/commit/2058d9a1ba5af01538d92c757f05eeec69dfe1f2). Os registros L.1–L.6 documentam seu baseline histórico. Esta atualização não altera os índices e notas das seções A–K. B14 é a frente transversal de conformidade jurídica, regulatória e governança. Autoatendimento, B15, B16 e B17 seguem candidatos sem pontuação.
 
+O PR #1584 validou em bancada a recusa de mudança de plano no checkout inicial
+nos dois estados do corte, com preservação da contratação publicada antes dele.
+A homologação financeira exige a mesma fatura do worker até o extrato e o estorno.
+
 | Frente | Evidência atual | Condição de liberação |
 |---|---|---|
 | B5/B6 · Billing V5 | #1570, #1574 e #1576 integrados; #1584 em rascunho. Em Sandbox, QR dinâmico de R$ 5,00 emitido no painel Asaas e pago por uma segunda conta; estorno integral sintético de R$ 79,90 concluído em ensaio separado. Em código de #1584, `a52080d6` registra apenas o incremento confirmado de estornos parciais. | Falta provar uma única fatura emitida pelo KÔMA, com webhook autenticado, avanço único do ciclo, bruto/tarifa/líquido conciliados e estorno refletido no KÔMA. Continuidade do checkout e oferta jurídica compatível são gates separados. |

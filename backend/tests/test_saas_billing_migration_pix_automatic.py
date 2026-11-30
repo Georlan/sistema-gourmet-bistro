@@ -86,12 +86,12 @@ def test_saas_billing_setup_accepts_credit_card_and_legacy_pix(db_session):
 def test_saas_billing_setup_rejects_invalid_payment_method(db_session):
     setup_invalid = SaaSBillingSetup(
         protocol="koma_setup_invalid_1",
-        payment_method_type="boleto",
+        payment_method_type="unsupported_method",
         provider="mercado_pago",
         status="pending",
     )
     db_session.add(setup_invalid)
-    with pytest.raises(IntegrityError):
+    with pytest.raises(IntegrityError, match="ck_saas_billing_setups_payment_method"):
         db_session.commit()
     db_session.rollback()
 
