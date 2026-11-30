@@ -28,6 +28,7 @@ import br.com.koma.print.core.EscPos58Renderer
 import br.com.koma.print.core.JdkPrintAgentHttpTransport
 import br.com.koma.print.core.KomaPrintAgentClient
 import br.com.koma.print.core.OemCompatibilityPolicy
+import br.com.koma.print.core.PairingRejectedException
 
 /**
  * Tela principal simplificada do operador KÔMA Print Android (Android 8.0+ / API 26+).
@@ -67,6 +68,8 @@ class MainActivity : Activity() {
     private lateinit var usernameInput: EditText
     private lateinit var passwordInput: EditText
 
+    private var temporaryPairingInProgress = false
+
     private var pairedPrinters: List<BluetoothPrinterDevice> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,7 +104,19 @@ class MainActivity : Activity() {
 
         Log.i(TAG, "handleIncomingIntent: scheme=$scheme host=$host")
 
-        if (scheme == "koma-print" && host == "connect") {
+        if (scheme == "koma-print" && host == "pair") {
+            intent.data = null
+            val backend = data.getQueryParameter("backend").orEmpty().trimEnd('/')
+            val tenant = data.getQueryParameter("tenant")?.toIntOrNull()
+            val code = data.getQueryParameter("code").orEmpty()
+            if (tenant == null || tenant <= 0 || code.length !in 40..1500 ||
+                !(backend == STORE_BACKEND || BuildConfig.DEBUG && isSecureBackendUrl(backend))
+            ) {
+                toast("Vínculo inválido. Gere outro no Caixa KÔMA.")
+                return
+            }
+            inspectTemporaryPairing(backend, tenant, code)
+        } else if (scheme == "koma-print" && host == "connect") {
             val backendUrl = data.getQueryParameter("backend")
                 ?.takeIf { it.isNotBlank() } ?: "https://sistema-gourmet-bistro-production.up.railway.app"
             val tenantId = data.getQueryParameter("tenant")?.toIntOrNull()
@@ -143,6 +158,74 @@ class MainActivity : Activity() {
             }
             refreshUiFromStore()
         }
+    }
+
+    private fun pairingClient(backend: String) = KomaPrintAgentClient(
+        transport = JdkPrintAgentHttpTransport(backend, readTimeoutMs = 12_000, followRedirects = false),
+        agentTokenProvider = { "" },
+    )
+
+    private fun inspectTemporaryPairing(backend: String, tenant: Int, code: String) {
+        if (temporaryPairingInProgress) return
+        if (store.load().isConfigured) {
+            toast("Este celular já está vinculado. O vínculo atual foi mantido.")
+            return
+        }
+        temporaryPairingInProgress = true
+        Thread {
+            val lookup = runCatching { pairingClient(backend).inspectAndroidPairing(tenant, code) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                lookup.onSuccess { name ->
+                    AlertDialog.Builder(this)
+                        .setTitle("Vincular ao KÔMA")
+                        .setMessage("Confirme a loja: $name (#$tenant).")
+                        .setPositiveButton("Vincular este celular") { _, _ -> redeemTemporaryPairing(backend, tenant, code) }
+                        .setNegativeButton("Cancelar") { _, _ -> temporaryPairingInProgress = false }
+                        .setOnCancelListener { temporaryPairingInProgress = false }
+                        .show()
+                }.onFailure {
+                    temporaryPairingInProgress = false
+                    toast("Não foi possível confirmar a loja. Volte ao Caixa e tente novamente.")
+                }
+            }
+        }.start()
+    }
+
+    private fun redeemTemporaryPairing(backend: String, tenant: Int, code: String) {
+        if (store.load().isConfigured) {
+            temporaryPairingInProgress = false
+            toast("O vínculo atual foi mantido.")
+            return
+        }
+        Thread {
+            val result = runCatching { pairingClient(backend).redeemAndroidPairing(tenant, code, store.pairingProof()) }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                temporaryPairingInProgress = false
+                result.onSuccess {
+                    if (!store.load().isConfigured) {
+                        confirmConnection(backend, it.restauranteId, it.restaurantName, it.agentId, it.agentToken)
+                    }
+                }.onFailure { err ->
+                    if (err is PairingRejectedException && err.statusCode in 400..499) {
+                        toast("Vínculo expirado ou já utilizado. Volte ao Caixa.")
+                    } else {
+                        AlertDialog.Builder(this)
+                            .setTitle("Vínculo não confirmado")
+                            .setMessage("Confira a internet. Tentar novamente não cria outro agente.")
+                            .setPositiveButton("Tentar novamente") { _, _ ->
+                                if (!temporaryPairingInProgress) {
+                                    temporaryPairingInProgress = true
+                                    redeemTemporaryPairing(backend, tenant, code)
+                                }
+                            }
+                            .setNegativeButton("Fechar", null)
+                            .show()
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun confirmConnection(
@@ -688,6 +771,7 @@ class MainActivity : Activity() {
         (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val STORE_BACKEND = "https://sistema-gourmet-bistro-production.up.railway.app"
         private const val TAG = "KomaPrint"
         private const val REQUEST_PERMISSIONS_CODE = 5802
     }

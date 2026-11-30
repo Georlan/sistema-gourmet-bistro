@@ -41,6 +41,7 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
 }) {
   const [pending, setPending] = useState(false);
   const [link, setLink] = useState('');
+  const [linkExpiresAt, setLinkExpiresAt] = useState<number | null>(null);
   const [error, setError] = useState('');
   const inFlight = useRef(false);
   const [apkCheck, setApkCheck] = useState('');
@@ -51,6 +52,17 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
     void releasePromise.then(value => { if (active) setRelease(value); });
     return () => { active = false; };
   }, []);
+  useEffect(() => {
+    if (linkExpiresAt === null) return;
+    const timeout = window.setTimeout(() => {
+      setLink('');
+      setLinkExpiresAt(null);
+      setError('O vínculo temporário expirou. Gere outro para conectar.');
+    }, Math.max(0, linkExpiresAt - Date.now()));
+    return () => window.clearTimeout(timeout);
+  }, [linkExpiresAt]);
+  const temporary = release !== null && release.version_code >= 5
+    && androidPrintUpdateAvailable(release.version, '1.4.0') === false;
   const update = release ? androidPrintUpdateAvailable(installedVersion, release.version) : null;
   const download = release && update !== false ? androidPrintDownloadUrl(release) : null;
   if (online && !download) return null;
@@ -61,36 +73,41 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
     setPending(true);
     setError('');
     try {
-      const agentId = `android-bt-${crypto.randomUUID().replace(/-/g, '')}`;
-      const response = await fetch(`${apiBaseUrl}/api/print-agents/register`, {
+      const requestedId = temporary ? null : `android-bt-${crypto.randomUUID().replace(/-/g, '')}`;
+      const path = temporary ? 'android-pairing' : 'register';
+      const response = await fetch(`${apiBaseUrl}/api/print-agents/${path}`, {
         method: 'POST',
         signal: AbortSignal.timeout(12_000),
         headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ agent_id: agentId, is_primary: false }),
+        ...(requestedId ? { body: JSON.stringify({ agent_id: requestedId, is_primary: false }) } : {}),
       });
       const data = await response.json().catch(() => null);
       if (response.status === 401 || response.status === 403) {
         setError('Entre no Caixa com um perfil que pode vincular impressoras e tente novamente.');
         return;
       }
-      if (!response.ok || data?.restaurante_id !== restaurantId
-        || data?.agent_id !== agentId || typeof data?.agent_token !== 'string' || !data.agent_token) {
+      const validIdentity = temporary ? /^android-bt-[a-f0-9]{32}$/.test(data?.agent_id ?? '') : data?.agent_id === requestedId;
+      const validCredential = temporary ? typeof data?.code === 'string' && data.code.length > 40 && data.code.length <= 1500
+        && data.expires_in === 300 : typeof data?.agent_token === 'string' && Boolean(data.agent_token);
+      if (!response.ok || data?.restaurante_id !== restaurantId || !validIdentity || !validCredential) {
         setError('O KÔMA não confirmou o vínculo. Confira a loja e a internet antes de tentar novamente.');
         return;
       }
       try {
-        // Only the identifier, never the credential, is persisted in the browser.
-        window.localStorage.setItem(mobileAgentKey(restaurantId), agentId);
-      } catch {
-        // A private browser can still open the app and complete the pairing.
+        // The browser only saves the ID; it counts as paired after a real heartbeat.
+        window.localStorage.setItem(mobileAgentKey(restaurantId), data.agent_id);
+      } catch { /* private browser still opens the Android app */ }
+      const query = new URLSearchParams({ backend: apiBaseUrl, tenant: String(restaurantId) });
+      if (temporary) {
+        query.set('code', data.code);
+        setLinkExpiresAt(Date.now() + data.expires_in * 1000);
+        setLink(androidIntent('pair', query));
+      } else {
+        query.set('name', typeof data.restaurant_name === 'string' && data.restaurant_name ? data.restaurant_name : 'Restaurante KÔMA');
+        query.set('agent_id', data.agent_id);
+        query.set('token', data.agent_token);
+        setLink(androidIntent('connect', query));
       }
-      setLink(androidIntent('connect', new URLSearchParams({
-        backend: apiBaseUrl,
-        tenant: String(restaurantId),
-        name: typeof data.restaurant_name === 'string' && data.restaurant_name ? data.restaurant_name : 'Restaurante KÔMA',
-        agent_id: agentId,
-        token: data.agent_token,
-      })));
     } catch {
       setError('Não foi possível confirmar o vínculo. Confira a internet e tente novamente.');
     } finally {
