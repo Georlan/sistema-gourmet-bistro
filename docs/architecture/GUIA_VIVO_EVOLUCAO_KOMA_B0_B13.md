@@ -9,6 +9,10 @@
 
 ---
 
+## B14 — Conformidade jurídica, regulatória e governança
+
+A frente transversal acompanha obrigações e evidências de B0–B13. Consultar a [matriz B14 e critérios de liberação](../legal/b14-conformidade.md) para decisões de oferta, privacidade e fiscal.
+
 ## Direção Permanente de Produto e Arquitetura
 
 - **Visão:** Sistema universal de gestão gastronômica com experiências especializadas conforme o modelo de operação de cada restaurante — *"Completo internamente, simples para quem opera."*

@@ -1,5 +1,13 @@
 # KÔMA — Operação Scale Up Tracker
 
+## Billing V5 e B14 — primeira cobrança
+
+- Integrados #1570, #1574 e #1576. A continuação do Antigravity está no PR #1584. Homologação externa e aprovação jurídica da nova oferta permanecem abertas.
+- **Próxima evidência financeira:** fatura de tenant sintético no Sandbox, callback autenticado, acesso restaurado, lançamento líquido confrontado com extrato e reversão auditada.
+- **Próxima evidência jurídica:** resolver Pix convencional frente à seção 6 de Planos 3.7, confirmar identificação prévia, aprovar cláusulas e demonstrar recuperação do comprovante. Nenhum contrato anterior deve ser reescrito.
+- A [matriz B14](../legal/b14-conformidade.md) atribui os demais controles e os critérios de encerramento.
+
+
 > Atualizado continuamente durante a execução das Waves 1 a 5 a partir de `origin/main`.
 
 ## Baseline Verificado vs Estado Pós-Scale Up (Métricas Observáveis)
