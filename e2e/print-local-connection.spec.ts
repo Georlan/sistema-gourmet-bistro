@@ -808,22 +808,82 @@ test('Imprimir teste sends only the compact endpoint to the positively identifie
   await expect(page.getByText('Testes avançados', { exact: true })).toHaveCount(0);
 });
 
-for (const hasMultipleQueues of [false, true]) {
-  test(`a paired secondary cannot move the whole principal from the cashier (multiple queues: ${hasMultipleQueues})`, async ({ page }) => {
-    const { writes } = await setup(page, 'granted');
-    await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
-      ...monitor,
-      agents: [{ ...agent('remote-fixture'), is_primary: true, online: false, has_multiple_print_queues: hasMultipleQueues }, agent(localId)],
-    } }));
+const replacementOrigin = 'retired-windows-fixture';
+function replacementMonitor(transferred = false, multipleQueues = false) {
+  const windows = (id: string) => ({
+    ...agent(id), printer_ready: true, has_multiple_print_queues: false,
+    printer_diagnostics: { ...agent(id).printer_diagnostics, platform: 'windows' },
+  });
+  return {
+    ...monitor, restaurante_id: 97,
+    agents: [
+      ...(transferred ? [] : [{ ...windows(replacementOrigin), is_primary: true, online: false,
+        has_multiple_print_queues: multipleQueues }]),
+      { ...windows(localId), is_primary: transferred },
+      { ...agent('other-linux'), printer_ready: true, printer_diagnostics: { platform: 'linux', printers: [] } },
+    ],
+    summary: { ...monitor.summary, pending: 2, primary_agent_id: transferred ? localId : replacementOrigin },
+  };
+}
+
+for (const outcome of ['accepted', 'response lost', 'conflict'] as const) {
+  test(`explicit Windows maintenance, ${outcome}, reconciles existing jobs without reprinting`, async ({ page }) => {
+    const { writes } = await setup(page, 'denied');
+    let transferred = false;
+    let readsAfterAttempt = 0;
+    const transfers: unknown[] = [];
+    await page.route('**/api/print-agents/monitor?*', async route => {
+      if (transfers.length) readsAfterAttempt++;
+      await route.fulfill({ json: replacementMonitor(transferred) });
+    });
+    await page.route('**/api/print-agents/transfer-primary', async route => {
+      transfers.push(route.request().postDataJSON());
+      if (outcome === 'conflict') return route.fulfill({ status: 409, json: { detail: 'O computador antigo possui destinos configurados.' } });
+      transferred = true;
+      if (outcome === 'response lost') return route.abort('connectionreset');
+      return route.fulfill({ json: { status: 'transferred', primary_agent_id: localId, restaurante_id: 97 } });
+    });
     await page.reload();
-    await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
     await devicesDisclosure(page).click();
-    await expect(page.getByText('Impressora principal do restaurante', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Transferir impressão para cá' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Usar este aparelho como principal' })).toHaveCount(0);
-    expect(writes.filter(url => /transfer-primary|set-primary/.test(url))).toHaveLength(0);
+    await page.getByText('Trocar de computador', { exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Transferir para other-linux' })).toHaveCount(0);
+    const transfer = page.getByRole('button', { name: `Transferir para ${localId}` });
+    page.once('dialog', dialog => dialog.dismiss());
+    await transfer.click();
+    expect(transfers).toHaveLength(0);
+    page.once('dialog', async dialog => {
+      expect(dialog.message()).toContain(replacementOrigin);
+      expect(dialog.message()).toContain(localId);
+      expect(dialog.message()).toContain('2 via(s)');
+      expect(dialog.message()).toContain('agente antigo está parado');
+      expect(dialog.message()).toContain('nenhuma outra rota');
+      await dialog.accept();
+    });
+    await transfer.click();
+    await expect.poll(() => readsAfterAttempt).toBeGreaterThan(0);
+    if (outcome === 'conflict') await expect(page.getByRole('alert')).toContainText('destinos configurados');
+    else {
+      await expect(transfer).toHaveCount(0);
+      await expect(page.getByRole('status').filter({ hasText: 'Principal confirmado' })).toContainText(localId);
+    }
+    expect(transfers).toEqual([{
+      previous_agent_id: replacementOrigin, agent_id: localId,
+      old_agent_stopped_and_queue_checked: true, no_other_print_routes_on_previous_agent: true,
+    }]);
+    expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(1);
   });
 }
+
+test('maintenance preserves a principal with multiple queues when a new computer connects', async ({ page }) => {
+  const { writes } = await setup(page, 'granted');
+  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: replacementMonitor(false, true) }));
+  await page.reload();
+  await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
+  await devicesDisclosure(page).click();
+  await expect(page.getByText('Impressora principal do restaurante', { exact: true })).toBeVisible();
+  await expect(page.getByText('Trocar de computador', { exact: true })).toHaveCount(0);
+  expect(writes.filter(url => /transfer-primary|set-primary/.test(url))).toHaveLength(0);
+});
 
 test('a paired computer can still configure the first primary', async ({ page }) => {
   await setup(page, 'granted');
