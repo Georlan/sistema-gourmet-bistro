@@ -3,7 +3,9 @@
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true ]]
 work="$(mktemp -d)"
-trap 'adb -s emulator-5574 emu kill >/dev/null 2>&1 || true; rm -rf -- "$work"' EXIT
+adb_bin="$ANDROID_HOME/platform-tools/adb"
+test -x "$adb_bin"
+trap '"$adb_bin" -s emulator-5574 emu kill >/dev/null 2>&1 || true; rm -rf -- "$work"' EXIT
 prior=android-prior/print-android/app/build/outputs/apk/debug/app-debug.apk
 candidate=print-android/app/build/outputs/apk/debug/app-debug.apk
 tools="$ANDROID_HOME/build-tools/36.0.0"
@@ -17,19 +19,25 @@ cert="$(read_cert "$prior")"
 [[ "${#cert}" == 64 && "$cert" == "$(read_cert "$candidate")" ]]
 printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n koma-print-lab -k 'system-images;android-35;google_apis;x86_64' --force
 "$ANDROID_HOME/emulator/emulator" -avd koma-print-lab -port 5574 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect >"$work/emulator.log" 2>&1 &
-adbcmd() { adb -s emulator-5574 "$@"; }
-timeout 90 adb -s emulator-5574 wait-for-device
+adbcmd() { "$adb_bin" -s emulator-5574 "$@"; }
+timeout 90 "$adb_bin" -s emulator-5574 wait-for-device
 for _ in {1..90}; do
   [[ "$(adbcmd shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break
   sleep 2
 done
 [[ "$(adbcmd shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || { cat "$work/emulator.log"; exit 1; }
 # Never launch against production. Stored preferences and journal are QA sentinels and keep auto-start disabled.
+adbcmd shell cmd connectivity airplane-mode enable
 adbcmd install -t "$prior"
+adbcmd shell am start -W -n "$package/.MainActivity"
+old_pid="$(adbcmd shell pidof "$package" | tr -d '\r')"
+[[ "$old_pid" =~ ^[0-9]+$ ]]
 adbcmd shell "run-as $package mkdir -p shared_prefs files"
 adbcmd shell "run-as $package sh -c 'printf %s qa-journal > files/koma_print_journal.properties'"
 adbcmd shell "run-as $package sh -c 'printf %s qa-binding > shared_prefs/koma_print_android_prefs.xml'"
 adbcmd install -t -r "$candidate"
+new_pid="$(adbcmd shell pidof "$package" | tr -d '\r' || true)"
+[[ "$new_pid" != "$old_pid" ]]
 [[ "$(adbcmd shell "run-as $package cat files/koma_print_journal.properties")" == qa-journal ]]
 [[ "$(adbcmd shell "run-as $package cat shared_prefs/koma_print_android_prefs.xml")" == qa-binding ]]
 installed="$(adbcmd shell "dumpsys package $package" | grep -m1 'versionCode=' || true)"
@@ -48,4 +56,4 @@ if adbcmd install -t -r "$work/other.apk" >"$work/wrong-signer.log" 2>&1; then
 fi
 grep -q 'INSTALL_FAILED_UPDATE_INCOMPATIBLE' "$work/wrong-signer.log"
 [[ "$(adbcmd shell "run-as $package cat files/koma_print_journal.properties")" == qa-journal ]]
-echo "PASS: Android package manager upgrades $old to $new in place, preserves binding and journal, rejects older versions and different signers. No physical printing."
+echo "PASS: Android package manager upgrades $old to $new in place, stops the old process, preserves binding and journal, rejects older versions and different signers. No physical printing."

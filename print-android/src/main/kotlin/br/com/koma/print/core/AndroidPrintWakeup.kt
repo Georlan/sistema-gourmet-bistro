@@ -7,6 +7,8 @@ import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** Process only complete, bounded SSE records from KÔMA. Hints never replace a claim. */
 fun readPrintWakeupEvents(body: InputStream, accept: (String, String) -> Unit) {
@@ -42,14 +44,15 @@ fun readPrintWakeupEvents(body: InputStream, accept: (String, String) -> Unit) {
 
 /** Single bounded notification bit; multiple changes are coalesced before an atomic claim. */
 class AndroidPrintWakeSignal {
-    private val lock = Object()
+    private val lock = ReentrantLock()
+    private val changed = lock.newCondition()
     private var pending = false
     private var closed = false
     @Volatile var available = false
         private set
 
     fun receive(event: String, data: String) {
-        synchronized(lock) {
+        lock.withLock {
             if (closed) return
             when (event) {
                 "transport", "ready" -> {
@@ -64,25 +67,25 @@ class AndroidPrintWakeSignal {
 
     private fun signal() {
         pending = true
-        lock.notifyAll()
+        changed.signalAll()
     }
 
-    fun disconnected() = synchronized(lock) {
+    fun disconnected() = lock.withLock {
         if (available) {
             available = false
             signal()
         }
     }
 
-    fun await(millis: Long): Boolean = synchronized(lock) {
-        if (!pending && !closed) lock.wait(millis.coerceAtLeast(1))
+    fun await(millis: Long): Boolean = lock.withLock {
+        if (!pending && !closed) changed.await(millis.coerceAtLeast(1), TimeUnit.MILLISECONDS)
         pending.also { pending = false }
     }
 
-    fun close() = synchronized(lock) {
+    fun close() = lock.withLock {
         closed = true
         available = false
-        lock.notifyAll()
+        changed.signalAll()
     }
 }
 

@@ -241,7 +241,7 @@ class KomaPrintForegroundService : Service() {
 
                 if (!running.get()) break
                 if (errorSleep != null) {
-                    sleepQuietly(errorSleep ?: IDLE_POLL_INTERVAL_MS)
+                    sleepQuietly(errorSleep)
                 } else {
                     val end = min(nextClaim, nextHeartbeat)
                     val waitMs = (end - SystemClock.elapsedRealtime()).coerceAtLeast(250L)
