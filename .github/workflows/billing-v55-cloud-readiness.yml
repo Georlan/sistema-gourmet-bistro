@@ -69,3 +69,49 @@ jobs:
           done
           echo 'Disposable HTTPS callback transport could not be verified.'
           exit 1
+
+  receiver-access:
+    name: Verify temporary receiver credential
+    needs: readiness
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: billing-v55-sandbox
+    steps:
+      - name: Check authenticated read access without exposing account data
+        shell: bash
+        env:
+          ASAAS_SANDBOX_RECEIVER_KEY: ${{ secrets.ASAAS_SANDBOX_RECEIVER_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import urllib.error
+          import urllib.request
+
+          key = os.environ["ASAAS_SANDBOX_RECEIVER_KEY"]
+          if not key.startswith("$aact_hmlg_"):
+              raise SystemExit("Receiver credential missing or not a Sandbox credential.")
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          opener = urllib.request.build_opener(NoRedirect)
+          for endpoint in ("finance/balance", "webhooks?limit=1"):
+              request = urllib.request.Request(
+                  "https://api-sandbox.asaas.com/v3/" + endpoint,
+                  headers={
+                      "access_token": key,
+                      "Accept": "application/json",
+                      "User-Agent": "KOMA-Billing-V55-QA/1.0",
+                  },
+              )
+              try:
+                  with opener.open(request, timeout=15) as response:
+                      if response.status != 200:
+                          raise SystemExit(f"Sandbox responded HTTP {response.status}.")
+              except urllib.error.HTTPError as error:
+                  raise SystemExit(f"Sandbox rejected the check (HTTP {error.code}).") from None
+              except urllib.error.URLError:
+                  raise SystemExit("Sandbox connectivity failed.") from None
+          print("Receiver read access verified for balance and webhook registry.")
+          PY
