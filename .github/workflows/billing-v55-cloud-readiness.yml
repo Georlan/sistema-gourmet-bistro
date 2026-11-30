@@ -115,3 +115,191 @@ jobs:
                   raise SystemExit("Sandbox connectivity failed.") from None
           print("Receiver read access verified for balance and webhook registry.")
           PY
+
+  webhook-preflight:
+    name: Asaas Sandbox webhook preflight
+    needs: receiver-access
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: billing-v55-sandbox
+    env:
+      ENVIRONMENT: test
+      KOMA_SAAS_ASAAS_ENV: sandbox
+      KOMA_SAAS_ASAAS_ENABLED: 'true'
+      KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED: 'false'
+      KOMA_SAAS_AUTO_BILLING_ENABLED: 'false'
+      KOMA_SAAS_BILLING_ENFORCEMENT_ENABLED: 'false'
+      SECRET_KEY: disposable-billing-v55-test-runner
+      ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
+      DATABASE_URL: postgresql://koma_v55_runner:disposable-runtime@127.0.0.1:55484/koma_v55_test
+      MIGRATION_DATABASE_URL: postgresql://postgres:disposable-admin@127.0.0.1:55484/koma_v55_test
+    steps:
+      - name: Prepare pinned Billing source and disposable PostgreSQL 17
+        run: |
+          git init -q "$RUNNER_TEMP/koma"
+          git -C "$RUNNER_TEMP/koma" fetch --depth=1 https://github.com/Georlan/sistema-gourmet-bistro.git ec134ea7e7828f731234602b1469310a5e73ec27
+          git -C "$RUNNER_TEMP/koma" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/koma" rev-parse HEAD)" = ec134ea7e7828f731234602b1469310a5e73ec27
+          docker run --rm -d --name koma-v55-test-db \
+            -e POSTGRES_PASSWORD=disposable-admin -e POSTGRES_DB=koma_v55_test \
+            -p 127.0.0.1:55484:5432 postgres:17 >/dev/null
+          for attempt in {1..30}; do
+            if docker exec koma-v55-test-db pg_isready -h 127.0.0.1 -U postgres -d koma_v55_test >/dev/null; then break; fi
+            sleep 1
+          done
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13.15'
+      - name: Install dependencies and migrate local database
+        run: |
+          cd "$RUNNER_TEMP/koma/backend"
+          python -m pip install --disable-pip-version-check -q -r requirements.txt
+          DATABASE_URL="$MIGRATION_DATABASE_URL" python -m alembic upgrade head
+          docker exec -i koma-v55-test-db psql -X -v ON_ERROR_STOP=1 -U postgres -d koma_v55_test <<'SQL'
+          CREATE ROLE koma_v55_runner LOGIN PASSWORD 'disposable-runtime';
+          GRANT koma_app TO koma_v55_runner;
+          SQL
+          curl --proto '=https' --fail --silent --show-error --location --max-time 45 \
+            'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64' \
+            --output "$RUNNER_TEMP/cloudflared"
+          chmod 700 "$RUNNER_TEMP/cloudflared"
+      - name: Register temporary webhook, run canonical preflight and remove webhook
+        env:
+          KOMA_SAAS_ASAAS_API_KEY: ${{ secrets.ASAAS_SANDBOX_RECEIVER_KEY }}
+        run: |
+          cd "$RUNNER_TEMP/koma/backend"
+          python - <<'PY'
+          import contextlib
+          import os
+          import pathlib
+          import re
+          import secrets
+          import subprocess
+          import sys
+          import tempfile
+          import time
+          import urllib.error
+          import urllib.request
+
+          from app.services.saas_asaas import (
+              ASAAS_SANDBOX_BASE_URL, SAAS_ASAAS_WEBHOOK_PATH, SaasAsaasService,
+          )
+
+          assert os.environ["KOMA_SAAS_ASAAS_API_KEY"].startswith("$aact_hmlg_")
+          os.environ["KOMA_SAAS_ASAAS_WEBHOOK_TOKEN"] = secrets.token_urlsafe(36)
+          service = SaasAsaasService()
+          assert service.base_url == ASAAS_SANDBOX_BASE_URL and service.asaas_env == "sandbox"
+          origin = "http://127.0.0.1:8966"
+          app = '''
+          from fastapi import FastAPI
+          from app.routes.saas_asaas_webhook import webhook_router
+
+          app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False)
+          app.include_router(webhook_router)
+          '''
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          client = urllib.request.build_opener(NoRedirect)
+
+          def status(url, *, payload=None, token=None):
+              headers = {"Content-Type": "application/json"} if payload is not None else {}
+              if token:
+                  headers["asaas-access-token"] = token
+              try:
+                  with client.open(urllib.request.Request(url, data=payload, headers=headers), timeout=5) as r:
+                      return r.status
+              except urllib.error.HTTPError as e:
+                  return e.code
+              except (OSError, urllib.error.URLError):
+                  return 0
+
+          @contextlib.contextmanager
+          def process(args, **kwargs):
+              with subprocess.Popen(args, **kwargs) as proc:
+                  try:
+                      yield proc
+                  finally:
+                      proc.terminate()
+                      try:
+                          proc.wait(timeout=5)
+                      except subprocess.TimeoutExpired:
+                          proc.kill()
+
+          with tempfile.TemporaryDirectory() as root:
+              scratch = pathlib.Path(root)
+              scratch.joinpath("qa_callback.py").write_text(app)
+              env = os.environ.copy()
+              env.pop("KOMA_SAAS_ASAAS_API_KEY", None)
+              env["PYTHONPATH"] = str(scratch) + ":" + str(pathlib.Path.cwd())
+              uvicorn = [sys.executable, "-m", "uvicorn", "qa_callback:app", "--host", "127.0.0.1", "--port", "8966", "--no-access-log"]
+              with process(uvicorn, env=env, stdout=subprocess.DEVNULL):
+                  for _ in range(20):
+                      if status(origin + SAAS_ASAAS_WEBHOOK_PATH, payload=b"{}") == 401:
+                          break
+                      time.sleep(1)
+                  else:
+                      raise SystemExit("The private callback did not start.")
+                  tunnel_env = {"PATH": os.environ["PATH"], "HOME": root}
+                  with scratch.joinpath("tunnel.log").open("w+") as log, process(
+                      [os.environ["RUNNER_TEMP"] + "/cloudflared", "--no-autoupdate", "tunnel",
+                       "--protocol", "http2", "--url", origin],
+                      env=tunnel_env, stdout=log, stderr=log,
+                  ):
+                      for _ in range(30):
+                          match = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com",
+                                            scratch.joinpath("tunnel.log").read_text())
+                          if match:
+                              public_origin = match.group()
+                              url = public_origin + SAAS_ASAAS_WEBHOOK_PATH
+                              if status(url, payload=b"{}") == 401:
+                                  break
+                          time.sleep(2)
+                      else:
+                          raise SystemExit("The public callback did not become reachable.")
+                      assert status(public_origin + "/docs") == 404
+                      assert status(public_origin + "/api/super-admin") == 404
+                      assert status(url, payload=b"{}", token=os.environ["KOMA_SAAS_ASAAS_WEBHOOK_TOKEN"]) == 400
+                      print("HTTPS, callback token and route isolation verified.")
+
+                      name = "KOMA-V55-QA-" + os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]
+
+                      def matching_hooks():
+                          for offset in range(0, 1000, 100):
+                              page = service._request("GET", "/webhooks", params={"offset": offset, "limit": 100})
+                              assert isinstance(page.get("data"), list)
+                              for item in page["data"]:
+                                  if item.get("name") == name and item.get("url") == url:
+                                      yield item["id"]
+                              if not page.get("hasMore"):
+                                  return
+                          raise RuntimeError("Webhook registry pagination limit reached.")
+
+                      try:
+                          service._request("POST", "/webhooks", json_body={
+                              "name": name, "url": url, "email": "billing-v55-qa@example.com",
+                              "enabled": True, "interrupted": False, "apiVersion": 3,
+                              "authToken": os.environ["KOMA_SAAS_ASAAS_WEBHOOK_TOKEN"],
+                              "sendType": "SEQUENTIALLY",
+                              "events": ["PAYMENT_CONFIRMED", "PAYMENT_RECEIVED", "PAYMENT_REFUNDED"],
+                          })
+                          subprocess.run([sys.executable, "scripts/verify_asaas_sandbox.py",
+                                          "--preflight", "--webhook-url", url], check=True)
+                      except Exception as error:
+                          raise SystemExit(f"Sandbox preflight failed ({type(error).__name__}, HTTP {getattr(error, 'status_code', None)}).") from None
+                      finally:
+                          try:
+                              for hook_id in list(matching_hooks()):
+                                  if not re.fullmatch(r"[A-Za-z0-9_-]+", hook_id):
+                                      raise ValueError("Invalid webhook ID.")
+                                  service._request("DELETE", f"/webhooks/{hook_id}")
+                              if list(matching_hooks()):
+                                  raise RuntimeError("Temporary webhook remains registered.")
+                          except Exception as error:
+                              raise SystemExit(f"Temporary webhook cleanup could not be verified for {name} ({type(error).__name__}, HTTP {getattr(error, 'status_code', None)}).") from None
+                          print("Temporary webhook cleanup verified.")
+          PY
+      - name: Stop disposable database
+        if: always()
+        run: docker stop --time 5 koma-v55-test-db >/dev/null 2>&1 || true
