@@ -1,0 +1,71 @@
+name: Billing V5.5 cloud readiness
+
+on:
+  push:
+    branches: [qa/billing-v55-cloud-20261130]
+    paths: [.github/workflows/billing-v55-cloud-readiness.yml]
+
+permissions: {}
+
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Confirm HTTPS access to Asaas Sandbox without credentials
+        shell: bash
+        run: |
+          status="$(curl --proto '=https' --max-time 15 --silent --show-error \
+            --output /dev/null --write-out '%{http_code}' \
+            --user-agent 'KOMA-Sandbox-Readiness/1.0' \
+            'https://api-sandbox.asaas.com/v3/finance/balance')"
+          printf 'Asaas Sandbox HTTP %s\n' "$status"
+          test "$status" = 401
+      - name: Validate disposable public callback transport
+        shell: bash
+        run: |
+          directory="$(mktemp -d)"
+          cleanup() {
+            if [[ -n ${tunnel_pid:-} ]]; then kill "$tunnel_pid" 2>/dev/null || true; fi
+            if [[ -n ${app_pid:-} ]]; then kill "$app_pid" 2>/dev/null || true; fi
+            rm -rf "$directory"
+          }
+          trap cleanup EXIT
+          curl --proto '=https' --fail --silent --show-error --location --max-time 45 \
+            'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64' \
+            --output "$directory/cloudflared"
+          chmod 700 "$directory/cloudflared"
+          python3 - <<'PY' &
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+
+          class Handler(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  self.send_error(404)
+
+              def do_POST(self):
+                  path = "/api/integrations/saas-billing/asaas/webhook"
+                  self.send_error(401 if self.path == path else 404)
+
+              def log_message(self, *_args):
+                  pass
+
+          HTTPServer(("127.0.0.1", 8966), Handler).serve_forever()
+          PY
+          app_pid=$!
+          "$directory/cloudflared" --no-autoupdate tunnel --protocol http2 \
+            --url http://127.0.0.1:8966 >"$directory/tunnel.log" 2>&1 &
+          tunnel_pid=$!
+          for attempt in {1..25}; do
+            origin="$(sed -nE 's@.*(https://[a-z0-9-]+\.trycloudflare\.com).*@\1@p' "$directory/tunnel.log" | head -1)"
+            if [[ -n "$origin" ]] && status="$(curl --proto '=https' --silent --max-time 4 \
+              --output /dev/null --write-out '%{http_code}' --request POST \
+              "$origin/api/integrations/saas-billing/asaas/webhook")" && [[ "$status" == 401 ]]; then
+              test "$(curl --proto '=https' --silent --max-time 4 --output /dev/null \
+                --write-out '%{http_code}' "$origin/docs")" = 404
+              echo 'HTTPS callback transport verified. No credentials, billing records or webhooks were used.'
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'Disposable HTTPS callback transport could not be verified.'
+          exit 1
