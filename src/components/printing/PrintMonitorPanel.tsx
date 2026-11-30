@@ -1,3 +1,4 @@
+import { canReplaceSource, readyReplacement, confirmComputerReplacement, confirmedReplacement, transferComputerPrimary } from './computerReplacement';
 import { useIdleReconciliation } from '../caixa/realtime/useIdleReconciliation';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
@@ -69,6 +70,7 @@ interface PrintAgentHealth {
   diagnostics_age_seconds?: number | null;
   physical_printer_present?: boolean;
   printer_ready?: boolean;
+  has_multiple_print_queues?: boolean;
   ready_printer_count?: number;
   supports_usb_commands?: boolean;
   supports_bluetooth_test?: boolean;
@@ -337,6 +339,14 @@ function isMobileClientDevice(): boolean {
     /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
     || (navigator.maxTouchPoints > 1 && /Macintosh/i.test(navigator.userAgent))
   );
+}
+
+function isOperationalPrintSession(): boolean {
+  try {
+    return !sessionStorage.getItem('koma_support_session');
+  } catch {
+    return false;
+  }
 }
 
 export function PrintMonitorPanel(props: PrintMonitorPanelProps) {
@@ -964,6 +974,51 @@ function ScopedPrintMonitorPanel({
       }
     }
   };
+  // A new monitor snapshot is required after every attempt, including a lost response.
+  const [attemptedSnapshot, setAttemptedSnapshot] = useState<PrintMonitorResponse | null>(null);
+  const transferInFlight = useRef(false);
+  const replacementCandidates = restaurantPrimary && monitorData?.restaurante_id
+    && canReplaceSource(restaurantPrimary) && isOperationalPrintSession()
+    ? monitorData.agents.filter(agent => agent.agent_id !== restaurantPrimary.agent_id && readyReplacement(agent))
+    : [];
+
+  const transferComputer = async (targetId: string) => {
+    if (!monitorData || !restaurantPrimary || !replacementCandidates.some(agent => agent.agent_id === targetId)
+      || error || transferInFlight.current || attemptedSnapshot === monitorData) return;
+    const previousId = restaurantPrimary.agent_id;
+    if (!confirmComputerReplacement(previousId, targetId, monitorData.summary.pending)) return;
+
+    transferInFlight.current = true;
+    setSettingPrimaryAgentId(targetId);
+    setActionMessage('');
+    setActionSuccessful(null);
+    try {
+      await transferComputerPrimary(apiBaseUrl, authHeaders, monitorData.restaurante_id, previousId, targetId);
+      if (activeScopeRef.current !== connectionScope) return;
+      setActionSuccessful(true);
+      setActionMessage(`Vínculo transferido para ${targetId}. Acompanhe a fila e confirme a saída no papel com a cozinha.`);
+    } catch (cause) {
+      if (activeScopeRef.current !== connectionScope) return;
+      setActionSuccessful(false);
+      setActionMessage(cause instanceof Error && cause.name === 'Error' ? cause.message
+        : 'Resposta inconclusiva. Confira o principal e a fila antes de tentar novamente.');
+    } finally {
+      if (activeScopeRef.current === connectionScope) {
+        const priorSnapshot = latestValidMonitorRef.current;
+        setAttemptedSnapshot(priorSnapshot);
+        await loadMonitor();
+        if (activeScopeRef.current !== connectionScope) return;
+        const updated = latestValidMonitorRef.current;
+        if (updated && updated !== priorSnapshot && updated.restaurante_id === monitorData.restaurante_id
+          && confirmedReplacement(updated, previousId, targetId)) {
+          setActionSuccessful(true);
+          setActionMessage(`Principal confirmado: ${targetId}. O vínculo antigo está inativo. Confira a fila e a saída no papel.`);
+        }
+        transferInFlight.current = false;
+        setSettingPrimaryAgentId(null);
+      }
+    }
+  };
   const isRetryableFailedJob = (job: PrintJobHistory) =>
     job.status === 'failed' && (job.can_retry ?? job.can_reprint);
 
@@ -1552,6 +1607,20 @@ function ScopedPrintMonitorPanel({
             </div>
           </div>
 
+              {replacementCandidates.length > 0 && (
+                <details className="border-b border-koma-border px-4 py-2 sm:px-5">
+                  <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold">Trocar de computador</summary>
+                  <p className="text-sm text-koma-muted">O principal {restaurantPrimary?.agent_id} está sem comunicação. Escolha o Windows que vai receber a fila.</p>
+                  {replacementCandidates.map(agent => (
+                    <button key={agent.agent_id} type="button"
+                      disabled={settingPrimaryAgentId !== null || !!error || attemptedSnapshot === monitorData}
+                      onClick={() => void transferComputer(agent.agent_id)}
+                      className="my-2 block min-h-11 rounded-xl border border-koma-border px-3 text-sm font-semibold hover:bg-koma-raised disabled:opacity-50">
+                      Transferir para {agent.agent_id}
+                    </button>
+                  ))}
+                </details>
+              )}
               <PrintDestinationRouting key={connectionScope} apiBaseUrl={apiBaseUrl}
                 authHeaders={authHeaders} enabled={!!monitorData} />
 

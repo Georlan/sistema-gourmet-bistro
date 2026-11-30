@@ -131,8 +131,17 @@ confirmação, nem altera a fila ou as credenciais durante a verificação.
 
 ## Troca integral de computador: procedimento de manutenção
 
-A troca integral não é exibida no Caixa. Ela permanece uma operação de
-manutenção autorizada, não uma etapa de instalação ou atualização.
+No Caixa, abra **Impressão → Impressoras → Trocar de computador**. A opção
+aparece para um principal Windows sem comunicação quando outro Windows do
+restaurante relata impressora pronta.
+
+Na instalação em um novo Windows, mantenha aberta a aba de pareamento do Caixa.
+Quando esse computador informar a impressora pronta, a aba oferece a substituição
+do principal Windows anterior se ele estiver sem comunicação e não tiver múltiplas
+filas identificadas. Confira a fila local e as dependências do antigo antes de
+confirmar. Cancelar mantém a nova instalação como adicional. Se o diagnóstico
+demorar, a manutenção continua disponível pelo caminho acima. Atualizações no
+mesmo PC preservam o vínculo existente.
 
 Use a troca completa somente se nenhuma outra impressora do KÔMA depender
 do PC antigo. O sistema bloqueia o desligamento de um principal com mais
@@ -150,8 +159,8 @@ ou journal entre máquinas.
    instalação principal está sem comunicação. Estar offline, sozinho, **não**
    prova que o serviço parou, nem que a fila física está vazia.
 3. Conecte a impressora no PC novo, pareie com o restaurante correto e
-   confirme o equipamento local no Caixa. Solicite a manutenção autorizada
-   depois de conferir as precondições. O KÔMA recusa
+   confirme o equipamento. Na manutenção, confira os identificadores dos dois
+   computadores e confirme **Transferir para** o Windows escolhido. O KÔMA recusa
    trocar de computador se o antigo ainda aparece conectado, há trabalho
    aberto atribuído a ele, há ação local pendente ou o novo não informa
    uma impressora pronta para receber trabalhos.
