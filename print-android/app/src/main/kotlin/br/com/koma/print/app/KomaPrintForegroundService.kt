@@ -199,7 +199,7 @@ class KomaPrintForegroundService : Service() {
                             }
                             val hasActivity = outcome.claimedCount > 0 || outcome.failedJobId != null || outcome.executedCommandId != null
                             nextClaim = SystemClock.elapsedRealtime() + androidPrintClaimIntervalMs(
-                                sleepNextMs, wakeup?.signal?.available == true, hasActivity,
+                                sleepNextMs, wakeup?.signal?.available == true, hasActivity, outcome.printerDispatchable,
                             )
                         }
                     } catch (revoked: AgentRevokedException) {

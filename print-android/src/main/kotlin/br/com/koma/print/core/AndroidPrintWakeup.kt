@@ -152,5 +152,9 @@ class AndroidPrintWakeup(baseUrl: String, private val token: String) : Closeable
     }
 }
 
-fun androidPrintClaimIntervalMs(idleIntervalMs: Long, pushAvailable: Boolean, hasActivity: Boolean): Long =
-    if (pushAvailable && !hasActivity) 60_000L else idleIntervalMs
+fun androidPrintClaimIntervalMs(
+    idleIntervalMs: Long,
+    pushAvailable: Boolean,
+    hasActivity: Boolean,
+    printerDispatchable: Boolean = true,
+): Long = if (pushAvailable && !hasActivity && printerDispatchable) 60_000L else idleIntervalMs

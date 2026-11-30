@@ -22,6 +22,7 @@ class AndroidPrintWakeupTest {
         assertTrue(signal.await(1))
         assertFalse(signal.await(1))
         assertEquals(60_000L, androidPrintClaimIntervalMs(12_000, signal.available, false))
+        assertEquals(12_000L, androidPrintClaimIntervalMs(12_000, signal.available, false, printerDispatchable = false))
         assertEquals(450L, androidPrintClaimIntervalMs(450, signal.available, true))
         signal.disconnected()
         assertTrue(signal.await(1))
