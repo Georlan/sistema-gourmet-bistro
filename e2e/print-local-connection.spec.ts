@@ -230,6 +230,28 @@ for (const wrongTenant of [false, true]) {
   });
 }
 
+test('Android verified 1.4 setup sends only a temporary code and does not register on the web', async ({ page }) => {
+  test.skip(!process.env.KOMA_PRINT_ANDROID_PAIRING_E2E, 'requires a separately signed synthetic 1.4 manifest');
+  await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/145.0 Mobile', 5);
+  const { writes } = await setup(page, 'denied');
+  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
+    ...monitor, restaurante_id: 42,
+  } }));
+  await page.route('**/api/print-agents/android-pairing', route => route.fulfill({ json: {
+    restaurante_id: 42, restaurant_name: 'Loja de teste', code: 'synthetic_code_'.repeat(7),
+    expires_in: 300, agent_id: 'android-bt-' + 'a'.repeat(32),
+  } }));
+  await page.reload();
+  await expect(page.getByRole('link', { name: 'Baixar APK oficial' })).toBeVisible();
+  await page.getByRole('button', { name: 'Já instalei. Vincular celular' }).click();
+  const launch = page.getByRole('link', { name: 'Abrir KÔMA Print' });
+  await expect(launch).toHaveAttribute('href', /^intent:\/\/pair\?.*tenant=42.*code=synthetic_code_/);
+  expect(await launch.getAttribute('href')).not.toContain('agent_token');
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('synthetic_code_');
+  expect(writes.filter(url => url.includes('/print-agents/register'))).toHaveLength(0);
+  expect(writes.filter(url => url.endsWith('/print-agents/android-pairing'))).toHaveLength(1);
+});
+
 test('iPad with desktop user agent keeps the iOS guidance', async ({ page }) => {
   await emulatePrintDevice(page, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari/605.1.15', 5);
   await setup(page, 'denied');

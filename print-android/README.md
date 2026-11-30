@@ -82,6 +82,24 @@ Teste limpo, substituição sobre o APK anterior, Bluetooth e retorno da
 impressão após reinício são gates antes de liberar. Em fila ativa ou aceite
 incerto, aguarde e confira o papel antes de atualizar fora de turno.
 
+### Vínculo temporário (Android 1.4+)
+
+Após a promoção do APK oficial 1.4, o Caixa cria um código válido por cinco
+minutos, sem registrar dispositivo. O app consulta a loja e só cria o agente
+após a confirmação. Fechar ou cancelar antes de confirmar não deixa fila nem
+agente pendente. O primeiro celular que confirma consome o código; o mesmo
+aparelho pode repetir se perder a resposta, sem criar outra instalação. Não
+compartilhe esse link. O app já vinculado mantém sua configuração e não troca
+de loja automaticamente. O Caixa conserva o caminho antigo enquanto não houver
+um APK compatível oficialmente fixado. As instalações em uso não precisam
+refazer vínculo.
+
+Homologar antes de promover: cancelar, expirar, reafirmar em outro celular
+(recusa), perder a resposta e repetir no mesmo aparelho, permissão da loja
+correta, loja já com impressora principal e rede intermitente. Usar apenas loja
+e impressora de laboratório. O painel deve mostrar o celular só após receber
+seu sinal, não após gerar o link.
+
 Sobre o APK de CI: app-debug.apk é um build de teste. A assinatura debug
 pode mudar entre runners do GitHub e impedir atualização sobre outra build.
 Não desinstale um agente com trabalhos pendentes: reconcilie a fila antes de

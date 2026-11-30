@@ -15,6 +15,7 @@ class JdkPrintAgentHttpTransport(
     private val baseUrl: String,
     private val connectTimeoutMs: Int = 10_000,
     private val readTimeoutMs: Int = 25_000,
+    private val followRedirects: Boolean = true,
 ) : PrintAgentHttpTransport {
     override fun post(path: String, body: String, headers: Map<String, String>): HttpResponsePayload =
         request("POST", path, body, headers)
@@ -30,6 +31,7 @@ class JdkPrintAgentHttpTransport(
     ): HttpResponsePayload {
         val connection = URI.create(baseUrl.trimEnd('/') + path).toURL().openConnection() as HttpURLConnection
         return try {
+            connection.instanceFollowRedirects = followRedirects
             connection.requestMethod = method
             connection.connectTimeout = connectTimeoutMs
             connection.readTimeout = readTimeoutMs
@@ -58,6 +60,8 @@ data class CompleteBatchResponse(
     val confirmedJobIds: List<String>,
     val rejectedJobIds: List<String>,
 )
+
+class PairingRejectedException(val statusCode: Int) : RuntimeException()
 
 class AgentRevokedException(message: String, val statusCode: Int) : RuntimeException(message)
 
@@ -102,6 +106,26 @@ class KomaPrintAgentClient(
             restauranteId = MinimalJson.int(regRes.body, "restaurante_id"),
             agentToken = MinimalJson.string(regRes.body, "agent_token"),
         )
+    }
+
+    fun inspectAndroidPairing(restaurantId: Int, code: String): String {
+        val body = "{\"restaurante_id\":$restaurantId,\"code\":${jsonString(code)}}"
+        val result = transport.post("/api/print-agents/android-pairing/inspect", body)
+        if (result.statusCode !in 200..299) throw PairingRejectedException(result.statusCode)
+        check(MinimalJson.int(result.body, "restaurante_id") == restaurantId)
+        return MinimalJson.string(result.body, "restaurant_name")
+    }
+
+    fun redeemAndroidPairing(restaurantId: Int, code: String, proof: String): RegisteredAgentCredentials {
+        val body = "{\"restaurante_id\":$restaurantId,\"code\":${jsonString(code)},\"device_proof\":${jsonString(proof)}}"
+        val result = transport.post("/api/print-agents/android-pairing/redeem", body)
+        if (result.statusCode !in 200..299) throw PairingRejectedException(result.statusCode)
+        val tenant = MinimalJson.int(result.body, "restaurante_id")
+        val agentId = MinimalJson.string(result.body, "agent_id")
+        val token = MinimalJson.string(result.body, "agent_token")
+        val restaurantName = MinimalJson.string(result.body, "restaurant_name")
+        check(tenant == restaurantId && agentId.startsWith("android-bt-") && token.startsWith("koma_ag_"))
+        return RegisteredAgentCredentials(agentId, tenant, token, restaurantName)
     }
 
     fun heartbeat(printers: List<BluetoothPrinterDevice>): HeartbeatResponse {

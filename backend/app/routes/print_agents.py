@@ -1,5 +1,6 @@
 import datetime
 import hashlib
+import hmac
 import ipaddress
 import json
 import logging
@@ -18,9 +19,10 @@ from fastapi import (
     Header,
     Query,
     Request,
+    Response,
     status,
 )
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import and_, case, false, func, or_, select, text, update
 from sqlalchemy.orm import Session
 
@@ -34,6 +36,7 @@ from ..database import (
     bind_session_to_tenant,
     get_db,
     current_restaurante_id,
+    tenant_session_scope,
 )
 from ..models import PrintJob, PrintAgentToken, Restaurante, Usuario
 from ..security import ensure_permission, get_current_user, require_permission
@@ -44,6 +47,7 @@ from ..services.printing import (
     lock_explicit_reprint_request,
 )
 from ..services.print_monitor_events import queue_print_monitor_update
+from ..services import print_android_pairing
 from .print_request_identity import PrintActionKey
 from ..websocket_manager import manager
 from ..timezone_utils import OPERATIONAL_TIMEZONE
@@ -2740,14 +2744,113 @@ def register_agent(
     if not rest_id:
         raise HTTPException(status_code=400, detail="Restaurante não selecionado")
 
-    requested_agent_id = req.agent_id.strip()
+    return _register_print_agent(db, rest_id, req.agent_id, requested_primary=req.is_primary)
+
+
+class AndroidPairingCodeRequest(BaseModel):
+    restaurante_id: int = Field(strict=True, ge=1, le=2147483647)
+    code: SecretStr = Field(repr=False)
+
+
+class RedeemAndroidPairingRequest(AndroidPairingCodeRequest):
+    device_proof: SecretStr = Field(repr=False)
+
+
+def _invalid_android_pairing():
+    return HTTPException(status_code=410, detail="Vínculo expirou ou não está disponível. Volte ao Caixa.")
+
+
+def _verified_android_pairing(req: AndroidPairingCodeRequest):
+    code = req.code.get_secret_value()
+    context_id = current_restaurante_id.get()
+    if not 40 <= len(code) <= 1500 or (context_id is not None and context_id != req.restaurante_id):
+        raise _invalid_android_pairing()
+    grant = print_android_pairing.decode_grant(code, req.restaurante_id)
+    if grant is None:
+        raise _invalid_android_pairing()
+    return grant
+
+
+@router.post("/android-pairing")
+def issue_android_pairing(
+    response: Response,
+    current_user: Usuario = Depends(require_permission("impressao:administrar")),
+    db: Session = Depends(get_db),
+):
+    rest_id = current_restaurante_id.get()
+    # Do not delegate privileged access from virtual support or another tenant.
+    if not rest_id or current_user.restaurante_id != rest_id or current_user.removed_at is not None:
+        raise HTTPException(status_code=403, detail="Vincule pelo Caixa da própria loja.")
+    name = db.query(Restaurante.nome).filter(Restaurante.id == rest_id).scalar()
+    if name is None:
+        raise HTTPException(status_code=404, detail="Loja não encontrada.")
+    code, agent_id = print_android_pairing.issue_grant(rest_id, str(current_user.id))
+    response.headers["Cache-Control"] = "no-store"
+    return {"code": code, "agent_id": agent_id, "restaurante_id": rest_id,
+            "restaurant_name": name, "expires_in": print_android_pairing.TTL_SECONDS}
+
+
+@router.post("/android-pairing/inspect")
+def inspect_android_pairing(req: AndroidPairingCodeRequest, response: Response, db: Session = Depends(get_db)):
+    _verified_android_pairing(req)
+    with tenant_session_scope(db, req.restaurante_id):
+        name = db.query(Restaurante.nome).filter(Restaurante.id == req.restaurante_id).scalar()
+        if name is None:
+            raise _invalid_android_pairing()
+        response.headers["Cache-Control"] = "no-store"
+        return {"restaurante_id": req.restaurante_id, "restaurant_name": name}
+
+
+@router.post("/android-pairing/redeem")
+def redeem_android_pairing(req: RedeemAndroidPairingRequest, response: Response, db: Session = Depends(get_db)):
+    code, proof = req.code.get_secret_value(), req.device_proof.get_secret_value()
+    if not print_android_pairing.PROOF.fullmatch(proof):
+        raise _invalid_android_pairing()
+    user_id, agent_id = _verified_android_pairing(req)
+    response.headers["Cache-Control"] = "no-store"
+    # Verify signature before selecting any tenant or querying the database.
+    with tenant_session_scope(db, req.restaurante_id):
+        actor = db.query(Usuario).filter(
+            Usuario.id == user_id, Usuario.restaurante_id == req.restaurante_id,
+            Usuario.removed_at.is_(None),
+        ).one_or_none()
+        try:
+            ensure_permission(actor, "impressao:administrar")
+        except HTTPException:
+            raise _invalid_android_pairing() from None
+
+        _lock_print_agent_admin(db, req.restaurante_id)
+        # A grant might expire while waiting for the database lock.
+        if print_android_pairing.decode_grant(code, req.restaurante_id) is None:
+            raise _invalid_android_pairing()
+        raw_token = print_android_pairing.device_token(code, proof)
+        existing = db.query(PrintAgentToken).filter_by(restaurante_id=req.restaurante_id, agent_id=agent_id).one_or_none()
+        if existing is not None:
+            if not existing.ativo or not hmac.compare_digest(existing.token_hash, hash_token(raw_token)):
+                raise _invalid_android_pairing()
+            # The same device can recover a lost response, not create another agent.
+            return _print_agent_registration_result(db, req.restaurante_id, agent_id, raw_token, bool(existing.is_primary))
+        return _register_print_agent(db, req.restaurante_id, agent_id, pairing_token=raw_token)
+
+
+def _print_agent_registration_result(db: Session, rest_id: int, agent_id: str, raw_token: str, primary: bool) -> dict:
+    name = db.query(Restaurante.nome).filter(Restaurante.id == rest_id).scalar()
+    return {"status": "registered", "agent_id": agent_id, "restaurante_id": rest_id,
+            "agent_token": raw_token, "is_primary": primary, "restaurant_name": (name or "").strip() or "Restaurante KÔMA"}
+
+
+def _register_print_agent(
+    db: Session, rest_id: int, requested_agent_id: str, *, requested_primary: bool = False, pairing_token: str | None = None,
+) -> dict:
+    requested_agent_id = requested_agent_id.strip()
     if not requested_agent_id:
         raise HTTPException(status_code=400, detail="agent_id é obrigatório")
 
     # Serializa somente novos pareamentos do mesmo restaurante. Sem isso,
     # registros simultâneos poderiam escolher o mesmo agent_id e ambos
     # se declarar principais. Não bloqueia heartbeat/claim nem outros tenants.
-    _lock_print_agent_admin(db, rest_id)
+    if pairing_token is None:
+        _lock_print_agent_admin(db, rest_id)
 
     existing = db.query(PrintAgentToken).filter(
         PrintAgentToken.restaurante_id == rest_id,
@@ -2760,6 +2863,8 @@ def register_agent(
     # o pareamento local, preservando o token/hash e o papel da instalação antiga.
     agent_id_clean = requested_agent_id
     if existing is not None:
+        if pairing_token is not None:
+            raise HTTPException(status_code=409, detail="Vínculo já utilizado.")
         for _ in range(8):
             suffix = secrets.token_urlsafe(9)
             candidate = f"{requested_agent_id[:200 - len(suffix) - 1]}-{suffix}"
@@ -2795,7 +2900,7 @@ def register_agent(
         active_agents[0].is_primary = True
 
     make_primary = len(active_agents) == 0
-    if req.is_primary and not make_primary:
+    if requested_primary and not make_primary:
         log.info(
             "print_agent_registration_primary_request_ignored restaurante=%s "
             "agent=%s; use explicit /set-primary to switch",
@@ -2803,7 +2908,7 @@ def register_agent(
             agent_id_clean,
         )
 
-    raw_token = f"koma_ag_{secrets.token_urlsafe(32)}"
+    raw_token = pairing_token or f"koma_ag_{secrets.token_urlsafe(32)}"
     token_h = hash_token(raw_token)
     new_token = PrintAgentToken(
         restaurante_id=rest_id,
@@ -2823,21 +2928,7 @@ def register_agent(
         restaurante_id=int(rest_id),
     )
 
-    restaurant_name = (
-        db.query(Restaurante.nome)
-        .filter(Restaurante.id == rest_id)
-        .scalar()
-        or ""
-    ).strip() or "Restaurante KÔMA"
-
-    return {
-        "status": "registered",
-        "agent_id": agent_id_clean,
-        "restaurante_id": rest_id,
-        "agent_token": raw_token,
-        "is_primary": make_primary,
-        "restaurant_name": restaurant_name,
-    }
+    return _print_agent_registration_result(db, rest_id, agent_id_clean, raw_token, make_primary)
 
 
 @router.post("/set-primary", summary="Definir agente de impressão principal")

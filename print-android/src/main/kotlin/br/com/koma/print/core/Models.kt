@@ -189,4 +189,5 @@ data class RegisteredAgentCredentials(
     val agentId: String,
     val restauranteId: Int,
     val agentToken: String,
+    val restaurantName: String = "Restaurante KÔMA",
 )
