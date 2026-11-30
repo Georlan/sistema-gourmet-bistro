@@ -77,7 +77,12 @@ publique o APK com o nome e a tag exatos do manifesto no repositório separado
 `Georlan/koma-print-distribution`. Somente então configure as três variáveis
 `VITE_KOMA_PRINT_ANDROID_*` com a chave pública de metadados, envelope e
 certificado público correto. Sem manifesto verificado, o Caixa não oferece
-arquivo. Nunca substitua uma chave de distribuição só para passar o build.
+arquivo, exceto quando o build usa a release pública fixada e revisada em
+`src/components/printing/androidPrintPublishedRelease.json`. Se qualquer variável
+de ambiente de override estiver presente, todas as três devem ser válidas;
+não combinar override parcial com o pin. Atualizar o pin apenas depois de
+verificar os ativos da release publicada. Nunca substitua uma chave de
+distribuição só para passar o build.
 Teste limpo, substituição sobre o APK anterior, Bluetooth e retorno da
 impressão após reinício são gates antes de liberar. Em fila ativa ou aceite
 incerto, aguarde e confira o papel antes de atualizar fora de turno.
@@ -92,7 +97,11 @@ aparelho pode repetir se perder a resposta, sem criar outra instalação. Não
 compartilhe esse link. O app já vinculado mantém sua configuração e não troca
 de loja automaticamente. O Caixa conserva o caminho antigo enquanto não houver
 um APK compatível oficialmente fixado. As instalações em uso não precisam
-refazer vínculo.
+refazer vínculo. Um novo vínculo só fica disponível após validar a release
+oficial; o Caixa não cria mais uma instalação legada como alternativa. O
+passo de teste só aparece após receber os dados deste aparelho e detectar
+que a térmica selecionada pode receber um trabalho. Envio por Bluetooth
+não comprova que houve papel; confira a primeira via.
 
 Homologar antes de promover: cancelar, expirar, reafirmar em outro celular
 (recusa), perder a resposta e repetir no mesmo aparelho, permissão da loja

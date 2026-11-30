@@ -1283,7 +1283,7 @@ function ScopedPrintMonitorPanel({
                   Conectar impressora
                 </button>
               )}
-              {onTestPrint && localAgentId && hasDispatchablePrinter && (
+              {!isAndroidClient && onTestPrint && localAgentId && hasDispatchablePrinter && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1311,11 +1311,15 @@ function ScopedPrintMonitorPanel({
             </div>
           </div>
           {isAndroidClient && <AndroidPrintSetup
+            key={monitorData?.restaurante_id ?? 'unidentified'}
             apiBaseUrl={apiBaseUrl}
             authHeaders={authHeaders}
             restaurantId={monitorData?.restaurante_id}
             paired={Boolean(localAgentId)}
             online={hasOnlineAgent}
+            printerReady={hasFreshPrinterDiagnostics && hasDispatchablePrinter}
+            onTestPrint={localAgentId && onTestPrint ? () => { void onTestPrint(localAgentId); } : undefined}
+            testInProgress={testInProgress}
             installedVersion={localAgents.find(agent => agent.agent_id === localAgentId)?.printer_diagnostics?.agent_version}
           />}
           {isWindowsClient && <WindowsPrintDownload
