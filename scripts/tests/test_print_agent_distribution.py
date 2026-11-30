@@ -4,6 +4,8 @@ import subprocess
 import sys
 from zipfile import ZipFile
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -100,7 +102,8 @@ def test_public_publisher_is_manual_and_never_pushes_private_source():
     assert "git push" not in publish
 
 
-def test_windows_release_manifest_binds_actual_bundle_to_version_and_source(tmp_path):
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"], ids=["lf", "windows-crlf"])
+def test_windows_release_manifest_binds_actual_bundle_to_version_and_source(tmp_path, newline):
     import base64
     import hashlib
     import json
@@ -112,6 +115,16 @@ def test_windows_release_manifest_binds_actual_bundle_to_version_and_source(tmp_
         pytest.skip("Requires openssl for test-only signing")
     bundle = tmp_path / "KOMA-print-agent.zip"
     runpy.run_path(str(ROOT / "scripts/package_print_agent.py"))["build_bundle"](bundle)
+    repacked = tmp_path / "repacked.zip"
+    api_path = "print-agent/api_client.py"
+    with ZipFile(bundle) as source_bundle, ZipFile(repacked, "w") as checked_out_bundle:
+        for item in source_bundle.infolist():
+            data = source_bundle.read(item)
+            if item.filename == api_path:
+                data = newline.join(data.splitlines()) + newline
+                assert b'AGENT_VERSION = "' in data and newline in data
+            checked_out_bundle.writestr(item, data)
+    repacked.replace(bundle)
     private = tmp_path / "test-signing.key"
     public = tmp_path / "test-signing-public.pem"
     subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(private)],
