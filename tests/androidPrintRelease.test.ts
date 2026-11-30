@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { verifyAndroidRelease, androidPrintDownloadUrl, androidPrintUpdateAvailable, verifyAndroidApk } from '../src/components/printing/androidPrintRelease';
+import { resolveAndroidPrintRelease, verifyAndroidRelease, androidPrintDownloadUrl, androidPrintUpdateAvailable, verifyAndroidApk } from '../src/components/printing/androidPrintRelease';
+
+import official from '../src/components/printing/androidPrintPublishedRelease.json';
 
 const pair = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const key = pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
@@ -33,4 +35,14 @@ test('Android update never recommends downgrades or reinstalling a known current
   assert.equal(androidPrintUpdateAvailable('1.3.0-android', '1.3.0'), false);
   assert.equal(androidPrintUpdateAvailable('1.10.0-android', '1.3.0'), false);
   assert.equal(androidPrintUpdateAvailable(undefined, '1.3.0'), null);
+});
+
+test('the packaged Android release is signed and environment overrides fail closed', async () => {
+  const r = await resolveAndroidPrintRelease([], official);
+  assert.ok(r);
+  assert.equal(r.certificate_sha256, official.certificate);
+  assert.match(androidPrintDownloadUrl(r), /print-android-[0-9]+-[a-f0-9]{12}\/KOMA-Print-Android\.apk$/);
+  assert.equal(await resolveAndroidPrintRelease([key], official), null);
+  assert.equal(await resolveAndroidPrintRelease(['', '', ''], official), null);
+  assert.ok(await resolveAndroidPrintRelease([key, signed(payload), cert], official));
 });

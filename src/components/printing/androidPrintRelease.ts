@@ -29,6 +29,16 @@ export async function verifyAndroidRelease(publicKey?: string, envelope?: string
   }
 }
 
+/** Ignore the packaged pin if any deployment override is supplied. Partial overrides fail closed. */
+export function resolveAndroidPrintRelease(
+  inputs: readonly [key?: string, envelope?: string, certificate?: string],
+  published: { publicKey: string; envelope: { payload: string; signature: string }; certificate: string },
+): Promise<AndroidRelease | null> {
+  return inputs.some(value => value !== undefined)
+    ? verifyAndroidRelease(...inputs)
+    : verifyAndroidRelease(published.publicKey, JSON.stringify(published.envelope), published.certificate);
+}
+
 export function androidPrintDownloadUrl(release: AndroidRelease): string {
   return `https://github.com/${repository}/releases/download/${release.tag}/${asset}`;
 }
