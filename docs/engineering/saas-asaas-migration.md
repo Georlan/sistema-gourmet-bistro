@@ -115,7 +115,33 @@ provedores que já emitiram cobranças.
    serviço até concluir os pagamentos abertos. Revalidar aceite, Meu Plano,
    financeiro e Pix do cardápio antes de reabrir a oferta.
 
-## 5. Fontes oficiais consultadas
+## 5. Evidência e critérios de homologação Pix
+
+| Verificação | Estado em 30/11/2026 |
+| --- | --- |
+| Disponibilidade da chave Pix da recebedora | Chave aleatória cadastrada e disponível no painel Sandbox. |
+| QR dinâmico de fatura | Fatura sintética de R$ 5,00 emitida pelo painel Sandbox com notificações desligadas. A fatura mostrou QR Pix e código Copia e Cola. |
+| Estorno no provedor | Estorno sintético anterior de R$ 79,90 autorizado no Sandbox. A linha passou por Em progresso e chegou a Concluído no painel. |
+| Pagamento pelo QR e conciliação | Pendente. A segunda conta ainda precisa ser criada e autenticada. O verificador existente confirma cobrança pelo endpoint de simulação, sem débito por QR em outra conta. |
+
+Para o ensaio entre contas, usar contas Sandbox distintas e comprovar o saldo
+fictício da pagadora antes do pagamento. A documentação do Asaas usa QR
+estático como referência do fluxo entre contas. Registrar em separado o
+teste do QR dinâmico da fatura e o teste do QR estático, caso necessário para
+diagnóstico. A aprovação do QR estático não comprova a liquidação da fatura
+SaaS pelo QR dinâmico.
+
+Para concluir a homologação de fatura, comparar valor e referência da mesma
+cobrança nos dois lados, comprovar débito na pagadora e crédito na recebedora,
+observar a transição autoritativa de status e verificar o webhook no backend
+isolado. Registrar o resultado com identificadores de teste e horários, sem
+incluir chave de API, token de webhook, documentos pessoais ou código Pix no
+repositório. Produção e contas bancárias reais ficam fora do ensaio.
+
+- https://docs.asaas.com/docs/testar-pagamento-de-qrcodes-pix
+- https://docs.asaas.com/docs/como-adicionar-dinheiro-para-testes
+
+## 6. Fontes oficiais consultadas
 
 - https://docs.asaas.com/reference/criar-nova-cobranca
 - https://docs.asaas.com/reference/criar-nova-assinatura
