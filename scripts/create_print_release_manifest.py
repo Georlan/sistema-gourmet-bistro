@@ -22,7 +22,9 @@ def create_manifest(bundle: Path, repository: str, tag: str, source_sha: str, si
     with ZipFile(bundle) as archive:
         if archive.testzip() is not None:
             raise ValueError("Corrupted package")
-        content = archive.read("print-agent/api_client.py").decode()
+        # A Windows checkout can store CRLF in the ZIP; normalize only the
+        # text used to parse the version, never the bytes bound by the digest.
+        content = archive.read("print-agent/api_client.py").decode().replace("\r\n", "\n")
         match = re.search(r'^AGENT_VERSION = "(20\d{2}\.\d{2}\.\d{2}\.\d+)"$', content, re.MULTILINE)
         if not match:
             raise ValueError("Agent version unavailable")
