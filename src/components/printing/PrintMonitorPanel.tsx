@@ -1,3 +1,4 @@
+import { canReplaceSource, readyReplacement, confirmComputerReplacement, confirmedReplacement, transferComputerPrimary } from './computerReplacement';
 import { useIdleReconciliation } from '../caixa/realtime/useIdleReconciliation';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
@@ -976,53 +977,24 @@ function ScopedPrintMonitorPanel({
   // A new monitor snapshot is required after every attempt, including a lost response.
   const [attemptedSnapshot, setAttemptedSnapshot] = useState<PrintMonitorResponse | null>(null);
   const transferInFlight = useRef(false);
-  const isWindowsAgent = (agent: PrintAgentHealth) =>
-    agent.printer_diagnostics?.platform?.toLowerCase() === 'windows'
-    || agent.printer_diagnostics?.adapter?.toLowerCase() === 'windows';
   const replacementCandidates = restaurantPrimary && monitorData?.restaurante_id
-    && !restaurantPrimary.online && isWindowsAgent(restaurantPrimary)
-    && restaurantPrimary.has_multiple_print_queues === false && !restaurantPrimary.pending_command
-    && isOperationalPrintSession()
-    ? monitorData.agents.filter(agent => agent.agent_id !== restaurantPrimary.agent_id
-      && isWindowsAgent(agent) && agent.online && agent.diagnostics_fresh && agent.printer_ready
-      && !agent.pending_command)
+    && canReplaceSource(restaurantPrimary) && isOperationalPrintSession()
+    ? monitorData.agents.filter(agent => agent.agent_id !== restaurantPrimary.agent_id && readyReplacement(agent))
     : [];
 
   const transferComputer = async (targetId: string) => {
     if (!monitorData || !restaurantPrimary || !replacementCandidates.some(agent => agent.agent_id === targetId)
       || error || transferInFlight.current || attemptedSnapshot === monitorData) return;
     const previousId = restaurantPrimary.agent_id;
-    if (!window.confirm(
-      `Trocar ${previousId} por ${targetId}?\n\n`
-      + 'Confirme que o agente antigo está parado, que a fila do Windows antigo foi conferida '
-      + 'e que nenhuma outra rota ou impressora depende dele.\n\n'
-      + `Há ${monitorData.summary.pending} via(s) pendente(s). Confira com a cozinha quais já saíram. `
-      + 'Confirmar revoga o vínculo antigo e libera a fila para o novo computador.',
-    )) return;
+    if (!confirmComputerReplacement(previousId, targetId, monitorData.summary.pending)) return;
 
     transferInFlight.current = true;
     setSettingPrimaryAgentId(targetId);
     setActionMessage('');
     setActionSuccessful(null);
     try {
-      const response = await fetch(`${apiBaseUrl}/api/print-agents/transfer-primary`, {
-        method: 'POST',
-        headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          previous_agent_id: previousId,
-          agent_id: targetId,
-          old_agent_stopped_and_queue_checked: true,
-          no_other_print_routes_on_previous_agent: true,
-        }),
-        signal: AbortSignal.timeout(10_000),
-      });
-      const data = await response.json().catch(() => null);
+      await transferComputerPrimary(apiBaseUrl, authHeaders, monitorData.restaurante_id, previousId, targetId);
       if (activeScopeRef.current !== connectionScope) return;
-      if (!response.ok || data?.status !== 'transferred' || data.primary_agent_id !== targetId
-        || data.restaurante_id !== monitorData.restaurante_id) {
-        throw new Error(!response.ok && response.status < 500 && typeof data?.detail === 'string'
-          ? data.detail : 'Resposta inconclusiva. Confira o principal e a fila antes de tentar novamente.');
-      }
       setActionSuccessful(true);
       setActionMessage(`Vínculo transferido para ${targetId}. Acompanhe a fila e confirme a saída no papel com a cozinha.`);
     } catch (cause) {
@@ -1038,10 +1010,7 @@ function ScopedPrintMonitorPanel({
         if (activeScopeRef.current !== connectionScope) return;
         const updated = latestValidMonitorRef.current;
         if (updated && updated !== priorSnapshot && updated.restaurante_id === monitorData.restaurante_id
-          && updated.summary.primary_agent_id === targetId
-          && updated.agents.filter(agent => agent.is_primary).length === 1
-          && updated.agents.some(agent => agent.agent_id === targetId && agent.is_primary)
-          && !updated.agents.some(agent => agent.agent_id === previousId)) {
+          && confirmedReplacement(updated, previousId, targetId)) {
           setActionSuccessful(true);
           setActionMessage(`Principal confirmado: ${targetId}. O vínculo antigo está inativo. Confira a fila e a saída no papel.`);
         }
