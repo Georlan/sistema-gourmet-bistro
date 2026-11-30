@@ -122,7 +122,8 @@ provedores que já emitiram cobranças.
 | Disponibilidade da chave Pix da recebedora | Chave aleatória cadastrada e disponível no painel Sandbox. |
 | QR dinâmico de fatura | Fatura sintética de R$ 5,00 emitida pelo painel Sandbox com notificações desligadas. A fatura mostrou QR Pix e código Copia e Cola. |
 | Estorno no provedor | Estorno sintético anterior de R$ 79,90 autorizado no Sandbox. A linha passou por Em progresso e chegou a Concluído no painel. |
-| Pagamento pelo QR e conciliação | Pendente. A segunda conta ainda precisa ser criada e autenticada. O verificador existente confirma cobrança pelo endpoint de simulação, sem débito por QR em outra conta. |
+| Pagamento por QR dinâmico entre contas | Homologado no Asaas Sandbox. A pagadora partiu de R$ 14,01 de saldo fictício e pagou R$ 5,00 pelo Copia e Cola. O painel confirmou sucesso e saldo de R$ 9,01. A fatura da recebedora passou para Recebida, com R$ 5,00 pagos. |
+| Conciliação no backend KÔMA do mesmo Pix | Pendente. A fatura deste ensaio foi criada no painel do Asaas. O teste comprova débito e recebimento no provedor. Para fechar o fluxo KÔMA, emitir pelo backend isolado e verificar o webhook, o estado local e o registro bruto, tarifa e líquido da mesma fatura. |
 
 Para o ensaio entre contas, usar contas Sandbox distintas e comprovar o saldo
 fictício da pagadora antes do pagamento. A documentação do Asaas usa QR
