@@ -97,7 +97,11 @@ aparelho pode repetir se perder a resposta, sem criar outra instalação. Não
 compartilhe esse link. O app já vinculado mantém sua configuração e não troca
 de loja automaticamente. O Caixa conserva o caminho antigo enquanto não houver
 um APK compatível oficialmente fixado. As instalações em uso não precisam
-refazer vínculo.
+refazer vínculo. Um novo vínculo só fica disponível após validar a release
+oficial; o Caixa não cria mais uma instalação legada como alternativa. O
+passo de teste só aparece após receber os dados deste aparelho e detectar
+que a térmica selecionada pode receber um trabalho. Envio por Bluetooth
+não comprova que houve papel; confira a primeira via.
 
 Homologar antes de promover: cancelar, expirar, reafirmar em outro celular
 (recusa), perder a resposta e repetir no mesmo aparelho, permissão da loja
