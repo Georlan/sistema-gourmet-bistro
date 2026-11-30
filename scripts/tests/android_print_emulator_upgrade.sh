@@ -5,7 +5,19 @@ set -euo pipefail
 work="$(mktemp -d)"
 adb_bin="$ANDROID_HOME/platform-tools/adb"
 test -x "$adb_bin"
-trap '"$adb_bin" -s emulator-5574 emu kill >/dev/null 2>&1 || true; rm -rf -- "$work"' EXIT
+serial=emulator-5554
+emulator_pid=
+cleanup() {
+  local rc=$?
+  if [[ "$rc" != 0 ]]; then
+    "$adb_bin" devices -l || true
+    [[ ! -f "$work/emulator.log" ]] || tail -150 "$work/emulator.log"
+  fi
+  "$adb_bin" -s "$serial" emu kill >/dev/null 2>&1 || true
+  [[ -z "$emulator_pid" ]] || kill "$emulator_pid" 2>/dev/null || true
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
 prior=android-prior/print-android/app/build/outputs/apk/debug/app-debug.apk
 candidate=print-android/app/build/outputs/apk/debug/app-debug.apk
 tools="$ANDROID_HOME/build-tools/36.0.0"
@@ -18,14 +30,22 @@ read_cert() { "$tools/apksigner" verify --print-certs "$1" | sed -n 's/Signer #1
 cert="$(read_cert "$prior")"
 [[ "${#cert}" == 64 && "$cert" == "$(read_cert "$candidate")" ]]
 printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n koma-print-lab -k 'system-images;android-35;google_apis;x86_64' --force
-"$ANDROID_HOME/emulator/emulator" -avd koma-print-lab -port 5574 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect >"$work/emulator.log" 2>&1 &
-adbcmd() { "$adb_bin" -s emulator-5574 "$@"; }
-timeout 90 "$adb_bin" -s emulator-5574 wait-for-device
-for _ in {1..90}; do
-  [[ "$(adbcmd shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break
+emulator_bin="$ANDROID_HOME/emulator/emulator"
+"$emulator_bin" -accel-check
+"$adb_bin" start-server
+"$emulator_bin" -avd koma-print-lab -port 5554 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -cores 2 -memory 2048 >"$work/emulator.log" 2>&1 &
+emulator_pid=$!
+adbcmd() { "$adb_bin" -s "$serial" "$@"; }
+ready=0
+for _ in {1..120}; do
+  kill -0 "$emulator_pid" || break
+  if [[ "$(timeout 5 "$adb_bin" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
+    ready=1
+    break
+  fi
   sleep 2
 done
-[[ "$(adbcmd shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || { cat "$work/emulator.log"; exit 1; }
+[[ "$ready" == 1 ]] || { echo "Android emulator did not boot"; exit 1; }
 # Never launch against production. Stored preferences and journal are QA sentinels and keep auto-start disabled.
 adbcmd shell cmd connectivity airplane-mode enable
 adbcmd install -t "$prior"
