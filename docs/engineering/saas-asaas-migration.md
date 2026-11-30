@@ -33,6 +33,10 @@ Data da última atualização: 29/11/2026. Escopo: cobrança da assinatura da pl
 - Preço Pix ofertado sem acréscimo, custo de produção desconhecido. O Sandbox registrou R$ 0,99 no ensaio anterior. Tarifa desconhecida gera estimativa de taxa e líquido indisponível, sem estimar contribuição zero. Não habilitar modalidades adicionais pela existência de uma simulação.
 - Em produção, manter o Asaas desligado até QR, pagamento real entre contas Sandbox, estorno final e reconciliação sem webhook homologados. Se precisar reverter, desligar a autoemissão, retirar a allowlist e preservar os callbacks/consultas das faturas já emitidas antes de retomar qualquer meio de cobrança.
 
+## V5.2 — tarifa de referência comercial
+
+O checkout e o simulador usam tarifas padrão. A promoção vigente pode reduzir custo e aumentar líquido estimado, com o total e as parcelas preservados. As regras continuam versionadas em código. Alteração de catálogo por Super Admin e snapshot de novas ofertas diferenciadas ainda dependem de implementação e validação, com preservação dos aceites existentes.
+
 ## 2. Descomissionamento do Mercado Pago para Assinaturas SaaS
 
 ### Removido / desativado para novas assinaturas

@@ -48,7 +48,7 @@ class FeeScheduleRule:
     verification: Literal["account_observed", "unverified"] = "account_observed"
 
 
-FEE_CATALOG_VERSION = "2026-11-asaas-v2"
+FEE_CATALOG_VERSION = "2026-11-asaas-v3"
 
 # Referência comercial Asaas (conta KÔMA em 29/11/2026 + fallback padrão após 28/02/2027).
 # Tarifas promocionais nunca são tratadas como constantes permanentes.
@@ -255,11 +255,13 @@ def resolve_fee_rule(
     installments: int = 1,
     provider: str = "asaas",
     as_of: dt.date | None = None,
+    standard_reference: bool = False,
 ) -> FeeScheduleRule:
     ref_date = as_of or dt.datetime.now(ZoneInfo("America/Fortaleza")).date()
     clean_method = method.strip().lower()
     clean_cycle = "annual" if cycle.strip().lower() in {"annual", "anual"} else "monthly"
 
+    future_standard = []
     for rule in FEE_SCHEDULE_RULES:
         if rule.provider != provider or rule.method != clean_method:
             continue
@@ -267,11 +269,18 @@ def resolve_fee_rule(
             continue
         if not (rule.installments_min <= installments <= rule.installments_max):
             continue
+        if standard_reference and rule.is_promotional:
+            continue
         if ref_date < rule.effective_from:
+            if standard_reference:
+                future_standard.append(rule)
             continue
         if rule.effective_until is not None and ref_date > rule.effective_until:
             continue
         return rule
+
+    if future_standard:
+        return min(future_standard, key=lambda rule: rule.effective_from)
 
     raise ValueError(
         f"Regra de tarifa não cadastrada para provider={provider}, method={clean_method}, cycle={clean_cycle}, installments={installments}."
@@ -437,7 +446,10 @@ def build_checkout_payment_options(
     options: list[dict[str, Any]] = []
     pix_reference_total = base_net
     for method, label, installments, description in specs:
-        rule = resolve_fee_rule(method=method, cycle=clean_cycle, installments=installments, as_of=as_of)
+        rule = resolve_fee_rule(
+            method=method, cycle=clean_cycle, installments=installments,
+            as_of=as_of, standard_reference=True,
+        )
         quote = calculate_final_price(
             net_desired=base_net,
             rule=rule,

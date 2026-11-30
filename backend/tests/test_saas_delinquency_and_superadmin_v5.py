@@ -307,5 +307,11 @@ def test_super_admin_pricing_simulation_is_read_only_and_keeps_unknown_pix_fee()
         result = card.json()
         assert sum(map(Decimal, result["installments"])) == Decimal(result["total"])
         assert result["feeAbsorbedEstimate"] == "0.00"
+        promote = client.get(endpoint, params={"plan": "pocket", "cycle": "annual", "method": "credit_card", "installments": 11, "absorption": "0", "fee_period": "promotional"})
+        assert promote.status_code == 200
+        comparison = promote.json()
+        assert comparison["total"] == result["total"]
+        assert comparison["installments"] == result["installments"]
+        assert Decimal(comparison["effectiveGatewayFeeEstimate"]) <= Decimal(result["gatewayFeeEstimate"])
         wrong = client.get(endpoint, params={"plan": "pocket", "cycle": "monthly", "method": "boleto", "installments": 2})
         assert wrong.status_code == 422

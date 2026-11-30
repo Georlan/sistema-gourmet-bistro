@@ -263,8 +263,12 @@ def test_provider_fee_verification_and_exact_annual_installments():
             for option in build_checkout_payment_options(plan_id=plan, billing_cycle="annual", as_of=day)["options"]:
                 assert sum(map(Decimal, option["installmentAmounts"])) == Decimal(option["totalAmount"])
                 if option["method"] != "pix":
-                    assert option["isPromotionalFee"] == (day.month == 2)
+                    assert option["isPromotionalFee"] is False
                     assert option["available"] is False
+    for day in (dt.date(2027, 2, 28), dt.date(2027, 3, 1)):
+        options = build_checkout_payment_options(plan_id="pocket", as_of=day)["options"]
+        boleto = next(option for option in options if option["method"] == "boleto")
+        assert boleto["totalAmount"] == "101.49"
     annual_card = resolve_fee_rule(method="credit_card", cycle="annual", installments=12, as_of=dt.date(2027, 3, 1))
     partial = replace(annual_card, absorption_policy="partial", partial_absorption_share=Decimal("0.50"),
                       fixed_fee_incidence="per_installment")

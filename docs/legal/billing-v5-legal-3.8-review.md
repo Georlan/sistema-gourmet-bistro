@@ -45,3 +45,7 @@ Pendências que exigem validação expressa de advogado/contador antes da public
 | **B14-02** | Formalização jurídica da Legal 3.8 (remoção textual final de referências MP SaaS, inclusão do Asaas no DPA/Suboperadores e cláusulas de Lei 13.455/2017 e Pix Automático). | Advogado + Fundador | Aprovar minuta antes de gerar nova `LEGAL_VERSION = '3.8'` e respectivo `LEGAL_SOURCE_COMMIT`/`BLOB_SHA`. |
 | **B14-03** | Enquadramento jurídico de pessoa física prestadora (`KOMA_LEGAL_PROVIDER_TAX_ID` CPF) vs. transição societária para CNPJ e impacto na NFSe/recebimento no Asaas. | Contador / Advogado | Validar limite de receita/emissão fiscal e eventual alteração de titularidade no Asaas antes de escalar base paga. |
 | **B14-04** | Regra final de transição de tenants históricos sem aceite V4/V5 (`ID 1`, `ID 6`, `ID 7`, `ID 8`, `ID 9`), preservando 30/11/2026 integralmente como dia gratuito no cenário informado para o ID 6. A primeira cobrança seria elegível a partir de 01/12/2026 às 00h de Fortaleza, condicionada à prova contratual, às validações e à autorização específica do fundador. | Fundador | Autorizar por escrito o cenário escolhido antes de aplicar `regularize_commercial_tenant.py` e ativar emissão real. |
+
+### Política comercial para validação
+
+Usar referência padrão na formação da oferta e registrar separadamente tarifa efetiva. Promoção do provedor altera a estimativa de custo, mantendo valor e parcelas aceitos. A coexistência entre Pix por ciclo, cartão recorrente e Pix Automático depende de homologação e de aceite da modalidade aplicável.

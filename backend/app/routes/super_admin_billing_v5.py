@@ -55,8 +55,11 @@ def super_admin_billing_pricing_simulation(
         raise HTTPException(422, "Parcelas são simuladas apenas em cartão anual.")
     try:
         rule = resolve_fee_rule(
-            method=method, cycle=cycle, installments=installments,
-            as_of=dt.date(2027, 2, 28) if fee_period == "promotional" else dt.date(2027, 3, 1),
+            method=method, cycle=cycle, installments=installments, standard_reference=True,
+        )
+        effective_rule = (
+            resolve_fee_rule(method=method, cycle=cycle, installments=installments)
+            if fee_period == "promotional" else rule
         )
         discounted_base = Decimal(str(base)) * (1 - discount / 100)
         if plan == "founders" or method == "pix":
@@ -75,6 +78,14 @@ def super_admin_billing_pricing_simulation(
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
+    # Hold the customer total fixed when modeling a lower provider cost.
+    effective = calculate_final_price(
+        net_desired=price["final_total"], rule=effective_rule,
+        installments=installments, force_absorb=True,
+    )
+    effective_fee = effective["estimated_fee"]
+    effective_net = effective["estimated_net"]
+
     def money(value):
         return f"{value:.2f}" if value is not None else None
 
@@ -83,13 +94,18 @@ def super_admin_billing_pricing_simulation(
         "installments": [money(value) for value in price["installment_amounts"]],
         "gatewayFeeEstimate": money(price["estimated_fee"]),
         "netAfterGatewayEstimate": money(price["estimated_net"]),
-        "feeAbsorbedEstimate": money(price["absorbed_fee"]),
+        "feeAbsorbedEstimate": money(
+            max(Decimal(0), effective_fee - price["surcharge"]) if effective_fee is not None else None
+        ),
+        "effectiveGatewayFeeEstimate": money(effective_fee),
+        "effectiveNetAfterGatewayEstimate": money(effective_net),
+        "hasEffectivePromotion": effective_rule.is_promotional,
         "differenceVsPix": money(price["surcharge"]),
         "settlementDays": rule.settlement_days,
         "isPromotional": rule.is_promotional,
         "feeSource": rule.source,
         "feeVerification": rule.verification,
-        "feeEffectiveUntil": rule.effective_until.isoformat() if rule.effective_until else None,
+        "feeEffectiveUntil": effective_rule.effective_until.isoformat() if effective_rule.effective_until else None,
     }
 
 

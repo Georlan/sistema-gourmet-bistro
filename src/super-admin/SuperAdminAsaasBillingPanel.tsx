@@ -77,6 +77,9 @@ type PricingSimulation = {
   total: string;
   installments: string[];
   gatewayFeeEstimate: string | null;
+  effectiveGatewayFeeEstimate?: string | null;
+  effectiveNetAfterGatewayEstimate?: string | null;
+  hasEffectivePromotion?: boolean;
   netAfterGatewayEstimate: string | null;
   feeAbsorbedEstimate: string | null;
   differenceVsPix: string;
@@ -132,8 +135,8 @@ function BillingPricingSimulator() {
         <div className="grid gap-1"><label htmlFor="billing-simulator-method">Modalidade</label><select id="billing-simulator-method" name="method" value={method} onChange={e => setMethod(e.target.value)} className={field}>
           <option value="pix">Pix</option><option value="boleto">Boleto</option><option value="credit_card">Cartão</option>
         </select></div>
-        <div className="grid gap-1"><label htmlFor="billing-simulator-fee_period">Vigência</label><select id="billing-simulator-fee_period" name="fee_period" className={field}>
-          <option value="standard">Padrão</option><option value="promotional">Promoção</option>
+        <div className="grid gap-1"><label htmlFor="billing-simulator-fee_period">Custo do provedor</label><select id="billing-simulator-fee_period" name="fee_period" className={field}>
+          <option value="standard">Tarifa padrão</option><option value="promotional">Comparar com tarifa vigente</option>
         </select></div>
         <label className="grid gap-1">Parcelas<input name="installments" key={String(canInstall)} type="number" min="1" max="12" defaultValue="1" disabled={!canInstall} className={field} /></label>
         <label className="grid gap-1">Desconto adicional (%)<input name="discount" type="number" min="0" max="100" step="0.01" defaultValue="0" disabled={founder} className={field} /></label>
@@ -148,6 +151,7 @@ function BillingPricingSimulator() {
         <p><strong>Cliente paga {money(quote.total)}</strong> · Diferença sobre Pix {money(quote.differenceVsPix)}</p>
         <p>Parcelas {quote.installments.map(money).join(' + ')}</p>
         <p>Tarifa estimada {money(quote.gatewayFeeEstimate)} · Absorvida pelo KÔMA {money(quote.feeAbsorbedEstimate)} · Líquido estimado {money(quote.netAfterGatewayEstimate)}</p>
+        {quote.hasEffectivePromotion && <p>Tarifa promocional {money(quote.effectiveGatewayFeeEstimate ?? null)} · Líquido com promoção {money(quote.effectiveNetAfterGatewayEstimate ?? null)}</p>}
         <p className="text-xs text-koma-muted">{quote.feeSource}{quote.feeEffectiveUntil ? ' · Promoção até ' + quote.feeEffectiveUntil : ''}{quote.settlementDays !== null ? ' · Recebimento de referência em ' + quote.settlementDays + ' dia(s)' : ''}</p>
       </div>}
     </details>
