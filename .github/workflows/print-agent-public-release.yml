@@ -12,7 +12,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  build-windows-bundle:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Build the closed Windows x64 distribution
+        shell: pwsh
+        run: |
+          $bootstrap = Join-Path $env:RUNNER_TEMP "koma-print-bootstrap"
+          ./scripts/build_windows_print_prerequisites.ps1 -Output $bootstrap
+          python scripts/package_print_agent.py --output dist/KOMA-print-agent.zip --windows-bootstrap $bootstrap
+          if ($LASTEXITCODE -ne 0) { throw "Windows distribution build failed" }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: approved-windows-print-bundle
+          path: dist/KOMA-print-agent.zip
+          if-no-files-found: error
+
   publish:
+    needs: build-windows-bundle
     name: Publish approved Print Agent bundle
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -32,9 +57,12 @@ jobs:
           python -m pytest scripts/tests/test_print_agent_distribution.py -q -ra
           python -m compileall -q print-agent
 
-      - name: Build release assets
+      - uses: actions/download-artifact@v7
+        with:
+          name: approved-windows-print-bundle
+          path: dist/
+      - name: Verify release assets
         run: |
-          python scripts/package_print_agent.py --output dist/KOMA-print-agent.zip
           cd dist
           sha256sum KOMA-print-agent.zip > KOMA-print-agent.zip.sha256
           sha256sum --check KOMA-print-agent.zip.sha256
