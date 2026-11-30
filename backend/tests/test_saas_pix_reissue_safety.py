@@ -12,6 +12,7 @@ from app.saas_billing_models import SaaSSubscription
 
 @pytest.fixture
 def billing(monkeypatch):
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "true")
     now = dt.datetime.now(dt.timezone.utc)
     due = now - dt.timedelta(days=1)
     subscription = SaaSSubscription(
@@ -89,4 +90,28 @@ def test_repeated_missing_legacy_payment_never_creates_another_charge(monkeypatc
             saas_pix.generate_or_get_subscription_pix(billing.user, billing.db)
         assert exc.value.status_code == 409
     assert billing.subscription.provider_subscription_id == 'previous-pix'
+    billing.db.commit.assert_not_called()
+
+
+def test_v4_unavailable_mp_does_not_auto_generate_a_new_manual_pix(monkeypatch, billing):
+    monkeypatch.delenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED")
+    billing.subscription.provider_subscription_id = None
+
+    def unavailable():
+        from app.services.saas_mercadopago import SaasMercadoPagoError
+
+        raise SaasMercadoPagoError("provider temporarily unavailable", status_code=503)
+
+    monkeypatch.setattr(saas_pix, "default_saas_mp_service",
+                        SimpleNamespace(_ensure_provider_ready=unavailable))
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Ordinary Pix cannot generate new manual billing while Mercado Pago is unavailable")
+
+    monkeypatch.setattr("app.services.direct_pix_billing.ensure_subscription_invoice", unexpected)
+    monkeypatch.setattr("app.services.direct_pix_billing.create_invoice_pix", unexpected)
+    with pytest.raises(HTTPException) as exc:
+        saas_pix.generate_or_get_subscription_pix(billing.user, billing.db)
+    assert exc.value.status_code == 503
+    assert "nenhuma cobrança" in exc.value.detail
     billing.db.commit.assert_not_called()

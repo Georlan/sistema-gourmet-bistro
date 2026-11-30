@@ -66,6 +66,8 @@ def _contract_payload(plan: str = "pro", billing_cycle: str = "mensal") -> dict[
 
 @pytest.fixture()
 def client_and_session(monkeypatch):
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "true")
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "manual_pix")
     engine = create_engine(
         "sqlite+pysqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -331,7 +333,7 @@ def test_legacy_billing_setup_endpoint_returns_410_and_creates_no_mandate(
         json={"payment_method_type": method, **extra},
     )
     assert response.status_code == 410, response.text
-    assert "Mercado Pago foi descontinuado" in response.text
+    assert "Meio recorrente antigo indisponível" in response.text
     with Session() as db:
         assert get_billing_setup(db, protocol) is None
         assert db.query(SaaSSubscription).count() == 0
@@ -523,3 +525,91 @@ def test_legacy_mp_webhook_does_not_activate_unlinked_setup(client_and_session):
     assert webhook.status_code == 200
     with Session() as db:
         assert db.query(Restaurante).count() == 0
+
+
+@pytest.mark.parametrize(("cycle", "frequency", "amount"), [
+    ("mensal", 1, 99.90),
+    ("anual", 12, 1078.92),
+])
+def test_published_card_checkout_is_unchanged_when_cutover_off(
+    client_and_session, monkeypatch, cycle, frequency, amount,
+):
+    client, Session = client_and_session
+    monkeypatch.delenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED")
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED", "false")
+    paused = []
+    original_pause = saas_billing._pause_authorized_mandate_until_setup
+
+    def record_pause(mandate_id):
+        paused.append(mandate_id)
+        original_pause(mandate_id)
+
+    monkeypatch.setattr(saas_billing, "_pause_authorized_mandate_until_setup", record_pause)
+    caps = client.get("/api/contracts/payment-methods-v2").json()
+    assert caps["credit_card"] and caps["publicKey"] == "TEST-public"
+    assert "checkoutVersion" not in caps
+    assert client.get("/api/contracts/payment-options").status_code == 404
+
+    protocol = _accept(client, "pocket", cycle)
+    body = {"payment_method_type": "credit_card", "card_token_id": "tok_synthetic"}
+    initial = client.post(f"/api/contracts/{protocol}/billing/setup", json=body)
+    retry = client.post(f"/api/contracts/{protocol}/billing/setup", json=body)
+    assert initial.status_code == 200, initial.text
+    assert initial.json()["trialDays"] == 7
+    assert retry.json()["status"] == "already_activated"
+    with Session() as db:
+        setup = get_billing_setup(db, protocol)
+        assert setup.provider == "mercado_pago"
+        result = saas_billing.default_saas_mp_service.get_preapproval(setup.provider_subscription_id)
+        assert paused == [setup.provider_subscription_id]
+        assert result["auto_recurring"]["frequency"] == frequency
+        assert result["auto_recurring"]["transaction_amount"] == amount
+        assert result["auto_recurring"]["free_trial"] == {"frequency": 7, "frequency_type": "days"}
+        assert db.query(SaaSSubscription).count() == 1
+
+
+def test_published_pix_and_card_cannot_switch_to_cutover_while_contract_is_financially_bound(
+    client_and_session, monkeypatch,
+):
+    client, Session = client_and_session
+    monkeypatch.delenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED")
+    protocol = _accept(client, "pocket", "mensal")
+    with Session.begin() as db:
+        upsert_billing_setup(db, protocol=protocol, provider="asaas",
+                             payment_method_type="pix", status="pending",
+                             provider_payment_method_reference="asaas-fixture")
+
+    def unexpected_call(**_kwargs):
+        pytest.fail("An Asaas-bound contract must not call Mercado Pago")
+
+    monkeypatch.setattr(saas_billing.default_saas_mp_service, "create_preapproval", unexpected_call)
+    assert client.post(f"/api/contracts/{protocol}/billing/pix/select").status_code == 409
+    assert client.post(
+        f"/api/contracts/{protocol}/billing/setup",
+        json={"payment_method_type": "credit_card", "card_token_id": "tok_synthetic"},
+    ).status_code == 409
+    with Session() as db:
+        setup = get_billing_setup(db, protocol)
+        assert (setup.provider, setup.provider_payment_method_reference) == ("asaas", "asaas-fixture")
+        assert db.query(Restaurante).count() == 0
+
+
+def test_configured_cutover_with_asaas_off_never_falls_back_to_published_mp(
+    client_and_session, monkeypatch,
+):
+    client, Session = client_and_session
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED", "false")
+
+    protocol = _accept(client, "pocket", "mensal")
+    assert client.get("/api/contracts/payment-methods-v2").json()["checkoutVersion"] == "v5"
+    assert client.get("/api/contracts/payment-methods-v2").json()["pix"] is False
+    assert client.post(f"/api/contracts/{protocol}/billing/pix/select").status_code == 503
+    assert client.post(
+        f"/api/contracts/{protocol}/billing/setup",
+        json={"payment_method_type": "credit_card", "card_token_id": "tok_synthetic"},
+    ).status_code == 410
+    with Session() as db:
+        assert get_billing_setup(db, protocol) is None
+        assert db.query(SaaSSubscription).count() == 0

@@ -150,9 +150,14 @@ def _build_finance_snapshot(db, period: str) -> dict:
                 db.query(DirectPixFeeInvoice)
                 .filter(
                     DirectPixFeeInvoice.restaurante_id == tenant_id,
-                    DirectPixFeeInvoice.status == 'paid',
-                    or_(DirectPixFeeInvoice.provider.is_(None), DirectPixFeeInvoice.provider != 'asaas',
-                        DirectPixFeeInvoice.provider_status == 'RECEIVED'),
+                    or_(
+                        # A recorded Asaas credit is immutable for cash reporting: the debit
+                        # is a separate ledger movement, possibly in a later period.
+                        (DirectPixFeeInvoice.provider == 'asaas')
+                        & DirectPixFeeInvoice.status.in_(['paid', 'refunded']),
+                        (DirectPixFeeInvoice.status == 'paid')
+                        & or_(DirectPixFeeInvoice.provider.is_(None), DirectPixFeeInvoice.provider != 'asaas'),
+                    ),
                     DirectPixFeeInvoice.paid_at >= start,
                     DirectPixFeeInvoice.paid_at < end,
                 )
@@ -160,6 +165,12 @@ def _build_finance_snapshot(db, period: str) -> dict:
             )
             for inv in dp_paid_rows:
                 val = Decimal(str(inv.fees or 0)) + Decimal(str(inv.subscription_amount or 0))
+                if inv.status == 'refunded':
+                    payload = inv.payment_payload if isinstance(inv.payment_payload, dict) else {}
+                    # Legacy terminal records must be reconciled before changing the
+                    # previous reporting treatment: never show a receipt without its debit.
+                    if payload.get('asaas_posted_refund_total') != str(val.quantize(Decimal('.01'))):
+                        continue
                 fee_val = Decimal(str(inv.provider_fee_amount or 0))
                 tenant_paid += val
                 receipts += val
@@ -226,7 +237,7 @@ def _build_finance_snapshot(db, period: str) -> dict:
         else:
             tenant_rows_map[int(rec.restaurante_id)] = {'received': val, 'outstanding': _zero_money()}
 
-    mp_refund_rows = (
+    refund_rows = (
         db.query(SaaSCompanyReceipt)
         .filter(
             SaaSCompanyReceipt.status == 'refunded',
@@ -237,7 +248,7 @@ def _build_finance_snapshot(db, period: str) -> dict:
         )
         .all()
     )
-    for rec in mp_refund_rows:
+    for rec in refund_rows:
         val = Decimal(str(rec.gross_amount or 0))
         invoices['refunded']['count'] += 1
         invoices['refunded']['amount'] += val

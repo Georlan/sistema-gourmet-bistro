@@ -67,3 +67,15 @@ previsão e à apuração de custo. Repasse, informação prévia no checkout,
 efeitos do cancelamento e tratamento de acesso após estorno exigem validação
 jurídica. A classificação contábil do bruto, tarifa, líquido e estorno em
 períodos distintos exige validação contábil.
+
+
+### Proposta para acesso após estorno — pendente de aprovação
+
+Não usar estorno como cancelamento automático de plano ou retirada de dias
+pagos. Estorno parcial não altera o acesso por si só. No integral ou em
+chargeback concluído, encaminhar para decisão auditada conforme o aceite e
+a situação da assinatura; preservar consulta, exportação e suporte, não
+reabrir a fatura estornada por callback atrasado e não emitir nova cobrança
+automaticamente. Produto, jurídico e financeiro devem aprovar a política,
+a comunicação e o efeito por cenário antes da aplicação. Esta proposta não
+altera a Legal 3.7 nem dá vigência à minuta 3.8.

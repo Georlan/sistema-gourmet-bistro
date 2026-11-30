@@ -32,11 +32,14 @@ test('seleção comercial oferece anual com desconto aos três planos', () => {
   assert.doesNotMatch(planContract, /12 meses \+ 7 dias|dias adicionais de bônus/);
 });
 
-test('checkout usa catálogo autoritativo sem coleta direta de cartão MP', () => {
+test('checkout negocia catálogo V5 e limita o cartão MP ao modo legado', () => {
   assert.match(planContract, /type BillingMethod = 'pix' \| 'credit_card' \| 'boleto' \| 'pix_automatic'/);
   assert.match(planContract, /Escolha como pagar/);
   assert.match(planContract, /QR Code \+ Pix Copia e Cola/);
-  assert.doesNotMatch(planContract, /Saldo Mercado Pago|api\.mercadopago\.com\/v1\/card_tokens|card_token_id/);
+  assert.doesNotMatch(planContract, /Saldo Mercado Pago/);
+  assert.match(planContract, /if \(checkoutV5\) throw new Error/);
+  assert.match(planContract, /!checkoutV5 && billingMethod === 'credit_card' && capabilities\.credit_card/);
+  assert.match(planContract, /card_token_id: await tokenizeCard\(\)/);
   assert.match(planContract, /payment-methods-v2/);
   assert.match(planContract, /payment-options/);
   assert.doesNotMatch(planContract, /Pix Automático via Mercado Pago/);

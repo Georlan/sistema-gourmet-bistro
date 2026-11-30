@@ -55,6 +55,7 @@ def clean_complete_tenants(monkeypatch):
 
     ContractEvidenceBase.metadata.create_all(bind=engine)
     FinanceBase.metadata.create_all(bind=engine)
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "true")
     monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
     monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED", "true")
     monkeypatch.setenv("KOMA_SAAS_ASAAS_ENV", "sandbox")

@@ -151,6 +151,7 @@ jobs:
               "alembic": r'(backend/alembic/|backend/app/.*models\.py$)',
               "security": r'(security|permissions|cearatech|whatsapp|meta_webhook|multistore|onboarding|team_invite|client_ip|http_limits|logging_security|security_route_allowlist)',
               "payments": r'(direct_pix|saas_pix|online_payments|payment_item|caixa|orders/service|test_b1_cancel_payment_guard|test_critical_pdv_caixa_flow)',
+              "saas_billing": r"(saas_(asaas|billing|tariff|pricing)|super_admin_finance|super_admin_billing_v5)",
               "inventory": r'(inventory|estoque|orders/service|routes/orders|schemas\.py|test_b1_cancel_payment_guard)',
               "orders": r'(atendimentos|transfer|online_order_control|web_adapter|orders/service|operational_models|test_online_order_reasoned_rejection)',
               "crm": r'(crm|customer_crm)',
@@ -214,6 +215,7 @@ jobs:
           psql -h 127.0.0.1 -U postgres -d koma_pg_base <<'SQL'
           CREATE DATABASE koma_security TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_payments_test TEMPLATE koma_pg_migrated;
+          CREATE DATABASE koma_saas_billing_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_inventory_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_orders_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_catalog_test TEMPLATE koma_pg_migrated;
@@ -278,6 +280,16 @@ jobs:
           MIGRATION_DATABASE_URL: postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_payments_test
           KOMA_PYTEST_USE_EXTERNAL_DATABASE: 'true'
         run: python -m pytest -q -ra -x backend/tests/test_payment_item_concurrency_postgres.py
+
+      - name: Verify SaaS tariff approvals and refund reconciliation
+        if: steps.pg_domains.outputs.saas_billing == 'true'
+        env:
+          DATABASE_URL: postgresql://worker_test:pg-ci-test-only-password@127.0.0.1:5432/koma_saas_billing_test
+          KOMA_PYTEST_USE_EXTERNAL_DATABASE: 'true'
+        run: |
+          python -m pytest -q -x backend/tests/test_saas_tariff_revisions.py
+          DATABASE_URL=postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_saas_billing_test \
+            python -m pytest -q -x backend/tests/test_saas_asaas_billing_v5.py -k 'refund and not webhook_security'
 
       - name: Verify inventory concurrency races
         if: steps.pg_domains.outputs.inventory == 'true'

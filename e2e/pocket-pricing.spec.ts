@@ -15,7 +15,7 @@ test('Pocket anual publica total de R$ 1.078,92 e confirma 0% de comissão KÔMA
 
 test('Pocket novo exige meio de pagamento para a mensalidade', async ({ page }) => {
   await page.route('**/api/contracts/payment-methods-v2', route => route.fulfill({
-    json: { provider: 'asaas', credit_card: false, pix: false, account_money: false, publicKey: '' },
+    json: { provider: 'asaas', checkoutVersion: 'v5', credit_card: false, pix: false, account_money: false, publicKey: '' },
   }));
   await page.route('**/api/signups', route => route.fulfill({
     status: 201,

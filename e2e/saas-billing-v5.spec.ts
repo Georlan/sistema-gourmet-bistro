@@ -293,6 +293,7 @@ test('jornada pública /planos e /contratar/pro exibe opções calculadas pelo s
     route.fulfill({
       json: {
         provider: 'asaas',
+        checkoutVersion: 'v5',
         credit_card: false,
         pix: true,
         boleto: false,

@@ -23,7 +23,7 @@ from ..config import settings
 from ..database import tenant_session_scope
 from ..models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog, Usuario
 from ..saas_billing_models import SaaSCommercialGrant, SaaSSubscription
-from ..super_admin_finance_models import SaaSBillingWebhookEvent
+from ..super_admin_finance_models import SaaSBillingWebhookEvent, SaaSCompanyReceipt
 from .billing_service import (
     FounderPriceConflictError,
     resolve_tenant_subscription_price,
@@ -336,12 +336,13 @@ def _apply_asaas_settlement(
     if charge.hosted_invoice_url:
         invoice.hosted_invoice_url = charge.hosted_invoice_url
     invoice.provider_status = provider_status
-    invoice.gross_amount = charge.gross_amount
-    if charge.fee_amount is not None:
-        invoice.provider_fee_amount = charge.fee_amount
-    if charge.net_amount is not None:
-        invoice.net_amount = charge.net_amount
-
+    # Preserve the original credited cash and fees when a later lookup contains refund data.
+    if invoice.paid_at is None:
+        invoice.gross_amount = charge.gross_amount
+        if charge.fee_amount is not None:
+            invoice.provider_fee_amount = charge.fee_amount
+        if charge.net_amount is not None:
+            invoice.net_amount = charge.net_amount
 
     now = dt.datetime.now(dt.timezone.utc)
     confirmed_ts = _parse_asaas_datetime(charge.confirmed_at or payment.get("confirmedDate"), fallback=now)
@@ -702,6 +703,58 @@ def _ensure_asaas_invoice_charge_locked(
     return response_payload
 
 
+def _post_asaas_refund(
+    db: Session,
+    invoice: DirectPixFeeInvoice,
+    *,
+    total: Decimal,
+    billing_type: object,
+) -> Decimal:
+    """Append the verified increment against credited cash; caller holds the invoice row lock."""
+    if invoice.paid_at is None:
+        return Decimal("0.00")
+
+    payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+    key = "asaas_posted_refund_total"
+    previous = _money(payload.get(key)) or Decimal("0.00")
+    delta = total - previous
+    if delta <= 0:
+        return Decimal("0.00")
+
+    confirmed_at = dt.datetime.now(dt.timezone.utc)
+    method = {"PIX": "pix", "BOLETO": "boleto", "CREDIT_CARD": "credit_card"}.get(
+        str(billing_type or "").upper(), "other",
+    )
+    db.add(
+        SaaSCompanyReceipt(
+            restaurante_id=invoice.restaurante_id,
+            source_type="asaas_subscription_refund",
+            provider="asaas",
+            external_reference=f"asaas_refund:{invoice.id}:{int(total * 100)}",
+            payment_method=method,
+            status="refunded",
+            competence_period=confirmed_at.astimezone(BILLING_TIMEZONE).strftime("%Y-%m"),
+            gross_amount=delta,
+            received_at=confirmed_at,
+        )
+    )
+    # Marker and ledger movement are committed together with the invoice and its audit/inbox.
+    invoice.payment_payload = {**payload, key: str(total)}
+    return delta
+
+
+def _completed_refunds_total(refunds: list[Any]) -> Decimal | None:
+    total = Decimal("0.00")
+    for item in refunds:
+        if not isinstance(item, dict) or item.get("status") != "DONE":
+            continue
+        amount = _money(item.get("value"))
+        if amount is None or amount <= 0:
+            return None
+        total += amount
+    return total
+
+
 def _record_partial_asaas_refund(db: Session, invoice: DirectPixFeeInvoice, payment: dict[str, Any]) -> str:
     """Audita o incremento confirmado pelo provedor, inclusive com eventos fora de ordem."""
     if invoice.status != "paid":
@@ -711,55 +764,62 @@ def _record_partial_asaas_refund(db: Session, invoice: DirectPixFeeInvoice, paym
     if not isinstance(refunds, list):
         return "partial_refund_without_completed_items"
 
-    total = Decimal("0.00")
-    for item in refunds:
-        if not isinstance(item, dict) or item.get("status") != "DONE":
-            continue
-        amount = _money(item.get("value"))
-        if amount is None or amount <= 0:
-            return "invalid_partial_refund_amount"
-        total += amount
-
+    total = _completed_refunds_total(refunds)
     gross = Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))
-    if total >= gross:
+    if total is None or total >= gross:
         return "invalid_partial_refund_amount"
 
     payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
     previous_total = _money(payload.get("asaas_settled_partial_refund_total")) or Decimal("0.00")
-    if total <= previous_total:
+    if total < previous_total:
         return "no_new_completed_partial_refund"
 
+    posted = _post_asaas_refund(db, invoice, total=total, billing_type=payment.get("billingType"))
+    if total == previous_total and posted == 0:
+        return "no_new_completed_partial_refund"
+
+    payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
     invoice.payment_payload = {**payload, "asaas_settled_partial_refund_total": str(total)}
     db.add(
         SuperAdminAuditLog(
             restaurante_id=invoice.restaurante_id,
             actor="gateway:asaas",
-            action="SAAS_ASAAS_PARTIAL_REFUND",
-            reason="Estorno parcial confirmado pelo Asaas",
+            action="SAAS_ASAAS_PARTIAL_REFUND" if total > previous_total else "SAAS_ASAAS_REFUND_CASH_POSTED",
+            reason="Conciliação de estorno parcial confirmado pelo Asaas",
             before_data={"invoice_id": invoice.id, "refunded_total": str(previous_total)},
             after_data={
                 "invoice_id": invoice.id,
                 "provider_payment_id": invoice.provider_payment_id,
                 "refunded_total": str(total),
                 "refunded_delta": str(total - previous_total),
+                "cash_reversal_posted": str(posted),
             },
         )
     )
     return "payment_partially_refunded"
 
 
-def _record_full_asaas_refund(db: Session, invoice: DirectPixFeeInvoice) -> bool:
-    """Registra uma única transição de estorno integral já verificado no provedor."""
-    if invoice.status == "refunded":
-        return False
+def _record_full_asaas_refund(
+    db: Session, invoice: DirectPixFeeInvoice, payment: dict[str, Any],
+) -> bool | None:
+    """Registra estorno terminal. None indica divergência nas parcelas informadas."""
     previous_status = invoice.status
+    gross = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(_MONEY_QUANTUM)
+    refunds = payment.get("refunds")
+    if refunds is not None and (not isinstance(refunds, list) or _completed_refunds_total(refunds) != gross):
+        # Older/chargeback responses can omit the array; when supplied, it must
+        # agree with the authoritative terminal payment status.
+        return None
+    posted = _post_asaas_refund(db, invoice, total=gross, billing_type=payment.get("billingType"))
+    if previous_status == "refunded" and posted == 0:
+        return False
     invoice.status = "refunded"
     invoice.provider_status = "REFUNDED"
     db.add(
         SuperAdminAuditLog(
             restaurante_id=invoice.restaurante_id,
             actor="gateway:asaas",
-            action="SAAS_ASAAS_PAYMENT_REFUNDED",
+            action="SAAS_ASAAS_REFUND_CASH_POSTED" if previous_status == "refunded" else "SAAS_ASAAS_PAYMENT_REFUNDED",
             reason="Estorno integral confirmado pelo Asaas",
             before_data={"invoice_id": invoice.id, "status": previous_status},
             after_data={
@@ -767,6 +827,8 @@ def _record_full_asaas_refund(db: Session, invoice: DirectPixFeeInvoice) -> bool
                 "provider_payment_id": invoice.provider_payment_id,
                 "status": "refunded",
                 "provider_status": "REFUNDED",
+                "cash_reversal_posted": str(posted),
+                "original_credit_recorded": invoice.paid_at is not None,
             },
         )
     )
@@ -797,11 +859,19 @@ def reconcile_asaas_invoice_status(
         query = query.filter(DirectPixFeeInvoice.id == invoice_id)
     else:
         query = query.order_by(DirectPixFeeInvoice.created_at.desc(), DirectPixFeeInvoice.period.desc())
-    invoice = query.with_for_update().first()
+    invoice = query.with_for_update().populate_existing().first()
     if invoice is None:
         return {"status": "no_invoice", "reconciled": False}
+    terminal_refund = {"status": "refunded", "invoiceId": invoice.id, "reconciled": False}
     if invoice.status == "refunded":
-        return {"status": "refunded", "invoiceId": invoice.id, "reconciled": False}
+        payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+        gross = Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))
+        posted = _money(payload.get("asaas_posted_refund_total")) or Decimal("0.00")
+        # Do not reopen the invoice. Admin may explicitly reconcile a historical
+        # terminal refund that predates the cash ledger, after provider validation.
+        if not (refresh_settled and invoice.provider == "asaas" and invoice.provider_payment_id
+                and invoice.paid_at is not None and posted < gross):
+            return terminal_refund
     if invoice.status == "paid" and (
         invoice.provider != "asaas"
         or (invoice.provider_status != "CONFIRMED" and not refresh_settled)
@@ -826,9 +896,14 @@ def reconcile_asaas_invoice_status(
     if verified_status not in _CONFIRMED_ASAAS_STATUSES:
         _validate_asaas_invoice_charge(invoice, subscription, asaas.normalize_payment(verified))
     if verified_status == "REFUNDED":
-        changed = _record_full_asaas_refund(db, invoice)
+        changed = _record_full_asaas_refund(db, invoice, verified)
+        if changed is None:
+            raise HTTPException(409, "Detalhamento do estorno Asaas diverge do total da fatura.")
         db.commit()
         return {"status": "refunded", "invoiceId": invoice.id, "providerStatus": verified_status, "reconciled": changed}
+
+    if invoice.status == "refunded":
+        return terminal_refund
 
     if verified_status in _CONFIRMED_ASAAS_STATUSES:
         settled = _apply_asaas_settlement(
@@ -839,7 +914,7 @@ def reconcile_asaas_invoice_status(
             event_type="PAYMENT_CONFIRMED" if verified_status == "CONFIRMED" else "PAYMENT_RECEIVED",
             asaas=asaas,
         )
-        if refresh_settled and verified.get("refunds"):
+        if verified.get("refunds"):
             reason = _record_partial_asaas_refund(db, invoice, verified)
             settled = settled or reason == "payment_partially_refunded"
         db.commit()
@@ -852,6 +927,16 @@ def reconcile_asaas_invoice_status(
             "paidUntil": utc(subscription.current_period_end).isoformat() if subscription.current_period_end else None,
             "hostedInvoiceUrl": invoice.hosted_invoice_url,
         }
+
+    # A pending or denied attempt may coexist with an earlier completed partial refund.
+    if refresh_settled and invoice.status == "paid" and verified.get("refunds"):
+        reason = _record_partial_asaas_refund(db, invoice, verified)
+        if reason == "payment_partially_refunded":
+            db.commit()
+            return {
+                "status": "approved", "invoiceId": invoice.id,
+                "providerStatus": verified_status, "reconciled": True,
+            }
 
     # Status reads must never undo a confirmed invoice or import a different provider's data.
     if invoice.status != "paid" and invoice.provider == "asaas":
@@ -970,6 +1055,14 @@ def reconcile_asaas_payment_event(
         ).with_for_update().populate_existing().one()
         if inbox.processing_status != "received":
             return {"status": "received", "duplicate": True, "reconciled": False}
+        # Same lock order as emission and manual reconciliation.
+        subscription = (
+            db.query(SaaSSubscription)
+            .filter(SaaSSubscription.restaurante_id == restaurant_id)
+            .with_for_update()
+            .populate_existing()
+            .one_or_none()
+        )
         invoice = (
             db.query(DirectPixFeeInvoice)
             .filter(
@@ -977,12 +1070,7 @@ def reconcile_asaas_payment_event(
                 DirectPixFeeInvoice.id == invoice_id,
             )
             .with_for_update()
-            .one_or_none()
-        )
-        subscription = (
-            db.query(SaaSSubscription)
-            .filter(SaaSSubscription.restaurante_id == restaurant_id)
-            .with_for_update()
+            .populate_existing()
             .one_or_none()
         )
         if invoice is None or subscription is None:
@@ -1032,9 +1120,16 @@ def reconcile_asaas_payment_event(
             _finish_event("ignored", "superseded_status", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": False, "reason": "superseded_status"}
 
-        invoice.provider_status = verified_status
-        if verified.get("invoiceUrl"):
-            invoice.hosted_invoice_url = str(verified["invoiceUrl"])
+        if clean_event_type in {"PAYMENT_REFUND_IN_PROGRESS", "PAYMENT_REFUND_DENIED"}:
+            # In-flight/failed refunds are recorded in the inbox, never posted as cash movements.
+            reason = clean_event_type.lower()
+            _finish_event("ignored", reason, restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": False, "reason": reason}
+
+        if invoice.status != "refunded" and clean_event_type != "PAYMENT_REFUNDED":
+            invoice.provider_status = verified_status
+            if verified.get("invoiceUrl"):
+                invoice.hosted_invoice_url = str(verified["invoiceUrl"])
 
         if clean_event_type in {"PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"} and verified_status in _CONFIRMED_ASAAS_STATUSES:
             settled = _apply_asaas_settlement(
@@ -1045,6 +1140,8 @@ def reconcile_asaas_payment_event(
                 event_type=clean_event_type,
                 asaas=asaas,
             )
+            if verified.get("refunds"):
+                _record_partial_asaas_refund(db, invoice, verified)
             _finish_event("processed", f"settled:{clean_event_type}", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": settled, "event": clean_event_type}
 
@@ -1059,7 +1156,11 @@ def reconcile_asaas_payment_event(
             return {"status": "received", "reconciled": True, "event": clean_event_type}
 
         if clean_event_type == "PAYMENT_REFUNDED":
-            changed = _record_full_asaas_refund(db, invoice)
+            changed = _record_full_asaas_refund(db, invoice, verified)
+            if changed is None:
+                reason = "full_refund_amount_mismatch"
+                _finish_event("disputed", reason, restaurant_id=restaurant_id, invoice_id=invoice.id)
+                return {"status": "received", "reconciled": False, "reason": reason}
             _finish_event("processed", "payment_refunded", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": changed, "event": clean_event_type}
 

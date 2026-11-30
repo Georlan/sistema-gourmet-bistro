@@ -32,7 +32,8 @@ def test_checkout_contract_has_only_card_and_pix():
 @pytest.mark.parametrize(
     ("provider", "enabled", "key", "token", "app_env", "expected_provider", "expected_mode"),
     [
-        ("asaas", "false", "", "", "test", "manual_pix", "manual_post_trial"),
+        ("asaas", "false", "", "", "test", "unavailable", "unavailable"),
+        ("manual_pix", "false", "", "", "test", "manual_pix", "manual_post_trial"),
         ("asaas", "true", "sandbox-key", "webhook-token", "test", "asaas", "universal_qr"),
         ("asaas", "true", "sandbox-key", "", "test", "unavailable", "unavailable"),
         ("asaas", "true", "same-token", "same-token", "test", "unavailable", "unavailable"),
@@ -53,6 +54,7 @@ def test_checkout_provider_configuration_is_consistent(
     monkeypatch.setattr(settings, "KOMA_SAAS_ASAAS_API_KEY", "")
     monkeypatch.setattr(settings, "KOMA_SAAS_ASAAS_WEBHOOK_TOKEN", "")
     monkeypatch.setenv("ENVIRONMENT", app_env)
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "true")
     monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", provider)
     monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED", enabled)
     monkeypatch.setenv("KOMA_SAAS_ASAAS_ENV", "sandbox")

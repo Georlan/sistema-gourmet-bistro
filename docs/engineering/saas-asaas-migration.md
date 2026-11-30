@@ -142,6 +142,34 @@ repositório. Produção e contas bancárias reais ficam fora do ensaio.
 - https://docs.asaas.com/docs/testar-pagamento-de-qrcodes-pix
 - https://docs.asaas.com/docs/como-adicionar-dinheiro-para-testes
 
+### Pré-checagem V5.5 (sem emissão)
+
+- Antes de habilitar qualquer integração no laboratório, confirmar que aplicação,
+  worker e PostgreSQL são descartáveis, não usam a DSN ou credenciais de
+  produção e só contêm fixtures. Não usar a edição de estado de um tenant real
+  para avançar o relógio da bancada.
+- Disponibilizar a chave **Sandbox** da recebedora e um token de webhook
+  distinto por mecanismo seguro. Não colocá-los no histórico do terminal,
+  em arquivos versionados ou em mensagens. Manter a aplicação em modo não
+  produtivo. Não mudar uma configuração ou webhook existente de produção.
+- Usar o caminho canônico do callback em um destino HTTPS temporário e dedicado.
+  Rodar `python backend/scripts/verify_asaas_sandbox.py --preflight --webhook-url "$KOMA_SANDBOX_WEBHOOK_URL"`.
+  O modo consulta a configuração no [Sandbox Asaas](https://docs.asaas.com/reference/listar-webhooks)
+  por GET; não cria cliente, cobrança ou webhook. Resultado positivo **não**
+  prova a correspondência do token, entrega, isolamento do banco ou saldo
+  da pagadora. Verificar esses itens separadamente; não registrar dados
+  de autenticação, payload Pix ou URLs com parâmetros.
+- Com os pré-requisitos confirmados, use a jornada do worker real com
+  restaurante sintético e limite a uma fatura por ciclo. O modo padrão desse
+  script emite direto no provedor e confirma por simulador; não substitui
+  o worker KÔMA ou o pagamento pela segunda conta. Confira a referência da
+  mesma fatura no evento autenticado, estado de acesso, extrato e ciclo. Valide
+  repetição do evento e renovação sem reemitir o ciclo anterior por engano.
+- Para a janela de teste, o suporte Asaas recomendou 09h–21h de Brasília
+  em 30/11/2026. Ao encerrar, remover apenas o webhook temporário desta
+  bancada e revogar a credencial temporária dedicada, se criada, sem
+  desativar integrações existentes.
+
 ## 6. Controles do piloto e reversão
 
 ### Isolamento da exigência de assinatura
@@ -158,6 +186,25 @@ O ID 6 é excluído da seleção inicial. Uma regularização deve localizar ou
 registrar o aceite verdadeiro, confirmar condição Founder, preservar a data de
 elegibilidade e apresentar dry-run ao fundador. Qualquer gravação ou emissão
 depende de autorização específica. Nenhuma exceção por ID foi adicionada ao código.
+
+### Checkout antes do corte e rollback do worker
+
+- `KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED=false` preserva o checkout publicado.
+  Receber novas credenciais não ativa o corte nem o worker. Com o corte
+  explícito e Asaas incompleto, o novo fluxo recusa a emissão; não troca
+  silenciosamente para Mercado Pago ou Pix manual. O Pix manual depende de
+  escolha explícita e não assume faturas de outro provedor.
+- Antes de desligar emissão num rollback, registrar os tenants autorizados
+  com faturas Asaas em `KOMA_SAAS_ASAAS_RECONCILIATION_TENANT_IDS` (sem ID 6).
+  Desligar `KOMA_SAAS_AUTO_BILLING_ENABLED` e limpar a allowlist de emissão.
+  Manter habilitados o adaptador, as credenciais e o callback apenas para
+  conciliar as obrigações existentes; monitorar status das faturas e inbox.
+  Não reemitir, revogar credenciais nem remover o callback até reconciliar
+  as obrigações e verificar o plano de compatibilidade do checkout.
+- Deixar cutover, emissão automática e enforcement desligados na implantação
+  inicial. O cadastro de variáveis, o primeiro piloto e qualquer cobrança real
+  exigem aprovação separada. Não usar downgrade destrutivo de tarifas com
+  snapshots existentes; reverter o código preservando o histórico.
 
 ### Sequência de release
 
@@ -193,8 +240,12 @@ auditados pelo incremento do total de itens `DONE` retornados na consulta
 do Asaas, tanto no callback quanto na conciliação manual. Valores pendentes
 ou cancelados ficam fora do total confirmado. O período da assinatura fica
 sujeito à política comercial de estorno, ainda pendente de validação.
-Lançamento reverso no financeiro e homologação externa de estorno parcial,
-falha e chargeback continuam pendentes.
+No V5.5, o lançamento reverso financeiro usa apenas o incremento confirmado
+contra recebimento já creditado, no período em que a confirmação é registrada;
+não reescreve o crédito nem a tarifa originais. Tentativa em andamento ou
+negada, e pagamento que não chegou ao crédito, não geram débito fictício.
+A homologação externa dos estornos integral e parcial, falha e chargeback
+permanece pendente.
 
 ## 7. Fontes oficiais consultadas
 

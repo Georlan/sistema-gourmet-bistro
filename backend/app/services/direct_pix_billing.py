@@ -358,6 +358,8 @@ def create_invoice_pix(db: Session, *, restaurant_id: int, invoice_id: str, paye
     import uuid
     from ..config import settings
     from .saas_mercadopago import default_saas_mp_service as provider, SaasMercadoPagoError
+    from .saas_billing_provider import saas_checkout_cutover_enabled
+    legacy_checkout = not saas_checkout_cutover_enabled()
     row = db.query(DirectPixFeeInvoice).filter(DirectPixFeeInvoice.restaurante_id == restaurant_id,
         DirectPixFeeInvoice.id == invoice_id).with_for_update().one_or_none()
     if row is None:
@@ -375,7 +377,8 @@ def create_invoice_pix(db: Session, *, restaurant_id: int, invoice_id: str, paye
     if row.subscription_amount > 0:
         sub_provider = str(getattr(sub, "provider", "") or "").lower()
         invoice_provider = str(row.provider or "").lower()
-        if manual and (sub_provider != "manual_pix" or invoice_provider not in {"", "manual_pix"} or row.external_reference or (row.provider_payment_id and not str(row.provider_payment_id).startswith("manual-"))):
+        legacy_manual = legacy_checkout and sub_provider == "mercado_pago" and not sub.provider_subscription_id
+        if manual and ((sub_provider != "manual_pix" and not legacy_manual) or invoice_provider not in {"", "manual_pix"} or row.external_reference or (row.provider_payment_id and not str(row.provider_payment_id).startswith("manual-"))):
             raise ValueError("Contingência manual exige migração e conciliação da cobrança anterior.")
         if not manual and (invoice_provider == "asaas" or (sub_provider == "asaas" and not row.provider_payment_id and invoice_provider in {"", "asaas"})):
             from .saas_asaas_billing import ensure_asaas_invoice_charge
@@ -385,7 +388,9 @@ def create_invoice_pix(db: Session, *, restaurant_id: int, invoice_id: str, paye
             return ensure_asaas_invoice_charge(db, restaurant_id=restaurant_id, payer_email=payer_email)
         if not manual and sub_provider == "manual_pix" and invoice_provider in {"", "manual_pix"} and not row.external_reference and (not row.provider_payment_id or str(row.provider_payment_id).startswith("manual-")):
             manual = True
-        if not manual and not row.provider_payment_id:
+        if not manual and not row.provider_payment_id and not (
+            legacy_checkout and sub_provider == "mercado_pago" and invoice_provider in {"", "mercado_pago"}
+        ):
             raise ValueError("Mercado Pago descontinuado para novas cobranças SaaS; migre o contrato.")
         if invoice_provider == "asaas":
             raise ValueError("Cobrança Asaas exige reconciliação pelo próprio provedor.")
@@ -409,7 +414,7 @@ def create_invoice_pix(db: Session, *, restaurant_id: int, invoice_id: str, paye
                 return row.payment_payload
             raise ValueError('Cobrança anterior pendente; reconcilie antes de emitir outra.')
         elif payment.get('status') in {'cancelled','rejected','expired'}:
-            if row.subscription_amount > 0:
+            if row.subscription_amount > 0 and not (legacy_checkout and sub_provider == 'mercado_pago'):
                 raise ValueError('Mercado Pago descontinuado para novas cobranças SaaS; migre o contrato.')
             # Only an authoritative terminal state permits another attempt.
             row.previous_payment_ids = [*(row.previous_payment_ids or []),row.provider_payment_id]
@@ -428,6 +433,8 @@ def create_invoice_pix(db: Session, *, restaurant_id: int, invoice_id: str, paye
             mp_ready = False
 
     now = dt.datetime.now(dt.timezone.utc)
+    if row.subscription_amount > 0 and not manual and not mp_ready:
+        raise ValueError("Mercado Pago indisponível; fatura não foi transferida a outro provedor.")
     if manual or not mp_ready:
         manual_payload = generate_manual_pix_payload(
             restaurant_id=restaurant_id,

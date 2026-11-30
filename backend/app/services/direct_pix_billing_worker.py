@@ -6,6 +6,8 @@ import os
 from zoneinfo import ZoneInfo
 from sqlalchemy import func, or_
 
+from .saas_billing_provider import saas_checkout_cutover_enabled
+
 logger = logging.getLogger('koma.direct_pix_billing')
 _RECONCILIATION_BATCH_SIZE = 5
 _LAST_RECONCILIATION = 'last_auto_reconciliation_at'
@@ -89,7 +91,8 @@ def remind_subscription(db, tenant, sub, now):
 
 def _auto_billing_enabled() -> bool:
     return (
-        os.getenv('KOMA_SAAS_AUTO_BILLING_ENABLED', 'false').strip().lower() == 'true'
+        saas_checkout_cutover_enabled()
+        and os.getenv('KOMA_SAAS_AUTO_BILLING_ENABLED', 'false').strip().lower() == 'true'
         and os.getenv('KOMA_SAAS_ASAAS_ENABLED', 'false').strip().lower() == 'true'
         and os.getenv('KOMA_SAAS_BILLING_PROVIDER', 'asaas').strip().lower() == 'asaas'
     )
@@ -151,24 +154,30 @@ def sweep():
         except Exception:
             logger.exception('Billing maintenance failed tenant=%s', tenant)
 
-    if _auto_billing_enabled():
-        raw_allowlist = os.getenv('KOMA_SAAS_AUTO_BILLING_TENANT_IDS', '').strip()
-        allowlist = {int(v.strip()) for v in raw_allowlist.split(',') if v.strip().isdigit() and int(v.strip()) > 0}
-        # Initial release is explicitly scoped; an empty list must not mean every tenant.
-        if not allowlist:
-            logger.warning("SaaS auto billing enabled without explicit tenant allowlist; skipping")
-            return
-        candidate_ids = sorted(allowlist)
-        for tenant in candidate_ids:
-            try:
-                with SessionLocal() as db:
-                    with tenant_session_scope(db, tenant):
-                        now = dt.datetime.now(dt.timezone.utc)
-                        reconcile_tenant_invoices(db, tenant, now=now)
+    def _configured_ids(name):
+        raw = os.getenv(name, '')
+        return {int(v.strip()) for v in raw.split(',') if v.strip().isdigit() and int(v.strip()) > 0}
+
+    issuance_list = _configured_ids('KOMA_SAAS_AUTO_BILLING_TENANT_IDS')
+    reconciliation_list = _configured_ids('KOMA_SAAS_ASAAS_RECONCILIATION_TENANT_IDS')
+    can_issue = _auto_billing_enabled()
+    if can_issue and not issuance_list:
+        logger.warning("SaaS auto billing enabled without explicit tenant allowlist; skipping issuance")
+    if os.getenv('KOMA_SAAS_ASAAS_ENABLED', 'false').strip().lower() != 'true':
+        return
+
+    # Preserve reconciliation across rollback even after the issuance list is cleared.
+    for tenant in sorted(issuance_list | reconciliation_list):
+        try:
+            with SessionLocal() as db:
+                with tenant_session_scope(db, tenant):
+                    now = dt.datetime.now(dt.timezone.utc)
+                    reconcile_tenant_invoices(db, tenant, now=now)
+                    if can_issue and tenant in issuance_list:
                         res = process_auto_billing_for_tenant(db, tenant, now=now, dry_run=False)
                         logger.info('SaaS auto billing tenant=%s result=%s', tenant, res.get('action'))
-            except Exception:
-                logger.exception('SaaS auto billing failed tenant=%s', tenant)
+        except Exception:
+            logger.exception('SaaS billing maintenance failed tenant=%s', tenant)
 
 
 async def run_worker():

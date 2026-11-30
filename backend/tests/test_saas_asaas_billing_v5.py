@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ from app.crypt import encrypt_field
 from app.database import SessionLocal, tenant_session_scope
 from app.main import app
 from app.models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog, Usuario
+from app.routes import super_admin_finance
 from app.saas_billing_models import SaaSBillingSetup, SaaSCommercialGrant, SaaSSubscription
 from app.security import create_access_token
 from app.services.billing_service import FounderPriceConflictError, resolve_tenant_subscription_price
@@ -32,7 +34,7 @@ from app.services.saas_asaas_billing import (
     reconcile_asaas_payment_event,
 )
 from app.services.saas_billing_provider import resolve_active_saas_provider
-from app.super_admin_finance_models import FinanceBase, SaaSBillingWebhookEvent
+from app.super_admin_finance_models import FinanceBase, SaaSBillingWebhookEvent, SaaSCompanyReceipt
 
 TENANT_ID = 98701
 OTHER_TENANT_ID = 98702
@@ -165,6 +167,7 @@ def setup_clean_tenants(monkeypatch):
     db = SessionLocal()
     try:
         for tid in (TENANT_ID, OTHER_TENANT_ID):
+            db.query(SaaSCompanyReceipt).filter_by(restaurante_id=tid).delete()
             db.query(SuperAdminAuditLog).filter_by(restaurante_id=tid).delete()
             db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tid).delete()
             db.query(SaaSCommercialGrant).filter_by(restaurante_id=tid).delete()
@@ -187,6 +190,7 @@ def setup_clean_tenants(monkeypatch):
     finally:
         db.query(SaaSBillingWebhookEvent).delete()
         for tid in (TENANT_ID, OTHER_TENANT_ID):
+            db.query(SaaSCompanyReceipt).filter_by(restaurante_id=tid).delete()
             db.query(SuperAdminAuditLog).filter_by(restaurante_id=tid).delete()
             db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tid).delete()
             db.query(SaaSCommercialGrant).filter_by(restaurante_id=tid).delete()
@@ -316,6 +320,12 @@ def test_environment_guardrails_reject_sandbox_in_production_and_matching_tokens
         same._ensure_ready()
 
     monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED", "false")
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "false")
+    assert resolve_active_saas_provider() == "mercado_pago"
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "true")
+    assert resolve_active_saas_provider() == "unavailable"
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "manual_pix")
     assert resolve_active_saas_provider() == "manual_pix"
 
 
@@ -636,15 +646,20 @@ def test_webhook_security_cross_tenant_amount_mismatch_refund_and_chargeback(db,
     assert db.query(SuperAdminAuditLog).filter_by(restaurante_id=TENANT_ID, action="SAAS_ASAAS_CHARGEBACK").count() == 1
 
 
+def _new_refund_test_charge(db, *, due, svc):
+    _seed_founder_subscription(db, trial_end=due)
+    with tenant_session_scope(db, TENANT_ID):
+        return ensure_asaas_invoice_charge(
+            db, restaurant_id=TENANT_ID, payer_email="founder@sintetico.test",
+            now=due, asaas_service=svc,
+        )
+
+
 def test_partial_asaas_refunds_use_only_new_verified_completed_amounts(db):
     fake = FakeAsaasBackend()
     svc = fake.service()
     due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
-    _seed_founder_subscription(db, trial_end=due)
-    charge = ensure_asaas_invoice_charge(
-        db, restaurant_id=TENANT_ID, payer_email="founder@sintetico.test",
-        now=due, asaas_service=svc,
-    )
+    charge = _new_refund_test_charge(db, due=due, svc=svc)
     payment = fake.payments[charge["paymentId"]]
     payment["status"] = "RECEIVED"
 
@@ -658,6 +673,9 @@ def test_partial_asaas_refunds_use_only_new_verified_completed_amounts(db):
     paid_until = sub.current_period_end
     payment["refunds"] = [{"status": "PENDING", "value": 10}, {"status": "CANCELLED", "value": 9}]
     assert webhook("evt_pending")["reconciled"] is False
+    assert webhook("evt_processing", "PAYMENT_REFUND_IN_PROGRESS")["reason"] == "payment_refund_in_progress"
+    assert webhook("evt_denied", "PAYMENT_REFUND_DENIED")["reason"] == "payment_refund_denied"
+    assert not db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).count()
 
     payment["refunds"][0]["status"] = "DONE"
     assert webhook("evt_done")["reconciled"] is True
@@ -681,17 +699,207 @@ def test_partial_asaas_refunds_use_only_new_verified_completed_amounts(db):
         restaurante_id=TENANT_ID, action="SAAS_ASAAS_PARTIAL_REFUND",
     ).all()
     assert sorted(row.after_data["refunded_delta"] for row in audit) == ["10.00", "5.00"]
+    assert invoice.payment_payload["asaas_posted_refund_total"] == "15.00"
+    entries = db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).all()
+    assert sorted(row.gross_amount for row in entries) == [Decimal("5.00"), Decimal("10.00")]
+    assert {row.status for row in entries} == {"refunded"}
+    assert {row.source_type for row in entries} == {"asaas_subscription_refund"}
+    assert all(row.received_at and row.fee_amount is None and row.net_amount is None for row in entries)
+
+
+def test_full_refund_posts_only_remaining_credited_cash_and_preserves_original_period(db, monkeypatch):
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    now = dt.datetime.now(dt.timezone.utc)
+    original_period = (now.replace(day=1) - dt.timedelta(days=12)).strftime("%Y-%m")
+    due = dt.datetime.fromisoformat(f"{original_period}-02T12:00:00+00:00")
+    charge = _new_refund_test_charge(db, due=due, svc=svc)
+    payment = fake.payments[charge["paymentId"]]
+    payment.update(status="RECEIVED", creditDate=f"{original_period}-02")
+
+    def webhook(event_id, event_type):
+        return reconcile_asaas_payment_event(
+            db, event_id=event_id, event_type=event_type, payment_payload=payment, asaas_service=svc,
+        )
+
+    assert webhook("evt_cash_credit", "PAYMENT_RECEIVED")["reconciled"]
+    payment["refunds"] = [{"status": "DONE", "value": "20.00"}]
+    assert webhook("evt_first_cash_refund", "PAYMENT_PARTIALLY_REFUNDED")["reconciled"]
+
+    # A contradictory terminal response is disputed: preserve the invoice and cash ledger.
+    payment["status"] = "REFUNDED"
+    payment["refunds"].append({"status": "PENDING", "value": "59.90"})
+    assert webhook("evt_full_pending", "PAYMENT_REFUNDED")["reason"] == "full_refund_amount_mismatch"
+    inv = db.query(DirectPixFeeInvoice).filter_by(id=charge["invoiceId"]).one()
+    assert inv.status == "paid"
+    assert db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).count() == 1
+
+    payment["refunds"][1]["status"] = "DONE"
+    assert webhook("evt_complete_cash_refund", "PAYMENT_REFUNDED")["reconciled"]
+    assert webhook("evt_complete_cash_refund", "PAYMENT_REFUNDED")["duplicate"]
+    assert not webhook("evt_complete_cash_refund_again", "PAYMENT_REFUNDED")["reconciled"]
+    payment["status"] = "RECEIVED"
+    assert webhook("evt_cash_credit_late", "PAYMENT_RECEIVED")["reason"] == "event_after_refund"
+
+    entries = db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).all()
+    assert sorted(row.gross_amount for row in entries) == [Decimal("20.00"), Decimal("59.90")]
+    refund_periods = {row.competence_period for row in entries}
+    assert len(refund_periods) == 1
+    refund_period = refund_periods.pop()
+    assert refund_period > original_period
+    monkeypatch.setattr(super_admin_finance, "_discover_restaurant_ids", lambda _db: [TENANT_ID])
+    original = super_admin_finance._build_finance_snapshot(db, original_period)
+    assert original["received"] == "79.90"
+    assert original["net_received_after_gateway"] == "78.91"
+    assert original["invoices"]["refunded"]["amount"] == "0.00"
+    refunded = super_admin_finance._build_finance_snapshot(db, refund_period)
+    assert refunded["received"] == "0.00"
+    assert refunded["invoices"]["refunded"]["amount"] == "79.90"
+    assert refunded["net_received"] == "-79.90"
+
+
+def test_postgres_refund_webhook_and_manual_reconciliation_post_once(db):
+    if db.bind.dialect.name != "postgresql":
+        pytest.skip("requires isolated PostgreSQL row locks")
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
+    charge = _new_refund_test_charge(db, due=due, svc=svc)
+    payment = fake.payments[charge["paymentId"]]
+    payment["status"] = "RECEIVED"
+    assert reconcile_asaas_payment_event(
+        db, event_id="evt_pg_credit", event_type="PAYMENT_RECEIVED",
+        payment_payload=payment, asaas_service=svc,
+    )["reconciled"]
+    payment.update(status="REFUNDED", refunds=[{"status": "DONE", "value": "79.90"}])
+
+    start = threading.Barrier(2)
+
+    def callback():
+        with SessionLocal() as session:
+            start.wait(timeout=5)
+            return reconcile_asaas_payment_event(
+                session, event_id="evt_pg_refund", event_type="PAYMENT_REFUNDED",
+                payment_payload=payment, asaas_service=svc,
+            )["reconciled"]
+
+    def recovery():
+        with SessionLocal() as session, tenant_session_scope(session, TENANT_ID):
+            start.wait(timeout=5)
+            return reconcile_asaas_invoice_status(
+                session, restaurant_id=TENANT_ID, invoice_id=charge["invoiceId"],
+                asaas_service=svc, refresh_settled=True,
+            )["reconciled"]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = [pool.submit(callback), pool.submit(recovery)]
+        assert sorted([result.result(timeout=15) for result in pending]) == [False, True]
+
+    db.expire_all()
+    reversal = db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).one()
+    assert reversal.gross_amount == Decimal("79.90")
+    assert db.query(SuperAdminAuditLog).filter_by(
+        restaurante_id=TENANT_ID, action="SAAS_ASAAS_PAYMENT_REFUNDED",
+    ).count() == 1
+
+
+def test_refund_before_credit_is_audited_without_fabricating_cash_debit(db):
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
+    charge = _new_refund_test_charge(db, due=due, svc=svc)
+    payment = fake.payments[charge["paymentId"]]
+    payment["status"] = "CONFIRMED"
+
+    def webhook(event_id, event_type):
+        return reconcile_asaas_payment_event(
+            db, event_id=event_id, event_type=event_type, payment_payload=payment, asaas_service=svc,
+        )
+
+    assert webhook("evt_confirmed_no_credit", "PAYMENT_CONFIRMED")["reconciled"]
+    payment["refunds"] = [{"status": "DONE", "value": "10.00"}]
+    assert webhook("evt_partial_no_credit", "PAYMENT_PARTIALLY_REFUNDED")["reconciled"]
+    payment["status"] = "REFUNDED"
+    payment["refunds"].append({"status": "DONE", "value": "69.90"})
+    assert webhook("evt_full_no_credit", "PAYMENT_REFUNDED")["reconciled"]
+    assert db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).count() == 0
+    invoice = db.query(DirectPixFeeInvoice).filter_by(id=charge["invoiceId"]).one()
+    assert invoice.status == "refunded" and invoice.paid_at is None
+    audit = db.query(SuperAdminAuditLog).filter_by(
+        restaurante_id=TENANT_ID, action="SAAS_ASAAS_PAYMENT_REFUNDED",
+    ).one()
+    assert not audit.after_data["original_credit_recorded"]
+    assert audit.after_data["cash_reversal_posted"] == "0.00"
+
+
+def test_partial_refund_waits_for_credit_before_posting_cash(db):
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
+    charge = _new_refund_test_charge(db, due=due, svc=svc)
+    payment = fake.payments[charge["paymentId"]]
+    payment["status"] = "CONFIRMED"
+
+    def webhook(event_id, event_type):
+        return reconcile_asaas_payment_event(
+            db, event_id=event_id, event_type=event_type, payment_payload=payment, asaas_service=svc,
+        )
+
+    assert webhook("evt_partial_confirmed", "PAYMENT_CONFIRMED")["reconciled"]
+    payment["refunds"] = [{"status": "DONE", "value": "5.00"}]
+    assert webhook("evt_partial_not_cash", "PAYMENT_PARTIALLY_REFUNDED")["reconciled"]
+    assert db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).count() == 0
+
+    payment["status"] = "RECEIVED"
+    assert webhook("evt_partial_credited", "PAYMENT_RECEIVED")["reconciled"]
+    assert not webhook("evt_partial_duplicate", "PAYMENT_PARTIALLY_REFUNDED")["reconciled"]
+    assert db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).one().gross_amount == Decimal("5.00")
+    assert db.query(SuperAdminAuditLog).filter_by(
+        restaurante_id=TENANT_ID, action="SAAS_ASAAS_PARTIAL_REFUND",
+    ).count() == 1
+    assert db.query(SuperAdminAuditLog).filter_by(
+        restaurante_id=TENANT_ID, action="SAAS_ASAAS_REFUND_CASH_POSTED",
+    ).count() == 1
+
+
+def test_legacy_full_refund_is_backfilled_only_after_provider_validation(db):
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
+    charge = _new_refund_test_charge(db, due=due, svc=svc)
+    payment = fake.payments[charge["paymentId"]]
+    payment["status"] = "RECEIVED"
+    assert reconcile_asaas_payment_event(
+        db, event_id="evt_legacy_paid", event_type="PAYMENT_RECEIVED",
+        payment_payload=payment, asaas_service=svc,
+    )["reconciled"]
+    invoice = db.query(DirectPixFeeInvoice).filter_by(id=charge["invoiceId"]).one()
+    invoice.status, invoice.provider_status = "refunded", "REFUNDED"
+    db.commit()
+
+    def recovery(*, refresh_settled=True):
+        return reconcile_asaas_invoice_status(
+            db, restaurant_id=TENANT_ID, invoice_id=charge["invoiceId"],
+            asaas_service=svc, refresh_settled=refresh_settled,
+        )
+
+    assert recovery() == {"status": "refunded", "invoiceId": invoice.id, "reconciled": False}
+    assert db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).count() == 0
+    payment["status"] = "REFUNDED"
+    assert not recovery(refresh_settled=False)["reconciled"]
+    assert recovery()["reconciled"]
+    assert not recovery()["reconciled"]
+    assert db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).one().gross_amount == Decimal("79.90")
+    assert db.query(SuperAdminAuditLog).filter_by(
+        restaurante_id=TENANT_ID, action="SAAS_ASAAS_REFUND_CASH_POSTED",
+    ).count() == 1
 
 
 def test_admin_reconciles_refund_without_webhook_and_ignores_late_receipt(db):
     fake = FakeAsaasBackend()
     svc = fake.service()
     due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
-    _seed_founder_subscription(db, trial_end=due)
-    charge = ensure_asaas_invoice_charge(
-        db, restaurant_id=TENANT_ID, payer_email="founder@sintetico.test",
-        now=due, asaas_service=svc,
-    )
+    charge = _new_refund_test_charge(db, due=due, svc=svc)
     pid = charge["paymentId"]
     fake.payments[pid]["status"] = "RECEIVED"
     def webhook(event_id, event_type):
@@ -722,6 +930,8 @@ def test_admin_reconciles_refund_without_webhook_and_ignores_late_receipt(db):
     assert db.query(SuperAdminAuditLog).filter_by(
         restaurante_id=TENANT_ID, action="SAAS_ASAAS_PAYMENT_REFUNDED",
     ).count() == 1
+    reversal = db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).one()
+    assert reversal.gross_amount == Decimal("79.90")
 
 
 def test_mp_conflict_prevention_and_safe_migration_to_asaas(db, monkeypatch):

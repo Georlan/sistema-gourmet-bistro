@@ -28,6 +28,21 @@ webhook, com deduplicação e proteção contra evento de recebimento tardio.
 Os dois caminhos foram testados com dados locais sintéticos. O PR segue em
 rascunho enquanto a transição do checkout e o ensaio integrado estão abertos.
 
+**Retomada V5.5 (30/11/2026).** O commit `a52080d6` audita estornos
+parciais apenas pelo incremento do valor concluído (`DONE`) no Asaas,
+por callback ou consulta autoritativa. Valores pendentes/cancelados não
+integram o acumulado. O V5.5 acrescenta lançamento reverso auditável
+somente para crédito registrado e registro interno de versões tarifárias com
+vigência, aprovação e snapshots que não alteram checkout ou contratos aceitos.
+Essa cobertura é local: falta comprovar callback
+final, parcial, falha e estorno da mesma fatura emitida pelo KÔMA no Sandbox.
+
+Formação de preço usa a tabela padrão: Pix dinâmico R$ 1,59; boleto
+R$ 1,59; cartão 1x R$ 0,49 + 2,99%, 2–6x R$ 0,49 + 3,49% e 7–12x
+R$ 0,49 + 3,99%. Promoções e descontos do provedor alimentam somente
+previsão e apuração de custo. Não mudam oferta aceita nem habilitam
+repasse, boleto, cartão ou Pix Automático.
+
 
 ## Baseline Verificado vs Estado Pós-Scale Up (Métricas Observáveis)
 
@@ -100,7 +115,7 @@ rascunho enquanto a transição do checkout e o ensaio integrado estão abertos.
 ## Billing V5 — Transição SaaS para Asaas, Preço Autoritativo e Emissão Server-Side
 
 - **Integrado na `main` (`#1570`, `#1574`, `#1576`):** avisos D-3/último dia grátis/tolerância de 5 dias, migration `20261129billing5` (PG17 com RLS e inbox idempotente `saas_billing_webhook_events`), adaptador Asaas v3, fatura única por período com commit prévio de `external_reference`, proteção Founder (`R$ 79,90` + licenças homologadas gratuitas + `FounderPriceConflictError`), 9 estados de aviso com RBAC, política granular de inadimplência e painéis Super Admin.
-- **Complemento V5 (`feat/saas-billing-v5-complete`):** catálogo versionado de tarifas com gross-up autoritativo (`GET /api/contracts/payment-options` e `GET /api/subscription/payment-options`), desativação de novas assinaturas Mercado Pago (`POST /billing/setup` -> `410 Gone`, remoção de `tokenizeCard`/campos crus de cartão em `/contratar`, preservação do webhook legado para o ID 7), `notificationDisabled=true` por padrão para manter Pix a `R$ 0,00`, worker automático server-side pós-trial com elegibilidade estrita, CLIs auditáveis sem depender da UI do Super Admin (`regularize_commercial_tenant.py` e `emit_saas_billing_cycle.py`), rota `/planos` funcional no domínio público, e revisão jurídica/B14 em `docs/legal/billing-v5-legal-3.8-review.md`.
+- **Complemento V5 (`feat/saas-billing-v5-complete`):** catálogo versionado de tarifas com gross-up autoritativo (`GET /api/contracts/payment-options` e `GET /api/subscription/payment-options`), desativação de novas assinaturas Mercado Pago (`POST /billing/setup` -> `410 Gone`, remoção de `tokenizeCard`/campos crus de cartão em `/contratar`, preservação do webhook legado para o ID 7), `notificationDisabled=true` por padrão para evitar notificações do provedor; a tarifa do Pix é separada, worker automático server-side pós-trial com elegibilidade estrita, CLIs auditáveis sem depender da UI do Super Admin (`regularize_commercial_tenant.py` e `emit_saas_billing_cycle.py`), rota `/planos` funcional no domínio público, e revisão jurídica/B14 em `docs/legal/billing-v5-legal-3.8-review.md`.
 
 ### Classificação Atualizada (`Concluído / Bloqueia agora / Pode ficar para depois`)
 - **Concluído:** Hardening de provisionamento público (`409` cross-tenant + limites), vínculo único `/comecar` → `?vincular=1` sem duplicar tenant, padrão `["Pix", "Dinheiro"]` no cardápio público de novos restaurantes e diagnóstico CTO consolidado das Waves 1–6.

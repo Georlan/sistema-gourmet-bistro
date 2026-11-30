@@ -7,6 +7,8 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import SessionLocal, tenant_session_scope
@@ -25,8 +27,9 @@ from ..services.saas_asaas_billing import (
 )
 from ..services.saas_billing_provider import resolve_active_saas_provider
 from ..services.saas_pricing_catalog import calculate_final_price, resolve_fee_rule
+from ..services.saas_tariff_revisions import build_tariff_revision, tariff_today
 from ..subscription import FOUNDERS_MONTHLY_PRICE, subscription_annual_total, subscription_monthly_price
-from ..super_admin_finance_models import SaaSBillingWebhookEvent
+from ..super_admin_finance_models import SaaSBillingWebhookEvent, SaaSTariffApproval, SaaSTariffRevision
 from .super_admin import _discover_restaurant_ids, get_current_admin
 
 router = APIRouter(prefix="/billing", tags=["SuperAdmin Billing V5"])
@@ -107,6 +110,121 @@ def super_admin_billing_pricing_simulation(
         "feeVerification": rule.verification,
         "feeEffectiveUntil": effective_rule.effective_until.isoformat() if effective_rule.effective_until else None,
     }
+
+
+class TariffDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def clean_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("Informe o motivo administrativo.")
+        return value
+
+
+class TariffDraft(TariffDecision):
+    version: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+    effective_from: dt.date
+
+
+def _tariff_record(revision, approval, *, include_snapshots: bool = False) -> dict:
+    row = {
+        "version": revision.version,
+        "catalogVersion": revision.catalog_version,
+        "effectiveFrom": revision.effective_from,
+        "createdAt": utc(revision.created_at),
+        "actor": revision.actor,
+        "reason": revision.reason,
+        "approval": {
+            "approvedAt": utc(approval.approved_at),
+            "actor": approval.actor,
+            "reason": approval.reason,
+        } if approval else None,
+        "publication": "disabled",
+    }
+    if include_snapshots:
+        row.update(tariffSnapshot=revision.tariff_snapshot, offerSnapshot=revision.offer_snapshot)
+    return row
+
+
+@router.get("/tariff-revisions")
+def super_admin_list_tariff_revisions(
+    limit: int = Query(default=20, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+    effective_on: dt.date | None = Query(default=None),
+    admin: dict = Depends(get_current_admin),
+):
+    del admin
+    with SessionLocal() as db:
+        rows = (
+            db.query(SaaSTariffRevision, SaaSTariffApproval)
+            .outerjoin(SaaSTariffApproval, SaaSTariffApproval.version == SaaSTariffRevision.version)
+            .order_by(SaaSTariffRevision.created_at.desc(), SaaSTariffRevision.version.desc())
+            .offset(offset)
+            .limit(limit).all()
+        )
+        reference = (
+            db.query(SaaSTariffApproval)
+            .filter(SaaSTariffApproval.effective_from <= (effective_on or tariff_today()))
+            .order_by(SaaSTariffApproval.effective_from.desc())
+            .first()
+        )
+        return {
+            "revisions": [_tariff_record(revision, approval) for revision, approval in rows],
+            "referenceVersion": reference.version if reference else None,
+        }
+
+
+@router.get("/tariff-revisions/{version}")
+def super_admin_get_tariff_revision(version: str, admin: dict = Depends(get_current_admin)):
+    del admin
+    with SessionLocal() as db:
+        revision = db.get(SaaSTariffRevision, version)
+        if revision is None:
+            raise HTTPException(404, "Revisão tarifária inexistente.")
+        return _tariff_record(revision, db.get(SaaSTariffApproval, version), include_snapshots=True)
+
+
+@router.post("/tariff-revisions", status_code=201)
+def super_admin_create_tariff_revision(body: TariffDraft, admin: dict = Depends(get_current_admin)):
+    if body.effective_from < tariff_today():
+        raise HTTPException(422, "A vigência não pode ser retroativa.")
+    with SessionLocal() as db:
+        revision = build_tariff_revision(
+            version=body.version, effective_from=body.effective_from, actor=admin["user"], reason=body.reason,
+        )
+        db.add(revision)
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409, "A versão já existe e não pode ser sobrescrita.") from exc
+        return _tariff_record(revision, None, include_snapshots=True)
+
+
+@router.post("/tariff-revisions/{version}/approve", status_code=201)
+def super_admin_approve_tariff_revision(
+    version: str, body: TariffDecision, admin: dict = Depends(get_current_admin),
+):
+    with SessionLocal() as db:
+        revision = db.get(SaaSTariffRevision, version)
+        if revision is None:
+            raise HTTPException(404, "Revisão tarifária inexistente.")
+        if revision.effective_from < tariff_today():
+            raise HTTPException(409, "A vigência ficou no passado; registre nova revisão.")
+        approval = SaaSTariffApproval(
+            version=version, effective_from=revision.effective_from, actor=admin["user"], reason=body.reason,
+        )
+        db.add(approval)
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409, "Já existe aprovação para esta revisão ou data de vigência.") from exc
+        return _tariff_record(revision, approval, include_snapshots=True)
 
 
 @router.get("/overview")

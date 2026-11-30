@@ -20,7 +20,7 @@ for (const scenario of cases) {
     let billingSeen = false;
 
     await page.route('**/api/contracts/payment-methods-v2', route => route.fulfill({
-      json: { provider: 'asaas', credit_card: false, pix: true, boleto: false, pixAutomatic: false, account_money: false, publicKey: '', pixMode: 'manual_post_trial' },
+      json: { provider: 'asaas', checkoutVersion: 'v5', credit_card: false, pix: true, boleto: false, pixAutomatic: false, account_money: false, publicKey: '', pixMode: 'manual_post_trial' },
     }));
     await page.route('**/api/signups', route => route.fulfill({
       status: 201,
@@ -111,3 +111,96 @@ for (const scenario of cases) {
     expect(JSON.stringify(actions)).not.toMatch(/ana@|411111|529982|tok_simulated|resume-checkout/);
   });
 }
+
+test('novo frontend preserva checkout de cartão do backend publicado sem marcador V5', async ({ page }) => {
+  const protocol = 'KOMA-CTR-20261015-CDEFABCDEF12';
+  await page.route('**/api/contracts/payment-methods-v2', route => route.fulfill({
+    json: { credit_card: true, pix: true, publicKey: 'TEST-fixture', pixMode: 'universal_qr' },
+  }));
+  await page.route('**/api/contracts/payment-options?**', () => {
+    throw new Error('O frontend compatível não consulta o catálogo V5 no backend anterior');
+  });
+  await page.route('**/api/signups', route => route.fulfill({
+    status: 201, json: { id: 'checkout-v4-fixture', token: 'checkout-v4-test', message: 'Inscrição salva.' },
+  }));
+  await page.route('**/api/signups/current', route => route.fulfill({
+    json: { id: 'checkout-v4-fixture', token: 'checkout-v4-test', message: 'Inscrição atualizada.' },
+  }));
+  await page.route('**/api/contracts/accept', route => route.fulfill({
+    status: 201, json: { receipt: { protocol, commercial: {
+      plan: 'pocket', billingCycle: 'mensal', fixedMonthlyPrice: '99.90', billingAmount: '99.90', marketplaceRate: '0.000000',
+    }, documents: { version: '3.7' } } },
+  }));
+  await page.route('**/api/contracts/*/billing/status', route => route.fulfill({
+    json: { billingStatus: 'pending', isActivated: false },
+  }));
+  let tokenizeCalls = 0;
+  await page.route('https://api.mercadopago.com/v1/card_tokens?*', route => {
+    tokenizeCalls += 1;
+    return route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: { id: 'synthetic-card-token' },
+    });
+  });
+  let setupCalls = 0;
+  await page.route(`**/api/contracts/${protocol}/billing/setup`, route => {
+    setupCalls += 1;
+    expect(route.request().postDataJSON()).toEqual({
+      payment_method_type: 'credit_card', payer_email: 'ana@example.com', card_token_id: 'synthetic-card-token',
+    });
+    return route.fulfill({
+      json: { status: 'awaiting_release', trialDays: 7, amountDueToday: 0, message: 'Autorização sintética, sem captura.' },
+    });
+  });
+  await page.route('**/api/contracts/*/billing/pix/select', () => {
+    throw new Error('Cartão legado não pode cair silenciosamente para Pix');
+  });
+
+  await page.goto('/contratar/pocket?cobranca=mensal');
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await page.getByLabel('Nome do restaurante', { exact: true }).fill('Bistrô Sintético');
+  await page.getByLabel('Tipo de operação').selectOption('generic');
+  await page.getByLabel('Seu nome', { exact: true }).fill('Ana Silva');
+  await page.getByLabel('E-mail de acesso do administrador').fill('ana@example.com');
+  await page.getByLabel('WhatsApp', { exact: true }).fill('85999999999');
+  await page.getByRole('button', { name: 'Salvar e continuar' }).click();
+  await page.getByRole('radio', { name: /^Cartão de crédito/ }).click();
+  await page.getByLabel('CPF / CNPJ').fill('52998224725');
+  await page.getByLabel('Número do cartão').fill('4111111111111111');
+  await page.getByLabel('Nome impresso no cartão').fill('Ana Silva');
+  await page.getByLabel('Validade', { exact: true }).fill('12/30');
+  await page.getByLabel('CVV', { exact: true }).fill('123');
+  await page.locator('#legal-acceptance').check();
+  await page.getByRole('button', { name: 'Aceitar e registrar contratação' }).click();
+  await expect(page.getByText('Autorização sintética, sem captura.')).toBeVisible();
+  expect(tokenizeCalls).toBe(1);
+  expect(setupCalls).toBe(1);
+});
+
+test('frontend não permite aceitar cobrança quando o corte V5 não anuncia Pix disponível', async ({ page }) => {
+  await page.route('**/api/contracts/payment-methods-v2', route => route.fulfill({
+    json: { checkoutVersion: 'v5', credit_card: false, pix: false, publicKey: '', pixMode: 'unavailable' },
+  }));
+  await page.route('**/api/contracts/payment-options?**', route => route.fulfill({ status: 503, json: {} }));
+  await page.route('**/api/signups', route => route.fulfill({
+    status: 201, json: { id: 'checkout-v5-fixture', token: 'checkout-v5-test', message: 'Inscrição salva.' },
+  }));
+  await page.route('**/api/signups/current', route => route.fulfill({
+    json: { id: 'checkout-v5-fixture', token: 'checkout-v5-test', message: 'Inscrição atualizada.' },
+  }));
+  await page.route('https://api.mercadopago.com/**', () => {
+    throw new Error('Indisponibilidade V5 não autoriza acesso ao provedor antigo');
+  });
+  await page.goto('/contratar/pocket?cobranca=mensal');
+  await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+  await page.getByLabel('Nome do restaurante', { exact: true }).fill('Bistrô Sintético');
+  await page.getByLabel('Tipo de operação').selectOption('generic');
+  await page.getByLabel('Seu nome', { exact: true }).fill('Ana Silva');
+  await page.getByLabel('E-mail de acesso do administrador').fill('ana@example.com');
+  await page.getByLabel('WhatsApp', { exact: true }).fill('85999999999');
+  await page.getByRole('button', { name: 'Salvar e continuar' }).click();
+  await page.getByLabel('CPF / CNPJ').fill('52998224725');
+  await page.locator('#legal-acceptance').check();
+  await expect(page.getByLabel('Número do cartão')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Aceitar e registrar contratação' })).toBeDisabled();
+});

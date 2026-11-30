@@ -122,7 +122,8 @@ test('contratação registra clickwrap com identidade, evidência e comprovante'
 test('checkout reconhece opções Asaas e Pix universal', () => {
   assert.match(planContract, /type BillingMethod = 'pix' \| 'credit_card' \| 'boleto' \| 'pix_automatic'/);
   assert.match(planContract, /QR Code \+ Pix Copia e Cola/);
-  assert.doesNotMatch(planContract, /Saldo Mercado Pago|api\.mercadopago\.com\/v1\/card_tokens/);
+  assert.doesNotMatch(planContract, /Saldo Mercado Pago/);
+  assert.match(planContract, /!checkoutV5 && billingMethod === 'credit_card' && capabilities\.credit_card/);
   assert.match(planContract, /\/billing\/pix\/select/);
   assert.match(planContract, /\/billing\/activate-free/);
   assert.match(planContract, /payment-methods-v2/);

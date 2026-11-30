@@ -53,6 +53,11 @@ class SaaSBillingProvider(Protocol):
     def find_payment_by_external_reference(self, external_reference: str) -> dict[str, Any] | None: ...
 
 
+def saas_checkout_cutover_enabled() -> bool:
+    """Release control independent from credentials and background reconciliation."""
+    return os.getenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "false").strip().lower() == "true"
+
+
 def resolve_active_saas_provider() -> str:
     """Resolve o provedor SaaS com base na configuração local, sem consultar o gateway."""
     from .saas_asaas import default_saas_asaas_service
@@ -61,9 +66,9 @@ def resolve_active_saas_provider() -> str:
         os.getenv("KOMA_SAAS_BILLING_PROVIDER")
         or settings.KOMA_SAAS_BILLING_PROVIDER
     ).strip().lower()
-    if provider == "manual_pix" or (
-        provider == "asaas" and not default_saas_asaas_service.enabled
-    ):
+    if not saas_checkout_cutover_enabled():
+        return "mercado_pago"
+    if provider == "manual_pix":
         return "manual_pix"
     if provider == "asaas" and default_saas_asaas_service.is_configured():
         return "asaas"
