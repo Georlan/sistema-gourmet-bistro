@@ -125,6 +125,7 @@ class KomaPrintForegroundService : Service() {
                     val apiClient = KomaPrintAgentClient(
                         transport = transport,
                         agentTokenProvider = { cfg.agentToken },
+                        agentVersion = "${BuildConfig.VERSION_NAME}-android",
                     )
                     val worker = AndroidPrintWorker(
                         apiClient = apiClient,

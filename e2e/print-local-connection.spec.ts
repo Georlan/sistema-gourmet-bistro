@@ -183,12 +183,7 @@ test('Android guides installation at the top without probing a desktop bridge', 
   const mobileSetup = page.getByRole('region', { name: mobilePrinterSetup });
   await expect(mobileSetup).toBeVisible();
   await expect(mobileSetup.getByRole('button', { name: 'Já instalei. Vincular celular' })).toBeVisible();
-  const install = mobileSetup.getByRole('link', { name: 'Instalar pela Google Play' });
-  if (process.env.VITE_KOMA_PRINT_ANDROID_PLAY_ENABLED === 'true') {
-    await expect(install).toHaveAttribute('href', 'https://play.google.com/store/apps/details?id=br.com.koma.print.app');
-  } else {
-    await expect(install).toHaveCount(0);
-  }
+  await expect(mobileSetup.getByRole('link', { name: 'Baixar APK oficial' })).toHaveCount(0);
   await expect(page.getByText('Permita o acesso à impressora', { exact: true })).toHaveCount(0);
   await expect(mobileSetup.getByText(/Pareie a térmica/)).toBeHidden();
   await mobileSetup.getByText('Ajuda para instalar e imprimir', { exact: true }).click();

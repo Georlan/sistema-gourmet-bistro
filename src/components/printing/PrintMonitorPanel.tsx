@@ -1310,11 +1310,13 @@ function ScopedPrintMonitorPanel({
               )}
             </div>
           </div>
-          {isAndroidClient && !hasOnlineAgent && <AndroidPrintSetup
+          {isAndroidClient && <AndroidPrintSetup
             apiBaseUrl={apiBaseUrl}
             authHeaders={authHeaders}
             restaurantId={monitorData?.restaurante_id}
             paired={Boolean(localAgentId)}
+            online={hasOnlineAgent}
+            installedVersion={localAgents.find(agent => agent.agent_id === localAgentId)?.printer_diagnostics?.agent_version}
           />}
           {isWindowsClient && <WindowsPrintDownload
             localAgentIdentified={Boolean(localAgentId)}
