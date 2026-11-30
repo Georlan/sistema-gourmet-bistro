@@ -6,6 +6,8 @@
 
 ## Portões de revisão (internos, não fazem parte do contrato)
 
+**Decisão comercial do fundador em 30/11/2026:** autorizada a preparação da revisão e de preços diferenciados para modalidades mais onerosas. Usar Pix por fatura com custo absorvido como referência. Para cartão, avaliar preço que preserve o líquido do plano após a tarifa padrão do gateway. Para boleto, definir absorção ou diferença depois de confirmar o custo padrão da conta e o impacto comercial. Promoção do provedor serve à apuração de custo. A validação profissional, a homologação de cada meio e a vigência formal têm evidências próprias.
+
 - Confirmar identidade, natureza jurídica, endereço, canais e documentos fiscais do prestador real. Não inventar identificação nem publicar CPF/CNPJ pessoal no repositório.
 - Confirmar a data de vigência, versões/hashes, prova de aceite, acesso ao comprovante, comunicação material e regras de coexistência de contratos. Não atualizar clientes antigos por simples troca da versão. Identificar o prestador efetivo por comprovante privado e verificar a informação exibida antes do aceite; nome e município no código não comprovam natureza jurídica, registro fiscal ou endereço.
 - Compatibilizar com PR #1584 e homologação financeira: não anunciar Pix, boleto, cartão ou Pix Automático se não estiver efetivamente disponível. Confirmar tarifa-padrão contratada, incidência fiscal, condições de reembolso e política de preços com advogado/contador. Promoções do provedor servem à apuração e à previsão interna de custos; não constituem base da tabela ofertada. Preservar o checkout anterior ao cutover e as condições históricas, inclusive Founder de R$ 79,90 e o restaurante ID 6. Nenhuma mudança no faturamento dos consumidores dos restaurantes.
@@ -359,7 +361,7 @@ Pix convencional gera fatura por ciclo no momento aplicável, sem autorização 
 
 O preço final pode variar conforme o instrumento ou prazo de pagamento, respeitados a lei, a oferta e o contrato. Antes do aceite, o resumo apresentará o preço-base, desconto, adicionais, diferença por modalidade, quantidade e valor de parcelas, total, periodicidade e vencimentos. A condição aceita será registrada no comprovante. Tarifas promocionais não autorizam alteração unilateral automática de contrato anterior.
 
-O instrumento de pagamento, por si só, não implica tarifa zero nem autoriza acréscimo automático. Se a oferta indicar que o KÔMA absorve o custo da modalidade, não haverá diferença por esse motivo. Para novas ofertas, modalidades mais onerosas podem ter preço final distinto, informado antes do aceite. Uma diferença não exibida e aceita não será cobrada. As condições históricas Founder e os valores anteriormente aceitos permanecem preservados. O teste gratuito não exige pagamento antecipado.
+No Pix convencional por ciclo, o KÔMA absorve o custo de processamento e aplica o preço da oferta correspondente ao plano e ao ciclo. Nas modalidades homologadas com custo maior, o preço final pode ser diferente. O checkout exibirá a diferença em relação ao Pix, o total, a quantidade e os valores de cada parcela e os vencimentos antes do aceite. Após o aceite, o preço da modalidade escolhida constará do comprovante. Alterar a modalidade com efeito no preço exige apresentar a nova condição e colher aceite antes de cobrar. As condições Founder e os valores já aceitos permanecem preservados. Durante o teste gratuito, o valor devido pela assinatura é R$ 0.
 
 
 ### 7. Teste gratuito de 7 dias
@@ -423,7 +425,9 @@ No anual, em caso de cancelamento antecipado após cobrança, o período já uti
 
 Taxas transacionais já geradas por pagamentos online efetivamente processados não integram a restituição do componente fixo.
 
-Em caso de direito legal de arrependimento ou outro direito obrigatório à restituição, prevalece a proteção legal aplicável sobre as regras comerciais de cancelamento acima. O cancelamento não autoriza nova renovação, e não se confunde com eventual estorno ou chargeback de cobrança anterior.
+Em caso de direito legal de arrependimento ou outro direito obrigatório à restituição, prevalece a proteção legal aplicável sobre as regras comerciais de cancelamento acima. O cancelamento impede nova renovação.
+
+Na assinatura KÔMA, solicitação, processamento ou recusa de estorno conservam o período de acesso vigente. O estorno parcial confirmado é registrado pelo valor devolvido e, por si só, conserva o acesso. No estorno integral confirmado, o KÔMA avaliará eventual efeito sobre o acesso conforme a causa, a condição aceita e os direitos aplicáveis, comunicará a decisão ao contratante e preservará os canais de consulta, exportação e suporte. O estorno não autoriza nova cobrança automática da fatura estornada. Cancelamento do plano e contestação no provedor seguem os procedimentos aplicáveis a cada caso.
 
 
 ### 13. Promoções e oferta individual
