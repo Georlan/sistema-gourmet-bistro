@@ -2,7 +2,7 @@ param([Parameter(Mandatory=$true)][string]$Output)
 $ErrorActionPreference = "Stop"
 if (-not $IsWindows -or $env:PROCESSOR_ARCHITECTURE -ne "AMD64") { throw "Build requires native Windows x64." }
 $root = Split-Path -Parent $PSScriptRoot
-$builderPython = (Get-Command python -CommandType Application).Source
+$builderPython = (Get-Command python -CommandType Application | Select-Object -First 1).Source
 $work = Join-Path $env:RUNNER_TEMP ("koma-python-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $work, $Output | Out-Null
 $installedForBuild = $false

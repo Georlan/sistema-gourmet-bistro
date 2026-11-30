@@ -101,6 +101,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Build private Windows Python and offline dependencies
+        shell: pwsh
+        run: |
+          $bootstrap = Join-Path $env:RUNNER_TEMP "koma-print-bootstrap"
+          ./scripts/build_windows_print_prerequisites.ps1 -Output $bootstrap
+          "PRINT_WINDOWS_BOOTSTRAP=$bootstrap" >> $env:GITHUB_ENV
       - name: Prepare offline dependency wheelhouse
         shell: pwsh
         run: |
@@ -116,12 +122,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Windows dependencies are unavailable" }
           "PIP_NO_INDEX=1" >> $env:GITHUB_ENV
           "PIP_FIND_LINKS=$wheelhouse" >> $env:GITHUB_ENV
-      - name: Build private Windows Python and offline dependencies
-        shell: pwsh
-        run: |
-          $bootstrap = Join-Path $env:RUNNER_TEMP "koma-print-bootstrap"
-          ./scripts/build_windows_print_prerequisites.ps1 -Output $bootstrap
-          "PRINT_WINDOWS_BOOTSTRAP=$bootstrap" >> $env:GITHUB_ENV
       - name: Run native installer against a loopback fixture
         shell: pwsh
         env:

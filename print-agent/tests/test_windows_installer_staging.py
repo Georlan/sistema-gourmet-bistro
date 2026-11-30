@@ -139,10 +139,10 @@ def test_windows_transaction_faults_preserve_existing_data(
     # Two narrow substitutions prevent dependency/bootstrap execution while
     # preserving the real staging, active task guard, backup and rollback paths.
     script = INSTALLER.read_text(encoding="utf-8")
-    bootstrap_start = script.index("$pythonCommand = Get-Command py")
+    bootstrap_start = script.index('$pythonCommand = $null\n$bootstrapDir = Join-Path')
     bootstrap_stop = script.index("# Validar arquivos antes de preparar o ambiente candidato.", bootstrap_start)
-    script = script[:bootstrap_start] + "$pythonCommand = $null\n" + script[bootstrap_stop:]
-    preflight = "Install-KomaCandidate $pythonCommand $stagedSource $venvDir"
+    script = script[:bootstrap_start] + "$pythonCommand = $null\n$bootstrapDir = $null\n" + script[bootstrap_stop:]
+    preflight = "Install-KomaCandidate $pythonCommand $stagedSource $venvDir $bootstrapDir"
     assert script.count(preflight) == 1
     script = script.replace(preflight, "Invoke-KomaFixturePreflight $stagedSource")
     package = tmp_path / "package"
