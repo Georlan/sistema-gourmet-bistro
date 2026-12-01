@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 3
     environment: billing-v55-sandbox
     steps:
-      - name: Read exact Sandbox transaction and invoice state
+      - name: Reconcile exact Sandbox Pix debit and receiver statement
         env:
           ASAAS_SANDBOX_RECEIVER_KEY: ${{ secrets.ASAAS_SANDBOX_RECEIVER_KEY }}
           ASAAS_SANDBOX_PAYER_KEY: ${{ secrets.ASAAS_SANDBOX_PAYER_KEY }}
@@ -83,9 +83,9 @@ jobs:
           if account(receiver) == account(payer):
               raise SystemExit("The two keys identify the same Sandbox account.")
           amount = Decimal("79.90")
-          tx_id = "5beccc03-11ec-4621-8666-118f2c85913b"
-          payment_id = "pay_0_sskle9y5y3h4tq"
-          ref = "KOMA-SAAS-INV-131549174-50694dd3-c55e-4a13-af3f-fed5c8727174"
+          tx_id = "f5eaa367-ffb8-4ead-932d-e7d17f40b071"
+          payment_id = "pay_0_41i9xqoss3r4mz"
+          ref = "KOMA-SAAS-INV-150117259-2896f8ed-1b82-4d88-87ad-af60945a9dc5"
           tx = read(f"pix/transactions/{tx_id}", payer)
           charge = read(f"payments/{payment_id}", receiver)
           if (tx.get("id") != tx_id or tx.get("type") != "DEBIT" or Decimal(str(tx.get("value"))) != amount
@@ -100,6 +100,17 @@ jobs:
           print("Fixture transaction state:", tx["status"] if tx.get("status") in allowed else "other")
           print("Fixture invoice state:", charge["status"] if charge.get("status") in cl else "other")
           print("Gateway says cancellable:", tx.get("canBeCanceled") is True)
-          print("Payer balance still equals prior verified 83.02:", balance == Decimal("83.02"))
+          print("Payer balance and expected debit agree:", Decimal("83.02") - balance == amount)
+          net = Decimal(str(charge.get("netValue", "-1")))
+          if charge.get("status") == "RECEIVED" and net.is_finite() and Decimal("0") <= net <= amount:
+              print(f"Receiver verified amounts: gross={amount:.2f} fee={amount - net:.2f} net={net:.2f}.")
+              entries = []
+              for offset in range(0, 300, 100):
+                  page = read(f"financialTransactions?offset={offset}&limit=100", receiver)
+                  entries += [Decimal(str(row["value"])) for row in page.get("data", []) if row.get("paymentId") == payment_id]
+                  if not page.get("hasMore"):
+                      break
+              print("Receiver statement entry count linked to exact charge:", len(entries))
+              print("Receiver statement net matches exact charge:", bool(entries) and sum(entries) == net)
           print("GET-only diagnostic; no debit or approval requested.")
           PY
