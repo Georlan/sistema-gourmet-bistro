@@ -49,6 +49,18 @@ def invoice_due(sub, next_month):
     ).astimezone(dt.timezone.utc)
 
 
+def _delinquency_block_active(sub, now: dt.datetime) -> bool:
+    """Retorna se o bloqueio automático por inadimplência pode restringir este restaurante em `now`."""
+    if sub is None:
+        return True
+    if getattr(sub, "delinquency_block_enabled", True) is False:
+        return False
+    block_after = utc(getattr(sub, "delinquency_block_after_at", None))
+    if block_after is not None and utc(now) < block_after:
+        return False
+    return True
+
+
 def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_row=None):
     now = now or dt.datetime.now(dt.timezone.utc)
     if subscription_row is None:
@@ -90,8 +102,20 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
     refunded_paid_cycle = bool(
         sub and subscription_row[1] == 'subscription' and asaas_refund_restricts_sales(sub, now)
     )
-    state = ('restricted' if refunded_paid_cycle or (grace and now > grace) else 'overdue' if due and now > due
-        else 'due_soon' if due and now >= due - dt.timedelta(days=NOTICE_LEAD_DAYS) else 'open' if oldest else 'current')
+    would_restrict = bool(grace and now > grace)
+    block_active = _delinquency_block_active(sub, now)
+    delinquency_block_suppressed = bool(would_restrict and not block_active)
+    state = (
+        'restricted'
+        if refunded_paid_cycle or (would_restrict and block_active)
+        else 'overdue'
+        if due and now > due
+        else 'due_soon'
+        if due and now >= due - dt.timedelta(days=NOTICE_LEAD_DAYS)
+        else 'open'
+        if oldest
+        else 'current'
+    )
     local_today = utc(now).astimezone(BILLING_TIMEZONE).date()
     trial_end = utc(sub.trial_ends_at) if sub else None
     # At a midnight boundary the preceding calendar day is the final free day.
@@ -106,7 +130,14 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
         'last_trial_day': last_trial_day,
         'subscription_status': sub.status if sub else 'unconfigured',
         'subscription_owed': subscription_owed,
-        'subscription_due_at': sub_due.isoformat() if sub_due else None}
+        'subscription_due_at': sub_due.isoformat() if sub_due else None,
+        'delinquency_block_enabled': bool(getattr(sub, 'delinquency_block_enabled', True)) if sub is not None else True,
+        'delinquency_block_after_at': (
+            utc(getattr(sub, 'delinquency_block_after_at', None)).isoformat()
+            if sub is not None and getattr(sub, 'delinquency_block_after_at', None) is not None
+            else None
+        ),
+        'delinquency_block_suppressed': delinquency_block_suppressed}
 
 
 def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
@@ -117,11 +148,33 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
             SaaSSubscription.grace_until,
             SaaSSubscription.status,
             Restaurante.billing_mode,
+            SaaSSubscription.delinquency_block_enabled,
+            SaaSSubscription.delinquency_block_after_at,
         )
         .join(Restaurante, Restaurante.id == SaaSSubscription.restaurante_id)
         .filter(SaaSSubscription.restaurante_id == restaurant_id)
         .one_or_none()
     )
+    block_suppressed = False
+    if sub_grace_info is not None:
+        if sub_grace_info[4] is False:
+            block_suppressed = True
+        elif sub_grace_info[5] is not None and utc(now) < utc(sub_grace_info[5]):
+            block_suppressed = True
+
+    if block_suppressed:
+        refund_restricted = db.query(
+            db.query(SaaSSubscription.restaurante_id)
+            .join(Restaurante, Restaurante.id == SaaSSubscription.restaurante_id)
+            .filter(
+                SaaSSubscription.restaurante_id == restaurant_id,
+                Restaurante.billing_mode == "subscription",
+                asaas_refund_sales_restriction_filter(restaurant_id, now),
+            )
+            .exists()
+        ).scalar()
+        return not refund_restricted
+
     effective_grace_days = (
         max(0, int(sub_grace_info[0]))
         if sub_grace_info is not None and sub_grace_info[0] is not None

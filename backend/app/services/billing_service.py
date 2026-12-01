@@ -449,6 +449,19 @@ def asaas_refund_sales_restriction_filter(restaurant_id: int, now: datetime.date
     )
 
 
+def _delinquency_block_active(subscription: SaaSSubscription, now: datetime.datetime) -> bool:
+    if getattr(subscription, "delinquency_block_enabled", True) is False:
+        return False
+    block_after = getattr(subscription, "delinquency_block_after_at", None)
+    if block_after is not None:
+        if block_after.tzinfo is None:
+            block_after = block_after.replace(tzinfo=datetime.timezone.utc)
+        now_utc = now.replace(tzinfo=datetime.timezone.utc) if now.tzinfo is None else now
+        if now_utc < block_after:
+            return False
+    return True
+
+
 def resolve_tenant_entitlement(
     db: Session, restaurante_id: int, *, now: datetime.datetime | None = None,
 ) -> TenantEntitlement:
@@ -495,6 +508,8 @@ def resolve_tenant_entitlement(
             if ends_at is not None and ends_at.tzinfo is None:
                 ends_at = ends_at.replace(tzinfo=datetime.timezone.utc)
             if ends_at is not None and now > ends_at:
+                if not _delinquency_block_active(sub, now):
+                    return TenantEntitlement(allowed=True, reason="delinquency_block_suppressed_by_admin", billing_status="past_due")
                 return TenantEntitlement(allowed=False, reason="paid_period_expired", billing_status="past_due")
             return TenantEntitlement(allowed=True, reason="subscription_active", billing_status="active")
 
@@ -504,6 +519,8 @@ def resolve_tenant_entitlement(
                 ends_at = ends_at.replace(tzinfo=datetime.timezone.utc)
             if ends_at is None or now <= ends_at:
                 return TenantEntitlement(allowed=True, reason="trial_active", billing_status="trialing")
+            if not _delinquency_block_active(sub, now):
+                return TenantEntitlement(allowed=True, reason="delinquency_block_suppressed_by_admin", billing_status="past_due")
             return TenantEntitlement(allowed=False, reason="trial_expired", billing_status="past_due")
 
         # Durante a implantação a autorização recorrente fica pausada no provedor.
@@ -530,6 +547,13 @@ def resolve_tenant_entitlement(
                 return TenantEntitlement(
                     allowed=True,
                     reason="past_due_in_grace",
+                    billing_status="past_due",
+                    grace_until=grace,
+                )
+            if not _delinquency_block_active(sub, now):
+                return TenantEntitlement(
+                    allowed=True,
+                    reason="delinquency_block_suppressed_by_admin",
                     billing_status="past_due",
                     grace_until=grace,
                 )

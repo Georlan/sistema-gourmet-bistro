@@ -36,6 +36,9 @@ type TenantBillingRow = {
   dueAt?: string | null;
   graceUntil?: string | null;
   paidUntil?: string | null;
+  delinquencyBlockEnabled?: boolean;
+  delinquencyBlockAfterAt?: string | null;
+  delinquencyBlockSuppressed?: boolean;
   latestInvoice?: InvoiceSummary | null;
 };
 
@@ -386,10 +389,17 @@ export function SuperAdminAsaasBillingPanel() {
                       <td className="p-2.5">
                         <div>{row.dueAt ? new Date(row.dueAt).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—'}</div>
                         {row.graceUntil && (
-                          <span className="text-koma-muted">
+                          <span className="block text-koma-muted">
                             Carência: {new Date(row.graceUntil).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}
                           </span>
                         )}
+                        <span className="block text-[11px] text-koma-muted mt-0.5">
+                          {row.delinquencyBlockEnabled === false
+                            ? 'Somente aviso (sem bloqueio)'
+                            : row.delinquencyBlockAfterAt
+                              ? `Bloquear após ${new Date(row.delinquencyBlockAfterAt).toLocaleDateString('pt-BR', { timeZone: 'America/Fortaleza' })}`
+                              : 'Bloqueio auto ativo'}
+                        </span>
                       </td>
                       <td className="p-2.5">
                         {inv ? (

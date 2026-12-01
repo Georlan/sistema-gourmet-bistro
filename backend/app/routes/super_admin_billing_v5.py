@@ -29,6 +29,7 @@ from ..services.saas_billing_provider import resolve_active_saas_provider
 from ..services.saas_pricing_catalog import calculate_final_price, resolve_fee_rule
 from ..services.saas_subscription_admin import (
     cancel_unpaid_restaurant_invoice,
+    confirm_external_manual_payment,
     emit_restaurant_eligible_invoice,
     get_restaurant_subscription_detail,
     preview_or_apply_subscription_config,
@@ -302,6 +303,13 @@ def super_admin_billing_overview(admin: dict = Depends(get_current_admin)):
                         "dueAt": summary.get("due_at"),
                         "graceUntil": summary.get("grace_until"),
                         "paidUntil": utc(sub.current_period_end).isoformat() if sub and sub.current_period_end else None,
+                        "delinquencyBlockEnabled": bool(getattr(sub, "delinquency_block_enabled", True)) if sub is not None else True,
+                        "delinquencyBlockAfterAt": (
+                            utc(sub.delinquency_block_after_at).isoformat()
+                            if sub is not None and getattr(sub, "delinquency_block_after_at", None) is not None
+                            else None
+                        ),
+                        "delinquencyBlockSuppressed": bool(summary.get("delinquency_block_suppressed", False)),
                         "latestInvoice": (
                             {
                                 "id": latest_invoice.id,
@@ -472,8 +480,20 @@ class SuperAdminSubscriptionConfigPayload(BaseModel):
     next_emission_date: str | None = Field(default=None, max_length=10)
     grace_days: int | None = Field(default=None, ge=0, le=60)
     grace_until_date: str | None = Field(default=None, max_length=10)
+    delinquency_block_enabled: bool | None = None
+    delinquency_block_after_date: str | None = Field(default=None, max_length=10)
+    clear_delinquency_block_after: bool = False
     sync_open_invoice_due_date: bool = True
     reason: str = Field(default="", max_length=500)
+
+
+class SuperAdminExternalPaymentPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    amount: Decimal | None = Field(default=None, gt=0)
+    payment_reference: str = Field(default="", max_length=128)
+    paid_date: str | None = Field(default=None, max_length=10)
+    reason: str = Field(min_length=5, max_length=500)
 
 
 class SuperAdminEmitInvoicePayload(BaseModel):
@@ -597,4 +617,24 @@ def super_admin_transition_restaurant_subscription(
                 actor=actor,
                 reason=payload.reason,
                 grace_days=payload.grace_days,
+            )
+
+
+@router.post("/restaurants/{restaurant_id}/subscription/confirm-external-payment")
+def super_admin_confirm_external_payment(
+    restaurant_id: int,
+    payload: SuperAdminExternalPaymentPayload,
+    admin: dict = Depends(get_current_admin),
+):
+    actor = str(admin.get("user") or admin.get("email") or "superadmin")
+    with SessionLocal() as db:
+        with tenant_session_scope(db, restaurant_id):
+            return confirm_external_manual_payment(
+                db,
+                restaurant_id,
+                amount=payload.amount,
+                payment_reference=payload.payment_reference,
+                paid_date=payload.paid_date,
+                actor=actor,
+                reason=payload.reason,
             )
