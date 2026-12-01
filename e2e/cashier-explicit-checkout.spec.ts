@@ -75,3 +75,27 @@ test('mesa em preparo abre pagamento com saldo integral e método explícito', a
   await expect(page.getByRole('button',{name:'Dinheiro',exact:true})).toHaveAttribute('aria-pressed','false');
   expect(state.actions.filter(action=>/pagar|pronto/.test(action.path))).toHaveLength(0);
 });
+
+for (const scenario of [
+  { label: 'Pix registrado', secondCheck: false, expectedPix: true },
+  { label: 'formas diferentes', secondCheck: true, expectedPix: false },
+]) {
+  test(`saldo da mesa abre com indicação coerente: ${scenario.label}`, async ({ page }) => {
+    const state = await openOperationalScenario(page, {
+      subtab: 'mesas', statuses: ['entregue', 'entregue'],
+      paymentMethod: 'pix', secondCheck: scenario.secondCheck, secondCheckPaymentMethod: 'dinheiro',
+    });
+    await page.locator('article[data-table-status="occupied"]').getByRole('button', { name: /^Ver comanda/ }).click();
+    await page.getByRole('dialog', { name: 'Mesa 07', exact: true }).getByRole('button', { name: 'Receber', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Pagamento', exact: true })).toBeVisible();
+    const pix = page.getByRole('button', { name: 'Pix', exact: true });
+    const cash = page.getByRole('button', { name: 'Dinheiro', exact: true });
+    await expect(pix).toHaveAttribute('aria-pressed', String(scenario.expectedPix));
+    await expect(cash).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('textbox', { name: /valor/i })).toHaveValue(scenario.secondCheck ? '172,00' : '160,00');
+    await cash.click();
+    await expect(pix).toHaveAttribute('aria-pressed', 'false');
+    await expect(cash).toHaveAttribute('aria-pressed', 'true');
+    expect(state.actions.filter(action => /pagar/.test(action.path))).toEqual([]);
+  });
+}

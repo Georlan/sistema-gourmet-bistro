@@ -8,6 +8,8 @@ export const API_ORIGIN = 'http://127.0.0.1:8000';
 type Scenario = {
   statuses?: string[];
   checkStatus?: 'aguardando_pagamento' | null;
+  paymentMethod?: string;
+  secondCheckPaymentMethod?: string;
   subtab?: 'pedidos' | 'mesas';
   sameLaunch?: boolean;
   printFails?: boolean;
@@ -47,6 +49,7 @@ export async function openOperationalScenario(page: Page, scenario: Scenario = {
     numero_pedido: 24,
     fechada: false,
     valor_pago: 0,
+    delivery_forma_pagamento: scenario.paymentMethod,
     criado_em: createdAt,
     status_comanda: scenario.checkStatus ?? null,
     lancamentos: [...new Set(items.map(item => item.lancamento_id))].map(id => ({
@@ -61,6 +64,7 @@ export async function openOperationalScenario(page: Page, scenario: Scenario = {
   const writes: { path: string; status: string | null }[] = [];
   const checks = [check, ...(scenario.secondCheck ? [{
     ...check, id: 'check-phase7-25', numero_pedido: 25,
+    delivery_forma_pagamento: scenario.secondCheckPaymentMethod,
     mesa_transferida_de: scenario.transferredSecondCheck ? 9 : null,
     garcom_id: 'waiter-bruno', criada_por: { nome: 'Bruno' },
     lancamentos: [{ id: 'launch-phase7-extra', display_number: '25-Z', comanda_id: 'check-phase7-25', origem: 'garcom', timestamp: createdAt }],
