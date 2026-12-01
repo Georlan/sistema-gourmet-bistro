@@ -43,7 +43,9 @@ for i in {1..45}; do
   if [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 6 "$url/qa-status" || true)" = 401 ] && curl -fsS --max-time 4 http://127.0.0.1:8397/__ping >/dev/null; then
     echo "PRIVATE_QA_READY=$url"
     echo "PRIVATE_QA_EXPIRES_UTC=$(date -u -d '+22 minutes' '+%H:%M')"
-    sleep 1320
+    printf '%s\n' "$url" > /tmp/private-qa-url.txt
+    date -u -d '+22 minutes' '+%H:%M UTC' >> /tmp/private-qa-url.txt
+    trap - EXIT
     exit 0
   fi
   sleep 1
