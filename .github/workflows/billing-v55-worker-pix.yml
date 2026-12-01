@@ -199,7 +199,9 @@ jobs:
           from app.saas_billing_models import SaaSCommercialGrant, SaaSSubscription
           from app.services import onboarding_trial
           from app.services.saas_asaas import ASAAS_SANDBOX_BASE_URL, SaasAsaasService
-          from app.services.saas_asaas_billing import asaas_invoice_reference, process_auto_billing_for_tenant
+          from app.services.saas_asaas_billing import (
+              asaas_invoice_reference, process_auto_billing_for_tenant, reconcile_asaas_invoice_status,
+          )
           from app.services.universal_provisioning import UniversalProvisioningInput, provision_restaurant
           from app.super_admin_finance_models import SaaSBillingWebhookEvent, SaaSCompanyReceipt
           
@@ -291,6 +293,46 @@ jobs:
               return value
           
           
+          def replenish_test_balance(payer, current):
+              if current >= AMOUNT:
+                  return current
+              key = "KOMA-BILL02-QA-PAYER-FUND"
+              ref = key + "-" + kid(os.environ["GITHUB_RUN_ID"])
+              day = dt.datetime.now(dt.timezone(dt.timedelta(hours=-3))).date()
+              customer = payer.find_customer_by_external_reference(key)
+              if customer is None:
+                  customer = payer._request("POST", "/customers", json_body={
+                      "name": "KOMA BILL02 QA saldo ficticio",
+                      "cpfCnpj": "52998224725",
+                      "externalReference": key,
+                      "notificationDisabled": True,
+                  })
+              cust = kid(customer["id"])
+              verified = payer._request("GET", f"/customers/{cust}")
+              require(verified.get("externalReference") == key and verified.get("notificationDisabled") is True,
+                      "fund_customer_not_isolated")
+              # One separate simulated funding charge; never use confirmation on a KÔMA invoice.
+              value = (AMOUNT - current + Decimal("3.00")).quantize(Decimal("0.01"))
+              topup = payer.find_payment_by_external_reference(ref)
+              if topup is None:
+                  topup = payer.create_payment(customer_id=cust, value=value, due_date=day,
+                                               description="KOMA BILL02 QA saldo ficticio", external_reference=ref)
+              topup_id = kid(topup["id"])
+              check = payer.get_payment(topup_id)
+              require(check.get("externalReference") == ref and check.get("billingType") == "PIX"
+                      and check.get("customer") == cust and money(check["value"]) == value, "fund_fixture_mismatch")
+              if check.get("status") == "PENDING":
+                  print(f"BILL02: dedicated fictitious funding charge {topup_id}.", flush=True)
+                  payer._request("POST", f"/sandbox/payment/{topup_id}/confirm")
+              for _ in range(20):
+                  available = money(payer._request("GET", "/finance/balance").get("balance"))
+                  if available >= AMOUNT:
+                      print("BILL02: fictitious payer funding verified; no actual money used.", flush=True)
+                      return available
+                  time.sleep(2)
+              require(False, "sandbox_funding_not_credited")
+          
+          
           def run():
               for key in ("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "KOMA_SAAS_AUTO_BILLING_ENABLED",
                           "KOMA_SAAS_BILLING_ENFORCEMENT_ENABLED"):
@@ -309,6 +351,7 @@ jobs:
               require(prior.get("status") == "CANCELLED" and prior.get("type") == "DEBIT"
                       and money(prior.get("value")) == AMOUNT, "previous_fixture_not_verified_cancelled")
               before_balance = money(payer._request("GET", "/finance/balance").get("balance"))
+              before_balance = replenish_test_balance(payer, before_balance)
               require(before_balance >= AMOUNT, "insufficient_payer_balance")
           
           
@@ -497,6 +540,95 @@ jobs:
                       canceled = receiver.cancel_payment(renewed_payment)
                       require(canceled.get("deleted") is True, "renewal_cleanup_not_verified")
                       print("BILL02: cancelled the unpaid synthetic renewal after verification.", flush=True)
+              prove_refunds(receiver, tenant, invoice_id, payment_id, ref, fee, net)
+          
+          
+          def prove_refunds(receiver, tenant, invoice_id, payment_id, ref, fee, net):
+              base = f"/payments/{payment_id}/refund"
+              simulation = f"/sandbox/payment/{payment_id}/refund"
+              partial = Decimal("5.00")
+              verified = receiver.get_payment(payment_id)
+              require(verified.get("externalReference") == ref and verified.get("status") == "RECEIVED"
+                      and verified.get("billingType") == "PIX" and not verified.get("refunds")
+                      and money(verified["value"]) == AMOUNT, "refund_fixture_mismatch")
+              require(money(receiver._request("GET", "/finance/balance").get("balance")) >= AMOUNT,
+                      "sandbox_receiver_balance_insufficient_for_refund")
+          
+              def reconcile():
+                  with SessionLocal() as db, tenant_session_scope(db, tenant):
+                      return reconcile_asaas_invoice_status(db, restaurant_id=tenant, invoice_id=invoice_id,
+                                                            refresh_settled=True, asaas_service=receiver)
+          
+              def local_refund():
+                  with SessionLocal() as db, tenant_session_scope(db, tenant):
+                      inv = db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tenant, id=invoice_id).one()
+                      entries = db.query(SaaSCompanyReceipt).filter_by(
+                          restaurante_id=tenant, source_type="asaas_subscription_refund", provider="asaas"
+                      ).all()
+                      return inv.status, sorted(money(r.gross_amount) for r in entries), (
+                          money(inv.gross_amount), money(inv.provider_fee_amount), money(inv.net_amount)
+                      )
+          
+              def wait_total(expected):
+                  for _ in range(25):
+                      response = receiver.get_payment(payment_id)
+                      done = sum((money(row["value"]) for row in response.get("refunds") or []
+                                  if row.get("status") == "DONE"), Decimal("0"))
+                      if done == expected:
+                          return response
+                      time.sleep(2)
+                  require(False, "provider_refund_not_settled")
+          
+              def pending(result):
+                  # Only invoke sandbox controls for a provider-declared pending refund.
+                  return result.get("status") == "REFUND_REQUESTED" or any(
+                      row.get("status") in {"PENDING", "IN_PROGRESS"} for row in result.get("refunds") or []
+                  )
+          
+              expected_cash = AMOUNT, fee, net
+              require(local_refund() == ("paid", [], expected_cash), "refund_precondition_mismatch")
+              first = receiver._request("POST", base, json_body={"value": float(partial)})
+              if pending(first):
+                  receiver._request("POST", simulation + "/fail")
+                  canceled = wait_total(Decimal("0"))
+                  require(not pending(canceled), "failed_refund_remains_pending")
+                  reconcile()
+                  require(local_refund() == ("paid", [], expected_cash), "failed_refund_booked")
+                  print("BILL02: failed pending Pix refund did not create a financial reversal.", flush=True)
+                  first = receiver._request("POST", base, json_body={"value": float(partial)})
+              else:
+                  print("BILL02: provider did not expose a pending window for the refund-failure case.", flush=True)
+              if pending(first):
+                  receiver._request("POST", simulation + "/confirm")
+              wait_total(partial)
+              reconcile()
+              require(local_refund() == ("paid", [partial], expected_cash), "partial_reversal_mismatch")
+              reconcile()
+              require(local_refund() == ("paid", [partial], expected_cash), "partial_reversal_duplicated")
+              print("BILL02: partial Pix refund reconciled by provider polling only; the ledger posted just the increment.", flush=True)
+          
+              remainder = AMOUNT - partial
+              final = receiver._request("POST", base, json_body={"value": float(remainder)})
+              if pending(final):
+                  receiver._request("POST", simulation + "/confirm")
+              settled = wait_total(AMOUNT)
+              require(settled["status"] == "REFUNDED", "full_provider_refund_status_mismatch")
+              for _ in range(30):
+                  with SessionLocal() as db, tenant_session_scope(db, tenant):
+                      matched = db.query(SaaSBillingWebhookEvent).filter_by(
+                          restaurante_id=tenant, invoice_id=invoice_id, event_type="PAYMENT_REFUNDED",
+                          processing_status="processed"
+                      ).first()
+                  if matched and local_refund() == ("refunded", [partial, remainder], expected_cash):
+                      break
+                  time.sleep(2)
+              else:
+                  require(False, "authenticated_full_refund_callback_or_ledger_missing")
+              reconcile()
+              require(local_refund() == ("refunded", [partial, remainder], expected_cash),
+                      "full_refund_reconciliation_not_idempotent")
+              assert_documented_receipt(receiver, payment_id, net - AMOUNT)
+              print("BILL02: full Pix refund callback and linked statement matched; original gross and fee preserved.", flush=True)
           
           
           def assert_documented_receipt(receiver, payment_id, net):
@@ -504,7 +636,7 @@ jobs:
               for offset in range(0, 300, 100):
                   page = receiver._request("GET", "/financialTransactions", params={"offset":offset,"limit":100})
                   values.extend(money(r["value"]) for r in page["data"] if r.get("paymentId") == payment_id)
-                  if not page.get("hasMore") or values:
+                  if not page.get("hasMore"):
                       break
               require(values and sum(values) == net, "statement_not_linked_or_net_mismatch")
               print("BILL02: matched external statement net to the same Asaas payment.", flush=True)
