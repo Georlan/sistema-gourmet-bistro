@@ -162,6 +162,8 @@ Os critérios, pesos e notas abaixo são da auditoria de referência. Atualizaç
 ---
 
 ### B1 — Integridade e segurança
+
+Links de suporte não transportam credenciais nem selecionam unidades. A correção do retorno ao login após sessão rejeitada não altera as regras de autenticação ou autorização; ver [evidência e limites](../operations/support-deep-link-incident-2026-12-01.md).
 - **Objetivo:** impedir vazamento multi-tenant, inconsistências financeiras, fraudes e perdas.
 - **Critérios, pesos e cálculo:**
   - *Original (`88,75%`):* RLS/FORCE RLS `30%×100` (`30,00`) + Auth/RBAC/Revogação `25%×75` (`18,75`) + Idempotência/Transacional `25%×100` (`25,00`) + Auditoria/Credenciais `20%×75` (`15,00`) = **`88,75%`**.
@@ -218,6 +220,8 @@ Os critérios, pesos e notas abaixo são da auditoria de referência. Atualizaç
 ---
 
 ### B5 — Pagamentos e conciliação
+
+O caminho de reautenticação dos links não altera credenciais, gateway nem callbacks. A recuperação do OAuth PagBank é tratada separadamente; ver [registro da ocorrência](../operations/support-deep-link-incident-2026-12-01.md).
 - **Objetivo:** receber, dividir, estornar e conciliar pagamentos presenciais e online com segurança financeira real.
 - **Limite do bloco:** pagamentos e conciliação dos pedidos do restaurante não são cobrança da mensalidade KÔMA (B6). A transição para Asaas no B6 não desativa Mercado Pago ou PagBank para pedidos.
 - **Critérios, pesos e cálculo:**
@@ -332,6 +336,8 @@ Os critérios, pesos e notas abaixo são da auditoria de referência. Atualizaç
 ---
 
 ### B13 — Implantação, suporte e sucesso do cliente
+
+O retorno ao login que descartava o destino foi reproduzido em bancada. A validação física WhatsApp/Android e iOS permanece pendente; ver [registro e checklist de publicação](../operations/support-deep-link-incident-2026-12-01.md).
 - **Objetivo:** permitir que restaurantes entrem em produção e operem com autonomia sem depender constantemente do fundador.
 - **Critérios, pesos e cálculo:**
   - *Original (`72,50%`):* Onboarding Fast-Track/Provisionamento `25%×100` (`25,00`) + Central Incidentes/Suporte/Super Admin `20%×100` (`20,00`) + Importação Catálogo `25%×50` (`12,50`) + Autonomia/Diagnóstico/Sucesso `30%×50` (`15,00`, elevado pelos PRs `#1485` e `#1486`) = **`72,50%`**.

@@ -13,6 +13,7 @@ import {
 } from '../src/components/caixa/navigation/cashierDeepLink';
 import {
   isValidDeepLinkSyntax,
+  operationalReauthenticationPath,
   parseDeepLinkGoSyntax,
 } from '../src/utils/deepLinkStorage';
 import { canonicalOperationalQuery } from '../src/utils/operationalCallbackParams';
@@ -191,4 +192,13 @@ test('unit switching and logout clear pending deep link state to prevent cross-s
   const authSource = readFileSync(new URL('../src/utils/authSession.ts', import.meta.url), 'utf8');
   assert.ok(switchSource.includes('PENDING_DEEP_LINK_KEY'));
   assert.ok(authSource.includes('PENDING_DEEP_LINK_KEY'));
+});
+
+test('reauthentication keeps only a contextual destination, never another callback or identity', () => {
+  assert.equal(
+    operationalReauthenticationPath('?go=online_pagamentos&restaurant_id=99002&pagbank=authorized&code=ignore'),
+    '/?view=caixa&go=online_pagamentos',
+  );
+  assert.equal(operationalReauthenticationPath('?go=%2Fnot-a-destination'), '/?view=caixa');
+  assert.equal(operationalReauthenticationPath('?view=caixa'), '/?view=caixa');
 });
