@@ -45,6 +45,8 @@ disponível antes do corte. Protocolos de mudança de plano são barrados antes
 do provedor. Com o corte ligado, a rota recorrente antiga retorna HTTP 410.
 A suíte focal verifica que a rejeição não altera assinatura ou cria fatura.
 
+**Sincronização e diagnóstico Sandbox V5.5 (01/12/2026):** PR `#1584` sincronizado com `origin/main` (`79804b8e`), preservando integralmente PagBank, Pix Direto, Caixa/PDV e links de suporte. Bancada PG17 descartável (`20261201billrefund`), `test_direct_pix.py` (`46/46`), `test_saas_tariff_revisions.py` (`4/4`), estorno/rollback (`13/13` + `4/4`), segurança/RLS (`7/7`), compatibilidade `13.08` (`63/63` backend + `18/18` frontend main) e E2E Playwright (`36/36` billing/checkout + `18/18` PagBank) aprovados. Diagnóstico live somente leitura no Sandbox ([run `46688745854`](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46688745854)) em `2026-12-01T16:14:35Z` confirmou `pay_0_2a8bz4dep86i6c` `OVERDUE`, EVP ativa, saldo pagador suficiente, 0 webhooks residuais e `GET /pixQrCode` respondendo **HTTP 200** (`Expiração: 2027-11-30 23:59:59`); homologação externa `04.12B`–`05.11`, ativação em produção e validação jurídica/contábil B14 permanecem abertas nesta entrega.
+
 Formação de preço usa a tabela padrão: Pix dinâmico R$ 1,59; boleto
 R$ 1,59; cartão 1x R$ 0,49 + 2,99%, 2–6x R$ 0,49 + 3,49% e 7–12x
 R$ 0,49 + 3,99%. Promoções e descontos do provedor alimentam somente
