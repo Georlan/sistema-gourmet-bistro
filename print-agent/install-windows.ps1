@@ -58,9 +58,71 @@ function Test-KomaPython($command) {
     }
 }
 
-function Install-KomaCandidate($pythonCommand, $sourceDir, $venvDir) {
+function Test-KomaBootstrapPython($command) {
+    if (-not $command) { return $false }
+    $path = Get-KomaPythonPath $command
+    try {
+        if (-not $path -or $path -like '*\Microsoft\WindowsApps\*') { return $false }
+        $arguments = @()
+        if ($command.Name -eq "py.exe") { $arguments += '-3.14' }
+        $arguments += @('-I', '-c', 'import sys, ssl, sqlite3, venv, ensurepip; assert sys.version_info[:2] == (3,14) and sys.version_info.micro >= 10 and sys.maxsize > 4294967296')
+        # Windows PowerShell 5.1 strips unescaped quotes around arguments to
+        # native programs. The Python probe intentionally has no inner quotes.
+        & $path @arguments
+        if ($LASTEXITCODE -eq 0) { return $true }
+        Write-Host "[KOMA] O ambiente de impressao nao passou na verificacao inicial (codigo $LASTEXITCODE)."
+        return $false
+    } catch {
+        Write-Host "[KOMA] Nao foi possivel iniciar o ambiente privado de impressao."
+        return $false
+    }
+}
+
+function Get-KomaBootstrapPython($bundle, $root) {
+    # This is a private, versioned directory. Never replace a runtime used by
+    # a previous or pending installation and never modify PATH or registry.
+    $runtimeZip = Join-Path $bundle "runtime.zip"
+    $hashFile = Join-Path $bundle "runtime.sha256"
+    $expected = ([IO.File]::ReadAllText($hashFile)).Trim().ToUpperInvariant()
+    if ($expected -cnotmatch '^[0-9A-F]{64}$' -or (Get-KomaSha256Hash $runtimeZip) -cne $expected) {
+        throw "O pacote de instalacao esta incompleto ou corrompido. Baixe novamente pelo Caixa."
+    }
+    $privateRoot = Join-Path $root "prerequisites"
+    $destination = Join-Path $privateRoot ("cpython-x64-" + $expected.Substring(0, 20).ToLowerInvariant())
+    $executable = Join-Path $destination "python.exe"
+    if (Test-Path -LiteralPath $destination) {
+        $item = Get-Item -LiteralPath $executable -ErrorAction SilentlyContinue
+        if (-not (Test-KomaBootstrapPython $item)) {
+            throw "O ambiente do KOMA Print precisa de reparo. A instalacao ativa nao foi alterada."
+        }
+        return $item
+    }
+    Write-Host "[KOMA] Preparando os componentes incluidos no pacote..."
+    New-Item -ItemType Directory -Path $privateRoot -Force | Out-Null
+    $staging = Join-Path $privateRoot (".staging-" + [Guid]::NewGuid().ToString("N"))
+    try {
+        # Windows PowerShell 5.1 can load an Archive module that expects a
+        # newer ExtractToDirectory overload. The staging directory is new:
+        # the two-argument .NET Framework API is sufficient and never overwrites.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($runtimeZip, $staging)
+        $item = Get-Item -LiteralPath (Join-Path $staging "python.exe")
+        if (-not (Test-KomaBootstrapPython $item)) {
+            throw "O Windows nao conseguiu preparar os componentes do KOMA Print. Nenhuma configuracao foi alterada."
+        }
+        Move-Item -LiteralPath $staging -Destination $destination
+        return Get-Item -LiteralPath $executable
+    } finally {
+        if (Test-Path -LiteralPath $staging) {
+            Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Install-KomaCandidate($pythonCommand, $sourceDir, $venvDir, $bundle) {
     if ($pythonCommand.Name -eq "py.exe") {
-        & $pythonCommand.Source -3 -m venv $venvDir
+        if ($bundle) { & $pythonCommand.Source -3.14 -I -m venv $venvDir }
+        else { & $pythonCommand.Source -3 -m venv $venvDir }
     } else {
         $pythonSource = Get-KomaPythonPath $pythonCommand
         & $pythonSource -m venv $venvDir
@@ -69,7 +131,11 @@ function Install-KomaCandidate($pythonCommand, $sourceDir, $venvDir) {
         throw "Nao foi possivel preparar o ambiente local de impressao."
     }
     $candidatePython = Join-Path $venvDir "Scripts\python.exe"
-    & $candidatePython -m pip install --disable-pip-version-check --quiet -r (Join-Path $sourceDir "requirements.txt")
+    if ($bundle) {
+        & $candidatePython -m pip --isolated install --disable-pip-version-check --quiet --no-index --no-deps --require-hashes --find-links (Join-Path $bundle "wheels") -r (Join-Path $bundle "requirements.lock")
+    } else {
+        & $candidatePython -m pip install --disable-pip-version-check --quiet -r (Join-Path $sourceDir "requirements.txt")
+    }
     if ($LASTEXITCODE -ne 0) {
         throw "Nao foi possivel instalar as dependencias da nova versao. A instalacao anterior nao foi alterada."
     }
@@ -86,6 +152,34 @@ function Install-KomaCandidate($pythonCommand, $sourceDir, $venvDir) {
     } finally {
         Pop-Location
     }
+}
+
+function Assert-KomaTaskOwner($task) {
+    $configuredId = [string]$task.Principal.UserId
+    if ([string]::IsNullOrWhiteSpace($configuredId)) {
+        throw "Nao foi possivel identificar o usuario da tarefa KOMA Print. A instalacao foi preservada."
+    }
+    $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $sid = if ($configuredId -match '^S-1-') {
+        [Security.Principal.SecurityIdentifier]::new($configuredId)
+    } else {
+        ([Security.Principal.NTAccount]::new($configuredId)).Translate([Security.Principal.SecurityIdentifier])
+    }
+    if ($sid.Value -ne $currentUser.User.Value) {
+        throw "A tarefa do KOMA Print pertence a outro usuario."
+    }
+}
+
+function Get-KomaLocalTask($taskName) {
+    # Enumerate without the name filter: a failed Scheduler/RPC query must
+    # never be interpreted as 'no installed task'. Disallow ambiguous matches.
+    $matching = @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.TaskName -ieq $taskName })
+    if ($matching.Count -eq 0) { return }
+    if ($matching.Count -ne 1 -or $matching[0].TaskPath -cne '\') {
+        throw "Nao foi possivel identificar uma unica tarefa KOMA Print na raiz. A instalacao foi preservada."
+    }
+    Assert-KomaTaskOwner $matching[0]
+    $matching[0]
 }
 
 function Assert-KomaTaskIdle($task) {
@@ -219,16 +313,7 @@ function Get-KomaRecoveryInstance($root, $candidateDir) {
         $task.Principal.LogonType -ne 'Interactive' -or $task.Settings.MultipleInstances -ne 'IgnoreNew') {
         throw "A tarefa do KOMA Print nao corresponde ao ambiente confirmado."
     }
-    $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $configuredId = [string]$task.Principal.UserId
-    $sid = if ($configuredId -match '^S-1-') {
-        [Security.Principal.SecurityIdentifier]::new($configuredId)
-    } else {
-        ([Security.Principal.NTAccount]::new($configuredId)).Translate([Security.Principal.SecurityIdentifier])
-    }
-    if ($sid.Value -ne $currentUser.User.Value) {
-        throw "A tarefa do KOMA Print pertence a outro usuario."
-    }
+    Assert-KomaTaskOwner $task
     $scheduler = New-Object -ComObject Schedule.Service
     $scheduler.Connect()
     $running = $scheduler.GetFolder('\').GetTask('KomaPrintAgent').GetInstances(0)
@@ -337,37 +422,43 @@ if (-not $hasLocalSource) {
     throw "Pacote local do KOMA Print Agent nao encontrado. Solicite o ZIP oficial ao suporte, extraia-o inteiro e execute INSTALAR-KOMA-WINDOWS.cmd ou ATUALIZAR-KOMA-WINDOWS.cmd da pasta extraida."
 }
 
-$pythonCommand = Get-Command py -ErrorAction SilentlyContinue
-if (-not (Test-KomaPython $pythonCommand)) {
-    $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
-}
-if (-not (Test-KomaPython $pythonCommand)) {
-    $pythonCommand = $null
-    $winget = Get-Command winget -ErrorAction SilentlyContinue
-    if (-not $winget) {
-        throw "Python 3.10+ nao foi encontrado e o Windows Package Manager (winget) nao esta disponivel. Instale Python e execute novamente."
-    }
-    Write-Host "[KOMA] Python nao encontrado. Instalando Python 3.12 para este usuario..."
-    & $winget.Source install --id Python.Python.3.12 -e --scope user --silent --accept-package-agreements --accept-source-agreements
-    if ($LASTEXITCODE -ne 0) {
-        throw "A instalacao automatica do Python falhou. Instale Python 3.10+ e execute novamente."
-    }
+$pythonCommand = $null
+$bootstrapDir = Join-Path $scriptDir "windows-bootstrap"
+$nativeArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+if (-not (Test-Path -LiteralPath $bootstrapDir -PathType Container) -or $nativeArch -ne "AMD64") {
+    $bootstrapDir = $null
     $pythonCommand = Get-Command py -ErrorAction SilentlyContinue
     if (-not (Test-KomaPython $pythonCommand)) {
         $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
     }
     if (-not (Test-KomaPython $pythonCommand)) {
         $pythonCommand = $null
-        $pythonExecutable = Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs\Python") -Filter python.exe -Recurse -ErrorAction SilentlyContinue |
-            Sort-Object FullName -Descending |
-            Where-Object { Test-KomaPython $_ } |
-            Select-Object -First 1
-        if ($pythonExecutable) {
-            $pythonCommand = $pythonExecutable
+        $winget = Get-Command winget -ErrorAction SilentlyContinue
+        if (-not $winget) {
+            throw "Python 3.10+ nao foi encontrado e o Windows Package Manager (winget) nao esta disponivel. Instale Python e execute novamente."
         }
-    }
-    if (-not $pythonCommand) {
-        throw "Python foi instalado, mas o executavel ainda nao foi localizado. Reinicie o Windows e execute novamente."
+        Write-Host "[KOMA] Python nao encontrado. Instalando Python 3.12 para este usuario..."
+        & $winget.Source install --id Python.Python.3.12 -e --scope user --silent --accept-package-agreements --accept-source-agreements
+        if ($LASTEXITCODE -ne 0) {
+            throw "A instalacao automatica do Python falhou. Instale Python 3.10+ e execute novamente."
+        }
+        $pythonCommand = Get-Command py -ErrorAction SilentlyContinue
+        if (-not (Test-KomaPython $pythonCommand)) {
+            $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
+        }
+        if (-not (Test-KomaPython $pythonCommand)) {
+            $pythonCommand = $null
+            $pythonExecutable = Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs\Python") -Filter python.exe -Recurse -ErrorAction SilentlyContinue |
+                Sort-Object FullName -Descending |
+                Where-Object { Test-KomaPython $_ } |
+                Select-Object -First 1
+            if ($pythonExecutable) {
+                $pythonCommand = $pythonExecutable
+            }
+        }
+        if (-not $pythonCommand) {
+            throw "Python foi instalado, mas o executavel ainda nao foi localizado. Reinicie o Windows e execute novamente."
+        }
     }
 }
 
@@ -419,10 +510,13 @@ try {
     foreach ($file in $runtimeFiles) {
         Copy-Item -LiteralPath (Join-Path $scriptDir $file) -Destination (Join-Path $stagedSource $file) -Force
     }
-    Install-KomaCandidate $pythonCommand $stagedSource $venvDir
+    if ($bootstrapDir) {
+        $pythonCommand = Get-KomaBootstrapPython $bootstrapDir $installDir
+    }
+    Install-KomaCandidate $pythonCommand $stagedSource $venvDir $bootstrapDir
     $expectedVersion = Get-KomaCandidateVersion $stagedSource
 
-    $existingTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    $existingTask = Get-KomaLocalTask $taskName
     $isUpgrade = [bool]($Update -or $existingTask -or (
         Test-Path -LiteralPath (Join-Path $installDir "main.py") -PathType Leaf
     ))
@@ -434,15 +528,17 @@ try {
     Write-KomaActivationMarker $activationMarker $candidateDir $expectedVersion
     $activationMarked = $true
     if ($existingTask) {
-        $oldTaskXml = Export-ScheduledTask -TaskName $taskName -ErrorAction Stop
+        $oldTaskXml = Export-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop
         if (-not $oldTaskXml) {
             throw "Nao foi possivel guardar a tarefa anterior. A instalacao anterior nao foi alterada."
         }
         Set-Content -LiteralPath (Join-Path $backup "scheduled-task.xml") -Value $oldTaskXml -Encoding UTF8
         # Nao interrompe uma instancia que surgiu entre a leitura e o bloqueio.
         $taskChanged = $true
-        Disable-ScheduledTask -TaskName $taskName -ErrorAction Stop | Out-Null
-        Assert-KomaTaskIdle (Get-ScheduledTask -TaskName $taskName -ErrorAction Stop)
+        Disable-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop | Out-Null
+        $disabledTask = Get-KomaLocalTask $taskName
+        if (-not $disabledTask) { throw "A tarefa do KOMA Print mudou durante a preparacao." }
+        Assert-KomaTaskIdle $disabledTask
     }
     # O lock do consumidor pode estar ocupado por uma execucao iniciada fora da tarefa.
     # So le/sonda o arquivo existente; nao altera o journal, config ou credenciais.
@@ -490,9 +586,9 @@ try {
         -DontStopIfGoingOnBatteries
     $principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
     $registrationAttempted = $true
-    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
+    Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
     $activationStartedAt = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-    Start-ScheduledTask -TaskName $taskName
+    Start-ScheduledTask -TaskName $taskName -TaskPath '\'
     $runtimeId = Split-Path -Leaf $candidateDir
     $accepted = Wait-KomaActivation $taskName $statusPath $expectedVersion $activationStartedAt $runtimeId
     $null = Get-KomaRecoveryInstance $installDir $candidateDir
@@ -506,15 +602,17 @@ try {
     # A confirmed candidate may already be printing. If completing the local
     # protocol fails, keep the marker for a safe retry, never roll it back.
     if ($activated) { throw $originalError }
-    if ($registrationAttempted) {
+    if ($registrationAttempted -or $taskChanged) {
         # Se ainda pode estar consumindo a fila, nao force o Windows a terminar
         # o processo e nao restaure arquivos de baixo de um processo vivo.
         try {
-            $candidateTask = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+            $candidateTask = Get-KomaLocalTask $taskName
             Assert-KomaTaskIdle $candidateTask
             if ($candidateTask) {
-                Disable-ScheduledTask -TaskName $taskName -ErrorAction Stop | Out-Null
-                Assert-KomaTaskIdle (Get-ScheduledTask -TaskName $taskName -ErrorAction Stop)
+                Disable-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop | Out-Null
+                $disabledTask = Get-KomaLocalTask $taskName
+                if (-not $disabledTask) { throw "A tarefa do KOMA Print mudou durante a recuperacao." }
+                Assert-KomaTaskIdle $disabledTask
             }
             # Evita retroceder fonte/interpretador de uma execucao manual.
             if (-not $workerLock) { $workerLock = Lock-KomaWorker $workerLockPath }
@@ -536,9 +634,9 @@ try {
                 }
             }
             if ($taskChanged) {
-                Register-ScheduledTask -TaskName $taskName -Xml $oldTaskXml -Force -ErrorAction Stop | Out-Null
+                Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Xml $oldTaskXml -Force -ErrorAction Stop | Out-Null
             } elseif ($registrationAttempted) {
-                Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+                Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false -ErrorAction SilentlyContinue
             }
         } catch {
             $restoreSafe = $false

@@ -145,6 +145,43 @@ Essa exceção não é API de negócio. Pedido, mesa, caixa, delivery, item, tot
 marketplace ou qualquer canal futuro não podem usar `/jobs/inject` como atalho;
 esses fluxos devem criar `PrintIntent` e passar pelo `PrintingApplicationService`.
 
+## Pareamento, isolamento e migração sem trocar a rota ativa
+
+- A fila PostgreSQL, o destino lógico e a política de quem pode reservar são
+  do backend. O agente executa o transporte local, sem escolher regra de
+  pedido. Instalações antigas continuam usando os contratos de claim/ACK
+  existentes; aparelho secundário só recebe trabalhos destinados a ele,
+  mesmo quando o principal está sem sinal. Não há failover automático para o
+  computador do suporte. Uma instalação antiga única continua funcionando.
+- Modo Suporte auditado consulta o monitor e o simulador do restaurante
+  selecionado. Não pareia aparelho operacional nem troca o principal. Essas
+  ações ficam com o operador autorizado do próprio restaurante. Um token
+  operacional antigo não identifica a finalidade "suporte"; não reutilizar
+  esse token para a bancada, nem assumir que um aparelho previamente pareado
+  permanece secundário se for a única instalação ativa após desativação.
+- A proposta #1018 evolui o endpoint e a política pelo backend, em piloto
+  separado, sem ativação global nem migração automática do restaurante 6.
+  O caso simples mantém a impressora padrão já configurada; múltiplos
+  aparelhos ou destinos são configuração explícita, nunca requisito para
+  continuar imprimindo em modo simples.
+- Uma troca de consumidor exige duas fases: primeiro, pausar **novos claims**
+  do aparelho de origem e confirmar que trabalhos em curso e ACKs locais
+  foram conciliados; só depois executar a troca explícita e retomar a fila.
+  Se o estado do papel estiver incerto, não devolver o trabalho
+  automaticamente à fila: conferir a saída com o operador antes de pedir
+  nova via. Aceite pelo spooler não confirma papel; preservar journal,
+  credenciais e a rota anterior para reversão.
+
+- **Troca integral de computador (manutenção autorizada em Impressão → Impressoras):** a primeira fase
+  é operacional, com parada segura e conferência das filas KÔMA/Windows;
+  não há parada remota. A segunda usa `POST /api/print-agents/transfer-primary`
+  com o principal esperado e o novo destino pronto no mesmo restaurante.
+  A transação desativa a credencial antiga e promove o novo principal, sem
+  transferir trabalhos atribuídos ou repetir o que já foi enviado.
+  Locks coordenam a transferência com pareamento, troca de papel, heartbeat
+  e reserva concorrente. Uma confirmação repetida não altera o resultado.
+  O novo pareamento é obrigatório para voltar. Ver [procedimento Windows](../operations/onboarding/windows-printing.md#troca-integral-de-computador-procedimento-de-manutenção).
+
 ## Histórico da migração
 
 ### Etapa 1 — ponte segura

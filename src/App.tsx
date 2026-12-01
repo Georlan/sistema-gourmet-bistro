@@ -7,6 +7,7 @@
 import './components/shared/operationalHeader.css';
 import './components/shared/operationalWorkspace.css';
 import './components/mesas/waiterOperational.css';
+import { useDesktopPrintPairing } from './components/printing/useDesktopPrintPairing';
 import { snapshotFetch } from './utils/snapshotFetch';
 import { createPrintActionRequests, postOrderReprint } from './utils/printActionRequest';
 import { fetchCaixaConfiguracoes } from './utils/caixaConfigClient';
@@ -298,75 +299,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     [getAuthHeaders, isAuthenticated, activeWaiterId],
   );
 
-  const printPairingStartedRef = useRef(false);
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const nonce = params.get('pair_print_agent');
-    const portText = params.get('agent_port');
-    if (!nonce || !portText || !isAuthenticated || printPairingStartedRef.current) return;
-
-    const port = Number(portText);
-    if (!Number.isInteger(port) || port < 17654 || port > 17664) return;
-
-    printPairingStartedRef.current = true;
-
-    const authorizePrintAgent = async () => {
-      const jwt = sessionStorage.getItem('koma_caixa_token');
-      if (!jwt) {
-        printPairingStartedRef.current = false;
-        return;
-      }
-
-      try {
-        const registerResponse = await fetch(`${API_BASE_URL}/api/print-agents/register`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${jwt}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            agent_id: `desktop-${nonce.slice(0, 12)}`
-          })
-        });
-        const registration = await registerResponse.json().catch(() => null);
-        if (!registerResponse.ok || !registration?.agent_token) {
-          throw new Error('Não foi possível configurar a impressão neste computador.');
-        }
-
-        const localResponse = await fetch(`http://127.0.0.1:${port}/pair`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            nonce,
-            token: registration.agent_token,
-            agent_id: registration.agent_id
-          })
-        });
-        if (!localResponse.ok) {
-          throw new Error('Não foi possível concluir a configuração da impressão.');
-        }
-
-        params.delete('pair_print_agent');
-        params.delete('agent_port');
-        const query = params.toString();
-        window.history.replaceState(
-          null,
-          '',
-          `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`
-        );
-        window.alert('Impressão configurada. O teste já pode ser enviado.');
-      } catch (error) {
-        printPairingStartedRef.current = false;
-        const message = error instanceof Error
-          ? error.message
-          : 'Não foi possível configurar a impressão.';
-        window.alert(message);
-      }
-    };
-
-    void authorizePrintAgent();
-  }, [isAuthenticated]);
+  const pairingInProgress = useDesktopPrintPairing(isAuthenticated && portal === 'caixa', operationalScopeKey,
+    activeRestaurantId, hasInternalSupportSessionContext);
 
   const fetchPagamentosPendentes = async () => {
     const requestScopeKey = operationalScopeKey;
@@ -1845,6 +1779,11 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     return (
       <div className={`management-shell w-full bg-koma-page text-koma-foreground flex flex-col font-sans ${fontSize === 'grande' ? 'font-large' : fontSize === 'gigante' ? 'font-huge' : ''}`}>
         <SupportSessionBanner />
+        {pairingInProgress && (
+          <p role="status" className="bg-koma-panel px-4 py-2 text-sm font-semibold">
+            Computador pareado. Mantenha esta aba aberta enquanto o KÔMA verifica a impressora e o principal.
+          </p>
+        )}
         <React.Suspense fallback={<CashierLoading />}>
           <MemoizedCaixaPanel
             initialDigitalSnapshot={digitalBootstrap.data}

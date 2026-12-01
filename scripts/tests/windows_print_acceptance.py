@@ -15,6 +15,7 @@ from contextlib import ExitStack, closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +31,7 @@ class State:
         self.pending = deque()
         self.accepts = Counter()
         self.denials = Counter()
+        self.heartbeats = Counter()
         self.claims = Counter()
         self.completions = Counter()
         self.reject = {REJECTED}
@@ -52,6 +54,7 @@ class State:
         version = headers.get("User-Agent", "").removeprefix("KomaPrintAgent/")
         with self.lock:
             if method == "POST" and path == PREFIX + "heartbeat":
+                self.heartbeats[version] += 1
                 if version in self.reject:
                     self.denials[version] += 1
                     return 503, {"synthetic": True}
@@ -74,8 +77,8 @@ class State:
 
 
 @contextmanager
-def loopback_backend():
-    state = State()
+def loopback_backend(state_factory=State):
+    state = state_factory()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -408,15 +411,33 @@ def main():
         original_zip = sandbox / "candidate.zip"
         subprocess.run([sys.executable, str(ROOT / "scripts" / "package_print_agent.py"),
                         "--output", str(original_zip)], check=True)
+        bundled_zip = sandbox / "bundled.zip"
+        bootstrap = Path(os.environ["PRINT_WINDOWS_BOOTSTRAP"])
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "package_print_agent.py"),
+                        "--output", str(bundled_zip), "--windows-bootstrap", str(bootstrap)], check=True)
         installers = {
-            version: synthesize_package(original_zip, sandbox / ("Windows candidate " + version), url, version)
+            version: synthesize_package(original_zip if version == OLD else bundled_zip,
+                                        sandbox / ("Windows candidate " + version), url, version)
             for version in (OLD, NEW, REJECTED, EXITED)
         }
         assert_interrupted_legacy_launcher_is_blocked(installers[OLD], sandbox)
+        # Probe the real clean install entry point with no config, cached
+        # bundled runtime or preinstalled Python involved in the selection.
+        clean_version = "2099.01.01.5"
+        clean_installer = synthesize_package(bundled_zip, sandbox / "Instalação Windows limpa", url, clean_version)
+        test.callback(clean_disposable_agent, install, credentials)
+        clean_started = time.time()
+        clean = launch(clean_installer)
+        assert "componentes incluidos no pacote" in clean.stdout
+        clean_status = credentials / "status.json"
+        wait_for("bundled Python first installation", lambda: fresh_status(clean_status, clean_version, clean_started))
+        assert instances() == 1
+        assert any((install / "prerequisites").glob("cpython-x64-*/python.exe"))
+        clean_disposable_agent(install, credentials)
+        print("PASS: clean Windows install uses private Python and offline wheels", flush=True)
         output = sandbox / "tickets"
         # Clean the scheduled task before closing loopback or deleting its
         # workspace. The initial exact paths have already proven empty.
-        test.callback(clean_disposable_agent, install, credentials)
         install.mkdir()
         credentials.mkdir(parents=True)
         config_file, token_file = install / "config.json", credentials / "credentials.json"
@@ -458,8 +479,10 @@ def main():
         print("PASS: atualização ocupada recusada; tarefa anterior continuou ativa", flush=True)
 
         stop_disposable_agent()
+        old_counts = (backend.count("claims", OLD), backend.count("heartbeats", OLD))
+        assert all(old_counts)
         started = time.time()
-        interrupted = synthesize_package(original_zip, sandbox / "Windows interrupted candidate", url, NEW,
+        interrupted = synthesize_package(bundled_zip, sandbox / "Windows interrupted candidate", url, NEW,
                                          halt_after_confirmation=True)
         launch(interrupted, fails=True)
         confirmed = read_json(marker)
@@ -498,6 +521,22 @@ def main():
         backend.enqueue("new-ticket")
         wait_for("cupom novo confirmado", lambda: journal_row(journal, "new-ticket") == ("new-ticket", "printed", 1))
         assert len(list(output.glob("ticket_*.txt"))) == 2
+        assert (backend.count("claims", OLD), backend.count("heartbeats", OLD)) == old_counts
+        assert backend.count("completions", (NEW, "new-ticket")) == 1
+        assert instance_guids() == runtime_before and task() == new_task
+        old_executable = Path(original_task[1])
+        assert old_executable.is_file()  # Retained runtime is a rollback file, not a process.
+        backups = Path(new_task[1]).parents[2] / "backup"
+        task_xml = ElementTree.fromstring((backups / "scheduled-task.xml").read_text(encoding="utf-8-sig"))
+        saved_actions = task_xml.findall(".//{*}Exec/{*}Command")
+        assert len(saved_actions) == 1 and Path(saved_actions[0].text) == old_executable
+        old_actions = run_ps(
+            f"$old = {quote(old_executable)}; "
+            "@(Get-ScheduledTask -ErrorAction Stop | ForEach-Object { $_.Actions } | "
+            "Where-Object { $_.Execute -ieq $old }).Count"
+        )
+        assert old_actions.stdout.strip() == "0"
+        print("PASS: versao anterior parou heartbeat/claims; runtime mantido somente para rollback", flush=True)
 
         stop_disposable_agent()
         restarted = time.time()

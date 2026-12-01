@@ -41,6 +41,22 @@ atualização no aparelho. O botão não baixa código da branch main nem dispar
 instaladores automaticamente. Não mudar agentes instalados durante QA.
 
 
+## Pré-requisitos incluídos (Windows x64)
+
+O runner Windows confere o SHA-256 publicado pela Python Software Foundation
+e a assinatura do instalador upstream, monta o Python privado com venv e
+empacota as wheels fixadas com hash. O pacote público continua limitado ao
+agente e aos pré-requisitos; não inclui o código do SaaS nem credenciais.
+O instalador no cliente não executa o instalador upstream, não instala nada
+globalmente, não chama WinGet e não baixa dependências. O primeiro
+pareamento e a impressão exigem rede com a API do KÔMA.
+
+O caminho de ativação, recuperação, rollback e a tarefa por usuário permanecem.
+Pacotes sem componentes x64 continuam no caminho legado. O pacote ainda é um
+ZIP com o instalador existente: não é um EXE assinado com Authenticode. Não
+apresente a assinatura do manifesto como assinatura do executável ou como
+garantia de que o Windows não mostrará avisos.
+
 ## Se o Windows reiniciar durante a substituição
 
 Se o instalador indicar que uma ativação anterior ficou sem confirmação, não

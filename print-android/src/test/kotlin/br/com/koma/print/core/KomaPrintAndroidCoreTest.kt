@@ -14,6 +14,29 @@ import kotlin.test.assertTrue
 
 class KomaPrintAndroidCoreTest {
     @Test
+    fun `temporary Android pairing inspects separately and rejects tenant mismatch`() {
+        val calls = mutableListOf<String>()
+        val client = KomaPrintAgentClient(object : PrintAgentHttpTransport {
+            override fun post(path: String, body: String, headers: Map<String, String>): HttpResponsePayload {
+                calls.add(path)
+                assertTrue(headers.isEmpty())
+                return if (path.endsWith("/inspect")) {
+                    assertFalse(body.contains("device_proof"))
+                    HttpResponsePayload(200, """{"restaurante_id":42,"restaurant_name":"Loja de teste"}""")
+                } else {
+                    assertTrue(body.contains("device_proof"))
+                    HttpResponsePayload(200, """{"restaurante_id":42,"restaurant_name":"Loja de teste","agent_id":"android-bt-fixture","agent_token":"koma_ag_test"}""")
+                }
+            }
+            override fun get(path: String, headers: Map<String, String>) = error("GET not expected")
+        }, agentTokenProvider = { "" })
+        assertEquals("Loja de teste", client.inspectAndroidPairing(42, "fixture-code"))
+        assertEquals(listOf("/api/print-agents/android-pairing/inspect"), calls)
+        assertEquals("android-bt-fixture", client.redeemAndroidPairing(42, "fixture-code", "device").agentId)
+        assertFailsWith<IllegalStateException> { client.redeemAndroidPairing(11, "fixture-code", "device") }
+    }
+
+    @Test
     fun `heartbeat distinguishes rejected credential and forbidden access`() {
         for (code in listOf(401, 403)) {
             val transport = object : PrintAgentHttpTransport {
@@ -231,6 +254,22 @@ class KomaPrintAndroidCoreTest {
         val verified = journalReloaded.markPhysicallyVerified("job-101")
         assertNotNull(verified)
         assertEquals(PrintReceiptStage.IMPRESSO_FISICAMENTE_VERIFICADO, verified.stage)
+    }
+
+    @Test
+    fun `heartbeat-only maintenance reconciles ACKs without polling the idle queue`() {
+        val journal = FilePrintJournal(Files.createTempDirectory("koma-ack-only").resolve("journal.properties"))
+        journal.recordSentToTransport("before-upgrade", "fixture-idempotency", "Térmica QA")
+        val http = FakePrintAgentHttpTransport()
+        val printer = FakeBluetoothSppTransport()
+        val worker = AndroidPrintWorker(KomaPrintAgentClient(http, agentTokenProvider = { "fixture" }), printer, journal)
+        worker.runCycle(includeHeartbeat = true, claimJobs = false)
+        assertTrue(http.requests.contains("/api/print-agents/heartbeat"))
+        assertTrue(http.completedJobIds.contains("before-upgrade"))
+        assertFalse(http.requests.any { it.startsWith("/api/print-agents/jobs/claim-batch") })
+        assertTrue(printer.sentPayloads.isEmpty())
+        worker.runCycle(includeHeartbeat = false, claimJobs = true)
+        assertEquals(1, http.requests.count { it.startsWith("/api/print-agents/jobs/claim-batch") })
     }
 
     @Test
@@ -501,12 +540,14 @@ private class FakePrintAgentHttpTransport(
     private val claimedJobsJson: String = "[]",
     private val heartbeatCommandJson: String = "null",
 ) : PrintAgentHttpTransport {
+    val requests = mutableListOf<String>()
     val completedJobIds = mutableListOf<String>()
     val failedJobIds = mutableListOf<String>()
     val releasedJobIds = mutableListOf<String>()
     val completedCommandIds = mutableListOf<String>()
 
     override fun post(path: String, body: String, headers: Map<String, String>): HttpResponsePayload {
+        requests.add(path)
         return when {
             path == "/api/print-agents/heartbeat" -> HttpResponsePayload(
                 statusCode = 200,

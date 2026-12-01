@@ -108,10 +108,19 @@ O instalador cria um virtualenv dedicado em
 `~/.local/share/koma-print-agent`, registra o serviço e preserva
 credenciais, configuração e journal durante atualizações. O novo código e
 as dependências são preparados fora da cópia em uso. A nova versão só
-consome a fila depois de confirmar contato com o KÔMA. Se falhar na
-ativação, o instalador restaura o serviço anterior após confirmar que o
-candidato parou. Se a preparação falhar antes da troca, a versão anterior
-continua disponível; caso você já a tenha parado, pode iniciá-la com
+consome a fila depois de confirmar o acesso ao KÔMA e gravar a decisão de
+ativação. Antes disso, o serviço candidato não anuncia presença, não executa
+comandos de hardware e não toca na fila ou no journal. Se o instalador
+for interrompido antes da decisão, o systemd aciona a recuperação local
+na próxima inicialização do serviço. A recuperação fica separada do
+processo de impressão: não acessa a rede, o journal ou as impressoras e
+não força a parada de um agente anterior. Em uma primeira instalação
+interrompida, o serviço incompleto é retirado sem apagar o pareamento;
+execute o instalador novamente. Após a decisão, uma reinicialização
+preserva a nova versão e o mesmo journal, sem reimprimir trabalhos incertos.
+
+Se a preparação falhar antes da troca, a versão anterior continua
+disponível; caso você já a tenha parado, pode iniciá-la com
 `systemctl --user start koma-print-agent.service`.
 
 O runtime ativo fica em `~/.local/share/koma-print-agent/current`. Para
@@ -162,7 +171,15 @@ Para desinstalar preservando o pareamento, execute
 `DESINSTALAR-KOMA-WINDOWS.cmd`. Não faça `irm ... | iex` nem baixe
 arquivos da branch `main` por URL pública.
 
-Se Python 3.10+ não estiver disponível, o instalador tenta instalar Python
+No pacote oficial para Windows x64, o ambiente do Python e as dependências
+já vêm no ZIP. Abra o mesmo instalador após extrair todos os arquivos; sem
+WinGet, terminal manual ou acesso ao PyPI no computador. O ambiente privado
+fica no perfil do usuário e é reaproveitado ao atualizar. Não muda PATH,
+o Python de outros programas, a impressora padrão ou drivers. A conexão
+ao restaurante ainda requer internet. O APK de Android e o pacote Linux
+não dependem deste ambiente.
+
+Nos pacotes antigos ou sem os componentes Windows x64, se Python 3.10+ não estiver disponível, o instalador tenta instalar Python
 3.12 para o usuário via `winget`.
 
 O cliente não precisa escolher CUPS, RFCOMM, Spooler ou URI. Essas informações

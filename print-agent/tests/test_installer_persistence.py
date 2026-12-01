@@ -18,7 +18,13 @@ def test_linux_installer_has_persistence_update_and_uninstall():
     assert "WantedBy=default.target" in installer
     assert "Restart=always" in installer
     assert "RestartSec=3" in installer
-    assert "RestartPreventExitStatus=2" in installer
+    assert "RestartPreventExitStatus=2 74" in installer
+    assert "OnFailure=koma-print-agent-recover.service" in installer
+    worker, recovery = installer.split("} > \"$backup/candidate.service\"")
+    assert "PrivateTmp=true" in worker and "PrivateTmp=true" not in recovery
+    assert "Type=oneshot" in recovery and "RestrictAddressFamilies=AF_UNIX" in recovery
+    assert "Environment=XDG_RUNTIME_DIR=%t" in recovery
+    assert "UnsetEnvironment=DBUS_SESSION_BUS_ADDRESS SYSTEMCTL_FORCE_BUS" in recovery
     assert "SuccessExitStatus=2" in installer
     assert "flock" in installer
     assert "Pacote local do KOMA Print Agent" in installer
@@ -27,9 +33,10 @@ def test_linux_installer_has_persistence_update_and_uninstall():
     # Silent background & non-interactive behavior
     assert 'systemctl --user start "$SERVICE"' in installer
     assert 'systemctl --user enable "$SERVICE"' in installer
-    assert 'main.py" --pair-only' in installer
-    assert "KOMA_PRINT_ACTIVATION_FILE" in installer
-    assert installer.index('pip install') < installer.index('pending=1\nmv -Tf')
+    assert 'activation pair' in installer
+    assert 'linux_activation.py\\" serve' in installer
+    assert installer.index('pip install') < installer.index('activation prepare "$prev_state"')
+    assert installer.index('systemctl --user enable "$SERVICE"') < installer.index('activation commit')
 
     # Preservação de arquivos essenciais e dependências
     assert "retry_budget.py" in installer

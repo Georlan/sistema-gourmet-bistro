@@ -1,6 +1,16 @@
 # KÔMA — Operação Scale Up Tracker
 
+## Billing V5 e B14 — primeira cobrança
+
+- Integrados #1570, #1574 e #1576. A continuação do Antigravity está no PR #1584. Homologação externa e aprovação jurídica da nova oferta permanecem abertas.
+- **Próxima evidência financeira:** fatura de tenant sintético no Sandbox, callback autenticado, acesso restaurado, lançamento líquido confrontado com extrato e reversão auditada.
+- **Próxima evidência jurídica:** resolver Pix convencional frente à seção 6 de Planos 3.7, confirmar identificação prévia, aprovar cláusulas e demonstrar recuperação do comprovante. Nenhum contrato anterior deve ser reescrito.
+- A [matriz B14](../legal/b14-conformidade.md) atribui os demais controles e os critérios de encerramento.
+
+
 > Atualizado continuamente durante a execução das Waves 1 a 5 a partir de `origin/main`.
+
+**Retomada V5.1 (30/11/2026).** O Sandbox confirmou na rodada anterior a cobrança automática, o webhook e a renovação. A chave aleatória segue pendente e o painel retornou 504 no cadastro. O #1584 comprovou a recuperação sem callback usando a API do Sandbox e inclui um simulador testado localmente. Exigir QR dinâmico, jornada de pagamento entre duas contas Sandbox e estorno final antes de liberar produção. O painel de produção confirmou Pix dinâmico a R$ 1,59 padrão e R$ 0,79 até 28/02/2027. Pix Automático segue sem tarifa verificada. O e-mail pretendido para produção já está vinculado ao Banco do Brasil. Separar essa decisão da EVP pendente no Sandbox e do chamado Asaas 2114367. Registrar separadamente código, testes simulados, homologação e deploy. A regra do fundador para V5.2 usa tarifas padrão na formação de preço. Promoções servem à comparação de custo e líquido, sem mudança no valor apresentado ou pactuado.
 
 ## Baseline Verificado vs Estado Pós-Scale Up (Métricas Observáveis)
 

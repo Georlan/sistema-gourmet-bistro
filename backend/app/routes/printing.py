@@ -61,6 +61,7 @@ def _require_local_print_agent(
             PrintAgentToken.agent_id == agent_id_clean,
             PrintAgentToken.ativo == True,
         )
+        .with_for_update(read=True)
         .first()
     )
     if not local_agent:

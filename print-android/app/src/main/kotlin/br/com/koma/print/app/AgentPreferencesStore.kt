@@ -1,6 +1,8 @@
 package br.com.koma.print.app
 
 import android.content.Context
+import android.util.Base64
+import java.security.SecureRandom
 import java.util.UUID
 
 data class AgentLocalConfig(
@@ -96,6 +98,14 @@ class AgentPreferencesStore(context: Context) {
         prefs.edit().putLong(KEY_LAST_CONTACT, System.currentTimeMillis()).apply()
     }
 
+    fun pairingProof(): String = synchronized(CREDENTIALS_LOCK) {
+        prefs.getString(KEY_PAIRING_PROOF, null)?.let { return@synchronized it }
+        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val proof = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        check(prefs.edit().putString(KEY_PAIRING_PROOF, proof).commit())
+        proof
+    }
+
     fun stableDeviceId(): String {
         val cached = prefs.getString(KEY_DEVICE_ID, null)
         if (!cached.isNullOrBlank()) return cached
@@ -118,6 +128,7 @@ class AgentPreferencesStore(context: Context) {
         private const val KEY_AUTO_START = "auto_start_enabled"
         private const val KEY_LAST_STATUS = "last_status_summary"
         private const val KEY_LAST_CONTACT = "last_backend_contact_epoch_ms"
+        private const val KEY_PAIRING_PROOF = "pairing_device_proof"
         private const val KEY_DEVICE_ID = "device_stable_id"
     }
 }

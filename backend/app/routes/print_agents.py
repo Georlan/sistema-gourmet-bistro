@@ -1,5 +1,6 @@
 import datetime
 import hashlib
+import hmac
 import ipaddress
 import json
 import logging
@@ -18,21 +19,24 @@ from fastapi import (
     Header,
     Query,
     Request,
+    Response,
     status,
 )
-from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, func, or_, text
+from pydantic import BaseModel, Field, SecretStr
+from sqlalchemy import and_, case, false, func, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from ..application.printing.diagnostics import (
     RETIRED_TEST_PRINT_SOURCE_TYPES,
     TARGETED_TEST_PRINT_SOURCE_TYPES,
 )
+from ..application.printing.paper_profile import supported_explicit_endpoint_paper_width
 from ..database import (
     SessionLocal,
     bind_session_to_tenant,
     get_db,
     current_restaurante_id,
+    tenant_session_scope,
 )
 from ..models import PrintJob, PrintAgentToken, Restaurante, Usuario
 from ..security import ensure_permission, get_current_user, require_permission
@@ -43,6 +47,7 @@ from ..services.printing import (
     lock_explicit_reprint_request,
 )
 from ..services.print_monitor_events import queue_print_monitor_update
+from ..services import print_android_pairing
 from .print_request_identity import PrintActionKey
 from ..websocket_manager import manager
 from ..timezone_utils import OPERATIONAL_TIMEZONE
@@ -52,6 +57,9 @@ log = logging.getLogger("koma.print_agents")
 
 MAX_ATTEMPTS = 3
 MAX_CLAIM_BATCH_SIZE = 10
+EXPLICIT_ENDPOINT_CAPABILITY = "explicit_print_endpoint"
+AVAILABLE_PRINT_DESTINATIONS = ("COZINHA", "BAR", "FECHAMENTO", "ENTREGA")
+UNCERTAIN_ROUTED_PRINT_ERROR = "Sem confirmação do envio. Confira o papel antes de tentar novamente."
 AGENT_ONLINE_THRESHOLD_SECONDS = 90
 PRINTER_DIAGNOSTICS_FRESH_SECONDS = 90
 PRINT_DELAY_THRESHOLD_SECONDS = 120
@@ -664,6 +672,32 @@ def _is_printer_dispatchable_entry(printer: Mapping[str, Any]) -> bool:
     return _is_printer_ready_entry(printer)
 
 
+def _agent_has_multiple_print_queues(agent: PrintAgentToken) -> bool:
+    """Conservative guard for whole-computer retirement, not hardware identity."""
+    diagnostics = agent.printer_diagnostics
+    if not isinstance(diagnostics, Mapping):
+        return False
+    destinations = diagnostics.get("destinations")
+    if isinstance(destinations, Mapping):
+        assigned = {value.strip() for value in destinations.values()
+                    if isinstance(value, str) and value.strip()}
+        if len(assigned) > 1:
+            return True
+
+    printers = diagnostics.get("printers")
+    if not isinstance(printers, list):
+        return False
+    # Do not revoke an installation with multiple eligible local queues even
+    # if it last reported them before going offline. No auto-discovered name
+    # is used as identity across computers.
+    usable = {
+        (str(item.get("connection") or "").strip().casefold(),
+         str(item.get("name") or item.get("uri") or "").strip().casefold())
+        for item in printers if _is_printer_dispatchable_entry(item)
+    }
+    return len(usable) > 1
+
+
 def _agent_printer_state(
     agent: PrintAgentToken,
     now: datetime.datetime,
@@ -849,7 +883,7 @@ def _print_job_reference(job: PrintJob) -> dict:
 
 def _claimed_job_payload(job, claimed_at: datetime.datetime) -> dict:
     created_at = _field(job, "created_at")
-    return {
+    payload = {
         "id": _field(job, "id"),
         "restaurante_id": _field(job, "restaurante_id"),
         "document_type": _field(job, "document_type"),
@@ -863,6 +897,10 @@ def _claimed_job_payload(job, claimed_at: datetime.datetime) -> dict:
         "claimed_at": claimed_at.isoformat(),
         "queue_latency_ms": _queue_latency_ms(created_at, claimed_at),
     }
+    endpoint_id = _field(job, "printer_endpoint_id")
+    if endpoint_id:
+        payload["printer_endpoint_id"] = endpoint_id
+    return payload
 
 
 def _resolve_agent_claim_role(
@@ -979,38 +1017,24 @@ def _log_claim_batch(
     )
 
 
-def _release_stuck_jobs(
-    db: Session,
-    restaurante_id: int,
-    now: datetime.datetime,
-) -> int:
+def _release_stuck_jobs(db: Session, restaurante_id: int, now: datetime.datetime) -> int:
     stuck_cutoff = now - datetime.timedelta(minutes=5)
-
-    # Testes disparados pela tela de um computador são deliberadamente
-    # pré-atribuídos. Se o agente cair depois do claim, a recuperação deve
-    # devolver o job para a fila DESSE MESMO computador, nunca entregá-lo a
-    # outro agente do restaurante.
-    return (
-        db.query(PrintJob)
-        .filter(
-            PrintJob.restaurante_id == restaurante_id,
-            PrintJob.status == "claimed",
-            PrintJob.claimed_at < stuck_cutoff,
-        )
-        .update(
-            {
-                "status": "pending",
-                "claimed_at": None,
-                "agent_id": case(
-                    (
-                        PrintJob.source_type.in_(TARGETED_TEST_PRINT_SOURCE_TYPES),
-                        PrintJob.agent_id,
-                    ),
-                    else_=None,
-                ),
-            },
-            synchronize_session=False,
-        )
+    explicit = PrintJob.printer_endpoint_id.is_not(None)
+    preserve_target = or_(explicit, PrintJob.source_type.in_(TARGETED_TEST_PRINT_SOURCE_TYPES))
+    # A via explícita pode ter chegado ao spooler antes de perder comunicação.
+    # Mantenha-a retida em falha em vez de reimprimir automaticamente.
+    return db.query(PrintJob).filter(
+        PrintJob.restaurante_id == restaurante_id,
+        or_(PrintJob.status == "claimed", and_(explicit, PrintJob.status == "printing")),
+        PrintJob.claimed_at < stuck_cutoff,
+    ).update(
+        {
+            "status": case((explicit, "failed"), else_="pending"),
+            "claimed_at": case((explicit, PrintJob.claimed_at), else_=None),
+            "agent_id": case((preserve_target, PrintJob.agent_id), else_=None),
+            "last_error": case((explicit, UNCERTAIN_ROUTED_PRINT_ERROR), else_=PrintJob.last_error),
+        },
+        synchronize_session=False,
     )
 
 
@@ -1118,11 +1142,135 @@ def _coalesce_pending_reprints(db: Session, restaurante_id: int) -> int:
     return suppressed
 
 
+def _lock_active_claimant(db: Session, agent: PrintAgentToken) -> PrintAgentToken:
+    """Fence stale authenticated requests against retirement and re-read primary role."""
+    locked = (
+        db.query(PrintAgentToken)
+        .filter(
+            PrintAgentToken.id == agent.id,
+            PrintAgentToken.restaurante_id == agent.restaurante_id,
+            PrintAgentToken.ativo == True,
+        )
+        .populate_existing()
+        .with_for_update(read=True)
+        .first()
+    )
+    if locked is None:
+        raise HTTPException(
+            status_code=401, detail="Token de agente inválido ou revogado",
+            headers={"Retry-After": "60"},
+        )
+    return locked
+
+
+def _routing_config(db: Session, restaurante_id: int, *, share_lock: bool = False) -> dict:
+    query = db.query(Restaurante.print_destination_routing).filter(
+        Restaurante.id == restaurante_id
+    )
+    if share_lock:
+        query = query.with_for_update(read=True)
+    return query.scalar() or {}
+
+
+def _endpoint_options(agent: PrintAgentToken, now: datetime.datetime) -> list[dict]:
+    diagnostics = agent.printer_diagnostics or {}
+    if not isinstance(diagnostics, Mapping):
+        return []
+    reports = diagnostics.get("endpoints")
+    if not isinstance(reports, list):
+        return []
+    usable = [
+        item for item in reports
+        if isinstance(item, Mapping) and isinstance(item.get("id"), str) and item["id"]
+    ]
+    duplicate_ids = {item["id"] for item in usable if sum(r["id"] == item["id"] for r in usable) > 1}
+    state = _agent_printer_state(agent, now)
+    capabilities = diagnostics.get("capabilities")
+    capable = isinstance(capabilities, list) and EXPLICIT_ENDPOINT_CAPABILITY in capabilities
+    endpoints = []
+    for item in usable:
+        if item["id"] in duplicate_ids:
+            continue
+        paper_width = supported_explicit_endpoint_paper_width(item)
+        reason = None
+        if not state["online"]:
+            reason = "offline"
+        elif not capable:
+            reason = "capability_missing"
+        elif not paper_width:
+            reason = "paper_profile_unsupported"
+        elif not state["printer_dispatchable"] or item.get("dispatchable") is not True:
+            reason = "endpoint_not_ready"
+        endpoints.append({
+            "agent_id": agent.agent_id,
+            "printer_endpoint_id": item["id"],
+            "label": item.get("display_name") or item.get("name") or item["id"],
+            "transport": item.get("transport") or "unknown",
+            "online": state["online"],
+            "eligible": reason is None,
+            "reason": reason,
+        })
+    return endpoints
+
+
+def _legacy_claim_filter(routes: dict) -> Any:
+    return and_(
+        PrintJob.printer_endpoint_id.is_(None),
+        or_(
+            ~PrintJob.destination.in_(list(routes)),
+            PrintJob.source_type.in_(TARGETED_TEST_PRINT_SOURCE_TYPES),
+        ),
+    )
+
+
+def _claim_routing_plan(
+    agent: PrintAgentToken, now: datetime.datetime, routes: dict,
+    can_claim_generic: bool, explicit_endpoint: bool,
+):
+    legacy_agent = (
+        or_(PrintJob.agent_id.is_(None), PrintJob.agent_id == agent.agent_id)
+        if can_claim_generic else PrintJob.agent_id == agent.agent_id
+    )
+    # Historical bindings can survive policy removal. They are never made
+    # generic: a retry still requires the same physically verified endpoint.
+    eligible = {
+        item["printer_endpoint_id"]
+        for item in _endpoint_options(agent, now) if item["eligible"]
+    } if explicit_endpoint else set()
+    new_targets = {
+        destination: pair["printer_endpoint_id"]
+        for destination, pair in routes.items()
+        if pair["agent_id"] == agent.agent_id and pair["printer_endpoint_id"] in eligible
+    }
+    new_target_filter = and_(
+        PrintJob.printer_endpoint_id.is_(None),
+        PrintJob.agent_id.is_(None),
+        ~PrintJob.source_type.in_(TARGETED_TEST_PRINT_SOURCE_TYPES),
+        PrintJob.destination.in_(list(new_targets)),
+    ) if new_targets else false()
+    bound_target_filter = and_(
+        PrintJob.printer_route_agent_id == agent.agent_id,
+        PrintJob.printer_endpoint_id.in_(eligible),
+    ) if eligible else false()
+    claimable = or_(
+        and_(_legacy_claim_filter(routes), legacy_agent),
+        new_target_filter,
+        bound_target_filter,
+    )
+    endpoint = case(
+        (new_target_filter, case(new_targets, value=PrintJob.destination)),
+        else_=PrintJob.printer_endpoint_id,
+    ) if new_targets else PrintJob.printer_endpoint_id
+    return claimable, endpoint
+
+
 def _claim_pending_jobs(
     db: Session,
     agent: PrintAgentToken,
     now: datetime.datetime,
     limit: int,
+    *,
+    explicit_endpoint: bool = False,
 ) -> list[dict]:
     """Reserva atomicamente até ``limit`` trabalhos na ordem da fila."""
     safe_limit = max(1, min(limit, MAX_CLAIM_BATCH_SIZE))
@@ -1157,61 +1305,40 @@ def _claim_pending_jobs(
             db.commit()
         return []
 
+    agent = _lock_active_claimant(db, agent)
     coalesced_reprints = _coalesce_pending_reprints(db, agent.restaurante_id)
     can_claim_generic, role = _can_agent_claim_generic_jobs(db, agent)
 
+    routes = _routing_config(db, agent.restaurante_id, share_lock=True).get("routes", {})
+    claimable, endpoint = _claim_routing_plan(agent, now, routes, can_claim_generic, explicit_endpoint)
     if db.get_bind().dialect.name == "postgresql":
-        candidate_filter_sql = (
-            """
-                      AND (
-                        candidate.agent_id IS NULL
-                        OR candidate.agent_id = :agent_id
-                      )
-            """
-            if can_claim_generic
-            else """
-                      AND candidate.agent_id = :agent_id
-            """
-        )
+        # Lock and bind within one statement. A competing consumer cannot
+        # claim the same row or alter a route while this transaction holds it.
+        candidates = select(
+            PrintJob.id,
+            endpoint.label("bound_endpoint"),
+        ).where(
+            PrintJob.restaurante_id == agent.restaurante_id,
+            PrintJob.status == "pending",
+            claimable,
+        ).order_by(PrintJob.created_at, PrintJob.id).limit(safe_limit).with_for_update(
+            skip_locked=True,
+        ).cte("candidates")
+        jobs = PrintJob.__table__
         claimed_rows = db.execute(
-            text(
-                f"""
-                WITH candidates AS (
-                    SELECT candidate.id
-                    FROM print_jobs AS candidate
-                    WHERE candidate.restaurante_id = :restaurante_id
-                      AND candidate.status = 'pending'
-                      {candidate_filter_sql}
-                    ORDER BY candidate.created_at ASC
-                    FOR UPDATE SKIP LOCKED
-                    LIMIT :claim_limit
-                )
-                UPDATE print_jobs AS target
-                SET
-                    status = 'claimed',
-                    claimed_at = :claimed_at,
-                    agent_id = :agent_id
-                FROM candidates
-                WHERE target.id = candidates.id
-                RETURNING
-                    target.id,
-                    target.restaurante_id,
-                    target.document_type,
-                    target.destination,
-                    target.source_type,
-                    target.source_id,
-                    target.payload_text,
-                    target.attempts,
-                    target.idempotency_key,
-                    target.created_at
-                """
-            ),
-            {
-                "claimed_at": now,
-                "agent_id": agent.agent_id,
-                "restaurante_id": agent.restaurante_id,
-                "claim_limit": safe_limit,
-            },
+            update(jobs).where(jobs.c.id == candidates.c.id).values(
+                status="claimed", claimed_at=now, agent_id=agent.agent_id,
+                printer_endpoint_id=candidates.c.bound_endpoint,
+                printer_route_agent_id=case(
+                    (candidates.c.bound_endpoint.is_not(None), agent.agent_id),
+                    else_=jobs.c.printer_route_agent_id,
+                ),
+            ).returning(
+                jobs.c.id, jobs.c.restaurante_id, jobs.c.document_type,
+                jobs.c.destination, jobs.c.source_type, jobs.c.source_id,
+                jobs.c.payload_text, jobs.c.attempts, jobs.c.idempotency_key,
+                jobs.c.created_at, jobs.c.printer_endpoint_id,
+            )
         ).mappings().all()
         ordered_rows = sorted(
             claimed_rows,
@@ -1231,24 +1358,14 @@ def _claim_pending_jobs(
     # condicional para preservar a exclusividade de dois agentes concorrentes.
     claimed_jobs: list[dict] = []
     while len(claimed_jobs) < safe_limit:
-        candidate_filter = [
-            PrintJob.restaurante_id == agent.restaurante_id,
-            PrintJob.status == "pending",
-        ]
-        if can_claim_generic:
-            candidate_filter.append(
-                or_(
-                    PrintJob.agent_id.is_(None),
-                    PrintJob.agent_id == agent.agent_id,
-                )
-            )
-        else:
-            candidate_filter.append(PrintJob.agent_id == agent.agent_id)
-
         candidate = (
-            db.query(PrintJob.id)
-            .filter(*candidate_filter)
-            .order_by(PrintJob.created_at.asc())
+            db.query(PrintJob.id, endpoint.label("bound_endpoint"))
+            .filter(
+                PrintJob.restaurante_id == agent.restaurante_id,
+                PrintJob.status == "pending",
+                claimable,
+            )
+            .order_by(PrintJob.created_at, PrintJob.id)
             .first()
         )
         if not candidate:
@@ -1266,6 +1383,8 @@ def _claim_pending_jobs(
                     "status": "claimed",
                     "claimed_at": now,
                     "agent_id": agent.agent_id,
+                    "printer_endpoint_id": candidate.bound_endpoint,
+                    "printer_route_agent_id": agent.agent_id if candidate.bound_endpoint else None,
                 },
                 synchronize_session=False,
             )
@@ -1369,20 +1488,28 @@ def get_current_agent(
             headers={"Retry-After": "60"},
         )
 
+    # Lock only heartbeat's already-required identity read. It may deliver a
+    # local command, so a retirement must win or observe the new heartbeat;
+    # read-only endpoints and idle claims keep their existing query shape.
+    locks_for_heartbeat = bool(
+        request is not None
+        and getattr(request.scope.get("route"), "name", None) == "agent_heartbeat"
+    )
+
+    def load_identity(token_id: str) -> PrintAgentToken | None:
+        query = db.query(PrintAgentToken).filter(
+            PrintAgentToken.id == token_id,
+            PrintAgentToken.token_hash == computed_hash,
+            PrintAgentToken.ativo == True,
+        )
+        return (query.with_for_update() if locks_for_heartbeat else query).first()
+
     cached_identity = _get_cached_agent_token_tenant(computed_hash)
     if cached_identity is not None:
         cached_token_id, cached_restaurante_id = cached_identity
         bind_session_to_tenant(db, cached_restaurante_id)
         current_restaurante_id.set(cached_restaurante_id)
-        agent_record = (
-            db.query(PrintAgentToken)
-            .filter(
-                PrintAgentToken.id == cached_token_id,
-                PrintAgentToken.token_hash == computed_hash,
-                PrintAgentToken.ativo == True,
-            )
-            .first()
-        )
+        agent_record = load_identity(cached_token_id)
         if agent_record is not None:
             try:
                 yield agent_record
@@ -1441,11 +1568,7 @@ def get_current_agent(
     bind_session_to_tenant(db, restaurante_id)
     current_restaurante_id.set(restaurante_id)
     try:
-        agent_record = db.query(PrintAgentToken).filter(
-            PrintAgentToken.id == token_id,
-            PrintAgentToken.token_hash == computed_hash,
-            PrintAgentToken.ativo == True,
-        ).first()
+        agent_record = load_identity(token_id)
         if not agent_record:
             # A lookup SECURITY DEFINER encontrou uma credencial ativa, mas
             # a segunda verificação tenant-scoped não conseguiu validá-la.
@@ -1473,12 +1596,29 @@ def get_current_agent(
         current_restaurante_id.set(None)
 
 # --- SCHEMAS ---
+class PrintDestinationRouteRequest(BaseModel):
+    destination: Literal["COZINHA", "BAR", "FECHAMENTO", "ENTREGA"]
+    agent_id: str = Field(min_length=1, max_length=200)
+    printer_endpoint_id: str = Field(min_length=1, max_length=120)
+
+
+class PrintDestinationRoutesRequest(BaseModel):
+    revision: int = Field(ge=0)
+    routes: list[PrintDestinationRouteRequest] = Field(max_length=len(AVAILABLE_PRINT_DESTINATIONS))
+
+
 class RegisterAgentRequest(BaseModel):
     agent_id: str
     is_primary: Optional[bool] = None
 
 class SetPrimaryAgentRequest(BaseModel):
     agent_id: str = Field(min_length=1, max_length=200)
+
+class TransferPrimaryAgentRequest(SetPrimaryAgentRequest):
+    previous_agent_id: str = Field(min_length=1, max_length=200)
+    old_agent_stopped_and_queue_checked: Literal[True]
+    no_other_print_routes_on_previous_agent: Literal[True]
+
 
 class ClaimJobResponse(BaseModel):
     id: str
@@ -1542,6 +1682,7 @@ class PrinterEndpointReport(BaseModel):
     transport: str = Field(default="unknown", max_length=50)
     address: Optional[str] = Field(default=None, max_length=300)
     protocol: Optional[str] = Field(default="escpos", max_length=50)
+    dispatchable: Optional[bool] = None
     options: Optional[dict] = Field(default_factory=dict)
 
 
@@ -1560,7 +1701,7 @@ class PrinterDiagnosticsReport(BaseModel):
     destinations: Optional[dict] = Field(default_factory=dict)
     default_printer: Optional[str] = Field(default=None, max_length=200)
     error: Optional[str] = Field(default=None, max_length=300)
-    capabilities: List[Literal["connect_usb", "test_bluetooth"]] = Field(
+    capabilities: List[Literal["connect_usb", "test_bluetooth", "explicit_print_endpoint"]] = Field(
         default_factory=list,
         max_length=10,
     )
@@ -1811,6 +1952,7 @@ def get_print_monitor(
                 "supports_bluetooth_test": printer_state[
                     "supports_bluetooth_test"
                 ],
+                "has_multiple_print_queues": _agent_has_multiple_print_queues(agent),
                 "printer_diagnostics": agent.printer_diagnostics,
                 "diagnostics_updated_at": (
                     _as_utc(agent.diagnostics_updated_at).isoformat()
@@ -1833,6 +1975,16 @@ def get_print_monitor(
         )
     if expired_command:
         db.commit()
+
+    targeted_history_agents = {
+        job.agent_id for job in (*compatibility_jobs, *history_jobs, *queue_jobs)
+        if job.status == "failed" and job.source_type in TARGETED_TEST_PRINT_SOURCE_TYPES
+        and job.agent_id
+    }
+    retired_agent_ids = {row[0] for row in db.query(PrintAgentToken.agent_id).filter(
+        PrintAgentToken.restaurante_id == rest_id, PrintAgentToken.ativo == False,
+        PrintAgentToken.agent_id.in_(targeted_history_agents),
+    )} if targeted_history_agents else set()
 
     def serialize_job(job: PrintJob) -> dict:
         created_at = _as_utc(job.created_at)
@@ -1893,6 +2045,8 @@ def get_print_monitor(
                     job.status == "failed"
                     and bool(job.payload_text)
                     and job.source_type not in RETIRED_TEST_PRINT_SOURCE_TYPES
+                    and (job.source_type not in TARGETED_TEST_PRINT_SOURCE_TYPES
+                         or job.agent_id not in retired_agent_ids)
                 ),
             }
 
@@ -2230,6 +2384,7 @@ def request_usb_printer_connection(
             PrintAgentToken.ativo == True,
             PrintAgentToken.agent_id == req.agent_id.strip(),
         )
+        .with_for_update()
         .first()
     )
     if not agent:
@@ -2329,6 +2484,7 @@ def request_bluetooth_printer_test(
             PrintAgentToken.ativo == True,
             PrintAgentToken.agent_id == req.agent_id.strip(),
         )
+        .with_for_update()
         .first()
     )
     if not agent:
@@ -2472,6 +2628,106 @@ def inject_print_job(
         "restaurante_id": rest_id,
     }
 
+def _lock_print_agent_admin(db: Session, restaurante_id: int) -> None:
+    # Registration, role changes and transfers serialize only within the tenant.
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(14806515, :restaurante_id)"),
+            {"restaurante_id": int(restaurante_id)},
+        )
+
+
+def _destination_routing_snapshot(db: Session, rest_id: int, config: dict) -> dict:
+    agents = db.query(PrintAgentToken).filter(
+        PrintAgentToken.restaurante_id == rest_id,
+        PrintAgentToken.ativo == True,
+    ).order_by(PrintAgentToken.agent_id).all()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    records = config.get("routes", {})
+    return {
+        "revision": config.get("revision", 0),
+        "available_destinations": list(AVAILABLE_PRINT_DESTINATIONS),
+        "routes": [
+            {"destination": destination, **records[destination]}
+            for destination in AVAILABLE_PRINT_DESTINATIONS if destination in records
+        ],
+        "endpoints": [endpoint for agent in agents for endpoint in _endpoint_options(agent, now)],
+    }
+
+
+@router.get("/destination-routes")
+def get_destination_routes(
+    current_user: Usuario = Depends(require_permission("impressao:administrar")),
+    db: Session = Depends(get_db),
+):
+    rest_id = current_restaurante_id.get() or current_user.restaurante_id
+    return _destination_routing_snapshot(db, rest_id, _routing_config(db, rest_id))
+
+
+@router.put("/destination-routes")
+def replace_destination_routes(
+    req: PrintDestinationRoutesRequest,
+    current_user: Usuario = Depends(require_permission("impressao:administrar")),
+    db: Session = Depends(get_db),
+):
+    rest_id = current_restaurante_id.get() or current_user.restaurante_id
+    _lock_print_agent_admin(db, rest_id)
+    restaurant = db.query(Restaurante).filter(Restaurante.id == rest_id).with_for_update().one_or_none()
+    if restaurant is None:
+        raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
+    config = restaurant.print_destination_routing or {}
+    if req.revision != config.get("revision", 0):
+        raise HTTPException(status_code=409, detail="Os destinos foram alterados. Atualize a lista antes de salvar.")
+    new_routes = {
+        row.destination: {"agent_id": row.agent_id, "printer_endpoint_id": row.printer_endpoint_id}
+        for row in req.routes
+    }
+    if len(new_routes) != len(req.routes):
+        raise HTTPException(status_code=422, detail="Configure somente uma impressora de destino por setor.")
+    old_routes = config.get("routes", {})
+    changed = {d for d in new_routes.keys() | old_routes.keys() if old_routes.get(d) != new_routes.get(d)}
+    if not changed:
+        result = _destination_routing_snapshot(db, rest_id, config)
+        db.rollback()
+        return result
+
+    current = _destination_routing_snapshot(db, rest_id, config)
+    eligible_pairs = {
+        (endpoint["agent_id"], endpoint["printer_endpoint_id"])
+        for endpoint in current["endpoints"] if endpoint["eligible"]
+    }
+    if any(
+        (new_routes[d]["agent_id"], new_routes[d]["printer_endpoint_id"]) not in eligible_pairs
+        for d in changed & new_routes.keys()
+    ):
+        raise HTTPException(status_code=422, detail="Escolha um aparelho deste restaurante com a impressora identificada e disponível.")
+
+    # A reserva segura o mesmo registro do restaurante em modo compartilhado.
+    # Depois de obter o lock exclusivo, a política não pode ultrapassar um
+    # claim concorrente nem mudar o destino de trabalho ainda não conciliado.
+    backlog = db.query(PrintJob.id).filter(
+        PrintJob.restaurante_id == rest_id,
+        PrintJob.destination.in_(changed),
+        ~PrintJob.source_type.in_(TARGETED_TEST_PRINT_SOURCE_TYPES),
+        or_(
+            PrintJob.status.in_(UNRESOLVED_JOB_STATUSES),
+            and_(
+                PrintJob.status == "failed", PrintJob.printer_endpoint_id.is_not(None),
+                PrintJob.claimed_at.is_not(None),
+            ),
+        ),
+    ).first()
+    if backlog:
+        raise HTTPException(status_code=409, detail="Resolva as impressões pendentes ou sem confirmação desses destinos antes de alterar a rota.")
+
+    config = {"revision": req.revision + 1, "routes": new_routes}
+    restaurant.print_destination_routing = config
+    queue_print_monitor_update(db, rest_id)
+    result = _destination_routing_snapshot(db, rest_id, config)
+    db.commit()
+    return result
+
+
 @router.post("/register")
 def register_agent(
     req: RegisterAgentRequest,
@@ -2488,18 +2744,113 @@ def register_agent(
     if not rest_id:
         raise HTTPException(status_code=400, detail="Restaurante não selecionado")
 
-    requested_agent_id = req.agent_id.strip()
+    return _register_print_agent(db, rest_id, req.agent_id, requested_primary=req.is_primary)
+
+
+class AndroidPairingCodeRequest(BaseModel):
+    restaurante_id: int = Field(strict=True, ge=1, le=2147483647)
+    code: SecretStr = Field(repr=False)
+
+
+class RedeemAndroidPairingRequest(AndroidPairingCodeRequest):
+    device_proof: SecretStr = Field(repr=False)
+
+
+def _invalid_android_pairing():
+    return HTTPException(status_code=410, detail="Vínculo expirou ou não está disponível. Volte ao Caixa.")
+
+
+def _verified_android_pairing(req: AndroidPairingCodeRequest):
+    code = req.code.get_secret_value()
+    context_id = current_restaurante_id.get()
+    if not 40 <= len(code) <= 1500 or (context_id is not None and context_id != req.restaurante_id):
+        raise _invalid_android_pairing()
+    grant = print_android_pairing.decode_grant(code, req.restaurante_id)
+    if grant is None:
+        raise _invalid_android_pairing()
+    return grant
+
+
+@router.post("/android-pairing")
+def issue_android_pairing(
+    response: Response,
+    current_user: Usuario = Depends(require_permission("impressao:administrar")),
+    db: Session = Depends(get_db),
+):
+    rest_id = current_restaurante_id.get()
+    # Do not delegate privileged access from virtual support or another tenant.
+    if not rest_id or current_user.restaurante_id != rest_id or current_user.removed_at is not None:
+        raise HTTPException(status_code=403, detail="Vincule pelo Caixa da própria loja.")
+    name = db.query(Restaurante.nome).filter(Restaurante.id == rest_id).scalar()
+    if name is None:
+        raise HTTPException(status_code=404, detail="Loja não encontrada.")
+    code, agent_id = print_android_pairing.issue_grant(rest_id, str(current_user.id))
+    response.headers["Cache-Control"] = "no-store"
+    return {"code": code, "agent_id": agent_id, "restaurante_id": rest_id,
+            "restaurant_name": name, "expires_in": print_android_pairing.TTL_SECONDS}
+
+
+@router.post("/android-pairing/inspect")
+def inspect_android_pairing(req: AndroidPairingCodeRequest, response: Response, db: Session = Depends(get_db)):
+    _verified_android_pairing(req)
+    with tenant_session_scope(db, req.restaurante_id):
+        name = db.query(Restaurante.nome).filter(Restaurante.id == req.restaurante_id).scalar()
+        if name is None:
+            raise _invalid_android_pairing()
+        response.headers["Cache-Control"] = "no-store"
+        return {"restaurante_id": req.restaurante_id, "restaurant_name": name}
+
+
+@router.post("/android-pairing/redeem")
+def redeem_android_pairing(req: RedeemAndroidPairingRequest, response: Response, db: Session = Depends(get_db)):
+    code, proof = req.code.get_secret_value(), req.device_proof.get_secret_value()
+    if not print_android_pairing.PROOF.fullmatch(proof):
+        raise _invalid_android_pairing()
+    user_id, agent_id = _verified_android_pairing(req)
+    response.headers["Cache-Control"] = "no-store"
+    # Verify signature before selecting any tenant or querying the database.
+    with tenant_session_scope(db, req.restaurante_id):
+        actor = db.query(Usuario).filter(
+            Usuario.id == user_id, Usuario.restaurante_id == req.restaurante_id,
+            Usuario.removed_at.is_(None),
+        ).one_or_none()
+        try:
+            ensure_permission(actor, "impressao:administrar")
+        except HTTPException:
+            raise _invalid_android_pairing() from None
+
+        _lock_print_agent_admin(db, req.restaurante_id)
+        # A grant might expire while waiting for the database lock.
+        if print_android_pairing.decode_grant(code, req.restaurante_id) is None:
+            raise _invalid_android_pairing()
+        raw_token = print_android_pairing.device_token(code, proof)
+        existing = db.query(PrintAgentToken).filter_by(restaurante_id=req.restaurante_id, agent_id=agent_id).one_or_none()
+        if existing is not None:
+            if not existing.ativo or not hmac.compare_digest(existing.token_hash, hash_token(raw_token)):
+                raise _invalid_android_pairing()
+            # The same device can recover a lost response, not create another agent.
+            return _print_agent_registration_result(db, req.restaurante_id, agent_id, raw_token, bool(existing.is_primary))
+        return _register_print_agent(db, req.restaurante_id, agent_id, pairing_token=raw_token)
+
+
+def _print_agent_registration_result(db: Session, rest_id: int, agent_id: str, raw_token: str, primary: bool) -> dict:
+    name = db.query(Restaurante.nome).filter(Restaurante.id == rest_id).scalar()
+    return {"status": "registered", "agent_id": agent_id, "restaurante_id": rest_id,
+            "agent_token": raw_token, "is_primary": primary, "restaurant_name": (name or "").strip() or "Restaurante KÔMA"}
+
+
+def _register_print_agent(
+    db: Session, rest_id: int, requested_agent_id: str, *, requested_primary: bool = False, pairing_token: str | None = None,
+) -> dict:
+    requested_agent_id = requested_agent_id.strip()
     if not requested_agent_id:
         raise HTTPException(status_code=400, detail="agent_id é obrigatório")
 
     # Serializa somente novos pareamentos do mesmo restaurante. Sem isso,
     # registros simultâneos poderiam escolher o mesmo agent_id e ambos
     # se declarar principais. Não bloqueia heartbeat/claim nem outros tenants.
-    if db.get_bind().dialect.name == "postgresql":
-        db.execute(
-            text("SELECT pg_advisory_xact_lock(14806515, :restaurante_id)"),
-            {"restaurante_id": int(rest_id)},
-        )
+    if pairing_token is None:
+        _lock_print_agent_admin(db, rest_id)
 
     existing = db.query(PrintAgentToken).filter(
         PrintAgentToken.restaurante_id == rest_id,
@@ -2512,6 +2863,8 @@ def register_agent(
     # o pareamento local, preservando o token/hash e o papel da instalação antiga.
     agent_id_clean = requested_agent_id
     if existing is not None:
+        if pairing_token is not None:
+            raise HTTPException(status_code=409, detail="Vínculo já utilizado.")
         for _ in range(8):
             suffix = secrets.token_urlsafe(9)
             candidate = f"{requested_agent_id[:200 - len(suffix) - 1]}-{suffix}"
@@ -2547,7 +2900,7 @@ def register_agent(
         active_agents[0].is_primary = True
 
     make_primary = len(active_agents) == 0
-    if req.is_primary and not make_primary:
+    if requested_primary and not make_primary:
         log.info(
             "print_agent_registration_primary_request_ignored restaurante=%s "
             "agent=%s; use explicit /set-primary to switch",
@@ -2555,7 +2908,7 @@ def register_agent(
             agent_id_clean,
         )
 
-    raw_token = f"koma_ag_{secrets.token_urlsafe(32)}"
+    raw_token = pairing_token or f"koma_ag_{secrets.token_urlsafe(32)}"
     token_h = hash_token(raw_token)
     new_token = PrintAgentToken(
         restaurante_id=rest_id,
@@ -2575,21 +2928,7 @@ def register_agent(
         restaurante_id=int(rest_id),
     )
 
-    restaurant_name = (
-        db.query(Restaurante.nome)
-        .filter(Restaurante.id == rest_id)
-        .scalar()
-        or ""
-    ).strip() or "Restaurante KÔMA"
-
-    return {
-        "status": "registered",
-        "agent_id": agent_id_clean,
-        "restaurante_id": rest_id,
-        "agent_token": raw_token,
-        "is_primary": make_primary,
-        "restaurant_name": restaurant_name,
-    }
+    return _print_agent_registration_result(db, rest_id, agent_id_clean, raw_token, make_primary)
 
 
 @router.post("/set-primary", summary="Definir agente de impressão principal")
@@ -2610,6 +2949,7 @@ def set_primary_agent(
     if not rest_id:
         raise HTTPException(status_code=400, detail="Restaurante não selecionado")
 
+    _lock_print_agent_admin(db, rest_id)
     agent_id_clean = req.agent_id.strip()
     target_agent = db.query(PrintAgentToken).filter(
         PrintAgentToken.restaurante_id == rest_id,
@@ -2625,6 +2965,7 @@ def set_primary_agent(
     db.query(PrintAgentToken).filter(
         PrintAgentToken.restaurante_id == rest_id,
         PrintAgentToken.id != target_agent.id,
+        PrintAgentToken.is_primary == True,
     ).update({"is_primary": False}, synchronize_session=False)
 
     primary_agent_id = target_agent.agent_id
@@ -2636,6 +2977,91 @@ def set_primary_agent(
         "primary_agent_id": primary_agent_id,
         "restaurante_id": rest_id,
     }
+
+
+@router.post("/transfer-primary", summary="Transferir impressão para outro computador")
+def transfer_primary_agent(
+    req: TransferPrimaryAgentRequest,
+    background_tasks: BackgroundTasks,
+    current_user: Usuario = Depends(require_permission("impressao:administrar")),
+    db: Session = Depends(get_db),
+):
+    rest_id = current_restaurante_id.get() or getattr(current_user, "restaurante_id", None)
+    if not rest_id:
+        raise HTTPException(status_code=400, detail="Restaurante não selecionado")
+    previous_id, target_id = req.previous_agent_id.strip(), req.agent_id.strip()
+    if not previous_id or not target_id or previous_id == target_id:
+        raise HTTPException(status_code=400, detail="Escolha dois computadores diferentes.")
+
+    _lock_print_agent_admin(db, rest_id)
+    candidates = (
+        db.query(PrintAgentToken)
+        .filter(
+            PrintAgentToken.restaurante_id == rest_id,
+            or_(
+                PrintAgentToken.agent_id.in_((previous_id, target_id)),
+                and_(PrintAgentToken.is_primary == True, PrintAgentToken.ativo == True),
+            ),
+        )
+        .order_by(PrintAgentToken.agent_id)
+        .with_for_update()
+        .all()
+    )
+    by_name = {candidate.agent_id: candidate for candidate in candidates}
+    previous, target = by_name.get(previous_id), by_name.get(target_id)
+    active_primary = [candidate for candidate in candidates if candidate.ativo and candidate.is_primary]
+    if not previous or not target or not target.ativo:
+        raise HTTPException(status_code=404, detail="Computador não encontrado neste restaurante.")
+
+    response = {"status": "transferred", "primary_agent_id": target_id, "restaurante_id": rest_id}
+    # Safe replay after a timeout; do not retire or change a different primary.
+    if not previous.ativo and active_primary == [target]:
+        return response
+    if not previous.ativo or active_primary != [previous]:
+        raise HTTPException(status_code=409, detail="O computador principal mudou. Confira a lista antes de tentar de novo.")
+
+    routes = _routing_config(db, rest_id).get("routes", {})
+    if any(pair["agent_id"] == previous_id for pair in routes.values()):
+        raise HTTPException(status_code=409, detail="O computador antigo possui destinos de impressão configurados. Preserve suas rotas antes da troca completa.")
+
+    if _agent_has_multiple_print_queues(previous):
+        raise HTTPException(status_code=409, detail="O computador antigo tem mais de uma fila de impressão. A troca completa foi bloqueada para preservar as outras impressoras.")
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if _agent_printer_state(previous, now)["online"]:
+        raise HTTPException(status_code=409, detail="O computador antigo ainda aparece conectado. Desligue o agente e aguarde o painel indicar que ele está sem comunicação.")
+    if previous.pending_command or target.pending_command:
+        raise HTTPException(status_code=409, detail="Há uma ação de impressora sem confirmação. Confira o resultado antes de transferir.")
+    if not _agent_printer_state(target, now)["printer_dispatchable"]:
+        raise HTTPException(status_code=409, detail="Conecte e confira a impressora neste computador antes de transferir.")
+
+    # Do not move, retry or guess the outcome of jobs already assigned to the
+    # previous installation. Generic pending jobs remain queued with original IDs.
+    assigned = db.query(PrintJob.id).filter(
+        PrintJob.restaurante_id == rest_id,
+        or_(PrintJob.agent_id == previous_id, PrintJob.printer_route_agent_id == previous_id),
+        or_(
+            PrintJob.status.in_(UNRESOLVED_JOB_STATUSES),
+            and_(
+                PrintJob.status == "failed", PrintJob.printer_endpoint_id.is_not(None),
+                PrintJob.claimed_at.is_not(None),
+            ),
+        ),
+    ).first()
+    if assigned:
+        raise HTTPException(status_code=409, detail="Ainda há impressão pendente ou reservada no computador antigo. Resolva a fila antes de trocar.")
+
+    previous_hash = previous.token_hash
+    previous.is_primary = False
+    previous.ativo = False
+    # Retire the origin before promoting the destination in this transaction.
+    db.flush()
+    target.is_primary = True
+    db.commit()
+    _forget_agent_token_tenant(previous_hash)
+    _schedule_print_monitor_refresh(background_tasks, rest_id)
+    log.info("print_primary_transferred restaurante_id=%s previous=%s new=%s", rest_id, previous.id, target.id)
+    return response
 
 
 @router.post("/heartbeat", dependencies=[Depends(_prefilter_agent_token_hash)])
@@ -2806,10 +3232,13 @@ def get_next_job(
         queue_print_monitor_update(db, agent.restaurante_id)
         db.commit()
 
+    agent = _lock_active_claimant(db, agent)
     can_claim_generic, _ = _can_agent_claim_generic_jobs(db, agent)
+    routes = _routing_config(db, agent.restaurante_id, share_lock=True).get("routes", {})
     next_filter = [
         PrintJob.restaurante_id == agent.restaurante_id,
         PrintJob.status == "pending",
+        _legacy_claim_filter(routes),
     ]
     if can_claim_generic:
         next_filter.append(
@@ -2844,6 +3273,7 @@ def get_next_job(
 def claim_next_job(
     agent: PrintAgentToken = Depends(get_current_agent),
     db: Session = Depends(get_db),
+    explicit_endpoint: bool = False,
 ):
     """
     Busca e reserva o próximo job em uma única chamada.
@@ -2856,7 +3286,7 @@ def claim_next_job(
     if not _agent_printer_state(agent, now)["printer_dispatchable"]:
         return None
 
-    claimed_jobs = _claim_pending_jobs(db, agent, now, limit=1)
+    claimed_jobs = _claim_pending_jobs(db, agent, now, limit=1, explicit_endpoint=explicit_endpoint)
     return claimed_jobs[0] if claimed_jobs else None
 
 
@@ -2865,6 +3295,7 @@ def claim_job_batch(
     limit: int = Query(default=10, ge=1, le=MAX_CLAIM_BATCH_SIZE),
     agent: PrintAgentToken = Depends(get_current_agent),
     db: Session = Depends(get_db),
+    explicit_endpoint: bool = False,
 ):
     """
     Reserva um pequeno lote FIFO em uma única ida à nuvem.
@@ -2875,7 +3306,7 @@ def claim_job_batch(
     now = datetime.datetime.now(datetime.timezone.utc)
     if not _agent_printer_state(agent, now)["printer_dispatchable"]:
         return []
-    return _claim_pending_jobs(db, agent, now, limit=limit)
+    return _claim_pending_jobs(db, agent, now, limit=limit, explicit_endpoint=explicit_endpoint)
 
 
 @router.post("/jobs/{job_id}/claim")
@@ -2908,11 +3339,14 @@ def claim_job(
         queue_print_monitor_update(db, agent.restaurante_id)
         db.commit()
 
+    agent = _lock_active_claimant(db, agent)
     can_claim_generic, _ = _can_agent_claim_generic_jobs(db, agent)
+    routes = _routing_config(db, agent.restaurante_id, share_lock=True).get("routes", {})
     claim_filter = [
         PrintJob.id == job_id,
         PrintJob.restaurante_id == agent.restaurante_id,
         PrintJob.status == "pending",
+        _legacy_claim_filter(routes),
     ]
     if can_claim_generic:
         claim_filter.append(
@@ -2944,6 +3378,10 @@ def claim_job(
             raise HTTPException(status_code=404, detail="Job de impressão não encontrado")
         
         # Se o job já foi reservado por ESTE MESMO AGENTE, aceita o claim como sucesso (200 OK)
+        if existing.printer_endpoint_id or (
+            existing.destination in routes and existing.source_type not in TARGETED_TEST_PRINT_SOURCE_TYPES
+        ):
+            raise HTTPException(status_code=409, detail="Este trabalho exige reserva com destino de impressora explícito.")
         if existing.agent_id == agent.agent_id and existing.status in ("claimed", "printing"):
             return {
                 "id": existing.id,
@@ -3072,6 +3510,10 @@ def release_job_batch(
             PrintJob.agent_id == agent.agent_id,
             PrintJob.status == "claimed",
         )
+        # Serialize against ACK in the same order as complete-batch. If the
+        # ACK commits first, PostgreSQL rechecks claimed status after waiting.
+        .order_by(PrintJob.id)
+        .with_for_update()
         .all()
     )
     released_ids = []
@@ -3196,7 +3638,7 @@ def fail_job(
     job.last_error = req.error[:500] if req.error else "Erro desconhecido"
 
 
-    if job.attempts >= MAX_ATTEMPTS:
+    if job.printer_endpoint_id or job.attempts >= MAX_ATTEMPTS:
         job.status = "failed"
     else:
         # Libera para tentativa futura
@@ -3239,6 +3681,11 @@ def retry_failed_jobs(
         current_restaurante_id.get()
         or getattr(current_user, "restaurante_id", None)
     )
+    _lock_print_agent_admin(db, rest_id)
+    retired_test_agents = db.query(PrintAgentToken.agent_id).filter(
+        PrintAgentToken.restaurante_id == rest_id,
+        PrintAgentToken.ativo == False,
+    )
     unique_ids = list(dict.fromkeys(req.job_ids))
     failed_jobs = (
         db.query(PrintJob)
@@ -3247,8 +3694,18 @@ def retry_failed_jobs(
             PrintJob.id.in_(unique_ids),
             PrintJob.status == "failed",
             ~PrintJob.source_type.in_(RETIRED_TEST_PRINT_SOURCE_TYPES),
+            or_(
+                ~PrintJob.source_type.in_(TARGETED_TEST_PRINT_SOURCE_TYPES),
+                PrintJob.agent_id.is_(None),
+                ~PrintJob.agent_id.in_(retired_test_agents),
+            ),
+            or_(
+                PrintJob.printer_route_agent_id.is_(None),
+                ~PrintJob.printer_route_agent_id.in_(retired_test_agents),
+            ),
             PrintJob.payload_text != "",
         )
+        .order_by(PrintJob.id)
         .with_for_update()
         .all()
     )
