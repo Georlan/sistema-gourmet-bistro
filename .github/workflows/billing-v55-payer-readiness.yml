@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 3
     environment: billing-v55-sandbox
     steps:
-      - name: Reconcile exact Sandbox Pix debit and receiver statement
+      - name: Isolate the official QR and decode steps without paying
         env:
           ASAAS_SANDBOX_RECEIVER_KEY: ${{ secrets.ASAAS_SANDBOX_RECEIVER_KEY }}
           ASAAS_SANDBOX_PAYER_KEY: ${{ secrets.ASAAS_SANDBOX_PAYER_KEY }}
@@ -82,35 +82,24 @@ jobs:
 
           if account(receiver) == account(payer):
               raise SystemExit("The two keys identify the same Sandbox account.")
-          amount = Decimal("79.90")
-          tx_id = "f5eaa367-ffb8-4ead-932d-e7d17f40b071"
-          payment_id = "pay_0_41i9xqoss3r4mz"
-          ref = "KOMA-SAAS-INV-150117259-2896f8ed-1b82-4d88-87ad-af60945a9dc5"
-          tx = read(f"pix/transactions/{tx_id}", payer)
+          payment_id = "pay_0_2a8bz4dep86i6c"
+          ref = "KOMA-SAAS-INV-189446481-5f28036f-c60c-4599-b379-1ccd5d9eccbf"
           charge = read(f"payments/{payment_id}", receiver)
-          if (tx.get("id") != tx_id or tx.get("type") != "DEBIT" or Decimal(str(tx.get("value"))) != amount
-                  or tx.get("payment") not in (None, "", payment_id)
-                  or charge.get("id") != payment_id or charge.get("externalReference") != ref
-                  or charge.get("billingType") != "PIX" or Decimal(str(charge.get("value"))) != amount):
-              raise SystemExit("Sandbox fixture identity mismatch; no changes attempted.")
-          allowed = {"AWAITING_CRITICAL_ACTION_AUTHORIZATION", "DONE", "REFUSED", "CANCELLED",
-                     "AWAITING_REQUEST", "REQUESTED", "SCHEDULED"}
-          cl = {"PENDING", "OVERDUE", "RECEIVED", "CONFIRMED", "REFUNDED", "DELETED"}
-          balance = Decimal(str(read("finance/balance", payer).get("balance", "-1")))
-          print("Fixture transaction state:", tx["status"] if tx.get("status") in allowed else "other")
-          print("Fixture invoice state:", charge["status"] if charge.get("status") in cl else "other")
-          print("Gateway says cancellable:", tx.get("canBeCanceled") is True)
-          print("Payer balance and expected debit agree:", Decimal("83.02") - balance == amount)
-          net = Decimal(str(charge.get("netValue", "-1")))
-          if charge.get("status") == "RECEIVED" and net.is_finite() and Decimal("0") <= net <= amount:
-              print(f"Receiver verified amounts: gross={amount:.2f} fee={amount - net:.2f} net={net:.2f}.")
-              entries = []
-              for offset in range(0, 300, 100):
-                  page = read(f"financialTransactions?offset={offset}&limit=100", receiver)
-                  entries += [Decimal(str(row["value"])) for row in page.get("data", []) if row.get("paymentId") == payment_id]
-                  if not page.get("hasMore"):
-                      break
-              print("Receiver statement entry count linked to exact charge:", len(entries))
-              print("Receiver statement net matches exact charge:", bool(entries) and sum(entries) == net)
-          print("GET-only diagnostic; no debit or approval requested.")
+          if (charge.get("id") != payment_id or charge.get("externalReference") != ref
+                  or charge.get("billingType") != "PIX" or Decimal(str(charge["value"])) != Decimal("79.90")):
+              raise SystemExit("Sandbox fixture identity mismatch.")
+          if charge.get("status") not in {"PENDING", "OVERDUE"}:
+              raise SystemExit("Fixture is not an unpaid isolated charge.")
+          print("Exact synthetic Sandbox invoice remains unpaid.")
+          balance = Decimal(str(read("finance/balance", payer)["balance"]))
+          print("Payer has sufficient fictitious balance:", balance >= Decimal("79.90"))
+          qr = read(f"payments/{payment_id}/pixQrCode", receiver)
+          print("Official QR endpoint responded, payload present:", isinstance(qr.get("payload"),str) and len(qr["payload"]) > 30)
+          if not isinstance(qr.get("payload"),str) or len(qr["payload"]) <= 30:
+              raise SystemExit("No dynamic QR was received.")
+          decoded = read("pix/qrCodes/decode", payer, {"payload":qr["payload"]})
+          decoded_value = next((decoded[k] for k in ("finalValue", "value", "totalValue") if decoded.get(k) is not None),None)
+          if decoded_value is None or Decimal(str(decoded_value)) != Decimal("79.90"):
+              raise SystemExit("Unexpected decoded amount.")
+          print("Official QR decode verified at R$79.90. No transfer or state change was attempted.")
           PY
