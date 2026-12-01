@@ -140,6 +140,14 @@ O estudo completo de capacidade 1/10/100 restaurantes, benchmarks reproduzíveis
 
 Reutilizar rotas e tarefas canônicas: `central_whatsapp`, `customer_whatsapp_dispatch`, `whatsapp.py` e `IntegrationOutbox`. Não criar segunda fila nem serviço de gateway por restaurante. A flag geral de automação não prova ausência de consumidores: a verificação de telefone tem controle próprio e existem controles separados para avisos centrais e avisos ao cliente. Preservar tenant, opt-in, opt-out, ausência de duplicidade e sem reenvio automático após resultado incerto. O fallback não deve alternar provedor silenciosamente nem transformar indisponibilidade de WhatsApp em falha do pedido.
 
+### 2.1. Primeiro ensaio: paridade com o Web Push existente
+
+Reutilizar o [checklist Pocket/Android](./pocket-android-alerts.md), sem novo provedor, worker, fila ou tabela. O pedido imediato do Cardápio, a liberação do agendamento e a liberação após pagamento online já enfileiram aviso ao operador pelos dois canais com o mesmo ID de pedido (fonte de referência `aa1a755d`). Confirmar `WEB_PUSH_ENABLED`, VAPID de QA disponível para o worker e allowlist exclusivamente sintética antes do ensaio. Não copiar chaves de produção.
+
+- Em QA, usar dois aparelhos Android/Chrome já inscritos. Para cada um dos três fluxos, registrar a mesma identificação sintética, horário da liberação, aviso visível (Caixa aberto, segundo plano e tela bloqueada), som quando aplicável, destino ao tocar e continuidade de fila/impressão em bancada. Aceite do provedor não vale como evidência no aparelho. Pagamento pendente não gera aviso antecipado.
+- Simular uma assinatura expirada e uma falha temporária em apenas um aparelho, com o outro saudável. O despacho atual é serial e a retentativa por evento pode atingir novamente o aparelho que já aceitou. Conferir visibilidade de duplicata, latência e tentativa sobre o aparelho saudável; a tag determinística e `renotify: false` reduzem repetição, mas não garantem envio único. Nenhuma duplicação em produção está demonstrada.
+- Registrar resultado e lacunas por dispositivo antes de decidir o piloto. Sem homologação física e plano operacional para o caso sem push, não retirar o WhatsApp atual.
+
 ### 3. Sequência reversível de retirada (proposta; sem ativação nesta entrega)
 
 1. Ler atividade agregada por finalidade e confirmar quais fluxos/lojas usam WhatsApp hoje. Congelar a baseline e definir escopo do piloto com o fundador. Sem Meta ou outro fornecedor pago por padrão.
