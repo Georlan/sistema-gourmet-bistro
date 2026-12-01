@@ -14,7 +14,7 @@ function discardCopiedAccess(): void {
   clearOperatorSession(undefined, false);
   // A copied tab may keep an explicitly opened link, but never the old tab's
   // deferred intent when the new document has no such link.
-  if (!hasDeepLinkGoParam(typeof window === 'undefined' ? '' : window.location.search)) clearPendingDeepLink();
+  if (!hasDeepLinkGoParam(typeof window === 'undefined' ? '' : window.location?.search ?? '')) clearPendingDeepLink();
   for (const key of [COURIER_ACCESS_KEY, COURIER_ACCESS_META_KEY, SAME_TAB_HANDOFF_KEY, 'koma_support_session', 'authToken']) {
     try { sessionStorage.removeItem(key); } catch { /* Blocked storage cannot restore access. */ }
   }
