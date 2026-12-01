@@ -368,6 +368,33 @@ class SaasAsaasService:
             raise SaasAsaasError("Identificador da cobrança Asaas inválido.", status_code=400)
         return self._request("DELETE", f"/payments/{clean_id}")
 
+    def update_payment(
+        self,
+        payment_id: str,
+        *,
+        due_date: dt.date | None = None,
+        value: Decimal | None = None,
+        description: str | None = None,
+    ) -> dict[str, Any]:
+        clean_id = (payment_id or "").strip()
+        if not clean_id:
+            raise SaasAsaasError("Identificador da cobrança Asaas inválido.", status_code=400)
+        payload: dict[str, Any] = {}
+        if due_date is not None:
+            payload["dueDate"] = due_date.isoformat()
+        if value is not None:
+            amount = Decimal(str(value)).quantize(_MONEY_QUANTUM)
+            if amount <= 0:
+                raise SaasAsaasError("O valor da cobrança Asaas deve ser positivo.", status_code=422)
+            payload["value"] = float(amount)
+        if description is not None:
+            clean_desc = description.strip()
+            if clean_desc:
+                payload["description"] = clean_desc[:255]
+        if not payload:
+            raise SaasAsaasError("Nenhuma alteração informada para a cobrança Asaas.", status_code=400)
+        return self._request("PUT", f"/payments/{clean_id}", json_body=payload)
+
     def refund_payment(
         self,
         payment_id: str,

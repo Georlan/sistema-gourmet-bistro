@@ -34,13 +34,19 @@ def utc(value):
 
 
 def invoice_due(sub, next_month):
-    # The trial's original anniversary avoids drifting after a short February.
+    # The trial's original anniversary (or explicit billing_due_day) avoids drifting after a short February.
     anchor = utc(sub.trial_ends_at) or utc(sub.current_period_end)
     if anchor is None:
         return None  # No fabricated due date before the trial has actually started.
-    local = anchor.astimezone(ZoneInfo('America/Sao_Paulo'))
-    return next_month.replace(day=min(local.day, calendar.monthrange(next_month.year, next_month.month)[1]),
-        hour=local.hour, minute=local.minute, second=local.second).astimezone(dt.timezone.utc)
+    local = anchor.astimezone(ZoneInfo("America/Fortaleza"))
+    target_day = int(getattr(sub, "billing_due_day", None) or local.day)
+    target_day = max(1, min(target_day, 31))
+    return next_month.replace(
+        day=min(target_day, calendar.monthrange(next_month.year, next_month.month)[1]),
+        hour=local.hour,
+        minute=local.minute,
+        second=local.second,
+    ).astimezone(dt.timezone.utc)
 
 
 def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_row=None):
@@ -60,12 +66,23 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
         and sub.status in {'active','trialing','past_due'} and sub_due)
     # The obligation that reaches restriction first controls the notice. The
     # earliest due date alone is insufficient when grace periods differ.
+    sub_grace_days = (
+        max(0, int(sub.grace_days))
+        if sub is not None and getattr(sub, "grace_days", None) is not None
+        else SUBSCRIPTION_GRACE_DAYS
+    )
     obligations = [
-        (utc(row.due_at) + dt.timedelta(days=_invoice_grace_days(row)), utc(row.due_at), row)
+        (
+            utc(row.due_at) + dt.timedelta(days=sub_grace_days if row.subscription_amount > 0 else LEGACY_FEE_GRACE_DAYS),
+            utc(row.due_at),
+            row,
+        )
         for row in rows if row.due_at is not None
     ]
     if subscription_owed:
-        obligations.append((sub_due + dt.timedelta(days=SUBSCRIPTION_GRACE_DAYS), sub_due, None))
+        explicit_grace = utc(sub.grace_until) if (sub.status == 'past_due' and sub.grace_until is not None) else None
+        sub_grace_deadline = explicit_grace or (sub_due + dt.timedelta(days=sub_grace_days))
+        obligations.append((sub_grace_deadline, sub_due, None))
     if obligations:
         grace, due, payable_invoice = min(obligations, key=lambda item: (item[0], item[1], item[2] is None))
     else:
@@ -94,8 +111,24 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
 
 def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
+    sub_grace_info = (
+        db.query(
+            SaaSSubscription.grace_days,
+            SaaSSubscription.grace_until,
+            SaaSSubscription.status,
+            Restaurante.billing_mode,
+        )
+        .join(Restaurante, Restaurante.id == SaaSSubscription.restaurante_id)
+        .filter(SaaSSubscription.restaurante_id == restaurant_id)
+        .one_or_none()
+    )
+    effective_grace_days = (
+        max(0, int(sub_grace_info[0]))
+        if sub_grace_info is not None and sub_grace_info[0] is not None
+        else SUBSCRIPTION_GRACE_DAYS
+    )
     fee_cutoff = now - dt.timedelta(days=LEGACY_FEE_GRACE_DAYS)
-    subscription_cutoff = now - dt.timedelta(days=SUBSCRIPTION_GRACE_DAYS)
+    subscription_cutoff = now - dt.timedelta(days=effective_grace_days)
     invoice_overdue = db.query(db.query(DirectPixFeeInvoice.id).filter(
         DirectPixFeeInvoice.restaurante_id == restaurant_id, DirectPixFeeInvoice.status == 'open',
         or_(
@@ -104,6 +137,14 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
         )).exists()).scalar()
     if invoice_overdue:
         return False
+    if (
+        sub_grace_info is not None
+        and str(sub_grace_info[3] or "").lower() == "subscription"
+        and str(sub_grace_info[2] or "").lower() == "past_due"
+        and sub_grace_info[1] is not None
+    ):
+        if utc(now) > utc(sub_grace_info[1]):
+            return False
     from sqlalchemy import func
     subscription_overdue = db.query(db.query(SaaSSubscription.restaurante_id).join(
         Restaurante, Restaurante.id == SaaSSubscription.restaurante_id).filter(

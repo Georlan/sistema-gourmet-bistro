@@ -327,4 +327,10 @@ permanece pendente.
 - https://docs.asaas.com/reference/confirmar-estorno
 - https://docs.asaas.com/reference/falhar-estorno
 
-- https://docs.asaas.com/docs/estornos
+- [Estornos no Asaas](https://docs.asaas.com/docs/estornos)
+
+### Atualização Wave A (`94108215`) e Wave B (`20261201submgr`) — 01/12/2026
+
+- **Wave A (implantada em dark launch):** PR `#1584` mergeado na `main` (`94108215`), Alembic em `20261201billrefund` no Supabase, e 13 variáveis não secretas de dark launch configuradas no Railway (`KOMA_SAAS_BILLING_PROVIDER=asaas`, `KOMA_SAAS_ASAAS_ENV=production`, `KOMA_SAAS_ASAAS_ENABLED=false`, allowlists vazias).
+- **Wave B (Gerenciador Completo de Assinaturas Super Admin):** migration aditiva `20261201submgr` (`onboarding_completed_at`, `first_charge_eligible_at`, `billing_due_day`, `payment_term_days`, `next_emission_at`, `grace_days`), cliente Asaas com `PUT /payments/{id}`, serviço `saas_subscription_admin.py`, 6 rotas `/api/super-admin/billing/restaurants/{id}/*`, modal `SuperAdminSubscriptionManagerModal.tsx` e timeline aprimorada em `SubscriptionControl.tsx` (`Meu Plano`).
+- **Pendências humanas:** (1) aprovação via Token SMS para 1 rodada controlada `[run-bill02-debit]` em Sandbox (`04.12B`–`05.11`, `15.11`); (2) login no Asaas Produção para conferência de KYC, chave Pix `georlanjunior@gmail.com`, tarifas e configuração segura das chaves/webhooks no Railway antes de habilitar piloto.

@@ -1,7 +1,8 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
-import { RefreshCw, RotateCcw } from 'lucide-react';
+import { RefreshCw, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { formatCurrency } from '../config/subscriptionPlans';
 import { superAdminErrorMessage, superAdminFetch } from './superAdminApi';
+import { SuperAdminSubscriptionManagerModal } from './SuperAdminSubscriptionManagerModal';
 
 type InvoiceSummary = {
   id: string;
@@ -165,6 +166,8 @@ export function SuperAdminAsaasBillingPanel() {
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
   const [manualModal, setManualModal] = useState<{ restaurantId: string; invoiceId: string; amount: string } | null>(null);
+  const [managedTenant, setManagedTenant] = useState<{ restaurantId: string; restaurantName?: string } | null>(null);
+  const [lookupId, setLookupId] = useState('');
   const [bankRef, setBankRef] = useState('');
   const [manualReason, setManualReason] = useState('');
 
@@ -282,15 +285,44 @@ export function SuperAdminAsaasBillingPanel() {
             Estado operacional das assinaturas SaaS, inadimplência, bruto/taxas/líquido e eventos de gateway.
           </p>
         </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void load()}
-          className="min-h-10 inline-flex items-center gap-1.5 rounded-lg border border-koma-border bg-koma-page px-3 text-xs font-semibold cursor-pointer"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
-          Atualizar assinaturas
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <form
+            onSubmit={e => {
+              e.preventDefault();
+              const clean = lookupId.trim();
+              if (/^\d+$/.test(clean)) {
+                setManagedTenant({ restaurantId: clean });
+              }
+            }}
+            className="flex items-center gap-1.5"
+          >
+            <input
+              type="text"
+              inputMode="numeric"
+              value={lookupId}
+              onChange={e => setLookupId(e.target.value)}
+              placeholder="Abrir ID #"
+              aria-label="Abrir gerenciador por ID do restaurante"
+              className="min-h-10 w-28 rounded-lg border border-koma-border bg-koma-page px-2.5 text-xs"
+            />
+            <button
+              type="submit"
+              disabled={!/^\d+$/.test(lookupId.trim())}
+              className="min-h-10 rounded-lg border border-koma-border bg-koma-page px-3 text-xs font-semibold hover:bg-koma-raised cursor-pointer disabled:opacity-50"
+            >
+              Gerenciar assinatura
+            </button>
+          </form>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void load()}
+            className="min-h-10 inline-flex items-center gap-1.5 rounded-lg border border-koma-border bg-koma-page px-3 text-xs font-semibold cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
+            Atualizar assinaturas
+          </button>
+        </div>
       </div>
 
       {error && <p role="alert" className="text-xs text-rose-500">{error}</p>}
@@ -372,6 +404,15 @@ export function SuperAdminAsaasBillingPanel() {
                         ) : 'Sem fatura'}
                       </td>
                       <td className="p-2.5 space-x-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setManagedTenant({ restaurantId: row.restaurantId, restaurantName: row.restaurantName })}
+                          className="inline-flex items-center gap-1 rounded border border-koma-border px-2 py-1 hover:bg-koma-raised cursor-pointer"
+                        >
+                          <SlidersHorizontal className="h-3 w-3" />
+                          Gerenciar assinatura
+                        </button>
                         {inv && inv.provider === 'asaas' && inv.status !== 'paid' && (
                           <button
                             type="button"
@@ -479,6 +520,15 @@ export function SuperAdminAsaasBillingPanel() {
           </table>
         </div>
       </details>
+
+      {managedTenant && (
+        <SuperAdminSubscriptionManagerModal
+          restaurantId={managedTenant.restaurantId}
+          restaurantName={managedTenant.restaurantName}
+          onClose={() => setManagedTenant(null)}
+          onUpdated={() => void load()}
+        />
+      )}
     </section>
   );
 }

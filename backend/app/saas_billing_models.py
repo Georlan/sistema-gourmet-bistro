@@ -121,6 +121,12 @@ class SaaSSubscription(Base):
 
     trial_started_at = Column(DateTime(timezone=True), nullable=True)
     trial_ends_at = Column(DateTime(timezone=True), nullable=True)
+    onboarding_completed_at = Column(DateTime(timezone=True), nullable=True)
+    first_charge_eligible_at = Column(DateTime(timezone=True), nullable=True)
+    billing_due_day = Column(Integer, nullable=True)
+    payment_term_days = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    next_emission_at = Column(DateTime(timezone=True), nullable=True)
+    grace_days = Column(Integer, nullable=False, default=5, server_default=text("5"))
     current_period_start = Column(DateTime(timezone=True), nullable=True)
     current_period_end = Column(DateTime(timezone=True), nullable=True)
     grace_until = Column(DateTime(timezone=True), nullable=True)
@@ -156,6 +162,18 @@ class SaaSSubscription(Base):
         CheckConstraint(
             "payment_method_type IS NULL OR payment_method_type IN ('credit_card', 'pix', 'pix_automatic', 'account_money', 'boleto', 'hosted_invoice')",
             name="ck_saas_subscriptions_payment_method",
+        ),
+        CheckConstraint(
+            "billing_due_day IS NULL OR (billing_due_day >= 1 AND billing_due_day <= 31)",
+            name="ck_saas_subscriptions_billing_due_day",
+        ),
+        CheckConstraint(
+            "payment_term_days >= 0 AND payment_term_days <= 60",
+            name="ck_saas_subscriptions_payment_term_days",
+        ),
+        CheckConstraint(
+            "grace_days >= 0 AND grace_days <= 60",
+            name="ck_saas_subscriptions_grace_days",
         ),
         Index(
             "uq_saas_subscriptions_provider_sub",

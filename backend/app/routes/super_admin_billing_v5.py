@@ -27,6 +27,13 @@ from ..services.saas_asaas_billing import (
 )
 from ..services.saas_billing_provider import resolve_active_saas_provider
 from ..services.saas_pricing_catalog import calculate_final_price, resolve_fee_rule
+from ..services.saas_subscription_admin import (
+    cancel_unpaid_restaurant_invoice,
+    emit_restaurant_eligible_invoice,
+    get_restaurant_subscription_detail,
+    preview_or_apply_subscription_config,
+    transition_subscription_lifecycle,
+)
 from ..services.saas_tariff_revisions import build_tariff_revision, tariff_today
 from ..subscription import FOUNDERS_MONTHLY_PRICE, subscription_annual_total, subscription_monthly_price
 from ..super_admin_finance_models import SaaSBillingWebhookEvent, SaaSTariffApproval, SaaSTariffRevision
@@ -441,3 +448,153 @@ def super_admin_reprocess_webhook(
             raw_event_summary={"reprocessed_from": row.id, "original_event": row.provider_event_id},
         )
         return {"reprocessed": True, "originalEventId": row.id, **result}
+
+
+class SuperAdminSubscriptionConfigPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    plan: Literal["pocket", "pro", "premium"] | None = None
+    is_founder: bool | None = None
+    billing_cycle: Literal["monthly", "annual", "mensal", "anual"] | None = None
+    provider: Literal["asaas", "mercado_pago", "manual_pix"] | None = None
+    payment_method_type: Literal[
+        "pix", "boleto", "credit_card", "pix_automatic", "hosted_invoice", "account_money"
+    ] | None = None
+    status: Literal["onboarding", "trialing", "active", "past_due", "suspended", "canceled"] | None = None
+    onboarding_completed_date: str | None = Field(default=None, max_length=10)
+    trial_started_date: str | None = Field(default=None, max_length=10)
+    last_free_day: str | None = Field(default=None, max_length=10)
+    extend_free_days: int = Field(default=0, ge=0, le=365)
+    first_charge_eligible_date: str | None = Field(default=None, max_length=10)
+    next_due_date: str | None = Field(default=None, max_length=10)
+    billing_due_day: int | None = Field(default=None, ge=1, le=31)
+    payment_term_days: int | None = Field(default=None, ge=0, le=60)
+    next_emission_date: str | None = Field(default=None, max_length=10)
+    grace_days: int | None = Field(default=None, ge=0, le=60)
+    grace_until_date: str | None = Field(default=None, max_length=10)
+    sync_open_invoice_due_date: bool = True
+    reason: str = Field(default="", max_length=500)
+
+
+class SuperAdminEmitInvoicePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    force_early: bool = False
+    reason: str = Field(min_length=5, max_length=500)
+
+
+class SuperAdminCancelInvoicePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=5, max_length=500)
+
+
+class SuperAdminLifecyclePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["suspend", "reactivate", "mark_past_due", "cancel"]
+    grace_days: int | None = Field(default=None, ge=0, le=60)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+@router.get("/restaurants/{restaurant_id}/subscription")
+def super_admin_get_restaurant_subscription(
+    restaurant_id: int,
+    admin: dict = Depends(get_current_admin),
+):
+    del admin
+    with SessionLocal() as db:
+        with tenant_session_scope(db, restaurant_id):
+            return get_restaurant_subscription_detail(db, restaurant_id)
+
+
+@router.post("/restaurants/{restaurant_id}/subscription/preview")
+def super_admin_preview_restaurant_subscription(
+    restaurant_id: int,
+    payload: SuperAdminSubscriptionConfigPayload,
+    admin: dict = Depends(get_current_admin),
+):
+    actor = str(admin.get("user") or admin.get("email") or "superadmin")
+    with SessionLocal() as db:
+        with tenant_session_scope(db, restaurant_id):
+            return preview_or_apply_subscription_config(
+                db,
+                restaurant_id,
+                payload.model_dump(),
+                actor=actor,
+                apply=False,
+            )
+
+
+@router.put("/restaurants/{restaurant_id}/subscription")
+def super_admin_apply_restaurant_subscription(
+    restaurant_id: int,
+    payload: SuperAdminSubscriptionConfigPayload,
+    admin: dict = Depends(get_current_admin),
+):
+    actor = str(admin.get("user") or admin.get("email") or "superadmin")
+    with SessionLocal() as db:
+        with tenant_session_scope(db, restaurant_id):
+            return preview_or_apply_subscription_config(
+                db,
+                restaurant_id,
+                payload.model_dump(),
+                actor=actor,
+                apply=True,
+            )
+
+
+@router.post("/restaurants/{restaurant_id}/subscription/emit-invoice")
+def super_admin_emit_restaurant_invoice(
+    restaurant_id: int,
+    payload: SuperAdminEmitInvoicePayload,
+    admin: dict = Depends(get_current_admin),
+):
+    actor = str(admin.get("user") or admin.get("email") or "superadmin")
+    with SessionLocal() as db:
+        with tenant_session_scope(db, restaurant_id):
+            return emit_restaurant_eligible_invoice(
+                db,
+                restaurant_id,
+                actor=actor,
+                reason=payload.reason,
+                force_early=payload.force_early,
+            )
+
+
+@router.post("/restaurants/{restaurant_id}/invoices/{invoice_id}/cancel")
+def super_admin_cancel_restaurant_invoice(
+    restaurant_id: int,
+    invoice_id: str,
+    payload: SuperAdminCancelInvoicePayload,
+    admin: dict = Depends(get_current_admin),
+):
+    actor = str(admin.get("user") or admin.get("email") or "superadmin")
+    with SessionLocal() as db:
+        with tenant_session_scope(db, restaurant_id):
+            return cancel_unpaid_restaurant_invoice(
+                db,
+                restaurant_id,
+                invoice_id,
+                actor=actor,
+                reason=payload.reason,
+            )
+
+
+@router.post("/restaurants/{restaurant_id}/subscription/lifecycle")
+def super_admin_transition_restaurant_subscription(
+    restaurant_id: int,
+    payload: SuperAdminLifecyclePayload,
+    admin: dict = Depends(get_current_admin),
+):
+    actor = str(admin.get("user") or admin.get("email") or "superadmin")
+    with SessionLocal() as db:
+        with tenant_session_scope(db, restaurant_id):
+            return transition_subscription_lifecycle(
+                db,
+                restaurant_id,
+                action=payload.action,
+                actor=actor,
+                reason=payload.reason,
+                grace_days=payload.grace_days,
+            )
