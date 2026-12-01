@@ -51,7 +51,7 @@ jobs:
                   with client.open(request, timeout=15) as response:
                       return json.load(response, parse_float=Decimal)
               except urllib.error.HTTPError as error:
-                  if path == "pix/qrCodes/decode":
+                  if path == "pix/qrCodes/decode" or path.endswith("/pixQrCode"):
                       raw = error.read(8192).decode("utf-8", errors="replace")
                       try:
                           body = json.loads(raw)
@@ -66,7 +66,13 @@ jobs:
                                  "formal_permission": r"n[aã]o possui permiss[aã]o|permission.{0,30}(denied|required)|recurso.{0,25}(bloqueado|habilitado)",
                                  "qr_not_found": r"qr.{0,35}(n[aã]o encontrado|not found)",
                                  "action_token": r"a[cç][aã]o cr[ií]tica|critical action|token sms",
-                                 "edge_block": r"cloudflare|request blocked|attention required"}
+                                 "edge_block": r"cloudflare|request blocked|attention required",
+                                 "pix_key": r"chave.{0,20}pix|pix key",
+                                 "due_or_expiry": r"venciment|expirad|due date",
+                                 "missing_registration": r"não (?:foi|está|pôde).{0,25}(?:registrad|gerad)|unable to generate",
+                                 "availability": r"indispon[ií]vel|instab|temporar|unavailable|try again|tente novamente",
+                                 "creation_delay": r"aguarde|ainda.{0,25}criad|wait a moment",
+                                 "pix_not_supported": r"não.{0,25}(?:aceita|disponibiliza).{0,25}pix"}
                       print("Decode error category signals:", ",".join(k for k,rexp in signals.items() if re.search(rexp, raw, re.I)) or "none")
                   raise SystemExit(f"Sandbox rejected {path} (HTTP {error.code}).") from None
               except (ValueError, OSError):
@@ -91,6 +97,8 @@ jobs:
           if charge.get("status") not in {"PENDING", "OVERDUE"}:
               raise SystemExit("Fixture is not an unpaid isolated charge.")
           print("Exact synthetic Sandbox invoice remains unpaid.")
+          day = str(charge.get("dueDate") or "")
+          print("Invoice due date:", day if re.fullmatch(r"\d{4}-\d{2}-\d{2}",day) else "unavailable")
           balance = Decimal(str(read("finance/balance", payer)["balance"]))
           print("Payer has sufficient fictitious balance:", balance >= Decimal("79.90"))
           qr = read(f"payments/{payment_id}/pixQrCode", receiver)
