@@ -13,6 +13,7 @@ import { useOperatorSessionToken } from './useOperatorSessionToken';
 import { requestCourierAccess, persistCourierAccess, clearCourierAccess } from '../../utils/courierAccessSession';
 import { releaseTabSessionOwnershipForNavigation } from '../../utils/tabSessionOwnership';
 import { waitForInstalledOperatorSessionWrite } from '../../utils/installedOperatorSession';
+import { operatorBrowserSessionEnabled, operatorBrowserSessionResume, operatorBrowserSessionForget } from '../../utils/operatorBrowserSession';
 import { authFetchJson, authRequestErrorMessage } from '../../utils/authRequest';
 import {
   clearOperatorSession,
@@ -56,6 +57,39 @@ export default function UnifiedOperationalEntry() {
       setUnavailableSupportLink(true);
     }
   }, [activePortal]);
+  const [rememberBrowser, setRememberBrowser] = useState(false);
+  const [checkingBrowser, setCheckingBrowser] = useState(operatorBrowserSessionEnabled && !activePortal);
+  const [browserEndpointEnabled, setBrowserEndpointEnabled] = useState(false);
+  const [browserError, setBrowserError] = useState('');
+  const probe = useRef<Promise<unknown> | null>(null);
+
+  function acceptBrowserResume(value: unknown) {
+    if (!value || typeof value !== 'object') return;
+    const result = value as { kind?: string };
+    if (result.kind === 'session') {
+      const { token, user, destination } = parseStaffLogin(result);
+      if (destination === 'caixa') saveOperatorSession(token, user);
+    }
+  }
+
+  useEffect(() => {
+    if (!operatorBrowserSessionEnabled || activePortal || !checkingBrowser) return;
+    let current = true;
+    probe.current ??= operatorBrowserSessionResume();
+    void probe.current.then(value => {
+      if (!current) return;
+      setCheckingBrowser(false);
+      probe.current = null;
+      if (value) setBrowserEndpointEnabled(true);
+      if (!getPersistedOperationalPortal()) acceptBrowserResume(value);
+    }).catch(() => {
+      if (current) setBrowserError('Não foi possível retomar a sessão neste navegador.');
+    }).finally(() => {
+      if (current) setCheckingBrowser(false);
+    });
+    return () => { current = false; };
+  }, [activePortal, checkingBrowser]);
+
   const loginRequest = useRef<AbortController | null>(null);
   useEffect(() => () => { loginRequest.current?.abort(); loginRequest.current = null; }, []);
   const [theme, setTheme] = useState<KomaTheme>(() => readKomaTheme());
@@ -104,10 +138,11 @@ export default function UnifiedOperationalEntry() {
       username: username.trim().toLowerCase(),
       password,
     };
+    if (browserEndpointEnabled) requestPayload.remember_browser = rememberBrowser;
     if (restaurantId) requestPayload.restaurante_id = Number(restaurantId);
 
     try {
-      const { response, data } = await authFetchJson(`${API_BASE_URL}/auth/login`, {
+      const { response, data } = await authFetchJson(browserEndpointEnabled ? '/api/operator-browser/login' : `${API_BASE_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(requestPayload),
@@ -116,6 +151,13 @@ export default function UnifiedOperationalEntry() {
 
       if (controller.signal.aborted) return;
       if (!response.ok) {
+        if (browserEndpointEnabled && [404, 502, 503, 504].includes(response.status)) {
+          setBrowserEndpointEnabled(false);
+          setRememberBrowser(false);
+          void operatorBrowserSessionForget();
+          setError('Não foi possível lembrar este navegador. Toque em Entrar novamente para usar o acesso normal.');
+          return;
+        }
         const detail = (data as { detail?: unknown } | null)?.detail;
         const detailRecord = detail && typeof detail === 'object'
           ? detail as Record<string, any>
@@ -185,6 +227,13 @@ export default function UnifiedOperationalEntry() {
 
     } catch (loginError) {
       if (controller.signal.aborted) return;
+      if (browserEndpointEnabled) {
+        setBrowserEndpointEnabled(false);
+        setRememberBrowser(false);
+        void operatorBrowserSessionForget();
+        setError('Não foi possível lembrar este navegador. Toque em Entrar novamente para usar o acesso normal.');
+        return;
+      }
       setError(authRequestErrorMessage(loginError, 'Erro ao conectar ao servidor do backend.'));
     } finally {
       if (loginRequest.current === controller) {
@@ -208,13 +257,15 @@ export default function UnifiedOperationalEntry() {
     );
   }
 
+  if (checkingBrowser) return <KomaLoading label="Conferindo sessão…" />;
   return (
     <OperationalLogin
       portal="unified"
       theme={theme}
       username={username}
       password={password}
-      error={error}
+      error={error || browserError}
+      browserRemember={browserEndpointEnabled ? { checked: rememberBrowser, set: setRememberBrowser } : undefined}
       isLoggingIn={isLoggingIn}
       restaurantOptions={restaurantOptions}
       restaurantId={restaurantId}

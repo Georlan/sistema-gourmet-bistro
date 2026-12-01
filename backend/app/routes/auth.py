@@ -60,7 +60,7 @@ _DUMMY_PASSWORD_HASH = get_password_hash("koma-anti-timing-dummy-password-2026")
 
 
 def _client_ip(request: Request) -> str:
-    return resolve_client_ip(request)
+    return getattr(request.state, "operator_edge_client_ip", None) or resolve_client_ip(request)
 
 
 def _lookup_users_before_tenant(

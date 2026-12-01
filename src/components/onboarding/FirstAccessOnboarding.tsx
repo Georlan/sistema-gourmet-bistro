@@ -1,3 +1,4 @@
+import { operatorBrowserSessionEnabled, operatorBrowserSessionForget } from '../../utils/operatorBrowserSession';
 import { ONBOARDING_SETUP_MODE_KEY, useUnsavedSetupChanges } from './setupNavigation';
 import { CardapioDigitalSettingsPanel } from '../cardapio/CardapioDigitalSettingsPanel';
 import { OnlineMenuOrdersSettings } from '../caixa/online-menu/OnlineMenuOrdersSettings';
@@ -316,6 +317,11 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
     clearOperatorSession('caixa');
     window.location.replace('/?view=caixa');
   }, [accessToken]);
+
+  const explicitSignOut = useCallback(() => {
+    if (operatorBrowserSessionEnabled) void operatorBrowserSessionForget().then(returnToLogin);
+    else returnToLogin();
+  }, [returnToLogin]);
 
   const loadSnapshot = useCallback(async () => {
     if (snapshotRequest.current) return;
@@ -875,7 +881,7 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
   return (
     <main className="min-h-screen bg-koma-page px-4 py-6 text-koma-foreground sm:px-6 lg:px-8">
       <div className="mx-auto max-w-5xl space-y-5">
-        <button type="button" onClick={returnToLogin} className="block ml-auto text-xs font-bold text-koma-muted">Sair e ir para o login</button>
+        <button type="button" onClick={explicitSignOut} className="block ml-auto text-xs font-bold text-koma-muted">Sair e ir para o login</button>
         <section className="overflow-hidden rounded-3xl border border-emerald-500/20 bg-koma-card shadow-2xl">
           <div className="border-b border-koma-border bg-emerald-500/[0.06] p-4 sm:p-8">
             <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">

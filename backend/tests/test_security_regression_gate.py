@@ -75,6 +75,7 @@ AUTH_KEYWORDS = (
     "get_current_agent",
     "verify_agent",
     "get_express_provisioning_principal",
+    "authenticate_operator_browser_edge",  # Dedicated authenticated gateway; never public allowlist.
 )
 
 

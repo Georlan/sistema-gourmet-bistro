@@ -160,6 +160,7 @@ jobs:
               "mcp_catalog": r"(backend/app/(mcp[^/]*|catalog_addons)\.py$|backend/tests/test_(engineering_mcp|mcp_catalog_anomalies_postgres)\.py$)",
               "workers": r'(outbox|scheduled_orders|signup_notifications|routes/cardapio\.py|test_worker)',
               "staff_push": r'(staff_push)',
+              "operator_browser": r'(operator.browser|operatorBrowser|komaHost)',
               "realtime": r'(websocket_manager|operational_realtime_bus|test_operational_realtime_multiprocess)',
           }
 
@@ -213,6 +214,7 @@ jobs:
           SQL
           psql -h 127.0.0.1 -U postgres -d koma_pg_base <<'SQL'
           CREATE DATABASE koma_security TEMPLATE koma_pg_migrated;
+          CREATE DATABASE koma_operator_browser_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_payments_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_inventory_test TEMPLATE koma_pg_migrated;
           CREATE DATABASE koma_orders_test TEMPLATE koma_pg_migrated;
@@ -270,6 +272,18 @@ jobs:
           backend/tests/test_multistore_postgres.py
           backend/tests/test_whatsapp_central_postgres.py
           backend/tests/test_whatsapp_opaque_postgres.py
+
+      - name: Verify trusted browser login on PostgreSQL
+        if: steps.pg_domains.outputs.operator_browser == 'true'
+        env:
+          DATABASE_URL: postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_operator_browser_test
+          MIGRATION_DATABASE_URL: postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_operator_browser_test
+          KOMA_PYTEST_USE_EXTERNAL_DATABASE: 'true'
+          KOMA_OPERATOR_BROWSER_TEST: '1'
+        run: |
+          set -euo pipefail
+          python -m pytest -q -ra -x backend/tests/test_operator_browser_postgres.py | tee /tmp/koma-operator-browser-pg.log
+          grep -Eq '^1 passed' /tmp/koma-operator-browser-pg.log
 
       - name: Verify payment item concurrency races
         if: steps.pg_domains.outputs.payments == 'true'
