@@ -1,7 +1,7 @@
 """Keep immutable internal tariff and candidate offer records.
 
 Revision ID: 20261130asaas_tariffs
-Revises: 20261129printdest
+Revises: 20261201operatorbrowser
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 
 revision = "20261130asaas_tariffs"
-down_revision = "20261129printdest"
+down_revision = "20261201operatorbrowser"
 branch_labels = None
 depends_on = None
 
