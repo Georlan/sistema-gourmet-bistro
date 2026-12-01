@@ -33,7 +33,7 @@ COOKIE_VALUE = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 def authenticate_operator_browser_edge(request: Request) -> frozenset[int]:
     secret = os.environ.get("KOMA_BROWSER_SESSION_EDGE_KEY", "")
     qa_origin = os.environ.get("KOMA_BROWSER_SESSION_QA_ORIGIN", "")
-    allowed_origin = qa_origin if re.fullmatch(r"https://[a-z0-9-]+\.[a-z0-9-]+\.pages\.dev", qa_origin) else ORIGIN
+    allowed_origin = qa_origin if re.fullmatch(r"https://[a-z0-9-]+\.trycloudflare\.com", qa_origin) else ORIGIN
     if os.environ.get("KOMA_BROWSER_SESSION_ENABLED") != "true" or len(secret) < 32 \
             or request.headers.get("origin") != allowed_origin or not hmac.compare_digest(
                 request.headers.get("x-koma-operator-edge", "").encode(), secret.encode()):
