@@ -39,19 +39,19 @@ jobs:
 
           client = urllib.request.build_opener(NoRedirect)
 
-          def read(path, key, method="GET"):
+          def read(path, key):
               request = urllib.request.Request(
                   "https://api-sandbox.asaas.com/v3/" + path,
-                  method=method,
+                  method="GET",
                   headers={"Access_Token": key, "Accept": "application/json", "Content-Type": "application/json", "User-Agent": "KOMA-Billing-V55-QA/1.0"},
               )
               try:
                   with client.open(request, timeout=15) as response:
                       return json.load(response, parse_float=Decimal)
               except urllib.error.HTTPError as error:
-                  raise SystemExit(f"Sandbox rejected {method} {path} (HTTP {error.code}).") from None
+                  raise SystemExit(f"Sandbox rejected GET {path} (HTTP {error.code}).") from None
               except (ValueError, OSError):
-                  raise SystemExit(f"Sandbox request failed for {method} {path}.") from None
+                  raise SystemExit(f"Sandbox read failed for {path}.") from None
 
           def account(key):
               response = read("myAccount/accountNumber", key)
@@ -63,18 +63,6 @@ jobs:
 
           if account(receiver) == account(payer):
               raise SystemExit("The two keys identify the same Sandbox account.")
-          payment_id = "pay_0_2a8bz4dep86i6c"
-          ref = "KOMA-SAAS-INV-189446481-5f28036f-c60c-4599-b379-1ccd5d9eccbf"
-          charge = read(f"payments/{payment_id}", receiver)
-          if (charge.get("id") != payment_id or charge.get("externalReference") != ref
-                  or charge.get("billingType") != "PIX" or Decimal(str(charge["value"])) != Decimal("79.90")):
-              raise SystemExit("Sandbox fixture identity mismatch.")
-          day = str(charge.get("dueDate") or "")
-          print("Invoice status:", charge.get("status"), flush=True)
-          print("Invoice deleted:", bool(charge.get("deleted")), flush=True)
-          print("Invoice canBePaidAfterDueDate:", charge.get("canBePaidAfterDueDate"), flush=True)
-          print("Invoice has pixTransaction:", bool(charge.get("pixTransaction")), flush=True)
-          print("Invoice due date:", day if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) else "unavailable", flush=True)
 
           balance = Decimal(str(read("finance/balance", payer)["balance"]))
           print("Payer has sufficient fictitious balance:", balance >= Decimal("79.90"), flush=True)
@@ -99,17 +87,11 @@ jobs:
                   break
           print("Residual QA webhooks count:", len(qa_hooks), "items:", qa_hooks, flush=True)
 
-          if charge.get("status") not in {"PENDING", "OVERDUE"} or bool(charge.get("deleted")) or bool(charge.get("pixTransaction")):
-              print("Precondition failed for safe delete:", charge.get("status"), bool(charge.get("deleted")), bool(charge.get("pixTransaction")), flush=True)
-              raise SystemExit(1)
-
-          print("All preconditions satisfied for closing orphaned unpaid synthetic invoice pay_0_2a8bz4dep86i6c.", flush=True)
-          deleted_resp = read(f"payments/{payment_id}", receiver, method="DELETE")
-          print("DELETE deleted flag:", deleted_resp.get("deleted"), flush=True)
-          if deleted_resp.get("deleted") is not True:
-              raise SystemExit("Expected deleted=True in DELETE response.")
-          verify_after = read(f"payments/{payment_id}", receiver)
-          print("Post-delete status:", verify_after.get("status"), "deleted:", bool(verify_after.get("deleted")), flush=True)
-          if bool(verify_after.get("deleted")) is not True:
-              raise SystemExit("Expected deleted=True in subsequent GET verification.")
+          # Confirm orphaned synthetic invoice remains closed (GET only)
+          payment_id = "pay_0_2a8bz4dep86i6c"
+          ref = "KOMA-SAAS-INV-189446481-5f28036f-c60c-4599-b379-1ccd5d9eccbf"
+          charge = read(f"payments/{payment_id}", receiver)
+          if charge.get("id") != payment_id or charge.get("externalReference") != ref:
+              raise SystemExit("Sandbox fixture identity mismatch.")
+          print("Orphaned invoice closed (deleted):", bool(charge.get("deleted")), flush=True)
           PY
