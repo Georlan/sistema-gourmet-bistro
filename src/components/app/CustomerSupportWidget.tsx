@@ -21,7 +21,7 @@ import { API_BASE_URL } from '../../config/api';
 import { getOperatorSession, type OperatorSession } from '../../utils/authSession';
 import { KOMA_NAVIGATE_GO_EVENT } from '../../utils/deepLinkStorage';
 import { OPEN_SUPPORT_WIDGET_EVENT, getLatestApiError, type RecentApiError } from '../../utils/supportCode';
-import { resolveCurrentCashierNavigationId } from '../caixa/navigation/cashierDeepLink';
+import { buildSupportDeepLinkPath, resolveCurrentCashierNavigationId } from '../caixa/navigation/cashierDeepLink';
 import { KOMA_OPEN_CUSTOMER_SUPPORT_EVENT } from './customerSupportEvents';
 
 type FeedbackKind = 'question' | 'suggestion' | 'complaint' | 'problem';
@@ -331,7 +331,8 @@ export function CustomerSupportWidget() {
       window.dispatchEvent(new CustomEvent(KOMA_NAVIGATE_GO_EVENT, { detail: { id: goId } }));
       return;
     }
-    window.location.assign(`/?go=${encodeURIComponent(goId)}`);
+    const path = buildSupportDeepLinkPath(goId);
+    if (path) window.location.assign(path);
   };
 
   const buildContextPayload = (assistantSnapshot: SupportAssistResult | null): Record<string, unknown> => {

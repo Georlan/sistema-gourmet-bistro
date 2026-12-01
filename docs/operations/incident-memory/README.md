@@ -12,7 +12,7 @@ Este diretório armazena padrões recorrentes de incidentes do KÔMA em formato 
    - `customer_guidance_go_id` (DEVE ser `null` ou um ID canônico não-mutante de `CASHIER_SIDEBAR_GROUPS` em `src/components/caixa/navigation/cashierNavigation.ts`)
    - `prevention_refs`
 3. **Somente causa-raiz verificada:** novos padrões entram por PR pequeno após diagnóstico comprovado em produção/testes; nunca adicionar suposições não verificadas.
-4. **Orientação acionável via deep link:** incidentes resolvidos por configuração do próprio estabelecimento devem apontar o `customer_guidance_go_id` exato para envio seguro em `https://app.komafood.com.br/?go=<id>`.
+4. **Orientação acionável via deep link:** incidentes resolvidos por configuração do próprio estabelecimento devem apontar o `customer_guidance_go_id` exato para envio seguro em `https://app.komafood.com.br/ir/<id>`.
 
 ## Promoção de incidentes resolvidos
 
