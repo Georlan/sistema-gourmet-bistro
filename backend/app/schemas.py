@@ -535,6 +535,7 @@ class LancamentoResponse(BaseModel):
 
 class ComandaDetail(ComandaResponse):
     online_payment_status: Optional[str] = None
+    confirmed_payment_method: Optional[str] = None
     scheduled_for: Optional[datetime] = None
     itens: List[ItemResponse] = []
     lancamentos: List[LancamentoResponse] = []

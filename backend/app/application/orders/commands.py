@@ -229,6 +229,8 @@ class CreateOrderCommand:
     # Pedidos com pagamento online existem antes da autorização, mas ainda não
     # podem ser publicados para cozinha/caixa. O webhook publica após aprovar.
     defer_operational_publish: bool = False
+    # A queue/acceptance decision, not a gateway or payment confirmation.
+    await_manual_acceptance: bool = False
     # Optional self-declared permission snapshot set only by the web checkout.
     whatsapp_status_opt_in: bool = False
 

@@ -94,3 +94,5 @@ Não confundir essas melhorias com conclusão de toda a dívida estrutural.
 ## Pix e aceite de pedidos do Cardápio
 
 A confirmação financeira de Pix (PagBank, Mercado Pago ou conferência do Pix Direto) registra o recebimento e disponibiliza o pedido em **Novos pedidos** com **Pago no Pix**. Não avança o estado operacional, aciona preparo nem imprime por aceite. O pedido aguarda **Aceitar** mesmo com o aceite automático ativo. Pedidos já encaminhados por decisão explícita do operador não voltam de etapa; a eventual confirmação financeira não repete o encaminhamento. A regra não altera o fluxo de Pix da assinatura SaaS.
+
+No PDV do Caixa, escolher Pix em Balcão, Retirada ou Entrega registra a forma pretendida, sem criar cobrança ou recebimento. O pedido entra em **Novos pedidos** antes de preparo e impressão. O método recebido vem do registro financeiro, não do botão de seleção; somente quitação confirmada por Pix permite o rótulo **Pago no Pix**. Outros métodos e o fluxo de captura próprio do SmartPOS não mudam.

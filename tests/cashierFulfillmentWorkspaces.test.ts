@@ -38,6 +38,12 @@ test('payment summary deixa cobrança e troco explícitos no card operacional', 
     'Pago no Pix',
   );
   assert.equal(getDigitalOrderPaymentSummary({
+    pago: true, amountDue: 0, paymentMethod: 'dinheiro', confirmedPaymentMethod: 'pix',
+  }), 'Pago no Pix');
+  assert.match(getDigitalOrderPaymentSummary({
+    pago: false, amountDue: 5, paymentMethod: 'pix', confirmedPaymentMethod: 'pix',
+  }), /^A cobrar/);
+  assert.equal(getDigitalOrderPaymentSummary({
     pago: false, amountDue: 0, paymentMethod: 'pix', onlinePaymentStatus: 'pending',
   }), 'Conferir saldo');
   assert.equal(getDigitalOrderPaymentSummary({

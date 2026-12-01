@@ -46,7 +46,7 @@ from ...domain.orders.errors import (
     ProductNotFoundError,
     ProductTenantMismatchError,
 )
-from ...domain.orders.types import FulfillmentType, OrderChannel
+from ...domain.orders.types import FulfillmentType, OrderChannel, requires_manual_pix_order_acceptance
 from ...models import (
     CaixaTurno,
     Cliente,
@@ -326,6 +326,12 @@ class PosAdapter:
                 address_snapshot=address_snapshot,
             )
 
+        requested_payment_method = (
+            venda_in.delivery_forma_pagamento
+            if tipo_pedido in {"Entrega", "Retirada"} and not (is_smartpos and is_counter_sale)
+            else None
+        )
+        await_manual_acceptance = not is_smartpos and requires_manual_pix_order_acceptance(requested_payment_method)
         cmd = CreateOrderCommand(
             restaurant_id=rid,
             channel=OrderChannel.POS,
@@ -344,11 +350,8 @@ class PosAdapter:
                 else None
             ),
             expected_promotion_price=venda_in.promocao_preco_esperado,
-            payment_method=(
-                venda_in.delivery_forma_pagamento
-                if tipo_pedido in {"Entrega", "Retirada"} and not (is_smartpos and is_counter_sale)
-                else None
-            ),
+            payment_method=requested_payment_method,
+            await_manual_acceptance=await_manual_acceptance,
             change_for=(
                 str(venda_in.delivery_troco_para)
                 if venda_in.delivery_troco_para is not None
@@ -404,7 +407,7 @@ class PosAdapter:
             # operacional para retirada/delivery, inclusive somente bebidas.
             if lanc_rec is not None:
                 lanc_rec.dispensado_impressao = True
-            if waiter_permission_enabled(
+            if not await_manual_acceptance and waiter_permission_enabled(
                 db,
                 current_user,
                 "perm_garcom_print",
