@@ -95,9 +95,9 @@ jobs:
       - name: Prepare pinned Billing source and disposable PostgreSQL 17
         run: |
           git init -q "$RUNNER_TEMP/koma"
-          git -C "$RUNNER_TEMP/koma" fetch --depth=1 https://github.com/Georlan/sistema-gourmet-bistro.git 595f6ce24b2c472dbd1987a3b177591875481a38
+          git -C "$RUNNER_TEMP/koma" fetch --depth=1 https://github.com/Georlan/sistema-gourmet-bistro.git 0ba80f3a408830f5d2ed21511b3fa3097db18648
           git -C "$RUNNER_TEMP/koma" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/koma" rev-parse HEAD)" = 595f6ce24b2c472dbd1987a3b177591875481a38
+          test "$(git -C "$RUNNER_TEMP/koma" rev-parse HEAD)" = 0ba80f3a408830f5d2ed21511b3fa3097db18648
           docker run --rm -d --name koma-v55-test-db \
             -e POSTGRES_PASSWORD=disposable-admin -e POSTGRES_DB=koma_v55_test \
             -p 127.0.0.1:55484:5432 postgres:17 >/dev/null
@@ -383,6 +383,24 @@ jobs:
               require(payment["id"] == payment_id and payment["billingType"] == "PIX"
                       and money(payment["value"]) == AMOUNT and payment.get("customer"), "incorrect_asaas_payment")
               require(receiver.find_payment_by_external_reference(ref)["id"] == payment_id, "reference_not_reusable")
+              checkpoint_path = os.path.join(os.environ["RUNNER_TEMP"], "billing-v55-qa-checkpoint.json")
+              checkpoint_data = {
+                  "run_id": os.environ.get("GITHUB_RUN_ID"),
+                  "pinned_sha": "0ba80f3a408830f5d2ed21511b3fa3097db18648",
+                  "tenant_id": tenant,
+                  "invoice_id": invoice_id,
+                  "payment_id": payment_id,
+                  "external_reference": ref,
+                  "event_id": None,
+                  "stages": ["emitted"],
+              }
+              def save_checkpoint(stage, **extra):
+                  if stage and stage not in checkpoint_data["stages"]:
+                      checkpoint_data["stages"].append(stage)
+                  checkpoint_data.update({k: v for k, v in extra.items() if k in {"event_id", "renewal_invoice_id", "renewal_payment_id"}})
+                  with open(checkpoint_path, "w", encoding="utf-8") as cp_file:
+                      json.dump(checkpoint_data, cp_file, indent=2)
+              save_checkpoint("emitted")
               print(f"BILL02: emitted tenant={tenant} invoice={invoice_id} asaas={payment_id} ref={ref} gross={AMOUNT}.", flush=True)
               qr = receiver.get_pix_qr_code(payment_id)
               require(qr.get("success", True) is not False and isinstance(qr.get("payload"), str) and
@@ -446,6 +464,7 @@ jobs:
                   require(False, "authenticated_PAYMENT_RECEIVED_or_settlement_timeout")
               payment = receiver.get_payment(payment_id)
               require(payment["status"] == "RECEIVED" and money(payment["netValue"]) == net, "provider_settlement_mismatch")
+              save_checkpoint("settled_callback", event_id=event_id)
               print(f"BILL02: callback_hash={event_label} receiver_status={status} gross={AMOUNT} fee={fee} net={net} active=true.", flush=True)
               assert_documented_receipt(receiver, payment_id, net)
               after = money(payer._request("GET", "/finance/balance").get("balance"))
@@ -474,6 +493,7 @@ jobs:
                   require(json.load(response).get("duplicate") is True, "replay_not_deduplicated")
               require(billing_snapshot() == before_replay, "replay_changed_billing")
               require(next_due and next_due > due, "renewal_period_not_advanced")
+              save_checkpoint("replay_verified")
               print("BILL02: exact event ID replay left the invoice, period and financial records unchanged.", flush=True)
           
               renewal = emit(next_due + dt.timedelta(seconds=1))
@@ -485,6 +505,7 @@ jobs:
                   repeated = emit(next_due + dt.timedelta(seconds=2))
                   require((repeated.get("invoiceId"),repeated.get("paymentId")) == (renewed_id,renewed_payment),
                           "duplicate_renewal")
+                  save_checkpoint("renewal_verified", renewal_invoice_id=renewed_id, renewal_payment_id=renewed_payment)
                   print(f"BILL02: next cycle has one renewal invoice={renewed_id} asaas={renewed_payment}.", flush=True)
               finally:
                   renewed = receiver.get_payment(renewed_payment)
@@ -492,10 +513,10 @@ jobs:
                       canceled = receiver.cancel_payment(renewed_payment)
                       require(canceled.get("deleted") is True, "renewal_cleanup_not_verified")
                       print("BILL02: cancelled the unpaid synthetic renewal after verification.", flush=True)
-              prove_refunds(receiver, tenant, invoice_id, payment_id, ref, fee, net)
+              prove_refunds(receiver, tenant, invoice_id, payment_id, ref, fee, net, save_checkpoint)
           
           
-          def prove_refunds(receiver, tenant, invoice_id, payment_id, ref, fee, net):
+          def prove_refunds(receiver, tenant, invoice_id, payment_id, ref, fee, net, save_checkpoint):
               base = f"/payments/{payment_id}/refund"
               simulation = f"/sandbox/payment/{payment_id}/refund"
               partial = Decimal("5.00")
@@ -514,11 +535,15 @@ jobs:
               def local_refund():
                   with SessionLocal() as db, tenant_session_scope(db, tenant):
                       inv = db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tenant, id=invoice_id).one()
+                      sub = db.query(SaaSSubscription).filter_by(restaurante_id=tenant).one()
                       entries = db.query(SaaSCompanyReceipt).filter_by(
                           restaurante_id=tenant, source_type="asaas_subscription_refund", provider="asaas"
                       ).all()
-                      return inv.status, sorted(money(r.gross_amount) for r in entries), (
-                          money(inv.gross_amount), money(inv.provider_fee_amount), money(inv.net_amount)
+                      return (
+                          inv.status,
+                          sorted(money(r.gross_amount) for r in entries),
+                          (money(inv.gross_amount), money(inv.provider_fee_amount), money(inv.net_amount)),
+                          sub.asaas_refunded_period_start is not None and sub.asaas_refunded_period_end is not None,
                       )
           
               def wait_total(expected):
@@ -538,14 +563,15 @@ jobs:
                   )
           
               expected_cash = AMOUNT, fee, net
-              require(local_refund() == ("paid", [], expected_cash), "refund_precondition_mismatch")
+              require(local_refund() == ("paid", [], expected_cash, False), "refund_precondition_mismatch")
               first = receiver._request("POST", base, json_body={"value": float(partial)})
               if pending(first):
                   receiver._request("POST", simulation + "/fail")
                   canceled = wait_total(Decimal("0"))
                   require(not pending(canceled), "failed_refund_remains_pending")
                   reconcile()
-                  require(local_refund() == ("paid", [], expected_cash), "failed_refund_booked")
+                  require(local_refund() == ("paid", [], expected_cash, False), "failed_refund_booked")
+                  save_checkpoint("refund_fail_verified")
                   print("BILL02: failed pending Pix refund did not create a financial reversal.", flush=True)
                   first = receiver._request("POST", base, json_body={"value": float(partial)})
               else:
@@ -554,10 +580,11 @@ jobs:
                   receiver._request("POST", simulation + "/confirm")
               wait_total(partial)
               reconcile()
-              require(local_refund() == ("paid", [partial], expected_cash), "partial_reversal_mismatch")
+              require(local_refund() == ("paid", [partial], expected_cash, False), "partial_reversal_mismatch")
               reconcile()
-              require(local_refund() == ("paid", [partial], expected_cash), "partial_reversal_duplicated")
-              print("BILL02: partial Pix refund reconciled by provider polling only; the ledger posted just the increment.", flush=True)
+              require(local_refund() == ("paid", [partial], expected_cash, False), "partial_reversal_duplicated")
+              save_checkpoint("partial_refund_verified")
+              print("BILL02: partial Pix refund reconciled by provider polling only and preserved access (05.12).", flush=True)
           
               remainder = AMOUNT - partial
               final = receiver._request("POST", base, json_body={"value": float(remainder)})
@@ -571,16 +598,17 @@ jobs:
                           restaurante_id=tenant, invoice_id=invoice_id, event_type="PAYMENT_REFUNDED",
                           processing_status="processed"
                       ).first()
-                  if matched and local_refund() == ("refunded", [partial, remainder], expected_cash):
+                  if matched and local_refund() == ("refunded", [partial, remainder], expected_cash, True):
                       break
                   time.sleep(2)
               else:
                   require(False, "authenticated_full_refund_callback_or_ledger_missing")
               reconcile()
-              require(local_refund() == ("refunded", [partial, remainder], expected_cash),
+              require(local_refund() == ("refunded", [partial, remainder], expected_cash, True),
                       "full_refund_reconciliation_not_idempotent")
               assert_documented_receipt(receiver, payment_id, net - AMOUNT)
-              print("BILL02: full Pix refund callback and linked statement matched; original gross and fee preserved.", flush=True)
+              save_checkpoint("full_refund_verified")
+              print("BILL02: full Pix refund callback, 05.12 coverage revocation, and statement matched; original gross and fee preserved.", flush=True)
           
           
           def assert_documented_receipt(receiver, payment_id, net):
@@ -750,6 +778,14 @@ jobs:
                               raise SystemExit(f"Temporary webhook cleanup could not be verified for {name} ({type(error).__name__}, HTTP {getattr(error, 'status_code', None)}).") from None
                           print("Temporary webhook cleanup verified.")
           PY
+      - name: Upload sanitized QA checkpoint
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: billing-v55-qa-checkpoint-${{ github.run_id }}
+          path: ${{ runner.temp }}/billing-v55-qa-checkpoint.json
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Stop disposable database
         if: always()
         run: docker stop --time 5 koma-v55-test-db >/dev/null 2>&1 || true
