@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from "node:fs";
 import { forwardOperatorBrowser } from '../functions/operator-browser-gateway.mjs';
 import { createSeoWorker } from '../public/_worker.js';
 
@@ -60,4 +61,15 @@ test('Pages worker leaves production unarmed and refuses preview that points at 
     method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: '{}',
   }), { ...settings, KOMA_BROWSER_SESSION_ENABLED: 'true' });
   assert.equal(result.status, 404);
+});
+
+test('Pages manifest invokes the worker for browser auth routes and nothing broader', () => {
+  const configured = JSON.parse(readFileSync(new URL('../public/_routes.json', import.meta.url), 'utf8'));
+  for (const path of ['login', 'resume', 'forget']) {
+    const target = '/api/operator-browser/' + path;
+    assert.ok(configured.include.some((match: string) =>
+      match === target || (match === '/api/operator-browser/*' && target.startsWith(match.slice(0, -1)))));
+    assert.ok(!configured.exclude.includes(target));
+  }
+  assert.ok(!configured.include.includes('/api/*'));
 });
