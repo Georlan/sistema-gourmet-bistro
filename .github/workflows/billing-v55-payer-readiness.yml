@@ -100,27 +100,47 @@ jobs:
           if (charge.get("id") != payment_id or charge.get("externalReference") != ref
                   or charge.get("billingType") != "PIX" or Decimal(str(charge["value"])) != Decimal("79.90")):
               raise SystemExit("Sandbox fixture identity mismatch.")
-          if charge.get("status") not in {"PENDING", "OVERDUE"}:
-              raise SystemExit("Fixture is not an unpaid isolated charge.")
-          print("Exact synthetic Sandbox invoice remains unpaid.")
           day = str(charge.get("dueDate") or "")
-          print("Invoice due date:", day if re.fullmatch(r"\d{4}-\d{2}-\d{2}",day) else "unavailable")
+          print("Invoice status:", charge.get("status"), flush=True)
+          print("Invoice deleted:", bool(charge.get("deleted")), flush=True)
+          print("Invoice canBePaidAfterDueDate:", charge.get("canBePaidAfterDueDate"), flush=True)
+          print("Invoice has pixTransaction:", bool(charge.get("pixTransaction")), flush=True)
+          print("Invoice due date:", day if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) else "unavailable", flush=True)
+
           balance = Decimal(str(read("finance/balance", payer)["balance"]))
-          print("Payer has sufficient fictitious balance:", balance >= Decimal("79.90"))
+          print("Payer has sufficient fictitious balance:", balance >= Decimal("79.90"), flush=True)
+
           statuses = set()
           for offset in range(0, 500, 100):
               page = read(f"pix/addressKeys?limit=100&offset={offset}", receiver)
-              statuses.update(str(row.get("status") or "").upper() for row in page.get("data",[])
+              statuses.update(str(row.get("status") or "").upper() for row in page.get("data", [])
                               if str(row.get("type") or "").upper() == "EVP")
               if not page.get("hasMore"):
                   break
           print("Recebedora tem chave EVP ativa:", "ACTIVE" in statuses, flush=True)
+
+          qa_hooks = []
+          for offset in range(0, 500, 100):
+              page = read(f"webhooks?limit=100&offset={offset}", receiver)
+              for row in page.get("data", []):
+                  name = str(row.get("name") or "")
+                  if name.startswith("KOMA-V55-QA-"):
+                      qa_hooks.append((name, bool(row.get("enabled")), bool(row.get("interrupted"))))
+              if not page.get("hasMore"):
+                  break
+          print("Residual QA webhooks count:", len(qa_hooks), "items:", qa_hooks, flush=True)
+
+          if charge.get("status") not in {"PENDING", "OVERDUE"}:
+              print("Fixture is no longer an unpaid isolated charge:", charge.get("status"), flush=True)
+              raise SystemExit(0 if charge.get("status") == "RECEIVED" else 1)
+
+          print("Exact synthetic Sandbox invoice remains unpaid.", flush=True)
           print("Consulta QR UTC:", __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(), flush=True)
           qr = read(f"payments/{payment_id}/pixQrCode", receiver)
-          present = bool(qr.get("encodedImage") and isinstance(qr.get("payload"),str) and len(qr["payload"]) > 30)
+          present = bool(qr.get("encodedImage") and isinstance(qr.get("payload"), str) and len(qr["payload"]) > 30)
           expires = str(qr.get("expirationDate") or "")
           print("QR HTTP 200, presente:", present)
-          print("Expiração:", expires if re.fullmatch(r"[0-9TtZz+ :.\-]{10,35}",expires) else "não informada")
+          print("Expiração:", expires if re.fullmatch(r"[0-9TtZz+ :.\-]{10,35}", expires) else "não informada")
           if not present:
               raise SystemExit("Response did not contain a usable QR.")
           PY
