@@ -71,6 +71,31 @@ def test_state_limit_signature_browser_binding_and_expiry(monkeypatch):
         oauth.decode_state(state, state)
 
 
+def test_expired_oauth_callback_offers_safe_retry_without_exchanging_code(monkeypatch, caplog):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.config import settings
+    from app.routes import pagbank_payments
+
+    monkeypatch.setattr(oauth.time, 'time', lambda: 1000)
+    _, state = oauth.authorization(8, 'fixture-admin')
+    monkeypatch.setattr(oauth.time, 'time', lambda: 1601)
+    app = FastAPI()
+    app.include_router(pagbank_payments.router)
+    with TestClient(app) as client:
+        response = client.get('/payments/pagbank/oauth/callback', params={
+            'code': 'mock-expired-code', 'state': state,
+        }, follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers['location'] == settings.KOMA_PUBLIC_APP_URL + '/?view=caixa&pagbank=expired'
+    assert response.headers['cache-control'] == 'no-store'
+    assert response.headers['referrer-policy'] == 'no-referrer'
+    assert 'reason=state_expired' in caplog.text
+    assert state not in caplog.text
+    assert 'mock-expired-code' not in caplog.text
+
+
 def test_refresh_headers_endpoint_and_rotation():
     requests = []
     def handle(req):

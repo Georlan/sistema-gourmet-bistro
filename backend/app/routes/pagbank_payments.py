@@ -72,23 +72,36 @@ def connect(request: Request, response: Response, db: Session = Depends(get_db),
     return {'authorization_url': url}
 
 
+def _pagbank_callback_redirect(origin: str, **params: str) -> RedirectResponse:
+    response = RedirectResponse(origin + '/?' + urlencode(params), status_code=303)
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
+
+
+def _pagbank_callback_retry(reason: str) -> RedirectResponse:
+    # Unsuccessful callbacks do not carry a code, state, account, or dynamic
+    # return origin. The result is an informational marker, not authorization.
+    logger.log(logging.WARNING if reason == 'state_expired' else logging.INFO,
+               'PAGBANK_OAUTH_CALLBACK_RETRY reason=%s', reason)
+    result = 'expired' if reason == 'state_expired' else 'retry'
+    return _pagbank_callback_redirect(settings.KOMA_PUBLIC_APP_URL, view='caixa', pagbank=result)
+
+
 @router.get('/pagbank/oauth/callback')
 def callback(code: str = '', state: str = '', error: str = ''):
     try:
         rid, _ = oauth.decode_state(state, state)
+        origin = oauth.return_origin_for_state(state)
     except oauth.PagBankOAuthError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        return _pagbank_callback_retry('state_expired' if exc.reason == 'state_expired' else 'state_invalid')
     oauth.log_sandbox_oauth_evidence('callback_received', restaurant_id=rid, state=state,
                                     code_present=bool(code), error_present=bool(error))
-    params = {'view': 'caixa', 'pagbank': 'cancelled' if error else 'authorized'}
-    if not error:
-        if not code or len(code) > 512:
-            raise HTTPException(400, 'Retorno OAuth incompleto.')
-        params.update(code=code, state=state)
-    response = RedirectResponse(oauth.return_origin_for_state(state) + '/?' + urlencode(params), status_code=303)
-    response.headers['Cache-Control'] = 'no-store'
-    response.headers['Referrer-Policy'] = 'no-referrer'
-    return response
+    if error:
+        return _pagbank_callback_redirect(origin, view='caixa', pagbank='cancelled')
+    if not code or len(code) > 512:
+        return _pagbank_callback_retry('callback_incomplete')
+    return _pagbank_callback_redirect(origin, view='caixa', pagbank='authorized', code=code, state=state)
 
 
 @router.post('/pagbank/complete')
