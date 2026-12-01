@@ -11,6 +11,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..domain.orders.types import requires_manual_pix_order_acceptance
 from ..models import Comanda, Lancamento
 from ..online_order_control_models import (
     OnlineOrderControl,
@@ -326,7 +327,7 @@ def auto_accept_online_order_if_enabled(
         return False
     forma_pagamento = str(getattr(comanda, "delivery_forma_pagamento", "") or "").strip().lower()
     payment_status = str(comanda.online_payment_status or "").strip().lower()
-    if forma_pagamento == "pix" or (payment_status and payment_status != "approved"):
+    if requires_manual_pix_order_acceptance(forma_pagamento) or (payment_status and payment_status != "approved"):
         return False
 
     launch = (

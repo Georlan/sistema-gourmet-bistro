@@ -561,6 +561,7 @@ export function useCashierPdv({
     const mesaId = pdvTargetMesaId;
     const orderType = pdvOrderType;
     const paymentMethod = pdvPaymentMethod;
+    const awaitsAcceptance = orderType !== 'dine_in' && paymentMethod === 'pix';
     const customerPhone = pdvCustomerPhone;
     const customerId = pdvCustomerId;
     const deliveryAddressDraft = { ...pdvDeliveryAddressDraft };
@@ -570,7 +571,7 @@ export function useCashierPdv({
 
     setActiveTab('operacao');
     setActiveSubTab('pedidos');
-    showToast('Enviando pedido para a cozinha...', 'info');
+    showToast(awaitsAcceptance ? 'Registrando em Novos pedidos...' : 'Enviando pedido para a cozinha...', 'info');
 
     let optimisticTempId: string | null = null;
     const clearOptimisticOrder = () => {
@@ -580,7 +581,7 @@ export function useCashierPdv({
       }));
     };
 
-    if (onOptimisticAddOrder) {
+    if (onOptimisticAddOrder && !awaitsAcceptance) {
       const now = Date.now();
       const tempId = `temp-${now}`;
       optimisticTempId = tempId;
@@ -661,7 +662,7 @@ export function useCashierPdv({
               ? 'Retirada'
               : 'Balcão',
         identificador: customerName.trim() || undefined,
-        delivery_status: orderType === 'dine_in' ? undefined : 'producao',
+        delivery_status: orderType === 'dine_in' ? undefined : awaitsAcceptance ? 'pendente' : 'producao',
         delivery_telefone: orderType === 'dine_in' || !customerPhone ? undefined : customerPhone,
         delivery_endereco: orderType === 'delivery' ? deliveryAddress : undefined,
         address_snapshot: orderType === 'delivery' ? deliverySnapshot || undefined : undefined,
@@ -709,7 +710,12 @@ export function useCashierPdv({
           }));
         }
 
-        showToast('Pedido confirmado e enviado à cozinha.', 'success');
+        const isPending = ['pendente', 'analise', 'recebido', 'pending'].includes(String(confirmedComanda?.delivery_status));
+        showToast(isPending
+          ? 'Pedido registrado. Confira e aceite em Novos pedidos.'
+          : awaitsAcceptance && !confirmedComanda?.delivery_status
+            ? 'Pedido registrado. Confira o estado em Pedidos.'
+            : 'Pedido confirmado e enviado à cozinha.', 'success');
         window.dispatchEvent(new Event('koma_orders_updated'));
         void Promise.allSettled([Promise.resolve(onRefreshOrders())]).then(() => {
           if (!confirmedComanda?.id) clearOptimisticOrder();

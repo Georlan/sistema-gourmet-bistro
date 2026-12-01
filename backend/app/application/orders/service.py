@@ -676,6 +676,10 @@ class OrderApplicationService:
             auto_delivery_status = "pendente" if is_digital_dine_in else None
             initial_lancamento_status = "pendente" if is_digital_dine_in else "producao"
 
+        if cmd.await_manual_acceptance:
+            auto_delivery_status = "pendente"
+            initial_lancamento_status = "pendente"
+
         if comanda is not None and bool(getattr(comanda, "onboarding_test", False)):
             is_qa_order = True
 

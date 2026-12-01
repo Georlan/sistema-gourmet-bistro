@@ -24,6 +24,7 @@ export interface DeliveryOrderView {
   status: 'pendente' | 'analise' | 'aceito' | 'producao' | 'pronto' | 'transito' | 'finalizado';
   endereco?: string;
   paymentMethod?: string | null;
+  confirmedPaymentMethod?: string | null;
   onlinePaymentStatus?: string | null;
   scheduledFor?: string | null;
   changeFor?: number | null;

@@ -8,7 +8,7 @@ from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
 from ..domain.orders.types import format_order_family_id
-from ..models import Comanda, Lancamento, Usuario
+from ..models import Comanda, Lancamento, Pagamento, Usuario
 from ..operational_models import AtendimentoMesa, LancamentoIdentidade
 from ..schemas import ComandaDetail, ItemModifierResponse
 
@@ -45,6 +45,22 @@ def project_check_details(
 ) -> list[ComandaDetail]:
     details = [ComandaDetail.model_validate(check) for check in checks]
     _attach_item_modifiers(db, details, restaurante_id)
+    # The requested method is not evidence of what was collected. Resolve only
+    # checks with a registered balance, in one tenant-scoped query.
+    paid_ids = [detail.id for detail in details if (detail.valor_pago or 0) > 0 and detail.online_payment_status != "approved"]
+    received_methods: dict[str, set[str]] = {}
+    if paid_ids:
+        for check_id, method in db.query(Pagamento.comanda_id, Pagamento.metodo).filter(
+            Pagamento.restaurante_id == restaurante_id,
+            Pagamento.comanda_id.in_(paid_ids),
+            Pagamento.status == "aprovado",
+        ).distinct().all():
+            received_methods.setdefault(check_id, set()).add(method)
+    for detail in details:
+        methods = received_methods.get(detail.id, set())
+        if len(methods) == 1:
+            detail.confirmed_payment_method = next(iter(methods))
+
     from ..scheduled_models import ScheduledOrder
     schedules = {
         row.comanda_id: row.scheduled_for

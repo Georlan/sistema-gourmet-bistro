@@ -30,6 +30,11 @@ class OrderChannel(StrEnum):
     API = "api"
 
 
+def requires_manual_pix_order_acceptance(payment_method: str | None) -> bool:
+    """A Pix choice or settlement never substitutes for the operational accept."""
+    return (payment_method or "").strip().casefold() == "pix"
+
+
 class FulfillmentType(StrEnum):
     """Modalidade de atendimento e entrega do pedido."""
 
