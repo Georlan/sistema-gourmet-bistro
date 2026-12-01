@@ -1,10 +1,11 @@
 # GUIA VIVO DE EVOLUÇÃO KÔMA — PLANO MESTRE B0–B13 (v2.0)
 
-**Documento canônico de acompanhamento estratégico, arquitetural e de homologação do KÔMA.**  
+**Guia de acompanhamento estratégico, arquitetural e de homologação. Não é fonte canônica do produto.** Se houver divergência, prevalecem código, configuração, contratos e testes versionados na `main`; oferta aceita e ativação em produção exigem evidência própria.
 **Repositório:** `Georlan/sistema-gourmet-bistro` (`main`)  
 **Versão da metodologia:** `v2.0` (3 dimensões: Escopo Original `v1.0` + Escopo Ampliado `v2.0` + Homologação Operacional)  
-**Data desta consolidação:** 28/11/2026 (00:40 BRT / 03:40 UTC)  
-**SHA canônico auditado (`origin/main`):** `e84d1429a9037b0bc92bd7929e57221e10547b64`  
+**Baseline histórica da auditoria e das pontuações:** 28/11/2026 (00:40 BRT / 03:40 UTC).\
+**SHA da auditoria histórica:** `e84d1429a9037b0bc92bd7929e57221e10547b64`.\
+**Última sincronização editorial:** 30/11/2026, [main `fd8beeda`](https://github.com/Georlan/sistema-gourmet-bistro/commit/fd8beedac07691ce6107b84ed889b63c8ff4c74b). O estado operacional atualizado está na [Seção L.7](#l7--estado-verificado-na-main-em-30112026).
 **Base histórica preservada:** Auditoria independente ChatGPT de 22/11/2026 sobre SHA `96d3729f949ca3ff0f395777bdc37177000904dc`
 
 ---
@@ -43,7 +44,7 @@ Cada bloco é avaliado separadamente em **três dimensões**, preservando o hist
 
 # RELATÓRIO DE AUDITORIA PARA AVALIAÇÃO INDEPENDENTE (CHATGPT)
 
-## Seção A — Referência Atual
+## Seção A — Referência da auditoria de 28/11/2026
 
 - **Data / hora da consolidação:** 28/11/2026 (00:40 BRT / 03:40 UTC).
 - **Branch canônica:** `origin/main`.
@@ -143,6 +144,8 @@ Com transparência sobre o que **realmente persiste** entre sessões e ferrament
 
 ## Seção D — Auditoria Individual (B0 a B13)
 
+Os critérios, pesos e notas abaixo são da auditoria de referência. Atualizações verificadas de catálogo, cobrança e operação estão na Seção L.7 e não recalculam essas notas.
+
 ### B0 — Infraestrutura, disponibilidade e FinOps
 - **Objetivo:** manter infraestrutura barata (meta Hobby Railway ~US\$ 5/mês na validação), confiável, monitorada e integralmente recuperável.
 - **Critérios, pesos e cálculo:**
@@ -216,6 +219,7 @@ Com transparência sobre o que **realmente persiste** entre sessões e ferrament
 
 ### B5 — Pagamentos e conciliação
 - **Objetivo:** receber, dividir, estornar e conciliar pagamentos presenciais e online com segurança financeira real.
+- **Limite do bloco:** pagamentos e conciliação dos pedidos do restaurante não são cobrança da mensalidade KÔMA (B6). A transição para Asaas no B6 não desativa Mercado Pago ou PagBank para pedidos.
 - **Critérios, pesos e cálculo:**
   - *Original (`66,25%`):* Presenciais/Split/Estornos `25%×100` (`25,00`) + MP Pix Online `20%×100` (`20,00`) + PagBank Connect + Direct Pix + Concil. `30%×50` (`15,00`) + SmartPOS Fin. + Cartão Online `25%×25` (`6,25`) = **`66,25%`**.
   - *Ampliado (`53,75%`):* Presenciais/Split/Estornos `20%×100` (`20,00`) + MP Pix `20%×100` (`20,00`) + PagBank/Direct Pix `20%×50` (`10,00`) + SmartPOS Fin. `15%×25` (`3,75`) + TEF/Pinpad `10%×0` (`0,00`) + Taxas/Repasses/Recebíveis `15%×0` (`0,00`) = **`53,75%`**.
@@ -234,11 +238,12 @@ Com transparência sobre o que **realmente persiste** entre sessões e ferrament
   - *Original (`82,50%`):* Planos/Entitlements/Overrides `25%×100` (`25,00`) + Contratos/Trial/Cobrança SaaS `30%×75` (`22,50`) + Provisionamento/Super Admin `25%×100` (`25,00`) + Multiloja/Perfis `20%×50` (`10,00`) = **`82,50%`**.
   - *Ampliado (`77,50%`):* Planos/Entitlements `25%×100` (`25,00`) + Contratos/Trial/Billing `20%×75` (`15,00`) + Provisionamento/Super Admin `20%×100` (`20,00`) + Perfis Especializados `20%×50` (`10,00`) + Multiloja/Redes `15%×50` (`7,50`) = **`77,50%`**.
   - *Homologação (`70,00%`):* Provisionamento/Trial real `40%×100` (`40,00`) + Cobrança SaaS recorrente `30%×50` (`15,00`) + Multiloja/Perfis `30%×50` (`15,00`) = **`70,00%`**.
-- **Confirmado:** `product-contract.json` (`2026-11-business-v4`: `pocket` R\$ 99,90 / `pro` R\$ 179,90 com `courier_app` incluído / `premium` R\$ 299,90 / `KÔMA Founders` R\$ 79,90 para 5 vagas com `free_addon_licenses: true` / onboarding padrão R\$ 0,00 e VIP R\$ 299,00; 0% comissão em todos os planos), 8 capabilities com override auditado (`RestauranteCapability`), trial diferido D+7 (`onboarding_trial.py`), checkout SaaS `credit_card` MP + `pix` universal, multiloja isolada (`RestaurantNetwork*`, `/auth/lojas`), provisionamento sem SQL manual.
+- **Confirmado:** `product-contract.json` (`2026-11-business-v4`: `pocket` R\$ 99,90 / `pro` R\$ 179,90 com `courier_app` incluído / `premium` R\$ 299,90 / `KÔMA Founders` R\$ 79,90 para 5 vagas com `free_addon_licenses: true` / onboarding padrão R\$ 0,00 e VIP R\$ 299,00; 0% comissão em todos os planos), 8 capabilities com override auditado (`RestauranteCapability`), trial diferido D+7 (`onboarding_trial.py`), multiloja isolada (`RestaurantNetwork*`, `/auth/lojas`), provisionamento sem SQL manual.
 - **Business V4 (catálogo comercial):** Legal 3.7, preços canônicos sincronizados, 11 adicionais especializados com estados explícitos, referências mensais e nenhuma compra avulsa habilitada. Baseline Premium explícito (sem herança automática de capacidades futuras); direitos e snapshots anteriores, inclusive Founders, preservados. Motor de contratação avulsa e campanhas comerciais KÔMA, homologação B8 e integrações especializadas permanecem pendentes. Sem aumento de pontuação por atualização de catálogo.
-- **Parcial / Ausente:** templates de perfis operacionais (`pizzaria`, `acai`, `churrasco`) só fazem preview em memória; homologação financeira isolada da cobrança recorrente MP pendente (`payments-observability-audit-2026-10-20.md`); administração consolidada de redes/franquias (relatórios/catálogo de rede) inexistente por design atual.
+- **Cobrança SaaS:** Billing V5 tem base técnica integrada (#1570, #1574 e #1576), sem comprovar ativação comercial do Asaas. O recorte de transição e proteção do piloto está no #1584, ainda em rascunho. Ver Seção L.7.
+- **Parcial / Ausente:** aplicação de templates de perfis operacionais e administração consolidada de redes/franquias (relatórios e catálogo de rede).
 - **Para 90%:** homologação financeira isolada de cobrança SaaS + aplicação idempotente de templates de perfis operacionais. **Para 100%:** gestão centralizada opcional para redes/franquias e inadimplência/suspensão/reativação 100% automatizada.
-- **Próxima missão recomendada:** Homologar ciclo financeiro completo da cobrança SaaS (cartão + Pix + suspensão/reativação) e ativar aplicação de templates de perfis.
+- **Próxima missão recomendada:** fechar a homologação do Pix por ciclo da mensalidade no Sandbox: reenvio idempotente do callback, renovação e estorno reconciliado. Validar compatibilidade com a oferta e os aceites antes do piloto. Cartão, boleto e Pix Automático não herdam homologação do Pix convencional.
 
 ---
 
@@ -342,7 +347,9 @@ Com transparência sobre o que **realmente persiste** entre sessões e ferrament
 
 ---
 
-## Seção E — Matriz dos Novos Recursos Investigados (`origin/main`)
+## Seção E — Matriz histórica dos recursos investigados
+
+O quadro preserva os achados anteriores às entregas B8. As três linhas de financeiro abaixo foram superadas pela implementação de #1532 e #1539; ver a [Seção L.2](#l2--entregas-integradas-reutilizar-não-reconstruir) para homologação e disponibilidade comercial.
 
 | Funcionalidade | Bloco responsável | Blocos dependentes | Estado atual (`origin/main`) | Evidência objetiva | Prioridade | Esforço estimado |
 |---|---|---|---|---|---|---|
@@ -416,7 +423,9 @@ Com transparência sobre o que **realmente persiste** entre sessões e ferrament
 
 ---
 
-## Seção H — Ranking das Próximas Missões Recomendadas
+## Seção H — Ranking histórico das missões recomendadas
+
+Preservado para rastreabilidade. Não usar as estimativas nem tarefas já entregues como fila atual; consultar a Seção L.7 para os próximos passos de financeiro e impressão.
 
 | Ordem | Missão | Blocos | Prioridade | Risco / Valor | Esforço | Paralelizável? |
 |---:|---|---|---|---|---|---|
@@ -456,7 +465,7 @@ Com transparência sobre o que **realmente persiste** entre sessões e ferrament
 | **B3 — Cardápio Digital e Modelos Comerciais** | V2/Temas/UX Mobile · Catálogo/Famílias/Modif./Promoções · Sacola/Checkout/Agend. · Perfis Iniciais · 5 Modelos | `B01`, `B02`, `B03`, `B04`, `B05`, `B06`, `B08`, `B10`, `B11`, `B12`, `B13`, `B14`, `B15`, `B16`, `B17`, `B18`, `B20`, `B21`, `B22`, `B23`, `B24`, `B25`, `K14` | `B07`, `J15`, `K13` | `K09` *(viewport 390×844)* | `B4` (contrato único 5 modelos), `B6` (templates) |
 | **B4 — Operação, Caixa, PDV, Garçom e KDS** | Pedidos/Mesas/Salão · PDV/Caixa/Turnos · Garçom/KDS/Entregador · Impressão/SmartPOS · 4 Novos Modos | `A03`, `A04`, `A05`, `C02`, `C08` *(não reprod.)*, `C14`, `C15` *(não reprod.)*, `C16`, `C17`, `D01`, `D02`, `D03`, `D05`, `D07`, `D08`, `D09`, `D10`, `D11`, `D12`, `D13`, `D15`, `D17`, `D18`, `D20`, `D21`, `D22`, `E13`, `J09` | `C01`, `C07`, `C11`, `C12`, `C13`, `C18`, `D04`, `D14`, `D19`, `L01` *(não verif.)*, `L02` *(não verif.)* | `C05`, `C06` | `B3` (5 modelos), `B1` (segurança peso), `B5` (SmartPOS) |
 | **B5 — Pagamentos e Conciliação** | Presenciais/Split/Estornos · MP Pix Online · PagBank/Direct Pix · SmartPOS Fin. · TEF/Recebíveis | `G01`, `G02`, `G03`, `G04`, `G05`, `G06`, `G07`, `G08`, `G11`, `G12` | `G09`, `G10` | — | `B1` (assinatura/estorno), `B4` (SmartPOS/PDV) |
-| **B6 — SaaS, Planos e Onboarding Técnico** | Planos/Entitlements · Contratos/Trial/Billing · Provisionamento/Super Admin · Perfis Especializados · Multiloja | `G13`, `H01`, `H02`, `H04`, `H05`, `H06`, `H07`, `H08` | `K06`, `L07` | — | `B5` (homologação cobrança recorrente MP), `B13` (templates) |
+| **B6 — SaaS, Planos e Onboarding Técnico** | Planos/Entitlements · Contratos/Trial/Billing · Provisionamento/Super Admin · Perfis Especializados · Multiloja | `G13`, `H01`, `H02`, `H04`, `H05`, `H06`, `H07`, `H08` | `K06`, `L07` | — | `B5` (homologação da cobrança SaaS; ver L.7), `B13` (templates) |
 | **B7 — Marketplaces (iFood Prioritário)** | Contrato Abstrato/Idempotência · Auth/Credenciamento/Eventos · Fluxo de Pedidos · Sync Catálogo/Conciliação | — | `I06`, `I08` *(apenas borda/outbox)* | `I01`, `I02`, `I03`, `I04`, `I05`, `I07`, `I09`, `I10`, `I11`, `I12` | `B1` (webhooks), `B3` (catálogo), `B4` (pedidos), `B5` (repasses), `B8` (estoque) |
 | **B8 — Financeiro, Estoque, Custos e Produção** | Estoque/Insumos/Fichas · Compras/XML · CMV/Custo Médio · CP/CR/Fluxo/DRE · Perdas/Lotes · Produção/Buffet | `J01`, `J02`, `J03`, `J04`, `J05`, `J06`, `J07`, `J08` | `J14` *(acerto entregadores/equipe)* | — | `B5` (conciliação/recebíveis), `B4` (peso/balança), `B10` (XML/fiscal) |
 | **B9 — CRM, Fidelização e Crescimento** | Pontos/Cashback/Cupons · CRM/Segmentação · LGPD/Opt-out · Automação WA · Indicações/Aniv./Expiração | `J10`, `J11` | `J12`, `J13` | — | Aprovação de piloto WA (`J13`) |
@@ -623,13 +632,13 @@ Os quatro domínios a seguir representam produtos com usuário, entrega, operaç
 
 ### L.5 — Catálogo comercial e regras de lançamento
 
-Fonte: [`product-contract.json` congelado na main consultada](https://github.com/Georlan/sistema-gourmet-bistro/blob/83bc1dda49f1056d6fb534c827f08073b486263e/product-contract.json), versão `2026-11-business-v2a`. Pocket R$99,90, Pro R$179,90, Premium R$329,90, Founders R$79,90 até cinco beneficiários, comissão KÔMA por pedido online 0%, desconto anual 10%. O plano comercial em revisão em 29/11 mantém três planos base e propõe adicionais claros; **não substituir os preços/benefícios acima por propostas** até contrato novo efetivamente integrado, com validação de cobrança e copy. Eventuais valores previstos abaixo não são oferta vigente.
+Fonte de referência: [`product-contract.json` na `main`](../../product-contract.json), versão `2026-11-business-v4` neste corte. Pocket **R$ 99,90**, Pro **R$ 179,90**, Premium **R$ 299,90**. O programa Founders preserva **R$ 79,90** mensais para até cinco beneficiários e licenças dos adicionais homologados. Desconto anual de **10%** sobre a base elegível e **0% de comissão KÔMA sobre pedidos próprios**. Esses valores descrevem o catálogo, não tarifas do adquirente nem autorização para alterar contratos aceitos. Os adicionais não estão habilitados para compra avulsa.
 
 | Família comercial | Dono | Estado no contrato auditado / direção |
 |---|---|---|
 | Cozinha e impressão | B4 | Capabilities `kds` e `printing` em Pro/Premium; venda adicional depende de contrato novo |
 | Fidelidade e marketing | B9 | `loyalty` disponível no Premium; avulso não comprável. Campanhas do restaurante |
-| Financeiro completo | B8 | `finance` planejado, indisponível/não comprável, apesar do motor integrado |
+| Financeiro completo | B8 | `finance` com status `pending_homologation`, indisponível como adicional; CP/CR, DRE por competência, fluxo de caixa e produção já têm motor integrado |
 | iFood | B7 | `connect_ifood` planejado, indisponível/não comprável |
 | Fiscal | B10 | `fiscal` cotação pendente, indisponível/não comprável |
 | Totem e Tablet | Candidato Autoatendimento | `totem` planejado; tablet como recorte futuro a validar; licenciamento e hardware separados |
@@ -654,22 +663,23 @@ Fonte: [`product-contract.json` congelado na main consultada](https://github.com
 
 Não transformar essa sequência em bloqueio burocrático: B7 e B10 podem seguir em paralelo à correção focal do CI e homologações, respeitando risco e dependências. Acompanhar cada missão com problema do operador, segmento, evidência antes/depois, SHA, teste relevante, status do deploy/homologação, dependências, custo de suporte, unidade de receita, responsável por papel (produto, engenharia, implantação, suporte, comercial) e critério de saída. Priorizar primeiro acesso autônomo, primeiro pedido correto, operação de pico e fechamento verificável. Tratar toda lacuna competitiva como hipótese até confrontar código e uso; não copiar organização de concorrente sem medir adequação. Não utilizar dados reais de clientes em testes, não escrever no tenant 6, não executar carga em produção e não prometer capacidade não homologada. A meta de expansão é aumentar valor e receita recorrente sem comprometer margem, simplicidade ou a estabilidade da operação.
 
-### L.7 — Evidências posteriores ao baseline de 29/11
+### L.7 — Estado verificado na main em 30/11/2026
 
-Consulta de 30/11/2026 na main [2058d9a1](https://github.com/Georlan/sistema-gourmet-bistro/commit/2058d9a1ba5af01538d92c757f05eeec69dfe1f2). Os registros L.1–L.6 documentam seu baseline histórico. Esta atualização não altera os índices e notas das seções A–K. B14 é a frente transversal de conformidade jurídica, regulatória e governança. Autoatendimento, B15, B16 e B17 seguem candidatos sem pontuação.
+Referência: [main `fd8beeda`](https://github.com/Georlan/sistema-gourmet-bistro/commit/fd8beedac07691ce6107b84ed889b63c8ff4c74b). As notas da auditoria histórica não foram alteradas. A coluna de liberação diferencia código integrado, evidência de Sandbox e oferta efetivamente habilitada.
 
 O PR #1584 validou em bancada a recusa de mudança de plano no checkout inicial
 nos dois estados do corte, com preservação da contratação publicada antes dele.
-A homologação financeira exige a mesma fatura do worker até o extrato e o estorno. Em 30/11/2026, [a execução em nuvem](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46534369887/job/142256480267) comprovou trial de sete dias sem emissão antecipada, primeira fatura de R$ 79,90 pelo worker, reutilização da referência e QR dinâmico. O pagamento pelo QR ainda bloqueia: API da pagadora retornou HTTP 403; [no ensaio seguinte](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46534877754/job/142258230613), o painel Sandbox exibiu “QR Code não encontrado” após a autorização, sem débito. Não homologado.
+[A emissão inicial em nuvem](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46534369887/job/142256480267) comprovou o trial de sete dias sem cobrança antecipada e a reutilização da referência da fatura ao repetir a emissão. Os ensaios anteriores, inclusive a tentativa de pagar pelo QR que não gerou débito, ficam no [histórico da migração](../engineering/saas-asaas-migration.md#5-evidência-e-critérios-de-homologação-pix). O resultado da conciliação posterior está abaixo.
 
 | Frente | Evidência atual | Condição de liberação |
 |---|---|---|
-| B5/B6 · Billing V5 | #1570, #1574 e #1576 integrados; #1584 em rascunho. Em Sandbox, QR dinâmico de R$ 5,00 emitido no painel Asaas e pago por uma segunda conta; estorno integral sintético de R$ 79,90 concluído em ensaio separado. Em código de #1584, `a52080d6` registra apenas o incremento confirmado de estornos parciais. | Falta provar uma única fatura emitida pelo KÔMA, com webhook autenticado, avanço único do ciclo, bruto/tarifa/líquido conciliados e estorno refletido no KÔMA. Continuidade do checkout e oferta jurídica compatível são gates separados. |
-| B6 · Cobertura de tarifas | Referência padrão: Pix dinâmico R$ 1,59; boleto R$ 1,59; cartão 1x R$ 0,49 + 2,99%, 2–6x R$ 0,49 + 3,49%, 7–12x R$ 0,49 + 3,99%. Promoções são consideradas só na previsão e apuração de custo. | Não publicar repasse; validar tarifa efetiva da conta e método, preço, parcela e snapshot da oferta aceita. Pix Automático, boleto e cartão não herdam homologação do Pix dinâmico. |
-| B6 · Catálogo vigente | Business V4 integrado no #1567. Pocket R$ 99,90, Pro R$ 179,90, Premium R$ 299,90. Founders históricos R$ 79,90, cinco vagas, adicionais homologados gratuitos, 10% anual sobre base elegível e 0% de comissão sobre pedidos próprios. Cópias canônicas da raiz e backend iguais. | Preservar aceites e preços históricos. Módulos futuros só entram em contratação após homologação e atualização formal do contrato. |
+| B5/B6 · Mensalidade KÔMA | #1570, #1574 e #1576 integrados: aviso e tolerância, núcleo Asaas, fatura única com proteção contra duplicação, webhooks e painel de cobrança. A transição de novas cobranças SaaS do Mercado Pago para o Asaas continua no [#1584](https://github.com/Georlan/sistema-gourmet-bistro/pull/1584), em rascunho; não é retirada do Mercado Pago em pedidos de consumidores nem descarte da conciliação histórica. Estornos parciais registram só o incremento confirmado no código do #1584 (`a52080d6`). | No ramo do #1584, [a mesma fatura do worker](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46544185244/job/142290590906) foi paga pelo QR dinâmico no Sandbox, com callback autenticado e assinatura reativada. [O extrato](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46544767457/job/142292466314) confirmou R$ 79,90 brutos, R$ 0,99 de tarifa de teste e R$ 78,91 líquidos. Faltam reenvio idempotente, renovação e estorno reconciliado ponta a ponta; o ensaio de estorno no painel foi separado. Não emitir cobrança real nem testar no ID 6. |
+| B6 · Tarifa da assinatura | O simulador e a política de preços por modalidade estão em validação no #1584. Referência padrão: Pix dinâmico e boleto R$ 1,59; cartão 1x R$ 0,49 + 2,99%, 2–6x R$ 0,49 + 3,49%, 7–12x R$ 0,49 + 3,99%. Promoções entram apenas na previsão e apuração de custos. Simulação de absorção ou repasse não é aprovação de nova tarifa ao cliente. | Validar tarifa efetiva do método e da conta, preço final e snapshot do aceite. Pix Automático, boleto e cartão no Asaas exigem homologação própria. |
+| B6 · Catálogo vigente | Business V4 integrado no [#1567](https://github.com/Georlan/sistema-gourmet-bistro/pull/1567); arquivos da raiz e do backend idênticos neste corte. Valores e direitos na Seção L.5. | Preservar preços e direitos dos aceites anteriores. A compra avulsa segue bloqueada. |
 | B6/B13 · Implantação | Separar cadastro, conclusão dos passos essenciais, início do trial e primeira obrigação. O ID 6 permanece em revisão comercial e contratual. | Evidência legítima de condição Founder, último dia grátis, ausência de duplicação e autorização específica antes de qualquer ação. |
-| B14 · Jurídico | #1598 integrado. Legal 3.7 preservada; Legal 3.8 é minuta. Pix convencional por fatura exige oferta compatível antes da contratação. | Revisão jurídica e contábil, verificação da identidade do prestador e dos aceites, dados de liquidação e conformidade fiscal. |
-| B4/B12/B13 · Impressão | #1595 e #1596 evoluíram pareamento e execução Android; #1600 integrou distribuição do APK. | Distinguir distribuição do APK, versão instalada por dispositivo e impressão física comprovada. |
+| B14 · Jurídico | #1598 integrado; Legal 3.7 preservada. Legal 3.8 ([#1602](https://github.com/Georlan/sistema-gourmet-bistro/pull/1602)) é minuta, não vigente. A seção 6 de Planos 3.7 exclui Pix avulso para novas assinaturas. | Antes de oferecer Pix por ciclo a novos clientes, validar oferta e versão jurídica compatíveis; preservar aceites existentes. |
+| B8 · Financeiro do restaurante | #1532 e #1539 integraram CP/CR, fluxo, DRE e produção. O módulo `finance` segue pendente de homologação comercial; não confundir com faturamento do SaaS. | Validar fechamento com dados de QA, saldos, estoque e conciliação ponta a ponta. |
+| B4/B12/B13 · Impressão | #1603 disponibilizou APK Android 1.4.2 no Caixa; #1606 habilitou o pacote Windows 2026.11.29.8 com runtime incluso. #1608 e #1609 permitem substituir o computador principal de modo explícito, sem tratar toda instalação como troca. | Distinguir pacote publicado, versão instalada, teste de produção e impressão física. Não usar restaurantes reais como bancada. |
 | B1 · Privacidade e segurança | #1599 integrado. #1597 integrado em b29984b4 após regressões de homônimos e checks obrigatórios. | Acompanhar o deploy e o tratamento de comandas históricas sem vínculo. |
 
 A oferta futura pode estudar adicionais homologáveis, licenças por equipamento, marca e estabelecimento, campanhas KÔMA Black, indicações, descontos com vigência e upgrades/downgrades. Usar o catálogo e os entitlements atuais, congelar o snapshot de preço e condições no aceite e submeter prorrata a aprovação comercial e jurídica. O simulador tem finalidade interna. Dados e notas do baseline original conservam a sua data de referência.
