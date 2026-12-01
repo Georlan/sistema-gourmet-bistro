@@ -1104,7 +1104,7 @@ export function CaixaOrdersWorkspaceView({
                     <CheckCircle2 size={28} style={{ color: 'var(--koma-accent-text)' }} aria-hidden="true" />
                     <p className="text-sm font-bold">Aceite automático ativo</p>
                     <p className="text-xs leading-relaxed text-koma-secondary">
-                      Pedidos online confirmados entram diretamente nas filas operacionais (Entregas, Retiradas ou Mesas), sem aguardar aceite manual aqui.
+                      Pedidos online elegíveis entram direto em Entregas, Retiradas ou Mesas. Pedidos no Pix aguardam seu aceite aqui, mesmo depois de pagos.
                     </p>
                   </div>
                 ) : (

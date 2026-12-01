@@ -32,10 +32,17 @@ test('payment summary deixa cobrança e troco explícitos no card operacional', 
       pago: true,
       amountDue: 0,
       paymentMethod: 'pix',
+      onlinePaymentStatus: 'approved',
       changeFor: null,
     }),
-    'Pago · Pix',
+    'Pago no Pix',
   );
+  assert.equal(getDigitalOrderPaymentSummary({
+    pago: false, amountDue: 0, paymentMethod: 'pix', onlinePaymentStatus: 'pending',
+  }), 'Conferir saldo');
+  assert.equal(getDigitalOrderPaymentSummary({
+    pago: true, amountDue: 0, paymentMethod: 'pix',
+  }), 'Pago');
 });
 
 test('Retiradas resolve o ciclo normal sem criar endpoints próprios', () => {

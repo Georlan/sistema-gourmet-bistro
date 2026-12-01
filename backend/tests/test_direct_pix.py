@@ -1056,8 +1056,10 @@ def test_customer_report_direct_pix_endpoints_idempotency_and_pending_order(monk
         disposable.dispose()
 
 
-def test_confirm_receipt_advances_order_to_accepted_without_second_accept_and_is_idempotent(db, monkeypatch):
+def test_confirm_receipt_records_pix_but_waits_for_explicit_acceptance(db, monkeypatch):
+    from app.application.orders.lifecycle import OrderLifecycleCoordinator
     from app.online_order_control_models import OnlineOrderOperationalAudit
+    from app.routes.orders_core import _operational_online_payment_filter
 
     intent, _ = order(db, monkeypatch)
     comanda = db.query(Comanda).filter(Comanda.id == intent.comanda_id).one()
@@ -1082,9 +1084,11 @@ def test_confirm_receipt_advances_order_to_accepted_without_second_accept_and_is
 
     db.refresh(comanda)
     assert comanda.online_payment_status == 'approved'
-    assert comanda.delivery_status == 'aceito'
-    assert comanda.delivery_status not in {'pendente', 'analise', 'pronto', 'finalizado'}
-    assert db.query(OnlineOrderOperationalAudit).filter_by(action='direct_pix_confirmed_accepted').count() == 1
+    assert comanda.delivery_status == 'pendente'
+    assert comanda.valor_pago == 100
+    assert all(item.pago for item in comanda.itens)
+    assert db.query(Comanda).filter(_operational_online_payment_filter(), Comanda.id == comanda.id).count() == 1
+    assert db.query(OnlineOrderOperationalAudit).filter_by(action='direct_pix_confirmed_accepted').count() == 0
     outbox_count = db.query(IntegrationOutbox).count()
     assert outbox_count > 0
 
@@ -1093,7 +1097,15 @@ def test_confirm_receipt_advances_order_to_accepted_without_second_accept_and_is
     assert db.query(Pagamento).count() == 1
     assert db.query(DirectPixReceipt).count() == 1
     assert db.query(IntegrationOutbox).count() == outbox_count
-    assert db.query(OnlineOrderOperationalAudit).filter_by(action='direct_pix_confirmed_accepted').count() == 1
+    assert comanda.delivery_status == 'pendente'
+    transition = OrderLifecycleCoordinator.transition_check_status(
+        db, restaurant_id=comanda.restaurante_id, comanda_id=comanda.id,
+        target_status='aceito', operator_user_id='direct-pix-user', commit=False,
+    )
+    assert transition.changed and transition.first_accept
+    assert comanda.delivery_status == 'aceito'
+    assert comanda.online_payment_status == 'approved'
+    assert db.query(Pagamento).count() == 1
 
 
 def test_release_unpaid_advances_order_to_kanban_keeping_pix_pending(db, monkeypatch):
