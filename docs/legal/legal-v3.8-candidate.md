@@ -17,6 +17,8 @@
 - Confirmar operação de suporte e exportação compatíveis com as promessas. Usar dados sintéticos; preservar ID 6 e contratos existentes.
 - Após aprovação, implementar novo snapshot Legal 3.8 separado do 3.7, paridade frontend/backend, versão e hash imutáveis, evidência do aceite e teste da jornada. A minuta não altera src/legal/legalEvidence.ts.
 
+**Aprovação do fundador para preparação em 01/12/2026:** registrar a regra de acesso por ciclo descrita na minuta. Isso não constitui parecer jurídico/contábil, autorização para cobrar em produção ou aceite por contratantes. Confirmar de forma privada o titular, a instituição atual e a compatibilidade da chave de recebimento indicada com o prestador efetivo; não registrar a chave pessoal no repositório nem transferi-la automaticamente.
+
 ### Evidência exigida antes de liberar a 3.8
 
 Conferência em 30/11/2026: na main `fd8beedac07691ce6107b84ed889b63c8ff4c74b`, frontend, backend e evidência de aceite ainda apontam para 3.7; fonte congelada `03427cae3ff5ee38c177d90b02fb9b2cbe7e9904`, blob `ef71bf434db62906db0d0430a1afbbd08b634347`. O catálogo Business V4 é a referência de preço-base, não de disponibilidade de cada meio. O PR #1584 é uma frente separada; CI verde não substitui homologação financeira nem valida o preço de oferta.
@@ -427,7 +429,7 @@ Taxas transacionais já geradas por pagamentos online efetivamente processados n
 
 Em caso de direito legal de arrependimento ou outro direito obrigatório à restituição, prevalece a proteção legal aplicável sobre as regras comerciais de cancelamento acima. O cancelamento impede nova renovação.
 
-Na assinatura KÔMA, solicitação, processamento ou recusa de estorno conservam o período de acesso vigente. O estorno parcial confirmado é registrado pelo valor devolvido e, por si só, conserva o acesso. No estorno integral confirmado, o KÔMA avaliará eventual efeito sobre o acesso conforme a causa, a condição aceita e os direitos aplicáveis, comunicará a decisão ao contratante e preservará os canais de consulta, exportação e suporte. O estorno não autoriza nova cobrança automática da fatura estornada. Cancelamento do plano e contestação no provedor seguem os procedimentos aplicáveis a cada caso.
+Na assinatura KÔMA, solicitação, processamento ou recusa de estorno conservam o período de acesso vigente. O estorno parcial confirmado é registrado pelo valor devolvido e, por si só, conserva o acesso. O estorno integral confirmado do ciclo vigente encerra o acesso pago concedido por aquele ciclo. O estorno de uma mensalidade de ciclo anterior não altera o acesso de um ciclo posterior já pago. Antes de alterar o acesso, o KÔMA confirma a fatura e o ciclo devolvidos, comunica a consequência ao contratante e preserva os canais de consulta, exportação e suporte, sem prejuízo de direitos legais aplicáveis. O estorno não autoriza nova cobrança automática da fatura estornada. Cancelamento do plano e contestação no provedor seguem os procedimentos aplicáveis a cada caso.
 
 
 ### 13. Promoções e oferta individual
