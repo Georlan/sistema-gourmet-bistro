@@ -10,9 +10,17 @@ from sqlalchemy.orm import Session
 from ...database import SessionLocal, tenant_session_scope
 from ...models import OnlinePaymentIntent, RestaurantPaymentAccount
 from ...websocket_manager import manager
-from .service import OnlinePaymentService
+from .pagbank.provider import PagBankError
+from .service import (
+    UNRESOLVED_ONLINE_PAYMENT_STATUSES,
+    OnlinePaymentOriginalShiftError,
+    OnlinePaymentService,
+    OnlinePaymentValidationError,
+)
 
 logger = logging.getLogger("koma.online_payment_reconciliation")
+
+_PAGBANK_REVIEW_MESSAGE = "Divergência financeira na consulta ao PagBank; revisão necessária."
 
 
 def discover_active_tenant_ids(db: Session) -> list[int]:
@@ -122,6 +130,7 @@ def reconcile_pending_intents(
                     )
 
                     for intent in intents:
+                        intent_id, provider_name = intent.id, intent.provider
                         try:
                             if not OnlinePaymentService.claim_poll_reconciliation(db, intent):
                                 continue
@@ -149,9 +158,8 @@ def reconcile_pending_intents(
                                 )
                                 db.commit()
                                 logger.info(
-                                    "Autonomous reconciliation approved intent=%s tenant=%s",
-                                    intent.id,
-                                    rid,
+                                    "Autonomous reconciliation approved intent=%s tenant=%s provider=%s",
+                                    intent_id, rid, provider_name,
                                 )
                             elif (
                                 not db.new
@@ -162,10 +170,36 @@ def reconcile_pending_intents(
                                 db.rollback()
                         except Exception as exc:
                             db.rollback()
-                            logger.warning(
-                                "Autonomous reconciliation failed intent=%s tenant=%s type=%s",
-                                intent.id, rid, type(exc).__name__,
-                            )
+                            if provider_name == "pagbank" and (
+                                isinstance(exc, (OnlinePaymentValidationError, OnlinePaymentOriginalShiftError))
+                                or isinstance(exc, PagBankError) and exc.reason == "paid_amount_mismatch"
+                            ):
+                                # A parallel webhook can settle after the failed query. Only
+                                # mark a still-open intent and alert once per divergence.
+                                marked = db.query(OnlinePaymentIntent).filter(
+                                    OnlinePaymentIntent.restaurante_id == rid,
+                                    OnlinePaymentIntent.id == intent_id,
+                                    OnlinePaymentIntent.provider == provider_name,
+                                    OnlinePaymentIntent.status.in_(UNRESOLVED_ONLINE_PAYMENT_STATUSES),
+                                    or_(
+                                        OnlinePaymentIntent.last_error.is_(None),
+                                        OnlinePaymentIntent.last_error != _PAGBANK_REVIEW_MESSAGE,
+                                    ),
+                                ).update(
+                                    {OnlinePaymentIntent.last_error: _PAGBANK_REVIEW_MESSAGE},
+                                    synchronize_session=False,
+                                )
+                                db.commit()
+                                if marked:
+                                    logger.error(
+                                        "PAGBANK_RECONCILIATION_DIVERGENCE intent=%s tenant=%s type=%s",
+                                        intent_id, rid, type(exc).__name__,
+                                    )
+                            else:
+                                logger.warning(
+                                    "Autonomous reconciliation failed intent=%s tenant=%s provider=%s type=%s",
+                                    intent_id, rid, provider_name, type(exc).__name__,
+                                )
         except Exception as exc:
             logger.warning(
                 "Autonomous reconciliation tenant scan failed tenant=%s type=%s",

@@ -6,6 +6,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import uuid
 from urllib.parse import urlencode
 
@@ -299,13 +300,19 @@ async def webhook(account_id: str, request: Request, tasks: BackgroundTasks, db:
         raise HTTPException(413, 'Notificação muito grande.')
 
     authenticity_token = request.headers.get('x-authenticity-token', '').strip()
-    payload_signature = request.headers.get('x-payload-signature', '').strip()
+    payload_signature = ','.join(
+        value for value in request.headers.getlist('x-payload-signature') if value.strip()
+    )
 
     product_origin = safe_product_origin(request.headers.get('x-product-origin'))
     if not authenticity_token and not payload_signature:
+        cf_ray = request.headers.get('cf-ray', '')
         logger.warning(
-            'PagBank webhook rejected missing_signature account=%s product_origin=%s',
-            account_id, product_origin,
+            'PagBank webhook rejected missing_signature product_origin=%s '
+            'product_id_present=%s legacy_header_present=%s ecdsa_header_present=%s cf_ray=%s',
+            product_origin, 'x-product-id' in request.headers,
+            'x-authenticity-token' in request.headers, 'x-payload-signature' in request.headers,
+            cf_ray if re.fullmatch(r'[0-9a-fA-F]{16}-[A-Z]{3}', cf_ray) else 'unavailable',
         )
         raise HTTPException(401, 'Assinatura ausente.')
 

@@ -26,6 +26,7 @@ from app.models import (
     Lancamento,
     OnlinePaymentIntent,
     Pagamento,
+    PrintJob,
     Produto,
     Restaurante,
     RestaurantPaymentAccount,
@@ -283,8 +284,14 @@ def test_zero_fee_does_not_depend_on_old_linked_rate_contract(monkeypatch):
     assert OnlinePaymentService.marketplace_fee_for_tenant(None, Decimal("100.00"), restaurant) == Decimal("0.00")
 
 
-@pytest.mark.parametrize("provider_name", ["mercado_pago", "pagbank"])
-@pytest.mark.parametrize("recovery", ["provider", "secure_tracking"])
+@pytest.mark.parametrize(("provider_name", "recovery"), [
+    ("mercado_pago", "provider"),
+    ("mercado_pago", "secure_tracking"),
+    ("pagbank", "secure_tracking"),
+    ("pagbank", "webhook"),
+    ("pagbank", "worker_without_webhook"),
+    ("pagbank", "worker_after_invalid_webhook"),
+])
 def test_online_order_is_published_and_settled_only_after_provider_approval(monkeypatch, provider_name, recovery):
     Base.metadata.create_all(bind=engine)
     token = current_restaurante_id.set(RESTAURANT_ID)
@@ -410,7 +417,22 @@ def test_online_order_is_published_and_settled_only_after_provider_approval(monk
             raw = json.dumps({"id": "mp-payment-9917"}).encode()
             headers = {"content-type": "application/json", "x-authenticity-token": hashlib.sha256(b"seller-access-token-" + raw).hexdigest()}
             path = "/payments/webhooks/pagbank/payment-gate-account"
-            assert client.post(path, content=raw, headers={"content-type": "application/json"}).status_code == 401
+            if recovery == "webhook":
+                assert client.post(path, content=raw, headers={"content-type": "application/json"}).status_code == 401
+            else:
+                from app.services.online_payments.reconciliation_worker import reconcile_pending_intents
+                monkeypatch.setenv("ONLINE_PAYMENT_RECONCILIATION_TENANT_IDS", str(RESTAURANT_ID))
+                monkeypatch.setenv("ONLINE_PAYMENT_RECONCILIATION_CONNECTED_TENANTS_ENABLED", "false")
+                if recovery == "worker_after_invalid_webhook":
+                    invalid_headers = {**headers, "x-authenticity-token": "0" * 64}
+                    assert client.post(path, content=raw, headers=invalid_headers).status_code == 401
+                    assert db.query(Pagamento).filter_by(restaurante_id=RESTAURANT_ID).count() == 0
+                assert reconcile_pending_intents() == 1
+                assert reconcile_pending_intents() == 0
+                db.expire_all()
+                assert intent.status == "approved"
+
+            # Valid delivery, including late delivery after the worker, is safe to replay.
             assert client.post(path, content=raw, headers=headers).status_code == 200
             assert client.post(path, content=raw, headers=headers).status_code == 200
             assert db.query(OnlinePaymentWebhookEvent).filter_by(restaurante_id=RESTAURANT_ID, provider="pagbank").count() == 1
@@ -446,12 +468,33 @@ def test_online_order_is_published_and_settled_only_after_provider_approval(monk
         )
         assert became_approved_again is False
         assert db.query(Pagamento).filter(Pagamento.restaurante_id == RESTAURANT_ID).count() == 1
+        if recovery.startswith("worker_"):
+            from app.security import create_access_token
+
+            print_jobs = db.query(PrintJob).filter_by(restaurante_id=RESTAURANT_ID)
+            assert print_jobs.count() == 0
+            monkeypatch.setattr("app.routes.orders._agendar_notificacao_whatsapp_status", lambda *args: None)
+            access_token = create_access_token(
+                subject="payment-gate-user", restaurante_id=RESTAURANT_ID, role="admin",
+            )
+            operator_headers = {"Authorization": f"Bearer {access_token}"}
+            for _ in range(2):
+                operator_response = client.put(
+                    f"/comandas/{comanda.id}/delivery/status", params={"status_novo": "producao"},
+                    headers=operator_headers,
+                )
+                assert operator_response.status_code == 200, operator_response.text
+                assert not operator_response.json()["impressao_primeira_via_falhou"]
+            [job] = print_jobs.all()
+            assert job.document_type == "producao"
+            assert job.status == "pending"
+            assert db.query(Pagamento).filter_by(restaurante_id=RESTAURANT_ID).count() == 1
     finally:
         db.rollback()
         from app.order_chat_models import OrderConversation
         db.query(OrderConversation).filter(OrderConversation.restaurante_id == RESTAURANT_ID).delete(synchronize_session=False)
         from app.models import OnlinePaymentWebhookEvent
-        for model in (OnlineOrderOperationalAudit, OnlineOrderControl, OnlinePaymentWebhookEvent, OnlinePaymentIntent, Pagamento, IntegrationOutbox, Item, Lancamento, Comanda, Cliente, Produto, Categoria, CaixaTurno, RestaurantPaymentAccount, Usuario):
+        for model in (OnlineOrderOperationalAudit, OnlineOrderControl, OnlinePaymentWebhookEvent, OnlinePaymentIntent, Pagamento, IntegrationOutbox, PrintJob, Item, Lancamento, Comanda, Cliente, Produto, Categoria, CaixaTurno, RestaurantPaymentAccount, Usuario):
             db.query(model).filter(model.restaurante_id == RESTAURANT_ID).delete(synchronize_session=False)
         db.query(Restaurante).filter(Restaurante.id == RESTAURANT_ID).delete(synchronize_session=False)
         db.commit()
