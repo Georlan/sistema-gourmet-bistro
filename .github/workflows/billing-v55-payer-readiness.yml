@@ -73,6 +73,10 @@ jobs:
                                  "availability": r"indispon[ií]vel|instab|temporar|unavailable|try again|tente novamente",
                                  "creation_delay": r"aguarde|ainda.{0,25}criad|wait a moment",
                                  "pix_not_supported": r"não.{0,25}(?:aceita|disponibiliza).{0,25}pix"}
+                      for row in errors:
+                          description = row.get("description", "") if isinstance(row, dict) else ""
+                          if isinstance(description, str) and re.fullmatch(r"[ A-Za-zÀ-ÖØ-öø-ÿ.,:!?;()/-]{5,180}", description):
+                              print("Provider's textual error (no identifiers):", description)
                       print("Decode error category signals:", ",".join(k for k,rexp in signals.items() if re.search(rexp, raw, re.I)) or "none")
                   raise SystemExit(f"Sandbox rejected {path} (HTTP {error.code}).") from None
               except (ValueError, OSError):
