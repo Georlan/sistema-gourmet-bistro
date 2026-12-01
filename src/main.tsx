@@ -247,16 +247,18 @@ if (
   && isOperationalAppHost()
   && (window.location.pathname !== "/" || window.location.search || window.location.hash)
 ) {
-  const supportPath = isContextualSupportPath(pathname);
-  // Keep the explicit destination path through reload, login and onboarding.
-  // Only normalise the query; the Cashier consumes the path after deciding access.
-  const basePath = supportPath ? pathname : '/';
-  const canonicalSearch = supportPath ? '' : canonicalOperationalQuery(window.location.search);
-  window.history.replaceState(
-    window.history.state,
-    "",
-    canonicalSearch ? `${basePath}?${canonicalSearch}` : basePath,
-  );
+  if (isContextualSupportPath(pathname)) {
+    // Drop unrelated query parameters but keep the explicit destination through
+    // reload, login and onboarding. The Cashier clears it after deciding access.
+    window.history.replaceState(window.history.state, "", pathname);
+  } else {
+    const canonicalSearch = canonicalOperationalQuery(window.location.search);
+    window.history.replaceState(
+      window.history.state,
+      "",
+      canonicalSearch ? `/?${canonicalSearch}` : "/",
+    );
+  }
 }
 
 const isPublicMenuEntry = isPublicMenuRoute() && !isOperationalUtilityRoute() && !pathname.startsWith("/super-admin");
