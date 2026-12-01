@@ -306,18 +306,6 @@ jobs:
               require(before_balance >= AMOUNT, "insufficient_payer_balance")
           
           
-              # Close the prior, unpaid fixture once, only if its immutable identity matches this mission.
-              prior_id = "pay_0_7kve1i2wjpqf82"
-              prior = receiver.get_payment(prior_id)
-              require(prior.get("externalReference") ==
-                      "KOMA-SAAS-INV-189797114-8486fcdb-2862-4aad-82e5-0e67411e6484"
-                      and money(prior.get("value")) == AMOUNT and prior.get("billingType") == "PIX",
-                      "previous_fixture_identity_mismatch")
-              if prior.get("deleted") is not True:
-                  require(prior.get("status") in {"PENDING", "OVERDUE"}, "previous_fixture_not_unpaid")
-                  canceled = receiver.cancel_payment(prior_id)
-                  require(canceled.get("deleted") is True, "previous_fixture_not_removed")
-              print("BILL02: closed the earlier unpaid fixture after verifying its identity.", flush=True)
               # Random high ID isolates external test customer references from past runs.
               tenant = 100_000_000 + secrets.randbelow(100_000_000)
               require(not receiver.find_customer_by_external_reference(f"KOMA-TENANT-{tenant}"), "sandbox_customer_collision")
@@ -398,9 +386,34 @@ jobs:
               qr = receiver.get_pix_qr_code(payment_id)
               require(qr.get("success", True) is not False and isinstance(qr.get("payload"), str) and
                       30 < len(qr["payload"]) < 2048 and qr.get("encodedImage"), "dynamic_qr_unavailable")
-              # The payer uses the official Sandbox UI while this exact database and webhook stay alive.
-              # Never place the hosted payment URL, QR code or copy/paste payload in logs or artifacts.
-              print("BILL02: dynamic worker invoice ready for Sandbox panel payment.", flush=True)
+              # Decode before the single explicitly authorized, fictitious Sandbox debit.
+              require(payment.get("status") == "PENDING", "fixture_not_pending")
+              payload = qr["payload"]
+              decoded = payer._request("POST", "/pix/qrCodes/decode", json_body={"payload": payload})
+              decoded_value = next((decoded.get(k) for k in ("finalValue", "value", "totalValue")
+                                    if decoded.get(k) is not None), None)
+              require(decoded_value is not None and money(decoded_value) == AMOUNT, "decoded_amount_mismatch")
+              require(money(payer._request("GET", "/finance/balance").get("balance")) == before_balance,
+                      "payer_balance_changed_before_payment")
+              print("BILL02: exact dynamic QR decoded and amount verified; submitting one Sandbox debit.", flush=True)
+              tx = payer._request("POST", "/pix/qrCodes/pay",
+                                  json_body={"qrCode": {"payload": payload}, "value": float(AMOUNT),
+                                             "description": "KOMA BILL02 QA"})
+              tx_id = kid(tx.get("id"))
+              print(f"BILL02: Sandbox debit submitted; transaction={tx_id}. No automatic retries.", flush=True)
+              for attempt in range(30):
+                  tx = payer._request("GET", f"/pix/transactions/{tx_id}")
+                  tx_status = tx.get("status")
+                  if tx_status == "DONE":
+                      require(tx.get("type") == "DEBIT" and money(tx["value"]) == AMOUNT, "sandbox_debit_mismatch")
+                      require(not tx.get("payment") or tx["payment"] == payment_id, "sandbox_debit_wrong_invoice")
+                      print("BILL02: provider confirmed Sandbox debit DONE for exact QR.", flush=True)
+                      break
+                  if tx_status in {"REFUSED", "CANCELLED", "AWAITING_CRITICAL_ACTION_AUTHORIZATION"}:
+                      raise RuntimeError("payer_transaction_" + tx_status)
+                  time.sleep(4)
+              else:
+                  raise RuntimeError("sandbox_debit_unconfirmed_do_not_retry")
               status = "unverified"
               for attempt in range(160):
                   with SessionLocal() as db, tenant_session_scope(db, tenant):
