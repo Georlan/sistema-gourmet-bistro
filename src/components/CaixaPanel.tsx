@@ -1,3 +1,4 @@
+import { operatorBrowserSessionEnabled, operatorBrowserSessionForget } from '../utils/operatorBrowserSession';
 import './caixa/orders/fulfillmentBoard.css';
 import { useCashierNotice } from './caixa/navigation/useCashierNotice';
 import { DirectPixPendingPanel } from './caixa/orders/DirectPixPendingPanel';
@@ -531,6 +532,9 @@ export function CaixaPanel({
   const [isOperatorDrawerOpen, setIsOperatorDrawerOpen] = useState(false);
 
   const handleLogoutOperator = () => {
+    // Start revocation before discarding this document. If offline, the
+    // non-secret pending marker prevents this browser from resuming on reload.
+    const forgetting = operatorBrowserSessionEnabled ? operatorBrowserSessionForget() : Promise.resolve(true);
     clearOperatorSession();
     sessionStorage.removeItem('koma_token');
     sessionStorage.removeItem('koma_user_id');
@@ -539,7 +543,7 @@ export function CaixaPanel({
     sessionStorage.removeItem('koma_auth_token');
     // Mantém o contrato síncrono do handler; somente o reload aguarda a
     // remoção da credencial persistida para não abortar a transação do PWA.
-    void waitForInstalledOperatorSessionWrite().then(() => window.location.reload());
+    void Promise.all([forgetting, waitForInstalledOperatorSessionWrite()]).then(() => window.location.reload());
   };
 
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});

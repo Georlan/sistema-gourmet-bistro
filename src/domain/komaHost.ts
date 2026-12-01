@@ -23,6 +23,13 @@ export interface ResolvedKomaHost {
 
 export const KOMA_OPERATIONAL_APP_HOST = 'app.komafood.com.br';
 export const KOMA_OPERATIONAL_APP_URL = `https://${KOMA_OPERATIONAL_APP_HOST}/`;
+const previewHost = String(import.meta.env?.VITE_KOMA_BROWSER_SESSION_QA_HOST || '').toLowerCase();
+const previewApi = String(import.meta.env?.VITE_API_URL || '');
+export const KOMA_OPERATOR_QA_HOST = import.meta.env?.VITE_KOMA_BROWSER_SESSION_PILOT === '1'
+  && /^[a-z0-9-]+\.[a-z0-9-]+\.pages\.dev$/.test(previewHost)
+  && /^https:\/\/[a-z0-9.-]+\/?$/i.test(previewApi)
+  && !/sistema-gourmet-bistro-production\.up\.railway\.app/i.test(previewApi) ? previewHost : '';
+
 
 export const RESERVED_SUBDOMAINS = new Set([
   'www',
@@ -53,7 +60,8 @@ const KNOWN_PLATFORM_ROOTS = [
 export function isOperationalAppHost(
   hostname: string = typeof window !== 'undefined' ? window.location.hostname : '',
 ): boolean {
-  return hostname.trim().toLowerCase() === KOMA_OPERATIONAL_APP_HOST;
+  const normalized = hostname.trim().toLowerCase();
+  return normalized === KOMA_OPERATIONAL_APP_HOST || Boolean(KOMA_OPERATOR_QA_HOST && normalized === KOMA_OPERATOR_QA_HOST);
 }
 
 

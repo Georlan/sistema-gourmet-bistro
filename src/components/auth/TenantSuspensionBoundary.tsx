@@ -1,3 +1,4 @@
+import { operatorBrowserSessionEnabled, operatorBrowserSessionForget } from '../../utils/operatorBrowserSession';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { LockKeyhole, LogOut, RefreshCw } from 'lucide-react';
 import { API_BASE_URL } from '../../config/api';
@@ -264,7 +265,7 @@ export function TenantSuspensionBoundary({ children, disabled = false }: TenantS
     if (token) void probeToken(token, true);
   };
 
-  const logout = () => {
+  const finishLogout = () => {
     clearOperationalAuthentication();
     lastTokenRef.current = '';
     setAccessState('idle');
@@ -273,6 +274,10 @@ export function TenantSuspensionBoundary({ children, disabled = false }: TenantS
 
   if (disabled) return <>{children}</>;
   if (accessState === 'suspended') {
+    const logout = () => {
+      if (operatorBrowserSessionEnabled) void operatorBrowserSessionForget().then(finishLogout);
+      else finishLogout();
+    };
     return <SuspensionScreen checking={checking} onRetry={retry} onLogout={logout} />;
   }
   // Mantenha exatamente a mesma estrutura de Fragment quando `children` é um
