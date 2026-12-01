@@ -124,7 +124,7 @@ jobs:
     name: Asaas Sandbox webhook preflight
     needs: receiver-access
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 27
     environment: billing-v55-sandbox
     env:
       ENVIRONMENT: test
@@ -302,6 +302,9 @@ jobs:
               require(all(s.api_key.startswith("$aact_hmlg_") and s.base_url == ASAAS_SANDBOX_BASE_URL
                           for s in (payer, receiver)), "unsafe_provider")
               require(account(payer)[1] and account(receiver)[1] and account(payer) != account(receiver), "accounts_not_distinct")
+              prior = payer._request("GET", "/pix/transactions/5beccc03-11ec-4621-8666-118f2c85913b")
+              require(prior.get("status") == "CANCELLED" and prior.get("type") == "DEBIT"
+                      and money(prior.get("value")) == AMOUNT, "previous_fixture_not_verified_cancelled")
               before_balance = money(payer._request("GET", "/finance/balance").get("balance"))
               require(before_balance >= AMOUNT, "insufficient_payer_balance")
           
@@ -398,10 +401,10 @@ jobs:
               print("BILL02: exact dynamic QR decoded and amount verified; submitting one Sandbox debit.", flush=True)
               tx = payer._request("POST", "/pix/qrCodes/pay",
                                   json_body={"qrCode": {"payload": payload}, "value": float(AMOUNT),
-                                             "description": "KOMA BILL02 QA"})
+                                             "description": "KOMA BILL02 QA " + os.environ["GITHUB_RUN_ID"]})
               tx_id = kid(tx.get("id"))
               print(f"BILL02: Sandbox debit submitted; transaction={tx_id}. No automatic retries.", flush=True)
-              for attempt in range(30):
+              for attempt in range(180):
                   tx = payer._request("GET", f"/pix/transactions/{tx_id}")
                   tx_status = tx.get("status")
                   if tx_status == "DONE":
@@ -409,7 +412,9 @@ jobs:
                       require(not tx.get("payment") or tx["payment"] == payment_id, "sandbox_debit_wrong_invoice")
                       print("BILL02: provider confirmed Sandbox debit DONE for exact QR.", flush=True)
                       break
-                  if tx_status in {"REFUSED", "CANCELLED", "AWAITING_CRITICAL_ACTION_AUTHORIZATION"}:
+                  if attempt == 0 and tx_status == "AWAITING_CRITICAL_ACTION_AUTHORIZATION":
+                      print("BILL02: waiting for the official pagadora Sandbox Token SMS step; database and verified webhook stay active.", flush=True)
+                  if tx_status in {"REFUSED", "CANCELLED"}:
                       raise RuntimeError("payer_transaction_" + tx_status)
                   time.sleep(4)
               else:
