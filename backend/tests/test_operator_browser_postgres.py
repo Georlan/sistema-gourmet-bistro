@@ -42,10 +42,10 @@ def test_first_party_browser_lifecycle_and_boundaries(monkeypatch):
     monkeypatch.setenv("KOMA_BROWSER_SESSION_EDGE_KEY", edge_key)
     monkeypatch.setenv("KOMA_BROWSER_SESSION_PILOT_TENANTS", "6,99001,99002")
     monkeypatch.delenv("KOMA_BROWSER_SESSION_ENABLED", raising=False)
-    assert call("resume").status_code == 404
+    assert call("resume").status_code == 403
     monkeypatch.setenv("KOMA_BROWSER_SESSION_ENABLED", "true")
-    assert call("resume", headers={"X-Koma-Operator-Edge": ""}).status_code == 404
-    assert call("resume", headers={"Origin": "https://outside.example.test"}).status_code == 404
+    assert call("resume", headers={"X-Koma-Operator-Edge": ""}).status_code == 403
+    assert call("resume", headers={"Origin": "https://outside.example.test"}).status_code == 403
     assert call("resume").json() == {"kind": "login"}
     allowed = remember(99001)
     assert allowed.status_code == 200

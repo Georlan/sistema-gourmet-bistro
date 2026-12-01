@@ -30,20 +30,20 @@ GRANT_SECONDS = 7 * 86400
 COOKIE_VALUE = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 
 
-def pilot_tenants(request: Request) -> frozenset[int]:
+def authenticate_operator_browser_edge(request: Request) -> frozenset[int]:
     secret = os.environ.get("KOMA_BROWSER_SESSION_EDGE_KEY", "")
     qa_origin = os.environ.get("KOMA_BROWSER_SESSION_QA_ORIGIN", "")
     allowed_origin = qa_origin if re.fullmatch(r"https://[a-z0-9-]+\.[a-z0-9-]+\.pages\.dev", qa_origin) else ORIGIN
     if os.environ.get("KOMA_BROWSER_SESSION_ENABLED") != "true" or len(secret) < 32 \
             or request.headers.get("origin") != allowed_origin or not hmac.compare_digest(
                 request.headers.get("x-koma-operator-edge", "").encode(), secret.encode()):
-        raise HTTPException(status_code=404)
+        raise HTTPException(status_code=403)
     ids = frozenset(int(v) for item in os.environ.get("KOMA_BROWSER_SESSION_PILOT_TENANTS", "").split(",")
                     if (v := item.strip()).isascii() and v.isdigit() and len(v) <= 9 and int(v) > 0)
     # Explicitly excluded from this pilot, regardless of a mistaken allowlist.
     result = ids - {6}
     if not result or engine.dialect.name != "postgresql":
-        raise HTTPException(status_code=404)
+        raise HTTPException(status_code=403)
     return result
 
 
@@ -88,7 +88,7 @@ def live_user(db: Session, grant: tuple, allowed: frozenset[int]) -> dict | None
 
 @router.post("/login")
 def browser_login(data: BrowserLogin, request: Request, response: Response,
-                  allowed: frozenset[int] = Depends(pilot_tenants), db: Session = Depends(get_db)):
+                  allowed: frozenset[int] = Depends(authenticate_operator_browser_edge), db: Session = Depends(get_db)):
     try:
         request.state.operator_edge_client_ip = str(ipaddress.ip_address(
             request.headers.get("x-koma-operator-client-ip", "")))
@@ -126,7 +126,7 @@ def browser_login(data: BrowserLogin, request: Request, response: Response,
 
 @router.post("/resume")
 def browser_resume(data: ResumeRequest, request: Request, response: Response,
-                   allowed: frozenset[int] = Depends(pilot_tenants)):
+                   allowed: frozenset[int] = Depends(authenticate_operator_browser_edge)):
     response.headers["Cache-Control"] = "no-store"
     digest = cookie_hash(request.cookies.get(COOKIE))
     if digest is None:
@@ -153,7 +153,7 @@ def browser_resume(data: ResumeRequest, request: Request, response: Response,
 
 
 @router.post("/forget", status_code=204)
-def browser_forget(request: Request, response: Response, _allowed=Depends(pilot_tenants)):
+def browser_forget(request: Request, response: Response, _allowed=Depends(authenticate_operator_browser_edge)):
     response.headers["Cache-Control"] = "no-store"
     digest = cookie_hash(request.cookies.get(COOKIE))
     if digest:
