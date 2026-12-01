@@ -257,3 +257,12 @@ test('regular menu visits and HEAD never call the metadata API or modify the SPA
   const routes = JSON.parse(readFileSync(new URL('../public/_routes.json', import.meta.url), 'utf8'));
   assert.ok(routes.include.includes('/c/*'), 'Cloudflare must invoke the worker for the tenant cardápio');
 });
+
+test('canonical app support route serves the shell without a redirect', async () => {
+  const { response, paths } = await serve('https://app.komafood.com.br/ir/online_pagamentos');
+  assert.deepEqual(paths, ['/']);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Location'), null);
+  assert.equal(response.headers.get('X-Robots-Tag'), 'noindex');
+  assert.equal(await response.text(), 'operational shell');
+});

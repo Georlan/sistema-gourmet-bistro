@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Iterable, Sequence
 
-from sqlalchemy import and_, case, func, or_, true
+from sqlalchemy import and_, case, exists, func, or_, true
 from sqlalchemy.orm import Session
 
 from ..financial_models import PagamentoAlocacao, PagamentoEstorno
@@ -15,7 +15,7 @@ from ..financial_refund_models import (
     PagamentoEstornoAlocacao,
     PagamentoEstornoLiquidacao,
 )
-from ..models import CaixaMovimentacao, CaixaTurno, Comanda, Pagamento
+from ..models import CaixaMovimentacao, CaixaTurno, Comanda, Lancamento, OnlinePaymentIntent, Pagamento
 from ..operational_models import AtendimentoComanda
 from .financeiro import CARD_METHODS, money
 
@@ -269,7 +269,18 @@ def cash_shift_totals(
 
 
 def operational_online_payment_filter():
-    """Garante que pedidos originados com cobrança Pix online só aparecem no Caixa após aprovação."""
+    """Separa o método Pix presencial de uma cobrança online em aberto."""
+    manual_pos_pix = and_(
+        exists().where(
+            Lancamento.restaurante_id == Comanda.restaurante_id,
+            Lancamento.comanda_id == Comanda.id,
+            Lancamento.origem == "caixa",
+        ),
+        ~exists().where(
+            OnlinePaymentIntent.restaurante_id == Comanda.restaurante_id,
+            OnlinePaymentIntent.comanda_id == Comanda.id,
+        ),
+    )
     return or_(
         Comanda.online_payment_status.in_(("approved", "pending_released")),
         and_(
@@ -277,6 +288,7 @@ def operational_online_payment_filter():
             or_(
                 Comanda.delivery_forma_pagamento.is_(None),
                 Comanda.delivery_forma_pagamento != "pix",
+                manual_pos_pix,
             ),
         ),
     )

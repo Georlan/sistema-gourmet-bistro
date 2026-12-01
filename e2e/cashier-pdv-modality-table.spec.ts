@@ -102,3 +102,45 @@ test('confirmed dine-in PDV sale clears mesa selection for the next order', asyn
   expect(saleBodies[1].tipo).toBe('Balcão');
   expect(saleBodies[1].mesa_id).toBeNull();
 });
+
+test('Pix no Balcão do PDV é apenas método e exige aceitar antes do preparo', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  let order: Record<string, unknown> | null = null;
+  let accepts = 0;
+  await page.route('**/comandas/delivery/ativos', route => route.fulfill({ json: order ? [order] : [] }));
+  await page.route('**/cardapio/modificadores/venda-direta', async route => {
+    expect(route.request().postDataJSON()).toMatchObject({ tipo: 'Balcão', delivery_forma_pagamento: 'pix', delivery_status: 'pendente' });
+    order = {
+      id: 'qa-pdv-pix', numero_pedido: 712, tipo: 'Retirada', identificador: 'Balcão',
+      delivery_forma_pagamento: 'pix', delivery_status: 'pendente', valor_pago: 0,
+      lancamentos: [{ id: 'launch-qa-pix', origem: 'caixa', status: 'pendente' }],
+      itens: [{ id: 'item-qa-pix', lancamento_id: 'launch-qa-pix', produto: { nome: 'Risoto QA' }, preco_unit: 25, pago: false, status: 'preparando' }],
+    };
+    await route.fulfill({ json: order });
+  });
+  await page.route('**/comandas/qa-pdv-pix/delivery/status?*', async route => {
+    expect(route.request().method()).toBe('PUT');
+    accepts++;
+    order = { ...order, delivery_status: 'aceito' };
+    await route.fulfill({ json: order });
+  });
+  await page.goto('/?view=caixa');
+  await page.locator('.cashier-subnav').getByRole('button', { name: 'Novo pedido', exact: true }).click();
+  await page.getByRole('button', { name: 'Adicionar Risoto da casa rapidamente', exact: true }).click();
+  const cart = page.getByRole('button', { name: /^Carrinho \(/ });
+  if (await cart.isVisible()) await cart.click();
+  await page.locator('.cashier-pdv-cart__modality-option').filter({ hasText: 'Retirada' }).click();
+  await page.locator('summary').filter({ hasText: 'Pagamento' }).click();
+  await page.getByRole('group', { name: 'Forma de pagamento' }).getByRole('button', { name: 'Pix', exact: true }).click();
+  await page.locator('#pdv-submit-btn').click();
+  await expect(page.getByText('Pedido registrado. Confira e aceite em Novos pedidos.', { exact: true })).toBeVisible();
+  expect(accepts).toBe(0);
+  await page.getByRole('button', { name: /Novos pedidos/ }).click();
+  const pending = page.getByRole('dialog', { name: 'Novos pedidos' }).locator('.orders-pending-card').filter({ hasText: 'Risoto QA' });
+  await expect(pending).toContainText(/A cobrar.*Pix/);
+  await expect(pending).not.toContainText('Pago no Pix');
+  await pending.getByRole('button', { name: 'Aceitar', exact: true }).click();
+  await expect.poll(() => accepts).toBe(1);
+  await expect(pending).toHaveCount(0);
+});

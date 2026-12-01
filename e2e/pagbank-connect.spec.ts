@@ -185,3 +185,57 @@ test('ida ao banco e retorno preservam a sessão e concluem na primeira tentativ
   expect(new URL(page.url()).origin).toBe(baseURL);
   await expect(page.getByRole('heading', { name: 'Pagamentos online' })).toBeVisible();
 });
+
+test('autorização expirada abre Integrações e permite nova tentativa sem requisições duplicadas', async ({ page, baseURL }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  let starts = 0;
+  let completions = 0;
+  let releaseFirst!: () => void;
+  const holdFirst = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  await page.route('**/payments/pagbank/status', route => route.fulfill({ json: {
+    configured: true, connected: completions > 0, environment: 'sandbox', status: completions ? 'active' : 'disconnected',
+  } }));
+  await page.route('**/payments/pagbank/connect', async route => {
+    starts++;
+    if (starts === 1) {
+      await holdFirst;
+      await route.fulfill({ status: 503, json: { detail: 'PagBank temporariamente indisponível.' } });
+      return;
+    }
+    await route.fulfill({ json: {
+      authorization_url: 'https://connect.sandbox.pagbank.com.br/oauth2/authorize?state=fixture-new-state',
+    } });
+  });
+  await page.route('https://connect.sandbox.pagbank.com.br/**', route => route.fulfill({
+    status: 303,
+    headers: { location: `${baseURL}/?view=caixa&pagbank=authorized&code=fixture-code&state=fixture-new-state` },
+  }));
+  await page.route('**/payments/pagbank/complete', route => {
+    completions++;
+    return route.fulfill({ json: { status: 'connected', environment: 'sandbox' } });
+  });
+
+  await page.goto('/?view=caixa&pagbank=expired');
+  await expect(page.getByText('A autorização do PagBank expirou.', { exact: false })).toBeVisible();
+  expect(completions).toBe(0);
+  expect(page.url()).not.toContain('pagbank=expired');
+
+  const connect = page.getByRole('button', { name: 'Conectar PagBank' });
+  await connect.evaluate((element: HTMLButtonElement) => {
+    element.click();
+    element.click();
+  });
+  try {
+    await expect.poll(() => starts).toBe(1);
+    await expect(connect).toBeDisabled();
+  } finally {
+    releaseFirst();
+  }
+  await expect(page.getByText('PagBank temporariamente indisponível.')).toBeVisible();
+  await expect(connect).toBeEnabled();
+  await connect.click();
+  await expect(page.getByText('PagBank conectado em ambiente de testes.', { exact: false })).toBeVisible();
+  expect(starts).toBe(2);
+  expect(completions).toBe(1);
+});

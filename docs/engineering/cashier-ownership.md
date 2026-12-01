@@ -90,3 +90,9 @@ A raiz continua grande: catálogo, estoque, CRM, configurações, PDV e parte de
 ainda são legados. Busca e navegação permanecem na composição. Há tipos `any` herdados nos
 fluxos movidos; esta extração não os transforma em contratos de domínio novos.
 Não confundir essas melhorias com conclusão de toda a dívida estrutural.
+
+## Pix e aceite de pedidos do Cardápio
+
+A confirmação financeira de Pix (PagBank, Mercado Pago ou conferência do Pix Direto) registra **Pago no Pix** e entrega o pedido à política normal do Cardápio Online. Com autoaceite desligado, aguarda **Aceitar** em **Novos pedidos**, sem impressão de aceite antecipada. Com autoaceite ligado, segue ao Kanban com a impressão normal do primeiro aceite. O Caixa toca um alerta forte na chegada, inclusive no autoaceite, e repete a cada 4 segundos enquanto houver pedidos aguardando, se o som estiver habilitado. Pedidos já encaminhados por decisão explícita do operador não voltam de etapa; a eventual confirmação financeira não repete o encaminhamento. A regra não altera o fluxo de Pix da assinatura SaaS.
+
+No PDV do Caixa, escolher Pix em Balcão, Retirada ou Entrega registra a forma pretendida, sem criar cobrança ou recebimento. O pedido entra em **Novos pedidos** antes de preparo e impressão. O método recebido vem do registro financeiro, não do botão de seleção; somente quitação confirmada por Pix permite o rótulo **Pago no Pix**. Outros métodos e o fluxo de captura próprio do SmartPOS não mudam.

@@ -382,11 +382,12 @@ export function CaixaPanel({
     apiBaseUrl, authHeaders, selectedOrderId: selectedKanbanOrder ? String(selectedKanbanOrder.comandaId || selectedKanbanOrder.id) : undefined,
   });
 
-  const { soundEnabled, audioReady, activateAudio, toggleSound, playOrderAlert } = useCashierAlerts({
+  const { soundEnabled, audioReady, activateAudio, toggleSound } = useCashierAlerts({
     orders,
     deliveryOrders,
     pendingAcceptanceOrders,
-    isDrawerOpen,
+    hasDeliverySnapshot,
+    restaurantId: Number.isFinite(restId) ? restId : undefined,
   });
 
   const { nowTimestamp } = useCashierClock();

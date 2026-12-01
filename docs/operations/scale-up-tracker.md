@@ -1,5 +1,7 @@
 # KÔMA — Operação Scale Up Tracker
 
+**01/12/2026 | B1/B13:** registrada a [regressão de links contextuais](support-deep-link-incident-2026-12-01.md), reproduzida em bancada. Correção de retorno ao login separada do incidente PagBank (B5). Não contar merge, deploy ou homologação física sem evidência própria.
+
 ## Billing V5 e B14 — primeira cobrança
 
 - Integrados #1570, #1574 e #1576. A continuação está no PR #1584. Homologação externa e aprovação jurídica da nova oferta permanecem abertas.

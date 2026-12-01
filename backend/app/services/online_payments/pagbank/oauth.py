@@ -26,6 +26,7 @@ class PagBankOAuthError(RuntimeError):
 
 logger = logging.getLogger('koma.pagbank')
 OAUTH_SCOPES = 'payments.read payments.create payments.refund accounts.read'
+STATE_TTL_SECONDS = 600
 
 
 def log_sandbox_oauth_evidence(
@@ -231,8 +232,14 @@ def decode_state(state: str, cookie: str) -> tuple[int, str]:
         expected = hmac.digest(settings.SECRET_KEY.encode(), b'pagbank-connect:' + api_url(environment).encode() + b':' + data, 'sha256')[:16]
         if not hmac.compare_digest(mac, expected):
             raise ValueError()
-        if int(rid) <= 0 or not uid or not nonce or not -60 <= time.time() - int(issued) <= 600:
+        age = time.time() - int(issued)
+        if int(rid) <= 0 or not uid or not nonce or age < -60:
             raise ValueError()
+        if age > STATE_TTL_SECONDS:
+            raise PagBankOAuthError(
+                'Autorização inválida ou expirada. Inicie a conexão novamente.',
+                reason='state_expired',
+            )
         return int(rid), uid
     except (ValueError, TypeError, UnicodeError) as exc:
         raise PagBankOAuthError('Autorização inválida ou expirada. Inicie a conexão novamente.') from exc

@@ -110,6 +110,7 @@ export interface Order {
   payableTotal?: number;
   deliveryAddress?: string | null;
   paymentMethod?: string | null;
+  confirmedPaymentMethod?: string | null;
   onlinePaymentStatus?: string | null;
   changeFor?: number | null;
   motoboyId?: number | null;

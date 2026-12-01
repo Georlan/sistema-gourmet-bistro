@@ -13,6 +13,9 @@ import {
 } from '../src/components/caixa/navigation/cashierDeepLink';
 import {
   isValidDeepLinkSyntax,
+  operationalReauthenticationPath,
+  parseSupportPath,
+  readRequestedDeepLink,
   parseDeepLinkGoSyntax,
 } from '../src/utils/deepLinkStorage';
 import { canonicalOperationalQuery } from '../src/utils/operationalCallbackParams';
@@ -163,11 +166,17 @@ test('resolveCurrentCashierNavigationId reverses canonical tab/subTab pairs dete
   assert.equal(resolveCurrentCashierNavigationId('financeiro', 'turno_atual'), 'caixa_turno_atual');
 });
 
-test('WhatsApp support quick link catalog uses only valid deep link IDs', () => {
-  assert.ok(WHATSAPP_SUPPORT_DEEP_LINKS.length >= 10);
+test('every official WhatsApp reply matches the canonical support path and has a valid legacy alias', () => {
+  const replies = readFileSync(new URL('../docs/operations/whatsapp-quick-replies.md', import.meta.url), 'utf8');
+  const documentedPaths = [...replies.matchAll(/https:\/\/app\.komafood\.com\.br(\/ir\/[a-z_]+)$/gm)]
+    .map((match) => match[1]).sort();
+  assert.deepEqual(documentedPaths, WHATSAPP_SUPPORT_DEEP_LINKS.map((entry) => entry.path).sort());
+  assert.equal(new Set(documentedPaths).size, documentedPaths.length);
   for (const entry of WHATSAPP_SUPPORT_DEEP_LINKS) {
     assert.equal(isValidDeepLinkId(entry.id), true, `${entry.id} must be valid`);
-    assert.equal(entry.path, `/?go=${entry.id}`);
+    assert.equal(entry.path, `/ir/${entry.id}`);
+    assert.equal(parseSupportPath(entry.path), entry.id);
+    assert.equal(parseDeepLinkGoParam(`?go=${entry.id}`), entry.id);
     assert.ok(getDeepLinkCatalogEntry(entry.id));
   }
 });
@@ -191,4 +200,22 @@ test('unit switching and logout clear pending deep link state to prevent cross-s
   const authSource = readFileSync(new URL('../src/utils/authSession.ts', import.meta.url), 'utf8');
   assert.ok(switchSource.includes('PENDING_DEEP_LINK_KEY'));
   assert.ok(authSource.includes('PENDING_DEEP_LINK_KEY'));
+});
+
+test('reauthentication keeps only a contextual destination, never another callback or identity', () => {
+  assert.equal(
+    operationalReauthenticationPath('?go=online_pagamentos&restaurant_id=99002&pagbank=authorized&code=ignore'),
+    '/?view=caixa&go=online_pagamentos',
+  );
+  assert.equal(operationalReauthenticationPath('?go=%2Fnot-a-destination'), '/?view=caixa');
+  assert.equal(operationalReauthenticationPath('?view=caixa'), '/?view=caixa');
+});
+
+test('support paths carry only a local identifier and take precedence over query parameters', () => {
+  assert.equal(parseSupportPath('/ir/online_pagamentos'), 'online_pagamentos');
+  assert.equal(readRequestedDeepLink('?go=vendas_pedidos', '/ir/online_pagamentos'), 'online_pagamentos');
+  assert.equal(operationalReauthenticationPath('?restaurante_id=9', '/ir/online_pagamentos'), '/ir/online_pagamentos');
+  for (const path of ['/ir', '/ir/unknown/extra', '/ir/%2Foutside']) {
+    assert.equal(readRequestedDeepLink('?go=vendas_pedidos', path), null);
+  }
 });

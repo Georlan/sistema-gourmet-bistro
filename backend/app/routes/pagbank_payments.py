@@ -6,6 +6,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import uuid
 from urllib.parse import urlencode
 
@@ -72,23 +73,36 @@ def connect(request: Request, response: Response, db: Session = Depends(get_db),
     return {'authorization_url': url}
 
 
+def _pagbank_callback_redirect(origin: str, **params: str) -> RedirectResponse:
+    response = RedirectResponse(origin + '/?' + urlencode(params), status_code=303)
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    return response
+
+
+def _pagbank_callback_retry(reason: str) -> RedirectResponse:
+    # Unsuccessful callbacks do not carry a code, state, account, or dynamic
+    # return origin. The result is an informational marker, not authorization.
+    logger.log(logging.WARNING if reason == 'state_expired' else logging.INFO,
+               'PAGBANK_OAUTH_CALLBACK_RETRY reason=%s', reason)
+    result = 'expired' if reason == 'state_expired' else 'retry'
+    return _pagbank_callback_redirect(settings.KOMA_PUBLIC_APP_URL, view='caixa', pagbank=result)
+
+
 @router.get('/pagbank/oauth/callback')
 def callback(code: str = '', state: str = '', error: str = ''):
     try:
         rid, _ = oauth.decode_state(state, state)
+        origin = oauth.return_origin_for_state(state)
     except oauth.PagBankOAuthError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        return _pagbank_callback_retry('state_expired' if exc.reason == 'state_expired' else 'state_invalid')
     oauth.log_sandbox_oauth_evidence('callback_received', restaurant_id=rid, state=state,
                                     code_present=bool(code), error_present=bool(error))
-    params = {'view': 'caixa', 'pagbank': 'cancelled' if error else 'authorized'}
-    if not error:
-        if not code or len(code) > 512:
-            raise HTTPException(400, 'Retorno OAuth incompleto.')
-        params.update(code=code, state=state)
-    response = RedirectResponse(oauth.return_origin_for_state(state) + '/?' + urlencode(params), status_code=303)
-    response.headers['Cache-Control'] = 'no-store'
-    response.headers['Referrer-Policy'] = 'no-referrer'
-    return response
+    if error:
+        return _pagbank_callback_redirect(origin, view='caixa', pagbank='cancelled')
+    if not code or len(code) > 512:
+        return _pagbank_callback_retry('callback_incomplete')
+    return _pagbank_callback_redirect(origin, view='caixa', pagbank='authorized', code=code, state=state)
 
 
 @router.post('/pagbank/complete')
@@ -286,13 +300,19 @@ async def webhook(account_id: str, request: Request, tasks: BackgroundTasks, db:
         raise HTTPException(413, 'Notificação muito grande.')
 
     authenticity_token = request.headers.get('x-authenticity-token', '').strip()
-    payload_signature = request.headers.get('x-payload-signature', '').strip()
+    payload_signature = ','.join(
+        value for value in request.headers.getlist('x-payload-signature') if value.strip()
+    )
 
     product_origin = safe_product_origin(request.headers.get('x-product-origin'))
     if not authenticity_token and not payload_signature:
+        cf_ray = request.headers.get('cf-ray', '')
         logger.warning(
-            'PagBank webhook rejected missing_signature account=%s product_origin=%s',
-            account_id, product_origin,
+            'PagBank webhook rejected missing_signature product_origin=%s '
+            'product_id_present=%s legacy_header_present=%s ecdsa_header_present=%s cf_ray=%s',
+            product_origin, 'x-product-id' in request.headers,
+            'x-authenticity-token' in request.headers, 'x-payload-signature' in request.headers,
+            cf_ray if re.fullmatch(r'[0-9a-fA-F]{16}-[A-Z]{3}', cf_ray) else 'unavailable',
         )
         raise HTTPException(401, 'Assinatura ausente.')
 

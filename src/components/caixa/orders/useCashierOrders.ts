@@ -467,6 +467,9 @@ export function useCashierOrders({
     if (!confirmed) return;
     ++deliveryOrdersRequestRef.current;
     setDeliveryOrders(current => [confirmed, ...current.filter(order => String(order.id) !== String(confirmed.id))]);
+    if (confirmed.status === 'pendente' || confirmed.status === 'analise') {
+      setPendingAcceptanceOrders(current => [...current.filter(order => String(order.id) !== String(confirmed.id)), confirmed]);
+    }
   };
 
   const readDeliveryOrders = async () => {
@@ -892,6 +895,7 @@ export function useCashierOrders({
       amountPaid: order.amountPaid,
       amountDue: order.amountDue,
       onlinePaymentStatus: order.onlinePaymentStatus,
+      confirmedPaymentMethod: order.confirmedPaymentMethod,
       numeroPedido: order.numeroPedido,
       origemOperacional: order.origemOperacional,
       isQuickSale: order.isQuickSale,

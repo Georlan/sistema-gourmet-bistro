@@ -162,6 +162,8 @@ Os critérios, pesos e notas abaixo são da auditoria de referência. Atualizaç
 ---
 
 ### B1 — Integridade e segurança
+
+Links de suporte não transportam credenciais nem selecionam unidades. A correção do retorno ao login após sessão rejeitada não altera as regras de autenticação ou autorização; ver [evidência e limites](../operations/support-deep-link-incident-2026-12-01.md).
 - **Objetivo:** impedir vazamento multi-tenant, inconsistências financeiras, fraudes e perdas.
 - **Critérios, pesos e cálculo:**
   - *Original (`88,75%`):* RLS/FORCE RLS `30%×100` (`30,00`) + Auth/RBAC/Revogação `25%×75` (`18,75`) + Idempotência/Transacional `25%×100` (`25,00`) + Auditoria/Credenciais `20%×75` (`15,00`) = **`88,75%`**.
@@ -218,6 +220,8 @@ Os critérios, pesos e notas abaixo são da auditoria de referência. Atualizaç
 ---
 
 ### B5 — Pagamentos e conciliação
+
+O caminho de reautenticação dos links não altera credenciais, gateway nem callbacks. A recuperação do OAuth PagBank é tratada separadamente; ver [registro da ocorrência](../operations/support-deep-link-incident-2026-12-01.md).
 - **Objetivo:** receber, dividir, estornar e conciliar pagamentos presenciais e online com segurança financeira real.
 - **Limite do bloco:** pagamentos e conciliação dos pedidos do restaurante não são cobrança da mensalidade KÔMA (B6). A transição para Asaas no B6 não desativa Mercado Pago ou PagBank para pedidos.
 - **Critérios, pesos e cálculo:**
@@ -229,6 +233,15 @@ Os critérios, pesos e notas abaixo são da auditoria de referência. Atualizaç
 - **Ausente:** cartão crédito/débito online no cardápio digital; TEF/Pinpad (SiTef/PayGo/Stone/Cielo/Rede); conciliação de taxas de adquirentes, repasses e recebíveis efetivamente depositados.
 - **Para 90%:** fechar homologação PagBank Connect (webhook + estorno), homologar SmartPOS fisicamente (ou habilitar provider real), implementar conciliação de taxas/recebíveis e validar cartão online. **Para 100%:** TEF/Pinpad homologado e conciliação bancária/adquirente automatizada.
 - **Próxima missão recomendada:** Fechar pendências do PagBank Connect (webhook + estorno) e iniciar homologação física do SmartPOS Android + conciliação de taxas/recebíveis.
+
+#### Pix PagBank em 01/12/2026
+
+- **Ocorrência em BRT.** A conexão foi concluída às 08h50. O Railway registrou dez rejeições `missing_signature` da mesma conta de integração entre 08h59 e 11h26, sete com categoria `ORDER` e três sem categoria reconhecida. A validação rejeitou essas entregas. O [PR #1611](https://github.com/Georlan/sistema-gourmet-bistro/pull/1611) corrigiu a recuperação do callback OAuth. O token OAuth autoriza a consulta de pedidos do recebedor e a assinatura autentica a entrega do webhook.
+- **Rota e causa.** A API preenche `notification_urls` com a URL pública do backend. A configuração ativa no Railway aponta diretamente ao domínio `up.railway.app`. O detalhe de rede do POST HTTP 401 às 11h26 confirmou esse host. Na zona Cloudflare, o roteador estava associado a `www.komafood.com.br/*` e a lista de transformações de cabeçalho de requisição estava vazia. Essas evidências localizam a entrega verificada na entrada direta do Railway. A origem da ausência dos cabeçalhos permanece indeterminada sem os metadados da saída do provedor. [Webhooks Order](https://developer.pagbank.com.br/reference/webhooks) · [SHA-256 legado](https://developer.pagbank.com.br/reference/confirmar-autenticidade-da-notificacao) · [ECDSA](https://developer.pagbank.com.br/reference/validacao-de-autenticidade)
+- **Conciliação em produção.** O cruzamento, em leitura, da conta afetada no Railway e no Supabase encontrou quatro Pix autorizados pela consulta à API do PagBank. Cada um tinha uma única quitação e um único lançamento. Em dois casos, inclusive no Pix criado às 11h26, o identificador da intenção coincidiu com o log de aprovação autônoma. Nenhuma das quatro intenções tinha evento PagBank processado no KÔMA. Três pedidos aceitos tinham uma primeira via marcada como impressa no sistema. O quarto, já quitado, ainda aguardava aceite e sem via na fila no momento da observação. O PostHog mostrou aceitação de checkout na janela inicial. A fonte da baixa financeira foi o Supabase, correlacionado aos logs da aplicação.
+- **Correção proposta.** O [PR #1617](https://github.com/Georlan/sistema-gourmet-bistro/pull/1617) autentica assinaturas ECDSA repetidas mesmo quando uma candidata é malformada, mantendo a rejeição de requisições sem assinatura válida. A consulta autenticada precisa devolver o mesmo pedido PagBank. A aplicação já confere a referência do KÔMA, o valor e o turno original antes da quitação. O worker usa a transação e a idempotência existentes, registra o provedor nas aprovações e sinaliza divergências na Central Financeira e no log `PAGBANK_RECONCILIATION_DIVERGENCE`. O Railway tem a conciliação para recebedores conectados habilitada. Na varredura atual, o worker cobre Pix pendentes ou com erro criados nas últimas 72 horas. A primeira via é enfileirada no aceite operacional.
+- **Recebíveis.** O recorte de intenções do KÔMA permite auditar quitação e valor bruto registrado. O extrato da conta do estabelecimento é a evidência necessária para conferir operações externas ao KÔMA, tarifa debitada, líquido e horário de disponibilização. O KÔMA cobra R$ 0,00 de comissão sobre o Pix integrado. O Checkout PagBank anuncia referência de 1,89% e disponibilidade anunciada como “na hora”, sujeita às condições da conta. O D+1 da API EDI é o prazo de completude do extrato. [Tarifas PagBank](https://faq.pagbank.com.br/duvida/quanto-eu-pago-para-usar-o-pix/1160) · [Checkout PagBank](https://pagbank.com.br/para-seu-negocio/online/checkout) · [Extrato EDI](https://developer.pagbank.com.br/docs/api-do-extrato-edi)
+- **Validação e reversão.** Passaram 38 testes focais e 222 complementares. A simulação cobriu cobrança aprovada sem webhook, assinatura inválida, entrega tardia e replay. No aceite repetido, persistiram uma quitação, um lançamento e uma primeira via. A recuperação real registrada acima ocorreu na versão já publicada durante o incidente. Após publicação autorizada do PR, conferir o SHA servido, repetir o smoke e observar o próximo Pix real em leitura. Confirmar o destino do alerta antes de dar o monitoramento externo por ativo. Reversão por PR, preservando pedidos, filas e quitações. A operação do restaurante protegido foi consultada somente em leitura.
 
 ---
 
@@ -332,6 +345,8 @@ Os critérios, pesos e notas abaixo são da auditoria de referência. Atualizaç
 ---
 
 ### B13 — Implantação, suporte e sucesso do cliente
+
+O retorno ao login que descartava o destino foi reproduzido em bancada. A validação física WhatsApp/Android e iOS permanece pendente; ver [registro e checklist de publicação](../operations/support-deep-link-incident-2026-12-01.md).
 - **Objetivo:** permitir que restaurantes entrem em produção e operem com autonomia sem depender constantemente do fundador.
 - **Critérios, pesos e cálculo:**
   - *Original (`72,50%`):* Onboarding Fast-Track/Provisionamento `25%×100` (`25,00`) + Central Incidentes/Suporte/Super Admin `20%×100` (`20,00`) + Importação Catálogo `25%×50` (`12,50`) + Autonomia/Diagnóstico/Sucesso `30%×50` (`15,00`, elevado pelos PRs `#1485` e `#1486`) = **`72,50%`**.

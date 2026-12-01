@@ -326,22 +326,22 @@ test('Caixa reflete autoaceite ativo vs manual, sincroniza por evento e preserva
         tipo: 'Delivery',
         identificador: 'Cliente Pix Aprovado',
         fechada: false,
-        valor_pago: 0,
-        delivery_status: 'aceito',
+        valor_pago: 16,
+        delivery_status: 'pendente',
         delivery_taxa: 2,
         delivery_endereco: 'Rua Nova, 47 - Bom Nome',
         delivery_telefone: '88999990047',
         delivery_forma_pagamento: 'pix',
         online_payment_status: 'approved',
         criado_em: new Date().toISOString(),
-        lancamentos: [{ id: 'l-47', origem: 'cardapio', status: 'aceito' }],
+        lancamentos: [{ id: 'l-47', origem: 'cardapio', status: 'pendente' }],
         itens: [
           {
             id: 'it-47',
             produto_id: 'prod-qg',
             produto: { nome: 'Quentinha G' },
             preco_unit: 14,
-            pago: false,
+            pago: true,
             status: 'preparando',
             lancamento_id: 'l-47',
           },
@@ -381,7 +381,7 @@ test('Caixa reflete autoaceite ativo vs manual, sincroniza por evento e preserva
     await mobileStages.getByRole('tab', { name: /Entregas/ }).click();
   }
   await expect(page.locator('.orders-column--delivery')).toContainText('Cliente Auto Delivery');
-  await expect(page.locator('.orders-column--delivery')).toContainText('Pago · Pix');
+  await expect(page.locator('.orders-column--delivery')).toContainText('Pago no Pix');
   await expect(page.locator('.orders-column--delivery')).toContainText('Cliente Pix Liberado');
   await expect(page.locator('.orders-column--delivery')).toContainText('A cobrar R$ 16,00 · Pix');
 
@@ -395,12 +395,16 @@ test('Caixa reflete autoaceite ativo vs manual, sincroniza por evento e preserva
   const drawer = page.getByRole('dialog', { name: 'Novos pedidos' });
   await expect(drawer).toBeVisible();
   await expect(drawer).toContainText('Aceite automático ativo');
-  await expect(drawer).toContainText('Entregas, Retiradas ou Mesas');
+  await expect(drawer).toContainText('incluindo Pix confirmado, entram direto no Kanban');
   await expect(drawer).not.toContainText('Nenhum pedido pendente');
   await drawer.getByRole('button', { name: 'Fechar novos pedidos' }).click();
   await expect(drawer).toBeHidden();
 
-  // Pix pendente fica acessível em "Conferir Pix" e entra na operação após confirmação
+  // Simula o outro operador desligando autoaceite antes de confirmar o Pix.
+  autoAcceptEnabled = false;
+  socket!.send(JSON.stringify({ event: 'tables_updated', source: 'online_order_control' }));
+  await expect(autoAcceptSwitch).not.toBeChecked();
+  // Com autoaceite desligado, só Aceitar move o pedido para a operação.
   const pixBtn = page.getByRole('button', { name: /Conferir Pix/ });
   await expect(pixBtn).toContainText('1');
   await pixBtn.click();
@@ -415,6 +419,15 @@ test('Caixa reflete autoaceite ativo vs manual, sincroniza por evento e preserva
   if (await mobileStages.isVisible()) {
     await mobileStages.getByRole('tab', { name: /Entregas/ }).click();
   }
+  await expect(page.locator('.orders-column--delivery')).not.toContainText('Cliente Pix Aprovado');
+  await page.getByRole('button', { name: /Novos pedidos/ }).click();
+  const paidPending = drawer.locator('.orders-pending-card').filter({ hasText: 'Cliente Pix Aprovado' });
+  await expect(paidPending).toContainText('Pago no Pix');
+  const acceptPix = page.waitForRequest(request => request.method() === 'PUT' && request.url().includes('/comandas/ord-pix-47/delivery/status?'));
+  await paidPending.getByRole('button', { name: 'Aceitar', exact: true }).click();
+  await acceptPix;
+  await expect(paidPending).toHaveCount(0);
+  if (await drawer.isVisible()) await drawer.getByRole('button', { name: 'Fechar novos pedidos' }).click();
   await expect(page.locator('.orders-column--delivery')).toContainText('Cliente Pix Aprovado');
 
   // Outro operador desativa autoaceite e chega um pedido pendente manual -> WS sincroniza

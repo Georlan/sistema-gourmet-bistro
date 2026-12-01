@@ -95,12 +95,17 @@ export function getDigitalOrderPaymentMethodLabel(raw: string | null | undefined
 }
 
 export function getDigitalOrderPaymentSummary(
-  order: Pick<DeliveryOrderView, 'pago' | 'amountDue' | 'paymentMethod' | 'changeFor'>,
+  order: Pick<DeliveryOrderView, 'pago' | 'amountDue' | 'paymentMethod' | 'changeFor' | 'onlinePaymentStatus' | 'confirmedPaymentMethod'>,
 ): string {
   const method = getDigitalOrderPaymentMethodLabel(order.paymentMethod);
   if (!order.pago && (order.amountDue == null || !Number.isFinite(order.amountDue))) return 'Conferir saldo';
   const due = Math.max(0, Number(order.amountDue) || 0);
   if (order.pago || due <= 0.009) {
+    if (order.pago && order.confirmedPaymentMethod === 'pix') return 'Pago no Pix';
+    if (method === 'Pix') {
+      if (!order.pago) return 'Conferir saldo';
+      return order.onlinePaymentStatus === 'approved' ? 'Pago no Pix' : 'Pago';
+    }
     return method ? `Pago · ${method}` : 'Pago';
   }
 

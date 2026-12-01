@@ -716,10 +716,19 @@ def _apply_fully_paid_state(comanda: Comanda) -> tuple[bool, bool]:
         if item.status != "cancelado":
             item.pago = True
 
-    from ..domain.orders.types import OrderStatus, normalize_to_order_status
+    from ..domain.orders.types import OrderStatus, normalize_to_order_status, requires_manual_pix_order_acceptance
+    current_status = normalize_to_order_status(comanda.delivery_status)
+    # Venda rápida normalmente encerra ao receber. Um Pix aguardando aceite é
+    # uma exceção: quitação não pode arquivar o pedido antes de o Caixa decidir.
+    if (
+        comanda.delivery_status is not None
+        and current_status == OrderStatus.PENDING
+        and requires_manual_pix_order_acceptance(comanda.delivery_forma_pagamento)
+    ):
+        return True, False
     delivery_completed = (
         str(comanda.tipo or "").strip().casefold() in {"delivery", "entrega"}
-        and normalize_to_order_status(comanda.delivery_status) == OrderStatus.COMPLETED
+        and current_status == OrderStatus.COMPLETED
     )
     if has_operational_fulfillment(comanda) and not delivery_completed:
         return True, False

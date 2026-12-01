@@ -1,16 +1,14 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { clearOperatorSession, getOperatorSession, type OperationalPortal } from '../../utils/authSession';
 import { FirstAccessOnboarding, ONBOARDING_SETUP_MODE_KEY } from './FirstAccessOnboarding';
 import { useOnboardingAccessGate } from './useOnboardingAccessGate';
 import { SUPPORT_SESSION_STORAGE_KEY } from '../../super-admin/SuperAdminSupportModal';
 import {
   consumePendingDeepLink,
-  parseDeepLinkGoParam,
-  peekPendingDeepLink,
   resolveDeepLinkTarget,
   stripGoParamFromUrl,
 } from '../caixa/navigation/cashierDeepLink';
-import { hasDeepLinkGoParam } from '../../utils/deepLinkStorage';
+import { hasRequestedDeepLink, operationalReauthenticationPath, readRequestedDeepLink } from '../../utils/deepLinkStorage';
 
 function readSetupMode(): boolean {
   try {
@@ -47,22 +45,25 @@ export function OnboardingOperationalBoundary({
       // Support mode must not stay trapped in customer onboarding UI.
     }
   }
+  const deniedLinkNotice = useRef<string | null>(null);
   const gate = useOnboardingAccessGate({
     enabled: isManagementSetupOwner && !internalSupportMode,
     accessToken: session?.token || '',
   });
 
   const returnToLogin = () => {
+    const loginPath = operationalReauthenticationPath(window.location.search, window.location.pathname);
     clearOperatorSession(portal);
-    window.location.replace('/?view=caixa');
+    window.location.replace(loginPath);
   };
 
   useEffect(() => {
     if (gate.state !== 'unauthenticated') return;
     const current = getOperatorSession(portal);
     if (current && current.token !== session?.token) return;
+    const loginPath = operationalReauthenticationPath(window.location.search, window.location.pathname);
     clearOperatorSession(portal);
-    window.location.replace('/?view=caixa');
+    window.location.replace(loginPath);
   }, [gate.state, portal, session?.token]);
 
   if (!isManagementSetupOwner || !session?.token) return <>{children}</>;
@@ -93,12 +94,10 @@ export function OnboardingOperationalBoundary({
   if (setupMode) return <>{children}</>;
 
   if (!gate.requiredComplete) {
-    const requestedGo = typeof window !== 'undefined'
-      ? parseDeepLinkGoParam(window.location.search) || peekPendingDeepLink()
-      : peekPendingDeepLink();
+    const requestedGo = readRequestedDeepLink(window.location.search, window.location.pathname);
     if (requestedGo) {
       const resolution = resolveDeepLinkTarget(requestedGo, { role, isOnboardingPending: true });
-      if (resolution.allowed && resolution.requiresSetupMode) {
+      if ((resolution.allowed && resolution.requiresSetupMode) || resolution.reason === 'entitlement') {
         try {
           sessionStorage.setItem(ONBOARDING_SETUP_MODE_KEY, '1');
         } catch {
@@ -108,19 +107,30 @@ export function OnboardingOperationalBoundary({
           return <>{children}</>;
         }
       } else {
+        deniedLinkNotice.current = resolution.reason === 'onboarding_blocked'
+          ? 'Esta área será liberada após concluir a implantação inicial.'
+          : 'Link de destino inválido ou indisponível.';
         consumePendingDeepLink();
         stripGoParamFromUrl();
       }
-    } else if (typeof window !== 'undefined' && hasDeepLinkGoParam(window.location.search)) {
+    } else if (hasRequestedDeepLink(window.location.search, window.location.pathname)) {
+      deniedLinkNotice.current = 'Link de destino inválido ou indisponível.';
       consumePendingDeepLink();
       stripGoParamFromUrl();
     }
 
     return (
-      <FirstAccessOnboarding
-        accessToken={session.token}
-        user={session.user as Record<string, unknown>}
-      />
+      <>
+        {deniedLinkNotice.current && (
+          <p role="status" className="bg-koma-panel px-4 py-2 text-sm text-koma-foreground">
+            {deniedLinkNotice.current}
+          </p>
+        )}
+        <FirstAccessOnboarding
+          accessToken={session.token}
+          user={session.user as Record<string, unknown>}
+        />
+      </>
     );
   }
 

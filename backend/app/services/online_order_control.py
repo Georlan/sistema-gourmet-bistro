@@ -11,6 +11,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..domain.orders.types import requires_manual_pix_order_acceptance
 from ..models import Comanda, Lancamento
 from ..online_order_control_models import (
     OnlineOrderControl,
@@ -304,9 +305,8 @@ def auto_accept_online_order_if_enabled(
 ) -> bool:
     """Aceita no servidor um pedido online elegível quando a política está ativa.
 
-    Pagamentos online só entram após aprovação; agendados já podem ser aceitos
-    na chegada, preservando o horário. A função não faz commit: o chamador mantém a atomicidade do
-    fluxo que publicou o pedido.
+    Pix integrado exige aprovação financeira antes do autoaceite.
+    A política não confirma pagamentos. O chamador mantém a atomicidade.
     """
     if control is _UNSET_CONTROL:
         resolved_control = db.query(OnlineOrderControl).filter(
@@ -327,9 +327,8 @@ def auto_accept_online_order_if_enabled(
         return False
     forma_pagamento = str(getattr(comanda, "delivery_forma_pagamento", "") or "").strip().lower()
     payment_status = str(comanda.online_payment_status or "").strip().lower()
-    if forma_pagamento == "pix" or payment_status:
-        if payment_status != "approved":
-            return False
+    if (requires_manual_pix_order_acceptance(forma_pagamento) or payment_status) and payment_status != "approved":
+        return False
 
     launch = (
         db.query(Lancamento)

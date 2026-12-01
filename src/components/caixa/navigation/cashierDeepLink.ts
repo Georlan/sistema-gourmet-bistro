@@ -118,6 +118,10 @@ export interface SupportDeepLinkEntry {
 
 const SUPPORT_BASE_URL = 'https://app.komafood.com.br';
 
+export function buildSupportDeepLinkPath(id: string | null | undefined): string | null {
+  return isValidDeepLinkId(id) ? `/ir/${id.trim().toLowerCase()}` : null;
+}
+
 /**
  * Returns the full canonical deep-link catalog for Super Admin search/copy,
  * derived directly from CASHIER_SIDEBAR_GROUPS and excluding mutating actions.
@@ -130,7 +134,8 @@ export function listAllowedDeepLinkEntries(): SupportDeepLinkEntry[] {
     for (const parent of group.items) {
       if (!seen.has(parent.id) && DEEP_LINK_CATALOG.has(parent.id)) {
         seen.add(parent.id);
-        const path = `/?go=${parent.id}`;
+        const path = buildSupportDeepLinkPath(parent.id);
+        if (!path) continue;
         const fullUrl = `${SUPPORT_BASE_URL}${path}`;
         results.push({
           id: parent.id,
@@ -146,7 +151,8 @@ export function listAllowedDeepLinkEntries(): SupportDeepLinkEntry[] {
       for (const child of parent.children ?? []) {
         if (child.action || seen.has(child.id) || !DEEP_LINK_CATALOG.has(child.id)) continue;
         seen.add(child.id);
-        const path = `/?go=${child.id}`;
+        const path = buildSupportDeepLinkPath(child.id);
+        if (!path) continue;
         const fullUrl = `${SUPPORT_BASE_URL}${path}`;
         results.push({
           id: child.id,
@@ -278,17 +284,21 @@ export const WHATSAPP_SUPPORT_DEEP_LINKS: ReadonlyArray<{
   label: string;
   path: string;
 }> = [
-  { id: 'online_entrega', label: 'Entrega do Cardápio Online', path: '/?go=online_entrega' },
-  { id: 'online_pagamentos', label: 'Pagamentos do Cardápio Online', path: '/?go=online_pagamentos' },
-  { id: 'online_pedidos', label: 'Horários e regras de pedido', path: '/?go=online_pedidos' },
-  { id: 'online_perfil', label: 'Loja e aparência', path: '/?go=online_perfil' },
-  { id: 'online_divulgacao', label: 'Divulgação e QR Code', path: '/?go=online_divulgacao' },
-  { id: 'cardapio_produtos', label: 'Produtos do Cardápio', path: '/?go=cardapio_produtos' },
-  { id: 'cardapio_complementos', label: 'Complementos e opcionais', path: '/?go=cardapio_complementos' },
-  { id: 'cardapio_promocoes', label: 'Promoções e vitrine', path: '/?go=cardapio_promocoes' },
-  { id: 'config_impressao', label: 'Impressão', path: '/?go=config_impressao' },
-  { id: 'config_mesas', label: 'Mesas do salão', path: '/?go=config_mesas' },
-  { id: 'config_integracoes', label: 'Integrações (PagBank / Mercado Pago / WhatsApp)', path: '/?go=config_integracoes' },
-  { id: 'caixa_turno_atual', label: 'Turno atual do Caixa', path: '/?go=caixa_turno_atual' },
-  { id: 'vendas_pedidos', label: 'Painel de pedidos', path: '/?go=vendas_pedidos' },
-];
+  { id: 'online_entrega', label: 'Entrega do Cardápio Online' },
+  { id: 'online_pagamentos', label: 'Pagamentos do Cardápio Online' },
+  { id: 'online_pedidos', label: 'Horários e regras de pedido' },
+  { id: 'online_perfil', label: 'Loja e aparência' },
+  { id: 'online_divulgacao', label: 'Divulgação e QR Code' },
+  { id: 'cardapio_produtos', label: 'Produtos do Cardápio' },
+  { id: 'cardapio_complementos', label: 'Complementos e opcionais' },
+  { id: 'cardapio_promocoes', label: 'Promoções e vitrine' },
+  { id: 'config_impressao', label: 'Impressão' },
+  { id: 'config_mesas', label: 'Mesas do salão' },
+  { id: 'config_integracoes', label: 'Integrações (PagBank / Mercado Pago / WhatsApp)' },
+  { id: 'caixa_turno_atual', label: 'Turno atual do Caixa' },
+  { id: 'vendas_pedidos', label: 'Painel de pedidos' },
+].map(({ id, label }) => {
+  const path = buildSupportDeepLinkPath(id);
+  if (!path) throw new Error(`Unknown official support destination: ${id}`);
+  return { id, label, path };
+});

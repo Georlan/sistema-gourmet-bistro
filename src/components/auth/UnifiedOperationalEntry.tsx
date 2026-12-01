@@ -24,7 +24,7 @@ import { identifyOperator, resetAnalytics } from '../../analytics';
 import { KomaLoading } from '../app/KomaLoading';
 import { OnboardingOperationalBoundary } from '../onboarding/OnboardingOperationalBoundary';
 import { OperationalLogin, type LoginRestaurantOption } from './OperationalLogin';
-import { clearPendingDeepLink } from '../../utils/deepLinkStorage';
+import { clearPendingDeepLink, hasRequestedDeepLink, readRequestedDeepLink, stripGoParamFromUrl } from '../../utils/deepLinkStorage';
 
 const loadOperationalApp = () => import('../../App');
 const OperationalApp = React.lazy(loadOperationalApp);
@@ -43,6 +43,19 @@ export default function UnifiedOperationalEntry() {
   // a identidade operacional da outra aba.
   useOperatorSessionToken();
   const activePortal = getPersistedOperationalPortal();
+  const [unavailableSupportLink, setUnavailableSupportLink] = useState(false);
+  useEffect(() => {
+    if (activePortal !== 'garcom') {
+      setUnavailableSupportLink(false);
+      return;
+    }
+    const search = window.location.search;
+    if (hasRequestedDeepLink(search, window.location.pathname) || readRequestedDeepLink(search, window.location.pathname)) {
+      clearPendingDeepLink();
+      stripGoParamFromUrl();
+      setUnavailableSupportLink(true);
+    }
+  }, [activePortal]);
   const loginRequest = useRef<AbortController | null>(null);
   useEffect(() => () => { loginRequest.current?.abort(); loginRequest.current = null; }, []);
   const [theme, setTheme] = useState<KomaTheme>(() => readKomaTheme());
@@ -152,9 +165,6 @@ export default function UnifiedOperationalEntry() {
         window.location.replace('/entregador');
         return;
       }
-      if (destination !== 'caixa') {
-        clearPendingDeepLink();
-      }
       // O login substitui a identidade apenas desta aba e vincula seu portal.
       clearCourierAccess();
       saveOperatorSession(token, user);
@@ -188,6 +198,11 @@ export default function UnifiedOperationalEntry() {
   if (activePortal) {
     return (
       <OnboardingOperationalBoundary portal={activePortal}>
+        {unavailableSupportLink && (
+          <p role="status" className="bg-koma-panel px-4 py-2 text-sm text-koma-foreground">
+            Este link abre uma área do Caixa que não está disponível para o seu perfil.
+          </p>
+        )}
         <OperationalAppBridge key={activePortal} portal={activePortal} />
       </OnboardingOperationalBoundary>
     );

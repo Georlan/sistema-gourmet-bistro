@@ -46,6 +46,10 @@ class OnlinePaymentValidationError(RuntimeError):
     pass
 
 
+class OnlinePaymentOriginalShiftError(OnlinePaymentConfigurationError):
+    pass
+
+
 def _money(value: object) -> Decimal:
     return Decimal(str(value)).quantize(MONEY, rounding=ROUND_HALF_UP)
 
@@ -141,8 +145,8 @@ class OnlinePaymentService:
                               if locked.provider == "pagbank" else refresh_access_token(current_refresh_token))
                 except (MercadoPagoOAuthError, PagBankOAuthError) as exc:
                     logger.warning(
-                        "Falha ao renovar OAuth Mercado Pago do restaurante %s.",
-                        account.restaurante_id,
+                        "Falha ao renovar OAuth provider=%s tenant=%s",
+                        locked.provider, account.restaurante_id,
                     )
                     raise OnlinePaymentConfigurationError(
                         "Não foi possível renovar a conexão de pagamento. Reconecte a conta e tente novamente."
@@ -168,8 +172,8 @@ class OnlinePaymentService:
                 locked.updated_at = datetime.datetime.now(datetime.timezone.utc)
                 refresh_db.commit()
                 logger.info(
-                    "Credenciais OAuth Mercado Pago renovadas para o restaurante %s.",
-                    account.restaurante_id,
+                    "Credenciais OAuth renovadas provider=%s tenant=%s",
+                    locked.provider, account.restaurante_id,
                 )
         except OnlinePaymentConfigurationError:
             refresh_db.rollback()
@@ -587,11 +591,11 @@ class OnlinePaymentService:
                 CaixaTurno.id == locked_intent.turno_id,
             ).with_for_update().first()
             if shift is None:
-                raise OnlinePaymentConfigurationError(
+                raise OnlinePaymentOriginalShiftError(
                     "Pagamento aprovado sem o turno de caixa original para conciliação."
                 )
             if shift.status != "aberto":
-                raise OnlinePaymentConfigurationError(
+                raise OnlinePaymentOriginalShiftError(
                     "Pagamento aprovado para Pix vinculado a turno já encerrado."
                 )
 
@@ -632,14 +636,12 @@ class OnlinePaymentService:
 
         if approval_effects_applied and not was_released_unpaid:
             cls.publish_order_in_session(db, intent=locked_intent, comanda=comanda)
-
-        if approval_effects_applied and not was_released_unpaid:
+            # A quitação não muda o estado por conta própria: reutiliza a
+            # política operacional do restaurante, só na primeira aprovação.
             from ..online_order_control import auto_accept_online_order_if_enabled
 
             auto_accept_online_order_if_enabled(
-                db,
-                restaurante_id=account.restaurante_id,
-                comanda=comanda,
+                db, restaurante_id=account.restaurante_id, comanda=comanda,
                 operator_user_id=getattr(comanda, "garcom_id", None),
             )
 
@@ -950,6 +952,7 @@ class OnlinePaymentService:
         account_id = getattr(account, "id", None)
         account_rid = getattr(account, "restaurante_id", None)
         account_provider = getattr(account, "provider", None)
+        queried_access_token = getattr(account, "access_token", None)
         try:
             provider = _provider_adapter(account)
         except UnsupportedPaymentProviderError as provider_exc:
@@ -974,7 +977,6 @@ class OnlinePaymentService:
             except MercadoPagoError as exc:
                 if exc.status_code != 401:
                     raise
-                stale_access_token = account.access_token
                 account_for_refresh = account
                 if account_id is not None and account_rid is not None:
                     account_for_refresh = (
@@ -990,7 +992,7 @@ class OnlinePaymentService:
                     db,
                     account_for_refresh,
                     force=True,
-                    known_access_token=stale_access_token,
+                    known_access_token=queried_access_token,
                 )
                 close_provider(provider)
                 try:
@@ -1009,6 +1011,9 @@ class OnlinePaymentService:
                 payment = provider.get_payment(external_payment_id)
         finally:
             close_provider(provider)
+
+        if account_provider == "pagbank" and payment.external_id != external_payment_id:
+            raise OnlinePaymentValidationError("PagBank retornou outro pedido em resposta à consulta.")
 
         if account_id is not None and account_rid is not None:
             account = (
