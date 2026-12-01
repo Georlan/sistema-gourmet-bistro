@@ -288,6 +288,190 @@ test('Super Admin exibe painel Asaas com assinaturas, bruto/taxa/líquido e webh
   await page.screenshot({ path: evidencePath(testInfo, 'super-admin-billing') });
 });
 
+test('Super Admin abre gerenciador completo de assinatura, pré-visualiza, aplica, emite e cancela fatura não paga', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('koma_super_admin_token', 'qa-token'));
+  await page.route('**/health/live', route => route.fulfill({ json: { status: 'ok' } }));
+
+  let applied = false;
+  let emitted = false;
+  let canceled = false;
+
+  const buildDetail = () => ({
+    timezone: 'America/Fortaleza',
+    restaurant: { id: 98701, name: 'Restaurante Founder Sintético', plan: 'pocket', billingMode: 'subscription', saasStatus: 'active' },
+    payerReadiness: { hasEmail: true, emailPreview: 'founder@sintetico.test', name: 'Founder', hasTaxId: true },
+    contract: {
+      protocol: 'KOMA-CTR-20261201-AAA111BBB222',
+      plan: 'pocket',
+      billingCycle: 'monthly',
+      fixedMonthlyPrice: '79.90',
+      billingAmount: '79.90',
+      legalVersion: 'v3.7',
+      acceptedAt: { utc: '2026-11-24T03:00:00+00:00', fortalezaDate: '2026-11-24' },
+    },
+    founders: { cohortCode: 'founders_5', monthlyPrice: '79.90', isBeneficiary: true, usedHistoricalSlots: 1, activeSlots: 1, maxSlots: 5, tenantInHistory: true },
+    resolvedPrice: { amount: '79.90', monthlyEquivalent: '79.90', billingCycle: 'monthly', source: 'founders_grant', planCode: 'pocket', planLabel: 'KÔMA Founders', isFounder: true, contractProtocol: 'KOMA-CTR-20261201-AAA111BBB222' },
+    priceConflict: null,
+    subscription: {
+      status: applied ? 'active' : 'trialing',
+      provider: 'asaas',
+      billingCycle: 'monthly',
+      paymentMethodType: 'pix',
+      onboardingCompletedAt: { utc: '2026-11-24T03:00:00+00:00', fortalezaDate: '2026-11-24' },
+      trialStartedAt: { utc: '2026-11-24T03:00:00+00:00', fortalezaDate: '2026-11-24' },
+      trialEndsAt: { utc: '2026-12-01T03:00:00+00:00', fortalezaDate: '2026-12-01' },
+      lastFreeDay: '2026-11-30',
+      firstChargeEligibleAt: { utc: '2026-12-01T03:00:00+00:00', fortalezaDate: '2026-12-01' },
+      nextEmissionAt: { utc: '2026-12-01T03:00:00+00:00', fortalezaDate: '2026-12-01' },
+      nextDueAt: { utc: applied ? '2026-12-10T03:00:00+00:00' : '2026-12-01T03:00:00+00:00', fortalezaDate: applied ? '2026-12-10' : '2026-12-01' },
+      currentPeriodStart: { utc: '2026-11-24T03:00:00+00:00', fortalezaDate: '2026-11-24' },
+      currentPeriodEnd: { utc: applied ? '2026-12-10T03:00:00+00:00' : '2026-12-01T03:00:00+00:00', fortalezaDate: applied ? '2026-12-10' : '2026-12-01' },
+      billingDueDay: 10,
+      paymentTermDays: 0,
+      graceDays: applied ? 7 : 5,
+      graceUntil: { utc: null, fortalezaDate: null },
+      refundedPeriodStart: { utc: null, fortalezaDate: null },
+      refundedPeriodEnd: { utc: null, fortalezaDate: null },
+      lastPaidAt: { utc: null, fortalezaDate: null },
+    },
+    workerReadiness: { eligible: true, reason: 'eligible', meta: {} },
+    invoices: emitted
+      ? [
+          {
+            id: 'inv-e2e-1',
+            period: '2026-12',
+            status: canceled ? 'canceled' : 'open',
+            provider: 'asaas',
+            providerStatus: canceled ? 'DELETED' : 'PENDING',
+            providerPaymentId: 'pay_e2e_1',
+            hostedInvoiceUrl: 'https://sandbox.asaas.com/i/pay_e2e_1',
+            paymentMethodType: 'pix',
+            fees: '0.00',
+            subscriptionAmount: '79.90',
+            totalAmount: '79.90',
+            dueAt: { utc: '2026-12-10T03:00:00+00:00', fortalezaDate: '2026-12-10' },
+            paidAt: { utc: null, fortalezaDate: null },
+          },
+        ]
+      : [],
+    auditLogs: [],
+  });
+
+  await page.route('**/api/super-admin/**', async route => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === '/api/super-admin/billing/overview') {
+      return route.fulfill({
+        json: {
+          activeProvider: 'asaas',
+          asaas: { enabled: true, asaasEnv: 'sandbox', apiKeyConfigured: true, webhookTokenConfigured: true, webhookPath: '/api/integrations/saas-billing/asaas/webhook' },
+          counts: { total: 1, asaas: 1, mercado_pago: 0, overdue: 0, restricted: 0, founders: 1, integrationAlerts: 0 },
+          tenants: [
+            {
+              restaurantId: '98701',
+              restaurantName: 'Restaurante Founder Sintético',
+              plan: 'pocket',
+              planLabel: 'KÔMA Founders',
+              isFounder: true,
+              expectedAmount: '79.90',
+              provider: 'asaas',
+              subscriptionStatus: 'trialing',
+              noticeStatus: 'due_soon',
+              newSalesAllowed: true,
+              dueAt: '2026-12-01T03:00:00+00:00',
+              latestInvoice: null,
+            },
+          ],
+        },
+      });
+    }
+    if (pathname === '/api/super-admin/billing/restaurants/98701/subscription' && route.request().method() === 'GET') {
+      return route.fulfill({ json: buildDetail() });
+    }
+    if (pathname === '/api/super-admin/billing/restaurants/98701/subscription/preview') {
+      return route.fulfill({
+        json: {
+          mode: 'preview',
+          applied: false,
+          canApply: true,
+          divergences: [],
+          warnings: ['Carência atualizada para 7 dia(s).'],
+          after: {
+            expectedAmount: '79.90',
+            dueDateChanged: true,
+            invoiceSyncActions: [],
+            subscription: {
+              status: 'active',
+              provider: 'asaas',
+              billingCycle: 'monthly',
+              paymentMethodType: 'pix',
+              lastFreeDay: '2026-11-30',
+              firstChargeEligibleAt: { utc: '2026-12-01T03:00:00+00:00', fortalezaDate: '2026-12-01' },
+              nextEmissionAt: { utc: '2026-12-10T03:00:00+00:00', fortalezaDate: '2026-12-10' },
+              nextDueAt: { utc: '2026-12-10T03:00:00+00:00', fortalezaDate: '2026-12-10' },
+              graceDays: 7,
+            },
+          },
+        },
+      });
+    }
+    if (pathname === '/api/super-admin/billing/restaurants/98701/subscription' && route.request().method() === 'PUT') {
+      applied = true;
+      return route.fulfill({ json: { mode: 'applied', applied: true, divergences: [], warnings: [], detail: buildDetail() } });
+    }
+    if (pathname === '/api/super-admin/billing/restaurants/98701/subscription/emit-invoice') {
+      emitted = true;
+      return route.fulfill({ json: { invoiceId: 'inv-e2e-1', status: 'pending', paymentId: 'pay_e2e_1' } });
+    }
+    if (pathname === '/api/super-admin/billing/restaurants/98701/invoices/inv-e2e-1/cancel') {
+      canceled = true;
+      return route.fulfill({ json: { canceled: true, providerDeleted: true, invoiceId: 'inv-e2e-1' } });
+    }
+    if (pathname === '/api/super-admin/billing/webhooks') {
+      return route.fulfill({ json: { events: [] } });
+    }
+    if (pathname === '/api/super-admin/finance') {
+      return route.fulfill({
+        json: {
+          period: '2026-12', received: '0.00', net_received: '0.00', gateway_fees_total: '0.00',
+          net_received_after_gateway: '0.00', outstanding: '0.00',
+          costs: { chatgpt: '0', database: '0', railway: '0', tools: '0', taxes: '0', other: '0' },
+          known_costs: '0.00', unknown_costs: [], recorded_result: '0.00', coverage: 'OK', tenants: [],
+        },
+      });
+    }
+    if (pathname === '/api/super-admin/founders') {
+      return route.fulfill({ json: { cohortCode: 'founders_5', maxBeneficiaries: 5, activeCount: 1, totalHistoricalBeneficiaries: 1, remainingSlots: 4, monthlyPrice: '79.90', grants: [] } });
+    }
+    return route.fulfill({ json: pathname.endsWith('/restaurantes') ? [] : { items: [], pendingCount: 0 } });
+  });
+
+  await page.goto('/super-admin');
+  await page.getByRole('button', { name: /Financeiro KÔMA Recebimentos e custos/ }).click();
+  const panel = page.getByTestId('super-admin-billing-v5');
+  await expect(panel).toBeVisible();
+
+  await panel.getByRole('button', { name: 'Gerenciar assinatura' }).last().click();
+  const modal = page.getByTestId('super-admin-subscription-manager-modal');
+  await expect(modal).toBeVisible();
+  await expect(modal).toContainText('30/11/2026');
+
+  await modal.getByLabel('Carência após vencimento (dias)').fill('7');
+  await modal.getByLabel(/Motivo auditável/).fill('Ajuste comercial homologado');
+  await modal.getByRole('button', { name: 'Pré-visualizar impacto' }).click();
+  await expect(modal.getByTestId('subscription-preview-box')).toContainText('10/12/2026');
+
+  await modal.getByRole('button', { name: 'Aplicar alterações' }).click();
+  await expect(modal).toContainText('Assinatura atualizada e registrada na auditoria.');
+
+  await modal.getByLabel(/Motivo auditável/).fill('Emitir cobrança de teste');
+  await modal.getByRole('button', { name: 'Emitir cobrança elegível' }).click();
+  await expect(modal).toContainText('pay_e2e_1');
+
+  await modal.getByLabel(/Motivo auditável/).fill('Cancelar cobrança aberta');
+  await modal.getByRole('button', { name: 'Cancelar não paga' }).click();
+  await expect(modal).toContainText('cancelada e removida no Asaas');
+});
+
 test('jornada pública /planos e /contratar/pro exibe opções calculadas pelo servidor sem campos MP', async ({ page }) => {
   await page.route('**/api/contracts/payment-methods-v2', route =>
     route.fulfill({

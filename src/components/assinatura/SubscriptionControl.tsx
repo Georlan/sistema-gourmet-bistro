@@ -10,6 +10,8 @@ type CurrentInvoice = {
   provider?: string | null;
   providerStatus?: string | null;
   hostedInvoiceUrl?: string | null;
+  externalReference?: string | null;
+  paymentMethodType?: string | null;
   amount: string;
   dueAt?: string | null;
   paidAt?: string | null;
@@ -21,7 +23,17 @@ type Subscription = {
   billingCycle?: 'monthly' | 'annual' | 'mensal' | 'anual' | null;
   paymentMethodType?: 'credit_card' | 'pix' | 'account_money' | 'pix_automatic' | 'boleto' | 'hosted_invoice' | null;
   paidUntil: string | null;
+  trialStartedAt?: string | null;
   trialEndsAt: string | null;
+  lastFreeDay?: string | null;
+  onboardingCompletedAt?: string | null;
+  firstChargeEligibleAt?: string | null;
+  billingDueDay?: number | null;
+  paymentTermDays?: number | null;
+  nextEmissionAt?: string | null;
+  graceDays?: number | null;
+  nextDueAt?: string | null;
+  nextCycleStartAt?: string | null;
   graceUntil?: string | null;
   trialStartsAfterSetup?: boolean;
   canCancel: boolean;
@@ -68,7 +80,13 @@ const brl = (raw?: string | null) => {
 };
 
 const brtDate = (raw?: string | null) =>
-  raw ? new Date(raw).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '';
+  raw ? new Date(raw).toLocaleDateString('pt-BR', { timeZone: 'America/Fortaleza' }) : '';
+
+const brtIsoDay = (day?: string | null) => {
+  if (!day) return '';
+  const [y, m, d] = day.split('-');
+  return y && m && d ? `${d}/${m}/${y}` : day;
+};
 
 export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   const token = accessToken || getOperatorAccessToken();
@@ -289,12 +307,62 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         )}
       </div>
 
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 rounded-xl border border-koma-border bg-koma-page p-3 text-xs tabular-nums">
+        <div>
+          <span className="block text-koma-muted">Período grátis</span>
+          <strong>
+            {setupPending
+              ? 'Aguardando implantação'
+              : subscription.lastFreeDay
+                ? `Até ${brtIsoDay(subscription.lastFreeDay)}`
+                : subscription.trialEndsAt
+                  ? `Até ${brtDate(subscription.trialEndsAt)}`
+                  : 'Não aplicável'}
+          </strong>
+        </div>
+        <div>
+          <span className="block text-koma-muted">1ª cobrança elegível</span>
+          <strong>
+            {subscription.firstChargeEligibleAt
+              ? brtDate(subscription.firstChargeEligibleAt)
+              : subscription.trialEndsAt
+                ? brtDate(subscription.trialEndsAt)
+                : 'Após dias grátis'}
+          </strong>
+        </div>
+        <div>
+          <span className="block text-koma-muted">Próximo vencimento</span>
+          <strong>{subscription.nextDueAt ? brtDate(subscription.nextDueAt) : subscription.paidUntil ? brtDate(subscription.paidUntil) : '—'}</strong>
+        </div>
+        <div>
+          <span className="block text-koma-muted">Forma e tolerância</span>
+          <strong>
+            {isPix ? 'Pix' : String(subscription.paymentMethodType || 'Pix')} · carência {subscription.graceDays ?? 5} dia(s)
+          </strong>
+        </div>
+      </div>
+
       {isPix && !isCanceled && (
         <p className="text-xs text-koma-muted">
           {isAnnualPix
             ? 'No plano anual, um único Pix do valor anual é gerado depois dos 7 dias grátis e quita os próximos 12 meses.'
             : 'No plano mensal, cada vencimento gera um novo QR Code/Pix Copia e Cola.'}
         </p>
+      )}
+
+      {currentInv && currentInv.status === 'open' && !charge && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+          <span>
+            Fatura {currentInv.period} em aberto ({brl(currentInv.amount)})
+            {currentInv.dueAt ? ` com vencimento em ${brtDate(currentInv.dueAt)}` : ''}.
+            Clique em <strong>Ver ou pagar cobrança</strong> para exibir o QR Code / Pix Copia e Cola.
+          </span>
+          {currentInv.hostedInvoiceUrl && (
+            <a href={currentInv.hostedInvoiceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold underline">
+              Abrir fatura <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
+        </div>
       )}
 
       {subscription.priceConflict && (

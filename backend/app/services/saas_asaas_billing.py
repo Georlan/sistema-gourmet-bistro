@@ -124,7 +124,9 @@ def _calculate_paid_period(
         month_index = base_local.year * 12 + base_local.month - 1 + months
         year, month_zero = divmod(month_index, 12)
         month = month_zero + 1
-        target_day = min(anchor_local.day, calendar.monthrange(year, month)[1])
+        anchor_day = int(getattr(subscription, "billing_due_day", None) or anchor_local.day)
+        anchor_day = max(1, min(anchor_day, 31))
+        target_day = min(anchor_day, calendar.monthrange(year, month)[1])
         return base_local.replace(
             year=year,
             month=month,
@@ -158,6 +160,9 @@ def advance_paid_period_preserving_anchor(
     if current_end is None or period_end > current_end:
         subscription.current_period_start = period_start
         subscription.current_period_end = period_end
+        term_days = max(0, int(getattr(subscription, "payment_term_days", 0) or 0))
+        if term_days > 0 or subscription.next_emission_at is not None:
+            subscription.next_emission_at = period_end - dt.timedelta(days=term_days)
     if subscription.status not in {"canceled", "suspended"}:
         subscription.status = "active"
     subscription.grace_until = None
@@ -493,15 +498,34 @@ def _ensure_asaas_invoice_charge_locked(
     trial_end = utc(subscription.trial_ends_at)
     if trial_end and trial_end > due_at:
         due_at = trial_end
-    early_window_start = due_at - dt.timedelta(days=NOTICE_LEAD_DAYS)
-    within_trial = trial_end is not None and now < trial_end
-    if now < due_at and (within_trial or not (allow_early and now >= early_window_start)):
+    first_eligible = utc(getattr(subscription, "first_charge_eligible_at", None))
+    if first_eligible is not None and now < first_eligible:
         return {
             "status": "not_due",
             "provider": "asaas",
             "paymentMethodType": str(subscription.payment_method_type or "pix"),
             "trialStartsAfterSetup": False,
             "dueAt": due_at.isoformat(),
+            "firstChargeEligibleAt": first_eligible.isoformat(),
+            "automaticRenewal": False,
+            "message": "A primeira cobrança ainda está dentro do período gratuito configurado.",
+        }
+    emission_at = utc(getattr(subscription, "next_emission_at", None))
+    default_early_start = due_at - dt.timedelta(days=NOTICE_LEAD_DAYS)
+    if emission_at is not None and emission_at <= due_at:
+        early_window_start = min(emission_at, default_early_start)
+    else:
+        early_window_start = default_early_start
+    within_trial = trial_end is not None and now < trial_end
+    deferred_after_due = emission_at is not None and emission_at > due_at and now < emission_at
+    if deferred_after_due or (now < due_at and (within_trial or not (allow_early and now >= early_window_start))):
+        return {
+            "status": "not_due",
+            "provider": "asaas",
+            "paymentMethodType": str(subscription.payment_method_type or "pix"),
+            "trialStartsAfterSetup": False,
+            "dueAt": due_at.isoformat(),
+            "nextEmissionAt": emission_at.isoformat() if emission_at else None,
             "automaticRenewal": False,
             "message": "Ainda não há cobrança vencida.",
         }
@@ -1471,8 +1495,18 @@ def is_subscription_eligible_for_auto_billing(
 
     # Preservar dias grátis completos no fuso operacional (America/Fortaleza).
     trial_end = utc(subscription.trial_ends_at)
-    if now < due_at or (trial_end is not None and now < trial_end):
-        return False, "before_due_at", {"dueAt": max(due_at, trial_end or due_at).isoformat()}
+    first_eligible = utc(getattr(subscription, "first_charge_eligible_at", None))
+    if first_eligible is not None and now < first_eligible:
+        return False, "before_first_charge_eligible_at", {"firstChargeEligibleAt": first_eligible.isoformat()}
+    if trial_end is not None and now < trial_end:
+        return False, "before_due_at", {"dueAt": max(due_at, trial_end).isoformat()}
+
+    emission_at = utc(getattr(subscription, "next_emission_at", None))
+    if emission_at is not None:
+        if now < emission_at:
+            return False, "before_next_emission_at", {"nextEmissionAt": emission_at.isoformat(), "dueAt": due_at.isoformat()}
+    elif now < due_at:
+        return False, "before_due_at", {"dueAt": due_at.isoformat()}
 
     method = str(subscription.payment_method_type or "pix").strip().lower()
     if method == "pix_automatic" and not subscription.provider_subscription_id:
@@ -1494,11 +1528,13 @@ def is_subscription_eligible_for_auto_billing(
     if resolved_price.amount <= Decimal("0.00"):
         return False, "zero_subscription_amount", {}
 
+    allow_early_emit = bool(emission_at is not None and now >= emission_at and now < due_at)
     return True, "eligible", {
         "dueAt": due_at,
         "resolvedPrice": resolved_price,
         "restaurant": rest,
         "method": method,
+        "allowEarly": allow_early_emit,
     }
 
 
@@ -1637,7 +1673,7 @@ def process_auto_billing_for_tenant(
                 payer_name=name,
                 payer_cpf_cnpj=tax_id,
                 billing_type=billing_type,
-                allow_early=False,
+                allow_early=bool(meta.get("allowEarly", False)),
                 allow_reissue=False,
                 now=now,
                 asaas_service=asaas_service,

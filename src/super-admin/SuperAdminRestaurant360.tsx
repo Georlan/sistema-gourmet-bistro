@@ -32,6 +32,7 @@ import { SuperAdminContractInviteCard, type ContractInviteGenerateInput, type Co
 import { SuperAdminCreateIssueModal } from "./SuperAdminCreateIssueModal";
 import { SuperAdminOnboardingQaCard, type OperationalQaSnapshot } from "./SuperAdminOnboardingQaCard";
 import { SuperAdminReleaseModal } from "./SuperAdminReleaseModal";
+import { SuperAdminSubscriptionManagerModal } from "./SuperAdminSubscriptionManagerModal";
 import { SuperAdminSupportToolkitModal } from "./SuperAdminSupportToolkitModal";
 import { SuperAdminTrialModal } from "./SuperAdminTrialModal";
 import type { ContractInboxItem } from "./SuperAdminContractsTab";
@@ -317,6 +318,7 @@ export function SuperAdminRestaurant360({
   const [errors, setErrors] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [trialOpen, setTrialOpen] = useState(false);
+  const [subscriptionManagerOpen, setSubscriptionManagerOpen] = useState(false);
   const [releaseOpen, setReleaseOpen] = useState(false);
   const [supportToolkitOpen, setSupportToolkitOpen] = useState(false);
   const [supportToolkitTab, setSupportToolkitTab] = useState<"links" | "investigate">("links");
@@ -1400,7 +1402,10 @@ export function SuperAdminRestaurant360({
             <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
               <div className="flex items-start justify-between gap-3">
                 <div><h3 className="flex items-center gap-2 text-sm font-bold text-koma-foreground"><CalendarClock className="h-4 w-4 text-violet-300" /> Período grátis</h3><p className="mt-1 text-xs text-koma-muted">Só começa após a liberação comercial; é separado de suspensão, cobrança SaaS e Mercado Pago.</p></div>
-                <button type="button" onClick={() => setTrialOpen(true)} className="rounded-lg border border-violet-800/60 bg-violet-950/30 px-3 py-2 text-xs font-bold text-violet-200">Gerenciar trial</button>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => setTrialOpen(true)} className="rounded-lg border border-violet-800/60 bg-violet-950/30 px-3 py-2 text-xs font-bold text-violet-200">Gerenciar trial</button>
+                  <button type="button" onClick={() => setSubscriptionManagerOpen(true)} className="rounded-lg border border-emerald-700/60 bg-emerald-950/30 px-3 py-2 text-xs font-bold text-emerald-200">Gerenciar assinatura</button>
+                </div>
               </div>
               <div className="mt-4 rounded-xl border border-zinc-800 bg-koma-page p-4">
                 <strong className="block text-xl text-koma-foreground">{trialStatusLabel(trial?.trialStatus)}</strong>
@@ -1944,6 +1949,14 @@ export function SuperAdminRestaurant360({
       )}
 
       {trialOpen && <SuperAdminTrialModal tenant={tenant} onClose={() => setTrialOpen(false)} onUpdated={() => void refreshAll()} />}
+      {subscriptionManagerOpen && (
+        <SuperAdminSubscriptionManagerModal
+          restaurantId={tenant.id}
+          restaurantName={tenant.name}
+          onClose={() => setSubscriptionManagerOpen(false)}
+          onUpdated={() => void refreshAll()}
+        />
+      )}
       {releaseOpen && <SuperAdminReleaseModal restaurantId={tenant.id} onClose={() => setReleaseOpen(false)} onReleased={() => void refreshAll()} />}
       <SuperAdminSupportToolkitModal
         open={supportToolkitOpen}

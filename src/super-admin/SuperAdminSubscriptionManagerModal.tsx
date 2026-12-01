@@ -1,0 +1,1048 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Ban,
+  CalendarClock,
+  CheckCircle2,
+  ExternalLink,
+  FileText,
+  Pause,
+  Play,
+  RefreshCw,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
+import { formatCurrency } from '../config/subscriptionPlans';
+import { superAdminErrorMessage, superAdminFetch } from './superAdminApi';
+
+type DatePair = {
+  utc: string | null;
+  fortalezaDate: string | null;
+};
+
+type SubscriptionDetailResponse = {
+  timezone: string;
+  restaurant: {
+    id: number;
+    name: string;
+    plan: string;
+    billingMode: string;
+    saasStatus: string;
+  };
+  payerReadiness: {
+    hasEmail: boolean;
+    emailPreview?: string | null;
+    name: string;
+    hasTaxId: boolean;
+  };
+  contract: {
+    protocol: string;
+    plan: string;
+    billingCycle: string;
+    fixedMonthlyPrice: string;
+    billingAmount: string;
+    legalVersion?: string | null;
+    acceptedAt: DatePair;
+  } | null;
+  founders: {
+    cohortCode: string;
+    monthlyPrice: string;
+    isBeneficiary: boolean;
+    usedHistoricalSlots: number;
+    activeSlots: number;
+    maxSlots: number;
+    tenantInHistory: boolean;
+  };
+  resolvedPrice: {
+    amount: string;
+    monthlyEquivalent: string;
+    billingCycle: string;
+    source: string;
+    planCode: string;
+    planLabel: string;
+    isFounder: boolean;
+    contractProtocol?: string | null;
+  } | null;
+  priceConflict?: string | null;
+  subscription: {
+    status: string;
+    provider: string;
+    billingCycle: string;
+    paymentMethodType?: string | null;
+    providerCustomerId?: string | null;
+    providerSubscriptionId?: string | null;
+    onboardingCompletedAt: DatePair;
+    trialStartedAt: DatePair;
+    trialEndsAt: DatePair;
+    lastFreeDay?: string | null;
+    firstChargeEligibleAt: DatePair;
+    nextEmissionAt: DatePair;
+    nextDueAt: DatePair;
+    currentPeriodStart: DatePair;
+    currentPeriodEnd: DatePair;
+    billingDueDay?: number | null;
+    paymentTermDays: number;
+    graceDays: number;
+    graceUntil: DatePair;
+    refundedPeriodStart: DatePair;
+    refundedPeriodEnd: DatePair;
+    lastPaidAt?: DatePair;
+  } | null;
+  workerReadiness: {
+    eligible: boolean;
+    reason: string;
+    meta?: Record<string, string>;
+  };
+  invoices: Array<{
+    id: string;
+    period: string;
+    status: string;
+    provider?: string | null;
+    providerStatus?: string | null;
+    providerPaymentId?: string | null;
+    hostedInvoiceUrl?: string | null;
+    paymentMethodType?: string | null;
+    fees: string;
+    subscriptionAmount: string;
+    totalAmount: string;
+    dueAt: DatePair;
+    paidAt: DatePair;
+  }>;
+  auditLogs: Array<{
+    id: number;
+    actor: string;
+    action: string;
+    reason: string;
+    createdAt: DatePair;
+  }>;
+};
+
+type PreviewResult = {
+  mode: string;
+  applied: boolean;
+  canApply: boolean;
+  divergences: string[];
+  warnings: string[];
+  after: {
+    expectedAmount: string;
+    dueDateChanged: boolean;
+    invoiceSyncActions: Array<{
+      invoiceId: string;
+      providerPaymentId: string;
+      oldDueDate: string;
+      newDueDate: string;
+    }>;
+    subscription: {
+      status: string;
+      provider: string;
+      billingCycle: string;
+      paymentMethodType: string;
+      lastFreeDay?: string | null;
+      firstChargeEligibleAt: DatePair;
+      nextEmissionAt: DatePair;
+      nextDueAt: DatePair;
+      graceDays: number;
+    };
+  };
+};
+
+type Props = {
+  restaurantId: number | string;
+  restaurantName?: string;
+  onClose: () => void;
+  onUpdated?: () => void;
+};
+
+const fmtDate = (pair?: DatePair | null, fallback = '—') => {
+  if (!pair?.fortalezaDate) return fallback;
+  const [y, m, d] = pair.fortalezaDate.split('-');
+  return y && m && d ? `${d}/${m}/${y}` : pair.fortalezaDate;
+};
+
+const fmtIsoDay = (day?: string | null, fallback = '—') => {
+  if (!day) return fallback;
+  const [y, m, d] = day.split('-');
+  return y && m && d ? `${d}/${m}/${y}` : day;
+};
+
+export function SuperAdminSubscriptionManagerModal({
+  restaurantId,
+  restaurantName,
+  onClose,
+  onUpdated,
+}: Props) {
+  const [detail, setDetail] = useState<SubscriptionDetailResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState('');
+  const [preview, setPreview] = useState<PreviewResult | null>(null);
+
+  // Formulário controlado para pré-visualização e aplicação.
+  const [plan, setPlan] = useState<'pocket' | 'pro' | 'premium'>('pocket');
+  const [isFounder, setIsFounder] = useState(false);
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('monthly');
+  const [provider, setProvider] = useState<'asaas' | 'mercado_pago' | 'manual_pix'>('asaas');
+  const [paymentMethod, setPaymentMethod] = useState<'pix' | 'boleto' | 'credit_card' | 'pix_automatic' | 'hosted_invoice'>('pix');
+  const [status, setStatus] = useState<'onboarding' | 'trialing' | 'active' | 'past_due' | 'suspended' | 'canceled'>('trialing');
+  const [onboardingDate, setOnboardingDate] = useState('');
+  const [trialStartedDate, setTrialStartedDate] = useState('');
+  const [lastFreeDay, setLastFreeDay] = useState('');
+  const [extendFreeDays, setExtendFreeDays] = useState('0');
+  const [firstChargeEligibleDate, setFirstChargeEligibleDate] = useState('');
+  const [nextDueDate, setNextDueDate] = useState('');
+  const [billingDueDay, setBillingDueDay] = useState('');
+  const [paymentTermDays, setPaymentTermDays] = useState('0');
+  const [nextEmissionDate, setNextEmissionDate] = useState('');
+  const [graceDays, setGraceDays] = useState('5');
+  const [syncOpenInvoiceDueDate, setSyncOpenInvoiceDueDate] = useState(true);
+  const [forceEarlyEmit, setForceEarlyEmit] = useState(false);
+  const [reason, setReason] = useState('');
+
+  const hydrateForm = useCallback((data: SubscriptionDetailResponse) => {
+    const rawPlan = String(data.restaurant.plan || 'pocket').toLowerCase();
+    setPlan(rawPlan === 'pro' || rawPlan === 'premium' ? rawPlan : 'pocket');
+    setIsFounder(Boolean(data.founders.isBeneficiary));
+    const sub = data.subscription;
+    const rawCycle = String(sub?.billingCycle || data.contract?.billingCycle || 'monthly').toLowerCase();
+    setBillingCycle(rawCycle === 'annual' || rawCycle === 'anual' ? 'annual' : 'monthly');
+    const rawProv = String(sub?.provider || 'asaas').toLowerCase();
+    setProvider(rawProv === 'mercado_pago' || rawProv === 'manual_pix' ? rawProv : 'asaas');
+    const rawMethod = String(sub?.paymentMethodType || 'pix').toLowerCase();
+    setPaymentMethod(
+      rawMethod === 'boleto' || rawMethod === 'credit_card' || rawMethod === 'pix_automatic' || rawMethod === 'hosted_invoice'
+        ? rawMethod
+        : 'pix',
+    );
+    const rawStatus = String(sub?.status || 'trialing').toLowerCase();
+    setStatus(
+      rawStatus === 'onboarding' || rawStatus === 'active' || rawStatus === 'past_due' || rawStatus === 'suspended' || rawStatus === 'canceled'
+        ? rawStatus
+        : 'trialing',
+    );
+    setOnboardingDate(sub?.onboardingCompletedAt?.fortalezaDate || '');
+    setTrialStartedDate(sub?.trialStartedAt?.fortalezaDate || '');
+    setLastFreeDay(sub?.lastFreeDay || '');
+    setExtendFreeDays('0');
+    setFirstChargeEligibleDate(sub?.firstChargeEligibleAt?.fortalezaDate || '');
+    setNextDueDate(sub?.nextDueAt?.fortalezaDate || '');
+    setBillingDueDay(sub?.billingDueDay != null ? String(sub.billingDueDay) : '');
+    setPaymentTermDays(String(sub?.paymentTermDays ?? 0));
+    setNextEmissionDate(sub?.nextEmissionAt?.fortalezaDate || '');
+    setGraceDays(String(sub?.graceDays ?? 5));
+    setPreview(null);
+  }, []);
+
+  const loadDetail = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await superAdminFetch(
+        `/api/super-admin/billing/restaurants/${encodeURIComponent(String(restaurantId))}/subscription`,
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) throw new Error(data?.detail || 'Falha ao carregar dados da assinatura.');
+      setDetail(data);
+      hydrateForm(data);
+    } catch (err) {
+      setError(superAdminErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [hydrateForm, restaurantId]);
+
+  useEffect(() => {
+    void loadDetail();
+  }, [loadDetail]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy, onClose]);
+
+  const buildPayload = () => ({
+    plan,
+    is_founder: isFounder,
+    billing_cycle: billingCycle,
+    provider,
+    payment_method_type: paymentMethod,
+    status,
+    onboarding_completed_date: onboardingDate || null,
+    trial_started_date: trialStartedDate || null,
+    last_free_day: lastFreeDay || null,
+    extend_free_days: Number(extendFreeDays) || 0,
+    first_charge_eligible_date: firstChargeEligibleDate || null,
+    next_due_date: nextDueDate || null,
+    billing_due_day: billingDueDay ? Number(billingDueDay) : null,
+    payment_term_days: Number(paymentTermDays) || 0,
+    next_emission_date: nextEmissionDate || null,
+    grace_days: Number(graceDays) || 0,
+    sync_open_invoice_due_date: syncOpenInvoiceDueDate,
+    reason: reason.trim(),
+  });
+
+  const invalidatePreview = () => {
+    setPreview(null);
+  };
+
+  const runPreview = async () => {
+    setBusy(true);
+    setError('');
+    setFeedback('');
+    try {
+      const res = await superAdminFetch(
+        `/api/super-admin/billing/restaurants/${encodeURIComponent(String(restaurantId))}/subscription/preview`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(buildPayload()),
+        },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) throw new Error(data?.detail || 'Falha ao pré-visualizar impacto.');
+      setPreview(data);
+    } catch (err) {
+      setError(superAdminErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const applyConfig = async () => {
+    if (!preview) {
+      setError('Execute a pré-visualização antes de aplicar alterações.');
+      return;
+    }
+    if (reason.trim().length < 5) {
+      setError('Informe um motivo auditável com pelo menos 5 caracteres.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setFeedback('');
+    try {
+      const res = await superAdminFetch(
+        `/api/super-admin/billing/restaurants/${encodeURIComponent(String(restaurantId))}/subscription`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(buildPayload()),
+        },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) throw new Error(data?.detail || 'Não foi possível salvar a assinatura.');
+      if (data.detail) {
+        setDetail(data.detail);
+        hydrateForm(data.detail);
+      } else {
+        await loadDetail();
+      }
+      setReason('');
+      setFeedback('Assinatura atualizada e registrada na auditoria.');
+      onUpdated?.();
+    } catch (err) {
+      setError(superAdminErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const emitInvoice = async () => {
+    if (reason.trim().length < 5) {
+      setError('Informe um motivo auditável (mín. 5 caracteres) para emitir cobrança.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setFeedback('');
+    try {
+      const res = await superAdminFetch(
+        `/api/super-admin/billing/restaurants/${encodeURIComponent(String(restaurantId))}/subscription/emit-invoice`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ force_early: forceEarlyEmit, reason: reason.trim() }),
+        },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.detail || 'Falha ao emitir cobrança elegível.');
+      setFeedback(`Cobrança processada (${data?.status || 'emitida'}).`);
+      setReason('');
+      await loadDetail();
+      onUpdated?.();
+    } catch (err) {
+      setError(superAdminErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancelInvoice = async (invoiceId: string) => {
+    if (reason.trim().length < 5) {
+      setError('Preencha o campo de motivo (mín. 5 caracteres) antes de cancelar a fatura.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setFeedback('');
+    try {
+      const res = await superAdminFetch(
+        `/api/super-admin/billing/restaurants/${encodeURIComponent(String(restaurantId))}/invoices/${encodeURIComponent(invoiceId)}/cancel`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: reason.trim() }),
+        },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.detail || 'Não foi possível cancelar a fatura.');
+      setFeedback(
+        data?.providerDeleted
+          ? `Fatura ${invoiceId} cancelada e removida no Asaas.`
+          : `Fatura ${invoiceId} cancelada localmente.`,
+      );
+      setReason('');
+      await loadDetail();
+      onUpdated?.();
+    } catch (err) {
+      setError(superAdminErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reconcileInvoice = async (invoiceId: string) => {
+    setBusy(true);
+    setError('');
+    setFeedback('');
+    try {
+      const res = await superAdminFetch(
+        `/api/super-admin/billing/invoices/${encodeURIComponent(String(restaurantId))}/${encodeURIComponent(invoiceId)}/reconcile`,
+        { method: 'POST' },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.detail || 'Falha ao conciliar cobrança.');
+      setFeedback(`Conciliação concluída (${data?.status || 'ok'}).`);
+      await loadDetail();
+      onUpdated?.();
+    } catch (err) {
+      setError(superAdminErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const transitionLifecycle = async (action: 'suspend' | 'reactivate' | 'mark_past_due' | 'cancel') => {
+    if (reason.trim().length < 5) {
+      setError('Informe um motivo auditável (mín. 5 caracteres) para alterar o ciclo de vida.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setFeedback('');
+    try {
+      const res = await superAdminFetch(
+        `/api/super-admin/billing/restaurants/${encodeURIComponent(String(restaurantId))}/subscription/lifecycle`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action,
+            grace_days: Number(graceDays) || 5,
+            reason: reason.trim(),
+          }),
+        },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.detail || 'Falha ao atualizar ciclo de vida.');
+      if (data?.detail) {
+        setDetail(data.detail);
+        hydrateForm(data.detail);
+      } else {
+        await loadDetail();
+      }
+      setReason('');
+      setFeedback(`Ação '${action}' aplicada com trilha de auditoria.`);
+      onUpdated?.();
+    } catch (err) {
+      setError(superAdminErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sub = detail?.subscription;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Gerenciar assinatura #${restaurantId}`}
+      data-testid="super-admin-subscription-manager-modal"
+    >
+      <div className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-koma-border bg-koma-card p-4 sm:p-6 text-koma-foreground shadow-2xl space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-koma-border pb-3">
+          <div>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-koma-muted">
+              <CalendarClock className="h-3.5 w-3.5" /> Gestão Financeira · Fuso America/Fortaleza
+            </span>
+            <h2 className="font-display text-lg font-bold text-koma-foreground">
+              Assinatura #{restaurantId} · {detail?.restaurant.name || restaurantName || 'Restaurante'}
+            </h2>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={loading || busy}
+              onClick={() => void loadDetail()}
+              className="min-h-10 inline-flex items-center gap-1.5 rounded-lg border border-koma-border bg-koma-page px-3 text-xs font-semibold cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Recarregar
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onClose}
+              aria-label="Fechar gerenciador de assinatura"
+              className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-lg border border-koma-border bg-koma-page text-koma-muted hover:text-koma-foreground cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {error && (
+          <div role="alert" className="flex items-start gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-500">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
+        {feedback && (
+          <div role="status" className="flex items-start gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-600 dark:text-emerald-300">
+            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{feedback}</span>
+          </div>
+        )}
+
+        {loading && !detail ? (
+          <div className="py-10 text-center text-xs text-koma-muted">Carregando estado da assinatura…</div>
+        ) : detail && (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+              <div className="rounded-xl border border-koma-border bg-koma-page p-3">
+                <span className="block text-koma-muted">Condição Comercial</span>
+                <strong className="mt-1 block text-sm tabular-nums">
+                  {detail.resolvedPrice
+                    ? `${detail.resolvedPrice.planLabel} · ${formatCurrency(Number(detail.resolvedPrice.amount))}`
+                    : `${detail.restaurant.plan.toUpperCase()} (sem preço resolvido)`}
+                </strong>
+                <span className="mt-0.5 block text-[11px] text-koma-muted">
+                  Modo: {detail.restaurant.billingMode} · SaaS: {detail.restaurant.saasStatus}
+                </span>
+              </div>
+              <div className="rounded-xl border border-koma-border bg-koma-page p-3">
+                <span className="block text-koma-muted">Contrato Vinculado</span>
+                <strong className="mt-1 block font-mono text-xs">
+                  {detail.contract ? detail.contract.protocol : 'Sem aceite vinculado'}
+                </strong>
+                <span className="mt-0.5 block text-[11px] text-koma-muted">
+                  {detail.contract
+                    ? `${detail.contract.billingCycle} · ${formatCurrency(Number(detail.contract.billingAmount))}`
+                    : 'Emissão Asaas bloqueada sem contrato'}
+                </span>
+              </div>
+              <div className="rounded-xl border border-koma-border bg-koma-page p-3">
+                <span className="block text-koma-muted">Founders (Histórico)</span>
+                <strong className="mt-1 block text-sm tabular-nums">
+                  {detail.founders.isBeneficiary ? 'Beneficiário ativo' : 'Padrão'} · {detail.founders.usedHistoricalSlots}/{detail.founders.maxSlots} vagas
+                </strong>
+                <span className="mt-0.5 block text-[11px] text-koma-muted">
+                  Ativos: {detail.founders.activeSlots} · Mensalidade {formatCurrency(Number(detail.founders.monthlyPrice))}
+                </span>
+              </div>
+              <div className="rounded-xl border border-koma-border bg-koma-page p-3">
+                <span className="block text-koma-muted">Worker Automático</span>
+                <strong className="mt-1 block text-sm">
+                  {detail.workerReadiness.eligible ? 'Elegível agora' : 'Aguardando / Bloqueado'}
+                </strong>
+                <span className="mt-0.5 block text-[11px] text-koma-muted break-all">
+                  {detail.workerReadiness.reason}
+                </span>
+              </div>
+            </div>
+
+            {detail.priceConflict && (
+              <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-500">
+                <strong>Conflito de preço:</strong> {detail.priceConflict}
+              </div>
+            )}
+
+            {sub && (
+              <div className="rounded-xl border border-koma-border bg-koma-page p-3.5">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-koma-muted mb-2.5">
+                  Linha do tempo financeira (America/Fortaleza)
+                </h3>
+                <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5 text-xs tabular-nums">
+                  <div><span className="text-koma-muted block">Onboarding concluído</span><strong>{fmtDate(sub.onboardingCompletedAt)}</strong></div>
+                  <div><span className="text-koma-muted block">Início do trial</span><strong>{fmtDate(sub.trialStartedAt)}</strong></div>
+                  <div><span className="text-koma-muted block">Último dia grátis</span><strong>{fmtIsoDay(sub.lastFreeDay)}</strong></div>
+                  <div><span className="text-koma-muted block">1ª cobrança elegível</span><strong>{fmtDate(sub.firstChargeEligibleAt)}</strong></div>
+                  <div><span className="text-koma-muted block">Próxima emissão</span><strong>{fmtDate(sub.nextEmissionAt)}</strong></div>
+                  <div><span className="text-koma-muted block">Próximo vencimento</span><strong>{fmtDate(sub.nextDueAt)}</strong></div>
+                  <div><span className="text-koma-muted block">Ciclo atual</span><strong>{fmtDate(sub.currentPeriodStart)} – {fmtDate(sub.currentPeriodEnd)}</strong></div>
+                  <div><span className="text-koma-muted block">Dia âncora / Prazo</span><strong>Dia {sub.billingDueDay ?? '—'} · {sub.paymentTermDays}d</strong></div>
+                  <div><span className="text-koma-muted block">Carência / Tolerância</span><strong>{sub.graceDays}d · {fmtDate(sub.graceUntil)}</strong></div>
+                  <div><span className="text-koma-muted block">Último pagamento</span><strong>{fmtDate(sub.lastPaidAt)}</strong></div>
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-xl border border-koma-border bg-koma-page p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold">Configurar plano, datas, provedor e vencimento</h3>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isFounder}
+                    onChange={e => { setIsFounder(e.target.checked); invalidatePreview(); }}
+                  />
+                  Benefício KÔMA Founders (R$ 79,90 + adicionais)
+                </label>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Plano base</span>
+                  <select
+                    value={plan}
+                    onChange={e => { setPlan(e.target.value as 'pocket' | 'pro' | 'premium'); invalidatePreview(); }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  >
+                    <option value="pocket">Pocket</option>
+                    <option value="pro">Pro</option>
+                    <option value="premium">Premium</option>
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Ciclo</span>
+                  <select
+                    value={billingCycle}
+                    onChange={e => { setBillingCycle(e.target.value as 'monthly' | 'annual'); invalidatePreview(); }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  >
+                    <option value="monthly">Mensal</option>
+                    <option value="annual">Anual (10% desc.)</option>
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Provedor</span>
+                  <select
+                    value={provider}
+                    onChange={e => { setProvider(e.target.value as 'asaas' | 'mercado_pago' | 'manual_pix'); invalidatePreview(); }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  >
+                    <option value="asaas">Asaas</option>
+                    <option value="manual_pix">Pix manual</option>
+                    <option value="mercado_pago">Mercado Pago (legado)</option>
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Forma de pagamento</span>
+                  <select
+                    value={paymentMethod}
+                    onChange={e => { setPaymentMethod(e.target.value as typeof paymentMethod); invalidatePreview(); }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  >
+                    <option value="pix">Pix</option>
+                    <option value="pix_automatic">Pix Automático</option>
+                    <option value="credit_card">Cartão de crédito</option>
+                    <option value="boleto">Boleto</option>
+                    <option value="hosted_invoice">Fatura hospedada</option>
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Status da assinatura</span>
+                  <select
+                    value={status}
+                    onChange={e => { setStatus(e.target.value as typeof status); invalidatePreview(); }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  >
+                    <option value="onboarding">Onboarding (implantação)</option>
+                    <option value="trialing">Período grátis (trialing)</option>
+                    <option value="active">Ativa (active)</option>
+                    <option value="past_due">Inadimplente (past_due)</option>
+                    <option value="suspended">Suspensa (suspended)</option>
+                    <option value="canceled">Cancelada (canceled)</option>
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Onboarding concluído</span>
+                  <input
+                    type="date"
+                    value={onboardingDate}
+                    onChange={e => { setOnboardingDate(e.target.value); invalidatePreview(); }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Início do trial</span>
+                  <input
+                    type="date"
+                    value={trialStartedDate}
+                    onChange={e => { setTrialStartedDate(e.target.value); invalidatePreview(); }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Último dia grátis (inclusivo)</span>
+                  <input
+                    type="date"
+                    value={lastFreeDay}
+                    onChange={e => { setLastFreeDay(e.target.value); invalidatePreview(); }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Estender dias grátis (+dias)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={365}
+                    value={extendFreeDays}
+                    onChange={e => { setExtendFreeDays(e.target.value); invalidatePreview(); }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">1ª cobrança elegível em</span>
+                  <input
+                    type="date"
+                    value={firstChargeEligibleDate}
+                    onChange={e => { setFirstChargeEligibleDate(e.target.value); invalidatePreview(); }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Próximo vencimento</span>
+                  <input
+                    type="date"
+                    value={nextDueDate}
+                    onChange={e => { setNextDueDate(e.target.value); invalidatePreview(); }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Dia âncora de vencimento (1-31)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={31}
+                    placeholder="Auto"
+                    value={billingDueDay}
+                    onChange={e => { setBillingDueDay(e.target.value); invalidatePreview(); }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Prazo antes do venc. (dias)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={60}
+                    value={paymentTermDays}
+                    onChange={e => { setPaymentTermDays(e.target.value); invalidatePreview(); }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Próxima emissão automática</span>
+                  <input
+                    type="date"
+                    value={nextEmissionDate}
+                    onChange={e => { setNextEmissionDate(e.target.value); invalidatePreview(); }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Carência após vencimento (dias)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={60}
+                    value={graceDays}
+                    onChange={e => { setGraceDays(e.target.value); invalidatePreview(); }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={syncOpenInvoiceDueDate}
+                    onChange={e => { setSyncOpenInvoiceDueDate(e.target.checked); invalidatePreview(); }}
+                  />
+                  Sincronizar vencimento da fatura Asaas em aberto via API (PUT /payments)
+                </label>
+              </div>
+
+              <label className="block text-xs">
+                <span className="block text-koma-muted mb-1">Motivo auditável (obrigatório para salvar, emitir, cancelar ou suspender)</span>
+                <input
+                  type="text"
+                  minLength={5}
+                  value={reason}
+                  onChange={e => setReason(e.target.value)}
+                  placeholder="Ex.: Ajuste de vencimento acordado com o restaurante"
+                  className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-3"
+                />
+              </label>
+
+              {preview && (
+                <div
+                  data-testid="subscription-preview-box"
+                  className="rounded-xl border border-koma-border bg-koma-card p-3.5 text-xs space-y-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong>Pré-visualização do impacto</strong>
+                    <span className="font-semibold tabular-nums">
+                      Valor previsto: {formatCurrency(Number(preview.after.expectedAmount))} · Vencimento {fmtDate(preview.after.subscription.nextDueAt)}
+                    </span>
+                  </div>
+                  {preview.warnings.length > 0 && (
+                    <ul className="list-disc pl-5 text-amber-600 dark:text-amber-300 space-y-0.5">
+                      {preview.warnings.map((w, i) => <li key={i}>{w}</li>)}
+                    </ul>
+                  )}
+                  {preview.divergences.length > 0 && (
+                    <ul className="list-disc pl-5 text-rose-500 font-semibold space-y-0.5">
+                      {preview.divergences.map((d, i) => <li key={i}>{d}</li>)}
+                    </ul>
+                  )}
+                  {preview.after.invoiceSyncActions.length > 0 && (
+                    <p className="text-koma-muted">
+                      Sincronizará no Asaas:{' '}
+                      {preview.after.invoiceSyncActions
+                        .map(s => `${s.providerPaymentId} (${fmtIsoDay(s.oldDueDate)} -> ${fmtIsoDay(s.newDueDate)})`)
+                        .join(', ')}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void runPreview()}
+                  className="min-h-10 rounded-lg border border-koma-border bg-koma-card px-4 text-xs font-semibold hover:bg-koma-raised cursor-pointer"
+                >
+                  Pré-visualizar impacto
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !preview || !preview.canApply}
+                  onClick={() => void applyConfig()}
+                  className="min-h-10 rounded-lg px-4 text-xs font-bold cursor-pointer disabled:opacity-50"
+                  style={{ background: 'var(--koma-action-bg, #05c49d)', color: 'var(--koma-action-text, #071c17)' }}
+                >
+                  Aplicar alterações
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-koma-border bg-koma-page p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="flex items-center gap-1.5 text-sm font-bold">
+                    <FileText className="h-4 w-4" /> Faturas e emissão manual segura
+                  </h3>
+                  <p className="text-[11px] text-koma-muted">
+                    A emissão manual respeita dias grátis e elegibilidade; cancelamento sincroniza DELETE no Asaas apenas para cobranças não pagas.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={forceEarlyEmit}
+                      onChange={e => setForceEarlyEmit(e.target.checked)}
+                    />
+                    Antecipar pós-trial
+                  </label>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void emitInvoice()}
+                    className="min-h-10 rounded-lg border border-koma-border bg-koma-card px-3 font-semibold hover:bg-koma-raised cursor-pointer"
+                  >
+                    Emitir cobrança elegível
+                  </button>
+                </div>
+              </div>
+
+              {detail.invoices.length === 0 ? (
+                <p className="text-xs text-koma-muted">Nenhuma fatura registrada para este restaurante.</p>
+              ) : (
+                <div className="overflow-auto rounded-lg border border-koma-border bg-koma-card">
+                  <table className="w-full text-left text-xs tabular-nums">
+                    <thead className="bg-koma-page text-koma-muted">
+                      <tr>
+                        <th className="p-2">Período / Ref.</th>
+                        <th className="p-2">Status</th>
+                        <th className="p-2">Vencimento</th>
+                        <th className="p-2 text-right">Valor</th>
+                        <th className="p-2">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-koma-border">
+                      {detail.invoices.map(inv => (
+                        <tr key={inv.id}>
+                          <td className="p-2">
+                            <span className="font-semibold">{inv.period}</span>
+                            <span className="block font-mono text-[11px] text-koma-muted">
+                              {inv.provider || 'local'} {inv.providerPaymentId ? `· ${inv.providerPaymentId}` : ''}
+                            </span>
+                          </td>
+                          <td className="p-2">
+                            {inv.status}
+                            {inv.providerStatus ? ` (${inv.providerStatus})` : ''}
+                          </td>
+                          <td className="p-2">{fmtDate(inv.dueAt)}</td>
+                          <td className="p-2 text-right font-semibold">{formatCurrency(Number(inv.totalAmount))}</td>
+                          <td className="p-2 space-x-2 whitespace-nowrap">
+                            {inv.hostedInvoiceUrl && (
+                              <a
+                                href={inv.hostedInvoiceUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded border border-koma-border px-2 py-1 hover:bg-koma-raised"
+                              >
+                                Fatura <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
+                            {inv.provider === 'asaas' && inv.status !== 'paid' && inv.status !== 'canceled' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void reconcileInvoice(inv.id)}
+                                className="rounded border border-koma-border px-2 py-1 hover:bg-koma-raised cursor-pointer"
+                              >
+                                Conciliar
+                              </button>
+                            )}
+                            {inv.status === 'open' && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void cancelInvoice(inv.id)}
+                                className="rounded border border-rose-500/40 px-2 py-1 text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                              >
+                                Cancelar não paga
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-koma-border bg-koma-page p-3.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-koma-muted mr-1">Ciclo de vida:</span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void transitionLifecycle('reactivate')}
+                  className="min-h-9 inline-flex items-center gap-1 rounded-lg border border-koma-border bg-koma-card px-2.5 font-semibold cursor-pointer"
+                >
+                  <Play className="h-3.5 w-3.5" /> Reativar
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void transitionLifecycle('suspend')}
+                  className="min-h-9 inline-flex items-center gap-1 rounded-lg border border-amber-500/40 px-2.5 font-semibold text-amber-600 dark:text-amber-300 cursor-pointer"
+                >
+                  <Pause className="h-3.5 w-3.5" /> Suspender
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void transitionLifecycle('mark_past_due')}
+                  className="min-h-9 inline-flex items-center gap-1 rounded-lg border border-amber-500/40 px-2.5 font-semibold text-amber-600 dark:text-amber-300 cursor-pointer"
+                >
+                  <ShieldAlert className="h-3.5 w-3.5" /> Marcar inadimplente
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void transitionLifecycle('cancel')}
+                  className="min-h-9 inline-flex items-center gap-1 rounded-lg border border-rose-500/40 px-2.5 font-semibold text-rose-500 cursor-pointer"
+                >
+                  <Ban className="h-3.5 w-3.5" /> Cancelar assinatura
+                </button>
+              </div>
+              <span className="text-[11px] text-koma-muted">
+                Auditoria recente: {detail.auditLogs.length} registro(s)
+              </span>
+            </div>
+
+            {detail.auditLogs.length > 0 && (
+              <details className="text-xs">
+                <summary className="cursor-pointer font-semibold text-koma-muted">
+                  Histórico auditado da assinatura ({detail.auditLogs.length})
+                </summary>
+                <div className="mt-2 overflow-auto rounded-lg border border-koma-border bg-koma-page">
+                  <table className="w-full text-left text-xs">
+                    <thead className="text-koma-muted">
+                      <tr>
+                        <th className="p-2">Data</th>
+                        <th className="p-2">Ação</th>
+                        <th className="p-2">Ator</th>
+                        <th className="p-2">Motivo</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-koma-border">
+                      {detail.auditLogs.map(log => (
+                        <tr key={log.id}>
+                          <td className="p-2 whitespace-nowrap">{fmtDate(log.createdAt)}</td>
+                          <td className="p-2 font-mono">{log.action}</td>
+                          <td className="p-2">{log.actor}</td>
+                          <td className="p-2">{log.reason}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,6 +1,8 @@
 """Self-service subscription management, including the free-trial window."""
 import datetime as dt
 
+from zoneinfo import ZoneInfo
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from ..database import get_db
@@ -55,6 +57,18 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
         .order_by(DirectPixFeeInvoice.created_at.desc(), DirectPixFeeInvoice.period.desc())
         .first()
     )
+    fortaleza_tz = ZoneInfo('America/Fortaleza')
+    trial_end_utc = (
+        sub.trial_ends_at.replace(tzinfo=dt.timezone.utc)
+        if sub.trial_ends_at is not None and sub.trial_ends_at.tzinfo is None
+        else sub.trial_ends_at
+    )
+    last_free_day = (
+        (trial_end_utc - dt.timedelta(microseconds=1)).astimezone(fortaleza_tz).date().isoformat()
+        if trial_end_utc is not None
+        else None
+    )
+    next_due_at = sub.current_period_end or sub.trial_ends_at
     return {
         'subscription': {
             'status': 'onboarding' if trial_starts_after_setup else sub.status,
@@ -62,7 +76,17 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
             'billingCycle': sub.billing_cycle,
             'paymentMethodType': sub.payment_method_type,
             'paidUntil': sub.current_period_end,
+            'trialStartedAt': sub.trial_started_at,
             'trialEndsAt': sub.trial_ends_at,
+            'lastFreeDay': last_free_day,
+            'onboardingCompletedAt': getattr(sub, 'onboarding_completed_at', None),
+            'firstChargeEligibleAt': getattr(sub, 'first_charge_eligible_at', None),
+            'billingDueDay': getattr(sub, 'billing_due_day', None),
+            'paymentTermDays': int(getattr(sub, 'payment_term_days', 0) or 0),
+            'nextEmissionAt': getattr(sub, 'next_emission_at', None),
+            'graceDays': int(getattr(sub, 'grace_days', 5) if getattr(sub, 'grace_days', None) is not None else 5),
+            'nextDueAt': next_due_at,
+            'nextCycleStartAt': sub.current_period_start or sub.trial_ends_at,
             'graceUntil': sub.grace_until,
             'trialStartsAfterSetup': trial_starts_after_setup,
             'canCancel': (
@@ -81,6 +105,14 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
                     'provider': latest_invoice.provider,
                     'providerStatus': latest_invoice.provider_status,
                     'hostedInvoiceUrl': latest_invoice.hosted_invoice_url,
+                    'externalReference': latest_invoice.external_reference,
+                    'paymentMethodType': (
+                        latest_invoice.payment_payload.get('paymentMethodType')
+                        if isinstance(latest_invoice.payment_payload, dict)
+                        else None
+                    ) or sub.payment_method_type,
+                    'fees': str(latest_invoice.fees or 0),
+                    'subscriptionAmount': str(latest_invoice.subscription_amount or 0),
                     'amount': str(latest_invoice.fees + latest_invoice.subscription_amount),
                     'dueAt': latest_invoice.due_at,
                     'paidAt': latest_invoice.paid_at,
