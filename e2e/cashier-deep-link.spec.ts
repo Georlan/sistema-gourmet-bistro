@@ -194,14 +194,23 @@ async function loginQa(page: Page) {
 for (const [go, tab, subTab] of officialTargets) {
   test(`official link ${go} opens its canonical destination`, async ({ page }) => {
     await installLoginAndCashierRoutes(page);
-    await page.goto(`${OPERATIONAL_ORIGIN}/?go=${go}`);
+    await page.goto(`${OPERATIONAL_ORIGIN}/ir/${go}`);
+    await expect(page).toHaveURL(`${OPERATIONAL_ORIGIN}/ir/${go}`);
     await loginQa(page);
     await expect.poll(() => page.evaluate(() => [
       sessionStorage.getItem('koma_active_tab'),
       sessionStorage.getItem('koma_active_subtab'),
       sessionStorage.getItem('koma_pending_go'),
     ])).toEqual([tab, subTab, null]);
-    await expect(page).not.toHaveURL(/[?&]go=/);
+    await expect(page).toHaveURL(OPERATIONAL_ORIGIN + '/');
+    await page.goto(`${OPERATIONAL_ORIGIN}/?go=${go}`);
+    await expect.poll(() => page.evaluate(() => [
+      sessionStorage.getItem('koma_active_tab'),
+      sessionStorage.getItem('koma_active_subtab'),
+      sessionStorage.getItem('koma_pending_go'),
+    ])).toEqual([tab, subTab, null]);
+    await expect(page).toHaveURL(OPERATIONAL_ORIGIN + '/');
+    await expect(page.getByLabel('E-MAIL')).toHaveCount(0);
   });
 }
 

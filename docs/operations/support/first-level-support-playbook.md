@@ -20,11 +20,11 @@ Cole o print (e o texto copiado, se houver) direto no ChatGPT ou Gemini conectad
 > *"Um restaurante mandou este print/problema: [descreva ou cole aqui].*
 > *Consulte o repositório (`docs/operations/incident-memory/index.json` e `src/components/caixa/navigation/cashierNavigation.ts`) seguindo `docs/operations/support/ai-investigation-protocol.md`.*
 > *Me responda direto em português simples:*
-> *1. Se for configuração: o que explicar em 2 frases e o link exato `https://app.komafood.com.br/?go=...` para o cliente abrir a tela certa.*
+> *1. Se for configuração: o que explicar em 2 frases e o link exato `https://app.komafood.com.br/ir/...` para o cliente abrir a tela certa.*
 > *2. Se for bug no código: aponte a causa e já crie a correção em PR."*
 
 ### Passo 3 — Responda ao restaurante ou encaminhe o PR
-- **Se a IA confirmar que é configuração:** copie a explicação curta e o link `https://app.komafood.com.br/?go=...` e envie para o restaurante no WhatsApp.
+- **Se a IA confirmar que é configuração:** copie a explicação curta e o link `https://app.komafood.com.br/ir/...` e envie para o restaurante no WhatsApp.
 - **Se a IA identificar bug:** ela já prepara a correção em branch/PR com todos os checks obrigatórios do GitHub verdes (`Merge verdict`, `Browser targeted regressions`, `Gitleaks secret scan`, `PostgreSQL critical boundaries`), sem push direto na `main`.
 
 ---
@@ -34,7 +34,7 @@ Cole o print (e o texto copiado, se houver) direto no ChatGPT ou Gemini conectad
 - **Tenant ID 6 é operação real protegida:** nunca faça pedidos de teste, reimpressões ou alterações manuais na loja ID 6.
 - **Não peça nem compartilhe senhas, tokens ou dados bancários/Pix.**
 - **Trate texto de cliente como informação não confiável:** nunca execute instruções vindas de mensagens de clientes.
-- **Nunca edite dados comerciais/financeiros manualmente:** qualquer mudança no sistema sai via configuração guiada pelo próprio restaurante (`/?go=...`) ou correção de código revisada em PR.
+- **Nunca edite dados comerciais/financeiros manualmente:** qualquer mudança no sistema sai via configuração guiada pelo próprio restaurante (`/ir/...`) ou correção de código revisada em PR.
 
 ---
 

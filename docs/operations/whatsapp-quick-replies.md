@@ -4,7 +4,7 @@ Links contextuais oficiais para orientar restaurantes em 1 clique, sem depender 
 Prefira `https://app.komafood.com.br/ir/<destino>`. O destino fica no caminho até o login terminar, mesmo quando o app que abre o link descarta os parâmetros da URL. Links antigos `/?go=<destino>` continuam aceitos:
 - Se o usuário já estiver autenticado no PWA ou na aba, abre direto a tela correta.
 - Se não estiver autenticado, pede o login da conta do restaurante e direciona ao destino após entrar.
-- O parâmetro `?go=` nunca concede permissão nem troca de restaurante: o backend e o front aplicam cargo, plano e etapa de implantação da sessão autenticada.
+- O link nunca concede permissão nem troca de restaurante: o backend e o front aplicam cargo, plano e etapa de implantação da sessão autenticada.
 
 ---
 
@@ -55,6 +55,10 @@ Prefira `https://app.komafood.com.br/ir/<destino>`. O destino fica no caminho at
 ## 12. Pedidos e fila de atendimento
 > Para acompanhar pedidos recebidos (entrega, retirada e salão) no computador ou celular, acesse:
 > https://app.komafood.com.br/ir/vendas_pedidos
+
+## 13. Perfil e aparência do Cardápio Digital
+> Para editar as informações e a aparência da loja no cardápio digital, acesse:
+> https://app.komafood.com.br/ir/online_perfil
 
 ## Como orientar após o login
 - A sessão só é reaproveitada quando está disponível no contexto em que o link abriu. Uma nova aba, o navegador interno do WhatsApp e o PWA instalado podem ter sessões separadas. Se aparecer o login, entre na sua conta e selecione o restaurante autorizado quando o sistema pedir. O link não seleciona outra unidade.

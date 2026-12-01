@@ -166,11 +166,17 @@ test('resolveCurrentCashierNavigationId reverses canonical tab/subTab pairs dete
   assert.equal(resolveCurrentCashierNavigationId('financeiro', 'turno_atual'), 'caixa_turno_atual');
 });
 
-test('WhatsApp support quick link catalog uses only valid deep link IDs', () => {
-  assert.ok(WHATSAPP_SUPPORT_DEEP_LINKS.length >= 10);
+test('every official WhatsApp reply matches the canonical support path and has a valid legacy alias', () => {
+  const replies = readFileSync(new URL('../docs/operations/whatsapp-quick-replies.md', import.meta.url), 'utf8');
+  const documentedPaths = [...replies.matchAll(/https:\/\/app\.komafood\.com\.br(\/ir\/[a-z_]+)$/gm)]
+    .map((match) => match[1]).sort();
+  assert.deepEqual(documentedPaths, WHATSAPP_SUPPORT_DEEP_LINKS.map((entry) => entry.path).sort());
+  assert.equal(new Set(documentedPaths).size, documentedPaths.length);
   for (const entry of WHATSAPP_SUPPORT_DEEP_LINKS) {
     assert.equal(isValidDeepLinkId(entry.id), true, `${entry.id} must be valid`);
-    assert.equal(entry.path, `/?go=${entry.id}`);
+    assert.equal(entry.path, `/ir/${entry.id}`);
+    assert.equal(parseSupportPath(entry.path), entry.id);
+    assert.equal(parseDeepLinkGoParam(`?go=${entry.id}`), entry.id);
     assert.ok(getDeepLinkCatalogEntry(entry.id));
   }
 });
