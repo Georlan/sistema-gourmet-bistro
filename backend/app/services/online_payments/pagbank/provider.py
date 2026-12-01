@@ -239,7 +239,9 @@ class PagBankProvider:
                   'DECLINED': 'rejected', 'CANCELED': 'cancelled'}.get(charge.get('status'), 'pending')
         summary = amount.get('summary') or {}
         if status == 'approved' and 'paid' in summary and summary['paid'] != amount['value']:
-            raise PagBankError('PagBank não confirmou o valor integral do Pix.')
+            raise PagBankError(
+                'PagBank não confirmou o valor integral do Pix.', reason='paid_amount_mismatch',
+            )
         if summary.get('refunded', 0) >= amount['value']:
             status = 'refunded'
         expiry = charge.get('payment_method', {}).get('pix', {}).get('expiration_date')

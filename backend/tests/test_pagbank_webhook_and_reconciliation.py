@@ -391,7 +391,7 @@ def test_webhook_returns_503_for_uncommitted_intent(monkeypatch):
         db.close()
 
 
-def test_autonomous_reconciliation_worker_sweep(monkeypatch):
+def test_autonomous_reconciliation_worker_sweep(monkeypatch, caplog):
     """Testa que o worker de reconciliação varre intents pendentes de tenants ativos com segurança."""
     rid = 9973
     monkeypatch.setenv("ONLINE_PAYMENT_RECONCILIATION_TENANT_IDS", str(rid))
@@ -471,7 +471,6 @@ def test_autonomous_reconciliation_worker_sweep(monkeypatch):
             external_reference="intent-worker-sweep",
             qr_code="pix-qr",
         )
-        monkeypatch.setattr(PagBankProvider, "get_payment", lambda self, pid: fake_payment)
 
         # Mock discover_active_tenant_ids to return our test tenant
         monkeypatch.setattr(
@@ -479,12 +478,29 @@ def test_autonomous_reconciliation_worker_sweep(monkeypatch):
             lambda session: [rid],
         )
 
+        from dataclasses import replace
+
+        wrong_order = replace(fake_payment, external_id="ORDE_DIFFERENT")
+        monkeypatch.setattr(PagBankProvider, "get_payment", lambda self, pid: wrong_order)
+        for _ in range(2):
+            assert reconcile_pending_intents(max_per_tenant=5) == 0
+            db.refresh(intent)
+            db.refresh(comanda)
+            assert intent.pagamento_id is None
+            assert comanda.online_payment_status == "pending"
+            assert "Divergência financeira" in intent.last_error
+            intent.reconciliation_attempted_at = None
+            db.commit()
+
+        assert caplog.text.count("PAGBANK_RECONCILIATION_DIVERGENCE") == 1
+        monkeypatch.setattr(PagBankProvider, "get_payment", lambda self, pid: fake_payment)
         reconciled_count = reconcile_pending_intents(max_per_tenant=5)
         assert reconciled_count == 1
 
         db.refresh(intent)
         db.refresh(comanda)
         assert intent.status == "approved"
+        assert intent.last_error is None
         assert comanda.online_payment_status == "approved"
 
     finally:
@@ -507,7 +523,7 @@ def test_autonomous_reconciliation_is_disabled_without_tenant_opt_in(monkeypatch
     assert worker.reconcile_pending_intents() == 0
 
 
-def test_pagbank_ecdsa_signature_rejects_changed_raw_body():
+def test_pagbank_ecdsa_signature_rejects_changed_raw_body(monkeypatch):
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
 
@@ -532,6 +548,23 @@ def test_pagbank_ecdsa_signature_rejects_changed_raw_body():
         public_key_b64=public_key,
     )
 
+    from app.routes import pagbank_payments
+
+    def verify_forwarded(_account_id, _payment_id, raw, legacy, _tasks, _db, *, payload_signature, **_):
+        assert legacy == ""
+        return {"authenticated": verify_pagbank_signature(
+            raw_body=raw, payload_signature=payload_signature, public_key_b64=public_key,
+        )}
+
+    monkeypatch.setattr(pagbank_payments, "_process_webhook", verify_forwarded)
+    with TestClient(app, base_url="https://testserver") as client:
+        response = client.post(
+            "/payments/webhooks/pagbank/test-account",
+            content=original,
+            headers=[("x-payload-signature", "!malformed!"), ("x-payload-signature", signature)],
+        )
+    assert response.status_code == 200
+    assert response.json() == {"authenticated": True}
 
 
 def test_autonomous_worker_rotates_across_tenants_without_touching_unlisted_store(monkeypatch):

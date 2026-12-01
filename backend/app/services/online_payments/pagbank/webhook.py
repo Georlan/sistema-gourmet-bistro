@@ -117,29 +117,31 @@ def verify_pagbank_signature(
                 if hmac.compare_digest(sig, expected):
                     return True
 
-    # 2. Validação via header x-payload-signature (ECDSA com SHA-256)
     if payload_signature and public_key_b64:
+        from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.serialization import load_der_public_key, load_pem_public_key
+
         try:
-            from cryptography.hazmat.primitives import hashes
-            from cryptography.hazmat.primitives.asymmetric import ec
-            from cryptography.hazmat.primitives.serialization import load_der_public_key, load_pem_public_key
-
-            key_clean = public_key_b64.strip()
-            key_bytes = base64.b64decode(key_clean, validate=True)
-            try:
-                public_key = load_der_public_key(key_bytes)
-            except Exception:
+            key_bytes = base64.b64decode(public_key_b64.strip(), validate=True)
+            if key_bytes.startswith(b"-----BEGIN "):
                 public_key = load_pem_public_key(key_bytes)
+            else:
+                public_key = load_der_public_key(key_bytes)
+        except (ValueError, UnsupportedAlgorithm):
+            logger.warning("Chave pública de webhook PagBank inválida")
+            return False
+        if not isinstance(public_key, ec.EllipticCurvePublicKey):
+            logger.warning("Chave pública de webhook PagBank não é ECDSA")
+            return False
 
-            signatures = [s.strip() for s in payload_signature.split(",") if s.strip()]
-            for s in signatures:
-                sig_bytes = base64.b64decode(s, validate=True)
-                try:
-                    public_key.verify(sig_bytes, raw_body, ec.ECDSA(hashes.SHA256()))
-                    return True
-                except Exception:
-                    pass
-        except Exception:
-            logger.warning("Falha ao verificar assinatura assimétrica x-payload-signature PagBank", exc_info=True)
+        for signature in payload_signature.split(","):
+            try:
+                signature_bytes = base64.b64decode(signature.strip(), validate=True)
+                public_key.verify(signature_bytes, raw_body, ec.ECDSA(hashes.SHA256()))
+                return True
+            except (ValueError, InvalidSignature):
+                continue
 
     return False
