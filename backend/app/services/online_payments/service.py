@@ -634,9 +634,16 @@ class OnlinePaymentService:
             if item.status != "cancelado":
                 item.pago = True
 
-        # O Pix quitado entra em Novos pedidos sem executar o aceite operacional.
         if approval_effects_applied and not was_released_unpaid:
             cls.publish_order_in_session(db, intent=locked_intent, comanda=comanda)
+            # A quitação não muda o estado por conta própria: reutiliza a
+            # política operacional do restaurante, só na primeira aprovação.
+            from ..online_order_control import auto_accept_online_order_if_enabled
+
+            auto_accept_online_order_if_enabled(
+                db, restaurante_id=account.restaurante_id, comanda=comanda,
+                operator_user_id=getattr(comanda, "garcom_id", None),
+            )
 
         return locked_intent, approval_effects_applied
 
