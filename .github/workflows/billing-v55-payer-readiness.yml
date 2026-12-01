@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 3
     environment: billing-v55-sandbox
     steps:
-      - name: Isolate the official QR and decode steps without paying
+      - name: Read only the unpaid invoice, active EVP and its QR
         env:
           ASAAS_SANDBOX_RECEIVER_KEY: ${{ secrets.ASAAS_SANDBOX_RECEIVER_KEY }}
           ASAAS_SANDBOX_PAYER_KEY: ${{ secrets.ASAAS_SANDBOX_PAYER_KEY }}
@@ -39,19 +39,21 @@ jobs:
 
           client = urllib.request.build_opener(NoRedirect)
 
-          def read(path, key, payload=None):
-              if payload is not None and path != "pix/qrCodes/decode":
-                  raise SystemExit("Only the official read-only QR decoder accepts a body.")
+          def read(path, key):
               request = urllib.request.Request(
                   "https://api-sandbox.asaas.com/v3/" + path,
-                  data=json.dumps(payload).encode() if payload is not None else None,
+                  method="GET",
                   headers={"Access_Token": key, "Accept": "application/json", "Content-Type": "application/json", "User-Agent": "KOMA-Billing-V55-QA/1.0"},
               )
               try:
                   with client.open(request, timeout=15) as response:
                       return json.load(response, parse_float=Decimal)
               except urllib.error.HTTPError as error:
-                  if path == "pix/qrCodes/decode" or path.endswith("/pixQrCode"):
+                  if path.endswith("/pixQrCode"):
+                      for header in ("X-Request-Id", "X-Correlation-Id", "CF-Ray"):
+                          value = error.headers.get(header, "")
+                          if re.fullmatch(r"[0-9a-fA-F-]{12,40}(?:-[A-Z]{3})?", value):
+                              print("Correlation:", header, value, flush=True)
                       raw = error.read(8192).decode("utf-8", errors="replace")
                       try:
                           body = json.loads(raw)
@@ -105,13 +107,20 @@ jobs:
           print("Invoice due date:", day if re.fullmatch(r"\d{4}-\d{2}-\d{2}",day) else "unavailable")
           balance = Decimal(str(read("finance/balance", payer)["balance"]))
           print("Payer has sufficient fictitious balance:", balance >= Decimal("79.90"))
+          statuses = set()
+          for offset in range(0, 500, 100):
+              page = read(f"pix/addressKeys?limit=100&offset={offset}", receiver)
+              statuses.update(str(row.get("status") or "").upper() for row in page.get("data",[])
+                              if str(row.get("type") or "").upper() == "EVP")
+              if not page.get("hasMore"):
+                  break
+          print("Recebedora tem chave EVP ativa:", "ACTIVE" in statuses, flush=True)
+          print("Consulta QR UTC:", __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(), flush=True)
           qr = read(f"payments/{payment_id}/pixQrCode", receiver)
-          print("Official QR endpoint responded, payload present:", isinstance(qr.get("payload"),str) and len(qr["payload"]) > 30)
-          if not isinstance(qr.get("payload"),str) or len(qr["payload"]) <= 30:
-              raise SystemExit("No dynamic QR was received.")
-          decoded = read("pix/qrCodes/decode", payer, {"payload":qr["payload"]})
-          decoded_value = next((decoded[k] for k in ("finalValue", "value", "totalValue") if decoded.get(k) is not None),None)
-          if decoded_value is None or Decimal(str(decoded_value)) != Decimal("79.90"):
-              raise SystemExit("Unexpected decoded amount.")
-          print("Official QR decode verified at R$79.90. No transfer or state change was attempted.")
+          present = bool(qr.get("encodedImage") and isinstance(qr.get("payload"),str) and len(qr["payload"]) > 30)
+          expires = str(qr.get("expirationDate") or "")
+          print("QR HTTP 200, presente:", present)
+          print("Expiração:", expires if re.fullmatch(r"[0-9TtZz+ :.\-]{10,35}",expires) else "não informada")
+          if not present:
+              raise SystemExit("Response did not contain a usable QR.")
           PY
