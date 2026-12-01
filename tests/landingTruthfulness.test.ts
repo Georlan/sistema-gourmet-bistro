@@ -53,7 +53,9 @@ test('plan cards expose limitations and a canonical feature comparison without d
   assert.match(plans, /7 DIAS GRÁTIS APÓS A CONFIGURAÇÃO INICIAL/);
   assert.match(plans, /0% DE COMISSÃO KÔMA NOS PEDIDOS PRÓPRIOS/);
   assert.match(plans, /Implantação padrão gratuita/);
-  assert.match(plans, /Tarifas de pagamento de terceiros são cobradas à parte/);
+  assert.match(plans, /Esses valores são da assinatura KÔMA\./);
+  assert.match(plans, /Confira o total e as formas de pagar antes do aceite\./);
+  assert.match(plans, /tarifas do provedor dos pedidos do restaurante são separadas/i);
   assert.ok(pocket?.limitations.includes('Sem KDS dedicado e impressão automática (adicional em preparação)'));
   assert.ok(pocket?.limitations.includes('Sem aplicativo do entregador'));
 });

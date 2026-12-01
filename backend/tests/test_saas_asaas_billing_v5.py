@@ -22,6 +22,7 @@ from app.models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog, Usu
 from app.routes import super_admin_finance
 from app.saas_billing_models import SaaSBillingSetup, SaaSCommercialGrant, SaaSSubscription
 from app.security import create_access_token
+from app.services import saas_asaas_billing
 from app.services.billing_service import FounderPriceConflictError, resolve_tenant_subscription_price
 from app.services.direct_pix_billing import billing_summary, new_sales_allowed
 from app.services.saas_asaas import SaasAsaasError, SaasAsaasService
@@ -707,11 +708,28 @@ def test_partial_asaas_refunds_use_only_new_verified_completed_amounts(db):
     assert all(row.received_at and row.fee_amount is None and row.net_amount is None for row in entries)
 
 
-def test_full_refund_posts_only_remaining_credited_cash_and_preserves_original_period(db, monkeypatch):
+@pytest.mark.parametrize(("refund_at_utc", "refund_period"), [
+    pytest.param("2026-12-01T02:59:59+00:00", "2026-11", id="before-billing-midnight"),
+    pytest.param("2026-12-01T03:00:00+00:00", "2026-12", id="at-billing-midnight"),
+])
+def test_full_refund_posts_only_remaining_credited_cash_and_preserves_original_period(
+    db, monkeypatch, refund_at_utc, refund_period,
+):
     fake = FakeAsaasBackend()
     svc = fake.service()
-    now = dt.datetime.now(dt.timezone.utc)
-    original_period = (now.replace(day=1) - dt.timedelta(days=12)).strftime("%Y-%m")
+    refund_at = dt.datetime.fromisoformat(refund_at_utc)
+
+    class RefundClock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return refund_at.astimezone(tz) if tz else refund_at.astimezone().replace(tzinfo=None)
+
+    # Freeze only the billing module clock. UTC has already crossed into December
+    # at both instants, but the refund ledger follows America/Sao_Paulo.
+    monkeypatch.setattr(saas_asaas_billing, "dt", SimpleNamespace(
+        datetime=RefundClock, date=dt.date, timedelta=dt.timedelta, timezone=dt.timezone,
+    ))
+    original_period = "2026-10"
     due = dt.datetime.fromisoformat(f"{original_period}-02T12:00:00+00:00")
     charge = _new_refund_test_charge(db, due=due, svc=svc)
     payment = fake.payments[charge["paymentId"]]
@@ -743,10 +761,7 @@ def test_full_refund_posts_only_remaining_credited_cash_and_preserves_original_p
 
     entries = db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).all()
     assert sorted(row.gross_amount for row in entries) == [Decimal("20.00"), Decimal("59.90")]
-    refund_periods = {row.competence_period for row in entries}
-    assert len(refund_periods) == 1
-    refund_period = refund_periods.pop()
-    assert refund_period > original_period
+    assert {row.competence_period for row in entries} == {refund_period}
     monkeypatch.setattr(super_admin_finance, "_discover_restaurant_ids", lambda _db: [TENANT_ID])
     original = super_admin_finance._build_finance_snapshot(db, original_period)
     assert original["received"] == "79.90"
