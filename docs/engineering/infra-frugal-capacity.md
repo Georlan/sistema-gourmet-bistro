@@ -118,3 +118,31 @@ pode executar a limpeza legada na inicialização. Não apagar filas nem fazer r
 ## Atualização B11 (24/11/2026) — Scale & Efficiency Engine
 
 O estudo completo de capacidade 1/10/100 restaurantes, benchmarks reproduzíveis em PostgreSQL 17 (`RTT=0ms` e `RTT=25ms`, BEFORE vs AFTER), otimizações integradas (PRs `#1475`, `#1478`, `#1479`, `#1480`, `#1481`), modelagem FinOps 2026 e matriz de gatilhos objetivos de upgrade está consolidado em [`b11-scale-efficiency-engine.md`](./b11-scale-efficiency-engine.md) e reproduzível via `backend/scripts/benchmark_b11_scale_1_10_100.py`.
+
+## Checkpoint B11 (01/12/2026) — custo Railway e independência da Evolution
+
+**Observado, não homologado para corte.** No ciclo 10/11–10/12, o workspace mostrava US$ 4,23 usados, dos quais US$ 3,94 em RAM, e US$ 5,93 de projeção, ante US$ 5,92 no ciclo anterior. O projeto de produção somava US$ 4,17. Evolution API (US$ 1,60), seu Postgres (US$ 0,56) e seu Redis (US$ 0,16) somavam cerca de US$ 2,31 antes de arredondar os totais exibidos. Esse é custo bruto atribuído, não economia líquida nem garantia de fatura abaixo do piso Hobby. O Supabase continua sendo o banco autoritativo do KÔMA; seu [backup diário](./infra-contract.md) não pertence ao conjunto a aposentar.
+
+### 1. Separar o custo permanente de um pico de implantação
+
+- O gráfico de sete dias mostrou Evolution em torno de 200 MB e picos no backend. Nove deploys não ignorados do backend envolveram oito SHAs em 01/12. O SHA `94108215` gerou duas implantações às 14h27min54s / 14h28min24s BRT. O GitHub registrou uma só rodada de workflows de push desse SHA; o smoke faz verificações GET/OPTIONS, não deploy. A fonte Railway observada é GitHub `main`, raiz `/backend`, watch pattern `/backend/**`. Os logs mostram `SIGTERM` e troca de contêiner perto dos deploys, sem evidência de OOM no recorte. Origem da duplicata ainda não demonstrada.
+- Antes de mudar o gatilho, reconciliar deploy ID, origem de atividade e entrega do GitHub App para as duas implantações. Manter um único dono do deploy automático; intervenção manual só para recuperação documentada. Validar que um merge com mudança de backend gera uma única implantação e que um merge apenas de documentação não gera implantação do backend. Não mexer em réplicas, overlap de corte ou proteções de branch sem evidência e revisão.
+- Comparar RAM fora da troca de containers, p95 sob carga e tendência contínua com o mesmo perfil de execução. Rodar o benchmark B11 já existente em PG17 descartável (1/10/100, com RTT de 25 ms); medir p95 de pedido e da impressão, erros, espera no pool e idade da outbox. Não mudar pool, réplicas ou plano apenas pelo gráfico ou pela projeção de gastos.
+
+### 2. Tornar a Evolution opcional preservando os fluxos de negócio
+
+| Fluxo | Substituição candidata | Gate antes da retirada |
+| --- | --- | --- |
+| Avisos de novo pedido ao operador | Alertas internos, som e push do KÔMA, preservando fila e impressão. | Medir entrega/tempo percebido com Caixa aberto, em segundo plano e desconectado; sem mutações no ID 6. |
+| Status de retirada/entrega ao consumidor | Rastreamento e chat nativos, com link da comanda; manter compartilhamento manual. | Simular recibo, Pix, atualização de status, reconnect e falha do canal; não tornar login obrigatório por causa do canal. |
+| Verificação de telefone e avisos de conta | Manter somente onde a verificação é requisito; escolher e validar um transporte substituto antes de remover. | Não confundir telefone informado com titularidade; preservar expiração, tentativas e recuperação, ou comprovar zero dependência. |
+| Remetente central, campanhas, conexões e diagnósticos | Inventariar o que tem uso real; manter separado dos pedidos e adiar um novo provedor até existir necessidade. | Comparar flags efetivas, contagens agregadas de tarefas enfileiradas/aceitas/pendentes e funções que ainda chamam o provedor. HTTP 2xx de envio não é entrega. |
+
+Reutilizar rotas e tarefas canônicas: `central_whatsapp`, `customer_whatsapp_dispatch`, `whatsapp.py` e `IntegrationOutbox`. Não criar segunda fila nem serviço de gateway por restaurante. A flag geral de automação não prova ausência de consumidores: a verificação de telefone tem controle próprio e existem controles separados para avisos centrais e avisos ao cliente. Preservar tenant, opt-in, opt-out, ausência de duplicidade e sem reenvio automático após resultado incerto. O fallback não deve alternar provedor silenciosamente nem transformar indisponibilidade de WhatsApp em falha do pedido.
+
+### 3. Sequência reversível de retirada (proposta; sem ativação nesta entrega)
+
+1. Ler atividade agregada por finalidade e confirmar quais fluxos/lojas usam WhatsApp hoje. Congelar a baseline e definir escopo do piloto com o fundador. Sem Meta ou outro fornecedor pago por padrão.
+2. Testar em QA a operação completa com o transporte indisponível; verificar filas, rastreamento, push/alertas, impressão, verificação, status e ausência de chamadas fora do escopo autorizado. Validar o caminho que substitui cada função real antes de reduzir cobertura.
+3. Com autorização própria, desativar novos envios no escopo do piloto, manter processamento canônico e tratar pendências existentes sem replay de aceitações incertas. Medir operação, latência e fallback durante janelas representativas. Confirmar backup/restauração dos dados que precisem ser preservados, separado do backup Supabase.
+4. Só após provar independência operacional, parar reversivelmente a Evolution. Postgres/Redis auxiliares exigem confirmação de consumidores e autorização específica; não apagar volumes, backups nem dados. Voltar ao transporte anterior se uma função essencial falhar, revalidando identidade do remetente, limites e idade das mensagens antes de retomar; nunca reenviar a fila indiscriminadamente.
