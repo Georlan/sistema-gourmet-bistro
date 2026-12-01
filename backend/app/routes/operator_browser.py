@@ -12,14 +12,14 @@ from time import time
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..database import TenantSession, engine, get_db, tenant_session_scope
 from ..schemas import LoginRequest
 from ..security import _authenticated_user_from_token, create_access_token, get_user_token_version
-from ..services.operator_browser_registry import locked_grants
+from ..services.operator_browser_registry import locked_grant
 from .auth import _login_user_payload, login
 
 router = APIRouter(prefix="/api/operator-browser", include_in_schema=False)
@@ -27,7 +27,6 @@ COOKIE = "__Host-koma-operator-browser"
 ORIGIN = "https://app.komafood.com.br"
 ALLOWED_ROLES = frozenset({"caixa", "gerente", "admin"})
 GRANT_SECONDS = 7 * 86400
-MAX_BROWSER_ACCOUNTS = 4
 COOKIE_VALUE = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 
 
@@ -64,9 +63,8 @@ class BrowserLogin(LoginRequest):
     remember_browser: bool = False
 
 
-class Choice(BaseModel):
+class ResumeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    choice: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{16}$")
 
 
 def live_user(db: Session, grant: tuple, allowed: frozenset[int]) -> dict | None:
@@ -112,61 +110,43 @@ def browser_login(data: BrowserLogin, request: Request, response: Response,
         version = get_user_token_version(db, user_id=u["id"], restaurante_id=u["restaurante_id"])
     if version != issued_version:
         return {**result, "browser_remembered": False}
-    with locked_grants(engine, digest) as (grants, target, _conn):
+    with locked_grant(engine, digest) as (grant, _conn):
         if not data.remember_browser or u["restaurante_id"] not in allowed or u["role"] not in ALLOWED_ROLES:
-            grants.clear()
-            target[0] = None
+            grant.identity = None
             set_cookie(response, None)
             return result
-        for handle in [h for h, g in grants.items() if g[3] <= time() or g[1] not in allowed]:
-            del grants[handle]
-        # Do not allow an unrecognized browser-supplied value to become trusted.
-        raw = raw if grants and digest else secrets.token_urlsafe(32)
-        for handle in [h for h, g in grants.items() if g[:2] == (u["id"], u["restaurante_id"])]:
-            del grants[handle]
-        if len(grants) >= MAX_BROWSER_ACCOUNTS:
-            # Do not choose a tenant by evicting some other remembered account.
-            return {**result, "browser_remembered": False}
-        grants[secrets.token_urlsafe(12)] = (u["id"], u["restaurante_id"], version, time() + GRANT_SECONDS)
-        target[0] = cookie_hash(raw)
+        # Keep a known browser family stable so an explicit logout can still
+        # revoke it while the operator signs into another account.
+        raw = raw if grant.identity and grant.identity[3] > time() else secrets.token_urlsafe(32)
+        grant.browser_hash = cookie_hash(raw)
+        grant.identity = (u["id"], u["restaurante_id"], version, time() + GRANT_SECONDS)
         set_cookie(response, raw)
-        # Browser login has canonical LoginResponse fields plus this opt-in outcome.
         return {**result, "browser_remembered": True}
 
 
 @router.post("/resume")
-def browser_resume(data: Choice, request: Request, response: Response,
+def browser_resume(data: ResumeRequest, request: Request, response: Response,
                    allowed: frozenset[int] = Depends(pilot_tenants)):
     response.headers["Cache-Control"] = "no-store"
     digest = cookie_hash(request.cookies.get(COOKIE))
     if digest is None:
         return {"kind": "login"}
-    with locked_grants(engine, digest) as (grants, _, conn), TenantSession(
+    with locked_grant(engine, digest) as (grant, conn), TenantSession(
         bind=conn, restaurante_id=None, join_transaction_mode="create_savepoint"
     ) as db:
-        candidates = {}
-        for handle, grant in list(grants.items()):
-            user = live_user(db, grant, allowed)
-            if user:
-                candidates[handle] = user
-            else:
-                del grants[handle]
-        if not candidates:
+        identity = grant.identity
+        user = live_user(db, identity, allowed) if identity else None
+        if not user:
+            grant.identity = None
             set_cookie(response, None)
             return {"kind": "login"}
-        if data.choice is None and len(candidates) > 1:
-            return {"kind": "choose", "options": [
-                {"id": handle, "label": user["nome"], "tenantId": user["restaurante_id"]}
-                for handle, user in candidates.items()
-            ]}
-        selected = data.choice or next(iter(candidates))
-        if selected not in candidates:
-            return {"kind": "login"}
-        user, grant = candidates[selected], grants[selected]
-        remaining = int(grant[3] - time())
+        user_id, tenant_id, version, expiry = identity
+        remaining = int(expiry - time())
         if remaining <= 0:
+            grant.identity = None
+            set_cookie(response, None)
             return {"kind": "login"}
-        token = create_access_token(subject=grant[0], restaurante_id=grant[1], token_version=grant[2],
+        token = create_access_token(subject=user_id, restaurante_id=tenant_id, token_version=version,
                                     expires_delta=timedelta(seconds=min(12 * 3600, remaining)),
                                     extra_claims={"operator_browser": True})
         return {"kind": "session", "access_token": token, "usuario": user}
@@ -177,7 +157,6 @@ def browser_forget(request: Request, response: Response, _allowed=Depends(pilot_
     response.headers["Cache-Control"] = "no-store"
     digest = cookie_hash(request.cookies.get(COOKIE))
     if digest:
-        with locked_grants(engine, digest) as (grants, target, _conn):
-            grants.clear()
-            target[0] = None
+        with locked_grant(engine, digest) as (grant, _conn):
+            grant.identity = None
     set_cookie(response, None)

@@ -59,14 +59,15 @@ def test_first_party_browser_lifecycle_and_boundaries(monkeypatch):
     assert call("resume", {"restaurante_id": 99002}).status_code == 422
     assert remember(99002).json()["browser_remembered"] is True
     assert primary.cookies.get(COOKIE) == cookie
-    options = call("resume").json()
-    assert options["kind"] == "choose"
-    selected = next(o for o in options["options"] if o["tenantId"] == 99002)
-    assert call("resume", {"choice": selected["id"]}).json()["usuario"]["restaurante_id"] == 99002
+    assert call("resume").json()["usuario"]["restaurante_id"] == 99002
+    with engine.begin() as conn:
+        assert conn.execute(text("SELECT count(*) FROM koma_internal.operator_browser_grants")).scalar_one() == 1
     with SessionLocal(restaurante_id=99002) as db, tenant_session_scope(db, 99002):
         revoke_user_sessions(db, user_id="cash-99002", restaurante_id=99002)
         db.commit()
-    assert call("resume").json()["usuario"]["restaurante_id"] == 99001
+    # Revoking the current account must not switch back to a previous tenant.
+    assert call("resume").json()["kind"] == "login"
+    assert remember(99001).json()["browser_remembered"] is True
     assert call("forget").status_code == 204
     assert not primary.cookies.get(COOKIE)
     assert call("resume").json()["kind"] == "login"

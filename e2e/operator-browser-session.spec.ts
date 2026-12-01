@@ -117,7 +117,7 @@ const support = OPERATIONAL_ORIGIN + '/ir/online_pagamentos';
 async function enter(page: Page, id: number, remember: boolean) {
   await page.getByLabel('E-mail', { exact: true }).fill(`qa-${id}@example.test`);
   await page.getByLabel('Senha', { exact: true }).fill('browser-only-qa');
-  const rememberChoice = page.getByRole('checkbox', { name: /Lembrar neste navegador/ });
+  const rememberChoice = page.getByRole('checkbox', { name: /Lembrar esta conta neste navegador/ });
   await expect(rememberChoice).not.toBeChecked();
   if (remember) await rememberChoice.check();
   const loggedIn = page.waitForResponse(res => new URL(res.url()).pathname === '/api/operator-browser/login');
@@ -142,6 +142,14 @@ test('nuvem: nova aba retoma conta única, contexto separado pede login, e Sair 
   await installLoginAndCashierRoutes(newPage);
   await newPage.goto(support + '?restaurante_id=99002');
   await expectPayments(newPage, 99001);
+  const integrations = await context.newPage();
+  await installLoginAndCashierRoutes(integrations);
+  await integrations.goto(OPERATIONAL_ORIGIN + '/ir/config_integracoes');
+  await expect(integrations.getByRole('navigation', { name: 'Telas desta área' })
+    .getByRole('button', { name: 'Integrações', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(integrations.getByLabel('E-mail', { exact: true })).toHaveCount(0);
+  await expectPayments(newPage, 99001);
+  await integrations.close();
   const isolated = await browser.newContext();
   const isolatedPage = await isolated.newPage();
   await installLoginAndCashierRoutes(isolatedPage);
@@ -164,7 +172,7 @@ test('nuvem: nova aba retoma conta única, contexto separado pede login, e Sair 
   await expectPayments(page, 99001);
 });
 
-test('nuvem: duas contas pedem escolha e preservam a aba original', async ({ page, context }) => {
+test('nuvem: lembrar outra conta substitui só a preferência, sem trocar a aba original', async ({ page, context }) => {
   await installLoginAndCashierRoutes(page);
   await page.goto(support);
   await enter(page, 99001, true);
@@ -180,10 +188,8 @@ test('nuvem: duas contas pedem escolha e preservam a aba original', async ({ pag
   });
   const third = await context.newPage(); await installLoginAndCashierRoutes(third);
   await third.goto(support);
-  await expect(third.getByRole('heading', { name: 'Escolha a conta para continuar' })).toBeVisible();
-  await expect(third).toHaveURL(support);
-  await third.getByRole('button', {name: /unidade 99002/}).click();
   await expectPayments(third, 99002);
+  await expect(third.getByLabel('E-mail', { exact: true })).toHaveCount(0);
   await expectPayments(page, 99001);
 });
 

@@ -60,18 +60,15 @@ export default function UnifiedOperationalEntry() {
   const [rememberBrowser, setRememberBrowser] = useState(false);
   const [checkingBrowser, setCheckingBrowser] = useState(operatorBrowserSessionEnabled && !activePortal);
   const [browserEndpointEnabled, setBrowserEndpointEnabled] = useState(false);
-  const [browserChoices, setBrowserChoices] = useState<Array<{ id: string; label: string; tenantId: number }>>([]);
   const [browserError, setBrowserError] = useState('');
   const probe = useRef<Promise<unknown> | null>(null);
 
   function acceptBrowserResume(value: unknown) {
     if (!value || typeof value !== 'object') return;
-    const result = value as { kind?: string; options?: Array<{ id: string; label: string; tenantId: number }> };
+    const result = value as { kind?: string };
     if (result.kind === 'session') {
       const { token, user, destination } = parseStaffLogin(result);
       if (destination === 'caixa') saveOperatorSession(token, user);
-    } else if (result.kind === 'choose' && Array.isArray(result.options)) {
-      setBrowserChoices(result.options);
     }
   }
 
@@ -92,13 +89,6 @@ export default function UnifiedOperationalEntry() {
     });
     return () => { current = false; };
   }, [activePortal, checkingBrowser]);
-
-  async function chooseBrowserSession(id: string) {
-    // No tenant ID is taken from the link. The server resolves this fresh opaque choice.
-    setBrowserChoices([]);
-    try { acceptBrowserResume(await operatorBrowserSessionResume(id)); }
-    catch { setBrowserError('Não foi possível retomar a sessão neste navegador.'); }
-  }
 
   const loginRequest = useRef<AbortController | null>(null);
   useEffect(() => () => { loginRequest.current?.abort(); loginRequest.current = null; }, []);
@@ -268,17 +258,6 @@ export default function UnifiedOperationalEntry() {
   }
 
   if (checkingBrowser) return <KomaLoading label="Conferindo sessão…" />;
-  if (browserChoices.length) return (
-    <main className="p-5">
-      <h1>Escolha a conta para continuar</h1>
-      {browserChoices.map(choice => <button className="block p-3" key={choice.id} type="button"
-        onClick={() => void chooseBrowserSession(choice.id)}>{choice.label} · unidade {choice.tenantId}</button>)}
-      <button className="block p-3" type="button" onClick={() => void operatorBrowserSessionForget().then(ok => {
-        setBrowserChoices([]);
-        if (!ok) setBrowserError('Não foi possível esquecer as contas deste navegador.');
-      })}>Entrar com outra conta</button>
-    </main>
-  );
   return (
     <OperationalLogin
       portal="unified"

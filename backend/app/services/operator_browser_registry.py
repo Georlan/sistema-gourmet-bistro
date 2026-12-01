@@ -1,37 +1,38 @@
-"""Database control-plane for opaque browser trust, not operational access tokens."""
+"""Control-plane registry for a single remembered identity per browser."""
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 from sqlalchemy import text
 
 
+@dataclass
+class BrowserGrant:
+    browser_hash: bytes | None
+    # user, restaurant, canonical auth generation, absolute expiry
+    identity: tuple[str, int, int, float] | None
+
+
 @contextmanager
-def locked_grants(engine, browser_hash):
-    # Full digest remains the lookup key. The shorter lock identifier is for
-    # transaction coordination only and cannot grant access to another browser.
+def locked_grant(engine, browser_hash: bytes | None):
     with engine.begin() as conn:
-        loaded = {}
+        identity = None
         if browser_hash is not None:
             lock_id = int.from_bytes(browser_hash[:8], byteorder="big", signed=True)
             conn.execute(text("SELECT pg_advisory_xact_lock(:id)"), {"id": lock_id})
-            for row in conn.execute(
-                text("SELECT handle,user_id,tenant_id,generation,expires_at FROM koma_internal.operator_browser_grants WHERE browser_hash=:k"),
-                {"k": browser_hash},
-            ):
-                loaded[row[0]] = tuple(row[1:])
-
-        updated = loaded.copy()
-        target = [browser_hash]
-        yield updated, target, conn
-        # A normal resume is read-only unless it removes stale grants.
-        if updated == loaded and target[0] == browser_hash:
+            row = conn.execute(text("""
+                SELECT user_id,tenant_id,generation,expires_at
+                FROM koma_internal.operator_browser_grants WHERE browser_hash=:k
+            """), {"k": browser_hash}).first()
+            identity = tuple(row) if row else None
+        grant = BrowserGrant(browser_hash, identity)
+        yield grant, conn
+        if grant.identity == identity and grant.browser_hash == browser_hash:
             return
         if browser_hash is not None:
             conn.execute(text("DELETE FROM koma_internal.operator_browser_grants WHERE browser_hash=:k"), {"k": browser_hash})
-        if updated and target[0] is not None:
+        if grant.identity is not None and grant.browser_hash is not None:
+            user, tenant, version, expiry = grant.identity
             conn.execute(text("""
-                INSERT INTO koma_internal.operator_browser_grants (browser_hash,handle,user_id,tenant_id,generation,expires_at)
-                VALUES (:k,:h,:u,:t,:v,:e)
-            """), [
-                {"k": target[0], "h": handle, "u": grant[0], "t": grant[1], "v": grant[2], "e": grant[3]}
-                for handle, grant in updated.items()
-            ])
+                INSERT INTO koma_internal.operator_browser_grants (browser_hash,user_id,tenant_id,generation,expires_at)
+                VALUES (:k,:u,:t,:v,:e)
+            """), {"k": grant.browser_hash, "u": user, "t": tenant, "v": version, "e": expiry})

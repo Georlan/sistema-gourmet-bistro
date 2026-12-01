@@ -90,7 +90,7 @@ export function OperationalLogin({
       </div>
       {browserRemember && <label className="k-auth-hint">
         <input type="checkbox" checked={browserRemember.checked} disabled={isLoggingIn}
-          onChange={event => browserRemember.set(event.target.checked)} /> Lembrar neste navegador (só em dispositivo confiável)
+          onChange={event => browserRemember.set(event.target.checked)} /> Lembrar esta conta neste navegador (só em dispositivo confiável)
       </label>}
       <PasswordRecoveryHelp initialEmail={username} restaurantId={restaurantId} disabled={isLoggingIn} />
       {restaurantOptions.length > 0 && <div className="k-auth-field">

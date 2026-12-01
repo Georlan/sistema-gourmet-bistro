@@ -13,14 +13,11 @@ def upgrade():
         return
     op.execute("""
         CREATE TABLE koma_internal.operator_browser_grants (
-           browser_hash bytea NOT NULL CHECK (octet_length(browser_hash) = 32),
-           handle varchar(32) NOT NULL,
+           browser_hash bytea PRIMARY KEY CHECK (octet_length(browser_hash) = 32),
            user_id varchar(100) NOT NULL REFERENCES public.usuarios(id) ON DELETE CASCADE,
            tenant_id integer NOT NULL REFERENCES public.restaurantes(id) ON DELETE CASCADE,
            generation integer NOT NULL CHECK (generation > 0),
-           expires_at double precision NOT NULL,
-           PRIMARY KEY(browser_hash, handle),
-           UNIQUE(browser_hash, tenant_id, user_id)
+           expires_at double precision NOT NULL
         )
     """)
     op.execute("CREATE INDEX ix_operator_browser_grants_expiry ON koma_internal.operator_browser_grants (expires_at)")

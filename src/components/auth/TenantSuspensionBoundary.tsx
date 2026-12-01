@@ -272,12 +272,12 @@ export function TenantSuspensionBoundary({ children, disabled = false }: TenantS
     window.location.reload();
   };
 
+  const logout = () => {
+    if (operatorBrowserSessionEnabled) void operatorBrowserSessionForget().then(finishLogout);
+    else finishLogout();
+  };
   if (disabled) return <>{children}</>;
   if (accessState === 'suspended') {
-    const logout = () => {
-      if (operatorBrowserSessionEnabled) void operatorBrowserSessionForget().then(finishLogout);
-      else finishLogout();
-    };
     return <SuspensionScreen checking={checking} onRetry={retry} onLogout={logout} />;
   }
   // Mantenha exatamente a mesma estrutura de Fragment quando `children` é um

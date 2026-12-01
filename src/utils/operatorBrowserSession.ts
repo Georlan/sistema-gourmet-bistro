@@ -8,7 +8,7 @@ export const operatorBrowserSessionEnabled = Boolean(import.meta.env.VITE_KOMA_B
 
 const FORGET_PENDING = '@koma:operator-browser-forget-pending';
 
-export async function operatorBrowserSessionResume(choice?: string): Promise<unknown> {
+export async function operatorBrowserSessionResume(): Promise<unknown> {
   try {
     if (localStorage.getItem(FORGET_PENDING)) {
       if (!await operatorBrowserSessionForget()) return null;
@@ -18,7 +18,7 @@ export async function operatorBrowserSessionResume(choice?: string): Promise<unk
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(choice === undefined ? {} : { choice }),
+    body: '{}',
     signal: AbortSignal.timeout(3000),
   });
   if (!response.ok) return null;
