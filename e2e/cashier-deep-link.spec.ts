@@ -288,9 +288,12 @@ test('worker profile gets a clear denial without mounting the requested Cashier 
 
 test('stable path works without a query, survives login and cannot choose a restaurant', async ({ page }) => {
   await installLoginAndCashierRoutes(page);
+  await page.goto(OPERATIONAL_ORIGIN + '/');
+  await expect(page.getByText('Seu e-mail da equipe e sua senha.', { exact: true })).toBeVisible();
   await page.goto(OPERATIONAL_ORIGIN + '/ir/online_pagamentos?restaurante_id=99999&go=vendas_pedidos');
   await expect(page).toHaveURL(OPERATIONAL_ORIGIN + '/ir/online_pagamentos');
   await expect(page.getByLabel('E-MAIL')).toBeVisible();
+  await expect(page.getByText('Entre com sua conta de trabalho para continuar pelo link.', { exact: true })).toBeVisible();
   await page.reload();
   await expect(page).toHaveURL(OPERATIONAL_ORIGIN + '/ir/online_pagamentos');
   const loginRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/auth/login' && request.method() === 'POST');

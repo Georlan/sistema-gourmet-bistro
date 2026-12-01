@@ -14,6 +14,7 @@ export interface LoginRestaurantOption {
 
 export interface OperationalLoginProps {
   portal: 'garcom' | 'caixa' | 'unified';
+  fromSupportLink?: boolean;
   theme: KomaTheme;
   username: string;
   password: string;
@@ -30,7 +31,7 @@ export interface OperationalLoginProps {
 
 /** Controlled presentation; authentication, session and form state stay in the owner. */
 export function OperationalLogin({
-  portal, theme, username, password, error, isLoggingIn,
+  portal, fromSupportLink = false, theme, username, password, error, isLoggingIn,
   restaurantOptions = [], restaurantId = '', onRestaurantChange,
   onToggleTheme, onUsernameChange, onPasswordChange, onSubmit,
 }: OperationalLoginProps) {
@@ -70,7 +71,11 @@ export function OperationalLogin({
     </button>
   }>
     <h1 className="k-auth-heading">{portalLabel}</h1>
-    <p className="k-auth-intro">Seu e-mail da equipe e sua senha.</p>
+    <p className="k-auth-intro">
+      {fromSupportLink
+        ? 'Entre com sua conta de trabalho para continuar pelo link.'
+        : 'Seu e-mail da equipe e sua senha.'}
+    </p>
     <form onSubmit={handleSubmit} className="k-auth-form" aria-busy={isLoggingIn}>
       {error && <p id="login-feedback" role={restaurantOptions.length ? 'status' : 'alert'}
         className={`k-auth-feedback ${restaurantOptions.length ? 'k-auth-feedback--info' : ''}`}>{error}</p>}

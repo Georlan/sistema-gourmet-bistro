@@ -211,6 +211,7 @@ export default function UnifiedOperationalEntry() {
   return (
     <OperationalLogin
       portal="unified"
+      fromSupportLink={Boolean(readRequestedDeepLink(window.location.search, window.location.pathname))}
       theme={theme}
       username={username}
       password={password}

@@ -163,7 +163,7 @@ Os critérios, pesos e notas abaixo são da auditoria de referência. Atualizaç
 
 ### B1 — Integridade e segurança
 
-Links de suporte não transportam credenciais nem selecionam unidades. A correção do retorno ao login após sessão rejeitada não altera as regras de autenticação ou autorização; ver [evidência e limites](../operations/support-deep-link-incident-2026-12-01.md).
+Links de suporte não transportam credenciais nem selecionam unidades. A retomada operacional em novas abas comuns permanece fora do contrato atual: uma identidade por aba, com persistência separada no PWA. A regra só deve mudar mediante revisão explícita de arquitetura e isolamento; ver [evidência e limites](../operations/support-deep-link-incident-2026-12-01.md).
 - **Objetivo:** impedir vazamento multi-tenant, inconsistências financeiras, fraudes e perdas.
 - **Critérios, pesos e cálculo:**
   - *Original (`88,75%`):* RLS/FORCE RLS `30%×100` (`30,00`) + Auth/RBAC/Revogação `25%×75` (`18,75`) + Idempotência/Transacional `25%×100` (`25,00`) + Auditoria/Credenciais `20%×75` (`15,00`) = **`88,75%`**.
@@ -346,7 +346,7 @@ O caminho de reautenticação dos links não altera credenciais, gateway nem cal
 
 ### B13 — Implantação, suporte e sucesso do cliente
 
-O retorno ao login que descartava o destino foi reproduzido em bancada. A validação física WhatsApp/Android e iOS permanece pendente; ver [registro e checklist de publicação](../operations/support-deep-link-incident-2026-12-01.md).
+O destino após login foi corrigido nos PRs #1613 e #1614. O fundador confirmou Pagamentos Online no WhatsApp/Android após login. Isso não confirma reaproveitamento de sessão. Permanecem pendentes renovação em aba comum, navegação WhatsApp para o PWA e homologação física em iOS. Ver [registro e checklist](../operations/support-deep-link-incident-2026-12-01.md).
 - **Objetivo:** permitir que restaurantes entrem em produção e operem com autonomia sem depender constantemente do fundador.
 - **Critérios, pesos e cálculo:**
   - *Original (`72,50%`):* Onboarding Fast-Track/Provisionamento `25%×100` (`25,00`) + Central Incidentes/Suporte/Super Admin `20%×100` (`20,00`) + Importação Catálogo `25%×50` (`12,50`) + Autonomia/Diagnóstico/Sucesso `30%×50` (`15,00`, elevado pelos PRs `#1485` e `#1486`) = **`72,50%`**.

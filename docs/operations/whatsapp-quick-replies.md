@@ -2,7 +2,7 @@
 
 Links contextuais oficiais para orientar restaurantes em 1 clique, sem depender do Super Admin.
 Prefira `https://app.komafood.com.br/ir/<destino>`. O destino fica no caminho até o login terminar, mesmo quando o app que abre o link descarta os parâmetros da URL. Links antigos `/?go=<destino>` continuam aceitos:
-- Se o usuário já estiver autenticado no PWA ou na aba, abre direto a tela correta.
+- Se o link abrir na própria aba autenticada ou no PWA operacional que consegue retomar uma sessão válida, abre direto a tela correta. Instalar o PWA não garante que o WhatsApp encaminhe o clique para ele.
 - Se não estiver autenticado, pede o login da conta do restaurante e direciona ao destino após entrar.
 - O link nunca concede permissão nem troca de restaurante: o backend e o front aplicam cargo, plano e etapa de implantação da sessão autenticada.
 
@@ -62,6 +62,7 @@ Prefira `https://app.komafood.com.br/ir/<destino>`. O destino fica no caminho at
 
 ## Como orientar após o login
 - A sessão só é reaproveitada quando está disponível no contexto em que o link abriu. Uma nova aba, o navegador interno do WhatsApp e o PWA instalado podem ter sessões separadas. Se aparecer o login, entre na sua conta e selecione o restaurante autorizado quando o sistema pedir. O link não seleciona outra unidade.
+- Se o cliente já estiver com o Caixa aberto e autenticado no navegador, pode copiar o link e colar na barra de endereço **daquela mesma aba**. Abrir outra aba no mesmo navegador não reaproveita o login na versão atual.
 - A URL não concede acesso e não tenta transferir a sessão de um navegador para outro.
 - Se a conta, o plano ou a etapa de implantação não der acesso ao destino, o sistema mantém a navegação padrão autorizada. Não desative controles de acesso para abrir um link.
 - [Incidente de perda de destino e critérios de validação](support-deep-link-incident-2026-12-01.md).

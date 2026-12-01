@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 const APP_ORIGIN = `http://127.0.0.1:${process.env.KOMA_E2E_PORT || 4173}`;
 const API_ORIGIN = 'http://127.0.0.1:8000';
+const OPERATIONAL_ORIGIN = 'https://app.komafood.com.br';
 
 function testJwt(restaurantId: number): string {
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -18,7 +19,11 @@ async function mockOperationalApi(page: Page, token: string) {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin === APP_ORIGIN) return route.continue();
-    if (url.origin !== API_ORIGIN) return route.abort();
+    if (url.origin === OPERATIONAL_ORIGIN) {
+      const response = await route.fetch({ url: APP_ORIGIN + url.pathname + url.search, maxRedirects: 0 });
+      return route.fulfill({ response });
+    }
+    if (url.origin !== API_ORIGIN && url.origin !== 'https://sistema-gourmet-bistro-production.up.railway.app') return route.abort();
     if (request.method() === 'POST' && url.pathname === '/auth/login') {
       return route.fulfill({ json: {
         access_token: token,
@@ -27,9 +32,9 @@ async function mockOperationalApi(page: Page, token: string) {
     }
     let body: unknown = [];
     if (url.pathname === '/api/onboarding/status') {
-      body = { onboarding: { releaseState: 'released', operationReleased: true } };
+      body = { restaurant: { id: '7', name: 'Operação QA', plan: 'pro' }, onboarding: { releaseState: 'released', operationReleased: true } };
     } else if (url.pathname === '/produtos/catalogo') body = { categorias: [], produtos: [] };
-    else if (url.pathname === '/caixa/configuracoes') body = {};
+    else if (url.pathname === '/caixa/configuracoes') body = { plano: 'pro', plano_efetivo: 'pro' };
     else if (url.pathname === '/caixa/turno-atual') body = null;
     else if (url.pathname === '/caixa/turno-atual/resumo') body = { total_vendas: 0, comandas_abertas_count: 0 };
     return route.fulfill({ json: body });
@@ -70,7 +75,7 @@ test('PWA retoma restaurante após fechar, navegador comum não herda e logout a
   const token = testJwt(7);
   await simulateInstalledPwa(page);
   await mockOperationalApi(page, token);
-  await page.goto('/?view=operacional');
+  await page.goto(OPERATIONAL_ORIGIN + '/');
 
   await page.getByLabel('E-MAIL').fill('pwa@example.test');
   await page.getByLabel('Senha', { exact: true }).fill('senha-exemplo');
@@ -81,7 +86,7 @@ test('PWA retoma restaurante após fechar, navegador comum não herda e logout a
   // Mesmo origin, mas não instalado: mantém o contrato de login isolado por aba.
   const browserTab = await context.newPage();
   await mockOperationalApi(browserTab, token);
-  await browserTab.goto('/?view=operacional');
+  await browserTab.goto(OPERATIONAL_ORIGIN + '/');
   await expect(browserTab.getByLabel('E-MAIL')).toBeVisible();
   await browserTab.close();
 
@@ -90,7 +95,9 @@ test('PWA retoma restaurante após fechar, navegador comum não herda e logout a
   const reopened = await context.newPage();
   await simulateInstalledPwa(reopened);
   await mockOperationalApi(reopened, token);
-  await reopened.goto('/?view=operacional');
+  await reopened.goto(OPERATIONAL_ORIGIN + '/ir/online_pagamentos');
+  await expect(reopened.getByRole('navigation', { name: 'Telas desta área' })
+    .getByRole('button', { name: 'Pagamentos', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(reopened.getByLabel('E-MAIL')).toHaveCount(0);
   await expect.poll(() => reopened.evaluate(() => JSON.parse(sessionStorage.getItem('koma_operator_session_caixa') || 'null')?.user?.restaurante_id)).toBe(7);
 
@@ -106,6 +113,6 @@ test('PWA retoma restaurante após fechar, navegador comum não herda e logout a
   const afterLogout = await context.newPage();
   await simulateInstalledPwa(afterLogout);
   await mockOperationalApi(afterLogout, token);
-  await afterLogout.goto('/?view=operacional');
+  await afterLogout.goto(OPERATIONAL_ORIGIN + '/');
   await expect(afterLogout.getByLabel('E-MAIL')).toBeVisible();
 });
