@@ -126,7 +126,7 @@ jobs:
     name: Asaas Sandbox webhook preflight
     needs: receiver-access
     runs-on: ubuntu-latest
-    timeout-minutes: 27
+    timeout-minutes: 32
     environment: billing-v55-sandbox
     env:
       ENVIRONMENT: test
@@ -725,22 +725,33 @@ jobs:
                   else:
                       raise SystemExit("The private callback did not start.")
                   tunnel_env = {"PATH": os.environ["PATH"], "HOME": root}
-                  with scratch.joinpath("tunnel.log").open("w+") as log, process(
-                      [os.environ["RUNNER_TEMP"] + "/cloudflared", "--no-autoupdate", "tunnel",
-                       "--protocol", "http2", "--url", origin],
-                      env=tunnel_env, stdout=log, stderr=log,
-                  ):
-                      for _ in range(30):
-                          match = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com",
-                                            scratch.joinpath("tunnel.log").read_text())
-                          if match:
-                              public_origin = match.group()
-                              url = public_origin + SAAS_ASAAS_WEBHOOK_PATH
-                              if status(url, payload=b"{}") == 401:
-                                  break
-                          time.sleep(2)
-                      else:
-                          raise SystemExit("The public callback did not become reachable.")
+                  @contextlib.contextmanager
+                  def verified_tunnel():
+                      for attempt in range(1, 4):
+                          path = scratch.joinpath(f"tunnel-{attempt}.log")
+                          with path.open("w+") as log, process(
+                              [os.environ["RUNNER_TEMP"] + "/cloudflared", "--no-autoupdate", "tunnel",
+                               "--protocol", "http2", "--url", origin],
+                              env=tunnel_env, stdout=log, stderr=log,
+                          ) as tunnel:
+                              last_code = 0
+                              last_host = False
+                              deadline = time.monotonic() + 55
+                              while time.monotonic() < deadline and tunnel.poll() is None:
+                                  match = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", path.read_text())
+                                  if match:
+                                      last_host = True
+                                      public_origin = match.group()
+                                      url = public_origin + SAAS_ASAAS_WEBHOOK_PATH
+                                      last_code = status(url, payload=b"{}")
+                                      if last_code == 401:
+                                          yield public_origin, url
+                                          return
+                                  time.sleep(2)
+                              print(f"Callback tunnel attempt {attempt}: hostname={last_host}, last_http={last_code}, exit={tunnel.poll()}.", flush=True)
+                      raise SystemExit("The public callback did not become reachable before any Sandbox write.")
+          
+                  with verified_tunnel() as (public_origin, url):
                       assert status(public_origin + "/docs") == 404
                       assert status(public_origin + "/api/super-admin") == 404
                       assert status(url, payload=b"{}", token=os.environ["KOMA_SAAS_ASAAS_WEBHOOK_TOKEN"]) == 400
