@@ -297,6 +297,21 @@ def test_public_and_authenticated_payment_options_endpoints_and_no_mp_keys():
     pix_annual = next(opt for opt in data["options"] if opt["method"] == "pix")
     assert pix_annual["totalAmount"] == "1942.92"
     assert pix_annual["available"] is True
+    assert pix_annual["surchargeAmount"] == "0.00"
+    blocked = [opt for opt in data["options"] if opt["method"] != "pix"]
+    assert len(blocked) == 2
+    assert {opt["method"] for opt in blocked} == {"credit_card", "boleto"}
+    assert all(
+        not opt["available"]
+        and set(opt) == {
+            "id", "method", "label", "available", "availabilityStatus", "availabilityReason"
+        }
+        for opt in blocked
+    )
+    assert next(opt["label"] for opt in blocked if opt["method"] == "credit_card") == "Cartão de crédito"
+    # Internal simulation deliberately retains detail not exposed as a public offer.
+    internal = build_checkout_payment_options(plan_id="pro", billing_cycle="anual")
+    assert [opt["installments"] for opt in internal["options"] if opt["method"] == "credit_card"] == [1, 3, 6, 12]
 
     db = SessionLocal()
     try:

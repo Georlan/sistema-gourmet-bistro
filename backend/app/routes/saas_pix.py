@@ -158,7 +158,32 @@ def public_contract_payment_options(
     if not saas_checkout_cutover_enabled():
         raise HTTPException(404, "Catálogo V5 ainda não publicado.")
     try:
-        return build_checkout_payment_options(plan_id=plan, billing_cycle=billing_cycle, as_of=as_of)
+        catalog = build_checkout_payment_options(plan_id=plan, billing_cycle=billing_cycle, as_of=as_of)
+        public_options: list[dict[str, Any]] = []
+        unavailable_methods = set()
+        labels = {
+            "pix": "Pix",
+            "credit_card": "Cartão de crédito",
+            "boleto": "Boleto",
+            "pix_automatic": "Pix Automático",
+        }
+        for option in catalog["options"]:
+            method = option["method"]
+            if option["available"]:
+                public_options.append(option)
+            elif method not in unavailable_methods:
+                unavailable_methods.add(method)
+                # The admin simulator can calculate hypothetical terms; the public
+                # checkout must not publish totals or installments before approval.
+                public_options.append({
+                    "id": f"{method}-{option['cycle']}-unavailable",
+                    "method": method,
+                    "label": labels.get(method, method),
+                    "available": False,
+                    "availabilityStatus": option["availabilityStatus"],
+                    "availabilityReason": option["availabilityReason"],
+                })
+        return {**catalog, "options": public_options}
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

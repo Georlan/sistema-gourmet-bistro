@@ -63,3 +63,46 @@ test('aceite Pocket antigo preserva R$ 0 ao retomar a inscrição', async ({ pag
   await expect(page.getByRole('radio', { name: /Forma de pagamento/ })).toHaveCount(0);
   await expect(page.locator('.koma-sub-summary-price')).toContainText('R$ 0,00/mês');
 });
+
+for (const quote of ['unavailable', 'pix-with-surcharge', 'wrong-cycle'] as const) {
+  test(`V5 mantém a inscrição sem aceite quando a cotação Pix é ${quote}`, async ({ page }) => {
+    await page.route('**/api/contracts/payment-methods-v2', route => route.fulfill({
+      json: { checkoutVersion: 'v5', pix: true, credit_card: false, pixMode: 'universal_qr' },
+    }));
+    await page.route('**/api/signups', route => route.fulfill({
+      status: 201, json: { id: 'v5-quote-fixture', token: 'v5-quote-resume', message: 'Inscrição salva.' },
+    }));
+    await page.route('**/api/contracts/payment-options?**', route => quote === 'unavailable'
+      ? route.fulfill({ status: 503, json: { detail: 'Indisponível' } })
+      : route.fulfill({
+        json: {
+          plan: 'pocket', billingCycle: quote === 'wrong-cycle' ? 'anual' : 'mensal',
+          options: [{
+            id: 'pix-monthly-1x', method: 'pix', label: 'Pix mensal', available: true,
+            surchargeAmount: quote === 'pix-with-surcharge' ? '1.59' : '0.00',
+            totalAmount: quote === 'pix-with-surcharge' ? '101.49' : '1078.92',
+          }],
+        },
+      }));
+    let acceptanceCalls = 0;
+    await page.route('**/api/contracts/accept', route => {
+      acceptanceCalls += 1;
+      return route.fulfill({ status: 503, json: {} });
+    });
+
+    await page.goto('/contratar/pocket?cobranca=mensal');
+    await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await page.getByLabel('Nome do restaurante', { exact: true }).fill('Bistrô Teste');
+    await page.getByLabel('Seu nome', { exact: true }).fill('Ana Silva');
+    await page.getByLabel('Tipo de operação').selectOption('generic');
+    await page.getByLabel('E-mail de acesso do administrador').fill('ana@example.com');
+    await page.getByLabel('WhatsApp', { exact: true }).fill('85999999999');
+    await page.getByRole('button', { name: 'Salvar e continuar' }).click();
+    await page.getByLabel('CPF / CNPJ').fill('52998224725');
+    await expect(page.locator('#legal-acceptance')).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Aceitar e registrar contratação' })).toBeDisabled();
+    await expect(page.getByTestId('checkout-payment-options')).not.toContainText(/101,49|1\.078,92/);
+    await expect(page.getByText('Total ainda não confirmado.', { exact: true })).toBeVisible();
+    expect(acceptanceCalls).toBe(0);
+  });
+}

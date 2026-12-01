@@ -60,7 +60,7 @@ export function Plans() {
         <div>
           <p><strong>0% DE COMISSÃO KÔMA NOS PEDIDOS PRÓPRIOS.</strong> Válido para todos os planos, sem cobrança por volume de pedidos.</p>
           <small>
-            Implantação padrão gratuita. Implantação VIP opcional por {formatCurrency(ONBOARDING_OFFER?.vip_price ?? 299)} ({ONBOARDING_OFFER?.vip_scope}). Tarifas de pagamento de terceiros são cobradas à parte pelo provedor conectado.
+            Implantação padrão gratuita. Implantação VIP opcional por {formatCurrency(ONBOARDING_OFFER?.vip_price ?? 299)} ({ONBOARDING_OFFER?.vip_scope}). Esses valores são da assinatura KÔMA. Confira o total e as formas de pagar antes do aceite. As tarifas do provedor dos pedidos do restaurante são separadas.
           </small>
         </div>
       </div>

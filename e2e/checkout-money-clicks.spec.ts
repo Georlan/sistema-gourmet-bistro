@@ -57,7 +57,7 @@ for (const scenario of cases) {
     await page.route('**/api/contracts/payment-options?**', route => route.fulfill({json: {
       provider: 'asaas', plan: scenario.plan, billingCycle: scenario.cycle,
       options: [
-        {id: 'pix', method:'pix', label:'Pix', installments:1, installmentAmount:scenario.amount, totalAmount:scenario.amount, differenceVsPix:'0.00', available:true, description:'Pix pós-teste'},
+        {id: 'pix', method:'pix', label:'Pix', installments:1, installmentAmount:scenario.amount, totalAmount:scenario.amount, surchargeAmount:'0.00', available:true, description:'Pix pós-teste'},
         {id:'card', method:'credit_card', label:'Cartão de crédito', installments:1, installmentAmount:scenario.amount, totalAmount:scenario.amount, differenceVsPix:'0.00', available:false, description:'Em homologação'},
         {id:'boleto', method:'boleto', label:'Boleto', installments:1, installmentAmount:scenario.amount, totalAmount:scenario.amount, differenceVsPix:'0.00', available:false, description:'Em homologação'},
       ],
@@ -93,6 +93,7 @@ for (const scenario of cases) {
     await page.getByLabel('CPF / CNPJ').fill('52998224725');
     await expect(page.getByRole('radio', { name: /^Cartão de crédito/ })).toBeDisabled();
     await expect(page.getByRole('radio', { name: /^Boleto/ })).toBeDisabled();
+    await expect(page.getByRole('radio', { name: /^Pix/ })).toContainText('o KÔMA absorve a tarifa do Pix da assinatura');
     await expect(page.getByLabel('Número do cartão')).toHaveCount(0);
     await page.getByRole('radio', { name: /^Pix/ }).click();
     await page.locator('#legal-acceptance').check();
@@ -200,7 +201,7 @@ test('frontend não permite aceitar cobrança quando o corte V5 não anuncia Pix
   await page.getByLabel('WhatsApp', { exact: true }).fill('85999999999');
   await page.getByRole('button', { name: 'Salvar e continuar' }).click();
   await page.getByLabel('CPF / CNPJ').fill('52998224725');
-  await page.locator('#legal-acceptance').check();
+  await expect(page.locator('#legal-acceptance')).toBeDisabled();
   await expect(page.getByLabel('Número do cartão')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Aceitar e registrar contratação' })).toBeDisabled();
 });

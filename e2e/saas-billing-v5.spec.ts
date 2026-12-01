@@ -338,17 +338,9 @@ test('jornada pública /planos e /contratar/pro exibe opções calculadas pelo s
             availabilityReason: null,
           },
           {
-            id: 'credit_card-monthly-1x',
+            id: 'credit_card-monthly-unavailable',
             method: 'credit_card',
-            label: 'Cartão de crédito recorrente',
-            description: 'Em homologação sem captura antecipada',
-            cycle: 'monthly',
-            installments: 1,
-            installmentAmount: '184.05',
-            totalAmount: '184.05',
-            surchargeAmount: '4.15',
-            differenceVsPix: '4.15',
-            settlementDays: 32,
+            label: 'Cartão de crédito',
             available: false,
             availabilityStatus: 'pending_homologation',
             availabilityReason: 'Em homologação sem captura antecipada no Asaas.',
@@ -362,6 +354,8 @@ test('jornada pública /planos e /contratar/pro exibe opções calculadas pelo s
   // /planos no domínio público abre a vitrine de planos em vez do login operacional
   await page.goto('/planos');
   await expect(page.locator('#planos')).toBeVisible();
+  await expect(page.locator('#planos')).toContainText('Esses valores são da assinatura KÔMA.');
+  await expect(page.locator('#planos')).toContainText('As tarifas do provedor dos pedidos do restaurante são separadas.');
 
   await page.goto('/contratar/pro?cobranca=mensal');
   await expect(page.getByText('Escolha o KÔMA certo para sua operação.')).toBeVisible();
@@ -390,6 +384,8 @@ test('jornada pública /planos e /contratar/pro exibe opções calculadas pelo s
   await expect(paymentOptionsCard).toBeVisible();
   await expect(paymentOptionsCard).toContainText('Escolha como pagar');
   await expect(paymentOptionsCard).toContainText(/Pix mensal — R\$\s*179,90 por mês/);
-  await expect(paymentOptionsCard).toContainText(/Cartão de crédito recorrente.*em homologação/);
+  await expect(paymentOptionsCard).toContainText(/Cartão de crédito.*em homologação/);
+  await expect(paymentOptionsCard).toContainText('o KÔMA absorve a tarifa do Pix da assinatura');
+  await expect(paymentOptionsCard).not.toContainText(/R\$\s*184,05|R\$\s*4,15/);
   await expect(page.getByLabel('Número do cartão')).toHaveCount(0);
 });
