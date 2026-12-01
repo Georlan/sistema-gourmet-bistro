@@ -13,6 +13,8 @@ concurrency:
 
 jobs:
   readiness:
+    # QA edits must not start another charge. The operator must intentionally opt in.
+    if: contains(github.event.head_commit.message, '[run-bill02-debit]')
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -176,6 +178,7 @@ jobs:
           cat > "$RUNNER_TEMP/bill02.py" <<'BILL02_SCRIPT'
           """BILL-02 cloud runner only. Uses a single synthetic tenant and an exclusive PG17."""
           import datetime as dt
+          import hashlib
           import json
           import os
           import re
@@ -432,7 +435,12 @@ jobs:
                                   "callback_identity_mismatch")
                           require(money(inv.gross_amount) == AMOUNT and money(inv.net_amount) + money(inv.provider_fee_amount) == AMOUNT,
                                   "local_settlement_mismatch")
-                          event_id = kid(event.provider_event_id)
+                          # Keep the opaque provider ID exactly as delivered, including punctuation.
+                          event_id = event.provider_event_id
+                          require(isinstance(event_id, str) and 1 <= len(event_id) <= 256
+                                  and event_id.isascii() and event_id.isprintable()
+                                  and event_id == event_id.strip(), "invalid_event_identifier")
+                          event_label = hashlib.sha256(event_id.encode("ascii")).hexdigest()[:16]
                           status = inv.provider_status
                           net = money(inv.net_amount)
                           fee = money(inv.provider_fee_amount)
@@ -443,7 +451,7 @@ jobs:
                   require(False, "authenticated_PAYMENT_RECEIVED_or_settlement_timeout")
               payment = receiver.get_payment(payment_id)
               require(payment["status"] == "RECEIVED" and money(payment["netValue"]) == net, "provider_settlement_mismatch")
-              print(f"BILL02: callback={event_id} receiver_status={status} gross={AMOUNT} fee={fee} net={net} active=true.", flush=True)
+              print(f"BILL02: callback_hash={event_label} receiver_status={status} gross={AMOUNT} fee={fee} net={net} active=true.", flush=True)
               assert_documented_receipt(receiver, payment_id, net)
               after = money(payer._request("GET", "/finance/balance").get("balance"))
               require(before_balance - after >= AMOUNT, "payer_debit_not_verified")
