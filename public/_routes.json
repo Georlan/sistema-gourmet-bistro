@@ -3,6 +3,8 @@
   "include": [
     "/",
     "/index.html",
+    "/ir",
+    "/ir/*",
     "/landing",
     "/landing/",
     "/robots.txt",

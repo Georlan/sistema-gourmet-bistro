@@ -10,7 +10,7 @@ import {
 import './cashierSetupMode.css';
 import { operationalEntitlementEnabled } from '../../../config/subscriptionPlans';
 import { getOperatorSession } from '../../../utils/authSession';
-import { hasDeepLinkGoParam, readRequestedDeepLink } from '../../../utils/deepLinkStorage';
+import { hasRequestedDeepLink, readRequestedDeepLink } from '../../../utils/deepLinkStorage';
 import {
   KOMA_NAVIGATE_GO_EVENT,
   consumePendingDeepLink,
@@ -110,8 +110,8 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
 
     const supportActive = isSupportModeActive() || callbackParams.get('support') === '1';
     if (!supportActive) {
-      const hasRawGo = hasDeepLinkGoParam(window.location.search);
-      const requestedGo = readRequestedDeepLink(window.location.search);
+      const hasRawGo = hasRequestedDeepLink(window.location.search, window.location.pathname);
+      const requestedGo = readRequestedDeepLink(window.location.search, window.location.pathname);
       if (requestedGo) {
         const entry = getDeepLinkCatalogEntry(requestedGo);
         if (entry) {
@@ -161,7 +161,7 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
   useEffect(() => {
     if (isSupportModeActive()) return;
     if (pendingDeepLinkId.current) return;
-    if (readRequestedDeepLink(window.location.search) || hasDeepLinkGoParam(window.location.search)) {
+    if (readRequestedDeepLink(window.location.search, window.location.pathname) || hasRequestedDeepLink(window.location.search, window.location.pathname)) {
       consumePendingDeepLink();
       stripGoParamFromUrl();
     }
@@ -178,7 +178,7 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
     pendingDeepLinkId.current = null;
     // If the operator switched stores/accounts or replaced the intent while
     // the plan loaded, do not apply the old tab's deferred navigation.
-    if (readRequestedDeepLink(window.location.search) !== goId) return;
+    if (readRequestedDeepLink(window.location.search, window.location.pathname) !== goId) return;
     consumePendingDeepLink();
     stripGoParamFromUrl();
     pendingBenefitRestore.current = null;

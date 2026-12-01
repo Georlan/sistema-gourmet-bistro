@@ -139,6 +139,12 @@ export function createSeoWorker(securityHeaders = {}, apiBaseUrl = PUBLIC_API_BA
         // Allow the crawler to see the noindex response instead of hiding it
         // behind Disallow. Tenant public menus retain their existing indexing.
         response = new Response('User-agent: *\nAllow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+      } else if (url.hostname === 'app.komafood.com.br'
+        && (request.method === 'GET' || request.method === 'HEAD')
+        && (url.pathname === '/ir' || url.pathname.startsWith('/ir/'))) {
+        // Serve the operational shell without redirecting or dropping the
+        // destination. The browser still performs all authorization.
+        response = await env.ASSETS.fetch(new Request(new URL('/', url.origin), request));
       } else if (landing && (request.method === 'GET' || request.method === 'HEAD')) {
         const assetUrl = new URL('/seo-landing', url.origin);
         response = await env.ASSETS.fetch(new Request(assetUrl, request));

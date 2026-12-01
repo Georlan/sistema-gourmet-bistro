@@ -30,8 +30,8 @@ test('listAllowedDeepLinkEntries exposes canonical support links without mutatin
 
   for (const entry of entries) {
     assert.equal(isValidDeepLinkId(entry.id), true);
-    assert.equal(entry.path, `/?go=${entry.id}`);
-    assert.equal(entry.fullUrl, `https://app.komafood.com.br/?go=${entry.id}`);
+    assert.equal(entry.path, `/ir/${entry.id}`);
+    assert.equal(entry.fullUrl, `https://app.komafood.com.br/ir/${entry.id}`);
     assert.ok(entry.groupLabel.length > 0);
     assert.ok(entry.whatsappText.includes(entry.fullUrl));
   }

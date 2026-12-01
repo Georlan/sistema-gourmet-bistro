@@ -25,7 +25,7 @@ import { SupportCodeNotice } from "./components/app/SupportCodeNotice";
 import { installSupportCodeObserver } from "./utils/supportCode";
 import { AnalyticsProvider, initAnalytics } from "./analytics";
 import { canonicalOperationalQuery } from "./utils/operationalCallbackParams";
-import { capturePendingDeepLink, parseDeepLinkGoSyntax } from "./utils/deepLinkStorage";
+import { capturePendingDeepLink, isContextualSupportPath, parseDeepLinkGoSyntax, parseSupportPath } from "./utils/deepLinkStorage";
 
 import {
   KOMA_OPERATIONAL_APP_URL,
@@ -128,6 +128,11 @@ function redirectLegacyOperationalStaffHost(): boolean {
   // segunda autenticação. Em produção eles convergem para o único acesso da equipe.
   if (isPublicMenuRoute() || isPublicCommercialRoute() || isOperationalUtilityRoute()) return false;
   const goId = parseDeepLinkGoSyntax(window.location.search);
+  const supportId = parseSupportPath(window.location.pathname);
+  if (supportId) {
+    window.location.replace(`${KOMA_OPERATIONAL_APP_URL}ir/${supportId}`);
+    return true;
+  }
   if (goId) {
     window.location.replace(`${KOMA_OPERATIONAL_APP_URL}?go=${encodeURIComponent(goId)}`);
     return true;
@@ -229,7 +234,7 @@ if (
   (isUnifiedOperationalRoute || isOnboardingAwareManagementRoute || isEmbeddedOperationalPreview)
   && !isInternalSupportOperationalRoute
 ) {
-  capturePendingDeepLink(window.location.search);
+  capturePendingDeepLink(window.location.search, window.location.pathname);
 }
 
 // O Chrome mobile pode esconder path/query na barra e fazer links legados
@@ -242,11 +247,15 @@ if (
   && isOperationalAppHost()
   && (window.location.pathname !== "/" || window.location.search || window.location.hash)
 ) {
-  const canonicalSearch = canonicalOperationalQuery(window.location.search);
+  const supportPath = isContextualSupportPath(pathname);
+  // Keep the explicit destination path through reload, login and onboarding.
+  // Only normalise the query; the Cashier consumes the path after deciding access.
+  const basePath = supportPath ? pathname : '/';
+  const canonicalSearch = supportPath ? '' : canonicalOperationalQuery(window.location.search);
   window.history.replaceState(
     window.history.state,
     "",
-    canonicalSearch ? `/?${canonicalSearch}` : "/",
+    canonicalSearch ? `${basePath}?${canonicalSearch}` : basePath,
   );
 }
 
