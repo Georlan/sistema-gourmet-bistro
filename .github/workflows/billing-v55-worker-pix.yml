@@ -143,9 +143,9 @@ jobs:
       - name: Prepare pinned Billing source and disposable PostgreSQL 17
         run: |
           git init -q "$RUNNER_TEMP/koma"
-          git -C "$RUNNER_TEMP/koma" fetch --depth=1 https://github.com/Georlan/sistema-gourmet-bistro.git ec134ea7e7828f731234602b1469310a5e73ec27
+          git -C "$RUNNER_TEMP/koma" fetch --depth=1 https://github.com/Georlan/sistema-gourmet-bistro.git 595f6ce24b2c472dbd1987a3b177591875481a38
           git -C "$RUNNER_TEMP/koma" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/koma" rev-parse HEAD)" = ec134ea7e7828f731234602b1469310a5e73ec27
+          test "$(git -C "$RUNNER_TEMP/koma" rev-parse HEAD)" = 595f6ce24b2c472dbd1987a3b177591875481a38
           docker run --rm -d --name koma-v55-test-db \
             -e POSTGRES_PASSWORD=disposable-admin -e POSTGRES_DB=koma_v55_test \
             -p 127.0.0.1:55484:5432 postgres:17 >/dev/null
@@ -201,7 +201,7 @@ jobs:
           from app.services.saas_asaas import ASAAS_SANDBOX_BASE_URL, SaasAsaasService
           from app.services.saas_asaas_billing import asaas_invoice_reference, process_auto_billing_for_tenant
           from app.services.universal_provisioning import UniversalProvisioningInput, provision_restaurant
-          from app.super_admin_finance_models import SaaSBillingWebhookEvent
+          from app.super_admin_finance_models import SaaSBillingWebhookEvent, SaaSCompanyReceipt
           
           
           def _seed_contract(db, *, tenant_id: int, plan: str, cycle: str, fixed_price: str, amount: str):
@@ -456,7 +456,20 @@ jobs:
               after = money(payer._request("GET", "/finance/balance").get("balance"))
               require(before_balance - after >= AMOUNT, "payer_debit_not_verified")
           
-              # Send the same event identifier again to prove idempotence; the first delivery above was from Asaas.
+              def billing_snapshot():
+                  with SessionLocal() as db, tenant_session_scope(db, tenant):
+                      inv = db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tenant, id=invoice_id).one()
+                      sub = db.query(SaaSSubscription).filter_by(restaurante_id=tenant).one()
+                      return (
+                          inv.status, inv.paid_at, inv.gross_amount, inv.provider_fee_amount, inv.net_amount,
+                          sub.status, sub.current_period_end,
+                          db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tenant).count(),
+                          db.query(SaaSBillingWebhookEvent).filter_by(restaurante_id=tenant).count(),
+                          db.query(SaaSCompanyReceipt).filter_by(restaurante_id=tenant).count(),
+                      )
+          
+              before_replay = billing_snapshot()
+              # Replay the authentic event's exact ID via the isolated application; no new debit.
               import urllib.request
               local = "http://127.0.0.1:8966/api/integrations/saas-billing/asaas/webhook"
               message = json.dumps({"id":event_id,"event":"PAYMENT_RECEIVED","payment":{"id":payment_id}}).encode()
@@ -464,12 +477,9 @@ jobs:
                   "Content-Type":"application/json","asaas-access-token":os.environ["KOMA_SAAS_ASAAS_WEBHOOK_TOKEN"]})
               with urllib.request.urlopen(request, timeout=10) as response:
                   require(json.load(response).get("duplicate") is True, "replay_not_deduplicated")
-              with SessionLocal() as db, tenant_session_scope(db, tenant):
-                  sub = db.query(SaaSSubscription).filter_by(restaurante_id=tenant).one()
-                  require(sub.current_period_end == next_due and
-                          db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tenant).count() == 1, "replay_changed_billing")
+              require(billing_snapshot() == before_replay, "replay_changed_billing")
               require(next_due and next_due > due, "renewal_period_not_advanced")
-              print("BILL02: redelivery did not change the period or invoice count; next cycle advanced.", flush=True)
+              print("BILL02: exact event ID replay left the invoice, period and financial records unchanged.", flush=True)
           
               renewal = emit(next_due + dt.timedelta(seconds=1))
               require(renewal.get("action") == "emitted_or_reused", "renewal_emission_failed")
