@@ -55,3 +55,8 @@ Todos os links utilizam a entrada única `https://app.komafood.com.br/?go=<desti
 ## 12. Pedidos e fila de atendimento
 > Para acompanhar pedidos recebidos (entrega, retirada e salão) no computador ou celular, acesse:
 > https://app.komafood.com.br/?go=vendas_pedidos
+
+## Como orientar após o login
+- A sessão só é reaproveitada quando está disponível no contexto em que o link abriu. Uma nova aba, o navegador interno do WhatsApp e o PWA instalado podem ter sessões separadas. Se aparecer o login, entre na sua conta e selecione o restaurante autorizado quando o sistema pedir. O link não seleciona outra unidade.
+- Se a conta, o plano ou a etapa de implantação não der acesso ao destino, o sistema mantém a navegação padrão autorizada. Não desative controles de acesso para abrir um link.
+- [Incidente de perda de destino e critérios de validação](support-deep-link-incident-2026-12-01.md).

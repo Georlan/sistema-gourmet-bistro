@@ -31,6 +31,20 @@ export function hasDeepLinkGoParam(search: string): boolean {
   }
 }
 
+// An explicit URL wins, even if invalid: never revive an older tab intent
+// when the operator opened a different link.
+export function readRequestedDeepLink(search: string): string | null {
+  return hasDeepLinkGoParam(search) ? parseDeepLinkGoSyntax(search) : peekPendingDeepLink();
+}
+
+/** Preserve only a contextual ID when the auth boundary sends the tab to login. */
+export function operationalReauthenticationPath(search: string): string {
+  const params = new URLSearchParams({ view: 'caixa' });
+  const go = readRequestedDeepLink(search);
+  if (go) params.set('go', go);
+  return `/?${params}`;
+}
+
 export function capturePendingDeepLink(search: string): string | null {
   if (!hasDeepLinkGoParam(search)) return peekPendingDeepLink();
   const parsed = parseDeepLinkGoSyntax(search);

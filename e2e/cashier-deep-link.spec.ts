@@ -2,11 +2,13 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
 const APP_ORIGIN = `http://127.0.0.1:${process.env.KOMA_E2E_PORT || 4173}`;
+const OPERATIONAL_ORIGIN = 'https://app.komafood.com.br';
 const API_ORIGIN = 'http://127.0.0.1:8000';
 
 async function installLoginAndCashierRoutes(
   page: Page,
   options: {
+    rejectSavedSession?: boolean;
     role?: 'admin' | 'gerente' | 'caixa' | 'garcom';
     entitlements?: Record<string, boolean>;
     onboardingReleaseState?: 'configuring' | 'awaiting_koma' | 'released';
@@ -30,7 +32,18 @@ async function installLoginAndCashierRoutes(
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin === APP_ORIGIN) return route.continue();
-    if (url.origin !== API_ORIGIN) return route.abort();
+    // The production hostname exercises the actual entry-point router, but
+    // every navigation and asset is served from the isolated Playwright server.
+    if (url.origin === OPERATIONAL_ORIGIN) {
+      try {
+        const response = await route.fetch({ url: APP_ORIGIN + url.pathname + url.search, maxRedirects: 0 });
+        await route.fulfill({ response });
+      } catch (error) {
+        if (!page.isClosed() && !/Target page, context or browser has been closed|Fetch response has been disposed/.test(String(error))) throw error;
+      }
+      return;
+    }
+    if (url.origin !== API_ORIGIN && url.origin !== 'https://sistema-gourmet-bistro-production.up.railway.app') return route.abort();
 
     const key = `${request.method()} ${url.pathname}`;
     if (key === 'POST /auth/login') {
@@ -47,6 +60,9 @@ async function installLoginAndCashierRoutes(
 
     let body: unknown = {};
     if (key === 'GET /api/onboarding/status') {
+      if (options.rejectSavedSession && request.headers().authorization !== 'Bearer e2e-deep-link-token') {
+        return route.fulfill({ status: 401, json: { detail: 'Sessão expirada' } });
+      }
       body = {
         restaurant: { id: '99001', name: 'Restaurante Deep Link', slug: 'rest-dl', plan: 'pro', operationProfile: 'generic' },
         trial: { status: 'active', startsAt: null, endsAt: null, daysRemaining: 7 },
@@ -128,4 +144,135 @@ test('pending onboarding allows setup deep link like online_entrega directly in 
   const nav = page.getByRole('navigation', { name: 'Telas desta área' });
   await expect(nav.getByRole('button', { name: 'Entrega', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page).not.toHaveURL(/[?&]go=/);
+});
+
+test('canonical support link survives server-rejected session and opens Pagamentos after login', async ({ page }) => {
+  await installLoginAndCashierRoutes(page, { rejectSavedSession: true });
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('fixture-dl-initialized')) return;
+    sessionStorage.setItem('fixture-dl-initialized', '1');
+    sessionStorage.setItem('koma_caixa_token', 'rejected-qa-token');
+    sessionStorage.setItem('koma_active_operational_portal', 'caixa');
+    sessionStorage.setItem('koma_caixa_id', 'admin-1');
+    sessionStorage.setItem('koma_caixa_name', 'Administrador QA');
+    sessionStorage.setItem('koma_caixa_role', 'admin');
+  });
+
+  await page.goto(OPERATIONAL_ORIGIN + '/?go=online_pagamentos');
+  await page.getByLabel('E-MAIL').fill('dono@koma.test');
+  await page.getByLabel('Senha', { exact: true }).fill('senha-segura');
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+
+  const nav = page.getByRole('navigation', { name: 'Telas desta área' });
+  await expect(nav.getByRole('button', { name: 'Pagamentos', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page).not.toHaveURL(/[?&]go=/);
+  expect(await page.evaluate(() => sessionStorage.getItem('koma_pending_go'))).toBeNull();
+});
+
+const officialTargets = [
+  ['online_pagamentos', 'cardapio_digital', 'cardapio_pagamentos'],
+  ['config_integracoes', 'impressao_salao', 'integracoes'],
+  ['online_entrega', 'cardapio_digital', 'cardapio_entrega'],
+  ['online_pedidos', 'cardapio_digital', 'cardapio_pedidos'],
+  ['cardapio_produtos', 'cardapio', 'produtos'],
+  ['cardapio_complementos', 'cardapio', 'complementos'],
+  ['cardapio_promocoes', 'cardapio', 'promocoes'],
+  ['config_impressao', 'impressao_salao', 'impressao'],
+  ['caixa_turno_atual', 'financeiro', 'turno_atual'],
+  ['online_divulgacao', 'cardapio_digital', 'cardapio_qr_links'],
+  ['online_perfil', 'cardapio_digital', 'cardapio_perfil'],
+  ['config_mesas', 'impressao_salao', 'mesas'],
+  ['vendas_pedidos', 'operacao', 'pedidos'],
+] as const;
+
+async function loginQa(page: Page) {
+  await page.getByLabel('E-MAIL').fill('dono@koma.test');
+  await page.getByLabel('Senha', { exact: true }).fill('senha-segura');
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+}
+
+for (const [go, tab, subTab] of officialTargets) {
+  test(`official link ${go} opens its canonical destination`, async ({ page }) => {
+    await installLoginAndCashierRoutes(page);
+    await page.goto(`${OPERATIONAL_ORIGIN}/?go=${go}`);
+    await loginQa(page);
+    await expect.poll(() => page.evaluate(() => [
+      sessionStorage.getItem('koma_active_tab'),
+      sessionStorage.getItem('koma_active_subtab'),
+      sessionStorage.getItem('koma_pending_go'),
+    ])).toEqual([tab, subTab, null]);
+    await expect(page).not.toHaveURL(/[?&]go=/);
+  });
+}
+
+test('cold external tab preserves its own destination after reload without sharing browser identity', async ({ page, context }) => {
+  await installLoginAndCashierRoutes(page);
+  await page.goto(OPERATIONAL_ORIGIN + '/?go=online_entrega');
+  await loginQa(page);
+  await expect(page.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Entrega', exact: true })).toHaveAttribute('aria-current', 'page');
+  const external = await context.newPage();
+  await installLoginAndCashierRoutes(external);
+  await external.goto(OPERATIONAL_ORIGIN + '/?go=online_pagamentos');
+  await expect(external.getByLabel('E-MAIL')).toBeVisible();
+  await external.reload();
+  await loginQa(external);
+  await expect(external.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Pagamentos', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Entrega', exact: true })).toHaveAttribute('aria-current', 'page');
+});
+
+test('a different invalid destination invalidates the old pending intent without external navigation', async ({ page }) => {
+  await installLoginAndCashierRoutes(page);
+  await page.goto(OPERATIONAL_ORIGIN + '/?go=online_pagamentos');
+  await page.goto(OPERATIONAL_ORIGIN + '/?go=nao_existe');
+  await loginQa(page);
+  await expect(page.getByText('Link de destino inválido ou indisponível.')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Pedidos', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(OPERATIONAL_ORIGIN + '/');
+});
+
+test('unavailable plan keeps the default area and explains the failed link', async ({ page }) => {
+  await installLoginAndCashierRoutes(page, { entitlements: { printing: false } });
+  await page.goto(OPERATIONAL_ORIGIN + '/?go=config_impressao');
+  await loginQa(page);
+  await expect(page.getByText('Esta área não está disponível no plano atual do restaurante.')).toBeVisible();
+  await expect(page).not.toHaveURL(/[?&]go=/);
+});
+
+test('operational link stays blocked in setup and explains the decision', async ({ page }) => {
+  await installLoginAndCashierRoutes(page, { onboardingReleaseState: 'configuring' });
+  await page.goto(OPERATIONAL_ORIGIN + '/?go=caixa_turno_atual');
+  await loginQa(page);
+  await expect(page.getByText('Esta área será liberada após concluir a implantação inicial.')).toBeVisible();
+  await expect(page).not.toHaveURL(/[?&]go=/);
+});
+
+test('expired local session opens login and never selects a restaurant from the link', async ({ page }) => {
+  await installLoginAndCashierRoutes(page);
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('local-expiry-fixture')) return;
+    sessionStorage.setItem('local-expiry-fixture', '1');
+    const token = 'qa-expired-session';
+    sessionStorage.setItem('koma_active_operational_portal', 'caixa');
+    sessionStorage.setItem('koma_caixa_token', token);
+    sessionStorage.setItem('koma_operator_session_caixa', JSON.stringify({
+      token,
+      user: { id: 'qa-expired', nome: 'QA', role: 'admin', restaurante_id: 99002 },
+      expiresAt: Date.now() - 60_000,
+    }));
+  });
+  await page.goto(OPERATIONAL_ORIGIN + '/?go=online_pagamentos&restaurante_id=99003');
+  const loginRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/auth/login' && request.method() === 'POST');
+  await loginQa(page);
+  expect((await loginRequest).postDataJSON()).not.toHaveProperty('restaurante_id');
+  await expect(page.getByRole('heading', { name: 'Pagamentos', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('koma_operator_session_caixa') || '{}').user?.restaurante_id)).toBe(99001);
+});
+
+test('worker profile gets a clear denial without mounting the requested Cashier area', async ({ page }) => {
+  await installLoginAndCashierRoutes(page, { role: 'garcom' });
+  await page.goto(OPERATIONAL_ORIGIN + '/?go=config_integracoes');
+  await loginQa(page);
+  await expect(page.getByText('Este link abre uma área do Caixa que não está disponível para o seu perfil.')).toBeVisible();
+  await expect(page).not.toHaveURL(/[?&]go=/);
+  await expect(page.getByRole('button', { name: 'Integrações', exact: true })).toHaveCount(0);
 });

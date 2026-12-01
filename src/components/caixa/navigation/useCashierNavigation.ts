@@ -10,13 +10,11 @@ import {
 import './cashierSetupMode.css';
 import { operationalEntitlementEnabled } from '../../../config/subscriptionPlans';
 import { getOperatorSession } from '../../../utils/authSession';
-import { hasDeepLinkGoParam } from '../../../utils/deepLinkStorage';
+import { hasDeepLinkGoParam, readRequestedDeepLink } from '../../../utils/deepLinkStorage';
 import {
   KOMA_NAVIGATE_GO_EVENT,
   consumePendingDeepLink,
   getDeepLinkCatalogEntry,
-  parseDeepLinkGoParam,
-  peekPendingDeepLink,
   resolveDeepLinkTarget,
   stripGoParamFromUrl,
   type DeepLinkDeniedReason,
@@ -113,7 +111,7 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
     const supportActive = isSupportModeActive() || callbackParams.get('support') === '1';
     if (!supportActive) {
       const hasRawGo = hasDeepLinkGoParam(window.location.search);
-      const requestedGo = parseDeepLinkGoParam(window.location.search) || peekPendingDeepLink();
+      const requestedGo = readRequestedDeepLink(window.location.search);
       if (requestedGo) {
         const entry = getDeepLinkCatalogEntry(requestedGo);
         if (entry) {
@@ -162,7 +160,8 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
 
   useEffect(() => {
     if (isSupportModeActive()) return;
-    if (peekPendingDeepLink() || hasDeepLinkGoParam(window.location.search)) {
+    if (pendingDeepLinkId.current) return;
+    if (readRequestedDeepLink(window.location.search) || hasDeepLinkGoParam(window.location.search)) {
       consumePendingDeepLink();
       stripGoParamFromUrl();
     }
@@ -177,6 +176,12 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
     if (!entitlements || !pendingDeepLinkId.current) return;
     const goId = pendingDeepLinkId.current;
     pendingDeepLinkId.current = null;
+    // If the operator switched stores/accounts or replaced the intent while
+    // the plan loaded, do not apply the old tab's deferred navigation.
+    if (readRequestedDeepLink(window.location.search) !== goId) return;
+    consumePendingDeepLink();
+    stripGoParamFromUrl();
+    pendingBenefitRestore.current = null;
     const resolution = resolveDeepLinkTarget(goId, {
       role: operatorRole,
       entitlements,
@@ -282,6 +287,11 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
   const applyNavigationTarget = (navigationId: string) => {
     // Explicit navigation supersedes any pending on-load restoration.
     pendingBenefitRestore.current = null;
+    if (pendingDeepLinkId.current) {
+      pendingDeepLinkId.current = null;
+      consumePendingDeepLink();
+      stripGoParamFromUrl();
+    }
     let rawTarget = getCashierNavigationTarget(navigationId);
     // The parent is an entry point, not a reset button. Preserve the last workspace.
     if (navigationId === 'clientes' && activeTab !== 'clientes') {
