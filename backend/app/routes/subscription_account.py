@@ -1,8 +1,10 @@
 """Self-service subscription management, including the free-trial window."""
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+import datetime as dt
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from ..database import get_db
-from ..models import DirectPixFeeInvoice, SuperAdminAuditLog
+from ..models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog
 from ..saas_billing_models import SaaSPlanChange, SaaSSubscription
 from ..security import get_current_user
 from ..services.billing_service import (
@@ -14,6 +16,7 @@ from ..services.saas_billing_policy import (
     is_recurring_trial_payment_method,
     is_trial_eligible_payment_method,
 )
+from ..services.saas_pricing_catalog import build_checkout_payment_options
 from ..services.plan_change_service import apply_plan_change, create_plan_change
 from ..services.saas_mercadopago import SaasMercadoPagoError, default_saas_mp_service
 from .contracts import ContractAcceptanceRequest
@@ -221,3 +224,43 @@ def cancel_subscription(user=Depends(administrator), db=Depends(get_db)):
             )
         ),
     }
+
+
+@router.get('/payment-options')
+def subscription_payment_options(
+    plan: str | None = Query(default=None),
+    billing_cycle: str | None = Query(default=None),
+    as_of: dt.date | None = Query(default=None),
+    user=Depends(administrator),
+    db=Depends(get_db),
+):
+    """Retorna cotações autoritativas considerando grant Founder ou contrato preservado do restaurante."""
+    sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == user.restaurante_id).one_or_none()
+    rest = db.query(Restaurante).filter(Restaurante.id == user.restaurante_id).one_or_none()
+    target_plan = (plan or getattr(rest, 'plano', None) or 'pocket').strip().lower()
+    target_cycle = (billing_cycle or getattr(sub, 'billing_cycle', None) or 'mensal').strip().lower()
+    is_founder = False
+    net_override = None
+    force_absorb = False
+    try:
+        resolved = resolve_tenant_subscription_price(db, int(user.restaurante_id), subscription=sub)
+        is_founder = bool(resolved.is_founder)
+        if plan is None and billing_cycle is None:
+            net_override = resolved.amount
+            force_absorb = is_founder or resolved.source in {'contract', 'founder_grant'}
+    except FounderPriceConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except Exception:
+        pass
+
+    try:
+        return build_checkout_payment_options(
+            plan_id=target_plan,
+            billing_cycle=target_cycle,
+            as_of=as_of,
+            net_override=net_override,
+            is_founder=is_founder,
+            force_absorb=force_absorb,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc

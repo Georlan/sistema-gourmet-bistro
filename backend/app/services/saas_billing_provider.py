@@ -53,19 +53,34 @@ class SaaSBillingProvider(Protocol):
     def find_payment_by_external_reference(self, external_reference: str) -> dict[str, Any] | None: ...
 
 
+def saas_checkout_cutover_enabled() -> bool:
+    """Release control independent from credentials and background reconciliation."""
+    return os.getenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "false").strip().lower() == "true"
+
+
 def resolve_active_saas_provider() -> str:
-    """Resolve o provedor SaaS padrão ativo sem afetar pagamentos dos restaurantes."""
+    """Resolve o provedor SaaS com base na configuração local, sem consultar o gateway."""
+    from .saas_asaas import default_saas_asaas_service
+
     provider = (
         os.getenv("KOMA_SAAS_BILLING_PROVIDER")
-        or getattr(settings, "KOMA_SAAS_BILLING_PROVIDER", "mercado_pago")
-        or "mercado_pago"
+        or settings.KOMA_SAAS_BILLING_PROVIDER
     ).strip().lower()
-    raw_enabled = os.getenv("KOMA_SAAS_ASAAS_ENABLED")
-    if raw_enabled is None:
-        asaas_enabled = bool(getattr(settings, "KOMA_SAAS_ASAAS_ENABLED", False))
-    else:
-        asaas_enabled = raw_enabled.strip().lower() in {"1", "true", "yes", "on"}
-
-    if provider == "asaas" and asaas_enabled:
+    if not saas_checkout_cutover_enabled():
+        return "mercado_pago"
+    if provider == "manual_pix":
+        return "manual_pix"
+    if provider == "asaas" and default_saas_asaas_service.is_configured():
         return "asaas"
-    return "mercado_pago"
+    return "unavailable"
+
+
+def resolve_new_saas_subscription_provider() -> str:
+    """Falha de configuração após habilitar Asaas jamais troca o provedor de uma nova assinatura."""
+    provider = resolve_active_saas_provider()
+    if provider == "unavailable":
+        raise SaaSBillingProviderError(
+            "Cobrança da assinatura temporariamente indisponível. Tente novamente mais tarde.",
+            status_code=503,
+        )
+    return provider

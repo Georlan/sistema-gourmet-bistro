@@ -1,7 +1,7 @@
 """Owner finances are global, separate from restaurant operational data."""
 import datetime as dt
 import uuid
-from sqlalchemy import Column, DateTime, Integer, JSON, Numeric, String, UniqueConstraint
+from sqlalchemy import Column, Date, DateTime, ForeignKeyConstraint, Integer, JSON, Numeric, String, UniqueConstraint
 from sqlalchemy.orm import declarative_base
 from .config import settings
 
@@ -32,7 +32,7 @@ class OwnerFinanceAudit(FinanceBase):
 
 
 class SaaSCompanyReceipt(FinanceBase):
-    """Idempotent ledger of KÔMA company receipts (subscriptions, VIP setup, modules)."""
+    """Idempotent ledger of KÔMA company receipts and cash reversals."""
 
     __tablename__ = 'super_admin_company_receipts'
     __table_args__ = (
@@ -42,7 +42,7 @@ class SaaSCompanyReceipt(FinanceBase):
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     restaurante_id = Column(Integer, nullable=False, index=True)
-    source_type = Column(String(32), nullable=False)  # mp_recurring_payment | vip_onboarding | addon_module | manual_adjustment
+    source_type = Column(String(32), nullable=False)  # mp_recurring_payment | asaas_subscription_refund | vip_onboarding | addon_module | manual_adjustment
     provider = Column(String(32), nullable=False)  # mercado_pago | asaas | pix | manual
     external_reference = Column(String(128), nullable=False)
     plan_code = Column(String(20), nullable=True)
@@ -80,3 +80,44 @@ class SaaSBillingWebhookEvent(FinanceBase):
     payload_summary = Column(JSON, nullable=True)
     received_at = Column(DateTime(timezone=True), nullable=False, default=lambda: dt.datetime.now(dt.timezone.utc))
     processed_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class SaaSTariffRevision(FinanceBase):
+    """Append-only draft of the tariff catalog and candidate offer quotes."""
+
+    __tablename__ = "saas_tariff_revisions"
+    __table_args__ = (
+        UniqueConstraint("version", "effective_from", name="uq_saas_tariff_revisions_version_date"),
+        {"schema": FINANCE_SCHEMA},
+    )
+
+    version = Column(String(64), primary_key=True)
+    effective_from = Column(Date, nullable=False)
+    catalog_version = Column(String(64), nullable=False)
+    tariff_snapshot = Column(JSON, nullable=False)
+    offer_snapshot = Column(JSON, nullable=False)
+    actor = Column(String(254), nullable=False)
+    reason = Column(String(500), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: dt.datetime.now(dt.timezone.utc))
+
+
+class SaaSTariffApproval(FinanceBase):
+    """A separate decision preserves the original draft unmodified."""
+
+    __tablename__ = "saas_tariff_approvals"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["version", "effective_from"],
+            [f"{FINANCE_SCHEMA+'.' if FINANCE_SCHEMA else ''}saas_tariff_revisions.version",
+             f"{FINANCE_SCHEMA+'.' if FINANCE_SCHEMA else ''}saas_tariff_revisions.effective_from"],
+            name="fk_tariff_approval_revision_date",
+        ),
+        UniqueConstraint("effective_from", name="uq_saas_tariff_approvals_effective_from"),
+        {"schema": FINANCE_SCHEMA},
+    )
+
+    version = Column(String(64), primary_key=True)
+    effective_from = Column(Date, nullable=False)
+    actor = Column(String(254), nullable=False)
+    reason = Column(String(500), nullable=False)
+    approved_at = Column(DateTime(timezone=True), nullable=False, default=lambda: dt.datetime.now(dt.timezone.utc))

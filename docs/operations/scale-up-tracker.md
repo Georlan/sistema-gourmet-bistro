@@ -4,7 +4,8 @@
 
 ## Billing V5 e B14 — primeira cobrança
 
-- Integrados #1570, #1574 e #1576. A continuação do Antigravity está no PR #1584. Homologação externa e aprovação jurídica da nova oferta permanecem abertas.
+- Integrados #1570, #1574 e #1576. A continuação está no PR #1584. Homologação externa e aprovação jurídica da nova oferta permanecem abertas.
+- **BILL-02 (30/11, nuvem):** [saldo fictício suficiente em conta distinta](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46526039389/job/142251433482); [trial, ausência de emissão antecipada e fatura única de R$ 79,90 do worker com QR dinâmico verificados](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46534369887/job/142256480267). API da pagadora retornou HTTP 403; no [ensaio pelo painel](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46534877754/job/142258230613), a prévia leu a fatura, mas a finalização retornou “QR Code não encontrado” e não debitou. Callback real conciliado, extrato, renovação e estorno desta fatura continuam abertos. Não substituir por confirmação simulada.
 - **Próxima evidência financeira:** fatura de tenant sintético no Sandbox, callback autenticado, acesso restaurado, lançamento líquido confrontado com extrato e reversão auditada.
 - **Próxima evidência jurídica:** resolver Pix convencional frente à seção 6 de Planos 3.7, confirmar identificação prévia, aprovar cláusulas e demonstrar recuperação do comprovante. Nenhum contrato anterior deve ser reescrito.
 - A [matriz B14](../legal/b14-conformidade.md) atribui os demais controles e os critérios de encerramento.
@@ -13,6 +14,45 @@
 > Atualizado continuamente durante a execução das Waves 1 a 5 a partir de `origin/main`.
 
 **Retomada V5.1 (30/11/2026).** O Sandbox confirmou na rodada anterior a cobrança automática, o webhook e a renovação. A chave aleatória segue pendente e o painel retornou 504 no cadastro. O #1584 comprovou a recuperação sem callback usando a API do Sandbox e inclui um simulador testado localmente. Exigir QR dinâmico, jornada de pagamento entre duas contas Sandbox e estorno final antes de liberar produção. O painel de produção confirmou Pix dinâmico a R$ 1,59 padrão e R$ 0,79 até 28/02/2027. Pix Automático segue sem tarifa verificada. O e-mail pretendido para produção já está vinculado ao Banco do Brasil. Separar essa decisão da EVP pendente no Sandbox e do chamado Asaas 2114367. Registrar separadamente código, testes simulados, homologação e deploy. A regra do fundador para V5.2 usa tarifas padrão na formação de preço. Promoções servem à comparação de custo e líquido, sem mudança no valor apresentado ou pactuado.
+
+**Retomada V5.3 (30/11/2026).** Configuração parcial do Asaas bloqueia novas
+seleções Pix em vez de gravar um provedor alternativo. O cenário foi exercitado
+em PG17 isolado e a jornada de interface passou em 390 e 1366 px com API simulada.
+Produção permanece sem as variáveis de ativação verificadas. A publicação do
+checkout segue condicionada à continuidade operacional e à aprovação jurídica.
+A EVP foi ativada na retomada do Sandbox. O Pix dinâmico de R$ 5,00 foi
+pago entre duas contas e o estorno sintético de R$ 79,90 foi concluído no
+painel. Ainda falta a prova de uma única fatura emitida e conciliada pelo KÔMA.
+
+**Retomada V5.4 (30/11/2026).** O bloqueio por ausência de assinatura
+canônica exige inclusão expressa na allowlist de enforcement. Conciliação
+manual de fatura Asaas liquidada pode recuperar estorno integral sem
+webhook, com deduplicação e proteção contra evento de recebimento tardio.
+Os dois caminhos foram testados com dados locais sintéticos. O PR segue em
+rascunho enquanto a transição do checkout e o ensaio integrado estão abertos.
+
+**Retomada V5.5 (30/11/2026).** O commit `a52080d6` audita estornos
+parciais apenas pelo incremento do valor concluído (`DONE`) no Asaas,
+por callback ou consulta autoritativa. Valores pendentes/cancelados não
+integram o acumulado. O V5.5 acrescenta lançamento reverso auditável
+somente para crédito registrado e registro interno de versões tarifárias com
+vigência, aprovação e snapshots que não alteram checkout ou contratos aceitos.
+Essa cobertura é local: falta comprovar callback
+final, parcial, falha e estorno da mesma fatura emitida pelo KÔMA no Sandbox.
+
+**Validação do corte no #1584 (30/11/2026).** O checkout publicado continua
+disponível antes do corte. Protocolos de mudança de plano são barrados antes
+do provedor. Com o corte ligado, a rota recorrente antiga retorna HTTP 410.
+A suíte focal verifica que a rejeição não altera assinatura ou cria fatura.
+
+**Sincronização e diagnóstico Sandbox V5.5 (01/12/2026):** PR `#1584` sincronizado com `origin/main` (`79804b8e`), preservando integralmente PagBank, Pix Direto, Caixa/PDV e links de suporte. Bancada PG17 descartável (`20261201billrefund`), `test_direct_pix.py` (`46/46`), `test_saas_tariff_revisions.py` (`4/4`), estorno/rollback (`13/13` + `4/4`), segurança/RLS (`7/7`), compatibilidade `13.08` (`63/63` backend + `18/18` frontend main) e E2E Playwright (`36/36` billing/checkout + `18/18` PagBank) aprovados. Diagnóstico live somente leitura no Sandbox ([run `46688745854`](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46688745854)) em `2026-12-01T16:14:35Z` confirmou `pay_0_2a8bz4dep86i6c` `OVERDUE`, EVP ativa, saldo pagador suficiente, 0 webhooks residuais e `GET /pixQrCode` respondendo **HTTP 200** (`Expiração: 2027-11-30 23:59:59`); homologação externa `04.12B`–`05.11`, ativação em produção e validação jurídica/contábil B14 permanecem abertas nesta entrega.
+
+Formação de preço usa a tabela padrão: Pix dinâmico R$ 1,59; boleto
+R$ 1,59; cartão 1x R$ 0,49 + 2,99%, 2–6x R$ 0,49 + 3,49% e 7–12x
+R$ 0,49 + 3,99%. Promoções e descontos do provedor alimentam somente
+previsão e apuração de custo. Não mudam oferta aceita nem habilitam
+repasse, boleto, cartão ou Pix Automático.
+
 
 ## Baseline Verificado vs Estado Pós-Scale Up (Métricas Observáveis)
 
@@ -79,6 +119,13 @@
 ### Evidência Browser QA & Telemetria (Wave 6 — Sem Super Admin)
 - **Jornada mobile `390x844` + desktop `1366x768` concluída ponta a ponta:** `/comecar` criou Tenant `#2` (`Pizzaria Laboratório W6`, `pizzaria-laboratorio-w6`, `201 Created`) → logout e re-login com `w6-lab@komafood.com.br` (`200`) → tentativa com mesmo e-mail barrada com `409 Conflict` → `/contratar/pro?vincular=1` aceito (`201`, protocolo `KOMA-CTR-20261128-53509A16693E`, trial ativo no mesmo Tenant `#2`) → `Abrir Caixa` (`201`) → primeiro pedido em `/c/pizzaria-laboratorio-w6` (`Pedido #1`, `R$ 49,90`, `Retirada`) entregue e aceito no Kanban do Caixa.
 - **Achados técnicos/UX observados (para backlog P1–P3):** erros repetidos `WebSocket connection error` em `App.tsx:946`, requisições GET duplicadas abortadas (`status: 0`) em transições de rota/login, overlap pontual da barra de busca na aba `Produtos` em viewport intermediário/desktop, truncamento `"Confira seu pedi..."` no checkout `390px`, além de dívida estrutural (`CaixaPanel` `495 KB` JS + `148 KB` CSS em `dist/assets/`, PNGs brutos em `src/assets/`, `~27` `setInterval`, 4 `declarative_base()`, e rate limiter em memória no backend).
+
+---
+
+## Billing V5 — Transição SaaS para Asaas, Preço Autoritativo e Emissão Server-Side
+
+- **Integrado na `main` (`#1570`, `#1574`, `#1576`):** avisos D-3/último dia grátis/tolerância de 5 dias, migration `20261129billing5` (PG17 com RLS e inbox idempotente `saas_billing_webhook_events`), adaptador Asaas v3, fatura única por período com commit prévio de `external_reference`, proteção Founder (`R$ 79,90` + licenças homologadas gratuitas + `FounderPriceConflictError`), 9 estados de aviso com RBAC, política granular de inadimplência e painéis Super Admin.
+- **Complemento V5 (`feat/saas-billing-v5-complete`):** catálogo versionado de tarifas com gross-up autoritativo (`GET /api/contracts/payment-options` e `GET /api/subscription/payment-options`), desativação de novas assinaturas Mercado Pago (`POST /billing/setup` -> `410 Gone`, remoção de `tokenizeCard`/campos crus de cartão em `/contratar`, preservação do webhook legado para o ID 7), `notificationDisabled=true` por padrão para evitar notificações do provedor; a tarifa do Pix é separada, worker automático server-side pós-trial com elegibilidade estrita, CLIs auditáveis sem depender da UI do Super Admin (`regularize_commercial_tenant.py` e `emit_saas_billing_cycle.py`), rota `/planos` funcional no domínio público, e revisão jurídica/B14 em `docs/legal/billing-v5-legal-3.8-review.md`.
 
 ### Classificação Atualizada (`Concluído / Bloqueia agora / Pode ficar para depois`)
 - **Concluído:** Hardening de provisionamento público (`409` cross-tenant + limites), vínculo único `/comecar` → `?vincular=1` sem duplicar tenant, padrão `["Pix", "Dinheiro"]` no cardápio público de novos restaurantes e diagnóstico CTO consolidado das Waves 1–6.

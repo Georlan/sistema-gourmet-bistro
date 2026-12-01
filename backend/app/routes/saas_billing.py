@@ -31,6 +31,7 @@ from ..services.saas_billing_policy import (
     SAAS_TRIAL_DAYS,
     is_recurring_trial_payment_method,
 )
+from ..services.saas_billing_provider import saas_checkout_cutover_enabled
 from ..services.saas_mercadopago import (
     SAAS_MERCADO_PAGO_WEBHOOK_PREFIX,
     SAAS_MERCADO_PAGO_WEBHOOK_SUBPATH,
@@ -161,7 +162,11 @@ def _pause_authorized_mandate_until_setup(preapproval_id: str) -> None:
 
 @router.get("/payment-methods")
 def available_payment_methods():
-    return default_saas_mp_service.checkout_capabilities()
+    if not saas_checkout_cutover_enabled():
+        return default_saas_mp_service.checkout_capabilities()
+    from .saas_pix import _checkout_methods_payload
+
+    return _checkout_methods_payload()
 
 
 @router.post("/{protocol}/billing/activate-free")
@@ -273,6 +278,8 @@ def setup_contract_billing(
     db: Session = Depends(get_db),
 ):
     _billing_mutation_limiter.check(request, key_suffix=protocol.strip().upper()[:64])
+    if saas_checkout_cutover_enabled():
+        raise HTTPException(410, "Meio recorrente antigo indisponível para novas contratações.")
     if payload.payment_method_type == "pix_automatic":
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -292,9 +299,6 @@ def _setup_contract_billing(protocol, payload, background_tasks, db):
     autorização hoje, R$ 0 de mensalidade fixa durante a implantação e início
     dos 7 dias grátis somente após os 4 itens essenciais e o início confirmado pelo administrador.
     """
-    if not default_saas_mp_service.checkout_capabilities().get(payload.payment_method_type):
-        raise HTTPException(503, "Inscrição salva. Este método recorrente está temporariamente indisponível; tente novamente mais tarde.")
-
     normalized_protocol = _normalize_protocol(protocol)
     acceptance = resolve_activation_acceptance(db, normalized_protocol)
     if acceptance is None:
@@ -307,6 +311,9 @@ def _setup_contract_billing(protocol, payload, background_tasks, db):
                 "e não pode criar billing setup de contratação inicial."
             ),
         )
+
+    if not default_saas_mp_service.checkout_capabilities().get(payload.payment_method_type):
+        raise HTTPException(503, "Inscrição salva. Este método recorrente está temporariamente indisponível; tente novamente mais tarde.")
 
     existing_tenant_id = acceptance.get("linked_restaurante_id")
     if existing_tenant_id is not None:
@@ -335,6 +342,8 @@ def _setup_contract_billing(protocol, payload, background_tasks, db):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="E-mail do pagador inválido.")
 
     existing = get_billing_setup(db, normalized_protocol)
+    if existing and existing.provider != "mercado_pago":
+        raise HTTPException(409, "Este contrato já está vinculado a outro provedor. Concilie a tentativa anterior.")
     # Em produção, saldo MP é bloqueado para novos contratos até por chamada direta.
     # Em test/development o mock mantém cenários históricos de integração exercitáveis.
     # Tentativas históricas persistidas continuam retomáveis/reconciliáveis.
@@ -715,7 +724,7 @@ async def mercado_pago_saas_webhook(
                 reference = str(mandate.get("external_reference") or "").strip().upper()
                 if _PROTOCOL_RE.fullmatch(reference):
                     pending = get_billing_setup(db, reference)
-                    if pending and pending.status == "pending" and is_recurring_trial_payment_method(pending.payment_method_type) and not pending.provider_subscription_id:
+                    if pending and pending.provider == "mercado_pago" and pending.status == "pending" and is_recurring_trial_payment_method(pending.payment_method_type) and not pending.provider_subscription_id:
                         upsert_billing_setup(
                             db,
                             protocol=reference,
@@ -728,7 +737,7 @@ async def mercado_pago_saas_webhook(
                     elif pending is None:
                         raise HTTPException(503, "Autorização ainda não associada. Reenvie a notificação.")
 
-            if billing and not billing.restaurante_id and is_recurring_trial_payment_method(billing.payment_method_type):
+            if billing and not billing.restaurante_id and not saas_checkout_cutover_enabled() and is_recurring_trial_payment_method(billing.payment_method_type):
                 from ..services.saas_checkout_lock import checkout_lock
                 with checkout_lock(db, billing.protocol):
                     _setup_contract_billing(
@@ -737,11 +746,22 @@ async def mercado_pago_saas_webhook(
                         background_tasks,
                         db,
                     )
+            if billing and not billing.restaurante_id:
+                logger.warning(
+                    "Ignored legacy Mercado Pago preapproval activation protocol=%s sub_id=%s",
+                    billing.protocol,
+                    sub_id,
+                )
+                return {
+                    "status": "received",
+                    "ignored": True,
+                    "reason": "legacy_mp_new_setup_disabled",
+                }
 
             if billing and billing.restaurante_id:
                 with tenant_session_scope(db, billing.restaurante_id):
                     saas_sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == billing.restaurante_id).one_or_none()
-                    if saas_sub:
+                    if saas_sub and saas_sub.provider == "mercado_pago" and str(saas_sub.provider_subscription_id or "") == sub_id:
                         try:
                             mp_data = default_saas_mp_service.get_preapproval(sub_id)
                         except SaasMercadoPagoError as exc:

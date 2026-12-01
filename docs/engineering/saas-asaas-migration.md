@@ -1,31 +1,330 @@
-# Cobrança SaaS KÔMA — transição para Asaas (B5/B6)
+# Cobrança SaaS KÔMA — Arquitetura Billing V5 e Descomissionamento Mercado Pago (B5/B6/B14)
 
-Data da análise: 29/11/2026. Baseline: aa68801f. Escopo: cobrança da empresa KÔMA, não pagamentos do consumidor ao restaurante.
+Data da última atualização: 29/11/2026. Escopo: cobrança da assinatura da plataforma KÔMA (nunca pagamentos dos consumidores aos restaurantes).
 
-## Estado e primeira correção
+---
 
-- A assinatura canônica é SaaSSubscription; SaaSBillingSetup e SaaSSubscription ainda possuem CHECK de provedor exclusivamente Mercado Pago. Não substituir configuração global de pagamentos de restaurantes.
-- O aviso já usa /payments/direct-pix/billing-status. A primeira correção distingue último dia de trial, vencimento no dia e atraso. Datas são calculadas pelo servidor no fuso de faturamento; o aviso não cria cobrança por si só.
-- A autoridade efetiva de novas vendas é OrderApplicationService -> new_sales_allowed. A carência da mensalidade passa a cinco dias, em linha com as condições comerciais; taxa legada avulsa conserva três dias. A obrigação cujo prazo de restrição chega primeiro governa o aviso. A função require_active_subscription existe mas não possui uso nas rotas de operação nesta baseline. Não ativar globalmente ou suspender o tenant para experimentar cobrança.
-- A cobrança Pix manual existente e sua confirmação auditada são contingência, não integração automática com Asaas. A tela de assinatura atual pode solicitar Pix Mercado Pago ao montar: eliminar criação involuntária durante a migração.
-- A resolução de preço do Pix SaaS e da fatura consolidada usa o snapshot contratual. Confirmar precedência de grant Founder ativo e condições aceitas antes de emitir qualquer cobrança Founder. Se houver divergência, não cobrar automaticamente e investigar. Nenhum teste ou escrita no ID 6.
+## 1. Arquitetura vigente após PRs `#1570`, `#1574`, `#1576` e PR 4
 
-## Próxima entrega: adaptador de cobrança SaaS
+1. **Banco PostgreSQL 17 (`alembic/versions/20261129billing5_asaas_saas_billing_foundation.py`):**
+   - `saas_billing_setups` e `saas_subscriptions` suportam `provider IN ('mercado_pago', 'asaas', 'manual_pix')` e `payment_method_type IN ('credit_card', 'pix', 'account_money', 'pix_automatic', 'boleto', 'hosted_invoice')`.
+   - `direct_pix_fee_invoices` mantém fatura única por `(restaurante_id, period)`, `external_reference` único parcial (`KOMA-SAAS-INV-<tenant>-<invoice>`), `provider_payment_id` único parcial, além de `provider_fee_amount`, `net_amount` e `hosted_invoice_url`.
+   - `koma_internal.saas_billing_webhook_events` garante deduplicação por `(provider, provider_event_id)` com RLS e `FORCE ROW LEVEL SECURITY` estritos para `koma_app`.
+2. **Motor Asaas v3 (`saas_asaas.py` + `saas_asaas_billing.py`):**
+   - Notificações externas pagas do Asaas desabilitadas por padrão (`KOMA_SAAS_ASAAS_DISABLE_NOTIFICATIONS=true` + `"postalService": False`), evitando cobranças de notificação. A tarifa da cobrança Pix depende das condições da conta.
+   - Commit antecipado de `DirectPixFeeInvoice` + `external_reference` antes do POST no Asaas, com lock por tenant (`RLock` + `SELECT ... FOR UPDATE`), `IntegrityError` recovery e reconciliação pós-timeout via `GET /payments?externalReference=...`.
+   - Webhook exclusivo `/api/integrations/saas-billing/asaas/webhook` validado com `asaas-access-token` (`hmac.compare_digest`), consulta autoritativa à API Asaas e diferenciação explícita entre `PAYMENT_CONFIRMED`, `PAYMENT_RECEIVED`, `PAYMENT_OVERDUE`, `PAYMENT_REFUNDED` e `CHARGEBACK`.
+3. **Catálogo de tarifas e preços (`saas_pricing_catalog.py` + `/api/contracts/payment-options` + `/api/subscription/payment-options`):**
+   - Tabela versionada separando tarifas promocionais (válidas até `28/02/2027`) das tarifas padrão (a partir de `01/03/2027`).
+   - Fórmula autoritativa de repasse quando aplicável: `preco_final = (valor_liquido_desejado + tarifa_fixa_total) / (1 - tarifa_percentual)` com `Decimal` e `ROUND_HALF_UP`.
+   - Pix sempre sem acréscimo (`R$ 0,00`); Founders (`R$ 79,90`) e contratos históricos sempre protegidos contra divergência (`FounderPriceConflictError`).
+   - Métodos ainda não homologados (`credit_card`, `boleto`, `pix_automatic`) permanecem bloqueados por flag padrão (`false`) e marcados honestamente como `Em homologação` / `Aguardando KYC`.
+4. **Worker automático server-side (`direct_pix_billing_worker.py` + `saas_asaas_billing.py`):**
+   - Controlado por `KOMA_SAAS_AUTO_BILLING_ENABLED` (gradual; suporta allowlist `KOMA_SAAS_AUTO_BILLING_TENANT_IDS`).
+   - Emite cobranças vencidas automaticamente mesmo sem o cliente abrir Caixa/`Meu Plano`, somente para assinaturas `provider='asaas'` comercialmente elegíveis (`trial_started_at IS NOT NULL`, `due_at <= now` no fuso `America/Fortaleza`, preço resolvido sem divergência, sem cobrança MP conflitante).
+   - Nunca varre cegamente a tabela `restaurantes` por `trial_ends_at` vencido.
 
-1. Usar a mesma assinatura interna, com provedor explícito, referência estável por obrigação/período e unicidade. Atualizar CHECKs e funções SQL por migração compatível, RLS, consultas e reconciliação. Não mexer em RestaurantPaymentAccount, OnlinePaymentIntent, cardápio ou split.
-2. Começar com cobrança hospedada Asaas via POST /v3/payments, ou assinatura /v3/subscriptions após garantir autorização e primeiro vencimento. Usar cliente previamente autorizado e cadastrado, com CPF/CNPJ válido. Não transmitir dados de cartão ao KÔMA. Configurar notificações de teste sem envio a terceiros.
-3. Persistir a fatura antes de criar pagamento; em timeout, buscar externalReference e estado antes de repetir. Um ciclo não pode ser pago duas vezes por MP e Asaas. Não cancelar mandatos anteriores sem conciliar pagamentos pendentes e obter nova autorização quando necessária.
-4. Webhook isolado com asaas-access-token, comparação segura, inbox durável com ID único, validação de payment.id/cliente/valor/referência/tenant e consulta autoritativa quando necessário. PAYMENT_CONFIRMED libera serviço; PAYMENT_RECEIVED registra liquidação sem duplicar receita. Tratar estornos/chargebacks com movimentos auditados e revisão, sem rebaixar o plano ou apagar direitos.
-5. UX: aviso D-3, último dia grátis, vencimento, atraso, quitação; CTA do admin para Meu Plano. Confirmar disponibilidade por API e não por clique, comprovante ou retorno de navegador. Durante carência, operação contratada preservada; após carência, política reversível com escopo específico, preservar fechamento, pedidos já recebidos, faturas, suporte e exportação. Não introduzir restrição pré-vencimento no ID 6.
-6. Sandbox Asaas separado, dados sintéticos, simular confirmação pelo endpoint de sandbox, duplicidade, atraso, estorno, timeout, troca de provedor, isolamento e preço Founder. Produção só após aprovação do titular, configuração de segredos e gates. Se não homologado, usar contingência auditada após verificar o recebimento real, sem fingir integração.
+---
 
-## Fontes oficiais
+## V5.1 — conciliação independente e simulação de preços
+
+- A manutenção horária consulta até cinco faturas Asaas por tenant da allowlist. Prioriza as que há mais tempo não são consultadas, inclui pagamentos confirmados sem crédito e usa a consulta autoritativa com validação de identidade, valor e vínculo. A emissão automática não recria cobrança após cancelamento ou retorno inconclusivo da cobrança anterior.
+- O simulador em Financeiro do Super Admin reutiliza o catálogo de tarifas e o cálculo Decimal. Absorção parcial incide sobre a tarifa estimada do provedor. A divisão em centavos preserva o total. Estimativa após gateway não inclui impostos. Founders preservam o preço mensal e absorção. A promoção do provedor não altera aceites históricos.
+- Preço Pix ofertado sem acréscimo. O painel de produção mostra Pix dinâmico a R$ 1,59 padrão e R$ 0,79 até 28/02/2027, por cobrança recebida. O Sandbox registrou R$ 0,99 no ensaio anterior. Pix Automático continua sem tarifa verificada. Tarifa desconhecida gera estimativa de taxa e líquido indisponível, sem estimar contribuição zero. Não habilitar modalidades adicionais pela existência de uma simulação.
+- Em produção, manter o Asaas desligado até QR, pagamento real entre contas Sandbox, estorno final e reconciliação sem webhook homologados. Se precisar reverter, desligar a autoemissão, retirar a allowlist e preservar os callbacks/consultas das faturas já emitidas antes de retomar qualquer meio de cobrança.
+
+## V5.2 — tarifa de referência comercial
+
+O checkout e o simulador usam tarifas padrão. A promoção vigente pode reduzir custo e aumentar líquido estimado, com o total e as parcelas preservados. As regras continuam versionadas em código. Alteração de catálogo por Super Admin e snapshot de novas ofertas diferenciadas ainda dependem de implementação e validação, com preservação dos aceites existentes.
+
+## 2. Descomissionamento do Mercado Pago para Assinaturas SaaS
+
+### Removido / desativado para novas assinaturas
+- `POST /api/contracts/{protocol}/billing/setup` (`saas_billing.py`): retorna **HTTP `410 Gone`** bloqueando criação de novos `preapproval`s de cartão, `account_money` ou `pix_automatic` no Mercado Pago.
+- `GET /api/contracts/payment-methods-v2` e `GET /api/contracts/payment-methods`: não retornam mais `publicKey` do Mercado Pago; retornam exclusivamente capacidades/métodos Asaas.
+- `POST /api/contracts/{protocol}/billing/pix/select` e fluxos `contracts.py` (`invite/accept`, `self-accept`): novos registros gravam `resolve_new_saas_subscription_provider()` (`asaas` ou `manual_pix`, nunca `mercado_pago`).
+- `PlanContractPageV2.tsx` e `LegalPage.tsx`: removidos `tokenizeCard()` (chamada direta ao SDK MP), campos crus de cartão/CVV, parâmetro `?retorno=mercado-pago` e chamadas a `/billing/setup`.
+
+### Mantido temporariamente como legado estrito (e condição de retirada)
+| Componente mantido | Finalidade exclusiva | Condição objetiva de retirada |
+|---|---|---|
+| `backend/app/routes/saas_billing.py` (`mercado_pago_saas_webhook`) | Conciliar `subscription_authorized_payment` e eventos de status/cancelamento de assinaturas já existentes com `provider='mercado_pago'` (especialmente **ID 7**, contrato `v3.3` anual `R$ 129,00/mês`). Nunca ativa novas assinaturas. | Retirar após o ID 7 (e eventuais registros MP históricos) ser migrado/liquidado e passar 1 ciclo anual completo sem recorrências `mercado_pago` ativas no banco. |
+| `backend/app/routes/saas_pix.py` (`webhook_router` MP Pix legado) + `saas_invoice_reconciliation.py` + `saas_mercadopago*.py` | Reconciliação e cancelamento/leitura idempotente de cobranças históricas já emitidas em MP (`provider_payment_id` antigo) e proteção contra dupla cobrança MP x Asaas (`_check_no_active_mp_conflict`). | Retirar quando `SELECT count(*) FROM saas_subscriptions WHERE provider='mercado_pago' AND status IN ('active','trialing','past_due')` e faturas abertas MP forem `0`. |
+| `backend/app/services/online_payments/mercado_pago.py` e rotas `/payments/mercado-pago/*` + envs `MERCADO_PAGO_*` | **Pagamentos dos consumidores finais aos restaurantes.** Fora do escopo de assinatura KÔMA. | **Não remover.** |
+
+---
+
+## 3. Regularização controlada sem Super Admin e cenários do ID 6
+
+Script parametrizado (dry-run por padrão; nunca hardcoda tenant no motor):
+
+```bash
+# Cenário A — Último dia grátis integral em 30/11/2026 (cobrança exigível a partir de 01/12/2026)
+python backend/scripts/regularize_commercial_tenant.py \
+  --restaurant-id 6 --cohort founders_5 --monthly-price 79.90 --free-addons \
+  --provider asaas --payment-method pix --billing-cycle monthly \
+  --due-date 2026-11-30
+
+
+```
+
+Adicionar `--apply --actor "founder:<id>" --reason "<justificativa>"` somente após aprovação explícita do fundador (e após validar contrato/aceite aplicável). Para emissão controlada pós-regularização: `python backend/scripts/emit_saas_billing_cycle.py --restaurant-id 6 [--apply ...]`.
+
+---
+
+## 4. Continuidade do checkout e rollback
+
+O PR #1584 remove a criação de novas cobranças SaaS pelo Mercado Pago. Na branch de
+validação, habilitar Asaas com chave, token ou ambiente inválidos desabilita o Pix
+para novas contratações e retorna 503 se a etapa de seleção for chamada diretamente.
+O desligamento explícito do Asaas mantém o modo manual da branch. A verificação de
+configuração é local e não comprova disponibilidade da API, QR, KYC ou webhook.
+
+Ao selecionar Pix, um protocolo com configuração pendente ou pronta não pode
+ser transferido para outro provedor ou método. Se já existir referência de
+pagamento ou de assinatura no provedor, a seleção retorna conflito mesmo
+quando a configuração local foi marcada como falha. A referência original
+fica disponível para conciliação antes de qualquer nova tentativa. IDs de clientes
+do provedor anterior também impedem a troca de provedor.
+
+O checkout publicado permanece na revisão atual enquanto o substituto é validado.
+Não publicar a substituição até demonstrar continuidade, homologar QR/pagamento
+entre contas Sandbox, validar a minuta jurídica e aprovar a ativação comercial.
+Na preparação do release, preservar uma versão capaz de conciliar todos os
+provedores que já emitiram cobranças.
+
+### Pagamentos e telas
+
+| Fluxo | Entradas e responsabilidades |
+| --- | --- |
+| Contratação da assinatura | Planos e aceite em `PlanContractPageV2`; escolha Pix em `/api/contracts/{protocol}/billing/pix/select`; emissão separada e posterior ao trial. |
+| Fatura da assinatura | `AssinaturaPixTab` → Meu Plano → `SubscriptionControl`; aviso no Caixa aponta para Meu Plano; o worker pode emitir a fatura elegível sem depender da tela. |
+| Operação financeira | Super Admin → Cobranças → painel Asaas; conciliação e trilha de eventos pelo provedor que emitiu a fatura. |
+| Pix dos pedidos | Rotas `/payments`, contas de pagamento do restaurante, pedidos do cardápio e webhooks do consumidor. Fora da migração SaaS. |
+
+### Reversão após ativação
+
+1. Interromper novas contratações ou emissões da modalidade afetada e desativar
+   a emissão automática com `KOMA_SAAS_AUTO_BILLING_ENABLED=false`. Faturas já
+   emitidas continuam vinculadas ao provedor de origem.
+2. Manter os webhooks e a consulta de cobranças emitidas. Preservar eventos,
+   faturas, referências externas e trilha de auditoria. Conciliar cobranças
+   pendentes antes de cancelar, migrar ou reemitir qualquer ciclo.
+3. Reverter os serviços para uma revisão compatível com as cobranças existentes.
+   Se a versão anterior não tratar Asaas, conservar o reconciliador Asaas em
+   serviço até concluir os pagamentos abertos. Revalidar aceite, Meu Plano,
+   financeiro e Pix do cardápio antes de reabrir a oferta.
+
+## 5. Evidência e critérios de homologação Pix
+
+| Verificação | Estado em 30/11/2026 |
+| --- | --- |
+| Disponibilidade da chave Pix da recebedora | Chave aleatória cadastrada e disponível no painel Sandbox. |
+| QR dinâmico de fatura | Fatura sintética de R$ 5,00 emitida pelo painel Sandbox com notificações desligadas. A fatura mostrou QR Pix e código Copia e Cola. |
+| Estorno no provedor | Estorno sintético anterior de R$ 79,90 autorizado no Sandbox. A linha passou por Em progresso e chegou a Concluído no painel. |
+| Pagamento por QR dinâmico entre contas | Homologado no Asaas Sandbox. A pagadora partiu de R$ 14,01 de saldo fictício e pagou R$ 5,00 pelo Copia e Cola. O painel confirmou sucesso e saldo de R$ 9,01. A fatura da recebedora passou para Recebida, com R$ 5,00 pagos. |
+| Emissão pelo worker KÔMA em PG17 isolado | [Verificada em 30/11 às 20:13 BRT](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46534369887/job/142256480267). Implantação e início do trial usaram a operação canônica; sem cobrança antes do fim do prazo; fatura de R$ 79,90 com o mesmo ID e referência na retentativa; QR e Copia e Cola obtidos da mesma cobrança. |
+| Saldo e pagamento pela segunda conta | [Saldo fictício de R$ 83,02 na pagadora](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46526039389/job/142251433482). A API retornou HTTP 403 na tentativa de pagamento. Com a nova fatura criada pelo worker e callback ainda ativo, [o ensaio pelo painel](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46534877754/job/142258230613) reconheceu a cobrança e o valor na prévia, mas respondeu “QR Code não encontrado” ao finalizar. Saldo da pagadora permaneceu R$ 83,02. |
+| Conciliação no backend KÔMA do mesmo Pix | Comprovada em 30/11 às 21:22 BRT, em Sandbox: fatura emitida pelo worker KÔMA em PG17 isolado, débito da pagadora `DONE` pelo QR dinâmico (token Sandbox), callback real autenticado `PAYMENT_RECEIVED`, fatura paga e assinatura reativada. Extrato conciliado da mesma cobrança: R$ 79,90 brutos, R$ 0,99 de tarifa de teste e R$ 78,91 líquidos. [Emissão e débito](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46544185244/job/142290590906) e [callback e extrato](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46544767457/job/142292466314). A coleta do identificador opaco falhou após o callback no ensaio e foi corrigida na branch QA; não foi falha do callback. Replay, renovação, estornos e autorização para produção seguem pendentes. |
+
+Para o ensaio entre contas, usar contas Sandbox distintas e comprovar o saldo
+fictício da pagadora antes do pagamento. A documentação do Asaas usa QR
+estático como referência do fluxo entre contas. Registrar em separado o
+teste do QR dinâmico da fatura e o teste do QR estático, caso necessário para
+diagnóstico. A aprovação do QR estático não comprova a liquidação da fatura
+SaaS pelo QR dinâmico.
+
+Para concluir a homologação de fatura, comparar valor e referência da mesma
+cobrança nos dois lados, comprovar débito na pagadora e crédito na recebedora,
+observar a transição autoritativa de status e verificar o webhook no backend
+isolado. Registrar o resultado com identificadores de teste e horários, sem
+incluir chave de API, token de webhook, documentos pessoais ou código Pix no
+repositório. Produção e contas bancárias reais ficam fora do ensaio.
+
+- https://docs.asaas.com/docs/testar-pagamento-de-qrcodes-pix
+- https://docs.asaas.com/docs/como-adicionar-dinheiro-para-testes
+
+### Pré-checagem V5.5 (sem emissão)
+
+- Antes de habilitar qualquer integração no laboratório, confirmar que aplicação,
+  worker e PostgreSQL são descartáveis, não usam a DSN ou credenciais de
+  produção e só contêm fixtures. Não usar a edição de estado de um tenant real
+  para avançar o relógio da bancada.
+- Disponibilizar a chave **Sandbox** da recebedora e um token de webhook
+  distinto por mecanismo seguro. Não colocá-los no histórico do terminal,
+  em arquivos versionados ou em mensagens. Manter a aplicação em modo não
+  produtivo. Não mudar uma configuração ou webhook existente de produção.
+- Usar o caminho canônico do callback em um destino HTTPS temporário e dedicado.
+  Rodar `python backend/scripts/verify_asaas_sandbox.py --preflight --webhook-url "$KOMA_SANDBOX_WEBHOOK_URL"`.
+  O modo consulta a configuração no [Sandbox Asaas](https://docs.asaas.com/reference/listar-webhooks)
+  por GET; não cria cliente, cobrança ou webhook. Resultado positivo **não**
+  prova a correspondência do token, entrega, isolamento do banco ou saldo
+  da pagadora. Verificar esses itens separadamente; não registrar dados
+  de autenticação, payload Pix ou URLs com parâmetros.
+- Com os pré-requisitos confirmados, use a jornada do worker real com
+  restaurante sintético e limite a uma fatura por ciclo. O modo padrão desse
+  script emite direto no provedor e confirma por simulador; não substitui
+  o worker KÔMA ou o pagamento pela segunda conta. Confira a referência da
+  mesma fatura no evento autenticado, estado de acesso, extrato e ciclo. Valide
+  repetição do evento e renovação sem reemitir o ciclo anterior por engano.
+- Para a janela de teste, o suporte Asaas recomendou 09h–21h de Brasília
+  em 30/11/2026. Ao encerrar, remover apenas o webhook temporário desta
+  bancada e revogar a credencial temporária dedicada, se criada, sem
+  desativar integrações existentes.
+
+## 6. Controles do piloto e reversão
+
+### Isolamento da exigência de assinatura
+
+`KOMA_SAAS_BILLING_ENFORCEMENT_ENABLED` vem desligada. Se for ligada, um
+tenant sem assinatura canônica só pode ser bloqueado por essa ausência se
+estiver explicitamente em `KOMA_SAAS_BILLING_ENFORCEMENT_TENANT_IDS`.
+Lista vazia preserva o acesso de tenants sem assinatura durante a migração.
+Suspensões administrativas, períodos pagos e estados de assinaturas canônicas
+continuam avaliados pelas regras aplicáveis. O gate de novos aceites permanece
+separado da avaliação de acesso de tenants existentes.
+
+O ID 6 é excluído da seleção inicial. Uma regularização deve localizar ou
+registrar o aceite verdadeiro, confirmar condição Founder, preservar a data de
+elegibilidade e apresentar dry-run ao fundador. Qualquer gravação ou emissão
+depende de autorização específica. Nenhuma exceção por ID foi adicionada ao código.
+
+### Checkout antes do corte e rollback do worker
+
+- `KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED=false` preserva o checkout publicado.
+  Receber novas credenciais não ativa o corte nem o worker. Com o corte
+  explícito e Asaas incompleto, o novo fluxo recusa a emissão; não troca
+  silenciosamente para Mercado Pago ou Pix manual. O Pix manual depende de
+  escolha explícita e não assume faturas de outro provedor.
+- Com o corte desligado, a rota recorrente publicada aceita contratação
+  inicial válida e devolve HTTP 409 para protocolo de mudança de plano, antes
+  da consulta de capacidade ao Mercado Pago. Com o corte ligado, a rota antiga
+  devolve HTTP 410. A seleção Pix da contratação devolve HTTP 409 para o
+  protocolo de mudança de plano nos dois estados. A regressão verifica ausência
+  de consulta ao provedor, novo setup, assinatura e fatura.
+- Antes de desligar emissão num rollback, registrar os tenants autorizados
+  com faturas Asaas em `KOMA_SAAS_ASAAS_RECONCILIATION_TENANT_IDS` (sem ID 6).
+  Desligar `KOMA_SAAS_AUTO_BILLING_ENABLED` e limpar a allowlist de emissão.
+  Manter habilitados o adaptador, as credenciais e o callback apenas para
+  conciliar as obrigações existentes; monitorar status das faturas e inbox.
+  Não reemitir, revogar credenciais nem remover o callback até reconciliar
+  as obrigações e verificar o plano de compatibilidade do checkout.
+- Deixar cutover, emissão automática e enforcement desligados na implantação
+  inicial. O cadastro de variáveis, o primeiro piloto e qualquer cobrança real
+  exigem aprovação separada. Não usar downgrade destrutivo de tarifas com
+  snapshots existentes; reverter o código preservando o histórico.
+
+### Diagnóstico Live Sandbox, Variáveis de Produção e Compatibilidade (01/12/2026)
+
+- **Sincronização com `main` (`79804b8e`):** merge sem conflitos preservando integralmente PagBank, Pix dos consumidores, aceite/preparo e fechamento no Caixa/PDV, links contextuais de suporte, impressão, B14 (`#1598`), LGPD (`#1597`) e gate de segurança (`#1599`).
+- **Banco e rollback (`13.09`):** `alembic heads` linear único em `20261201billrefund` após `20261130asaas_tariffs`; downgrade destrutivo bloqueado quando há revogação gravada. Em PostgreSQL 17 descartável: `46/46` (`test_direct_pix.py`), `4/4` (`test_saas_tariff_revisions.py` sob `koma_app` + RLS), `13/13` (`test_saas_asaas_billing_v5.py` estornos/rollback), `4/4` (`test_saas_billing_worker_rollback.py`), `7/7` (`test_security_rls_postgres.py` + `test_security_regression_gate.py`) e dry-run do cenário Founder ID 6 (`due_at=2026-12-01T03:00:00Z`, zero escrita sem `--apply`).
+- **Compatibilidade (`13.08`) e UX:** backend sincronizado `63/63` (mudança de plano bloqueada com HTTP 409 antes do corte e 410 após o corte; seleção Pix bloqueada nos dois estados sem consultar provedor nem gravar setup/fatura); frontend `main` (`79804b8e`) `18/18` (`planSubscriptionFlow` + `legalVersionParity`); frontend candidato `tsc --noEmit`, `npm run test:unit`, `npm run build` e Playwright `36/36` (`saas-billing-v5`, `checkout-money-clicks`, `pocket-pricing`) + `18/18` (`pagbank-connect`) em `mobile-390` e `desktop-1366`.
+- **Diagnóstico live somente leitura no Sandbox (`04.12A`, run `46688745854` em `2026-12-01T16:14:35Z`):** fatura sintética `pay_0_2a8bz4dep86i6c` (`KOMA-SAAS-INV-189446481-5f28036f-c60c-4599-b379-1ccd5d9eccbf`) com `status=OVERDUE` (`dueDate=2026-11-30`), `deleted=False`, `has pixTransaction=False`, chave EVP recebedora ativa, saldo pagador fictício `>= 79,90`, zero webhooks QA residuais (`0`) e `GET /payments/pay_0_2a8bz4dep86i6c/pixQrCode` respondeu **HTTP 200** (`presente=True`, `Expiração: 2027-11-30 23:59:59`). O banco descartável do ensaio das 22h59 já havia sido desmontado; portanto, não reconstruir vínculo artificialmente e conduzir o fechamento controlado de `04.12B`–`05.11` com checkpoint mínimo de QA.
+- **Inventário completo de variáveis para o serviço Railway (nenhum valor secreto versionado; manter novas ativações desligadas no deploy inicial):**
+  - Provedor e ambiente: `KOMA_SAAS_BILLING_PROVIDER=asaas`, `KOMA_SAAS_ASAAS_ENV=production`, `KOMA_SAAS_ASAAS_ENABLED=false` (ligar somente com credenciais e webhook verificados), `KOMA_SAAS_ASAAS_DISABLE_NOTIFICATIONS=true`.
+  - Segredos (inserir diretamente no painel Railway, nunca em chat/Git): `KOMA_SAAS_ASAAS_API_KEY`, `KOMA_SAAS_ASAAS_WEBHOOK_TOKEN` (token distinto da API key, endpoint `/api/integrations/saas-billing/asaas/webhook`).
+  - Controles graduais e modalidades: `KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED=false`, `KOMA_SAAS_AUTO_BILLING_ENABLED=false`, `KOMA_SAAS_AUTO_BILLING_TENANT_IDS=""`, `KOMA_SAAS_BILLING_ENFORCEMENT_ENABLED=false`, `KOMA_SAAS_BILLING_ENFORCEMENT_TENANT_IDS=""`, `KOMA_SAAS_ASAAS_RECONCILIATION_TENANT_IDS=""`, `KOMA_SAAS_ASAAS_BOLETO_ENABLED=false`, `KOMA_SAAS_ASAAS_CARD_ENABLED=false`, `KOMA_SAAS_ASAAS_PIX_AUTOMATIC_ENABLED=false`.
+
+- **13.08:** Chromium com o frontend da main `68654e7` e o backend do
+  candidato `ded02fad`, e também frontend candidato com backend da main,
+  concluiu o fluxo nas APIs reais do KÔMA, com gateways simulados e banco
+  descartável. Antes do corte, Pix e cartão legados permaneceram funcionais;
+  após o corte em bancada, Pix selecionou Asaas sem emitir cobrança. Asaas
+  incompleto respondeu HTTP 503 sem fallback; um setup Asaas existente
+  rejeitou troca de provedor no retorno ao legado (HTTP 409).
+- **13.09:** em SQLite e PostgreSQL 17 descartáveis, o worker conciliou a
+  mesma fatura sintética aberta depois de desligar corte e autoemissão, com
+  apenas a conciliação do provedor original habilitada. A segunda execução
+  não duplicou emissão nem avanço do ciclo. O gateway foi simulado. Isso
+  comprova rollback por flags no candidato, não troca de binário ou rollback
+  produtivo. Se for preciso voltar o binário, manter um reconciliador
+  compatível até quitar as obrigações em trânsito; o binário anterior não
+  contém o sweep periódico de conciliação Asaas utilizado neste teste.
+
+### Sequência de release
+
+1. Concluir o teste integrado Sandbox e a prova de compatibilidade entre
+   versões de cliente e servidor. Faturamento e checkout publicado permanecem
+   na revisão vigente enquanto o caminho anterior não estiver protegido.
+2. Após revisão e autorização, integrar e publicar código com as chaves de
+   ativação desligadas. Verificar checkout vigente, pedidos on-line e webhooks
+   históricos. Prosseguir só após confirmar continuidade nos dois serviços.
+3. Criar credenciais produtivas pelo painel autorizado do Asaas e armazenar em
+   variáveis protegidas do serviço. Usar token de webhook distinto, manter
+   as notificações conforme a política aprovada e validar a entrega no endpoint
+   produtivo antes de habilitar cobrança. Registrar apenas nomes e presença.
+   A chave Pix pretendida requer conferência de titularidade e de vínculo.
+4. Primeiro piloto com Pix convencional e conta autorizada, em lista explícita.
+   Revisar condição e aceite, data elegível, ausência de cobrança prévia,
+   cliente, referência e versão tarifária. Medir status de fatura e callback
+   antes de aumentar o grupo. Primeira cobrança real depende de autorização
+   operacional separada.
+5. Em incidentes, interromper novas emissões e retirar o piloto da allowlist.
+   Manter callbacks, consultas e conciliação para cobranças já emitidas.
+   Nenhuma reemissão pode preceder a verificação autoritativa do ciclo anterior.
+   A sequência detalhada de rollback está na seção 4.
+
+### Recuperação de estorno
+
+Em Financeiro do Super Admin, a reconciliação de uma fatura Asaas liquidada
+consulta novamente o provedor e valida pagamento, cliente, referência e valor.
+Um estorno integral confirmado muda a fatura para estornada uma única vez.
+Callback atrasado e evento de recebimento fora de ordem preservam a transição.
+O registro de auditoria conserva o estado anterior. Estornos parciais são
+auditados pelo incremento do total de itens `DONE` retornados na consulta
+do Asaas, tanto no callback quanto na conciliação manual. Valores pendentes
+ou cancelados ficam fora do total confirmado.
+
+O critério 05.12 aprovado mantém acesso no parcial e revoga somente o
+intervalo pago que foi integralmente estornado. A identidade da fatura e a
+cobertura que ela efetivamente criou são verificadas antes da revogação.
+Estorno de ciclo antigo não revoga renovação mais nova já paga; pré-pagamento
+não antecipa a virada, nem recompõe dias estornados do ciclo anterior.
+A regra limita novas vendas e as ações já subordinadas à política de cobrança;
+pedidos existentes, fechamento, histórico, exportação, Meu Plano e suporte
+ficam disponíveis. O callback/consulta conserva estorno, reversão e
+evidência do ciclo mesmo com enforcement desligado. A restrição operacional
+por estorno só vale com `KOMA_SAAS_BILLING_ENFORCEMENT_ENABLED=true` **e**
+o restaurante explicitamente listado em
+`KOMA_SAAS_BILLING_ENFORCEMENT_TENANT_IDS`; o ID 6 é excluído. Não força
+nova cobrança nem altera grants. Aprovação comercial não é homologação
+externa nem publicação de uma nova oferta/versão jurídica.
+
+Aplicar primeiro a migração aditiva `20261201billrefund` (precedida de
+`20261130asaas_tariffs`) e só depois iniciar o backend novo: o ORM passou
+a ler os dois campos de cobertura revogada. O backend anterior tolera
+o esquema aditivo. Em rollback do binário, manter o esquema e a
+conciliação financeira; o binário anterior não aplica a revogação nova.
+O downgrade que perde uma revogação gravada é bloqueado.
+No V5.5, o lançamento reverso financeiro usa apenas o incremento confirmado
+contra recebimento já creditado, no período em que a confirmação é registrada;
+não reescreve o crédito nem a tarifa originais. Tentativa em andamento ou
+negada, e pagamento que não chegou ao crédito, não geram débito fictício.
+A homologação externa dos estornos integral e parcial, falha e chargeback
+permanece pendente.
+
+## 7. Fontes oficiais consultadas
+
+- Para uma fatura Pix liquidada, a API oficial permite estorno integral ou
+  sucessivos estornos parciais até o total recebido. Nos testes de estorno
+  pendente, o Sandbox oferece confirmação e falha pela API. Usar esses
+  endpoints somente para o desfecho do estorno após pagamento pelo QR dinâmico.
+  Exercitar primeiro a falha, depois um parcial confirmado e o saldo restante,
+  com registro de callback, repetição e recuperação por consulta.
+- [Estornar cobrança pelo Asaas](https://docs.asaas.com/reference/estornar-cobranca)
+- [Confirmar o estorno no Sandbox](https://docs.asaas.com/reference/confirmar-estorno)
 
 - https://docs.asaas.com/reference/criar-nova-cobranca
 - https://docs.asaas.com/reference/criar-nova-assinatura
+- https://docs.asaas.com/docs/oferta-autom%C3%A1tica-de-pix-autom%C3%A1tico-em-assinaturas-via-api
 - https://docs.asaas.com/docs/diferenca-entre-pix-automatico-e-assinaturas-1
 - https://docs.asaas.com/docs/webhook-para-cobrancas
 - https://docs.asaas.com/docs/como-implementar-idempotencia-em-webhooks
 - https://docs.asaas.com/docs/sandbox
+- https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2017/lei/l13455.htm
+- https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2013/decreto/d7962.htm
 
-A criação de conta, credenciais, pagamento real, adaptador, migração de provedor e regras novas de bloqueio não fazem parte desta correção inicial.
+- https://docs.asaas.com/reference/confirmar-estorno
+- https://docs.asaas.com/reference/falhar-estorno
+
+- https://docs.asaas.com/docs/estornos

@@ -94,8 +94,8 @@ def require_delinquency_clear(scope: str):
                     "category": "delinquency_restricted",
                     "scope": scope,
                     "message": (
-                        "Recurso temporariamente restringido por fatura KÔMA vencida além da tolerância contratual. "
-                        "Regularize em Meu Plano para liberar imediatamente."
+                        "Recurso temporariamente restringido pela situação da assinatura KÔMA. "
+                        "Consulte Meu Plano ou entre em contato com o suporte."
                     ),
                     "preserved": (
                         "Pedidos já recebidos, preparo, recebimentos, fechamento de caixa, "

@@ -11,6 +11,8 @@ from ..models import DirectPixFeeInvoice, DirectPixReceipt, OnlinePaymentIntent,
 from ..saas_billing_models import SaaSSubscription
 from .billing_service import (
     FounderPriceConflictError,
+    asaas_refund_restricts_sales,
+    asaas_refund_sales_restriction_filter,
     resolve_tenant_subscription_price,
     tenant_commercial_terms,
 )
@@ -68,7 +70,10 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
         grace, due, payable_invoice = min(obligations, key=lambda item: (item[0], item[1], item[2] is None))
     else:
         grace, due, payable_invoice = None, None, oldest
-    state = ('restricted' if grace and now > grace else 'overdue' if due and now > due
+    refunded_paid_cycle = bool(
+        sub and subscription_row[1] == 'subscription' and asaas_refund_restricts_sales(sub, now)
+    )
+    state = ('restricted' if refunded_paid_cycle or (grace and now > grace) else 'overdue' if due and now > due
         else 'due_soon' if due and now >= due - dt.timedelta(days=NOTICE_LEAD_DAYS) else 'open' if oldest else 'current')
     local_today = utc(now).astimezone(BILLING_TIMEZONE).date()
     trial_end = utc(sub.trial_ends_at) if sub else None
@@ -77,6 +82,7 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
         and trial_end and now < trial_end
         and local_today == (trial_end - dt.timedelta(microseconds=1)).astimezone(BILLING_TIMEZONE).date())
     return {'status': state, 'new_sales_allowed': state != 'restricted',
+        'restriction_reason': 'asaas_paid_period_refunded' if refunded_paid_cycle else None,
         'open_total': str(total), 'open_count': len(rows), 'invoice_id': payable_invoice.id if payable_invoice else None,
         'due_at': due.isoformat() if due else None, 'grace_until': grace.isoformat() if grace else None,
         'due_today': bool(due and due.astimezone(BILLING_TIMEZONE).date() == local_today),
@@ -102,8 +108,12 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
     subscription_overdue = db.query(db.query(SaaSSubscription.restaurante_id).join(
         Restaurante, Restaurante.id == SaaSSubscription.restaurante_id).filter(
         SaaSSubscription.restaurante_id == restaurant_id, Restaurante.billing_mode == 'subscription',
-        SaaSSubscription.trial_started_at.isnot(None), SaaSSubscription.status.in_(['active','trialing','past_due']),
-        func.coalesce(SaaSSubscription.current_period_end, SaaSSubscription.trial_ends_at) < subscription_cutoff).exists()).scalar()
+        or_(
+            asaas_refund_sales_restriction_filter(restaurant_id, now),
+            SaaSSubscription.trial_started_at.isnot(None)
+            & SaaSSubscription.status.in_(['active','trialing','past_due'])
+            & (func.coalesce(SaaSSubscription.current_period_end, SaaSSubscription.trial_ends_at) < subscription_cutoff),
+        )).exists()).scalar()
     return not subscription_overdue
 
 
@@ -180,6 +190,8 @@ def reconcile_invoice_payment(db: Session, *, restaurant_id: int, invoice_id: st
         DirectPixFeeInvoice.id == invoice_id).with_for_update().populate_existing().one_or_none()
     if row is None:
         return False
+    if str(row.provider or "").lower() not in {"", "mercado_pago"}:
+        raise ValueError("Fatura pertence a outro provedor.")
     expected_reference = f"KOMA-FEE-{restaurant_id}-{row.id}"
     if (str(payment.get('external_reference') or '') != expected_reference
         or str(payment.get('id') or '') != row.provider_payment_id
@@ -198,7 +210,7 @@ def reconcile_invoice_payment(db: Session, *, restaurant_id: int, invoice_id: st
         from ..routes.saas_pix import _advance_paid_period
         sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == restaurant_id).with_for_update().one()
         # Do not extend another year when an annual subscriber pays only usage fees.
-        if sub.billing_cycle not in {'monthly','mensal'} or sub.payment_method_type != 'pix':
+        if sub.provider != 'mercado_pago' or sub.billing_cycle not in {'monthly','mensal'} or sub.payment_method_type != 'pix':
             raise ValueError('Assinatura mudou; a fatura exige conciliação antes de renovar.')
         due = row.subscription_due_at
         if due is not None and due.tzinfo is None:
@@ -356,6 +368,8 @@ def create_invoice_pix(db: Session, *, restaurant_id: int, invoice_id: str, paye
     import uuid
     from ..config import settings
     from .saas_mercadopago import default_saas_mp_service as provider, SaasMercadoPagoError
+    from .saas_billing_provider import saas_checkout_cutover_enabled
+    legacy_checkout = not saas_checkout_cutover_enabled()
     row = db.query(DirectPixFeeInvoice).filter(DirectPixFeeInvoice.restaurante_id == restaurant_id,
         DirectPixFeeInvoice.id == invoice_id).with_for_update().one_or_none()
     if row is None:
@@ -369,6 +383,27 @@ def create_invoice_pix(db: Session, *, restaurant_id: int, invoice_id: str, paye
         if sub and (sub.status == 'onboarding' or trial_end and dt.datetime.now(dt.timezone.utc) < trial_end):
             return {'invoiceId': row.id, 'status': 'not_due', 'amount': str(amount),
                 'paymentMethodType': 'pix', 'message': 'O Pix da mensalidade só será gerado depois dos 7 dias grátis.'}
+
+    if row.subscription_amount > 0:
+        sub_provider = str(getattr(sub, "provider", "") or "").lower()
+        invoice_provider = str(row.provider or "").lower()
+        legacy_manual = legacy_checkout and sub_provider == "mercado_pago" and not sub.provider_subscription_id
+        if manual and ((sub_provider != "manual_pix" and not legacy_manual) or invoice_provider not in {"", "manual_pix"} or row.external_reference or (row.provider_payment_id and not str(row.provider_payment_id).startswith("manual-"))):
+            raise ValueError("Contingência manual exige migração e conciliação da cobrança anterior.")
+        if not manual and (invoice_provider == "asaas" or (sub_provider == "asaas" and not row.provider_payment_id and invoice_provider in {"", "asaas"})):
+            from .saas_asaas_billing import ensure_asaas_invoice_charge
+            canonical_due = (utc(sub.current_period_end) or utc(sub.trial_ends_at)) if sub else None
+            if not canonical_due or utc(row.subscription_due_at) != canonical_due:
+                raise ValueError("Fatura SaaS não corresponde ao ciclo vigente.")
+            return ensure_asaas_invoice_charge(db, restaurant_id=restaurant_id, payer_email=payer_email)
+        if not manual and sub_provider == "manual_pix" and invoice_provider in {"", "manual_pix"} and not row.external_reference and (not row.provider_payment_id or str(row.provider_payment_id).startswith("manual-")):
+            manual = True
+        if not manual and not row.provider_payment_id and not (
+            legacy_checkout and sub_provider == "mercado_pago" and invoice_provider in {"", "mercado_pago"}
+        ):
+            raise ValueError("Mercado Pago descontinuado para novas cobranças SaaS; migre o contrato.")
+        if invoice_provider == "asaas":
+            raise ValueError("Cobrança Asaas exige reconciliação pelo próprio provedor.")
 
     if row.provider_payment_id and str(row.provider_payment_id).startswith("manual-"):
         if row.status == "paid":
@@ -387,7 +422,10 @@ def create_invoice_pix(db: Session, *, restaurant_id: int, invoice_id: str, paye
             # Return the original charge; never create a second charge while an older one can be paid.
             if row.payment_payload:
                 return row.payment_payload
+            raise ValueError('Cobrança anterior pendente; reconcilie antes de emitir outra.')
         elif payment.get('status') in {'cancelled','rejected','expired'}:
+            if row.subscription_amount > 0 and not (legacy_checkout and sub_provider == 'mercado_pago'):
+                raise ValueError('Mercado Pago descontinuado para novas cobranças SaaS; migre o contrato.')
             # Only an authoritative terminal state permits another attempt.
             row.previous_payment_ids = [*(row.previous_payment_ids or []),row.provider_payment_id]
             row.payment_attempt = (row.payment_attempt or 0)+1
@@ -405,6 +443,8 @@ def create_invoice_pix(db: Session, *, restaurant_id: int, invoice_id: str, paye
             mp_ready = False
 
     now = dt.datetime.now(dt.timezone.utc)
+    if row.subscription_amount > 0 and not manual and not mp_ready:
+        raise ValueError("Mercado Pago indisponível; fatura não foi transferida a outro provedor.")
     if manual or not mp_ready:
         manual_payload = generate_manual_pix_payload(
             restaurant_id=restaurant_id,
@@ -412,6 +452,7 @@ def create_invoice_pix(db: Session, *, restaurant_id: int, invoice_id: str, paye
             amount=amount,
             due_at=row.due_at or now,
         )
+        row.provider = "manual_pix"
         row.provider_payment_id = f"manual-{row.id}"
         row.payment_payload = manual_payload
         db.flush()

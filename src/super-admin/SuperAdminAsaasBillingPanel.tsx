@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { RefreshCw, RotateCcw } from 'lucide-react';
 import { formatCurrency } from '../config/subscriptionPlans';
 import { superAdminErrorMessage, superAdminFetch } from './superAdminApi';
@@ -72,6 +72,91 @@ type WebhookEventRow = {
   processingReason?: string | null;
   receivedAt?: string | null;
 };
+
+type PricingSimulation = {
+  total: string;
+  installments: string[];
+  gatewayFeeEstimate: string | null;
+  effectiveGatewayFeeEstimate?: string | null;
+  effectiveNetAfterGatewayEstimate?: string | null;
+  hasEffectivePromotion?: boolean;
+  netAfterGatewayEstimate: string | null;
+  feeAbsorbedEstimate: string | null;
+  differenceVsPix: string;
+  settlementDays: number | null;
+  feeSource: string;
+  feeEffectiveUntil: string | null;
+};
+
+function BillingPricingSimulator() {
+  const [plan, setPlan] = useState('pocket');
+  const [cycle, setCycle] = useState('monthly');
+  const [method, setMethod] = useState('pix');
+  const [quote, setQuote] = useState<PricingSimulation | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const founder = plan === 'founders';
+  const annual = !founder && cycle === 'annual';
+  const canInstall = annual && method === 'credit_card';
+  const money = (value: string | null) => value === null ? 'A confirmar' : formatCurrency(Number(value));
+
+  const simulate = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const params = new URLSearchParams();
+    new FormData(event.currentTarget).forEach((value, key) => params.set(key, String(value)));
+    if (founder) params.set('cycle', 'monthly');
+    setBusy(true);
+    setQuote(null);
+    setError('');
+    try {
+      const response = await superAdminFetch('/api/super-admin/billing/pricing-simulation?' + params);
+      const result = await response.json();
+      if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Confira os parâmetros da simulação.');
+      setQuote(result);
+    } catch (err) {
+      setError(superAdminErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const field = 'min-h-10 rounded-md border border-koma-border bg-koma-page px-2';
+  return (
+    <details className="rounded-lg border border-koma-border p-3">
+      <summary className="cursor-pointer font-semibold">Simular preços e tarifas</summary>
+      <form onSubmit={simulate} className="mt-3 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-1"><label htmlFor="billing-simulator-plan">Plano</label><select id="billing-simulator-plan" name="plan" value={plan} onChange={e => setPlan(e.target.value)} className={field}>
+          <option value="pocket">Pocket</option><option value="pro">Pro</option>
+          <option value="premium">Premium</option><option value="founders">Founders histórico</option>
+        </select></div>
+        <div className="grid gap-1"><label htmlFor="billing-simulator-cycle">Ciclo</label><select id="billing-simulator-cycle" name="cycle" value={founder ? 'monthly' : cycle} disabled={founder} onChange={e => setCycle(e.target.value)} className={field}>
+          <option value="monthly">Mensal</option><option value="annual">Anual</option>
+        </select></div>
+        <div className="grid gap-1"><label htmlFor="billing-simulator-method">Modalidade</label><select id="billing-simulator-method" name="method" value={method} onChange={e => setMethod(e.target.value)} className={field}>
+          <option value="pix">Pix</option><option value="boleto">Boleto</option><option value="credit_card">Cartão</option>
+        </select></div>
+        <div className="grid gap-1"><label htmlFor="billing-simulator-fee_period">Custo do provedor</label><select id="billing-simulator-fee_period" name="fee_period" className={field}>
+          <option value="standard">Tarifa padrão</option><option value="promotional">Comparar com tarifa vigente</option>
+        </select></div>
+        <label className="grid gap-1">Parcelas<input name="installments" key={String(canInstall)} type="number" min="1" max="12" defaultValue="1" disabled={!canInstall} className={field} /></label>
+        <label className="grid gap-1">Desconto adicional (%)<input name="discount" type="number" min="0" max="100" step="0.01" defaultValue="0" disabled={founder} className={field} /></label>
+        <label className="grid gap-1">Tarifa absorvida (%)<input name="absorption" type="number" min="0" max="100" step="0.01" defaultValue="100" disabled={founder || method === 'pix'} className={field} /></label>
+        <button type="submit" disabled={busy} className="min-h-10 self-end rounded-md border border-koma-border px-3 font-semibold">
+          {busy ? 'Calculando…' : 'Simular'}
+        </button>
+      </form>
+      <p className="mt-2 text-xs text-koma-muted">Simulação sem cobrança. O catálogo vigente não oferece adicionais avulsos para compra.</p>
+      {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
+      {quote && <div role="status" className="mt-3 space-y-1 text-sm">
+        <p><strong>Cliente paga {money(quote.total)}</strong> · Diferença sobre Pix {money(quote.differenceVsPix)}</p>
+        <p>Parcelas {quote.installments.map(money).join(' + ')}</p>
+        <p>Tarifa estimada {money(quote.gatewayFeeEstimate)} · Absorvida pelo KÔMA {money(quote.feeAbsorbedEstimate)} · Líquido estimado {money(quote.netAfterGatewayEstimate)}</p>
+        {quote.hasEffectivePromotion && <p>Tarifa promocional {money(quote.effectiveGatewayFeeEstimate ?? null)} · Líquido com promoção {money(quote.effectiveNetAfterGatewayEstimate ?? null)}</p>}
+        <p className="text-xs text-koma-muted">{quote.feeSource}{quote.feeEffectiveUntil ? ' · Promoção até ' + quote.feeEffectiveUntil : ''}{quote.settlementDays !== null ? ' · Recebimento de referência em ' + quote.settlementDays + ' dia(s)' : ''}</p>
+      </div>}
+    </details>
+  );
+}
 
 export function SuperAdminAsaasBillingPanel() {
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
@@ -189,6 +274,7 @@ export function SuperAdminAsaasBillingPanel() {
       data-testid="super-admin-billing-v5"
       className="space-y-4 rounded-xl border border-koma-border bg-koma-card p-5"
     >
+      <BillingPricingSimulator />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-koma-foreground">Assinaturas, Cobranças e Webhooks</h2>
@@ -375,7 +461,7 @@ export function SuperAdminAsaasBillingPanel() {
                   <td className="p-2">{ev.restauranteId ?? '—'}</td>
                   <td className="p-2">{ev.processingStatus} ({ev.processingReason || '—'})</td>
                   <td className="p-2">
-                    {ev.providerPaymentId && (
+                    {ev.processingStatus === "failed" && ev.providerPaymentId && (
                       <button
                         type="button"
                         disabled={busy}

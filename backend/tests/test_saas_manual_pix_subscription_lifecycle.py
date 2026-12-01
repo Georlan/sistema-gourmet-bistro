@@ -140,7 +140,7 @@ def test_saas_manual_pix_subscription_full_lifecycle(setup_teardown_tenant, monk
         restaurante_id=TENANT_ID,
         status="trialing",
         billing_cycle="monthly",
-        provider="mercado_pago",
+        provider="manual_pix",
         payment_method_type="pix",
         trial_started_at=trial_start,
         trial_ends_at=trial_end,

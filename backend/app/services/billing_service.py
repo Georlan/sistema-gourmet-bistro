@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import and_, false, or_, text
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -387,13 +387,77 @@ def is_billing_ready(db: Session, protocol: str) -> bool:
         return False
 
 
-def resolve_tenant_entitlement(db: Session, restaurante_id: int) -> TenantEntitlement:
+# Protected historical tenant remains out of automatic Asaas access changes.
+ASAAS_REFUND_ACCESS_PROTECTED_TENANTS = frozenset({6})
+
+
+def _billing_enforcement_tenant_ids() -> set[str]:
+    return {
+        value.strip()
+        for value in settings.KOMA_SAAS_BILLING_ENFORCEMENT_TENANT_IDS.split(",")
+    }
+
+
+def _asaas_refund_access_is_enforced(restaurant_id: int) -> bool:
+    # Refund bookkeeping does not depend on enforcement. This switch only
+    # controls operational restrictions and remains off outside the pilot.
+    return (
+        restaurant_id not in ASAAS_REFUND_ACCESS_PROTECTED_TENANTS
+        and is_billing_enforcement_enabled()
+        and str(restaurant_id) in _billing_enforcement_tenant_ids()
+    )
+
+
+def asaas_refund_restricts_sales(subscription: SaaSSubscription, now: datetime.datetime) -> bool:
+    def utc(value: datetime.datetime | None) -> datetime.datetime | None:
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=datetime.timezone.utc)
+        return value
+
+    start = utc(subscription.asaas_refunded_period_start)
+    end = utc(subscription.asaas_refunded_period_end)
+    current_start = utc(subscription.current_period_start)
+    current_end = utc(subscription.current_period_end)
+    return bool(
+        _asaas_refund_access_is_enforced(subscription.restaurante_id)
+        and subscription.status in {"active", "past_due", "canceled"}
+        and start is not None and end is not None and current_start is not None
+        and start <= now
+        and (
+            (end == current_end and start <= current_start)
+            # A prepaid renewal may have advanced the canonical period before
+            # its boundary. The previous refunded cycle is still not paid now.
+            or (end == current_start and now < end)
+        )
+    )
+
+
+def asaas_refund_sales_restriction_filter(restaurant_id: int, now: datetime.datetime):
+    if not _asaas_refund_access_is_enforced(restaurant_id):
+        return false()
+    sub = SaaSSubscription
+    return and_(
+        sub.restaurante_id == restaurant_id,
+        sub.status.in_(["active", "past_due", "canceled"]),
+        sub.asaas_refunded_period_start <= now,
+        or_(
+            (sub.asaas_refunded_period_end == sub.current_period_end)
+            & (sub.asaas_refunded_period_start <= sub.current_period_start),
+            (sub.asaas_refunded_period_end == sub.current_period_start)
+            & (sub.asaas_refunded_period_end > now),
+        ),
+    )
+
+
+def resolve_tenant_entitlement(
+    db: Session, restaurante_id: int, *, now: datetime.datetime | None = None,
+) -> TenantEntitlement:
     """
     Fonte canônica de autoridade sobre o acesso do tenant às operações (Caixa/Salão).
-    Avalia a assinatura formal; caso não exista, diferencia estritamente entre
-    tenants legados (billing_mode='legacy') e novos tenants (billing_mode='subscription').
+    Avalia a assinatura formal e preserva acesso sem registro canônico durante
+    a migração, exceto para tenants explicitamente incluídos no enforcement.
     """
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = now or datetime.datetime.now(datetime.timezone.utc)
 
     # Suspensão administrativa do tenant tem precedência sobre qualquer estado
     # financeiro. Billing ativo/onboarding nunca pode reabrir um restaurante
@@ -424,6 +488,8 @@ def resolve_tenant_entitlement(db: Session, restaurante_id: int) -> TenantEntitl
     )
     if sub is not None:
         sub_status = str(sub.status or "").strip().lower()
+        if getattr(restaurante, "billing_mode", None) == "subscription" and asaas_refund_restricts_sales(sub, now):
+            return TenantEntitlement(allowed=False, reason="asaas_paid_period_refunded", billing_status="past_due")
         if sub_status == "active":
             ends_at = sub.current_period_end
             if ends_at is not None and ends_at.tzinfo is None:
@@ -489,8 +555,13 @@ def resolve_tenant_entitlement(db: Session, restaurante_id: int) -> TenantEntitl
     if billing_mode == "legacy":
         return TenantEntitlement(allowed=True, reason="legacy_grandfathered", billing_status="active")
 
-    # Para novos restaurantes (billing_mode='subscription') sem assinatura válida:
     if is_billing_enforcement_enabled():
+        if sub is None and str(restaurante_id) not in _billing_enforcement_tenant_ids():
+            return TenantEntitlement(
+                allowed=True,
+                reason="outside_billing_enforcement",
+                billing_status="pending",
+            )
         return TenantEntitlement(
             allowed=False,
             reason="subscription_required",

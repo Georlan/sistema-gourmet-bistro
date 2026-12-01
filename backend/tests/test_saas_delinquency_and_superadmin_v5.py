@@ -220,19 +220,29 @@ def test_delinquency_separates_restrictions_preserves_essentials_and_restores_on
         assert policy_after["unhomologated_modules"]["connect_ifood"]["category"] == "not_homologated"
 
 
-def test_super_admin_billing_v5_and_finance_monthly_contract_no_double_count(monkeypatch):
+@pytest.mark.parametrize(("paid_at_utc", "period", "adjacent_period"), [
+    pytest.param("2026-12-01T02:59:59+00:00", "2026-11", "2026-12", id="before-billing-midnight"),
+    pytest.param("2026-12-01T03:00:00+00:00", "2026-12", "2026-11", id="at-billing-midnight"),
+])
+def test_super_admin_billing_v5_and_finance_monthly_contract_no_double_count(
+    monkeypatch, paid_at_utc, period, adjacent_period,
+):
     from app.routes import super_admin_billing_v5
 
+    # Both instants are in December UTC; only the second is in December BRT.
+    paid_at = dt.datetime.fromisoformat(paid_at_utc)
     db = SessionLocal()
     inv = db.query(DirectPixFeeInvoice).filter_by(restaurante_id=TENANT_ID).one()
     inv.status = "paid"
-    inv.paid_at = dt.datetime.now(dt.timezone.utc)
+    inv.provider_status = "CONFIRMED"
+    inv.confirmed_at = paid_at - dt.timedelta(seconds=1)
+    inv.paid_at = None
     inv.gross_amount = Decimal("79.90")
     inv.provider_fee_amount = Decimal("0.99")
     inv.net_amount = Decimal("78.91")
     sub = db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_ID).one()
     sub.status = "active"
-    sub.current_period_end = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=30)
+    sub.current_period_end = paid_at + dt.timedelta(days=30)
     db.add(
         SaaSBillingWebhookEvent(
             id=str(uuid.uuid4()),
@@ -258,13 +268,22 @@ def test_super_admin_billing_v5_and_finance_monthly_contract_no_double_count(mon
     sa_app.dependency_overrides[super_admin_billing_v5.get_current_admin] = lambda: {"user": "superadmin@koma.test"}
     sa_app.dependency_overrides[super_admin_finance.get_current_admin] = lambda: {"user": "superadmin@koma.test"}
 
-    period = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m")
     with TestClient(sa_app) as client:
         ov = client.get("/api/super-admin/billing/overview")
         assert ov.status_code == 200
         ov_body = ov.json()
         assert ov_body["counts"]["founders"] == 1
         assert ov_body["tenants"][0]["latestInvoice"]["netAmount"] == "78.91"
+
+        confirmed_only = client.get(f"/api/super-admin/finance?period={period}")
+        assert confirmed_only.status_code == 200
+        assert confirmed_only.json()["received"] == "0.00"
+
+        with SessionLocal() as db:
+            settled = db.query(DirectPixFeeInvoice).filter_by(restaurante_id=TENANT_ID).one()
+            settled.provider_status = "RECEIVED"
+            settled.paid_at = paid_at
+            db.commit()
 
         wh = client.get("/api/super-admin/billing/webhooks")
         assert wh.status_code == 200
@@ -276,3 +295,37 @@ def test_super_admin_billing_v5_and_finance_monthly_contract_no_double_count(mon
         assert fin_body["received"] == "79.90"
         assert fin_body["gateway_fees_total"] == "0.99"
         assert fin_body["net_received_after_gateway"] == "78.91"
+
+        adjacent = client.get(f"/api/super-admin/finance?period={adjacent_period}")
+        assert adjacent.status_code == 200
+        assert adjacent.json()["received"] == "0.00"
+        assert adjacent.json()["gateway_fees_total"] == "0.00"
+        assert adjacent.json()["net_received_after_gateway"] == "0.00"
+
+
+def test_super_admin_pricing_simulation_is_read_only_and_preserves_founder_pix_total():
+    from app.routes import super_admin_billing_v5
+
+    sa_app = FastAPI()
+    sa_app.include_router(super_admin_billing_v5.router, prefix="/api/super-admin")
+    endpoint = "/api/super-admin/billing/pricing-simulation"
+    with TestClient(sa_app) as client:
+        assert client.get(endpoint, params={"plan": "founders", "cycle": "monthly", "method": "pix"}).status_code in {401, 403}
+        sa_app.dependency_overrides[super_admin_billing_v5.get_current_admin] = lambda: {"user": "qa@sintetico.test"}
+        founder = client.get(endpoint, params={"plan": "founders", "cycle": "monthly", "method": "pix", "absorption": "0"})
+        assert founder.status_code == 200
+        result = founder.json()
+        assert result["total"] == "79.90" and result["gatewayFeeEstimate"] == "1.59" and result["netAfterGatewayEstimate"] == "78.31"
+        card = client.get(endpoint, params={"plan": "pocket", "cycle": "annual", "method": "credit_card", "installments": 11, "absorption": "0"})
+        assert card.status_code == 200
+        result = card.json()
+        assert sum(map(Decimal, result["installments"])) == Decimal(result["total"])
+        assert result["feeAbsorbedEstimate"] == "0.00"
+        promote = client.get(endpoint, params={"plan": "pocket", "cycle": "annual", "method": "credit_card", "installments": 11, "absorption": "0", "fee_period": "promotional"})
+        assert promote.status_code == 200
+        comparison = promote.json()
+        assert comparison["total"] == result["total"]
+        assert comparison["installments"] == result["installments"]
+        assert Decimal(comparison["effectiveGatewayFeeEstimate"]) <= Decimal(result["gatewayFeeEstimate"])
+        wrong = client.get(endpoint, params={"plan": "pocket", "cycle": "monthly", "method": "boleto", "installments": 2})
+        assert wrong.status_code == 422

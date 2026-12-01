@@ -112,7 +112,11 @@ class SaasAsaasService:
         return ASAAS_PRODUCTION_BASE_URL if self.asaas_env == "production" else ASAAS_SANDBOX_BASE_URL
 
     def is_configured(self) -> bool:
-        return bool(self.enabled and self.api_key and self.webhook_token)
+        try:
+            self._ensure_ready()
+        except SaasAsaasError:
+            return False
+        return True
 
     def status_summary(self) -> dict[str, Any]:
         return {
@@ -267,13 +271,20 @@ class SaasAsaasService:
         if not clean_email or "@" not in clean_email:
             raise SaasAsaasError("E-mail válido do administrador é obrigatório no Asaas.", status_code=422)
 
+        raw_disable_notifications = os.getenv("KOMA_SAAS_ASAAS_DISABLE_NOTIFICATIONS")
+        disable_notifications = (
+            raw_disable_notifications.strip().lower() != "false"
+            if raw_disable_notifications is not None
+            else bool(getattr(settings, "KOMA_SAAS_ASAAS_DISABLE_NOTIFICATIONS", True))
+        )
+
         payload: dict[str, Any] = {
             "name": (name or f"Restaurante {tenant_id}").strip()[:120],
             "cpfCnpj": clean_doc,
             "email": clean_email,
             "externalReference": external_reference,
-            # Em sandbox, desabilitar notificações externas para nunca enviar e-mail/SMS a terceiros.
-            "notificationDisabled": self.asaas_env == "sandbox",
+            # Desabilitar notificações nativas pagas do Asaas por padrão em sandbox e produção (R$ 0,99/SMS+E-mail).
+            "notificationDisabled": True if self.asaas_env == "sandbox" else disable_notifications,
         }
         clean_phone = _clean_digits(mobile_phone)
         if len(clean_phone) in {10, 11}:
@@ -330,6 +341,7 @@ class SaasAsaasService:
             "dueDate": due_date.isoformat(),
             "description": description[:255],
             "externalReference": external_reference[:128],
+            "postalService": False,
         }
         payment = self._request("POST", "/payments", json_body=payload)
         if not payment.get("id"):

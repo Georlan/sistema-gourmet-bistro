@@ -74,3 +74,20 @@ test('não expõe aviso nem valores financeiros para funcionário sem permissão
   assert.equal(billingNoticeTitle(staffRestricted), 'Novas vendas temporariamente restringidas');
   assert.doesNotMatch(billingNoticeDescription(staffRestricted), /79,90/);
 });
+
+test('distingue estorno integral vigente de inadimplência sem revelar cobrança ao funcionário', () => {
+  const refunded = {
+    ...base,
+    status: 'restricted',
+    restriction_reason: 'asaas_paid_period_refunded',
+    payment_state: 'refunded',
+    new_sales_allowed: false,
+  };
+  assert.equal(shouldRenderBillingNotice(refunded), true);
+  assert.equal(billingNoticeTitle(refunded), 'Pagamento do período atual estornado');
+  assert.match(billingNoticeDescription(refunded), /Meu Plano ou o suporte/);
+  assert.match(billingNoticeDescription(refunded), /fechamento de caixa e histórico continuam disponíveis/);
+  const staff = { ...refunded, can_manage_billing: false };
+  assert.equal(billingNoticeTitle(staff), 'Novas vendas temporariamente restringidas');
+  assert.doesNotMatch(billingNoticeDescription(staff), /estorn|79,90/i);
+});

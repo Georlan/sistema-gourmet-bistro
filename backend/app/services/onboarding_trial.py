@@ -111,6 +111,8 @@ def ensure_trial_started_after_onboarding(
     trial_ends_at = now + datetime.timedelta(days=DEFAULT_TRIAL_DAYS)
 
     if is_recurring_trial_payment_method(subscription.payment_method_type):
+        if str(subscription.provider or "").lower() != "mercado_pago":
+            raise HTTPException(409, "Autorização recorrente do novo provedor ainda não homologada.")
         if not subscription.provider_subscription_id:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,

@@ -219,6 +219,17 @@ test('Super Admin exibe painel Asaas com assinaturas, bruto/taxa/líquido e webh
         },
       });
     }
+    if (pathname === '/api/super-admin/billing/pricing-simulation') {
+      const query = new URL(route.request().url()).searchParams;
+      expect(route.request().method()).toBe('GET');
+      expect(query.get('plan')).toBe('founders');
+      expect(query.get('cycle')).toBe('monthly');
+      return route.fulfill({ json: {
+        total: '79.90', installments: ['79.90'], gatewayFeeEstimate: '1.59',
+        netAfterGatewayEstimate: '78.31', feeAbsorbedEstimate: '1.59', differenceVsPix: '0.00',
+        settlementDays: null, feeEffectiveUntil: null, feeSource: 'Painel Asaas',
+      } });
+    }
     if (pathname === '/api/super-admin/billing/webhooks') {
       return route.fulfill({
         json: {
@@ -268,5 +279,113 @@ test('Super Admin exibe painel Asaas com assinaturas, bruto/taxa/líquido e webh
   await expect(billingPanel).toContainText('Restaurante Founder Sintético');
   await expect(billingPanel).toContainText('KÔMA Founders');
   await expect(billingPanel).toContainText(/Líq\.\s*R\$\s*78,91/);
+  await billingPanel.getByText('Simular preços e tarifas', { exact: true }).click();
+  await billingPanel.getByLabel('Plano', { exact: true }).selectOption('founders');
+  await expect(billingPanel.getByLabel('Ciclo', { exact: true })).toBeDisabled();
+  await billingPanel.getByRole('button', { name: 'Simular', exact: true }).click();
+  await expect(billingPanel.getByRole('status').filter({ hasText: 'Cliente paga' })).toContainText(/R\$\s*79,90/);
+  await expect(billingPanel.getByRole('status').filter({ hasText: 'Cliente paga' })).toContainText(/Tarifa estimada R\$\s*1,59/);
   await page.screenshot({ path: evidencePath(testInfo, 'super-admin-billing') });
+});
+
+test('jornada pública /planos e /contratar/pro exibe opções calculadas pelo servidor sem campos MP', async ({ page }) => {
+  await page.route('**/api/contracts/payment-methods-v2', route =>
+    route.fulfill({
+      json: {
+        provider: 'asaas',
+        checkoutVersion: 'v5',
+        credit_card: false,
+        pix: true,
+        boleto: false,
+        pixAutomatic: false,
+        account_money: false,
+        publicKey: '',
+        trialDays: 7,
+        upfrontPaymentAllowed: false,
+        pixMode: 'universal_qr',
+      },
+    }),
+  );
+  await page.route('**/api/contracts/payment-options*', route =>
+    route.fulfill({
+      json: {
+        catalogVersion: '2026-11-asaas-v1',
+        provider: 'asaas',
+        plan: 'pro',
+        billingCycle: 'mensal',
+        trialDays: 7,
+        chargeToday: '0.00',
+        baseMonthlyPrice: '179.90',
+        annualDiscountRate: '0.10',
+        annualDiscountAmount: '215.88',
+        annualTotal: '1942.92',
+        renewalTerms: 'Renovação mensal; cancelável a qualquer momento antes do próximo ciclo.',
+        options: [
+          {
+            id: 'pix-monthly-1x',
+            method: 'pix',
+            label: 'Pix mensal',
+            description: 'Um novo QR Code/Copia e Cola a cada vencimento mensal',
+            cycle: 'monthly',
+            installments: 1,
+            installmentAmount: '179.90',
+            totalAmount: '179.90',
+            surchargeAmount: '0.00',
+            differenceVsPix: '0.00',
+            settlementDays: 0,
+            available: true,
+            availabilityStatus: 'available',
+            availabilityReason: null,
+          },
+          {
+            id: 'credit_card-monthly-unavailable',
+            method: 'credit_card',
+            label: 'Cartão de crédito',
+            available: false,
+            availabilityStatus: 'pending_homologation',
+            availabilityReason: 'Em homologação sem captura antecipada no Asaas.',
+          },
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/signups/current', route => route.fulfill({ status: 404, json: { detail: 'not_found' } }));
+
+  // /planos no domínio público abre a vitrine de planos em vez do login operacional
+  await page.goto('/planos');
+  await expect(page.locator('#planos')).toBeVisible();
+  await expect(page.locator('#planos')).toContainText('Esses valores são da assinatura KÔMA.');
+  await expect(page.locator('#planos')).toContainText('As tarifas do provedor dos pedidos do restaurante são separadas.');
+
+  await page.goto('/contratar/pro?cobranca=mensal');
+  await expect(page.getByText('Escolha o KÔMA certo para sua operação.')).toBeVisible();
+  await expect(page.locator('body')).not.toContainText('SuperAdmin KÔMA');
+
+  await page.getByRole('button', { name: 'Continuar' }).click();
+  await page.getByLabel(/Nome do restaurante/).fill('Restaurante Asaas V5');
+  await page.getByLabel(/Tipo de operação/).selectOption('generic');
+  await page.getByLabel(/E-mail de acesso do administrador/).fill('admin@asaasv5.test');
+  await page.getByLabel(/Seu nome/).fill('Responsavel Teste');
+  await page.getByLabel(/WhatsApp/).fill('85999998888');
+
+  await page.route('**/api/signups', route =>
+    route.fulfill({
+      status: 201,
+      json: {
+        id: '11111111-1111-4111-8111-111111111111',
+        token: 'fixture',
+        message: 'Inscrição salva.',
+      },
+    }),
+  );
+  await page.getByRole('button', { name: 'Salvar e continuar' }).click();
+
+  const paymentOptionsCard = page.getByTestId('checkout-payment-options');
+  await expect(paymentOptionsCard).toBeVisible();
+  await expect(paymentOptionsCard).toContainText('Escolha como pagar');
+  await expect(paymentOptionsCard).toContainText(/Pix mensal — R\$\s*179,90 por mês/);
+  await expect(paymentOptionsCard).toContainText(/Cartão de crédito.*em homologação/);
+  await expect(paymentOptionsCard).toContainText('o KÔMA absorve a tarifa do Pix da assinatura');
+  await expect(paymentOptionsCard).not.toContainText(/R\$\s*184,05|R\$\s*4,15/);
+  await expect(page.getByLabel('Número do cartão')).toHaveCount(0);
 });

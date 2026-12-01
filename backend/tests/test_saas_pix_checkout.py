@@ -29,80 +29,53 @@ def test_checkout_contract_has_only_card_and_pix():
     assert is_recurring_trial_payment_method("pix") is False
 
 
-def test_saas_pix_uses_platform_gateway_without_split(monkeypatch):
-    request = {}
-
-    class Response:
-        status_code = 201
-        headers = {"content-type": "application/json"}
-
-        def json(self):
-            return {"id": "saas-platform-pix", "collector_id": "platform-owner"}
-
-    class Client:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            pass
-
-        def post(self, url, *, json, headers):
-            request.update(url=url, body=json, headers=headers)
-            return Response()
-
-    service = SimpleNamespace(
-        is_mock=False,
-        _ensure_provider_ready=lambda: None,
-        _client=lambda: Client(),
-        _validate_merchant_identity=lambda result: request.update(validated_collector=result["collector_id"]),
+@pytest.mark.parametrize(
+    ("provider", "enabled", "key", "token", "app_env", "expected_provider", "expected_mode"),
+    [
+        ("asaas", "false", "", "", "test", "unavailable", "unavailable"),
+        ("manual_pix", "false", "", "", "test", "manual_pix", "manual_post_trial"),
+        ("asaas", "true", "sandbox-key", "webhook-token", "test", "asaas", "universal_qr"),
+        ("asaas", "true", "sandbox-key", "", "test", "unavailable", "unavailable"),
+        ("asaas", "true", "same-token", "same-token", "test", "unavailable", "unavailable"),
+        ("asaas", "true", "$aact_prod_example", "webhook-token", "test", "unavailable", "unavailable"),
+        ("asaas", "true", "sandbox-key", "webhook-token", "production", "unavailable", "unavailable"),
+        ("mercado_pago", "false", "", "", "test", "unavailable", "unavailable"),
+    ],
+)
+def test_checkout_provider_configuration_is_consistent(
+    monkeypatch, provider, enabled, key, token, app_env, expected_provider, expected_mode
+):
+    from app.config import settings
+    from app.services.saas_billing_provider import (
+        SaaSBillingProviderError,
+        resolve_new_saas_subscription_provider,
     )
-    monkeypatch.setattr(saas_pix, "default_saas_mp_service", service)
-    monkeypatch.setattr(saas_pix.settings, "KOMA_PUBLIC_API_URL", "https://api.koma.example")
-    due = dt.datetime(2026, 10, 22, tzinfo=dt.timezone.utc)
-    created = saas_pix._create_pix_payment(
-        restaurante_id=12, amount=Decimal("179.90"), payer_email="payer@example.test", due_at=due
-    )
-    assert created["id"] == "saas-platform-pix"
-    assert request["url"] == "/v1/payments"
-    assert request["body"]["payment_method_id"] == "pix"
-    assert request["body"]["transaction_amount"] == 179.90
-    assert request["body"]["notification_url"].endswith("/api/integrations/saas-pix/mercado-pago/webhook")
-    assert "application_fee" not in request["body"]
-    assert "split" not in request["body"]
-    assert request["validated_collector"] == "platform-owner"
-    assert request["headers"]["X-Idempotency-Key"]
 
+    monkeypatch.setattr(settings, "KOMA_SAAS_ASAAS_API_KEY", "")
+    monkeypatch.setattr(settings, "KOMA_SAAS_ASAAS_WEBHOOK_TOKEN", "")
+    monkeypatch.setenv("ENVIRONMENT", app_env)
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "true")
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", provider)
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED", enabled)
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_ENV", "sandbox")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_API_KEY", key)
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_WEBHOOK_TOKEN", token)
 
-def test_expired_saas_pix_can_be_reissued_same_day_without_reusing_idempotency_key(monkeypatch):
-    keys = []
+    payload = saas_pix._checkout_methods_payload()
+    checkout = saas_pix.public_contract_payment_options(plan="pocket", billing_cycle="mensal", as_of=None)
+    assert payload["pixMode"] == expected_mode
+    assert payload["pix"] is (expected_provider != "unavailable")
+    assert payload["providerAuthReady"] is (expected_provider == "asaas")
+    assert not any(payload[method] for method in ("credit_card", "boleto", "pixAutomatic", "account_money"))
+    pix_quote = next(option for option in checkout["options"] if option["method"] == "pix")
+    assert pix_quote["available"] is payload["pix"]
 
-    class Client:
-        def __enter__(self): return self
-        def __exit__(self, *_args): pass
-        def post(self, _url, *, json, headers):
-            keys.append(headers["X-Idempotency-Key"])
-            class Response:
-                status_code = 201
-                headers = {"content-type": "application/json"}
-                def json(self):
-                    return {"id": "pix-generated", "collector_id": "owner"}
-            return Response()
-
-    monkeypatch.setattr(saas_pix, "default_saas_mp_service", SimpleNamespace(
-        is_mock=False, _ensure_provider_ready=lambda: None,
-        _client=lambda: Client(), _validate_merchant_identity=lambda *_args: None,
-    ))
-    due = dt.datetime(2026, 10, 22, tzinfo=dt.timezone.utc)
-    kwargs = {"restaurante_id": 12, "amount": Decimal("179.90"),
-              "payer_email": "payer@example.test", "due_at": due}
-    saas_pix._create_pix_payment(**kwargs)
-    saas_pix._create_pix_payment(**kwargs)
-    saas_pix._create_pix_payment(**kwargs, previous_payment_id="expired-payment-1")
-    saas_pix._create_pix_payment(**kwargs, previous_payment_id="expired-payment-1")
-    saas_pix._create_pix_payment(**kwargs, previous_payment_id="expired-payment-2")
-    assert keys[0] == keys[1]
-    assert keys[2] == keys[3]
-    assert len({keys[0], keys[2], keys[4]}) == 3
+    if expected_provider == "unavailable":
+        with pytest.raises(SaaSBillingProviderError) as exc:
+            resolve_new_saas_subscription_provider()
+        assert exc.value.status_code == 503
+    else:
+        assert resolve_new_saas_subscription_provider() == expected_provider
 
 
 def test_prior_pix_uncertainty_does_not_start_a_second_payment(monkeypatch):
@@ -119,7 +92,7 @@ def test_prior_pix_uncertainty_does_not_start_a_second_payment(monkeypatch):
     assert "Tente novamente" in str(exc.value.detail)
 
 
-def test_missing_prior_pix_can_be_reissued(monkeypatch):
+def test_missing_prior_pix_returns_none_for_migration_review(monkeypatch):
     from app.services.saas_mercadopago import SaasMercadoPagoError
 
     def missing(_payment_id):

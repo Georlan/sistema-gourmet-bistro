@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import replace
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..database import SessionLocal, tenant_session_scope
@@ -23,10 +26,205 @@ from ..services.saas_asaas_billing import (
     reconcile_asaas_payment_event,
 )
 from ..services.saas_billing_provider import resolve_active_saas_provider
-from ..super_admin_finance_models import SaaSBillingWebhookEvent
+from ..services.saas_pricing_catalog import calculate_final_price, resolve_fee_rule
+from ..services.saas_tariff_revisions import build_tariff_revision, tariff_today
+from ..subscription import FOUNDERS_MONTHLY_PRICE, subscription_annual_total, subscription_monthly_price
+from ..super_admin_finance_models import SaaSBillingWebhookEvent, SaaSTariffApproval, SaaSTariffRevision
 from .super_admin import _discover_restaurant_ids, get_current_admin
 
 router = APIRouter(prefix="/billing", tags=["SuperAdmin Billing V5"])
+
+
+@router.get("/pricing-simulation")
+def super_admin_billing_pricing_simulation(
+    plan: Literal["pocket", "pro", "premium", "founders"],
+    cycle: Literal["monthly", "annual"],
+    method: Literal["pix", "boleto", "credit_card"],
+    installments: int = Query(default=1, ge=1, le=12),
+    discount: Decimal = Query(default=Decimal("0"), ge=0, le=100),
+    absorption: Decimal = Query(default=Decimal("100"), ge=0, le=100),
+    fee_period: Literal["promotional", "standard"] = "standard",
+    admin: dict = Depends(get_current_admin),
+):
+    """Simulação isolada. O contrato e o checkout não consomem esta oferta."""
+    if plan == "founders":
+        if cycle != "monthly" or discount:
+            raise HTTPException(422, "Simule Founders na condição mensal histórica.")
+        base = FOUNDERS_MONTHLY_PRICE
+    else:
+        base = subscription_annual_total(plan) if cycle == "annual" else subscription_monthly_price(plan)
+
+    if installments > 1 and (method != "credit_card" or cycle != "annual"):
+        raise HTTPException(422, "Parcelas são simuladas apenas em cartão anual.")
+    try:
+        rule = resolve_fee_rule(
+            method=method, cycle=cycle, installments=installments, standard_reference=True,
+        )
+        effective_rule = (
+            resolve_fee_rule(method=method, cycle=cycle, installments=installments)
+            if fee_period == "promotional" else rule
+        )
+        discounted_base = Decimal(str(base)) * (1 - discount / 100)
+        if plan == "founders" or method == "pix":
+            absorption = Decimal("100")
+        share = absorption / 100
+        price = calculate_final_price(
+            net_desired=discounted_base,
+            rule=replace(
+                rule,
+                absorption_policy="partial",
+                partial_absorption_share=share,
+            ),
+            installments=installments,
+            force_absorb=share == 1,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    # Hold the customer total fixed when modeling a lower provider cost.
+    effective = calculate_final_price(
+        net_desired=price["final_total"], rule=effective_rule,
+        installments=installments, force_absorb=True,
+    )
+    effective_fee = effective["estimated_fee"]
+    effective_net = effective["estimated_net"]
+
+    def money(value):
+        return f"{value:.2f}" if value is not None else None
+
+    return {
+        "total": money(price["final_total"]),
+        "installments": [money(value) for value in price["installment_amounts"]],
+        "gatewayFeeEstimate": money(price["estimated_fee"]),
+        "netAfterGatewayEstimate": money(price["estimated_net"]),
+        "feeAbsorbedEstimate": money(
+            max(Decimal(0), effective_fee - price["surcharge"]) if effective_fee is not None else None
+        ),
+        "effectiveGatewayFeeEstimate": money(effective_fee),
+        "effectiveNetAfterGatewayEstimate": money(effective_net),
+        "hasEffectivePromotion": effective_rule.is_promotional,
+        "differenceVsPix": money(price["surcharge"]),
+        "settlementDays": rule.settlement_days,
+        "isPromotional": rule.is_promotional,
+        "feeSource": rule.source,
+        "feeVerification": rule.verification,
+        "feeEffectiveUntil": effective_rule.effective_until.isoformat() if effective_rule.effective_until else None,
+    }
+
+
+class TariffDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def clean_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("Informe o motivo administrativo.")
+        return value
+
+
+class TariffDraft(TariffDecision):
+    version: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+    effective_from: dt.date
+
+
+def _tariff_record(revision, approval, *, include_snapshots: bool = False) -> dict:
+    row = {
+        "version": revision.version,
+        "catalogVersion": revision.catalog_version,
+        "effectiveFrom": revision.effective_from,
+        "createdAt": utc(revision.created_at),
+        "actor": revision.actor,
+        "reason": revision.reason,
+        "approval": {
+            "approvedAt": utc(approval.approved_at),
+            "actor": approval.actor,
+            "reason": approval.reason,
+        } if approval else None,
+        "publication": "disabled",
+    }
+    if include_snapshots:
+        row.update(tariffSnapshot=revision.tariff_snapshot, offerSnapshot=revision.offer_snapshot)
+    return row
+
+
+@router.get("/tariff-revisions")
+def super_admin_list_tariff_revisions(
+    limit: int = Query(default=20, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+    effective_on: dt.date | None = Query(default=None),
+    admin: dict = Depends(get_current_admin),
+):
+    del admin
+    with SessionLocal() as db:
+        rows = (
+            db.query(SaaSTariffRevision, SaaSTariffApproval)
+            .outerjoin(SaaSTariffApproval, SaaSTariffApproval.version == SaaSTariffRevision.version)
+            .order_by(SaaSTariffRevision.created_at.desc(), SaaSTariffRevision.version.desc())
+            .offset(offset)
+            .limit(limit).all()
+        )
+        reference = (
+            db.query(SaaSTariffApproval)
+            .filter(SaaSTariffApproval.effective_from <= (effective_on or tariff_today()))
+            .order_by(SaaSTariffApproval.effective_from.desc())
+            .first()
+        )
+        return {
+            "revisions": [_tariff_record(revision, approval) for revision, approval in rows],
+            "referenceVersion": reference.version if reference else None,
+        }
+
+
+@router.get("/tariff-revisions/{version}")
+def super_admin_get_tariff_revision(version: str, admin: dict = Depends(get_current_admin)):
+    del admin
+    with SessionLocal() as db:
+        revision = db.get(SaaSTariffRevision, version)
+        if revision is None:
+            raise HTTPException(404, "Revisão tarifária inexistente.")
+        return _tariff_record(revision, db.get(SaaSTariffApproval, version), include_snapshots=True)
+
+
+@router.post("/tariff-revisions", status_code=201)
+def super_admin_create_tariff_revision(body: TariffDraft, admin: dict = Depends(get_current_admin)):
+    if body.effective_from < tariff_today():
+        raise HTTPException(422, "A vigência não pode ser retroativa.")
+    with SessionLocal() as db:
+        revision = build_tariff_revision(
+            version=body.version, effective_from=body.effective_from, actor=admin["user"], reason=body.reason,
+        )
+        db.add(revision)
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409, "A versão já existe e não pode ser sobrescrita.") from exc
+        return _tariff_record(revision, None, include_snapshots=True)
+
+
+@router.post("/tariff-revisions/{version}/approve", status_code=201)
+def super_admin_approve_tariff_revision(
+    version: str, body: TariffDecision, admin: dict = Depends(get_current_admin),
+):
+    with SessionLocal() as db:
+        revision = db.get(SaaSTariffRevision, version)
+        if revision is None:
+            raise HTTPException(404, "Revisão tarifária inexistente.")
+        if revision.effective_from < tariff_today():
+            raise HTTPException(409, "A vigência ficou no passado; registre nova revisão.")
+        approval = SaaSTariffApproval(
+            version=version, effective_from=revision.effective_from, actor=admin["user"], reason=body.reason,
+        )
+        db.add(approval)
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409, "Já existe aprovação para esta revisão ou data de vigência.") from exc
+        return _tariff_record(revision, approval, include_snapshots=True)
 
 
 @router.get("/overview")
@@ -198,6 +396,7 @@ def super_admin_reconcile_invoice(
                 db,
                 restaurant_id=restaurant_id,
                 invoice_id=invoice_id,
+                refresh_settled=True,
             )
             db.add(
                 SuperAdminAuditLog(
@@ -228,10 +427,11 @@ def super_admin_reprocess_webhook(
         if not row.provider_payment_id:
             raise HTTPException(409, "Evento sem identificador de pagamento para reprocessamento.")
 
-        reprocess_event_id = f"{row.provider_event_id}:reprocess:{int(dt.datetime.now(dt.timezone.utc).timestamp())}"
+        if row.processing_status != "failed":
+            raise HTTPException(409, "Somente eventos com falha técnica admitem reprocessamento.")
         result = reconcile_asaas_payment_event(
             db,
-            event_id=reprocess_event_id,
+            event_id=row.provider_event_id,
             event_type=row.event_type,
             payment_payload={
                 "id": row.provider_payment_id,

@@ -18,8 +18,8 @@ from app.contract_models import ContractAcceptance, RestaurantContractAcceptance
 from app.crypt import decrypt_field, encrypt_field
 from app.database import current_restaurante_id, get_db
 from app.legal_config import LEGAL_SOURCE_BLOB_SHA, LEGAL_SOURCE_COMMIT, LEGAL_VERSION
-from app.models import Restaurante, SuperAdminAuditLog
-from app.routes import contracts, saas_billing, subscription_account, super_admin_contracts
+from app.models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog
+from app.routes import contracts, saas_billing, saas_pix, subscription_account, super_admin_contracts
 from app.saas_billing_models import SaaSCommercialGrant, SaaSPlanChange, SaaSSubscription
 from app.services.billing_service import tenant_commercial_terms
 from app.services.online_payments.service import OnlinePaymentService
@@ -91,6 +91,7 @@ def plan_change_env(monkeypatch):
     app = FastAPI()
     app.include_router(contracts.router)
     app.include_router(saas_billing.router)
+    app.include_router(saas_pix.contract_router)
     app.include_router(subscription_account.router)
     app.include_router(super_admin_contracts.router, prefix="/api/super-admin")
 
@@ -537,11 +538,16 @@ def test_fee_flag_false_still_forces_zero_after_plan_change(plan_change_env, mon
     assert _fee(Session) == Decimal("0.00")
 
 
+@pytest.mark.parametrize(("cutover", "setup_status"), [("false", 409), ("true", 410)])
 def test_plan_change_acceptance_cannot_enter_initial_billing_checkout(
     plan_change_env,
     monkeypatch,
+    cutover,
+    setup_status,
 ):
     client, Session = plan_change_env
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", cutover)
+    DirectPixFeeInvoice.__table__.create(Session.kw["bind"])
     _seed_legacy_pro(client, Session)
 
     accepted = client.post(
@@ -559,11 +565,13 @@ def test_plan_change_acceptance_cannot_enter_initial_billing_checkout(
     finally:
         db.close()
 
-    monkeypatch.setattr(
-        saas_billing.default_saas_mp_service,
-        "checkout_capabilities",
-        lambda: {"credit_card": True},
-    )
+    def unexpected_provider_call(*_args, **_kwargs):
+        pytest.fail("O checkout inicial consultou um provedor para uma mudança de plano.")
+
+    monkeypatch.setattr(default_saas_mp_service, "checkout_capabilities", unexpected_provider_call)
+    monkeypatch.setattr(default_saas_mp_service, "create_preapproval", unexpected_provider_call)
+    monkeypatch.setattr(saas_pix, "resolve_active_saas_provider", unexpected_provider_call)
+
     setup = client.post(
         f"/api/contracts/{protocol}/billing/setup",
         json={
@@ -572,12 +580,25 @@ def test_plan_change_acceptance_cannot_enter_initial_billing_checkout(
             "payer_email": "admin-migracao@koma.test",
         },
     )
-    assert setup.status_code == 409
-    assert "mudança de plano" in setup.text
+    assert setup.status_code == setup_status, setup.text
+    if cutover == "false":
+        assert "mudança de plano" in setup.text
+    else:
+        assert "Meio recorrente antigo indisponível" in setup.text
+
+    pix_select = client.post(f"/api/contracts/{protocol}/billing/pix/select")
+    assert pix_select.status_code == 409
+    assert "mudança de plano" in pix_select.text
 
     db = Session()
     try:
         assert saas_billing.get_billing_setup(db, protocol) is None
+        assert db.query(Restaurante).count() == 1
+        subscription = db.query(SaaSSubscription).one()
+        assert subscription.restaurante_id == TENANT_ID
+        assert subscription.provider_subscription_id == "mock-pro-v25"
+        assert subscription.status == "active"
+        assert db.query(DirectPixFeeInvoice).count() == 0
     finally:
         db.close()
 

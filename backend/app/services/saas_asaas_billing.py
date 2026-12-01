@@ -2,24 +2,30 @@
 from __future__ import annotations
 
 import calendar
+import json
 import datetime as dt
 import logging
+import os
 import re
 import threading
+import time
 import uuid
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
+from sqlalchemy import or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..database import tenant_session_scope
-from ..models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog
+from ..models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog, Usuario
 from ..saas_billing_models import SaaSCommercialGrant, SaaSSubscription
-from ..super_admin_finance_models import SaaSBillingWebhookEvent
+from ..super_admin_finance_models import SaaSBillingWebhookEvent, SaaSCompanyReceipt
 from .billing_service import (
+    ASAAS_REFUND_ACCESS_PROTECTED_TENANTS,
     FounderPriceConflictError,
     resolve_tenant_subscription_price,
 )
@@ -96,13 +102,13 @@ def _parse_asaas_datetime(value: object, *, fallback: dt.datetime | None = None)
     return fallback or dt.datetime.now(dt.timezone.utc)
 
 
-def advance_paid_period_preserving_anchor(
+def _calculate_paid_period(
     subscription: SaaSSubscription,
     *,
     due_at: dt.datetime | None,
     paid_at: dt.datetime,
-) -> None:
-    """Avança o período contratado preservando âncora local (BRT) e dias grátis restantes.
+) -> tuple[dt.datetime, dt.datetime]:
+    """Calcula a cobertura contratada preservando âncora local e dias grátis restantes.
 
     - Pagamento antecipado (`paid_at <= due_at`): mantém `due_at` como início do novo período pago,
       garantindo que nenhum dia restante do trial/ciclo atual seja perdido.
@@ -141,6 +147,13 @@ def advance_paid_period_preserving_anchor(
             period_start = paid_utc
             period_end = _add_months_anchored(paid_utc.astimezone(BILLING_TIMEZONE))
 
+    return period_start, period_end
+
+
+def advance_paid_period_preserving_anchor(
+    subscription: SaaSSubscription, *, due_at: dt.datetime | None, paid_at: dt.datetime,
+) -> None:
+    period_start, period_end = _calculate_paid_period(subscription, due_at=due_at, paid_at=paid_at)
     current_end = utc(subscription.current_period_end)
     if current_end is None or period_end > current_end:
         subscription.current_period_start = period_start
@@ -209,23 +222,32 @@ def _check_no_active_mp_conflict(
 def _resolve_customer_tax_id(db: Session, restaurant_id: int, explicit_cpf_cnpj: str | None) -> str | None:
     if explicit_cpf_cnpj and re.sub(r"\D", "", explicit_cpf_cnpj):
         return explicit_cpf_cnpj
-    if db.get_bind().dialect.name != "postgresql":
-        try:
-            from ..contract_models import ContractAcceptance, RestaurantContractAcceptance
-            from ..crypt import decrypt_field
+    from ..crypt import decrypt_field
 
-            link = (
-                db.query(RestaurantContractAcceptance)
-                .filter(RestaurantContractAcceptance.restaurante_id == restaurant_id)
-                .order_by(RestaurantContractAcceptance.linked_at.desc())
-                .first()
-            )
-            if link is not None:
-                acc = db.get(ContractAcceptance, link.acceptance_id)
-                if acc and acc.contracting_party_tax_id_encrypted:
-                    return decrypt_field(acc.contracting_party_tax_id_encrypted)
-        except Exception:
+    if db.get_bind().dialect.name == "postgresql":
+        # The same tenant-scoped receipt used by Meu Plano. Global acceptance
+        # tables intentionally remain inaccessible to the application role.
+        encrypted = db.execute(text(
+            "SELECT receipt_snapshot_encrypted FROM koma_internal.current_contract_receipt() "
+            "WHERE current_setting('app.current_restaurante_id', true) = :tenant"
+        ), {"tenant": str(restaurant_id)}).scalar_one_or_none()
+        if not encrypted:
             return None
+        try:
+            receipt = json.loads(decrypt_field(encrypted))
+        except (TypeError, ValueError):
+            return None
+        party = receipt.get("contractingParty") if isinstance(receipt, dict) else None
+        return party.get("taxId") if isinstance(party, dict) else None
+
+    from ..contract_models import ContractAcceptance, RestaurantContractAcceptance
+    link = db.query(RestaurantContractAcceptance).filter_by(restaurante_id=restaurant_id).order_by(
+        RestaurantContractAcceptance.linked_at.desc(), RestaurantContractAcceptance.id.desc(),
+    ).first()
+    if link is not None:
+        acc = db.get(ContractAcceptance, link.acceptance_id)
+        if acc and acc.contracting_party_tax_id_encrypted:
+            return decrypt_field(acc.contracting_party_tax_id_encrypted)
     return None
 
 
@@ -285,6 +307,21 @@ def _charge_response_payload(
     }
 
 
+def _validate_asaas_invoice_charge(invoice, subscription, charge) -> None:
+    expected_amount = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(_MONEY_QUANTUM)
+    expected_customer = invoice.provider_customer_id or (
+        subscription.provider_customer_id if subscription.provider == "asaas" else None
+    )
+    if (
+        invoice.provider != "asaas"
+        or (invoice.provider_payment_id and charge.payment_id != invoice.provider_payment_id)
+        or not invoice.external_reference or charge.external_reference != invoice.external_reference
+        or not expected_customer or charge.customer_id != expected_customer
+        or charge.gross_amount != expected_amount
+    ):
+        raise HTTPException(409, "Identidade ou valor da cobrança Asaas diverge da fatura.")
+
+
 def _apply_asaas_settlement(
     db: Session,
     *,
@@ -297,6 +334,9 @@ def _apply_asaas_settlement(
     """Aplica liquidação/confirmação autoritativa Asaas de forma estritamente idempotente."""
     charge = asaas.normalize_payment(payment)
     provider_status = charge.status
+    _validate_asaas_invoice_charge(invoice, subscription, charge)
+    if provider_status not in _CONFIRMED_ASAAS_STATUSES:
+        return False
     invoice.provider = "asaas"
     invoice.provider_payment_id = charge.payment_id
     if charge.customer_id:
@@ -304,14 +344,13 @@ def _apply_asaas_settlement(
     if charge.hosted_invoice_url:
         invoice.hosted_invoice_url = charge.hosted_invoice_url
     invoice.provider_status = provider_status
-    invoice.gross_amount = charge.gross_amount
-    if charge.fee_amount is not None:
-        invoice.provider_fee_amount = charge.fee_amount
-    if charge.net_amount is not None:
-        invoice.net_amount = charge.net_amount
-
-    if provider_status not in _CONFIRMED_ASAAS_STATUSES and event_type not in {"PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"}:
-        return False
+    # Preserve the original credited cash and fees when a later lookup contains refund data.
+    if invoice.paid_at is None:
+        invoice.gross_amount = charge.gross_amount
+        if charge.fee_amount is not None:
+            invoice.provider_fee_amount = charge.fee_amount
+        if charge.net_amount is not None:
+            invoice.net_amount = charge.net_amount
 
     now = dt.datetime.now(dt.timezone.utc)
     confirmed_ts = _parse_asaas_datetime(charge.confirmed_at or payment.get("confirmedDate"), fallback=now)
@@ -319,14 +358,25 @@ def _apply_asaas_settlement(
 
     if invoice.confirmed_at is None:
         invoice.confirmed_at = confirmed_ts
+    # Financial reports recognize a gateway receipt only when funds are credited.
+    if provider_status == "RECEIVED" and charge.billing_type != "RECEIVED_IN_CASH":
+        if invoice.paid_at is None:
+            invoice.paid_at = _parse_asaas_datetime(payment.get("creditDate"), fallback=now)
 
     already_paid = invoice.status == "paid"
     if not already_paid:
         if Decimal(str(invoice.subscription_amount or 0)) > Decimal("0.00"):
             due_at = utc(invoice.subscription_due_at) or utc(invoice.due_at) or paid_ts
+            previous_end = utc(subscription.current_period_end)
             advance_paid_period_preserving_anchor(subscription, due_at=due_at, paid_at=paid_ts)
+            payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+            cycle = None
+            if utc(subscription.current_period_end) != previous_end:
+                cycle = _paid_period_identity(subscription)
+            # Persist even a non-advance (null): an out-of-order receipt cannot
+            # later be mistaken for the invoice that extended paid access.
+            invoice.payment_payload = {**payload, "asaas_paid_cycle": cycle}
         invoice.status = "paid"
-        invoice.paid_at = paid_ts
         enqueue_billing_owner(
             db,
             tenant_id=int(invoice.restaurante_id),
@@ -339,7 +389,7 @@ def _apply_asaas_settlement(
             SuperAdminAuditLog(
                 restaurante_id=int(invoice.restaurante_id),
                 actor="gateway:asaas",
-                action="SAAS_ASAAS_PAYMENT_SETTLED",
+                action="SAAS_ASAAS_PAYMENT_CONFIRMED",
                 reason=f"Confirmação financeira Asaas ({event_type or provider_status})",
                 before_data={"invoice_id": invoice.id, "status": "open"},
                 after_data={
@@ -356,8 +406,6 @@ def _apply_asaas_settlement(
                 },
             )
         )
-    elif event_type == "PAYMENT_RECEIVED" and invoice.paid_at is None:
-        invoice.paid_at = paid_ts
 
     return True
 
@@ -373,6 +421,7 @@ def ensure_asaas_invoice_charge(
     allow_early: bool = False,
     now: dt.datetime | None = None,
     asaas_service: SaasAsaasService | None = None,
+    allow_reissue: bool = True,
 ) -> dict[str, Any]:
     """Gera ou reutiliza a cobrança única da assinatura no Asaas (Pix + Fatura hospedada)."""
     with _tenant_charge_lock(restaurant_id):
@@ -384,6 +433,7 @@ def ensure_asaas_invoice_charge(
             payer_cpf_cnpj=payer_cpf_cnpj,
             billing_type=billing_type,
             allow_early=allow_early,
+            allow_reissue=allow_reissue,
             now=now,
             asaas_service=asaas_service,
         )
@@ -400,9 +450,13 @@ def _ensure_asaas_invoice_charge_locked(
     allow_early: bool = False,
     now: dt.datetime | None = None,
     asaas_service: SaasAsaasService | None = None,
+    allow_reissue: bool = True,
 ) -> dict[str, Any]:
     asaas = asaas_service or default_saas_asaas_service
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
+
+    if billing_type != "PIX":
+        raise HTTPException(409, "Modalidade indisponível para emissão de fatura da assinatura.")
 
     restaurant = (
         db.query(Restaurante)
@@ -436,8 +490,12 @@ def _ensure_asaas_invoice_charge_locked(
             "message": "A cobrança só será gerada após a implantação e os dias grátis.",
         }
 
+    trial_end = utc(subscription.trial_ends_at)
+    if trial_end and trial_end > due_at:
+        due_at = trial_end
     early_window_start = due_at - dt.timedelta(days=NOTICE_LEAD_DAYS)
-    if now < due_at and not (allow_early and now >= early_window_start):
+    within_trial = trial_end is not None and now < trial_end
+    if now < due_at and (within_trial or not (allow_early and now >= early_window_start)):
         return {
             "status": "not_due",
             "provider": "asaas",
@@ -455,12 +513,20 @@ def _ensure_asaas_invoice_charge_locked(
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(409, str(exc)) from exc
 
+    if not resolved_price.contract_protocol:
+        raise HTTPException(409, "É necessário vincular a condição comercial aceita antes de emitir a fatura.")
     invoice = ensure_subscription_invoice(
         db,
         restaurant_id=restaurant_id,
         due_at=due_at,
         amount=resolved_price.amount,
     )
+    if utc(invoice.subscription_due_at) != due_at or Decimal(str(invoice.subscription_amount or 0)) != resolved_price.amount:
+        raise HTTPException(409, "Fatura existente não corresponde ao ciclo e preço aceitos.")
+    if invoice.status != "paid" and invoice.provider_payment_id and invoice.provider != "asaas":
+        raise HTTPException(409, "Cobrança anterior de outro provedor ou sem classificação; concilie antes de emitir.")
+    if invoice.status != "paid" and invoice.provider == "manual_pix":
+        raise HTTPException(409, "Fatura manual em aberto; concilie antes de emitir.")
     if not invoice.external_reference or invoice.provider != "asaas":
         invoice.external_reference = invoice.external_reference or asaas_invoice_reference(restaurant_id, invoice.id)
         if invoice.provider is None:
@@ -489,7 +555,14 @@ def _ensure_asaas_invoice_charge_locked(
             is_founder=resolved_price.is_founder,
         )
 
+    if invoice.status == "refunded":
+        raise HTTPException(409, "Ciclo estornado no Asaas; reemissão exige revisão administrativa.")
+
     _check_no_active_mp_conflict(db, subscription=subscription, invoice=invoice)
+    if invoice.provider == "manual_pix" or str(invoice.provider_payment_id or "").startswith("manual-"):
+        raise HTTPException(409, "Fatura Pix manual em aberto; concilie antes de emitir no Asaas.")
+    if invoice.provider == "mercado_pago" and invoice.provider_payment_id:
+        raise HTTPException(409, "Fatura Mercado Pago requer migração explícita.")
 
     reference = invoice.external_reference or asaas_invoice_reference(restaurant_id, invoice.id)
     invoice.external_reference = reference
@@ -505,6 +578,8 @@ def _ensure_asaas_invoice_charge_locked(
         except SaasAsaasError as exc:
             if exc.status_code not in {404, 410}:
                 raise HTTPException(502, f"Não foi possível consultar a cobrança no Asaas: {exc}") from exc
+            if not allow_reissue:
+                raise HTTPException(409, "Cobrança anterior indisponível; revise antes de reemitir.") from exc
             existing_payment = None
     else:
         # Recuperação automática após timeout: buscar por externalReference antes de criar nova cobrança.
@@ -518,6 +593,8 @@ def _ensure_asaas_invoice_charge_locked(
 
     if existing_payment is not None:
         ext_status = str(existing_payment.get("status") or "").upper()
+        if ext_status in {"REFUNDED", "CHARGEBACK_REQUESTED"}:
+            raise HTTPException(409, "Cobrança anterior estornada ou contestada; revise antes de reemitir.")
         if ext_status in _CONFIRMED_ASAAS_STATUSES:
             _apply_asaas_settlement(
                 db,
@@ -555,6 +632,8 @@ def _ensure_asaas_invoice_charge_locked(
             invoice.payment_payload = response
             db.commit()
             return response
+        if not allow_reissue:
+            raise HTTPException(409, "Cobrança anterior exige revisão antes da reemissão automática.")
         if ext_status in _TERMINAL_ASAAS_STATUSES and invoice.provider_payment_id:
             invoice.previous_payment_ids = [*(invoice.previous_payment_ids or []), invoice.provider_payment_id]
             invoice.payment_attempt = (invoice.payment_attempt or 0) + 1
@@ -640,11 +719,213 @@ def _ensure_asaas_invoice_charge_locked(
     return response_payload
 
 
+def _post_asaas_refund(
+    db: Session,
+    invoice: DirectPixFeeInvoice,
+    *,
+    total: Decimal,
+    billing_type: object,
+) -> Decimal:
+    """Append the verified increment against credited cash; caller holds the invoice row lock."""
+    if invoice.paid_at is None:
+        return Decimal("0.00")
+
+    payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+    key = "asaas_posted_refund_total"
+    previous = _money(payload.get(key)) or Decimal("0.00")
+    delta = total - previous
+    if delta <= 0:
+        return Decimal("0.00")
+
+    confirmed_at = dt.datetime.now(dt.timezone.utc)
+    method = {"PIX": "pix", "BOLETO": "boleto", "CREDIT_CARD": "credit_card"}.get(
+        str(billing_type or "").upper(), "other",
+    )
+    db.add(
+        SaaSCompanyReceipt(
+            restaurante_id=invoice.restaurante_id,
+            source_type="asaas_subscription_refund",
+            provider="asaas",
+            external_reference=f"asaas_refund:{invoice.id}:{int(total * 100)}",
+            payment_method=method,
+            status="refunded",
+            competence_period=confirmed_at.astimezone(BILLING_TIMEZONE).strftime("%Y-%m"),
+            gross_amount=delta,
+            received_at=confirmed_at,
+        )
+    )
+    # Marker and ledger movement are committed together with the invoice and its audit/inbox.
+    invoice.payment_payload = {**payload, key: str(total)}
+    return delta
+
+
+def _completed_refunds_total(refunds: list[Any]) -> Decimal | None:
+    total = Decimal("0.00")
+    for item in refunds:
+        if not isinstance(item, dict) or item.get("status") != "DONE":
+            continue
+        amount = _money(item.get("value"))
+        if amount is None or amount <= 0:
+            return None
+        total += amount
+    return total
+
+
+def _record_partial_asaas_refund(db: Session, invoice: DirectPixFeeInvoice, payment: dict[str, Any]) -> str:
+    """Audita o incremento confirmado pelo provedor, inclusive com eventos fora de ordem."""
+    if invoice.status != "paid":
+        return "partial_refund_without_local_payment"
+
+    refunds = payment.get("refunds")
+    if not isinstance(refunds, list):
+        return "partial_refund_without_completed_items"
+
+    total = _completed_refunds_total(refunds)
+    gross = Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))
+    if total is None or total >= gross:
+        return "invalid_partial_refund_amount"
+
+    payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+    previous_total = _money(payload.get("asaas_settled_partial_refund_total")) or Decimal("0.00")
+    if total < previous_total:
+        return "no_new_completed_partial_refund"
+
+    posted = _post_asaas_refund(db, invoice, total=total, billing_type=payment.get("billingType"))
+    if total == previous_total and posted == 0:
+        return "no_new_completed_partial_refund"
+
+    payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+    invoice.payment_payload = {**payload, "asaas_settled_partial_refund_total": str(total)}
+    db.add(
+        SuperAdminAuditLog(
+            restaurante_id=invoice.restaurante_id,
+            actor="gateway:asaas",
+            action="SAAS_ASAAS_PARTIAL_REFUND" if total > previous_total else "SAAS_ASAAS_REFUND_CASH_POSTED",
+            reason="Conciliação de estorno parcial confirmado pelo Asaas",
+            before_data={"invoice_id": invoice.id, "refunded_total": str(previous_total)},
+            after_data={
+                "invoice_id": invoice.id,
+                "provider_payment_id": invoice.provider_payment_id,
+                "refunded_total": str(total),
+                "refunded_delta": str(total - previous_total),
+                "cash_reversal_posted": str(posted),
+            },
+        )
+    )
+    return "payment_partially_refunded"
+
+
+def _paid_period_identity(subscription: SaaSSubscription) -> dict[str, str] | None:
+    start = utc(subscription.current_period_start)
+    end = utc(subscription.current_period_end)
+    if start is None or end is None or start >= end:
+        return None
+    return {"start": start.astimezone(dt.timezone.utc).isoformat(), "end": end.astimezone(dt.timezone.utc).isoformat()}
+
+
+def _refund_access_window(
+    invoice: DirectPixFeeInvoice, subscription: SaaSSubscription,
+) -> tuple[dt.datetime, dt.datetime] | None:
+    if (
+        invoice.restaurante_id != subscription.restaurante_id
+        or invoice.restaurante_id in ASAAS_REFUND_ACCESS_PROTECTED_TENANTS
+        or invoice.provider != "asaas"
+        or invoice.status not in {"paid", "refunded"}
+        or Decimal(str(invoice.subscription_amount or 0)) <= 0
+    ):
+        return None
+    current_start = utc(subscription.current_period_start)
+    current_end = utc(subscription.current_period_end)
+    if current_start is None or current_end is None or current_start >= current_end:
+        return None
+
+    payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+    if "asaas_paid_cycle" in payload:
+        cycle = payload["asaas_paid_cycle"]
+        if not isinstance(cycle, dict):
+            return None  # A known non-advance must not be mistaken for paid coverage.
+        try:
+            start = utc(dt.datetime.fromisoformat(cycle["start"]))
+            end = utc(dt.datetime.fromisoformat(cycle["end"]))
+        except (KeyError, TypeError, ValueError):
+            return None
+        if start >= end or ((start, end) != (current_start, current_end) and end != current_start):
+            return None
+    else:
+        # Historic records are safe to match only by both exact current
+        # boundaries. Do not guess a cycle for a late, shifted payment.
+        due = utc(invoice.subscription_due_at) or utc(invoice.due_at)
+        confirmed = utc(invoice.confirmed_at) or utc(invoice.paid_at)
+        if due is None or confirmed is None or due != current_start:
+            return None
+        start, end = _calculate_paid_period(subscription, due_at=due, paid_at=due)
+        if (start, end) != (current_start, current_end):
+            return None
+
+    old_start = utc(subscription.asaas_refunded_period_start)
+    old_end = utc(subscription.asaas_refunded_period_end)
+    if old_start is not None and old_end is not None:
+        if old_start <= start and old_end >= end:
+            return None
+        if old_start <= end and start <= old_end:
+            # Two adjacent refunded periods may coexist when one was prepaid.
+            return min(start, old_start), max(end, old_end)
+        if old_end > end:
+            return None
+    return start, end
+
+
+def _record_full_asaas_refund(
+    db: Session, invoice: DirectPixFeeInvoice, subscription: SaaSSubscription, payment: dict[str, Any],
+) -> bool | None:
+    """Registra estorno terminal. None indica divergência nas parcelas informadas."""
+    previous_status = invoice.status
+    gross = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(_MONEY_QUANTUM)
+    refunds = payment.get("refunds")
+    if refunds is not None and (not isinstance(refunds, list) or _completed_refunds_total(refunds) != gross):
+        # Older/chargeback responses can omit the array; when supplied, it must
+        # agree with the authoritative terminal payment status.
+        return None
+    posted = _post_asaas_refund(db, invoice, total=gross, billing_type=payment.get("billingType"))
+    revoked = _refund_access_window(invoice, subscription)
+    if revoked is not None:
+        subscription.asaas_refunded_period_start, subscription.asaas_refunded_period_end = revoked
+    if previous_status == "refunded" and posted == 0 and not revoked:
+        return False
+    invoice.status = "refunded"
+    invoice.provider_status = "REFUNDED"
+    db.add(
+        SuperAdminAuditLog(
+            restaurante_id=invoice.restaurante_id,
+            actor="gateway:asaas",
+            action=(
+                "SAAS_ASAAS_REFUNDED_ACCESS_RECONCILED" if previous_status == "refunded" and revoked
+                else "SAAS_ASAAS_REFUND_CASH_POSTED" if previous_status == "refunded"
+                else "SAAS_ASAAS_PAYMENT_REFUNDED"
+            ),
+            reason="Estorno integral confirmado pelo Asaas",
+            before_data={"invoice_id": invoice.id, "status": previous_status},
+            after_data={
+                "invoice_id": invoice.id,
+                "provider_payment_id": invoice.provider_payment_id,
+                "status": "refunded",
+                "provider_status": "REFUNDED",
+                "cash_reversal_posted": str(posted),
+                "original_credit_recorded": invoice.paid_at is not None,
+                "paid_cycle_revoked": {"start": revoked[0].isoformat(), "end": revoked[1].isoformat()}
+                if revoked else None,
+            },
+        )
+    )
+    return True
+
+
 def reconcile_asaas_invoice_status(
     db: Session,
     *,
     restaurant_id: int,
     invoice_id: str | None = None,
+    refresh_settled: bool = False,
     asaas_service: SaasAsaasService | None = None,
 ) -> dict[str, Any]:
     """Consulta o estado autoritativo no Asaas e reconcilia fatura e assinatura."""
@@ -663,10 +944,25 @@ def reconcile_asaas_invoice_status(
         query = query.filter(DirectPixFeeInvoice.id == invoice_id)
     else:
         query = query.order_by(DirectPixFeeInvoice.created_at.desc(), DirectPixFeeInvoice.period.desc())
-    invoice = query.with_for_update().first()
+    invoice = query.with_for_update().populate_existing().first()
     if invoice is None:
         return {"status": "no_invoice", "reconciled": False}
-    if invoice.status == "paid":
+    terminal_refund = {"status": "refunded", "invoiceId": invoice.id, "reconciled": False}
+    if invoice.status == "refunded":
+        payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+        gross = Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))
+        posted = _money(payload.get("asaas_posted_refund_total")) or Decimal("0.00")
+        # Do not reopen the invoice. Admin may explicitly reconcile a historical
+        # terminal refund that predates the cash ledger, after provider validation.
+        if not (
+            refresh_settled and invoice.provider == "asaas" and invoice.provider_payment_id
+            and ((invoice.paid_at is not None and posted < gross) or _refund_access_window(invoice, subscription) is not None)
+        ):
+            return terminal_refund
+    if invoice.status == "paid" and (
+        invoice.provider != "asaas"
+        or (invoice.provider_status != "CONFIRMED" and not refresh_settled)
+    ):
         return {
             "status": "approved",
             "invoiceId": invoice.id,
@@ -675,7 +971,7 @@ def reconcile_asaas_invoice_status(
             "paidUntil": utc(subscription.current_period_end).isoformat() if subscription.current_period_end else None,
             "hostedInvoiceUrl": invoice.hosted_invoice_url,
         }
-    if not invoice.provider_payment_id:
+    if invoice.provider != "asaas" or not invoice.provider_payment_id:
         return {"status": "not_generated", "invoiceId": invoice.id, "reconciled": False}
 
     try:
@@ -684,6 +980,18 @@ def reconcile_asaas_invoice_status(
         raise HTTPException(502, f"Falha ao consultar cobrança no Asaas: {exc}") from exc
 
     verified_status = str(verified.get("status") or "").upper()
+    if verified_status not in _CONFIRMED_ASAAS_STATUSES:
+        _validate_asaas_invoice_charge(invoice, subscription, asaas.normalize_payment(verified))
+    if verified_status == "REFUNDED":
+        changed = _record_full_asaas_refund(db, invoice, subscription, verified)
+        if changed is None:
+            raise HTTPException(409, "Detalhamento do estorno Asaas diverge do total da fatura.")
+        db.commit()
+        return {"status": "refunded", "invoiceId": invoice.id, "providerStatus": verified_status, "reconciled": changed}
+
+    if invoice.status == "refunded":
+        return terminal_refund
+
     if verified_status in _CONFIRMED_ASAAS_STATUSES:
         settled = _apply_asaas_settlement(
             db,
@@ -693,6 +1001,9 @@ def reconcile_asaas_invoice_status(
             event_type="PAYMENT_CONFIRMED" if verified_status == "CONFIRMED" else "PAYMENT_RECEIVED",
             asaas=asaas,
         )
+        if verified.get("refunds"):
+            reason = _record_partial_asaas_refund(db, invoice, verified)
+            settled = settled or reason == "payment_partially_refunded"
         db.commit()
         return {
             "status": "approved",
@@ -704,10 +1015,21 @@ def reconcile_asaas_invoice_status(
             "hostedInvoiceUrl": invoice.hosted_invoice_url,
         }
 
-    invoice.provider_status = verified_status
-    if verified.get("invoiceUrl"):
-        invoice.hosted_invoice_url = str(verified["invoiceUrl"])
-    db.commit()
+    # A pending or denied attempt may coexist with an earlier completed partial refund.
+    if refresh_settled and invoice.status == "paid" and verified.get("refunds"):
+        reason = _record_partial_asaas_refund(db, invoice, verified)
+        if reason == "payment_partially_refunded":
+            db.commit()
+            return {
+                "status": "approved", "invoiceId": invoice.id,
+                "providerStatus": verified_status, "reconciled": True,
+            }
+
+    # Status reads must never undo a confirmed invoice or import a different provider's data.
+    if invoice.status != "paid" and invoice.provider == "asaas":
+        if invoice.provider_status != verified_status:
+            invoice.provider_status = verified_status
+            db.commit()
     return {
         "status": "overdue" if verified_status == "OVERDUE" else "pending",
         "invoiceId": invoice.id,
@@ -731,7 +1053,7 @@ def reconcile_asaas_payment_event(
     clean_event_id = (event_id or "").strip()
     clean_event_type = (event_type or "").strip().upper()
     payment_id = str(payment_payload.get("id") or "").strip()
-    if not clean_event_id or not clean_event_type:
+    if not 0 < len(clean_event_id) <= 128 or not 0 < len(clean_event_type) <= 64 or len(payment_id) > 128:
         raise HTTPException(400, "Evento de webhook Asaas inválido.")
 
     inbox = SaaSBillingWebhookEvent(
@@ -756,7 +1078,21 @@ def reconcile_asaas_payment_event(
             db.add(inbox)
             db.flush()
     except IntegrityError:
-        return {"status": "received", "duplicate": True, "reconciled": False}
+        existing = db.query(SaaSBillingWebhookEvent).filter_by(
+            provider="asaas", provider_event_id=clean_event_id,
+        ).with_for_update().populate_existing().one_or_none()
+        if existing is None:
+            raise
+        if existing.event_type != clean_event_type or existing.provider_payment_id != (payment_id or None):
+            raise HTTPException(409, "O identificador do evento pertence a outra notificação.")
+        if existing.processing_status not in {"failed", "received"}:
+            return {"status": "received", "duplicate": True, "reconciled": False}
+        inbox = existing
+        summary = dict(inbox.payload_summary or {})
+        summary["retry_count"] = int(summary.get("retry_count", 0)) + 1
+        if inbox.processing_status == "failed":
+            summary["last_failure"] = inbox.processing_reason
+        inbox.payload_summary = summary
 
     def _finish_event(status_val: str, reason: str, *, restaurant_id: int | None = None, invoice_id: str | None = None):
         inbox.processing_status = status_val
@@ -792,7 +1128,28 @@ def reconcile_asaas_payment_event(
 
     restaurant_id, invoice_id = parsed_ref
 
+    # Switching tenant opens a fresh transaction. Make delivery durable first;
+    # a concurrent redelivery can finish a received row left by a stopped worker.
+    inbox.restaurante_id = restaurant_id
+    inbox.invoice_id = invoice_id
+    inbox.processing_status = "received"
+    row_id = inbox.id
+    db.commit()
+
     with tenant_session_scope(db, restaurant_id):
+        inbox = db.query(SaaSBillingWebhookEvent).filter_by(
+            id=row_id, restaurante_id=restaurant_id,
+        ).with_for_update().populate_existing().one()
+        if inbox.processing_status != "received":
+            return {"status": "received", "duplicate": True, "reconciled": False}
+        # Same lock order as emission and manual reconciliation.
+        subscription = (
+            db.query(SaaSSubscription)
+            .filter(SaaSSubscription.restaurante_id == restaurant_id)
+            .with_for_update()
+            .populate_existing()
+            .one_or_none()
+        )
         invoice = (
             db.query(DirectPixFeeInvoice)
             .filter(
@@ -800,12 +1157,7 @@ def reconcile_asaas_payment_event(
                 DirectPixFeeInvoice.id == invoice_id,
             )
             .with_for_update()
-            .one_or_none()
-        )
-        subscription = (
-            db.query(SaaSSubscription)
-            .filter(SaaSSubscription.restaurante_id == restaurant_id)
-            .with_for_update()
+            .populate_existing()
             .one_or_none()
         )
         if invoice is None or subscription is None:
@@ -816,11 +1168,16 @@ def reconcile_asaas_payment_event(
             _finish_event("ignored", "stale_payment_id", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": False, "reason": "stale_payment_id"}
 
+        if (invoice.provider != "asaas" or invoice.external_reference != external_ref
+                or str(verified.get("id") or "") != payment_id):
+            _finish_event("disputed", "payment_identity_mismatch", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": False, "reason": "payment_identity_mismatch"}
+
         expected_customer = invoice.provider_customer_id or (
             subscription.provider_customer_id if subscription.provider == "asaas" else None
         )
         verified_customer = str(verified.get("customer") or "").strip()
-        if expected_customer and verified_customer and expected_customer != verified_customer:
+        if not expected_customer or expected_customer != verified_customer:
             _finish_event("disputed", "customer_mismatch", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": False, "reason": "customer_mismatch"}
 
@@ -833,9 +1190,33 @@ def reconcile_asaas_payment_event(
             return {"status": "received", "reconciled": False, "reason": "amount_mismatch"}
 
         verified_status = str(verified.get("status") or "").upper()
-        invoice.provider_status = verified_status
-        if verified.get("invoiceUrl"):
-            invoice.hosted_invoice_url = str(verified["invoiceUrl"])
+        if invoice.status == "refunded" and clean_event_type in {
+            "PAYMENT_CONFIRMED", "PAYMENT_RECEIVED", "PAYMENT_OVERDUE", "PAYMENT_PARTIALLY_REFUNDED",
+        }:
+            _finish_event("ignored", "event_after_refund", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": False, "reason": "event_after_refund"}
+        if clean_event_type == "PAYMENT_OVERDUE" and invoice.status == "paid":
+            _finish_event("ignored", "overdue_after_paid", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": False, "reason": "overdue_after_paid"}
+        required_status = {
+            "PAYMENT_OVERDUE": "OVERDUE",
+            "PAYMENT_REFUNDED": "REFUNDED",
+            "PAYMENT_CHARGEBACK_REQUESTED": "CHARGEBACK_REQUESTED",
+        }.get(clean_event_type)
+        if required_status and verified_status != required_status:
+            _finish_event("ignored", "superseded_status", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": False, "reason": "superseded_status"}
+
+        if clean_event_type in {"PAYMENT_REFUND_IN_PROGRESS", "PAYMENT_REFUND_DENIED"}:
+            # In-flight/failed refunds are recorded in the inbox, never posted as cash movements.
+            reason = clean_event_type.lower()
+            _finish_event("ignored", reason, restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": False, "reason": reason}
+
+        if invoice.status != "refunded" and clean_event_type != "PAYMENT_REFUNDED":
+            invoice.provider_status = verified_status
+            if verified.get("invoiceUrl"):
+                invoice.hosted_invoice_url = str(verified["invoiceUrl"])
 
         if clean_event_type in {"PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"} and verified_status in _CONFIRMED_ASAAS_STATUSES:
             settled = _apply_asaas_settlement(
@@ -846,13 +1227,12 @@ def reconcile_asaas_payment_event(
                 event_type=clean_event_type,
                 asaas=asaas,
             )
+            if verified.get("refunds"):
+                _record_partial_asaas_refund(db, invoice, verified)
             _finish_event("processed", f"settled:{clean_event_type}", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": settled, "event": clean_event_type}
 
         if clean_event_type == "PAYMENT_OVERDUE":
-            if invoice.status == "paid":
-                _finish_event("ignored", "overdue_after_paid", restaurant_id=restaurant_id, invoice_id=invoice.id)
-                return {"status": "received", "reconciled": False, "reason": "overdue_after_paid"}
             due_at = utc(invoice.due_at) or utc(subscription.current_period_end) or utc(subscription.trial_ends_at)
             if due_at is not None:
                 subscription.grace_until = due_at + dt.timedelta(days=SUBSCRIPTION_GRACE_DAYS)
@@ -862,26 +1242,23 @@ def reconcile_asaas_payment_event(
             _finish_event("processed", "marked_past_due", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": True, "event": clean_event_type}
 
-        if clean_event_type in {"PAYMENT_REFUNDED", "PAYMENT_PARTIALLY_REFUNDED"}:
-            if clean_event_type == "PAYMENT_REFUNDED" and invoice.status == "paid":
-                invoice.status = "refunded"
-            db.add(
-                SuperAdminAuditLog(
-                    restaurante_id=restaurant_id,
-                    actor="gateway:asaas",
-                    action="SAAS_ASAAS_PAYMENT_REFUNDED",
-                    reason=f"Evento Asaas {clean_event_type} para cobrança {payment_id}",
-                    before_data={"invoice_id": invoice.id, "provider_payment_id": payment_id},
-                    after_data={
-                        "invoice_id": invoice.id,
-                        "status": invoice.status,
-                        "provider_status": verified_status,
-                        "event_type": clean_event_type,
-                    },
-                )
-            )
-            _finish_event("processed", clean_event_type.lower(), restaurant_id=restaurant_id, invoice_id=invoice.id)
-            return {"status": "received", "reconciled": True, "event": clean_event_type}
+        if clean_event_type == "PAYMENT_REFUNDED":
+            changed = _record_full_asaas_refund(db, invoice, subscription, verified)
+            if changed is None:
+                reason = "full_refund_amount_mismatch"
+                _finish_event("disputed", reason, restaurant_id=restaurant_id, invoice_id=invoice.id)
+                return {"status": "received", "reconciled": False, "reason": reason}
+            _finish_event("processed", "payment_refunded", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": changed, "event": clean_event_type}
+
+        if clean_event_type == "PAYMENT_PARTIALLY_REFUNDED":
+            reason = _record_partial_asaas_refund(db, invoice, verified)
+            reconciled = reason == "payment_partially_refunded"
+            inbox_status = "processed" if reconciled else "ignored"
+            if reason == "invalid_partial_refund_amount":
+                inbox_status = "disputed"
+            _finish_event(inbox_status, reason, restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": reconciled, "reason": reason, "event": clean_event_type}
 
         if "CHARGEBACK" in clean_event_type:
             db.add(
@@ -1001,4 +1378,400 @@ def migrate_tenant_to_asaas(
         "provider": "asaas",
         "providerCustomerId": customer_id,
         "paymentMethodType": subscription.payment_method_type,
+    }
+
+
+def _resolve_auto_billing_payer(
+    db: Session,
+    *,
+    restaurant_id: int,
+    restaurant: Restaurante,
+    subscription: SaaSSubscription,
+) -> tuple[str, str, str | None]:
+    """Obtém e-mail/nome/CPF-CNPJ de cobrança sem expor dados sensíveis fora do adaptador."""
+    email = ""
+    name = (restaurant.nome or f"Restaurante {restaurant_id}").strip()
+    tax_id = _resolve_customer_tax_id(db, restaurant_id, None)
+
+    admin_user = (
+        db.query(Usuario)
+        .filter(
+            Usuario.restaurante_id == restaurant_id,
+            Usuario.cargo.in_(["admin", "superadmin"]),
+            Usuario.status == "ativo",
+        )
+        .order_by(Usuario.id.asc())
+        .first()
+    )
+    if admin_user is not None and admin_user.email:
+        email = str(admin_user.email).strip().lower()
+        if admin_user.nome:
+            name = str(admin_user.nome).strip() or name
+
+    if not email:
+        try:
+            from ..services.billing_service import tenant_commercial_terms
+
+            _ = tenant_commercial_terms(db, restaurant_id)
+        except Exception:
+            pass
+        if db.get_bind().dialect.name != "postgresql":
+            from ..contract_models import ContractAcceptance, RestaurantContractAcceptance
+
+            link = (
+                db.query(RestaurantContractAcceptance)
+                .filter(RestaurantContractAcceptance.restaurante_id == restaurant_id)
+                .order_by(RestaurantContractAcceptance.linked_at.desc())
+                .first()
+            )
+            if link is not None:
+                acc = db.get(ContractAcceptance, link.acceptance_id)
+                if acc is not None and acc.email:
+                    email = str(acc.email).strip().lower()
+
+    return email, name, tax_id
+
+
+def is_subscription_eligible_for_auto_billing(
+    db: Session,
+    subscription: SaaSSubscription | None,
+    *,
+    now: dt.datetime | None = None,
+) -> tuple[bool, str, dict[str, Any]]:
+    """
+    Valida elegibilidade comercial estrita para emissão automática server-side.
+    Nunca trata restaurantes históricos apenas com trial_ends_at passado como cobráveis.
+    """
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    if subscription is None:
+        return False, "missing_subscription", {}
+
+    rest = db.query(Restaurante).filter(Restaurante.id == subscription.restaurante_id).one_or_none()
+    if rest is None:
+        return False, "missing_restaurant", {}
+    if str(rest.billing_mode or "").strip().lower() != "subscription":
+        return False, "non_subscription_billing_mode", {}
+    if str(rest.saas_status or "").strip().lower() == "canceled":
+        return False, "restaurant_canceled", {}
+
+    provider = str(subscription.provider or "").strip().lower()
+    if provider != "asaas":
+        return False, f"provider_not_asaas:{provider or 'unset'}", {}
+
+    status = str(subscription.status or "").strip().lower()
+    if status not in {"trialing", "active", "past_due"}:
+        return False, f"ineligible_status:{status}", {}
+
+    if subscription.trial_started_at is None:
+        return False, "onboarding_incomplete", {}
+
+    due_at = utc(subscription.current_period_end) or utc(subscription.trial_ends_at)
+    if due_at is None:
+        return False, "missing_due_at", {}
+
+    # Preservar dias grátis completos no fuso operacional (America/Fortaleza).
+    trial_end = utc(subscription.trial_ends_at)
+    if now < due_at or (trial_end is not None and now < trial_end):
+        return False, "before_due_at", {"dueAt": max(due_at, trial_end or due_at).isoformat()}
+
+    method = str(subscription.payment_method_type or "pix").strip().lower()
+    if method == "pix_automatic" and not subscription.provider_subscription_id:
+        return False, "pix_automatic_missing_authorization", {}
+    if method == "credit_card" and not subscription.provider_subscription_id:
+        return False, "credit_card_missing_authorization", {}
+
+    try:
+        resolved_price = resolve_tenant_subscription_price(db, int(subscription.restaurante_id), subscription=subscription)
+    except FounderPriceConflictError as exc:
+        return False, f"founder_price_conflict:{exc}", {}
+    except (ValueError, RuntimeError) as exc:
+        return False, f"unresolved_price:{exc}", {}
+
+    if not resolved_price.contract_protocol:
+        return False, "missing_accepted_contract", {}
+    if method != "pix":
+        return False, "payment_method_pending_homologation", {}
+    if resolved_price.amount <= Decimal("0.00"):
+        return False, "zero_subscription_amount", {}
+
+    return True, "eligible", {
+        "dueAt": due_at,
+        "resolvedPrice": resolved_price,
+        "restaurant": rest,
+        "method": method,
+    }
+
+
+def _cycle_billing_type(method: str) -> str:
+    clean = (method or "pix").strip().lower()
+    if clean == "boleto":
+        return "BOLETO"
+    return "PIX"
+
+
+def process_auto_billing_for_tenant(
+    db: Session,
+    restaurant_id: int,
+    *,
+    now: dt.datetime | None = None,
+    dry_run: bool = False,
+    asaas_service: SaasAsaasService | None = None,
+    max_retries: int = 2,
+) -> dict[str, Any]:
+    """Executa emissão server-side idempotente de cobrança vencida para um único restaurante."""
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    sub = (
+        db.query(SaaSSubscription)
+        .filter(SaaSSubscription.restaurante_id == restaurant_id)
+        .one_or_none()
+    )
+    eligible, reason, meta = is_subscription_eligible_for_auto_billing(db, sub, now=now)
+    if not eligible:
+        if reason.startswith("founder_price_conflict:") and not dry_run:
+            db.add(
+                SuperAdminAuditLog(
+                    restaurante_id=restaurant_id,
+                    actor="worker:saas_auto_billing",
+                    action="SAAS_AUTO_BILLING_CONFLICT_BLOCKED",
+                    reason=reason[:255],
+                    before_data=None,
+                    after_data={"at": now.isoformat(), "reason": reason},
+                )
+            )
+            db.commit()
+        return {"restaurantId": restaurant_id, "action": "skipped", "reason": reason}
+
+    due_at: dt.datetime = meta["dueAt"]
+    resolved_price = meta["resolvedPrice"]
+    restaurant: Restaurante = meta["restaurant"]
+    method: str = meta["method"]
+
+    # Preserve the historical UTC competence key used by ensure_subscription_invoice.
+    period_key = due_at.strftime("%Y-%m")
+    existing_invoice = (
+        db.query(DirectPixFeeInvoice)
+        .filter(
+            DirectPixFeeInvoice.restaurante_id == restaurant_id,
+            DirectPixFeeInvoice.period == period_key,
+        )
+        .one_or_none()
+    )
+
+    if existing_invoice is not None:
+        if existing_invoice.status == "paid":
+            return {
+                "restaurantId": restaurant_id,
+                "action": "skipped",
+                "reason": "period_already_paid",
+                "invoiceId": existing_invoice.id,
+                "period": period_key,
+            }
+        if existing_invoice.provider == "mercado_pago" and existing_invoice.provider_payment_id:
+            return {
+                "restaurantId": restaurant_id,
+                "action": "skipped",
+                "reason": "existing_mp_invoice",
+                "invoiceId": existing_invoice.id,
+                "period": period_key,
+            }
+        payload = existing_invoice.payment_payload if isinstance(existing_invoice.payment_payload, dict) else {}
+        next_retry_raw = payload.get("next_auto_retry_at")
+        if next_retry_raw and not existing_invoice.provider_payment_id:
+            try:
+                next_retry_at = _parse_asaas_datetime(next_retry_raw)
+                if now < next_retry_at:
+                    return {
+                        "restaurantId": restaurant_id,
+                        "action": "skipped",
+                        "reason": "retry_backoff_active",
+                        "invoiceId": existing_invoice.id,
+                        "nextRetryAt": next_retry_at.isoformat(),
+                    }
+            except Exception:
+                pass
+
+    email, name, tax_id = _resolve_auto_billing_payer(
+        db,
+        restaurant_id=restaurant_id,
+        restaurant=restaurant,
+        subscription=sub,
+    )
+    if not sub.provider_customer_id and not tax_id:
+        return {
+            "restaurantId": restaurant_id,
+            "action": "skipped",
+            "reason": "missing_customer_or_fiscal_identity",
+        }
+    if not email:
+        return {
+            "restaurantId": restaurant_id,
+            "action": "skipped",
+            "reason": "missing_payer_email",
+        }
+
+    if dry_run:
+        return {
+            "restaurantId": restaurant_id,
+            "action": "would_emit",
+            "reason": "eligible",
+            "period": period_key,
+            "dueAt": due_at.isoformat(),
+            "amount": f"{resolved_price.amount:.2f}",
+            "planLabel": resolved_price.plan_label,
+            "isFounder": resolved_price.is_founder,
+            "billingCycle": sub.billing_cycle,
+            "paymentMethodType": method,
+            "existingInvoiceId": existing_invoice.id if existing_invoice else None,
+            "hasProviderPaymentId": bool(existing_invoice and existing_invoice.provider_payment_id),
+        }
+
+    billing_type = _cycle_billing_type(method)
+    last_exc: Exception | None = None
+    attempts = max(1, int(max_retries))
+    for attempt in range(attempts):
+        try:
+            res = ensure_asaas_invoice_charge(
+                db,
+                restaurant_id=restaurant_id,
+                payer_email=email,
+                payer_name=name,
+                payer_cpf_cnpj=tax_id,
+                billing_type=billing_type,
+                allow_early=False,
+                allow_reissue=False,
+                now=now,
+                asaas_service=asaas_service,
+            )
+            return {
+                "restaurantId": restaurant_id,
+                "action": "emitted_or_reused",
+                "period": period_key,
+                "invoiceId": res.get("invoiceId"),
+                "paymentId": res.get("paymentId"),
+                "status": res.get("status"),
+                "amount": res.get("amount"),
+            }
+        except HTTPException as exc:
+            last_exc = exc
+            if exc.status_code < 500:
+                db.add(
+                    SuperAdminAuditLog(
+                        restaurante_id=restaurant_id,
+                        actor="worker:saas_auto_billing",
+                        action="SAAS_AUTO_BILLING_REJECTED",
+                        reason=str(exc.detail)[:255],
+                        before_data=None,
+                        after_data={"status_code": exc.status_code, "period": period_key},
+                    )
+                )
+                db.commit()
+                return {
+                    "restaurantId": restaurant_id,
+                    "action": "failed",
+                    "reason": f"http_{exc.status_code}:{exc.detail}",
+                    "period": period_key,
+                }
+        except Exception as exc:
+            last_exc = exc
+
+        if attempt + 1 < attempts:
+            time.sleep(0.05 * (2**attempt))
+
+    # Falha transitória esgotada: registra backoff na fatura e auditoria sem perder external_reference.
+    failed_inv = (
+        db.query(DirectPixFeeInvoice)
+        .filter(
+            DirectPixFeeInvoice.restaurante_id == restaurant_id,
+            DirectPixFeeInvoice.period == period_key,
+        )
+        .one_or_none()
+    )
+    if failed_inv is not None and not failed_inv.provider_payment_id:
+        current_payload = dict(failed_inv.payment_payload or {}) if isinstance(failed_inv.payment_payload, dict) else {}
+        failure_count = int(current_payload.get("auto_retry_count") or 0) + 1
+        backoff_minutes = min(360, 15 * (2 ** min(failure_count - 1, 4)))
+        current_payload["auto_retry_count"] = failure_count
+        current_payload["last_auto_error"] = str(last_exc)[:240]
+        current_payload["next_auto_retry_at"] = (now + dt.timedelta(minutes=backoff_minutes)).isoformat()
+        failed_inv.payment_payload = current_payload
+    db.add(
+        SuperAdminAuditLog(
+            restaurante_id=restaurant_id,
+            actor="worker:saas_auto_billing",
+            action="SAAS_AUTO_BILLING_TRANSIENT_ERROR",
+            reason=str(last_exc)[:255],
+            before_data=None,
+            after_data={"period": period_key, "at": now.isoformat()},
+        )
+    )
+    db.commit()
+    return {
+        "restaurantId": restaurant_id,
+        "action": "error",
+        "reason": str(last_exc)[:240],
+        "period": period_key,
+    }
+
+
+def list_auto_billing_candidate_ids(
+    db: Session,
+    *,
+    tenant_ids: set[int] | None = None,
+) -> list[int]:
+    query = (
+        db.query(SaaSSubscription.restaurante_id)
+        .filter(
+            SaaSSubscription.provider == "asaas",
+            SaaSSubscription.trial_started_at.isnot(None),
+            SaaSSubscription.status.in_(["trialing", "active", "past_due"]),
+        )
+        .order_by(SaaSSubscription.restaurante_id.asc())
+    )
+    if tenant_ids:
+        query = query.filter(SaaSSubscription.restaurante_id.in_(sorted(tenant_ids)))
+    return [int(row[0]) for row in query.all()]
+
+
+def emit_due_subscription_charges(
+    db: Session,
+    *,
+    now: dt.datetime | None = None,
+    dry_run: bool = False,
+    tenant_ids: set[int] | None = None,
+    asaas_service: SaasAsaasService | None = None,
+    max_retries: int = 2,
+) -> dict[str, Any]:
+    """Processa em lote (ou via allowlist) cobranças Asaas elegíveis no servidor."""
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    if tenant_ids is None:
+        raw_allowlist = (
+            os.getenv("KOMA_SAAS_AUTO_BILLING_TENANT_IDS")
+            or getattr(settings, "KOMA_SAAS_AUTO_BILLING_TENANT_IDS", "")
+            or ""
+        )
+        parsed = {int(v.strip()) for v in raw_allowlist.split(",") if v.strip().isdigit() and int(v.strip()) > 0}
+        tenant_ids = parsed or None
+
+    if not dry_run and not tenant_ids:
+        return {"at": now.isoformat(), "dryRun": False, "candidates": [], "results": [], "reason": "explicit_allowlist_required"}
+
+    candidate_ids = list_auto_billing_candidate_ids(db, tenant_ids=tenant_ids)
+    results: list[dict[str, Any]] = []
+    for rid in candidate_ids:
+        with tenant_session_scope(db, rid):
+            res = process_auto_billing_for_tenant(
+                db,
+                rid,
+                now=now,
+                dry_run=dry_run,
+                asaas_service=asaas_service,
+                max_retries=max_retries,
+            )
+        results.append(res)
+
+    return {
+        "at": now.isoformat(),
+        "dryRun": dry_run,
+        "candidates": candidate_ids,
+        "results": results,
     }

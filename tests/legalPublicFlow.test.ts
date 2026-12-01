@@ -27,6 +27,7 @@ const contractDocumentsPanel = readFileSync('src/components/assinatura/ContractD
 test('rotas legal e contratação são públicas e isoladas do app operacional', () => {
   assert.match(main, /pathname\.startsWith\("\/legal"\)/);
   assert.match(main, /pathname\.startsWith\("\/contratar"\)/);
+  assert.match(main, /pathname === "\/planos"/);
   assert.match(main, /import\("\.\/legal\/LegalPage"\)/);
   assert.match(main, /import\("\.\/legal\/PlanContractPageV2"\)/);
   assert.match(main, /isPublicCommercialRoute\(\)/);
@@ -118,13 +119,15 @@ test('contratação registra clickwrap com identidade, evidência e comprovante'
   assert.doesNotMatch(planContract, /defaultChecked/i);
 });
 
-test('checkout reconhece cartão e Pix universal', () => {
-  assert.match(planContract, /type BillingMethod = 'credit_card' \| 'pix'/);
+test('checkout reconhece opções Asaas e Pix universal', () => {
+  assert.match(planContract, /type BillingMethod = 'pix' \| 'credit_card' \| 'boleto' \| 'pix_automatic'/);
   assert.match(planContract, /QR Code \+ Pix Copia e Cola/);
   assert.doesNotMatch(planContract, /Saldo Mercado Pago/);
+  assert.match(planContract, /!checkoutV5 && billingMethod === 'credit_card' && capabilities\.credit_card/);
   assert.match(planContract, /\/billing\/pix\/select/);
   assert.match(planContract, /\/billing\/activate-free/);
   assert.match(planContract, /payment-methods-v2/);
+  assert.match(planContract, /payment-options/);
 });
 
 test('proveniência jurídica fixa commit e blob da Legal 3.7 sem documento fiscal pessoal', () => {
