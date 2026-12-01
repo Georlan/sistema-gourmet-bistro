@@ -11,6 +11,8 @@ from ..models import DirectPixFeeInvoice, DirectPixReceipt, OnlinePaymentIntent,
 from ..saas_billing_models import SaaSSubscription
 from .billing_service import (
     FounderPriceConflictError,
+    asaas_refund_restricts_sales,
+    asaas_refund_sales_restriction_filter,
     resolve_tenant_subscription_price,
     tenant_commercial_terms,
 )
@@ -68,7 +70,10 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
         grace, due, payable_invoice = min(obligations, key=lambda item: (item[0], item[1], item[2] is None))
     else:
         grace, due, payable_invoice = None, None, oldest
-    state = ('restricted' if grace and now > grace else 'overdue' if due and now > due
+    refunded_paid_cycle = bool(
+        sub and subscription_row[1] == 'subscription' and asaas_refund_restricts_sales(sub, now)
+    )
+    state = ('restricted' if refunded_paid_cycle or (grace and now > grace) else 'overdue' if due and now > due
         else 'due_soon' if due and now >= due - dt.timedelta(days=NOTICE_LEAD_DAYS) else 'open' if oldest else 'current')
     local_today = utc(now).astimezone(BILLING_TIMEZONE).date()
     trial_end = utc(sub.trial_ends_at) if sub else None
@@ -77,6 +82,7 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
         and trial_end and now < trial_end
         and local_today == (trial_end - dt.timedelta(microseconds=1)).astimezone(BILLING_TIMEZONE).date())
     return {'status': state, 'new_sales_allowed': state != 'restricted',
+        'restriction_reason': 'asaas_paid_period_refunded' if refunded_paid_cycle else None,
         'open_total': str(total), 'open_count': len(rows), 'invoice_id': payable_invoice.id if payable_invoice else None,
         'due_at': due.isoformat() if due else None, 'grace_until': grace.isoformat() if grace else None,
         'due_today': bool(due and due.astimezone(BILLING_TIMEZONE).date() == local_today),
@@ -102,8 +108,12 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
     subscription_overdue = db.query(db.query(SaaSSubscription.restaurante_id).join(
         Restaurante, Restaurante.id == SaaSSubscription.restaurante_id).filter(
         SaaSSubscription.restaurante_id == restaurant_id, Restaurante.billing_mode == 'subscription',
-        SaaSSubscription.trial_started_at.isnot(None), SaaSSubscription.status.in_(['active','trialing','past_due']),
-        func.coalesce(SaaSSubscription.current_period_end, SaaSSubscription.trial_ends_at) < subscription_cutoff).exists()).scalar()
+        or_(
+            asaas_refund_sales_restriction_filter(restaurant_id, now),
+            SaaSSubscription.trial_started_at.isnot(None)
+            & SaaSSubscription.status.in_(['active','trialing','past_due'])
+            & (func.coalesce(SaaSSubscription.current_period_end, SaaSSubscription.trial_ends_at) < subscription_cutoff),
+        )).exists()).scalar()
     return not subscription_overdue
 
 

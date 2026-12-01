@@ -124,6 +124,9 @@ class SaaSSubscription(Base):
     current_period_start = Column(DateTime(timezone=True), nullable=True)
     current_period_end = Column(DateTime(timezone=True), nullable=True)
     grace_until = Column(DateTime(timezone=True), nullable=True)
+    # Covers only the exact paid period invalidated by an authoritative Asaas refund.
+    asaas_refunded_period_start = Column(DateTime(timezone=True), nullable=True)
+    asaas_refunded_period_end = Column(DateTime(timezone=True), nullable=True)
 
     created_at = Column(
         DateTime(timezone=True),

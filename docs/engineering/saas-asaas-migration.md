@@ -214,6 +214,24 @@ depende de autorização específica. Nenhuma exceção por ID foi adicionada ao
   exigem aprovação separada. Não usar downgrade destrutivo de tarifas com
   snapshots existentes; reverter o código preservando o histórico.
 
+### Evidência de compatibilidade e rollback (01/12/2026)
+
+- **13.08:** Chromium com o frontend da main `68654e7` e o backend do
+  candidato `ded02fad`, e também frontend candidato com backend da main,
+  concluiu o fluxo nas APIs reais do KÔMA, com gateways simulados e banco
+  descartável. Antes do corte, Pix e cartão legados permaneceram funcionais;
+  após o corte em bancada, Pix selecionou Asaas sem emitir cobrança. Asaas
+  incompleto respondeu HTTP 503 sem fallback; um setup Asaas existente
+  rejeitou troca de provedor no retorno ao legado (HTTP 409).
+- **13.09:** em SQLite e PostgreSQL 17 descartáveis, o worker conciliou a
+  mesma fatura sintética aberta depois de desligar corte e autoemissão, com
+  apenas a conciliação do provedor original habilitada. A segunda execução
+  não duplicou emissão nem avanço do ciclo. O gateway foi simulado. Isso
+  comprova rollback por flags no candidato, não troca de binário ou rollback
+  produtivo. Se for preciso voltar o binário, manter um reconciliador
+  compatível até quitar as obrigações em trânsito; o binário anterior não
+  contém o sweep periódico de conciliação Asaas utilizado neste teste.
+
 ### Sequência de release
 
 1. Concluir o teste integrado Sandbox e a prova de compatibilidade entre
@@ -246,8 +264,29 @@ Callback atrasado e evento de recebimento fora de ordem preservam a transição.
 O registro de auditoria conserva o estado anterior. Estornos parciais são
 auditados pelo incremento do total de itens `DONE` retornados na consulta
 do Asaas, tanto no callback quanto na conciliação manual. Valores pendentes
-ou cancelados ficam fora do total confirmado. O período da assinatura fica
-sujeito à política comercial de estorno, ainda pendente de validação.
+ou cancelados ficam fora do total confirmado.
+
+O critério 05.12 aprovado mantém acesso no parcial e revoga somente o
+intervalo pago que foi integralmente estornado. A identidade da fatura e a
+cobertura que ela efetivamente criou são verificadas antes da revogação.
+Estorno de ciclo antigo não revoga renovação mais nova já paga; pré-pagamento
+não antecipa a virada, nem recompõe dias estornados do ciclo anterior.
+A regra limita novas vendas e as ações já subordinadas à política de cobrança;
+pedidos existentes, fechamento, histórico, exportação, Meu Plano e suporte
+ficam disponíveis. O callback/consulta conserva estorno, reversão e
+evidência do ciclo mesmo com enforcement desligado. A restrição operacional
+por estorno só vale com `KOMA_SAAS_BILLING_ENFORCEMENT_ENABLED=true` **e**
+o restaurante explicitamente listado em
+`KOMA_SAAS_BILLING_ENFORCEMENT_TENANT_IDS`; o ID 6 é excluído. Não força
+nova cobrança nem altera grants. Aprovação comercial não é homologação
+externa nem publicação de uma nova oferta/versão jurídica.
+
+Aplicar primeiro a migração aditiva `20261201billrefund` (precedida de
+`20261130asaas_tariffs`) e só depois iniciar o backend novo: o ORM passou
+a ler os dois campos de cobertura revogada. O backend anterior tolera
+o esquema aditivo. Em rollback do binário, manter o esquema e a
+conciliação financeira; o binário anterior não aplica a revogação nova.
+O downgrade que perde uma revogação gravada é bloqueado.
 No V5.5, o lançamento reverso financeiro usa apenas o incremento confirmado
 contra recebimento já creditado, no período em que a confirmação é registrada;
 não reescreve o crédito nem a tarifa originais. Tentativa em andamento ou

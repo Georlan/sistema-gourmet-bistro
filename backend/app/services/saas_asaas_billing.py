@@ -25,6 +25,7 @@ from ..models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog, Usuar
 from ..saas_billing_models import SaaSCommercialGrant, SaaSSubscription
 from ..super_admin_finance_models import SaaSBillingWebhookEvent, SaaSCompanyReceipt
 from .billing_service import (
+    ASAAS_REFUND_ACCESS_PROTECTED_TENANTS,
     FounderPriceConflictError,
     resolve_tenant_subscription_price,
 )
@@ -101,13 +102,13 @@ def _parse_asaas_datetime(value: object, *, fallback: dt.datetime | None = None)
     return fallback or dt.datetime.now(dt.timezone.utc)
 
 
-def advance_paid_period_preserving_anchor(
+def _calculate_paid_period(
     subscription: SaaSSubscription,
     *,
     due_at: dt.datetime | None,
     paid_at: dt.datetime,
-) -> None:
-    """Avança o período contratado preservando âncora local (BRT) e dias grátis restantes.
+) -> tuple[dt.datetime, dt.datetime]:
+    """Calcula a cobertura contratada preservando âncora local e dias grátis restantes.
 
     - Pagamento antecipado (`paid_at <= due_at`): mantém `due_at` como início do novo período pago,
       garantindo que nenhum dia restante do trial/ciclo atual seja perdido.
@@ -146,6 +147,13 @@ def advance_paid_period_preserving_anchor(
             period_start = paid_utc
             period_end = _add_months_anchored(paid_utc.astimezone(BILLING_TIMEZONE))
 
+    return period_start, period_end
+
+
+def advance_paid_period_preserving_anchor(
+    subscription: SaaSSubscription, *, due_at: dt.datetime | None, paid_at: dt.datetime,
+) -> None:
+    period_start, period_end = _calculate_paid_period(subscription, due_at=due_at, paid_at=paid_at)
     current_end = utc(subscription.current_period_end)
     if current_end is None or period_end > current_end:
         subscription.current_period_start = period_start
@@ -359,7 +367,15 @@ def _apply_asaas_settlement(
     if not already_paid:
         if Decimal(str(invoice.subscription_amount or 0)) > Decimal("0.00"):
             due_at = utc(invoice.subscription_due_at) or utc(invoice.due_at) or paid_ts
+            previous_end = utc(subscription.current_period_end)
             advance_paid_period_preserving_anchor(subscription, due_at=due_at, paid_at=paid_ts)
+            payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+            cycle = None
+            if utc(subscription.current_period_end) != previous_end:
+                cycle = _paid_period_identity(subscription)
+            # Persist even a non-advance (null): an out-of-order receipt cannot
+            # later be mistaken for the invoice that extended paid access.
+            invoice.payment_payload = {**payload, "asaas_paid_cycle": cycle}
         invoice.status = "paid"
         enqueue_billing_owner(
             db,
@@ -799,8 +815,68 @@ def _record_partial_asaas_refund(db: Session, invoice: DirectPixFeeInvoice, paym
     return "payment_partially_refunded"
 
 
+def _paid_period_identity(subscription: SaaSSubscription) -> dict[str, str] | None:
+    start = utc(subscription.current_period_start)
+    end = utc(subscription.current_period_end)
+    if start is None or end is None or start >= end:
+        return None
+    return {"start": start.astimezone(dt.timezone.utc).isoformat(), "end": end.astimezone(dt.timezone.utc).isoformat()}
+
+
+def _refund_access_window(
+    invoice: DirectPixFeeInvoice, subscription: SaaSSubscription,
+) -> tuple[dt.datetime, dt.datetime] | None:
+    if (
+        invoice.restaurante_id != subscription.restaurante_id
+        or invoice.restaurante_id in ASAAS_REFUND_ACCESS_PROTECTED_TENANTS
+        or invoice.provider != "asaas"
+        or invoice.status not in {"paid", "refunded"}
+        or Decimal(str(invoice.subscription_amount or 0)) <= 0
+    ):
+        return None
+    current_start = utc(subscription.current_period_start)
+    current_end = utc(subscription.current_period_end)
+    if current_start is None or current_end is None or current_start >= current_end:
+        return None
+
+    payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+    if "asaas_paid_cycle" in payload:
+        cycle = payload["asaas_paid_cycle"]
+        if not isinstance(cycle, dict):
+            return None  # A known non-advance must not be mistaken for paid coverage.
+        try:
+            start = utc(dt.datetime.fromisoformat(cycle["start"]))
+            end = utc(dt.datetime.fromisoformat(cycle["end"]))
+        except (KeyError, TypeError, ValueError):
+            return None
+        if start >= end or ((start, end) != (current_start, current_end) and end != current_start):
+            return None
+    else:
+        # Historic records are safe to match only by both exact current
+        # boundaries. Do not guess a cycle for a late, shifted payment.
+        due = utc(invoice.subscription_due_at) or utc(invoice.due_at)
+        confirmed = utc(invoice.confirmed_at) or utc(invoice.paid_at)
+        if due is None or confirmed is None or due != current_start:
+            return None
+        start, end = _calculate_paid_period(subscription, due_at=due, paid_at=due)
+        if (start, end) != (current_start, current_end):
+            return None
+
+    old_start = utc(subscription.asaas_refunded_period_start)
+    old_end = utc(subscription.asaas_refunded_period_end)
+    if old_start is not None and old_end is not None:
+        if old_start <= start and old_end >= end:
+            return None
+        if old_start <= end and start <= old_end:
+            # Two adjacent refunded periods may coexist when one was prepaid.
+            return min(start, old_start), max(end, old_end)
+        if old_end > end:
+            return None
+    return start, end
+
+
 def _record_full_asaas_refund(
-    db: Session, invoice: DirectPixFeeInvoice, payment: dict[str, Any],
+    db: Session, invoice: DirectPixFeeInvoice, subscription: SaaSSubscription, payment: dict[str, Any],
 ) -> bool | None:
     """Registra estorno terminal. None indica divergência nas parcelas informadas."""
     previous_status = invoice.status
@@ -811,7 +887,10 @@ def _record_full_asaas_refund(
         # agree with the authoritative terminal payment status.
         return None
     posted = _post_asaas_refund(db, invoice, total=gross, billing_type=payment.get("billingType"))
-    if previous_status == "refunded" and posted == 0:
+    revoked = _refund_access_window(invoice, subscription)
+    if revoked is not None:
+        subscription.asaas_refunded_period_start, subscription.asaas_refunded_period_end = revoked
+    if previous_status == "refunded" and posted == 0 and not revoked:
         return False
     invoice.status = "refunded"
     invoice.provider_status = "REFUNDED"
@@ -819,7 +898,11 @@ def _record_full_asaas_refund(
         SuperAdminAuditLog(
             restaurante_id=invoice.restaurante_id,
             actor="gateway:asaas",
-            action="SAAS_ASAAS_REFUND_CASH_POSTED" if previous_status == "refunded" else "SAAS_ASAAS_PAYMENT_REFUNDED",
+            action=(
+                "SAAS_ASAAS_REFUNDED_ACCESS_RECONCILED" if previous_status == "refunded" and revoked
+                else "SAAS_ASAAS_REFUND_CASH_POSTED" if previous_status == "refunded"
+                else "SAAS_ASAAS_PAYMENT_REFUNDED"
+            ),
             reason="Estorno integral confirmado pelo Asaas",
             before_data={"invoice_id": invoice.id, "status": previous_status},
             after_data={
@@ -829,6 +912,8 @@ def _record_full_asaas_refund(
                 "provider_status": "REFUNDED",
                 "cash_reversal_posted": str(posted),
                 "original_credit_recorded": invoice.paid_at is not None,
+                "paid_cycle_revoked": {"start": revoked[0].isoformat(), "end": revoked[1].isoformat()}
+                if revoked else None,
             },
         )
     )
@@ -869,8 +954,10 @@ def reconcile_asaas_invoice_status(
         posted = _money(payload.get("asaas_posted_refund_total")) or Decimal("0.00")
         # Do not reopen the invoice. Admin may explicitly reconcile a historical
         # terminal refund that predates the cash ledger, after provider validation.
-        if not (refresh_settled and invoice.provider == "asaas" and invoice.provider_payment_id
-                and invoice.paid_at is not None and posted < gross):
+        if not (
+            refresh_settled and invoice.provider == "asaas" and invoice.provider_payment_id
+            and ((invoice.paid_at is not None and posted < gross) or _refund_access_window(invoice, subscription) is not None)
+        ):
             return terminal_refund
     if invoice.status == "paid" and (
         invoice.provider != "asaas"
@@ -896,7 +983,7 @@ def reconcile_asaas_invoice_status(
     if verified_status not in _CONFIRMED_ASAAS_STATUSES:
         _validate_asaas_invoice_charge(invoice, subscription, asaas.normalize_payment(verified))
     if verified_status == "REFUNDED":
-        changed = _record_full_asaas_refund(db, invoice, verified)
+        changed = _record_full_asaas_refund(db, invoice, subscription, verified)
         if changed is None:
             raise HTTPException(409, "Detalhamento do estorno Asaas diverge do total da fatura.")
         db.commit()
@@ -1156,7 +1243,7 @@ def reconcile_asaas_payment_event(
             return {"status": "received", "reconciled": True, "event": clean_event_type}
 
         if clean_event_type == "PAYMENT_REFUNDED":
-            changed = _record_full_asaas_refund(db, invoice, verified)
+            changed = _record_full_asaas_refund(db, invoice, subscription, verified)
             if changed is None:
                 reason = "full_refund_amount_mismatch"
                 _finish_event("disputed", reason, restaurant_id=restaurant_id, invoice_id=invoice.id)

@@ -559,6 +559,9 @@ def read_billing_status(db: Session = Depends(get_db), user: Usuario = Depends(g
                 if paid_at.tzinfo is None:
                     paid_at = paid_at.replace(tzinfo=dt.timezone.utc)
                 recently_confirmed = (dt.datetime.now(dt.timezone.utc) - paid_at) <= dt.timedelta(hours=48)
+        elif latest_invoice.status == 'refunded':
+            payment_state = 'refunded'
+            hosted_invoice_url = None  # A refunded payment is not payable again.
         elif prov_status in {'AWAITING_RISK_ANALYSIS', 'CONFIRMED'}:
             payment_state = 'processing'
         elif prov_status == 'OVERDUE' or summary.get('status') in {'overdue', 'restricted'}:

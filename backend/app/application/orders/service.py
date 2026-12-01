@@ -377,7 +377,7 @@ class OrderApplicationService:
 
         from ...services.direct_pix_billing import new_sales_allowed
         if not new_sales_allowed(db, cmd.restaurant_id):
-            raise OrderValidationError('Novas vendas indisponíveis: regularize a fatura KÔMA em atraso. Faturas e histórico continuam acessíveis.')
+            raise OrderValidationError('Novas vendas indisponíveis: verifique a assinatura KÔMA em Meu Plano. Faturas e histórico continuam acessíveis.')
 
         from ...services.restaurant_provisioning import (
             is_provisional_preparation,

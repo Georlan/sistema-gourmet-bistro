@@ -10,6 +10,7 @@ export type Billing = {
   due_today?: boolean;
   last_trial_day?: boolean;
   new_sales_allowed: boolean;
+  restriction_reason?: string | null;
   invoice_id: string | null;
   can_manage_billing?: boolean;
   plan_label?: string | null;
@@ -33,7 +34,14 @@ const currencyLabel = (value?: string | null) => {
   return num.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 };
 
+function refundedPaidCycleRestrictsSales(billing: Billing): boolean {
+  return billing.status === 'restricted' && billing.restriction_reason === 'asaas_paid_period_refunded';
+}
+
 export function billingNoticeTitle(billing: Billing): string {
+  if (billing.can_manage_billing !== false && refundedPaidCycleRestrictsSales(billing)) {
+    return 'Pagamento do período atual estornado';
+  }
   if (billing.gateway_error || billing.payment_state === 'gateway_error') {
     return 'Falha temporária ao consultar o provedor de cobrança';
   }
@@ -66,6 +74,9 @@ export function billingNoticeTitle(billing: Billing): string {
 export function billingNoticeDescription(billing: Billing): string {
   if (billing.can_manage_billing === false) {
     return 'Solicite ao administrador do restaurante que verifique Meu Plano para regularizar a assinatura. Pedidos em andamento e fechamento de caixa continuam normais.';
+  }
+  if (refundedPaidCycleRestrictsSales(billing)) {
+    return 'Novas vendas estão restringidas. Consulte Meu Plano ou o suporte. Pedidos já recebidos, fechamento de caixa e histórico continuam disponíveis.';
   }
   if (billing.gateway_error || billing.payment_state === 'gateway_error') {
     return 'Não foi possível atualizar os dados com o gateway agora. Seu histórico e a página Meu Plano continuam acessíveis.';
@@ -212,7 +223,7 @@ export function KomaBillingNotice({
       </div>
       {billing.can_manage_billing !== false && (
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {billing.hosted_invoice_url && !isConfirmed && (
+          {billing.hosted_invoice_url && !isConfirmed && billing.payment_state !== 'refunded' && (
             <a
               href={billing.hosted_invoice_url}
               target="_blank"

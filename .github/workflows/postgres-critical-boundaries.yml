@@ -289,7 +289,7 @@ jobs:
         run: |
           python -m pytest -q -x backend/tests/test_saas_tariff_revisions.py
           DATABASE_URL=postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_saas_billing_test \
-            python -m pytest -q -x backend/tests/test_saas_asaas_billing_v5.py -k 'refund and not webhook_security'
+            python -m pytest -q -x backend/tests/test_saas_asaas_billing_v5.py -k '(refund and not webhook_security) or rollback_sweep'
 
       - name: Verify inventory concurrency races
         if: steps.pg_domains.outputs.inventory == 'true'

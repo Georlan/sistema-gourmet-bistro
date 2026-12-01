@@ -14,6 +14,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
+from app.config import settings
 from app.contract_models import ContractAcceptance, ContractEvidenceBase, RestaurantContractAcceptance
 from app.crypt import encrypt_field
 from app.database import SessionLocal, tenant_session_scope
@@ -23,10 +24,16 @@ from app.routes import super_admin_finance
 from app.saas_billing_models import SaaSBillingSetup, SaaSCommercialGrant, SaaSSubscription
 from app.security import create_access_token
 from app.services import saas_asaas_billing
-from app.services.billing_service import FounderPriceConflictError, resolve_tenant_subscription_price
-from app.services.direct_pix_billing import billing_summary, new_sales_allowed
+from app.services.billing_service import (
+    FounderPriceConflictError,
+    asaas_refund_restricts_sales,
+    resolve_tenant_entitlement,
+    resolve_tenant_subscription_price,
+)
+from app.services.direct_pix_billing import billing_summary, new_sales_allowed, utc
 from app.services.saas_asaas import SaasAsaasError, SaasAsaasService
 from app.services.saas_asaas_billing import (
+    _refund_access_window,
     advance_paid_period_preserving_anchor,
     asaas_invoice_reference,
     ensure_asaas_invoice_charge,
@@ -877,7 +884,13 @@ def test_partial_refund_waits_for_credit_before_posting_cash(db):
     ).count() == 1
 
 
-def test_legacy_full_refund_is_backfilled_only_after_provider_validation(db):
+@pytest.fixture
+def enforce_refund_for_test_tenant(monkeypatch):
+    monkeypatch.setattr(settings, "KOMA_SAAS_BILLING_ENFORCEMENT_ENABLED", True)
+    monkeypatch.setattr(settings, "KOMA_SAAS_BILLING_ENFORCEMENT_TENANT_IDS", f"{TENANT_ID}, 6")
+
+
+def test_legacy_full_refund_is_backfilled_only_after_provider_validation(db, enforce_refund_for_test_tenant):
     fake = FakeAsaasBackend()
     svc = fake.service()
     due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
@@ -890,6 +903,7 @@ def test_legacy_full_refund_is_backfilled_only_after_provider_validation(db):
     )["reconciled"]
     invoice = db.query(DirectPixFeeInvoice).filter_by(id=charge["invoiceId"]).one()
     invoice.status, invoice.provider_status = "refunded", "REFUNDED"
+    invoice.payment_payload = {k: v for k, v in invoice.payment_payload.items() if k != "asaas_paid_cycle"}
     db.commit()
 
     def recovery(*, refresh_settled=True):
@@ -906,11 +920,12 @@ def test_legacy_full_refund_is_backfilled_only_after_provider_validation(db):
     assert not recovery()["reconciled"]
     assert db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).one().gross_amount == Decimal("79.90")
     assert db.query(SuperAdminAuditLog).filter_by(
-        restaurante_id=TENANT_ID, action="SAAS_ASAAS_REFUND_CASH_POSTED",
+        restaurante_id=TENANT_ID, action="SAAS_ASAAS_REFUNDED_ACCESS_RECONCILED",
     ).count() == 1
+    assert not new_sales_allowed(db, TENANT_ID, now=due + dt.timedelta(days=1))
 
 
-def test_admin_reconciles_refund_without_webhook_and_ignores_late_receipt(db):
+def test_admin_reconciles_refund_without_webhook_and_ignores_late_receipt(db, enforce_refund_for_test_tenant):
     fake = FakeAsaasBackend()
     svc = fake.service()
     due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
@@ -942,11 +957,163 @@ def test_admin_reconciles_refund_without_webhook_and_ignores_late_receipt(db):
     assert invoice.status == "refunded"
     assert invoice.provider_status == "REFUNDED"
     assert sub.current_period_end == paid_until
+    assert not new_sales_allowed(db, TENANT_ID, now=due + dt.timedelta(days=1))
+    assert resolve_tenant_entitlement(db, TENANT_ID, now=due + dt.timedelta(days=1)).reason == "asaas_paid_period_refunded"
     assert db.query(SuperAdminAuditLog).filter_by(
         restaurante_id=TENANT_ID, action="SAAS_ASAAS_PAYMENT_REFUNDED",
     ).count() == 1
     reversal = db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).one()
     assert reversal.gross_amount == Decimal("79.90")
+
+
+def test_asaas_refunded_access_at_authenticated_webhook_and_billing_status(db, monkeypatch):
+    from app.routes import saas_asaas_webhook
+    from app.services import saas_asaas_billing
+
+    monkeypatch.setattr(settings, "KOMA_SAAS_BILLING_ENFORCEMENT_ENABLED", False)
+    monkeypatch.setattr(settings, "KOMA_SAAS_BILLING_ENFORCEMENT_TENANT_IDS", str(TENANT_ID))
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    monkeypatch.setattr(saas_asaas_webhook, "default_saas_asaas_service", svc)
+    monkeypatch.setattr(saas_asaas_billing, "default_saas_asaas_service", svc)
+    due = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=2)
+    charge = _new_refund_test_charge(db, due=due, svc=svc)
+    pid = charge["paymentId"]
+    payment = fake.payments[pid]
+    payment.update(status="RECEIVED", paymentDate=due.isoformat())
+    token = create_access_token(f"adm-{TENANT_ID}", TENANT_ID, role="admin")
+    headers = {"Authorization": f"Bearer {token}"}
+    # Exercise the real routes without running unrelated background workers in the test lifespan.
+    client = TestClient(app)
+    def post_event(event_id, event_type):
+        return client.post(
+            "/api/integrations/saas-billing/asaas/webhook",
+            json={"id": event_id, "event": event_type, "payment": {"id": pid}},
+            headers={"asaas-access-token": WEBHOOK_TOKEN},
+        )
+
+    received = post_event("evt_access_received", "PAYMENT_RECEIVED")
+    assert received.status_code == 200 and received.json()["reconciled"]
+    before = client.get("/payments/direct-pix/billing-status", headers=headers)
+    assert before.status_code == 200 and before.json()["new_sales_allowed"]
+    payment.update(status="REFUNDED", refunds=[{"status": "DONE", "value": "79.90"}])
+    refunded = post_event("evt_access_refunded", "PAYMENT_REFUNDED")
+    assert refunded.status_code == 200 and refunded.json()["reconciled"]
+    reversal = db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).one()
+    assert reversal.gross_amount == Decimal("79.90")
+    sub = db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_ID).populate_existing().one()
+    assert sub.asaas_refunded_period_start == sub.current_period_start
+
+    # The callback always reconciles the obligation. Only a pilot allowlisted
+    # under active enforcement can consume that evidence as a restriction.
+    for enabled, ids, allowed in (
+        (False, str(TENANT_ID), True),
+        (True, "", True),
+        (True, str(OTHER_TENANT_ID), True),
+        (True, f" {TENANT_ID} ,{OTHER_TENANT_ID}", False),
+        (False, str(TENANT_ID), True),  # Reversible without erasing the reversal.
+    ):
+        monkeypatch.setattr(settings, "KOMA_SAAS_BILLING_ENFORCEMENT_ENABLED", enabled)
+        monkeypatch.setattr(settings, "KOMA_SAAS_BILLING_ENFORCEMENT_TENANT_IDS", ids)
+        after = client.get("/payments/direct-pix/billing-status", headers=headers)
+        assert after.status_code == 200
+        assert after.json()["new_sales_allowed"] is allowed
+        assert after.json()["restriction_reason"] == (None if allowed else "asaas_paid_period_refunded")
+        assert after.json()["payment_state"] == "refunded"
+        assert after.json()["hosted_invoice_url"] is None
+        assert new_sales_allowed(db, TENANT_ID) is allowed
+        assert resolve_tenant_entitlement(db, TENANT_ID).allowed is allowed
+    assert db.query(SaaSCompanyReceipt).filter_by(restaurante_id=TENANT_ID).count() == 1
+
+
+@pytest.mark.parametrize("refund_current", [False, True])
+def test_asaas_refund_only_revokes_the_exact_paid_cycle_across_month_rollover(db, refund_current, enforce_refund_for_test_tenant):
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    end_of_trial = dt.datetime(2027, 1, 31, 3, 0, tzinfo=dt.timezone.utc)
+    first = _new_refund_test_charge(db, due=end_of_trial, svc=svc)
+
+    def webhook(charge, event_id, event_type, provider_status, payment_at=None):
+        payment = fake.payments[charge["paymentId"]]
+        payment["status"] = provider_status
+        if payment_at is not None:
+            payment["paymentDate"] = payment_at.isoformat()
+        return reconcile_asaas_payment_event(
+            db, event_id=event_id, event_type=event_type,
+            payment_payload=payment, asaas_service=svc,
+        )
+
+    assert webhook(first, "rollover-first-paid", "PAYMENT_RECEIVED", "RECEIVED", end_of_trial)["reconciled"]
+    sub = db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_ID).one()
+    start_second = utc(sub.current_period_end)
+    assert start_second == dt.datetime(2027, 2, 28, 3, 0, tzinfo=dt.timezone.utc)
+    previous_now = start_second - dt.timedelta(days=1)
+    with tenant_session_scope(db, TENANT_ID):
+        second = ensure_asaas_invoice_charge(
+            db, restaurant_id=TENANT_ID, payer_email="founder@sintetico.test",
+            now=previous_now, allow_early=True, asaas_service=svc,
+        )
+    assert webhook(second, "rollover-second-paid", "PAYMENT_RECEIVED", "RECEIVED", previous_now)["reconciled"]
+    sub = db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_ID).one()
+    assert utc(sub.current_period_end) == dt.datetime(2027, 3, 31, 3, 0, tzinfo=dt.timezone.utc)
+
+    current_now = start_second + dt.timedelta(days=1)
+    payment = fake.payments[second["paymentId"]]
+    payment["refunds"] = [{"status": "DONE", "value": "5.00"}]
+    assert webhook(second, "rollover-partial", "PAYMENT_PARTIALLY_REFUNDED", "RECEIVED")["reconciled"]
+    assert new_sales_allowed(db, TENANT_ID, now=current_now)
+    assert resolve_tenant_entitlement(db, TENANT_ID, now=current_now).allowed
+
+    target = second if refund_current else first
+    fake.payments[target["paymentId"]]["refunds"] = [{"status": "DONE", "value": "79.90"}]
+    assert webhook(target, "rollover-refunded", "PAYMENT_REFUNDED", "REFUNDED")["reconciled"]
+    assert webhook(target, "rollover-refunded", "PAYMENT_REFUNDED", "REFUNDED")["duplicate"]
+    assert webhook(target, "rollover-late-paid", "PAYMENT_RECEIVED", "RECEIVED")["reason"] == "event_after_refund"
+
+    # Prepaying does not move the boundary: the earlier cycle still owns
+    # access until then. A refund affects only the interval it paid for.
+    assert new_sales_allowed(db, TENANT_ID, now=previous_now) is refund_current
+    for when in (start_second, current_now):
+        assert new_sales_allowed(db, TENANT_ID, now=when) is (not refund_current)
+        status = billing_summary(db, TENANT_ID, now=when)
+        assert status["new_sales_allowed"] is (not refund_current)
+        assert status["restriction_reason"] == ("asaas_paid_period_refunded" if refund_current else None)
+        assert resolve_tenant_entitlement(db, TENANT_ID, now=when).allowed is (not refund_current)
+
+    grant = db.query(SaaSCommercialGrant).filter_by(restaurante_id=TENANT_ID, active=True).one()
+    assert grant.fixed_monthly_price == Decimal("79.90")
+    assert new_sales_allowed(db, OTHER_TENANT_ID, now=current_now)
+
+    if refund_current:
+        # The next regularly scheduled paid cycle regains access; no purchase is
+        # created from the refund callback itself and no previous cycle reopens.
+        assert len(fake.payments) == 2
+        with tenant_session_scope(db, TENANT_ID):
+            third = ensure_asaas_invoice_charge(
+                db, restaurant_id=TENANT_ID, payer_email="founder@sintetico.test",
+                now=dt.datetime(2027, 3, 31, 3, 0, tzinfo=dt.timezone.utc), asaas_service=svc,
+            )
+        assert webhook(
+            third, "rollover-third-paid", "PAYMENT_RECEIVED", "RECEIVED",
+            dt.datetime(2027, 3, 31, 3, 0, tzinfo=dt.timezone.utc),
+        )["reconciled"]
+        assert new_sales_allowed(db, TENANT_ID, now=dt.datetime(2027, 4, 1, tzinfo=dt.timezone.utc))
+
+
+def test_refund_access_eligibility_cannot_change_protected_historical_tenant(enforce_refund_for_test_tenant):
+    start = dt.datetime(2027, 2, 28, 3, 0, tzinfo=dt.timezone.utc)
+    end = dt.datetime(2027, 3, 31, 3, 0, tzinfo=dt.timezone.utc)
+    invoice = SimpleNamespace(
+        restaurante_id=6, provider="asaas", status="paid", subscription_amount=Decimal("79.90"),
+        payment_payload={"asaas_paid_cycle": {"start": start.isoformat(), "end": end.isoformat()}},
+    )
+    protected = SaaSSubscription(
+        restaurante_id=6, provider="asaas", status="active",
+        current_period_start=start, current_period_end=end,
+        asaas_refunded_period_start=start, asaas_refunded_period_end=end,
+    )
+    assert not _refund_access_window(invoice, protected)
+    assert not asaas_refund_restricts_sales(protected, start)
 
 
 def test_mp_conflict_prevention_and_safe_migration_to_asaas(db, monkeypatch):
@@ -1227,3 +1394,63 @@ def test_automatic_billing_does_not_reissue_provider_cancellation(db):
         result = process_auto_billing_for_tenant(db, TENANT_ID, now=due, asaas_service=svc)
         assert result["action"] != "emitted_or_reused"
         assert fake.calls.count(("POST", "/payments")) == 1
+
+
+def test_billing_rollback_sweep_keeps_open_asaas_invoice_in_original_provider(db, monkeypatch):
+    """Both issuance gates off still recover an already-open obligation."""
+    from app.services import direct_pix_billing_worker as worker
+
+    fake = FakeAsaasBackend()
+    svc = fake.service()
+    monkeypatch.setattr("app.services.saas_asaas_billing.default_saas_asaas_service", svc)
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "true")
+    monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_ENABLED", "true")
+    monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_TENANT_IDS", str(TENANT_ID))
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_RECONCILIATION_TENANT_IDS", str(TENANT_ID))
+    monkeypatch.setenv("DIRECT_PIX_BILLING_TENANT_IDS", "")
+    due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
+    _seed_founder_subscription(db, trial_end=due)
+    assert worker._auto_billing_enabled()
+    with tenant_session_scope(db, TENANT_ID):
+        charge = ensure_asaas_invoice_charge(
+            db, restaurant_id=TENANT_ID, payer_email="founder@sintetico.test",
+            now=due, asaas_service=svc,
+        )
+        invoice = db.get(DirectPixFeeInvoice, charge["invoiceId"])
+        assert invoice.status == "open"
+        provider_identity = invoice.provider, invoice.provider_payment_id
+        assert provider_identity == ("asaas", charge["paymentId"])
+        previous_due = db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_ID).one().current_period_end
+    calls_before_rollback = len(fake.calls)
+    assert fake.calls.count(("POST", "/payments")) == 1
+
+    # Stop new issuance and withdraw its allowlist, leaving only reconciliation
+    # and the original provider's transport in service.
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "false")
+    monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_ENABLED", "false")
+    monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_TENANT_IDS", "")
+    assert not worker._auto_billing_enabled()
+    fake.payments[charge["paymentId"]].update(
+        status="RECEIVED", paymentDate="2026-12-01", creditDate="2026-12-01",
+    )
+    worker.sweep()
+    db.expire_all()
+    with tenant_session_scope(db, TENANT_ID):
+        invoice = db.query(DirectPixFeeInvoice).filter_by(restaurante_id=TENANT_ID).one()
+        assert (invoice.provider, invoice.provider_payment_id) == provider_identity
+        assert invoice.status == "paid" and invoice.provider_status == "RECEIVED"
+        assert invoice.gross_amount == Decimal("79.90")
+        assert invoice.provider_fee_amount == Decimal("0.99")
+        assert invoice.net_amount == Decimal("78.91")
+        renewed_due = db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_ID).one().current_period_end
+        assert renewed_due > previous_due
+
+    worker.sweep()
+    db.expire_all()
+    with tenant_session_scope(db, TENANT_ID):
+        assert db.query(DirectPixFeeInvoice).filter_by(restaurante_id=TENANT_ID).count() == 1
+        assert db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_ID).one().current_period_end == renewed_due
+    assert fake.calls.count(("POST", "/payments")) == 1
+    rollback_calls = fake.calls[calls_before_rollback:]
+    assert ("GET", f"/payments/{charge['paymentId']}") in rollback_calls
+    assert not any(method != "GET" for method, _path in rollback_calls)
