@@ -376,12 +376,12 @@ export function KanbanOrderDetails({
             if (fullyPaid) {
               return <div className="orders-detail-modal__payment is-paid kd-payment kd-payment--paid" aria-label="Pagamento do pedido">
                 <span className="kd-payment__paid-symbol" aria-hidden="true"><Check size={20} strokeWidth={2.5} /></span>
-                <div className="kd-payment__copy"><strong>{selectedIsDelivery ? 'Não cobrar' : 'Pago'}</strong><span>{onlineApproved ? 'Pagamento online aprovado' : 'Pagamento registrado'}</span></div>
+                <div className="kd-payment__copy"><strong>{selectedIsDelivery ? 'Não cobrar' : 'Pago'}</strong><span>{selectedKanbanOrder.onlinePaymentStatus === 'approved' && String(selectedKanbanOrder.paymentMethod || '').trim().toLowerCase() === 'pix' ? 'Pago no Pix' : onlineApproved ? 'Pagamento online aprovado' : 'Pagamento registrado'}</span></div>
               </div>;
             }
             if (needsVerification) {
               return <div className="orders-detail-modal__payment kd-payment" aria-label="Pagamento do pedido">
-                <div className="kd-payment__copy"><strong>Conferir pagamento</strong><span>Pagamento online aprovado</span></div>
+                <div className="kd-payment__copy"><strong>Conferir pagamento</strong><span>{selectedKanbanOrder.onlinePaymentStatus === 'approved' ? 'Pagamento online aprovado' : 'Pagamento não confirmado'}</span></div>
               </div>;
             }
             return <div className="orders-detail-modal__payment kd-payment" aria-label="Pagamento do pedido">

@@ -304,9 +304,8 @@ def auto_accept_online_order_if_enabled(
 ) -> bool:
     """Aceita no servidor um pedido online elegível quando a política está ativa.
 
-    Pagamentos online só entram após aprovação; agendados já podem ser aceitos
-    na chegada, preservando o horário. A função não faz commit: o chamador mantém a atomicidade do
-    fluxo que publicou o pedido.
+    Pix exige aceite manual mesmo após quitação; agendados elegíveis
+    preservam o horário. O chamador mantém a atomicidade do fluxo.
     """
     if control is _UNSET_CONTROL:
         resolved_control = db.query(OnlineOrderControl).filter(
@@ -327,9 +326,8 @@ def auto_accept_online_order_if_enabled(
         return False
     forma_pagamento = str(getattr(comanda, "delivery_forma_pagamento", "") or "").strip().lower()
     payment_status = str(comanda.online_payment_status or "").strip().lower()
-    if forma_pagamento == "pix" or payment_status:
-        if payment_status != "approved":
-            return False
+    if forma_pagamento == "pix" or (payment_status and payment_status != "approved"):
+        return False
 
     launch = (
         db.query(Lancamento)

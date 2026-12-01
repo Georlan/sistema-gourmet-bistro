@@ -39,6 +39,8 @@ from app.services.online_payments.service import (
 )
 from app.services.online_payments.signature import verify_mercado_pago_signature
 from app.subscription import SUBSCRIPTION_MARKETPLACE_RATES
+from app.online_order_control_models import OnlineOrderControl, OnlineOrderOperationalAudit
+from app.services.online_order_control import auto_accept_pending_online_orders
 
 
 RESTAURANT_ID = 9917
@@ -327,7 +329,7 @@ def test_online_order_is_published_and_settled_only_after_provider_approval(monk
         )
         account.access_token = "seller-access-token"
         account.webhook_secret = "webhook-secret"
-        db.add_all([shift, account])
+        db.add_all([shift, account, OnlineOrderControl(restaurante_id=RESTAURANT_ID, auto_accept=True)])
         db.commit()
 
         command = CreateOrderCommand(
@@ -424,6 +426,12 @@ def test_online_order_is_published_and_settled_only_after_provider_approval(monk
         db.refresh(comanda)
         assert comanda.online_payment_status == "approved"
         assert comanda.valor_pago == intent.amount
+        assert comanda.delivery_status == "pendente"
+        assert db.query(Lancamento).filter_by(comanda_id=comanda.id).one().status == "pendente"
+        assert auto_accept_pending_online_orders(db, restaurante_id=RESTAURANT_ID) == 0
+        assert db.query(OnlineOrderOperationalAudit).filter_by(
+            restaurante_id=RESTAURANT_ID, action="online_order_auto_accepted",
+        ).count() == 0
         assert all(item.pago for item in comanda.itens)
         assert db.query(Pagamento).filter(Pagamento.restaurante_id == RESTAURANT_ID).count() == 1
         assert db.query(IntegrationOutbox).filter(
@@ -443,7 +451,7 @@ def test_online_order_is_published_and_settled_only_after_provider_approval(monk
         from app.order_chat_models import OrderConversation
         db.query(OrderConversation).filter(OrderConversation.restaurante_id == RESTAURANT_ID).delete(synchronize_session=False)
         from app.models import OnlinePaymentWebhookEvent
-        for model in (OnlinePaymentWebhookEvent, OnlinePaymentIntent, Pagamento, IntegrationOutbox, Item, Lancamento, Comanda, Cliente, Produto, Categoria, CaixaTurno, RestaurantPaymentAccount, Usuario):
+        for model in (OnlineOrderOperationalAudit, OnlineOrderControl, OnlinePaymentWebhookEvent, OnlinePaymentIntent, Pagamento, IntegrationOutbox, Item, Lancamento, Comanda, Cliente, Produto, Categoria, CaixaTurno, RestaurantPaymentAccount, Usuario):
             db.query(model).filter(model.restaurante_id == RESTAURANT_ID).delete(synchronize_session=False)
         db.query(Restaurante).filter(Restaurante.id == RESTAURANT_ID).delete(synchronize_session=False)
         db.commit()
