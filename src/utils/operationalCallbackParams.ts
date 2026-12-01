@@ -22,7 +22,10 @@ export function canonicalOperationalQuery(search: string): string {
 
   const result = incoming.get('pagbank');
   const state = incoming.get('state') || '';
-  if (state && state.length <= 128) {
+  if (result === 'expired' || result === 'retry') {
+    // Failure markers only show a message. Never preserve a code or state.
+    canonical.set('pagbank', result);
+  } else if (state && state.length <= 128) {
     if (result === 'authorized') {
       const code = incoming.get('code') || '';
       if (code && code.length <= 512) {

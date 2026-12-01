@@ -20,6 +20,13 @@ test('PagBank cancellation retains only result and state for UI cleanup', () => 
   assert.deepEqual([...actual.entries()], [['pagbank', 'cancelled'], ['state', 'signed-state']]);
 });
 
+test('PagBank retry markers never forward authorization parameters', () => {
+  for (const result of ['expired', 'retry']) {
+    const query = canonicalOperationalQuery(`?view=caixa&pagbank=${result}&code=discard&state=discard`);
+    assert.equal(query, `pagbank=${result}`);
+  }
+});
+
 test('incomplete or oversized callbacks are discarded at canonical entry', () => {
   for (const query of [
     '?pagbank=authorized&state=valid-but-no-code',

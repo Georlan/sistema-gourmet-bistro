@@ -39,10 +39,26 @@ export function PagBankConnectionCard({ apiBaseUrl, authHeaders, connectBlockedR
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [blockDetail, setBlockDetail] = useState<PaymentBlockError | null>(null);
   const completionStarted = useRef(false);
+  const busyRef = useRef(false);
+  const leavingForPagBank = useRef(false);
   const setConnecting = useCallback((value: boolean) => {
+    busyRef.current = value;
     setIsConnecting(value);
     onBusyChange?.(value);
   }, [onBusyChange]);
+
+  useEffect(() => {
+    // Returning with the back button may restore a frozen document, including
+    // its busy state. A restored document must allow a new explicit attempt.
+    const restoreAfterBank = (event: PageTransitionEvent) => {
+      if (event.persisted && leavingForPagBank.current) {
+        leavingForPagBank.current = false;
+        setConnecting(false);
+      }
+    };
+    window.addEventListener('pageshow', restoreAfterBank);
+    return () => window.removeEventListener('pageshow', restoreAfterBank);
+  }, [setConnecting]);
 
   const loadStatus = useCallback(async () => {
     setIsLoading(true);
@@ -135,6 +151,14 @@ export function PagBankConnectionCard({ apiBaseUrl, authHeaders, connectBlockedR
       })();
       return;
     }
+    if (oauthResult === 'expired' || oauthResult === 'retry') {
+      setFeedback({
+        type: 'error',
+        text: oauthResult === 'expired'
+          ? 'A autorização do PagBank expirou. Use Conectar PagBank para iniciar uma nova tentativa.'
+          : 'Não foi possível concluir esta autorização. Volte a conectar o PagBank para tentar novamente.',
+      });
+    }
     if (oauthResult === 'cancelled') {
       forgetPagBankState();
       setFeedback({ type: 'info', text: 'Conexão com PagBank cancelada. Nenhuma conta foi alterada.' });
@@ -144,7 +168,7 @@ export function PagBankConnectionCard({ apiBaseUrl, authHeaders, connectBlockedR
 
 
   const connect = async () => {
-    if (connectBlockedReason) return;
+    if (connectBlockedReason || busyRef.current) return;
     setConnecting(true);
     setFeedback(null);
     setBlockDetail(null);
@@ -170,8 +194,10 @@ export function PagBankConnectionCard({ apiBaseUrl, authHeaders, connectBlockedR
       const oauthState = authorizationUrl.searchParams.get('state');
       if (!oauthState) throw new Error('Estado de autorização PagBank ausente.');
       rememberPagBankState(oauthState);
+      leavingForPagBank.current = true;
       window.location.assign(authorizationUrl.toString());
     } catch (error) {
+      leavingForPagBank.current = false;
       setFeedback({
         type: 'error',
         text: authRequestErrorMessage(error, 'Não foi possível conectar o PagBank.'),
@@ -181,6 +207,7 @@ export function PagBankConnectionCard({ apiBaseUrl, authHeaders, connectBlockedR
   };
 
   const disconnect = async () => {
+    if (busyRef.current) return;
     setConnecting(true);
     setBlockDetail(null);
     try {
