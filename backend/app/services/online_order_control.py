@@ -305,8 +305,8 @@ def auto_accept_online_order_if_enabled(
 ) -> bool:
     """Aceita no servidor um pedido online elegível quando a política está ativa.
 
-    Pix exige aceite manual mesmo após quitação; agendados elegíveis
-    preservam o horário. O chamador mantém a atomicidade do fluxo.
+    Pix integrado exige aprovação financeira antes do autoaceite.
+    A política não confirma pagamentos. O chamador mantém a atomicidade.
     """
     if control is _UNSET_CONTROL:
         resolved_control = db.query(OnlineOrderControl).filter(
@@ -327,7 +327,7 @@ def auto_accept_online_order_if_enabled(
         return False
     forma_pagamento = str(getattr(comanda, "delivery_forma_pagamento", "") or "").strip().lower()
     payment_status = str(comanda.online_payment_status or "").strip().lower()
-    if requires_manual_pix_order_acceptance(forma_pagamento) or (payment_status and payment_status != "approved"):
+    if (requires_manual_pix_order_acceptance(forma_pagamento) or payment_status) and payment_status != "approved":
         return False
 
     launch = (

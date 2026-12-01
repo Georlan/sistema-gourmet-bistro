@@ -15,10 +15,10 @@ test('mensagem de cliente usa assinatura sonora própria e respeita som desativa
   assert.match(chatHook, /soundedMessageIdsRef/);
 
   assert.match(orderAlerts, /783\.99/);
-  assert.match(orderAlerts, /880\.0/);
-  assert.match(orderAlerts, /1174\.66/);
+  assert.match(orderAlerts, /freq: 880,/);
+  assert.match(orderAlerts, /1318\.51/);
   assert.doesNotMatch(chatHook, /783\.99/);
-  assert.doesNotMatch(chatHook, /1174\.66/);
+  assert.doesNotMatch(chatHook, /1318\.51/);
 });
 
 test('unread conversations keep a visible counter without repeating animations or yellow', () => {

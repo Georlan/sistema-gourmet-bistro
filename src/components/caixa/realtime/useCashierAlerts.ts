@@ -8,11 +8,12 @@ type Props = {
   orders: Order[];
   deliveryOrders: DeliveryOrderView[];
   pendingAcceptanceOrders: DeliveryOrderView[];
-  isDrawerOpen: boolean;
+  hasDeliverySnapshot?: boolean;
+  restaurantId?: number;
 };
 
 /** Owns alerts state, effects and actions; composition supplies only cross-feature dependencies. */
-export function useCashierAlerts({ orders, deliveryOrders, pendingAcceptanceOrders }: Props) {
+export function useCashierAlerts({ orders, deliveryOrders, pendingAcceptanceOrders, hasDeliverySnapshot = true, restaurantId }: Props) {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const audioUnlockedRef = useRef(false);
   const lastDigitalAlertAtRef = useRef<number | null>(null);
@@ -84,35 +85,16 @@ export function useCashierAlerts({ orders, deliveryOrders, pendingAcceptanceOrde
             osc.start(t + start);
             osc.stop(t + start + dur + 0.05);
           });
-        } else if (type === 'delivery_pending') {
+        } else if (type === 'delivery_pending' || type === 'test') {
           const notes = [
-            { freq: 880.0, start: 0, dur: 0.1, vol: 0.3 },
-            { freq: 1174.66, start: 0.12, dur: 0.14, vol: 0.38 },
-            { freq: 880.0, start: 0.28, dur: 0.18, vol: 0.3 },
+            { freq: 880, start: 0, dur: 0.15, vol: 0.64 },
+            { freq: 1318.51, start: 0.18, dur: 0.16, vol: 0.71 },
+            { freq: 1046.5, start: 0.37, dur: 0.23, vol: 0.66 },
           ];
           notes.forEach(({ freq, start, dur, vol }) => {
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(freq, t + start);
-            gain.gain.setValueAtTime(0.001, t + start);
-            gain.gain.exponentialRampToValueAtTime(vol, t + start + 0.02);
-            gain.gain.exponentialRampToValueAtTime(0.001, t + start + dur);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start(t + start);
-            osc.stop(t + start + dur + 0.05);
-          });
-        } else if (type === 'test') {
-          const notes = [
-            { freq: 523.25, start: 0, dur: 0.1, vol: 0.25 },
-            { freq: 659.25, start: 0.1, dur: 0.1, vol: 0.3 },
-            { freq: 783.99, start: 0.2, dur: 0.22, vol: 0.35 },
-          ];
-          notes.forEach(({ freq, start, dur, vol }) => {
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = 'sine';
+            osc.type = 'triangle';
             osc.frequency.setValueAtTime(freq, t + start);
             gain.gain.setValueAtTime(0.001, t + start);
             gain.gain.exponentialRampToValueAtTime(vol, t + start + 0.02);
@@ -241,95 +223,45 @@ export function useCashierAlerts({ orders, deliveryOrders, pendingAcceptanceOrde
     prevOrdersSignatureRef.current = { itemsCount, billRequestedCount };
   }, [orders, playOrderAlert]);
 
-  // Identidade, não contagem, define se o pedido digital é novo. A primeira
-  // fotografia apenas estabelece a linha de base; mudanças de status, refresh,
-  // WebSocket e reconciliações do mesmo id não geram outro som.
   const knownDigitalOrderIdsRef = useRef<Set<string> | null>(null);
 
-  // Guarda os timers de alerta ativos por id de pedido para cancelamento antecipado e cleanup.
-  const pendingAlertTimersRef = useRef<Map<string, number[]>>(new Map());
-
-  // Limpa todos os timers no unmount para evitar memory leaks.
   useEffect(() => {
-    return () => {
-      pendingAlertTimersRef.current.forEach((timers) => {
-        timers.forEach((timerId) => window.clearTimeout(timerId));
-      });
-      pendingAlertTimersRef.current.clear();
-    };
-  }, []);
+    knownDigitalOrderIdsRef.current = null;
+    lastDigitalAlertAtRef.current = null;
+  }, [restaurantId]);
 
-  // Monitora cancelamento antecipado: se um pedido sair de pendingAcceptanceOrders
-  // (foi aceito, recusado ou cancelado), cancela imediatamente os alertas restantes dele.
+  // Ignore initial hydration and status changes. A new online order in the
+  // live snapshot also sounds if it goes straight to the Kanban.
   useEffect(() => {
-    const activePendingIds = new Set(pendingAcceptanceOrders.map((o) => String(o.id)));
-    pendingAlertTimersRef.current.forEach((timers, orderId) => {
-      if (!activePendingIds.has(orderId)) {
-        timers.forEach((timerId) => window.clearTimeout(timerId));
-        pendingAlertTimersRef.current.delete(orderId);
-      }
-    });
-  }, [pendingAcceptanceOrders]);
-
-  // Ciclo de alerta para novos pedidos digitais pendentes:
-  // Máximo de 3 toques por pedido (t=0s, t~4s, t~8s).
-  // Deduplicado estritamente por id: refetch, polling e rerender nunca tocam novamente.
-  useEffect(() => {
-    const currentIds = new Set(deliveryOrders.map((order) => String(order.id)));
-    if (knownDigitalOrderIdsRef.current === null) {
-      // Linha de base inicial: memoriza IDs já existentes e não dispara alertas retrospectivos.
-      knownDigitalOrderIdsRef.current = currentIds;
+    if (!hasDeliverySnapshot) return;
+    const incoming = [...deliveryOrders, ...pendingAcceptanceOrders];
+    const known = knownDigitalOrderIdsRef.current;
+    if (known === null) {
+      knownDigitalOrderIdsRef.current = new Set(incoming.map(order => String(order.id)));
       return;
     }
-
-    const known = knownDigitalOrderIdsRef.current;
-    if (!Array.from(currentIds).some((id) => !known.has(id))) return;
-
-    const pendingIdsSet = new Set(pendingAcceptanceOrders.map((o) => String(o.id)));
-
-    // Identifica novos pedidos que acabaram de surgir
-    const newlyArrivedOrders = deliveryOrders.filter((order) => {
+    const pendingIds = new Set(pendingAcceptanceOrders.map(order => String(order.id)));
+    let hasArrival = false;
+    for (const order of incoming) {
       const id = String(order.id);
-      return !known.has(id);
-    });
+      if (known.has(id)) continue;
+      known.add(id);
+      if (pendingIds.has(id) || order.status === 'pendente' || order.status === 'analise'
+        || (order.origemOperacional === 'cardapio'
+        && (order.status === 'aceito' || order.status === 'producao'))) hasArrival = true;
+    }
+    if (hasArrival) playOrderAlert('delivery_pending');
+  }, [deliveryOrders, pendingAcceptanceOrders, hasDeliverySnapshot, restaurantId, playOrderAlert]);
 
-    // Registra todos os novos IDs no conjunto de conhecidos imediatamente
-    newlyArrivedOrders.forEach((order) => known.add(String(order.id)));
-
-    // Dispara ciclo de até 3 alertas apenas para novos pedidos que estejam aguardando aceite
-    newlyArrivedOrders.forEach((order) => {
-      const orderId = String(order.id);
-      const isPending =
-        pendingIdsSet.has(orderId) ||
-        order.status === 'pendente' ||
-        order.status === 'analise';
-      if (!isPending) return;
-
-      // 1º Alerta (t = 0s)
-      playOrderAlert('delivery_pending');
-
-      const timers: number[] = [];
-
-      // 2º Alerta (t ≈ 4s)
-      const t1 = window.setTimeout(() => {
-        if (pendingAlertTimersRef.current.has(orderId)) {
-          playOrderAlert('delivery_pending');
-        }
-      }, 4000);
-      timers.push(t1);
-
-      // 3º Alerta (t ≈ 8s)
-      const t2 = window.setTimeout(() => {
-        if (pendingAlertTimersRef.current.has(orderId)) {
-          playOrderAlert('delivery_pending');
-          pendingAlertTimersRef.current.delete(orderId);
-        }
-      }, 8000);
-      timers.push(t2);
-
-      pendingAlertTimersRef.current.set(orderId, timers);
-    });
-  }, [deliveryOrders, pendingAcceptanceOrders, playOrderAlert]);
+  // The queue has one repeat timer, never one timer per order. It stops
+  // once the last pending order leaves, the sound is muted, or Caixa unmounts.
+  const hasPending = pendingAcceptanceOrders.length > 0;
+  useEffect(() => {
+    if (!hasDeliverySnapshot || !soundEnabled || !audioReady || !hasPending) return;
+    playOrderAlert('delivery_pending');
+    const timer = window.setInterval(() => playOrderAlert('delivery_pending'), 4000);
+    return () => window.clearInterval(timer);
+  }, [hasDeliverySnapshot, hasPending, soundEnabled, audioReady, restaurantId, playOrderAlert]);
 
   return { soundEnabled, audioReady, activateAudio, toggleSound, playOrderAlert };
 }

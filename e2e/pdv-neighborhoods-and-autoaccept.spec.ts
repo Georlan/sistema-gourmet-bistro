@@ -395,12 +395,16 @@ test('Caixa reflete autoaceite ativo vs manual, sincroniza por evento e preserva
   const drawer = page.getByRole('dialog', { name: 'Novos pedidos' });
   await expect(drawer).toBeVisible();
   await expect(drawer).toContainText('Aceite automático ativo');
-  await expect(drawer).toContainText('Entregas, Retiradas ou Mesas');
+  await expect(drawer).toContainText('incluindo Pix confirmado, entram direto no Kanban');
   await expect(drawer).not.toContainText('Nenhum pedido pendente');
   await drawer.getByRole('button', { name: 'Fechar novos pedidos' }).click();
   await expect(drawer).toBeHidden();
 
-  // Confirmar o Pix quita, mas só Aceitar move o pedido para a operação.
+  // Simula o outro operador desligando autoaceite antes de confirmar o Pix.
+  autoAcceptEnabled = false;
+  socket!.send(JSON.stringify({ event: 'tables_updated', source: 'online_order_control' }));
+  await expect(autoAcceptSwitch).not.toBeChecked();
+  // Com autoaceite desligado, só Aceitar move o pedido para a operação.
   const pixBtn = page.getByRole('button', { name: /Conferir Pix/ });
   await expect(pixBtn).toContainText('1');
   await pixBtn.click();

@@ -16,12 +16,11 @@ test("novo pedido emite uma única nota e não tenta tocar antes do desbloqueio 
   assert.doesNotMatch(alerts, /Bipe duplo suave e moderno de novo pedido/);
 });
 
-test("pedido digital pendente executa até 3 ciclos de alerta com cancelamento antecipado e sem banner amarelo invasivo", () => {
-  assert.match(alerts, /pendingAlertTimersRef = useRef<Map<string, number\[\]>>/);
-  assert.match(alerts, /window\.setTimeout\(\(\) => \{[\s\S]*?\}, 4000\)/);
-  assert.match(alerts, /window\.setTimeout\(\(\) => \{[\s\S]*?\}, 8000\)/);
-  assert.match(alerts, /window\.clearTimeout\(timerId\)/);
-  assert.doesNotMatch(alerts, /window\.setInterval/);
+test("pedido digital mantém um alerta por fila pendente, com cancelamento e sem banner invasivo", () => {
+  assert.ok(alerts.includes("if (!hasDeliverySnapshot || !soundEnabled || !audioReady || !hasPending) return"));
+  assert.ok(alerts.includes("window.setInterval(() => playOrderAlert('delivery_pending'), 4000)"));
+  assert.ok(alerts.includes("return () => window.clearInterval(timer)"));
+  assert.doesNotMatch(alerts, /pendingAlertTimersRef/);
   assert.match(caixa, /orders: pendingAcceptanceOrders/);
   assert.doesNotMatch(caixa, /O alerta sonoro continua até todos serem aceitos ou recusados/);
   assert.doesNotMatch(caixa, /bg-amber-300 px-5 py-3 text-left text-amber-950/);

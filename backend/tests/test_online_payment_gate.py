@@ -292,7 +292,8 @@ def test_zero_fee_does_not_depend_on_old_linked_rate_contract(monkeypatch):
     ("pagbank", "worker_without_webhook"),
     ("pagbank", "worker_after_invalid_webhook"),
 ])
-def test_online_order_is_published_and_settled_only_after_provider_approval(monkeypatch, provider_name, recovery):
+@pytest.mark.parametrize("automatic", [False, True])
+def test_online_order_is_published_and_settled_only_after_provider_approval(monkeypatch, provider_name, recovery, automatic):
     Base.metadata.create_all(bind=engine)
     token = current_restaurante_id.set(RESTAURANT_ID)
     db = SessionLocal()
@@ -336,7 +337,7 @@ def test_online_order_is_published_and_settled_only_after_provider_approval(monk
         )
         account.access_token = "seller-access-token"
         account.webhook_secret = "webhook-secret"
-        db.add_all([shift, account, OnlineOrderControl(restaurante_id=RESTAURANT_ID, auto_accept=True)])
+        db.add_all([shift, account, OnlineOrderControl(restaurante_id=RESTAURANT_ID, auto_accept=automatic)])
         db.commit()
 
         command = CreateOrderCommand(
@@ -448,12 +449,15 @@ def test_online_order_is_published_and_settled_only_after_provider_approval(monk
         db.refresh(comanda)
         assert comanda.online_payment_status == "approved"
         assert comanda.valor_pago == intent.amount
-        assert comanda.delivery_status == "pendente"
-        assert db.query(Lancamento).filter_by(comanda_id=comanda.id).one().status == "pendente"
+        expected_status = "aceito" if automatic else "pendente"
+        assert comanda.delivery_status == expected_status
+        assert db.query(Lancamento).filter_by(comanda_id=comanda.id).one().status == expected_status
+        print_jobs = db.query(PrintJob).filter_by(restaurante_id=RESTAURANT_ID)
+        assert print_jobs.count() == int(automatic)
         assert auto_accept_pending_online_orders(db, restaurante_id=RESTAURANT_ID) == 0
         assert db.query(OnlineOrderOperationalAudit).filter_by(
             restaurante_id=RESTAURANT_ID, action="online_order_auto_accepted",
-        ).count() == 0
+        ).count() == int(automatic)
         assert all(item.pago for item in comanda.itens)
         assert db.query(Pagamento).filter(Pagamento.restaurante_id == RESTAURANT_ID).count() == 1
         assert db.query(IntegrationOutbox).filter(
@@ -467,8 +471,9 @@ def test_online_order_is_published_and_settled_only_after_provider_approval(monk
             external_payment_id="mp-payment-9917",
         )
         assert became_approved_again is False
+        assert print_jobs.count() == int(automatic)
         assert db.query(Pagamento).filter(Pagamento.restaurante_id == RESTAURANT_ID).count() == 1
-        if recovery.startswith("worker_"):
+        if not automatic and recovery.startswith("worker_"):
             from app.security import create_access_token
 
             print_jobs = db.query(PrintJob).filter_by(restaurante_id=RESTAURANT_ID)

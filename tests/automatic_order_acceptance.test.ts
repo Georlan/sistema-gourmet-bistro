@@ -125,7 +125,7 @@ test('drawer Novos pedidos exibe aviso claro quando aceite automático está ati
     createElement(CaixaOrdersWorkspaceView, createWorkspaceProps(true)),
   );
   assert.match(autoMarkup, /Aceite automático ativo/);
-  assert.match(autoMarkup, /Entregas, Retiradas ou Mesas/);
+  assert.match(autoMarkup, /incluindo Pix confirmado, entram direto no Kanban/);
   assert.doesNotMatch(autoMarkup, /Nenhum pedido pendente/);
   assert.doesNotMatch(autoMarkup, /backdrop-blur/);
 
