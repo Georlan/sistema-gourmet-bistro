@@ -21,6 +21,7 @@ from app.saas_billing_models import SaaSCommercialGrant, SaaSSubscription
 from app.security import create_access_token
 from app.services import saas_subscription_admin
 from app.services.direct_pix_billing import billing_summary, new_sales_allowed
+from app.services.billing_service import resolve_tenant_entitlement
 from app.services.saas_asaas import SaasAsaasService
 from app.services.saas_asaas_billing import (
     advance_paid_period_preserving_anchor,
@@ -780,3 +781,122 @@ def test_lifecycle_transitions_and_worker_schedule_rules(monkeypatch):
         )
         assert resp.status_code == 200
         assert resp.json()["detail"]["subscription"]["status"] == expected_status
+
+
+def test_delinquency_block_control_per_tenant_and_external_day30_payment():
+    app.dependency_overrides[get_current_admin] = lambda: {"user": "founder@koma"}
+    client = TestClient(app)
+    tid = TENANT_IDS[0]
+
+    with SessionLocal() as db:
+        with tenant_session_scope(db, tid):
+            _link_contract(db, tenant_id=tid, amount="79.90", plan="pocket", cycle="monthly")
+            db.commit()
+
+    # Configura assinatura manual_pix no dia 30 sem bloqueio automático por inadimplência
+    cfg = client.put(
+        f"/api/super-admin/billing/restaurants/{tid}/subscription",
+        json={
+            "plan": "pocket",
+            "is_founder": True,
+            "billing_cycle": "monthly",
+            "provider": "manual_pix",
+            "payment_method_type": "pix",
+            "status": "active",
+            "trial_started_date": "2026-11-01",
+            "last_free_day": "2026-11-30",
+            "next_due_date": "2026-11-30",
+            "billing_due_day": 30,
+            "grace_days": 5,
+            "delinquency_block_enabled": False,
+            "reason": "Pagador externo no dia 30 sem bloqueio automático",
+        },
+    )
+    assert cfg.status_code == 200
+    assert cfg.json()["detail"]["subscription"]["delinquencyBlockEnabled"] is False
+
+    with SessionLocal() as db:
+        with tenant_session_scope(db, tid):
+            # No dia 30: due_today=True, operação liberada
+            on_due = billing_summary(db, tid, now=dt.datetime(2026, 11, 30, 15, 0, tzinfo=dt.timezone.utc))
+            assert on_due["due_today"] is True
+            assert on_due["new_sales_allowed"] is True
+
+            # Após carência (15/12): mostra atraso/supressão nos avisos, mas NÃO barra vendas nem acesso
+            overdue_suppressed = billing_summary(
+                db, tid, now=dt.datetime(2026, 12, 15, 12, 0, tzinfo=dt.timezone.utc)
+            )
+            assert overdue_suppressed["status"] == "overdue"
+            assert overdue_suppressed["new_sales_allowed"] is True
+            assert overdue_suppressed["delinquency_block_suppressed"] is True
+            assert new_sales_allowed(db, tid, now=dt.datetime(2026, 12, 15, 12, 0, tzinfo=dt.timezone.utc)) is True
+            ent = resolve_tenant_entitlement(db, tid, now=dt.datetime(2026, 12, 15, 12, 0, tzinfo=dt.timezone.utc))
+            assert ent.allowed is True
+            assert ent.reason == "delinquency_block_suppressed_by_admin"
+
+    # Habilita bloqueio somente a partir de 2026-12-20
+    cfg_after = client.put(
+        f"/api/super-admin/billing/restaurants/{tid}/subscription",
+        json={
+            "delinquency_block_enabled": True,
+            "delinquency_block_after_date": "2026-12-20",
+            "reason": "Permitir bloqueio somente a partir de 20/12",
+        },
+    )
+    assert cfg_after.status_code == 200
+    assert cfg_after.json()["detail"]["subscription"]["delinquencyBlockAfterAt"]["fortalezaDate"] == "2026-12-20"
+
+    with SessionLocal() as db:
+        with tenant_session_scope(db, tid):
+            # Antes de 20/12 segue liberado; após 20/12 bloqueia normalmente
+            assert new_sales_allowed(db, tid, now=dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc)) is True
+            assert new_sales_allowed(db, tid, now=dt.datetime(2026, 12, 21, 12, 0, tzinfo=dt.timezone.utc)) is False
+            assert resolve_tenant_entitlement(db, tid, now=dt.datetime(2026, 12, 21, 12, 0, tzinfo=dt.timezone.utc)).allowed is False
+
+    # Confirma recebimento externo referente a 30/01 -> avança para 28/02 preservando billing_due_day=30 -> 30/03
+    setup_jan = client.put(
+        f"/api/super-admin/billing/restaurants/{tid}/subscription",
+        json={
+            "next_due_date": "2027-01-30",
+            "billing_due_day": 30,
+            "delinquency_block_enabled": False,
+            "clear_delinquency_block_after": True,
+            "reason": "Preparar âncora dia 30 em janeiro",
+        },
+    )
+    assert setup_jan.status_code == 200
+
+    ext_jan = client.post(
+        f"/api/super-admin/billing/restaurants/{tid}/subscription/confirm-external-payment",
+        json={
+            "amount": "79.90",
+            "payment_reference": "PIX-EXT-JAN-30",
+            "paid_date": "2027-01-30",
+            "reason": "Recebimento Pix externo janeiro confirmado",
+        },
+    )
+    assert ext_jan.status_code == 200
+    assert ext_jan.json()["detail"]["subscription"]["nextDueAt"]["fortalezaDate"] == "2027-02-28"
+
+    ext_feb = client.post(
+        f"/api/super-admin/billing/restaurants/{tid}/subscription/confirm-external-payment",
+        json={
+            "amount": "79.90",
+            "payment_reference": "PIX-EXT-FEV-28",
+            "paid_date": "2027-02-28",
+            "reason": "Recebimento Pix externo fevereiro confirmado",
+        },
+    )
+    assert ext_feb.status_code == 200
+    assert ext_feb.json()["detail"]["subscription"]["nextDueAt"]["fortalezaDate"] == "2027-03-30"
+
+    # Suspensão administrativa explícita continua barrando mesmo com delinquency_block_enabled=False
+    susp = client.post(
+        f"/api/super-admin/billing/restaurants/{tid}/subscription/lifecycle",
+        json={"action": "suspend", "reason": "Suspensão administrativa explícita"},
+    )
+    assert susp.status_code == 200
+    with SessionLocal() as db:
+        with tenant_session_scope(db, tid):
+            assert resolve_tenant_entitlement(db, tid).allowed is False
+

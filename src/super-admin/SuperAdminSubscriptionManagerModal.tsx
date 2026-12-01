@@ -84,6 +84,8 @@ type SubscriptionDetailResponse = {
     paymentTermDays: number;
     graceDays: number;
     graceUntil: DatePair;
+    delinquencyBlockEnabled?: boolean;
+    delinquencyBlockAfterAt?: DatePair;
     refundedPeriodStart: DatePair;
     refundedPeriodEnd: DatePair;
     lastPaidAt?: DatePair;
@@ -195,8 +197,14 @@ export function SuperAdminSubscriptionManagerModal({
   const [paymentTermDays, setPaymentTermDays] = useState('0');
   const [nextEmissionDate, setNextEmissionDate] = useState('');
   const [graceDays, setGraceDays] = useState('5');
+  const [delinquencyBlockEnabled, setDelinquencyBlockEnabled] = useState(true);
+  const [delinquencyBlockAfterDate, setDelinquencyBlockAfterDate] = useState('');
+  const [clearDelinquencyBlockAfter, setClearDelinquencyBlockAfter] = useState(false);
   const [syncOpenInvoiceDueDate, setSyncOpenInvoiceDueDate] = useState(true);
   const [forceEarlyEmit, setForceEarlyEmit] = useState(false);
+  const [externalPayAmount, setExternalPayAmount] = useState('');
+  const [externalPayRef, setExternalPayRef] = useState('');
+  const [externalPayDate, setExternalPayDate] = useState('');
   const [reason, setReason] = useState('');
 
   const hydrateForm = useCallback((data: SubscriptionDetailResponse) => {
@@ -230,6 +238,10 @@ export function SuperAdminSubscriptionManagerModal({
     setPaymentTermDays(String(sub?.paymentTermDays ?? 0));
     setNextEmissionDate(sub?.nextEmissionAt?.fortalezaDate || '');
     setGraceDays(String(sub?.graceDays ?? 5));
+    setDelinquencyBlockEnabled(sub?.delinquencyBlockEnabled !== false);
+    setDelinquencyBlockAfterDate(sub?.delinquencyBlockAfterAt?.fortalezaDate || '');
+    setClearDelinquencyBlockAfter(false);
+    setExternalPayAmount(data.resolvedPrice?.amount || '');
     setPreview(null);
   }, []);
 
@@ -280,6 +292,9 @@ export function SuperAdminSubscriptionManagerModal({
     payment_term_days: Number(paymentTermDays) || 0,
     next_emission_date: nextEmissionDate || null,
     grace_days: Number(graceDays) || 0,
+    delinquency_block_enabled: delinquencyBlockEnabled,
+    delinquency_block_after_date: clearDelinquencyBlockAfter ? null : (delinquencyBlockAfterDate || null),
+    clear_delinquency_block_after: clearDelinquencyBlockAfter,
     sync_open_invoice_due_date: syncOpenInvoiceDueDate,
     reason: reason.trim(),
   });
@@ -466,6 +481,49 @@ export function SuperAdminSubscriptionManagerModal({
       }
       setReason('');
       setFeedback(`Ação '${action}' aplicada com trilha de auditoria.`);
+      onUpdated?.();
+    } catch (err) {
+      setError(superAdminErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmExternalPayment = async () => {
+    if (reason.trim().length < 5) {
+      setError('Informe um motivo auditável (mín. 5 caracteres) para registrar recebimento externo.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setFeedback('');
+    try {
+      const parsedAmount = externalPayAmount.trim() ? externalPayAmount.trim().replace(',', '.') : null;
+      const res = await superAdminFetch(
+        `/api/super-admin/billing/restaurants/${encodeURIComponent(String(restaurantId))}/subscription/confirm-external-payment`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            amount: parsedAmount,
+            payment_reference: externalPayRef.trim(),
+            paid_date: externalPayDate || null,
+            reason: reason.trim(),
+          }),
+        },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.detail || 'Não foi possível registrar o recebimento externo.');
+      if (data?.detail) {
+        setDetail(data.detail);
+        hydrateForm(data.detail);
+      } else {
+        await loadDetail();
+      }
+      setExternalPayRef('');
+      setExternalPayDate('');
+      setReason('');
+      setFeedback('Recebimento externo confirmado e ciclo avançado preservando o vencimento âncora.');
       onUpdated?.();
     } catch (err) {
       setError(superAdminErrorMessage(err));
@@ -793,9 +851,42 @@ export function SuperAdminSubscriptionManagerModal({
                     className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
                   />
                 </label>
+
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Só bloquear após (Fortaleza)</span>
+                  <input
+                    type="date"
+                    disabled={!delinquencyBlockEnabled}
+                    value={clearDelinquencyBlockAfter ? '' : delinquencyBlockAfterDate}
+                    onChange={e => {
+                      setClearDelinquencyBlockAfter(false);
+                      setDelinquencyBlockAfterDate(e.target.value);
+                      invalidatePreview();
+                    }}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5 disabled:opacity-50"
+                  />
+                </label>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={delinquencyBlockEnabled}
+                    onChange={e => { setDelinquencyBlockEnabled(e.target.checked); invalidatePreview(); }}
+                  />
+                  Permitir bloqueio automático por inadimplência
+                </label>
+                {delinquencyBlockAfterDate && delinquencyBlockEnabled && (
+                  <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={clearDelinquencyBlockAfter}
+                      onChange={e => { setClearDelinquencyBlockAfter(e.target.checked); invalidatePreview(); }}
+                    />
+                    Limpar data mínima de bloqueio
+                  </label>
+                )}
                 <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
                   <input
                     type="checkbox"
@@ -899,6 +990,46 @@ export function SuperAdminSubscriptionManagerModal({
                     Emitir cobrança elegível
                   </button>
                 </div>
+              </div>
+
+              <div className="grid gap-2 sm:grid-cols-4 items-end rounded-lg border border-koma-border bg-koma-card p-3 text-xs">
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Valor recebido por fora (R$)</span>
+                  <input
+                    type="text"
+                    value={externalPayAmount}
+                    onChange={e => setExternalPayAmount(e.target.value)}
+                    placeholder="79.90"
+                    className="min-h-9 w-full rounded border border-koma-border bg-koma-page px-2.5"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Referência / comprovante</span>
+                  <input
+                    type="text"
+                    value={externalPayRef}
+                    onChange={e => setExternalPayRef(e.target.value)}
+                    placeholder="Pix direto / WhatsApp"
+                    className="min-h-9 w-full rounded border border-koma-border bg-koma-page px-2.5"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Data do pagamento</span>
+                  <input
+                    type="date"
+                    value={externalPayDate}
+                    onChange={e => setExternalPayDate(e.target.value)}
+                    className="min-h-9 w-full rounded border border-koma-border bg-koma-page px-2.5"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void confirmExternalPayment()}
+                  className="min-h-9 rounded-lg border border-emerald-500/40 px-3 font-semibold text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/10 cursor-pointer"
+                >
+                  Confirmar pagamento por fora
+                </button>
               </div>
 
               {detail.invoices.length === 0 ? (

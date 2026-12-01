@@ -27,12 +27,13 @@ from .billing_service import (
     tenant_commercial_terms,
     tenant_founders_benefit,
 )
-from .direct_pix_billing import billing_summary, utc
+from .direct_pix_billing import billing_summary, ensure_subscription_invoice, utc
 from .saas_asaas import SaasAsaasError, SaasAsaasService, default_saas_asaas_service
 from .saas_asaas_billing import (
     _check_no_active_mp_conflict,
     _cycle_billing_type,
     _resolve_auto_billing_payer,
+    advance_paid_period_preserving_anchor,
     ensure_asaas_invoice_charge,
     is_subscription_eligible_for_auto_billing,
     reconcile_asaas_invoice_status,
@@ -154,6 +155,8 @@ def _snapshot_subscription(
                 "paymentTermDays": int(getattr(sub, "payment_term_days", 0) or 0),
                 "graceDays": int(getattr(sub, "grace_days", 5) if getattr(sub, "grace_days", None) is not None else 5),
                 "graceUntil": _format_date_pair(sub.grace_until),
+                "delinquencyBlockEnabled": bool(getattr(sub, "delinquency_block_enabled", True)),
+                "delinquencyBlockAfterAt": _format_date_pair(getattr(sub, "delinquency_block_after_at", None)),
                 "refundedPeriodStart": _format_date_pair(getattr(sub, "asaas_refunded_period_start", None)),
                 "refundedPeriodEnd": _format_date_pair(getattr(sub, "asaas_refunded_period_end", None)),
             }
@@ -530,6 +533,27 @@ def preview_or_apply_subscription_config(
     if target_status == "active":
         grace_until = None
 
+    delinquency_block_enabled = (
+        bool(payload["delinquency_block_enabled"])
+        if payload.get("delinquency_block_enabled") is not None
+        else (bool(getattr(sub, "delinquency_block_enabled", True)) if sub is not None else True)
+    )
+    if payload.get("clear_delinquency_block_after"):
+        delinquency_block_after_at = None
+    elif payload.get("delinquency_block_after_date"):
+        delinquency_block_after_at = _parse_fortaleza_start(payload["delinquency_block_after_date"])
+    else:
+        delinquency_block_after_at = utc(getattr(sub, "delinquency_block_after_at", None))
+
+    if not delinquency_block_enabled:
+        warnings.append(
+            "Bloqueio automático por inadimplência desativado: o restaurante verá apenas avisos de vencimento, sem restrição automática."
+        )
+    elif delinquency_block_after_at is not None:
+        warnings.append(
+            f"Bloqueio automático liberado somente a partir de {_to_fortaleza_date(delinquency_block_after_at)}."
+        )
+
     terms = tenant_commercial_terms(db, restaurant_id)
     expected_amount = _compute_expected_price(
         plan_code=plan_code, cycle=cycle, is_founder=is_founder, terms=terms
@@ -634,6 +658,8 @@ def preview_or_apply_subscription_config(
             "paymentTermDays": payment_term_days,
             "graceDays": grace_days,
             "graceUntil": _format_date_pair(grace_until),
+            "delinquencyBlockEnabled": delinquency_block_enabled,
+            "delinquencyBlockAfterAt": _format_date_pair(delinquency_block_after_at),
         },
         "invoiceSyncActions": invoice_sync_actions,
         "dueDateChanged": old_due_date_fortaleza != new_due_date_fortaleza,
@@ -724,6 +750,8 @@ def preview_or_apply_subscription_config(
             current_period_start=current_period_start,
             current_period_end=next_due_at,
             grace_until=grace_until,
+            delinquency_block_enabled=delinquency_block_enabled,
+            delinquency_block_after_at=delinquency_block_after_at,
             updated_at=now,
         )
         db.add(sub)
@@ -743,6 +771,8 @@ def preview_or_apply_subscription_config(
         sub.current_period_start = current_period_start
         sub.current_period_end = next_due_at
         sub.grace_until = grace_until
+        sub.delinquency_block_enabled = delinquency_block_enabled
+        sub.delinquency_block_after_at = delinquency_block_after_at
         sub.updated_at = now
 
     db.flush()
@@ -1046,5 +1076,144 @@ def transition_subscription_lifecycle(
     db.commit()
     return {
         "action": clean_action,
+        "detail": get_restaurant_subscription_detail(db, restaurant_id, now=now),
+    }
+
+
+def confirm_external_manual_payment(
+    db: Session,
+    restaurant_id: int,
+    *,
+    amount: Decimal | None = None,
+    payment_reference: str = "",
+    paid_date: str | None = None,
+    actor: str,
+    reason: str,
+    now: dt.datetime | None = None,
+) -> dict[str, Any]:
+    """Registra recebimento externo/manual auditado, quita o ciclo e avança preservando o dia âncora."""
+    from ..super_admin_finance_models import SaaSCompanyReceipt
+
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    clean_reason = (reason or "").strip()
+    if len(clean_reason) < 5:
+        raise HTTPException(422, "Informe um motivo auditável com pelo menos 5 caracteres.")
+    paid_utc = _parse_fortaleza_start(paid_date) if paid_date else now
+
+    rest = (
+        db.query(Restaurante)
+        .filter(Restaurante.id == restaurant_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if rest is None:
+        raise HTTPException(404, f"Restaurante {restaurant_id} não encontrado.")
+    sub = (
+        db.query(SaaSSubscription)
+        .filter(SaaSSubscription.restaurante_id == restaurant_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if sub is None:
+        raise HTTPException(404, "Assinatura não configurada para este restaurante.")
+
+    if amount is not None:
+        paid_amount = Decimal(str(amount)).quantize(Decimal("0.01"))
+    else:
+        try:
+            paid_amount = resolve_tenant_subscription_price(db, restaurant_id, subscription=sub).amount
+        except (FounderPriceConflictError, ValueError, RuntimeError):
+            grant = tenant_founders_benefit(db, restaurant_id)
+            cycle = _canonical_cycle(sub.billing_cycle)
+            paid_amount = _compute_expected_price(
+                plan_code=normalize_subscription_plan(rest.plano),
+                cycle=cycle,
+                is_founder=bool(grant and grant.active),
+                terms=tenant_commercial_terms(db, restaurant_id),
+            )
+    if paid_amount <= Decimal("0.00"):
+        raise HTTPException(422, "O valor confirmado deve ser positivo.")
+
+    due_at = utc(sub.current_period_end) or utc(sub.trial_ends_at) or paid_utc
+    before_snapshot = _snapshot_subscription(sub, rest, tenant_founders_benefit(db, restaurant_id))
+
+    invoice = ensure_subscription_invoice(
+        db,
+        restaurant_id=restaurant_id,
+        due_at=due_at,
+        amount=paid_amount,
+    )
+    invoice_payload = dict(invoice.payment_payload or {}) if isinstance(invoice.payment_payload, dict) else {}
+    invoice_payload["externalPaymentConfirmedAt"] = paid_utc.isoformat()
+    invoice_payload["externalPaymentConfirmedBy"] = actor
+    if payment_reference.strip():
+        invoice_payload["externalPaymentReference"] = payment_reference.strip()
+    invoice.payment_payload = invoice_payload
+    if not invoice.provider:
+        invoice.provider = "manual_pix"
+    invoice.provider_status = "RECEIVED"
+    invoice.status = "paid"
+    invoice.paid_at = paid_utc
+    invoice.confirmed_at = paid_utc
+    invoice.gross_amount = paid_amount
+    invoice.provider_fee_amount = Decimal("0.00")
+    invoice.net_amount = paid_amount
+
+    if sub.trial_started_at is None:
+        sub.trial_started_at = paid_utc
+    advance_paid_period_preserving_anchor(sub, due_at=due_at, paid_at=paid_utc)
+    rest.billing_mode = "subscription"
+    if str(rest.saas_status or "").lower() != "suspended":
+        rest.saas_status = "active"
+
+    receipt_ref = f"manual_ext:{invoice.id}"
+    existing_receipt = (
+        db.query(SaaSCompanyReceipt)
+        .filter(
+            SaaSCompanyReceipt.provider == "pix",
+            SaaSCompanyReceipt.external_reference == receipt_ref,
+        )
+        .one_or_none()
+    )
+    if existing_receipt is None:
+        db.add(
+            SaaSCompanyReceipt(
+                restaurante_id=restaurant_id,
+                source_type="manual_adjustment",
+                provider="pix",
+                external_reference=receipt_ref,
+                plan_code=normalize_subscription_plan(rest.plano),
+                payment_method="pix",
+                status="paid",
+                competence_period=paid_utc.astimezone(FORTALEZA_TZ).strftime("%Y-%m"),
+                gross_amount=paid_amount,
+                fee_amount=Decimal("0.00"),
+                net_amount=paid_amount,
+                received_at=paid_utc,
+                due_at=due_at,
+            )
+        )
+
+    db.flush()
+    after_snapshot = _snapshot_subscription(sub, rest, tenant_founders_benefit(db, restaurant_id))
+    db.add(
+        SuperAdminAuditLog(
+            restaurante_id=restaurant_id,
+            actor=actor,
+            action="SUPERADMIN_EXTERNAL_PAYMENT_CONFIRMED",
+            reason=clean_reason,
+            before_data=before_snapshot,
+            after_data={
+                **after_snapshot,
+                "invoiceId": invoice.id,
+                "confirmedAmount": f"{paid_amount:.2f}",
+                "paymentReference": payment_reference.strip() or None,
+            },
+        )
+    )
+    db.commit()
+    return {
+        "confirmed": True,
+        "invoice": _serialize_invoice(invoice),
         "detail": get_restaurant_subscription_detail(db, restaurant_id, now=now),
     }

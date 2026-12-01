@@ -573,3 +573,137 @@ test('jornada pública /planos e /contratar/pro exibe opções calculadas pelo s
   await expect(paymentOptionsCard).not.toContainText(/R\$\s*184,05|R\$\s*4,15/);
   await expect(page.getByLabel('Número do cartão')).toHaveCount(0);
 });
+
+test('Super Admin controla bloqueio por ID e confirma pagamento por fora no gerenciador', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('koma_super_admin_token', 'qa-token'));
+  await page.route('**/health/live', route => route.fulfill({ json: { status: 'ok' } }));
+
+  let blockEnabled = false;
+  let paidExternal = false;
+
+  const buildDetail = () => ({
+    timezone: 'America/Fortaleza',
+    restaurant: { id: 6, name: 'Quentinha Caseira', plan: 'pocket', billingMode: 'subscription', saasStatus: 'active' },
+    payerReadiness: { hasEmail: true, emailPreview: 'quentinhas@test.local', name: 'Quentinha Caseira', hasTaxId: false },
+    contract: null,
+    founders: { cohortCode: 'founders_5', monthlyPrice: '79.90', isBeneficiary: true, usedHistoricalSlots: 1, activeSlots: 1, maxSlots: 5, tenantInHistory: true },
+    resolvedPrice: { amount: '79.90', monthlyEquivalent: '79.90', billingCycle: 'monthly', source: 'founders_grant', planCode: 'pocket', planLabel: 'KÔMA Founders', isFounder: true, contractProtocol: null },
+    priceConflict: null,
+    subscription: {
+      status: 'active',
+      provider: 'manual_pix',
+      billingCycle: 'monthly',
+      paymentMethodType: 'pix',
+      onboardingCompletedAt: { utc: '2026-11-01T03:00:00+00:00', fortalezaDate: '2026-11-01' },
+      trialStartedAt: { utc: '2026-11-01T03:00:00+00:00', fortalezaDate: '2026-11-01' },
+      trialEndsAt: { utc: '2026-11-30T03:00:00+00:00', fortalezaDate: '2026-11-30' },
+      lastFreeDay: '2026-11-29',
+      firstChargeEligibleAt: { utc: '2026-11-30T03:00:00+00:00', fortalezaDate: '2026-11-30' },
+      nextEmissionAt: { utc: '2026-11-30T03:00:00+00:00', fortalezaDate: '2026-11-30' },
+      nextDueAt: { utc: paidExternal ? '2026-12-30T03:00:00+00:00' : '2026-11-30T03:00:00+00:00', fortalezaDate: paidExternal ? '2026-12-30' : '2026-11-30' },
+      currentPeriodStart: { utc: '2026-11-30T03:00:00+00:00', fortalezaDate: '2026-11-30' },
+      currentPeriodEnd: { utc: paidExternal ? '2026-12-30T03:00:00+00:00' : '2026-11-30T03:00:00+00:00', fortalezaDate: paidExternal ? '2026-12-30' : '2026-11-30' },
+      billingDueDay: 30,
+      paymentTermDays: 0,
+      graceDays: 5,
+      graceUntil: { utc: null, fortalezaDate: null },
+      delinquencyBlockEnabled: blockEnabled,
+      delinquencyBlockAfterAt: { utc: null, fortalezaDate: null },
+      refundedPeriodStart: { utc: null, fortalezaDate: null },
+      refundedPeriodEnd: { utc: null, fortalezaDate: null },
+      lastPaidAt: { utc: paidExternal ? '2026-12-01T19:00:00+00:00' : null, fortalezaDate: paidExternal ? '2026-12-01' : null },
+    },
+    workerReadiness: { eligible: false, reason: 'provider_not_asaas:manual_pix', meta: {} },
+    invoices: paidExternal
+      ? [
+          {
+            id: 'inv-ext-1',
+            period: '2026-11',
+            status: 'paid',
+            provider: 'manual_pix',
+            providerStatus: 'RECEIVED',
+            providerPaymentId: null,
+            hostedInvoiceUrl: null,
+            paymentMethodType: 'pix',
+            fees: '0.00',
+            subscriptionAmount: '79.90',
+            totalAmount: '79.90',
+            dueAt: { utc: '2026-11-30T03:00:00+00:00', fortalezaDate: '2026-11-30' },
+            paidAt: { utc: '2026-12-01T19:00:00+00:00', fortalezaDate: '2026-12-01' },
+          },
+        ]
+      : [],
+    auditLogs: [],
+  });
+
+  await page.route('**/api/super-admin/**', async route => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === '/api/super-admin/billing/overview') {
+      return route.fulfill({
+        json: {
+          activeProvider: 'asaas',
+          asaas: { enabled: true, asaasEnv: 'production', apiKeyConfigured: true, webhookTokenConfigured: true, webhookPath: '/api/integrations/saas-billing/asaas/webhook' },
+          counts: { total: 1, asaas: 0, mercado_pago: 0, overdue: 1, restricted: 0, founders: 1, integrationAlerts: 0 },
+          tenants: [
+            {
+              restaurantId: '6',
+              restaurantName: 'Quentinha Caseira',
+              plan: 'pocket',
+              planLabel: 'KÔMA Founders',
+              isFounder: true,
+              expectedAmount: '79.90',
+              provider: 'manual_pix',
+              subscriptionStatus: 'active',
+              noticeStatus: 'overdue',
+              newSalesAllowed: true,
+              dueAt: '2026-11-30T03:00:00+00:00',
+              delinquencyBlockEnabled: false,
+              delinquencyBlockAfterAt: null,
+              delinquencyBlockSuppressed: true,
+              latestInvoice: null,
+            },
+          ],
+        },
+      });
+    }
+    if (pathname === '/api/super-admin/billing/restaurants/6/subscription' && route.request().method() === 'GET') {
+      return route.fulfill({ json: buildDetail() });
+    }
+    if (pathname === '/api/super-admin/billing/restaurants/6/subscription/confirm-external-payment') {
+      paidExternal = true;
+      return route.fulfill({ json: { confirmed: true, detail: buildDetail() } });
+    }
+    if (pathname === '/api/super-admin/billing/webhooks') {
+      return route.fulfill({ json: { events: [] } });
+    }
+    if (pathname === '/api/super-admin/finance') {
+      return route.fulfill({
+        json: {
+          period: '2026-12', received: '0.00', net_received: '0.00', gateway_fees_total: '0.00',
+          net_received_after_gateway: '0.00', outstanding: '0.00',
+          costs: { chatgpt: '0', database: '0', railway: '0', tools: '0', taxes: '0', other: '0' },
+          known_costs: '0.00', unknown_costs: [], recorded_result: '0.00', coverage: 'OK', tenants: [],
+        },
+      });
+    }
+    if (pathname === '/api/super-admin/founders') {
+      return route.fulfill({ json: { cohortCode: 'founders_5', maxBeneficiaries: 5, activeCount: 1, totalHistoricalBeneficiaries: 1, remainingSlots: 4, monthlyPrice: '79.90', grants: [] } });
+    }
+    return route.fulfill({ json: pathname.endsWith('/restaurantes') ? [] : { items: [], pendingCount: 0 } });
+  });
+
+  await page.goto('/super-admin');
+  await page.getByRole('button', { name: /Financeiro KÔMA Recebimentos e custos/ }).click();
+  const panel = page.getByTestId('super-admin-billing-v5');
+  await expect(panel).toContainText('Somente aviso (sem bloqueio)');
+
+  await panel.getByRole('button', { name: 'Gerenciar assinatura' }).last().click();
+  const modal = page.getByTestId('super-admin-subscription-manager-modal');
+  await expect(modal).toBeVisible();
+  await expect(modal.getByLabel('Permitir bloqueio automático por inadimplência')).not.toBeChecked();
+
+  await modal.getByLabel('Referência / comprovante').fill('PIX-FORA-30');
+  await modal.getByLabel(/Motivo auditável/).fill('Recebimento externo confirmado dia 30');
+  await modal.getByRole('button', { name: 'Confirmar pagamento por fora' }).click();
+  await expect(modal).toContainText('30/12/2026');
+});

@@ -22,6 +22,7 @@ export type Billing = {
   hosted_invoice_url?: string | null;
   recently_confirmed?: boolean;
   gateway_error?: boolean;
+  delinquency_block_suppressed?: boolean;
 };
 
 const dateLabel = (value?: string | null) =>
@@ -104,9 +105,11 @@ export function billingNoticeDescription(billing: Billing): string {
         : '';
   const duePart = billing.due_at ? `Vencimento ${dateLabel(billing.due_at)}. ` : '';
   const gracePart =
-    billing.status === 'overdue' && billing.grace_until
+    billing.status === 'overdue' && billing.grace_until && !billing.delinquency_block_suppressed
       ? `Tolerância contratual até ${dateLabel(billing.grace_until)}. `
-      : '';
+      : billing.status === 'overdue' && billing.delinquency_block_suppressed
+        ? 'Lembrete mensal de pagamento sem bloqueio automático ativo. '
+        : '';
   const suffix =
     billing.status === 'restricted'
       ? 'Pedidos já recebidos, fechamento de caixa, histórico e assinatura continuam disponíveis.'
