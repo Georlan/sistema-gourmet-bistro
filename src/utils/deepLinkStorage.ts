@@ -33,21 +33,36 @@ export function hasDeepLinkGoParam(search: string): boolean {
 
 // An explicit URL wins, even if invalid: never revive an older tab intent
 // when the operator opened a different link.
-export function readRequestedDeepLink(search: string): string | null {
+export function isContextualSupportPath(pathname: string): boolean {
+  return pathname === '/ir' || pathname.startsWith('/ir/');
+}
+
+export function parseSupportPath(pathname: string): string | null {
+  return /^\/ir\/([a-z0-9_]{2,48})\/?$/.exec(pathname)?.[1] ?? null;
+}
+
+export function hasRequestedDeepLink(search: string, pathname = ''): boolean {
+  return isContextualSupportPath(pathname) || hasDeepLinkGoParam(search);
+}
+
+export function readRequestedDeepLink(search: string, pathname = ''): string | null {
+  if (isContextualSupportPath(pathname)) return parseSupportPath(pathname);
   return hasDeepLinkGoParam(search) ? parseDeepLinkGoSyntax(search) : peekPendingDeepLink();
 }
 
 /** Preserve only a contextual ID when the auth boundary sends the tab to login. */
-export function operationalReauthenticationPath(search: string): string {
+export function operationalReauthenticationPath(search: string, pathname = ''): string {
+  const pathId = parseSupportPath(pathname);
+  if (pathId) return `/ir/${pathId}`;
   const params = new URLSearchParams({ view: 'caixa' });
-  const go = readRequestedDeepLink(search);
+  const go = readRequestedDeepLink(search, pathname);
   if (go) params.set('go', go);
   return `/?${params}`;
 }
 
-export function capturePendingDeepLink(search: string): string | null {
-  if (!hasDeepLinkGoParam(search)) return peekPendingDeepLink();
-  const parsed = parseDeepLinkGoSyntax(search);
+export function capturePendingDeepLink(search: string, pathname = ''): string | null {
+  if (!hasRequestedDeepLink(search, pathname)) return peekPendingDeepLink();
+  const parsed = readRequestedDeepLink(search, pathname);
   try {
     if (typeof sessionStorage === 'undefined') return parsed;
     if (parsed) {
@@ -92,7 +107,8 @@ export function stripGoParamFromUrl(): void {
   if (typeof window === 'undefined' || !window.location) return;
   try {
     const url = new URL(window.location.href);
-    if (!url.searchParams.has('go')) return;
+    if (!hasRequestedDeepLink(url.search, url.pathname)) return;
+    if (isContextualSupportPath(url.pathname)) url.pathname = '/';
     url.searchParams.delete('go');
     const nextSearch = url.searchParams.toString();
     const nextUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`;

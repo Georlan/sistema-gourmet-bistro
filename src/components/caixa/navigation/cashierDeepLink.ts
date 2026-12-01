@@ -130,7 +130,7 @@ export function listAllowedDeepLinkEntries(): SupportDeepLinkEntry[] {
     for (const parent of group.items) {
       if (!seen.has(parent.id) && DEEP_LINK_CATALOG.has(parent.id)) {
         seen.add(parent.id);
-        const path = `/?go=${parent.id}`;
+        const path = `/ir/${parent.id}`;
         const fullUrl = `${SUPPORT_BASE_URL}${path}`;
         results.push({
           id: parent.id,
@@ -146,7 +146,7 @@ export function listAllowedDeepLinkEntries(): SupportDeepLinkEntry[] {
       for (const child of parent.children ?? []) {
         if (child.action || seen.has(child.id) || !DEEP_LINK_CATALOG.has(child.id)) continue;
         seen.add(child.id);
-        const path = `/?go=${child.id}`;
+        const path = `/ir/${child.id}`;
         const fullUrl = `${SUPPORT_BASE_URL}${path}`;
         results.push({
           id: child.id,

@@ -276,3 +276,21 @@ test('worker profile gets a clear denial without mounting the requested Cashier 
   await expect(page).not.toHaveURL(/[?&]go=/);
   await expect(page.getByRole('button', { name: 'Integrações', exact: true })).toHaveCount(0);
 });
+
+test('stable path works without a query, survives login and cannot choose a restaurant', async ({ page }) => {
+  await installLoginAndCashierRoutes(page);
+  await page.goto(OPERATIONAL_ORIGIN + '/ir/online_pagamentos?restaurante_id=99999&go=vendas_pedidos');
+  await expect(page).toHaveURL(OPERATIONAL_ORIGIN + '/ir/online_pagamentos');
+  await expect(page.getByLabel('E-MAIL')).toBeVisible();
+  await page.reload();
+  await expect(page).toHaveURL(OPERATIONAL_ORIGIN + '/ir/online_pagamentos');
+  const loginRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/auth/login' && request.method() === 'POST');
+  await loginQa(page);
+  expect((await loginRequest).postDataJSON()).not.toHaveProperty('restaurante_id');
+  const payments = page.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Pagamentos', exact: true });
+  await expect(payments).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(OPERATIONAL_ORIGIN + '/');
+  await page.goto(OPERATIONAL_ORIGIN + '/ir/online_pagamentos');
+  await expect(payments).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByLabel('E-MAIL')).toHaveCount(0);
+});

@@ -14,6 +14,8 @@ import {
 import {
   isValidDeepLinkSyntax,
   operationalReauthenticationPath,
+  parseSupportPath,
+  readRequestedDeepLink,
   parseDeepLinkGoSyntax,
 } from '../src/utils/deepLinkStorage';
 import { canonicalOperationalQuery } from '../src/utils/operationalCallbackParams';
@@ -201,4 +203,13 @@ test('reauthentication keeps only a contextual destination, never another callba
   );
   assert.equal(operationalReauthenticationPath('?go=%2Fnot-a-destination'), '/?view=caixa');
   assert.equal(operationalReauthenticationPath('?view=caixa'), '/?view=caixa');
+});
+
+test('support paths carry only a local identifier and take precedence over query parameters', () => {
+  assert.equal(parseSupportPath('/ir/online_pagamentos'), 'online_pagamentos');
+  assert.equal(readRequestedDeepLink('?go=vendas_pedidos', '/ir/online_pagamentos'), 'online_pagamentos');
+  assert.equal(operationalReauthenticationPath('?restaurante_id=9', '/ir/online_pagamentos'), '/ir/online_pagamentos');
+  for (const path of ['/ir', '/ir/unknown/extra', '/ir/%2Foutside']) {
+    assert.equal(readRequestedDeepLink('?go=vendas_pedidos', path), null);
+  }
 });

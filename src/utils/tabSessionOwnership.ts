@@ -1,5 +1,5 @@
 import { clearOperatorSession } from './authSession';
-import { clearPendingDeepLink, hasDeepLinkGoParam } from './deepLinkStorage';
+import { clearPendingDeepLink, hasRequestedDeepLink } from './deepLinkStorage';
 import { COURIER_ACCESS_KEY, COURIER_ACCESS_META_KEY } from './courierAccessSession';
 
 const TAB_ID = 'koma_auth_tab_id_v1';
@@ -14,7 +14,8 @@ function discardCopiedAccess(): void {
   clearOperatorSession(undefined, false);
   // A copied tab may keep an explicitly opened link, but never the old tab's
   // deferred intent when the new document has no such link.
-  if (!hasDeepLinkGoParam(typeof window === 'undefined' ? '' : window.location?.search ?? '')) clearPendingDeepLink();
+  const location = typeof window === 'undefined' ? undefined : window.location;
+  if (!hasRequestedDeepLink(location?.search ?? '', location?.pathname)) clearPendingDeepLink();
   for (const key of [COURIER_ACCESS_KEY, COURIER_ACCESS_META_KEY, SAME_TAB_HANDOFF_KEY, 'koma_support_session', 'authToken']) {
     try { sessionStorage.removeItem(key); } catch { /* Blocked storage cannot restore access. */ }
   }

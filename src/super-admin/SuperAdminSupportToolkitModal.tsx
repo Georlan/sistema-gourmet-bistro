@@ -169,7 +169,7 @@ export function SuperAdminSupportToolkitModal({
               Suporte rápido · Links diretos & Investigação
             </h2>
             <p className="mt-0.5 text-xs text-koma-muted">
-              {tenant ? `Restaurante #${tenant.id} · ${tenant.name}` : "Catálogo canônico (?go=) e brief padronizado para IA/CLI."}
+              {tenant ? `Restaurante #${tenant.id} · ${tenant.name}` : "Catálogo canônico (/ir/) e brief padronizado para IA/CLI."}
             </p>
           </div>
           <button

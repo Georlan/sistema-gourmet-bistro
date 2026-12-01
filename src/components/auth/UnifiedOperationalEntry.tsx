@@ -24,7 +24,7 @@ import { identifyOperator, resetAnalytics } from '../../analytics';
 import { KomaLoading } from '../app/KomaLoading';
 import { OnboardingOperationalBoundary } from '../onboarding/OnboardingOperationalBoundary';
 import { OperationalLogin, type LoginRestaurantOption } from './OperationalLogin';
-import { clearPendingDeepLink, hasDeepLinkGoParam, readRequestedDeepLink, stripGoParamFromUrl } from '../../utils/deepLinkStorage';
+import { clearPendingDeepLink, hasRequestedDeepLink, readRequestedDeepLink, stripGoParamFromUrl } from '../../utils/deepLinkStorage';
 
 const loadOperationalApp = () => import('../../App');
 const OperationalApp = React.lazy(loadOperationalApp);
@@ -50,7 +50,7 @@ export default function UnifiedOperationalEntry() {
       return;
     }
     const search = window.location.search;
-    if (hasDeepLinkGoParam(search) || readRequestedDeepLink(search)) {
+    if (hasRequestedDeepLink(search, window.location.pathname) || readRequestedDeepLink(search, window.location.pathname)) {
       clearPendingDeepLink();
       stripGoParamFromUrl();
       setUnavailableSupportLink(true);

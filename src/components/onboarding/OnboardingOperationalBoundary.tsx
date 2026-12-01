@@ -8,7 +8,7 @@ import {
   resolveDeepLinkTarget,
   stripGoParamFromUrl,
 } from '../caixa/navigation/cashierDeepLink';
-import { hasDeepLinkGoParam, operationalReauthenticationPath, readRequestedDeepLink } from '../../utils/deepLinkStorage';
+import { hasRequestedDeepLink, operationalReauthenticationPath, readRequestedDeepLink } from '../../utils/deepLinkStorage';
 
 function readSetupMode(): boolean {
   try {
@@ -52,7 +52,7 @@ export function OnboardingOperationalBoundary({
   });
 
   const returnToLogin = () => {
-    const loginPath = operationalReauthenticationPath(window.location.search);
+    const loginPath = operationalReauthenticationPath(window.location.search, window.location.pathname);
     clearOperatorSession(portal);
     window.location.replace(loginPath);
   };
@@ -61,7 +61,7 @@ export function OnboardingOperationalBoundary({
     if (gate.state !== 'unauthenticated') return;
     const current = getOperatorSession(portal);
     if (current && current.token !== session?.token) return;
-    const loginPath = operationalReauthenticationPath(window.location.search);
+    const loginPath = operationalReauthenticationPath(window.location.search, window.location.pathname);
     clearOperatorSession(portal);
     window.location.replace(loginPath);
   }, [gate.state, portal, session?.token]);
@@ -94,7 +94,7 @@ export function OnboardingOperationalBoundary({
   if (setupMode) return <>{children}</>;
 
   if (!gate.requiredComplete) {
-    const requestedGo = readRequestedDeepLink(window.location.search);
+    const requestedGo = readRequestedDeepLink(window.location.search, window.location.pathname);
     if (requestedGo) {
       const resolution = resolveDeepLinkTarget(requestedGo, { role, isOnboardingPending: true });
       if ((resolution.allowed && resolution.requiresSetupMode) || resolution.reason === 'entitlement') {
@@ -113,7 +113,7 @@ export function OnboardingOperationalBoundary({
         consumePendingDeepLink();
         stripGoParamFromUrl();
       }
-    } else if (hasDeepLinkGoParam(window.location.search)) {
+    } else if (hasRequestedDeepLink(window.location.search, window.location.pathname)) {
       deniedLinkNotice.current = 'Link de destino inválido ou indisponível.';
       consumePendingDeepLink();
       stripGoParamFromUrl();
