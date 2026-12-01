@@ -1,3 +1,4 @@
+import { operatorBrowserSessionEnabled, operatorBrowserSessionForget } from '../../utils/operatorBrowserSession';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Store, X } from 'lucide-react';
@@ -67,7 +68,13 @@ function StoreSwitchDialog({ sourceToken, onClose }: { sourceToken: string; onCl
     try { commitStoreSwitch(candidate, originalToken.current); }
     catch (err) { setCandidate(null); setIndex(null); setError(authRequestErrorMessage(err, 'Não foi possível trocar de loja.')); return; }
     setBusy(true);
-    try { resetAnalytics(); } finally { window.location.replace('/?view=caixa'); }
+    const finish = () => {
+      try { resetAnalytics(); } finally { window.location.replace('/?view=caixa'); }
+    };
+    // Only explicit login can trust the new unit for future tabs. Never let
+    // a link jump back into the previously remembered unit after this switch.
+    if (operatorBrowserSessionEnabled) void operatorBrowserSessionForget().then(finish);
+    else finish();
   }
   const destination = index?.units.find(unit => unit.id === candidate?.user.restaurante_id);
   return <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4" onClick={onClose}>

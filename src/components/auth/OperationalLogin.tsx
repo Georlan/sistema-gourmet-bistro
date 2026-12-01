@@ -18,6 +18,7 @@ export interface OperationalLoginProps {
   username: string;
   password: string;
   error: string;
+  browserRemember?: { checked: boolean; set: (value: boolean) => void };
   isLoggingIn: boolean;
   restaurantOptions?: LoginRestaurantOption[];
   restaurantId?: string;
@@ -30,7 +31,7 @@ export interface OperationalLoginProps {
 
 /** Controlled presentation; authentication, session and form state stay in the owner. */
 export function OperationalLogin({
-  portal, theme, username, password, error, isLoggingIn,
+  portal, theme, username, password, error, isLoggingIn, browserRemember,
   restaurantOptions = [], restaurantId = '', onRestaurantChange,
   onToggleTheme, onUsernameChange, onPasswordChange, onSubmit,
 }: OperationalLoginProps) {
@@ -87,6 +88,10 @@ export function OperationalLogin({
           value={password} disabled={isLoggingIn} onChange={event => onPasswordChange(event.target.value)}
           aria-describedby={error && !restaurantOptions.length ? 'login-feedback' : undefined} />
       </div>
+      {browserRemember && <label className="k-auth-hint">
+        <input type="checkbox" checked={browserRemember.checked} disabled={isLoggingIn}
+          onChange={event => browserRemember.set(event.target.checked)} /> Lembrar esta conta neste navegador (só em dispositivo confiável)
+      </label>}
       <PasswordRecoveryHelp initialEmail={username} restaurantId={restaurantId} disabled={isLoggingIn} />
       {restaurantOptions.length > 0 && <div className="k-auth-field">
         <label htmlFor="login-restaurant" className="k-auth-label">Estabelecimento</label>

@@ -1,3 +1,4 @@
+import { forwardOperatorBrowser } from '../functions/operator-browser-gateway.mjs';
 import { onRequest as serveAsset } from '../functions/assets/[[catchall]].ts';
 
 const BRAND_HOSTS = new Set(['komafood.com.br', 'www.komafood.com.br']);
@@ -119,6 +120,20 @@ export function createSeoWorker(securityHeaders = {}, apiBaseUrl = PUBLIC_API_BA
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
+      const primaryAppOrigin = 'https://app.komafood.com.br';
+      const configuredQaOrigin = String(env.KOMA_BROWSER_SESSION_QA_ORIGIN || '');
+      const isIsolatedQa = /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.pages\.dev$/.test(configuredQaOrigin)
+        && url.origin === configuredQaOrigin
+        && /^https:\/\/[a-z0-9.-]+\/?$/i.test(apiBaseUrl)
+        && !/sistema-gourmet-bistro-production\.up\.railway\.app/i.test(apiBaseUrl);
+      if (url.pathname.startsWith('/api/operator-browser/')) {
+        return forwardOperatorBrowser(request, {
+          enabled: env.KOMA_BROWSER_SESSION_ENABLED === 'true',
+          appOrigin: isIsolatedQa ? configuredQaOrigin : primaryAppOrigin,
+          apiOrigin: apiBaseUrl,
+          edgeKey: env.KOMA_BROWSER_SESSION_EDGE_KEY,
+        });
+      }
       if ((request.method === 'GET' || request.method === 'HEAD') && /^\/cearatech(?:\/qr)?\/?$/.test(url.pathname)) {
         url.pathname = url.pathname.replace('/cearatech', '/siaratech');
         return new Response(null, { status: 308, headers: {
@@ -139,7 +154,7 @@ export function createSeoWorker(securityHeaders = {}, apiBaseUrl = PUBLIC_API_BA
         // Allow the crawler to see the noindex response instead of hiding it
         // behind Disallow. Tenant public menus retain their existing indexing.
         response = new Response('User-agent: *\nAllow: /\n', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
-      } else if (url.hostname === 'app.komafood.com.br'
+      } else if ((url.origin === primaryAppOrigin || isIsolatedQa)
         && (request.method === 'GET' || request.method === 'HEAD')
         && (url.pathname === '/ir' || url.pathname.startsWith('/ir/'))) {
         // Serve the operational shell without redirecting or dropping the

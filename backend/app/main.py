@@ -538,6 +538,8 @@ app.add_middleware(
 
 # Explicit composition: each HTTP operation has one registered owner.
 app.include_router(auth.router)
+from .routes import operator_browser
+app.include_router(operator_browser.router)
 from .routes import password_recovery
 app.include_router(password_recovery.router)
 app.include_router(products.router)
