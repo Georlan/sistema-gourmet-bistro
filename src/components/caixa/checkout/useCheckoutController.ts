@@ -73,6 +73,17 @@ export function shouldAutoCloseDigitalOrderAfterPayment(
   );
 }
 
+/** Prefill is a hint for the unpaid balance, never proof of settlement. */
+export function tableCheckoutPixHint(tableOrders: readonly Pick<Order, 'itens' | 'valorPago' | 'paymentMethod'>[]): 'pix' | '' {
+  const openOrders = tableOrders.filter(order => {
+    const active = order.itens.filter(item => (item.status as string) !== 'cancelado');
+    return active.some(item => !item.pago && toCents(Number(item.preco)) > 0)
+      && active.reduce((sum, item) => sum + toCents(Number(item.preco)), 0) > toCents(Number(order.valorPago || 0));
+  });
+  return openOrders.length > 0
+    && openOrders.every(order => String(order.paymentMethod || '').trim().toLowerCase() === 'pix') ? 'pix' : '';
+}
+
 /** Owns checkout state, effects and actions; composition supplies only cross-feature dependencies. */
 export function useCheckoutController({
   orders,
@@ -389,8 +400,8 @@ export function useCheckoutController({
 
   useEffect(() => {
     setIdempotencyKey('');
-    if (splitParts.length > 0) return;
-    const method = selectedOrder && !isTableCheckoutOrder(selectedOrder) ? selectedOrder.paymentMethod : null;
+    if (splitParts.length > 0 || (selectedOrder && isTableCheckoutOrder(selectedOrder))) return;
+    const method = selectedOrder?.paymentMethod;
     if (method === 'pix' || method === 'dinheiro' || method === 'cartao_credito' || method === 'cartao_debito') {
       setPaymentMetodo(method);
     } else {
@@ -750,7 +761,7 @@ export function useCheckoutController({
     setCheckoutServiceTax(true);
     setSplitPeople('1');
     setSelectedItemIds([]);
-    setPaymentMetodo('');
+    setPaymentMetodo(tableCheckoutPixHint(tableComandas));
     setSmartPosRecoveryError('');
     if (fullBalance) setPaymentValor(getCheckoutBalance(checkoutOrder, true));
     else setPaymentValor('');
@@ -813,7 +824,7 @@ export function useCheckoutController({
     setCheckoutServiceTax(true);
     setSplitPeople('1');
     setSelectedItemIds([]);
-    setPaymentMetodo('');
+    setPaymentMetodo(tableCheckoutPixHint(tableOrders));
     const subtotal = checkoutOrder.itens
       .filter((item) => (item.status as string) !== 'cancelado')
       .reduce((sum, item) => sum + item.preco, 0);
