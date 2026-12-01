@@ -121,7 +121,7 @@ O estudo completo de capacidade 1/10/100 restaurantes, benchmarks reproduzíveis
 
 ## Checkpoint B11 (01/12/2026) — custo Railway e independência da Evolution
 
-**Observado, não homologado para corte.** No ciclo 10/11–10/12, o workspace mostrava US$ 4,23 usados, dos quais US$ 3,94 em RAM, e US$ 5,93 de projeção, ante US$ 5,92 no ciclo anterior. O projeto de produção somava US$ 4,17. Evolution API (US$ 1,60), seu Postgres (US$ 0,56) e seu Redis (US$ 0,16) somavam cerca de US$ 2,31 antes de arredondar os totais exibidos. Esse é custo bruto atribuído, não economia líquida nem garantia de fatura abaixo do piso Hobby. O Supabase continua sendo o banco autoritativo do KÔMA; seu [backup diário](./infra-contract.md) não pertence ao conjunto a aposentar.
+**Observado, não homologado para corte.** No recorte de faturamento de 01/12, memória foi a maior rubrica de infraestrutura. A projeção estava próxima do ciclo anterior. O conjunto Evolution API, Postgres e Redis auxiliares é o candidato a reduzir custo recorrente; custo atribuído não equivale a economia líquida e não altera o piso Hobby. O Supabase continua sendo o banco autoritativo do KÔMA; seu [backup diário](./infra-contract.md) não pertence ao conjunto a aposentar.
 
 ### 1. Separar o custo permanente de um pico de implantação
 
