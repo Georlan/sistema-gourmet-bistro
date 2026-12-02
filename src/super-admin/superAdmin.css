@@ -1,6 +1,6 @@
 /* Fundação visual do Super Admin KÔMA
- * Alinhada à paleta operacional KÔMA (komaFoundation.css + cashierChrome.css)
- * com suporte nativo a dark/light, contraste WCAG AA e zero efeitos decorativos.
+ * Alinhada diretamente ao chrome e colunas táteis do Caixa (.cashier-shell / cashierChrome.css)
+ * com suporte nativo a dark/light e foco em operação prática.
  */
 
 .sa-shell {
@@ -13,64 +13,70 @@
   accent-color: var(--koma-accent);
   color-scheme: dark;
 
-  /* Paleta operacional KÔMA (verde-floresta profundo no escuro) */
-  --koma-surface-page: #0f1c16;
-  --koma-surface-canvas: #0b1611;
-  --koma-surface-shell: #0d1914;
-  --koma-surface-panel: #14251d;
-  --koma-surface-card: #192d24;
-  --koma-surface-raised: #223b2f;
-  --koma-surface-input: #101f18;
-  --koma-surface-dialog: #172a21;
-  --koma-text-primary: #f2f8f4;
-  --koma-text-secondary: #d3e4da;
-  --koma-text-muted: #9eb7aa;
-  --koma-text-subtle: #7f9a8c;
-  --koma-border-subtle: rgba(186, 222, 202, 0.10);
-  --koma-border-default: #335243;
-  --koma-border-strong: #4a725e;
-  --koma-action-bg: #2ecda3;
-  --koma-action-hover: #47ddb5;
-  --koma-action-text: #05261d;
+  /* Paleta exata do Caixa (.cashier-shell dark) */
+  --koma-surface-page: #0d1d17;
+  --koma-surface-canvas: #0b1813;
+  --koma-surface-shell: #0e1f18;
+  --koma-surface-panel: #13231b;
+  --koma-surface-card: #1d3328;
+  --koma-surface-raised: #284235;
+  --koma-surface-input: #102019;
+  --koma-surface-dialog: #172b22;
+  --koma-text-primary: #f3faf5;
+  --koma-text-secondary: #d5e7db;
+  --koma-text-muted: #9eb9aa;
+  --koma-text-subtle: #7f9c8c;
+  --koma-border-subtle: rgba(186, 226, 204, 0.12);
+  --koma-border-default: #3c5b4b;
+  --koma-border-strong: #577664;
+  --koma-action-bg: #1fd1a5;
+  --koma-action-hover: #36dfb5;
+  --koma-action-text: #05271d;
   --koma-accent-text: #83e3c6;
-  --koma-accent-soft: #1a3a2d;
-  --koma-accent-border: #3c735c;
+  --koma-accent-soft: #1a3d30;
+  --koma-accent-border: #496754;
   --koma-focus-ring: #83e3c6;
-  --sa-nav-active-bg: #83e3c6;
-  --sa-nav-active-text: #07382c;
-  --sa-brand-bar-bg: #0b3e32;
-  --sa-brand-bar-border: #255a4a;
+
+  --kc-chrome-brand: #0b3e32;
+  --kc-chrome-ink: #edf9f3;
+  --kc-chrome-selected: #83e3c6;
+  --kc-chrome-on-selected: #07382c;
+  --sa-col-header: #163327;
+  --sa-ticket-badge-bg: #12281f;
 }
 
 .sa-shell[data-koma-theme="light"] {
   color-scheme: light;
-  /* Paleta operacional KÔMA (verde-sálvia suave e papel claro legível) */
-  --koma-surface-page: #e8eeea;
-  --koma-surface-canvas: #dfe7e2;
-  --koma-surface-shell: #f6f8f6;
-  --koma-surface-panel: #f4f7f5;
-  --koma-surface-card: #ffffff;
-  --koma-surface-raised: #eaf1ec;
+  /* Paleta exata do Caixa (.cashier-shell light) */
+  --koma-surface-page: #dce2dc;
+  --koma-surface-canvas: #d5dcd5;
+  --koma-surface-shell: #eef2ed;
+  --koma-surface-panel: #e8ede6;
+  --koma-surface-card: #f2f4ed;
+  --koma-surface-raised: #ffffff;
   --koma-surface-input: #ffffff;
   --koma-surface-dialog: #ffffff;
-  --koma-text-primary: #14261d;
-  --koma-text-secondary: #2e463a;
-  --koma-text-muted: #4f685b;
-  --koma-text-subtle: #667f72;
-  --koma-border-subtle: rgba(20, 38, 29, 0.08);
-  --koma-border-default: #c0cfc5;
-  --koma-border-strong: #8ea796;
+  --koma-text-primary: #1b3024;
+  --koma-text-secondary: #354c40;
+  --koma-text-muted: #526a5d;
+  --koma-text-subtle: #6b8275;
+  --koma-border-subtle: rgba(27, 48, 36, 0.10);
+  --koma-border-default: #a1b5a5;
+  --koma-border-strong: #849e8e;
   --koma-action-bg: #00745f;
   --koma-action-hover: #005f4e;
   --koma-action-text: #ffffff;
   --koma-accent-text: #006c57;
-  --koma-accent-soft: #dcf2ea;
-  --koma-accent-border: #86bfa9;
+  --koma-accent-soft: #d5efe5;
+  --koma-accent-border: #7ab39f;
   --koma-focus-ring: #00745f;
-  --sa-nav-active-bg: #00745f;
-  --sa-nav-active-text: #ffffff;
-  --sa-brand-bar-bg: #0b3e32;
-  --sa-brand-bar-border: #255a4a;
+
+  --kc-chrome-brand: #0b3e32;
+  --kc-chrome-ink: #edf9f3;
+  --kc-chrome-selected: #83e3c6;
+  --kc-chrome-on-selected: #07382c;
+  --sa-col-header: #dde6df;
+  --sa-ticket-badge-bg: #e3ebe5;
 }
 
 .sa-shell select {
@@ -99,18 +105,186 @@
   max-width: 100%;
 }
 
-/* Superfície estrutural limpa sem caixas aninhadas */
-.sa-surface {
-  border-radius: 0.75rem;
-  border: 1px solid var(--koma-border-default);
-  background-color: var(--koma-surface-card);
+/* Bloco de marca da sidebar idêntico ao cashier-sidebar__header */
+.sa-brand-block {
+  padding: 0.9rem 0.85rem 0.85rem;
+  border-radius: 0 0 1.5rem 0;
+  background: var(--kc-chrome-brand);
+  color: var(--kc-chrome-ink);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
 }
 
-/* Faixa única de indicadores com divisórias finas (substitui cards gigantes de KPI) */
+.sa-brand-utility-btn {
+  width: 2.35rem;
+  height: 2.35rem;
+  border-radius: 0.85rem;
+  border: 1px solid #4f8a75;
+  background: #205b47;
+  color: var(--kc-chrome-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 1px 0 #77a89133, 0 2px 0 #052d23;
+}
+
+.sa-brand-utility-btn:hover {
+  background: #2a6b54;
+}
+
+.sa-shift-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid #4f8a75;
+  border-radius: 0.85rem;
+  background: #154d3b;
+  color: var(--kc-chrome-ink);
+}
+
+.sa-nav-item {
+  display: flex;
+  min-height: 2.75rem;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  border-radius: 1rem;
+  border: 1px solid transparent;
+  padding: 0.45rem 0.75rem;
+  text-align: left;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--koma-text-secondary);
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 100ms ease;
+}
+
+.sa-nav-item:hover:not(.sa-nav-item--active) {
+  background-color: var(--koma-surface-raised);
+  color: var(--koma-text-primary);
+}
+
+.sa-nav-item--active {
+  background: var(--kc-chrome-selected);
+  border-color: var(--kc-chrome-selected);
+  color: var(--kc-chrome-on-selected);
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 #ffffff55, 0 2px 0 #356e5c;
+}
+
+.sa-nav-badge {
+  min-width: 1.45rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 9999px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-align: center;
+  background-color: var(--koma-surface-raised);
+  color: var(--koma-text-primary);
+}
+
+.sa-nav-item--active .sa-nav-badge {
+  background: #0c4936;
+  color: #e8fff3;
+}
+
+/* Topbar tátil idêntica à cashier-topbar */
+.sa-topbar {
+  background: var(--koma-surface-panel);
+  border-bottom: 1px solid var(--koma-border-subtle);
+}
+
+.sa-topbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 2.5rem;
+  padding: 0.4rem 0.8rem;
+  border-radius: 0.9rem;
+  border: 1px solid var(--koma-border-default);
+  background: var(--koma-surface-card);
+  color: var(--koma-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 650;
+  box-shadow: inset 0 1px 0 var(--koma-border-subtle), 0 2px 0 var(--koma-surface-page);
+  transition: background-color 130ms ease, color 130ms ease, border-color 130ms ease, transform 90ms ease;
+}
+
+.sa-topbar-btn:hover:not(:disabled) {
+  border-color: var(--koma-border-strong);
+  color: var(--koma-text-primary);
+}
+
+.sa-topbar-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* Colunas operacionais estilo Vendas (Mesas / Retiradas / Entregas) */
+.sa-board-col {
+  display: flex;
+  flex-direction: column;
+  border-radius: 1.15rem;
+  border: 1px solid var(--koma-border-default);
+  background: var(--koma-surface-panel);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.sa-board-col__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.7rem 0.95rem;
+  background: var(--sa-col-header);
+  border-bottom: 1px solid var(--koma-border-default);
+}
+
+.sa-board-col__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.7rem;
+}
+
+/* Cards táteis estilo ticket do Caixa */
+.sa-ticket-card {
+  border-radius: 0.95rem;
+  border: 1px solid var(--koma-border-default);
+  background: var(--koma-surface-card);
+  padding: 0.75rem;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 0 rgba(5, 38, 29, 0.35);
+}
+
+.sa-ticket-badge {
+  display: grid;
+  place-items: center;
+  min-width: 3rem;
+  min-height: 3rem;
+  padding: 0.25rem 0.4rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--koma-border-default);
+  background: var(--sa-ticket-badge-bg);
+  text-align: center;
+}
+
+/* Superfície estrutural limpa */
+.sa-surface {
+  border-radius: 1rem;
+  border: 1px solid var(--koma-border-default);
+  background-color: var(--koma-surface-card);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* Faixa de indicadores com divisórias finas */
 .sa-kpi-strip {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  border-radius: 0.75rem;
+  border-radius: 1rem;
   border: 1px solid var(--koma-border-default);
   background-color: var(--koma-surface-card);
   overflow: hidden;
@@ -123,7 +297,7 @@
 }
 
 .sa-kpi-cell {
-  padding: 0.875rem 1rem;
+  padding: 0.8rem 1rem;
   border-bottom: 1px solid var(--koma-border-subtle);
   border-right: 1px solid var(--koma-border-subtle);
 }
@@ -145,35 +319,6 @@
   }
 }
 
-/* Item de navegação da sidebar no padrão tátil KÔMA */
-.sa-nav-item {
-  display: flex;
-  min-height: 2.625rem;
-  width: 100%;
-  align-items: center;
-  justify-content: space-between;
-  border-radius: 0.625rem;
-  border: 1px solid transparent;
-  padding: 0.5rem 0.75rem;
-  text-align: left;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--koma-text-secondary);
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
-}
-
-.sa-nav-item:hover:not(.sa-nav-item--active) {
-  background-color: var(--koma-surface-raised);
-  color: var(--koma-text-primary);
-}
-
-.sa-nav-item--active {
-  background-color: var(--sa-nav-active-bg);
-  color: var(--sa-nav-active-text);
-  font-weight: 700;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 2px 0 rgba(5, 38, 29, 0.22);
-}
-
 .sa-btn-primary {
   display: inline-flex;
   align-items: center;
@@ -181,12 +326,12 @@
   gap: 0.45rem;
   min-height: 2.5rem;
   padding: 0.45rem 0.9rem;
-  border-radius: 0.625rem;
+  border-radius: 0.75rem;
   background-color: var(--koma-action-bg);
   color: var(--koma-action-text);
   font-weight: 700;
   border: 1px solid transparent;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 2px 0 rgba(5, 38, 29, 0.26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 2px 0 rgba(5, 38, 29, 0.35);
   transition: background-color 130ms ease, transform 80ms ease;
 }
 
@@ -220,17 +365,22 @@
   gap: 0.45rem;
   min-height: 2.5rem;
   padding: 0.45rem 0.8rem;
-  border-radius: 0.625rem;
+  border-radius: 0.75rem;
   background-color: var(--koma-surface-raised);
   color: var(--koma-text-secondary);
   border: 1px solid var(--koma-border-default);
   font-weight: 600;
-  transition: border-color 130ms ease, color 130ms ease, background-color 130ms ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 0 rgba(5, 38, 29, 0.25);
+  transition: border-color 130ms ease, color 130ms ease, background-color 130ms ease, transform 80ms ease;
 }
 
 .sa-btn-secondary:hover:not(:disabled) {
   border-color: var(--koma-border-strong);
   color: var(--koma-text-primary);
+}
+
+.sa-btn-secondary:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
 .sa-btn-danger {
@@ -240,7 +390,7 @@
   gap: 0.45rem;
   min-height: 2.5rem;
   padding: 0.45rem 0.8rem;
-  border-radius: 0.625rem;
+  border-radius: 0.75rem;
   background-color: var(--koma-danger-bg);
   color: var(--koma-danger-text);
   border: 1px solid var(--koma-danger-border);
@@ -259,11 +409,11 @@ dialog.sa-dialog {
   max-width: min(94vw, 42rem);
   width: 100%;
   max-height: 92dvh;
-  border-radius: 0.875rem;
+  border-radius: 1rem;
   border: 1px solid var(--koma-border-default);
   background-color: var(--koma-surface-dialog);
   color: var(--koma-text-primary);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
 }
 
 dialog.sa-dialog[data-size="sm"] {
@@ -297,7 +447,6 @@ dialog.sa-dialog::backdrop {
   overscroll-behavior: contain;
 }
 
-/* Tabelas responsivas preservando semântica nativa table/row em todos os viewports */
 .sa-table-region {
   container-type: inline-size;
   overflow-x: auto;

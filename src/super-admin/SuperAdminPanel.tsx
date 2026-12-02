@@ -14,7 +14,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { KOMA_WORDMARK_ON_DARK_SRC, KOMA_WORDMARK_ON_LIGHT_SRC } from "../brand/komaBrand";
+import { KOMA_WORDMARK_ON_DARK_SRC } from "../brand/komaBrand";
 import { WS_BASE_URL } from "../config/api";
 import { readAdminShortcut } from "./adminShortcut";
 import type { OperationalAttention } from "./operationalAttention";
@@ -80,6 +80,20 @@ export default function SuperAdminPanel() {
   const [searchResults, setSearchResults] = useState<GlobalSearchResults | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(min-width: 768px)").matches
+      : true,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 768px)");
+    const onChange = () => setIsDesktopViewport(mq.matches);
+    onChange();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
   const [tenantSnapshot, setTenantSnapshot] = useState<{
     data: Tenant[];
     hasSnapshot: boolean;
@@ -540,214 +554,184 @@ export default function SuperAdminPanel() {
   };
 
   const backendIsOnline = runtimeHealth?.status === "ok";
-  const brandSrc = theme === "light" ? KOMA_WORDMARK_ON_LIGHT_SRC : KOMA_WORDMARK_ON_DARK_SRC;
+
+  const activeAreaTitle =
+    activeTab === "overview"
+      ? "Hoje"
+      : activeTab === "restaurants"
+        ? "Restaurantes"
+        : activeTab === "commercial"
+          ? "Comercial"
+          : activeTab === "finance"
+            ? "Financeiro"
+            : activeTab === "operations"
+              ? "Operação"
+              : "Configurações";
 
   const hasAnySearchResults = Boolean(
     searchResults
     && (searchResults.tenants.length > 0 || searchResults.devices.length > 0 || searchResults.incidents.length > 0),
   );
 
-  return (
-    <div
-      className="sa-shell flex flex-col antialiased"
-      id="superadmin-root"
-      data-koma-theme={theme}
-    >
-      {apiNotice && (
+  const renderGlobalSearchBox = () => (
+    <div className="relative">
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-koma-subtle" aria-hidden="true" />
+        <input
+          type="search"
+          placeholder="Buscar restaurante, dispositivo..."
+          value={globalSearch}
+          onFocus={() => setSearchFocused(true)}
+          onBlur={() => window.setTimeout(() => setSearchFocused(false), 180)}
+          onChange={e => setGlobalSearch(e.target.value)}
+          aria-label="Busca global"
+          data-testid="global-search-input"
+          className="sa-focus-ring h-10 w-full rounded-2xl border border-koma-border bg-koma-input pl-9 pr-3 text-xs text-koma-foreground placeholder:text-koma-subtle focus:border-koma-accent focus:outline-none"
+        />
+      </div>
+
+      {searchFocused && (globalSearch.trim().length >= 2 || /^\d$/.test(globalSearch.trim())) && (
         <div
-          className="flex items-center justify-between gap-4 border-b border-koma-warning-border bg-koma-warning-bg px-4 py-2 text-xs text-koma-warning-text sm:px-6"
-          role="status"
+          className="absolute left-0 right-0 top-full z-50 mt-1.5 max-h-80 overflow-y-auto rounded-2xl border border-koma-border bg-koma-dialog p-2.5 text-xs shadow-2xl"
+          role="region"
+          aria-label="Resultados da busca global"
+          data-testid="global-search-results"
         >
-          <span>{apiNotice}</span>
-          <button
-            type="button"
-            className="min-h-8 px-2 font-bold underline"
-            onClick={() => setApiNotice(null)}
-          >
-            fechar
-          </button>
-        </div>
-      )}
+          {searchLoading ? (
+            <p className="p-2 text-koma-muted">Buscando em restaurantes, dispositivos e incidentes…</p>
+          ) : !hasAnySearchResults ? (
+            <p className="p-2 text-koma-muted">Nenhum resultado encontrado para &ldquo;{globalSearch.trim()}&rdquo;.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {searchResults!.tenants.length > 0 && (
+                <div>
+                  <p className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-koma-subtle">Restaurantes</p>
+                  {searchResults!.tenants.map(t => (
+                    <button
+                      key={String(t.id)}
+                      type="button"
+                      onMouseDown={() => {
+                        setSelectedTenantIdShortcut(String(t.id));
+                        setClientsView("restaurants");
+                        setActiveTab("restaurants");
+                        setSearchFocused(false);
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className="flex min-h-9 w-full items-center justify-between rounded-xl px-2 py-1 text-left hover:bg-koma-raised"
+                    >
+                      <span className="truncate font-semibold text-koma-foreground">{t.name}</span>
+                      <span className="ml-2 shrink-0 font-mono text-[11px] text-koma-muted">#{t.id}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
-      <header
-        className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-koma-border bg-koma-panel px-4 py-3 sm:px-6"
-        id="superadmin-header"
-      >
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-koma-border bg-koma-raised text-koma-secondary transition-colors hover:border-koma-border-strong hover:text-koma-foreground md:hidden"
-            aria-label="Abrir menu lateral"
-            aria-expanded={isMobileMenuOpen}
-          >
-            {isMobileMenuOpen ? <X className="h-5 w-5" aria-hidden="true" /> : <Menu className="h-5 w-5" aria-hidden="true" />}
-          </button>
+              {searchResults!.devices.length > 0 && (
+                <div>
+                  <p className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-koma-subtle">Dispositivos</p>
+                  {searchResults!.devices.map(d => (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onMouseDown={() => {
+                        setOperationsView("devices");
+                        setActiveTab("operations");
+                        setSearchFocused(false);
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className="flex min-h-9 w-full items-center justify-between rounded-xl px-2 py-1 text-left hover:bg-koma-raised"
+                    >
+                      <span className="truncate font-semibold text-koma-foreground">{d.friendly_name}</span>
+                      <span className="ml-2 shrink-0 font-mono text-[11px] text-koma-muted">#{d.restaurante_id ?? d.tenant_id}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
-          <div className="flex items-center gap-2.5">
-            <img src={brandSrc} alt="KÔMA" className="h-6 w-auto object-contain" />
-            <span className="font-display text-sm font-bold tracking-tight text-koma-secondary sm:text-base">
-              Central
-            </span>
-            <span
-              className={`hidden items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold sm:inline-flex ${
-                backendIsOnline
-                  ? "border-koma-success-border bg-koma-success-bg text-koma-success-text"
-                  : "border-koma-border bg-koma-raised text-koma-muted"
-              }`}
-            >
-              <span
-                className="h-1.5 w-1.5 rounded-full"
-                style={{ backgroundColor: "currentColor" }}
-                aria-hidden="true"
-              />
-              {backendIsOnline ? "Backend online" : "Backend não verificado"}
-            </span>
-          </div>
-        </div>
-
-        <div className="relative order-last w-full md:order-none md:max-w-md md:flex-1">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-koma-subtle" aria-hidden="true" />
-            <input
-              type="search"
-              placeholder="Buscar restaurante, dispositivo ou incidente..."
-              value={globalSearch}
-              onFocus={() => setSearchFocused(true)}
-              onBlur={() => window.setTimeout(() => setSearchFocused(false), 180)}
-              onChange={e => setGlobalSearch(e.target.value)}
-              aria-label="Busca global"
-              data-testid="global-search-input"
-              className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input pl-9 pr-3 text-xs text-koma-foreground placeholder:text-koma-subtle focus:border-koma-accent focus:outline-none"
-            />
-          </div>
-
-          {searchFocused && (globalSearch.trim().length >= 2 || /^\d$/.test(globalSearch.trim())) && (
-            <div
-              className="absolute left-0 right-0 top-full z-40 mt-1.5 max-h-80 overflow-y-auto rounded-2xl border border-koma-border bg-koma-dialog p-3 text-xs shadow-2xl"
-              role="region"
-              aria-label="Resultados da busca global"
-              data-testid="global-search-results"
-            >
-              {searchLoading ? (
-                <p className="p-2 text-koma-muted">Buscando em restaurantes, dispositivos e incidentes…</p>
-              ) : !hasAnySearchResults ? (
-                <p className="p-2 text-koma-muted">Nenhum resultado encontrado para &ldquo;{globalSearch.trim()}&rdquo;.</p>
-              ) : (
-                <div className="space-y-3">
-                  {searchResults!.tenants.length > 0 && (
-                    <div>
-                      <p className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-koma-subtle">Restaurantes</p>
-                      {searchResults!.tenants.map(t => (
-                        <button
-                          key={String(t.id)}
-                          type="button"
-                          onMouseDown={() => {
-                            setSelectedTenantIdShortcut(String(t.id));
-                            setClientsView("restaurants");
-                            setActiveTab("restaurants");
-                            setSearchFocused(false);
-                          }}
-                          className="flex min-h-10 w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left hover:bg-koma-raised"
-                        >
-                          <span className="font-semibold text-koma-foreground">{t.name}</span>
-                          <span className="font-mono text-[11px] text-koma-muted">#{t.id} {t.subdomain || t.slug ? `· ${t.subdomain || t.slug}` : ""}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {searchResults!.devices.length > 0 && (
-                    <div>
-                      <p className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-koma-subtle">Dispositivos</p>
-                      {searchResults!.devices.map(d => (
-                        <button
-                          key={d.id}
-                          type="button"
-                          onMouseDown={() => {
-                            setOperationsView("devices");
-                            setActiveTab("operations");
-                            setSearchFocused(false);
-                          }}
-                          className="flex min-h-10 w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left hover:bg-koma-raised"
-                        >
-                          <span className="font-semibold text-koma-foreground">{d.friendly_name}</span>
-                          <span className="font-mono text-[11px] text-koma-muted">#{d.restaurante_id ?? d.tenant_id} · {d.device_uid}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {searchResults!.incidents.length > 0 && (
-                    <div>
-                      <p className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-koma-subtle">Incidentes</p>
-                      {searchResults!.incidents.map(inc => (
-                        <button
-                          key={inc.id}
-                          type="button"
-                          onMouseDown={() => {
-                            setOperationsView("incidents");
-                            setActiveTab("operations");
-                            setSearchFocused(false);
-                          }}
-                          className="flex min-h-10 w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left hover:bg-koma-raised"
-                        >
-                          <span className="font-semibold text-koma-foreground">{inc.title}</span>
-                          <span className="font-mono text-[11px] text-koma-muted">#{inc.tenant_id}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
+              {searchResults!.incidents.length > 0 && (
+                <div>
+                  <p className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-koma-subtle">Incidentes</p>
+                  {searchResults!.incidents.map(inc => (
+                    <button
+                      key={inc.id}
+                      type="button"
+                      onMouseDown={() => {
+                        setOperationsView("incidents");
+                        setActiveTab("operations");
+                        setSearchFocused(false);
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className="flex min-h-9 w-full items-center justify-between rounded-xl px-2 py-1 text-left hover:bg-koma-raised"
+                    >
+                      <span className="truncate font-semibold text-koma-foreground">{inc.title}</span>
+                      <span className="ml-2 shrink-0 font-mono text-[11px] text-koma-muted">#{inc.tenant_id}</span>
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
           )}
         </div>
+      )}
+    </div>
+  );
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={theme === "dark" ? "Mudar para modo claro" : "Mudar para modo escuro"}
-            title={theme === "dark" ? "Modo claro" : "Modo escuro"}
-            className="sa-btn-secondary min-w-11 px-2.5 text-xs"
-          >
-            {theme === "dark" ? <Sun className="h-4 w-4" aria-hidden="true" /> : <Moon className="h-4 w-4" aria-hidden="true" />}
-            <span className="hidden lg:inline">{theme === "dark" ? "Modo claro" : "Modo escuro"}</span>
-          </button>
+  return (
+    <div
+      className="sa-shell flex min-h-dvh flex-col md:flex-row antialiased"
+      id="superadmin-root"
+      data-koma-theme={theme}
+    >
+      <aside
+        className={`z-40 flex w-64 shrink-0 flex-col justify-between border-r border-koma-border bg-koma-panel ${
+          isMobileMenuOpen ? "fixed inset-y-0 left-0 shadow-2xl" : "hidden md:flex"
+        }`}
+        id="superadmin-sidebar"
+      >
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="sa-brand-block">
+            <div className="flex items-center justify-between gap-2">
+              <img src={KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" className="h-6 w-auto object-contain" />
+              <button
+                type="button"
+                onClick={() => {
+                  void fetchTenants();
+                  void fetchOverviewQueue();
+                  void fetchAttentionSnapshot();
+                  void fetchDevicesSnapshot();
+                }}
+                title="Sincronizar Central"
+                aria-label="Sincronizar Central"
+                className="sa-brand-utility-btn cursor-pointer md:inline-flex"
+              >
+                <LayoutDashboard className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setSupportToolkitOpen(true)}
-            className="sa-btn-secondary text-xs"
-          >
-            <Link2 className="h-4 w-4" aria-hidden="true" />
-            <span className="hidden sm:inline">Suporte & Links</span>
-            <span className="sm:hidden">Links</span>
-          </button>
+            <div className="sa-shift-card">
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-[#b7dfd0]">
+                  CENTRAL KÔMA
+                </p>
+                <p className="truncate text-xs font-bold">
+                  {backendIsOnline ? "Backend online" : "Não verificado"}
+                </p>
+              </div>
+              <span className="sa-tabular rounded-lg border border-[#4f8a75] bg-[#205b47] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#edf9f3]">
+                {runtimeHealth?.version || "versão não informada"}
+              </span>
+            </div>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => clearSuperAdminSession()}
-            className="sa-btn-secondary text-xs hover:border-koma-danger-border hover:bg-koma-danger-bg hover:text-koma-danger-text"
-            title="Encerrar sessão de SuperAdmin"
-          >
-            <LogOut className="h-4 w-4" aria-hidden="true" />
-            <span className="hidden sm:inline">Sair</span>
-          </button>
-        </div>
-      </header>
+          {isDesktopViewport && (
+            <div className="px-3 pt-3">
+              {renderGlobalSearchBox()}
+            </div>
+          )}
 
-      <div className="relative flex min-h-0 flex-1" id="superadmin-body-container">
-        <aside
-          className={`z-30 flex w-64 shrink-0 flex-col justify-between border-r border-koma-border bg-koma-panel ${
-            isMobileMenuOpen ? "absolute inset-y-0 left-0 shadow-2xl" : "hidden md:flex"
-          }`}
-          id="superadmin-sidebar"
-        >
-          <div className="space-y-1.5 p-3">
-            <div className="px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-koma-subtle">
-              Navegação Central
+          <div className="flex-1 overflow-y-auto px-3 py-3">
+            <div className="px-2 pb-1.5 text-xs font-semibold text-koma-muted">
+              Central
             </div>
             <nav className="space-y-1" aria-label="Menu Super Admin">
               {navItems.map(item => {
@@ -769,7 +753,7 @@ export default function SuperAdminPanel() {
                       <span>{item.label}</span>
                     </div>
                     {item.badge > 0 && (
-                      <span className="sa-tabular min-w-5 rounded-md border border-koma-warning-border bg-koma-warning-bg px-1.5 py-0.5 text-center text-[10px] font-bold text-koma-warning-text">
+                      <span className="sa-tabular sa-nav-badge">
                         {item.badge > 99 ? "99+" : item.badge}
                       </span>
                     )}
@@ -778,32 +762,109 @@ export default function SuperAdminPanel() {
               })}
             </nav>
           </div>
+        </div>
 
-          <div className="space-y-2 border-t border-koma-border bg-koma-panel p-3 text-[11px] text-koma-muted">
+        <div className="space-y-1.5 border-t border-koma-border bg-koma-panel p-3">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("more");
+              setIsMobileMenuOpen(false);
+            }}
+            aria-current={activeTab === "more" ? "page" : undefined}
+            className={`sa-focus-ring sa-nav-item ${activeTab === "more" ? "sa-nav-item--active" : ""}`}
+          >
+            <span className="flex items-center gap-2.5">
+              <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Configurações
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col" id="superadmin-body-container">
+        {apiNotice && (
+          <div
+            className="flex items-center justify-between gap-4 border-b border-koma-warning-border bg-koma-warning-bg px-4 py-2 text-xs text-koma-warning-text sm:px-6"
+            role="status"
+          >
+            <span>{apiNotice}</span>
             <button
               type="button"
-              onClick={() => {
-                setActiveTab("more");
-                setIsMobileMenuOpen(false);
-              }}
-              aria-current={activeTab === "more" ? "page" : undefined}
-              className={`sa-focus-ring sa-nav-item ${activeTab === "more" ? "sa-nav-item--active" : ""}`}
+              className="min-h-8 px-2 font-bold underline"
+              onClick={() => setApiNotice(null)}
             >
-              <span className="flex items-center gap-2.5">
-                <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
-                Configurações
-              </span>
+              fechar
             </button>
-            <div className="flex items-center justify-between gap-2 px-2 pt-1">
-              <span className="font-medium text-koma-muted">KÔMA Central</span>
-              <span className="sa-tabular font-mono text-[11px] font-semibold text-koma-secondary">
-                {runtimeHealth?.version || "versão não informada"}
-              </span>
-            </div>
           </div>
-        </aside>
+        )}
 
-        <main className="min-w-0 flex-1 overflow-y-auto bg-koma-page p-4 sm:p-6" id="superadmin-content">
+        <header
+          className="sa-topbar flex shrink-0 items-center justify-between gap-3 px-4 py-2.5 sm:px-5"
+          id="superadmin-header"
+        >
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+              className="sa-topbar-btn min-w-10 px-2.5 md:hidden"
+              aria-label="Abrir menu lateral"
+              aria-expanded={isMobileMenuOpen}
+            >
+              {isMobileMenuOpen ? <X className="h-4 w-4" aria-hidden="true" /> : <Menu className="h-4 w-4" aria-hidden="true" />}
+            </button>
+
+            <h1 className="font-display text-lg font-bold tracking-tight text-koma-foreground">
+              {activeAreaTitle}
+            </h1>
+            <img
+              src="/brand/cashier/cashier-counter-v1.svg"
+              alt=""
+              aria-hidden="true"
+              className="hidden h-7 w-7 object-contain sm:block"
+            />
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Mudar para modo claro" : "Mudar para modo escuro"}
+              title={theme === "dark" ? "Modo claro" : "Modo escuro"}
+              className="sa-topbar-btn min-w-10 px-2.5"
+            >
+              {theme === "dark" ? <Sun className="h-4 w-4" aria-hidden="true" /> : <Moon className="h-4 w-4" aria-hidden="true" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSupportToolkitOpen(true)}
+              className="sa-topbar-btn"
+            >
+              <Link2 className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Suporte & Links</span>
+              <span className="sm:hidden">Links</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => clearSuperAdminSession()}
+              className="sa-topbar-btn hover:border-koma-danger-border hover:bg-koma-danger-bg hover:text-koma-danger-text"
+              title="Encerrar sessão de SuperAdmin"
+            >
+              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Sair</span>
+            </button>
+          </div>
+        </header>
+
+        {!isDesktopViewport && (
+          <div className="border-b border-koma-border bg-koma-panel px-4 py-2">
+            {renderGlobalSearchBox()}
+          </div>
+        )}
+
+        <main className="min-w-0 flex-1 overflow-y-auto bg-koma-page p-4 sm:p-5" id="superadmin-content">
           {tenantSnapshot.status === "refreshing" && (
             <p role="status" className="mb-3 text-xs text-koma-muted">
               Atualizando restaurantes…
