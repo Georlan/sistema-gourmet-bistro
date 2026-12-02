@@ -713,7 +713,7 @@ test('agentes protocolo v1 mantêm leitura e explicam indisponibilidade dos coma
   const commands = tab.getByRole('button', { name: /^Comando$/ });
   await expect(commands).toHaveCount(2);
   for (const button of await commands.all()) await expect(button).toBeDisabled();
-  await expect(tab.getByText('Comandos remotos exigem agente compatível com protocolo v2; comunicação e impressão atuais continuam disponíveis')).toHaveCount(2);
+  await expect(tab.getByText('Protocolo v1 · somente impressão')).toHaveCount(2);
   await expect(tab.getByRole('button', { name: /^Detalhes$/ }).first()).toBeEnabled();
   await expect(tab.getByText(/2026\.10\.05\.1 \(p1\)/)).toBeVisible();
   expect(state.commandCalls).toHaveLength(0);

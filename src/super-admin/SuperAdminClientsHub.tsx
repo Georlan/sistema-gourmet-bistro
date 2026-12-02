@@ -9,6 +9,7 @@ import {
 import { SuperAdminPaymentsTab } from "./SuperAdminPaymentsTab";
 import { SuperAdminSignupsTab } from "./SuperAdminSignupsTab";
 import { SuperAdminTenantsTab } from "./SuperAdminTenantsTab";
+import type { OperationalAttention } from "./operationalAttention";
 import { SuperAdminTrialsTab } from "./SuperAdminTrialsTab";
 import type { Tenant } from "./superAdminTypes";
 
@@ -40,6 +41,7 @@ interface SuperAdminClientsHubProps {
   initialSelectedTenantId?: string | null;
   onSelectTenantHandled?: () => void;
   hideHubHeader?: boolean;
+  preloadedAttention?: { items: OperationalAttention[]; checkedAt: string | null; status: "loading" | "ready" | "error" };
 }
 
 const clientViews = [
@@ -66,6 +68,7 @@ export function SuperAdminClientsHub({
   initialSelectedTenantId = null,
   onSelectTenantHandled,
   hideHubHeader = false,
+  preloadedAttention,
 }: SuperAdminClientsHubProps) {
   const isRestaurantContext = activeView !== "new";
 
@@ -216,6 +219,7 @@ export function SuperAdminClientsHub({
           }}
           initialSelectedTenantId={initialSelectedTenantId}
           onSelectTenantHandled={onSelectTenantHandled}
+          preloadedAttention={preloadedAttention}
         />
       )}
 

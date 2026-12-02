@@ -102,6 +102,7 @@
     "PUT /api/signups/current": "public_possession",
     "WEBSOCKET /ws/cliente": "public_intentional",
     "WEBSOCKET /ws/entregador": "public_possession",
+    "WEBSOCKET /ws/super-admin": "public_possession",
     "WEBSOCKET /ws/{garcom_id}": "public_possession"
   }
 }

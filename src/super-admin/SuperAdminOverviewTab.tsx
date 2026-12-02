@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  AlertTriangle,
   ChevronRight,
   CreditCard,
   ListChecks,
@@ -46,6 +45,8 @@ interface SuperAdminOverviewTabProps {
   onToggleStatus: (id: string, currentStatus: "ACTIVE" | "SUSPENDED" | "PENDING") => Promise<boolean>;
   globalSearch: string;
   runtimeHealth?: { status: "ok" | "unavailable"; commit?: string | null; version?: string } | null;
+  preloadedQueue?: { items: ActionQueueItem[]; status: "loading" | "ready" | "unavailable" };
+  onQueueRefresh?: () => Promise<void> | void;
 }
 
 function mapQueueTarget(item: ActionQueueItem): OverviewNavTarget {
@@ -64,32 +65,43 @@ export function SuperAdminOverviewTab({
   refreshTenants,
   onNavigateToTab,
   onSelectTenantDetails,
-  runtimeHealth,
+  preloadedQueue,
+  onQueueRefresh,
 }: SuperAdminOverviewTabProps) {
   const [showNewTenantModal, setShowNewTenantModal] = useState(false);
   const [includeTest, setIncludeTest] = useState(false);
-  const [actionQueue, setActionQueue] = useState<ActionQueueItem[]>([]);
-  const [queueState, setQueueState] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [localActionQueue, setLocalActionQueue] = useState<ActionQueueItem[]>([]);
+  const [localQueueState, setLocalQueueState] = useState<"loading" | "ready" | "unavailable">("loading");
+
+  const usePreloaded = !includeTest && Boolean(preloadedQueue);
+  const actionQueue = usePreloaded ? preloadedQueue!.items : localActionQueue;
+  const queueState = usePreloaded ? preloadedQueue!.status : localQueueState;
 
   const loadActionQueue = useCallback(async () => {
-    setQueueState("loading");
+    if (!includeTest && onQueueRefresh) {
+      await onQueueRefresh();
+      return;
+    }
+    setLocalQueueState("loading");
     try {
       const res = await superAdminFetch(`/api/super-admin/reports/overview-action-queue?include_test=${includeTest ? "true" : "false"}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = await res.json();
       const items = Array.isArray(body) ? body : Array.isArray(body?.items) ? body.items : null;
       if (!items) throw new Error("Formato inválido");
-      setActionQueue(items as ActionQueueItem[]);
-      setQueueState("ready");
+      setLocalActionQueue(items as ActionQueueItem[]);
+      setLocalQueueState("ready");
     } catch {
-      setActionQueue([]);
-      setQueueState("unavailable");
+      setLocalActionQueue([]);
+      setLocalQueueState("unavailable");
     }
-  }, [includeTest]);
+  }, [includeTest, onQueueRefresh]);
 
   useEffect(() => {
-    void loadActionQueue();
-  }, [loadActionQueue]);
+    if (includeTest || !preloadedQueue) {
+      void loadActionQueue();
+    }
+  }, [includeTest, preloadedQueue, loadActionQueue]);
 
   const visibleTenants = includeTest
     ? tenants
@@ -260,8 +272,7 @@ export function SuperAdminOverviewTab({
         </div>
       </section>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-4 rounded-2xl border border-koma-border bg-koma-card p-5 lg:col-span-2">
+      <section className="space-y-4 rounded-2xl border border-koma-border bg-koma-card p-5">
           <div className="flex flex-col justify-between gap-3 border-b border-koma-border pb-3 sm:flex-row sm:items-center">
             <div>
               <h2 className="font-display flex items-center gap-2 text-base font-bold text-koma-foreground">
@@ -295,7 +306,7 @@ export function SuperAdminOverviewTab({
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {!tenantsAvailable ? (
               <p className="py-6 text-xs text-koma-muted">Carregando clientes…</p>
             ) : visibleTenants.slice(0, 6).map(tenant => (
@@ -323,53 +334,7 @@ export function SuperAdminOverviewTab({
               </button>
             ))}
           </div>
-        </div>
-
-        <div className="space-y-4">
-          <div className="space-y-3 rounded-2xl border border-koma-border bg-koma-card p-5">
-            <h3 className="font-display flex items-center gap-2 border-b border-koma-border pb-2 text-sm font-bold text-koma-foreground">
-              <AlertTriangle className="h-4 w-4 text-koma-warning-text" aria-hidden="true" />
-              Suporte e operações
-            </h3>
-            <div className="space-y-2 py-2">
-              <p className="text-xs font-semibold text-koma-foreground">
-                Diagnóstico operacional com fonte real
-              </p>
-              <p className="text-[11px] text-koma-muted">
-                Incidentes agrupados, playbooks auditados, reconhecimento com evidência e 62 links de suporte.
-              </p>
-              <button
-                type="button"
-                onClick={() => onNavigateToTab("incidents")}
-                className="sa-btn-secondary w-full text-xs"
-              >
-                Abrir Suporte e operações <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-3 rounded-2xl border border-koma-border bg-koma-card p-5">
-            <h3 className="font-display border-b border-koma-border pb-2 text-sm font-bold text-koma-foreground">
-              Serviços centrais
-            </h3>
-            <div className="space-y-2.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-koma-secondary">Backend API</span>
-                <span className={runtimeHealth?.status === "ok" ? "font-semibold text-koma-success-text" : "text-koma-muted"}>
-                  {runtimeHealth?.status === "ok" ? "Saudável" : "Não verificado"}
-                </span>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigateToTab("operations")}
-              className="sa-btn-secondary w-full text-xs"
-            >
-              Abrir Plataforma e segurança <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </div>
+      </section>
 
       {showNewTenantModal && (
         <SuperAdminNewTenantModal

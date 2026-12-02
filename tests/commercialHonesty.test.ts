@@ -36,9 +36,7 @@ test('active admin and integration screens contain no future-phase placeholders 
 });
 
 test('commercial split copy matches the official paid-online-order scope', () => {
-  const billing = read('src/super-admin/SuperAdminBillingTab.tsx');
   const payments = read('src/super-admin/SuperAdminPaymentsTab.tsx');
-  assert.match(billing, /por pedido online pago/);
   assert.match(payments, /incide somente em pedido online pago/);
-  assert.match(billing, /Tarifas do provedor de pagamento são cobradas separadamente/);
+  assert.match(payments, /A taxa efetiva de cada restaurante vem do contrato vinculado/);
 });

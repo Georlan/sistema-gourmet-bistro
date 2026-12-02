@@ -16,7 +16,9 @@ import {
   X,
 } from "lucide-react";
 import { KOMA_SYMBOL_ON_DARK_SRC, KOMA_SYMBOL_ON_LIGHT_SRC } from "../brand/komaBrand";
+import { WS_BASE_URL } from "../config/api";
 import { readAdminShortcut } from "./adminShortcut";
+import type { OperationalAttention } from "./operationalAttention";
 import "./superAdmin.css";
 import {
   clearSuperAdminSession,
@@ -35,8 +37,9 @@ import {
 import type { ContractInboxItem } from "./SuperAdminContractsTab";
 import { SuperAdminCommercialHub } from "./SuperAdminCommercialHub";
 import { SuperAdminMoreHub, type MoreHubView } from "./SuperAdminMoreHub";
+import type { ManagedDeviceRecord } from "./SuperAdminDevicesTab";
 import { SuperAdminOperationsHub, type OperationsHubView } from "./SuperAdminOperationsHub";
-import { SuperAdminOverviewTab, type OverviewNavTarget } from "./SuperAdminOverviewTab";
+import { SuperAdminOverviewTab, type ActionQueueItem, type OverviewNavTarget } from "./SuperAdminOverviewTab";
 import type { PlatformView } from "./SuperAdminPlatformHub";
 import { SuperAdminSupportToolkitModal } from "./SuperAdminSupportToolkitModal";
 import type { Tenant } from "./superAdminTypes";
@@ -93,6 +96,20 @@ export default function SuperAdminPanel() {
   const [contractsAvailable, setContractsAvailable] = useState(false);
   const [isLoadingContracts, setIsLoadingContracts] = useState(false);
   const [pendingContractsCount, setPendingContractsCount] = useState(0);
+  const [queueSnapshot, setQueueSnapshot] = useState<{
+    items: ActionQueueItem[];
+    status: "loading" | "ready" | "unavailable";
+  }>({ items: [], status: "loading" });
+  const [attentionSnapshot, setAttentionSnapshot] = useState<{
+    items: OperationalAttention[];
+    checkedAt: string | null;
+    status: "loading" | "ready" | "error";
+  }>({ items: [], checkedAt: null, status: "loading" });
+  const attentionFlightRef = useRef<Promise<void> | null>(null);
+  const [devicesSnapshot, setDevicesSnapshot] = useState<{
+    items: ManagedDeviceRecord[];
+    status: "loading" | "ready" | "error";
+  }>({ items: [], status: "loading" });
   const [, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [runtimeHealth, setRuntimeHealth] = useState<{
     status: "ok" | "unavailable";
@@ -192,6 +209,63 @@ export default function SuperAdminPanel() {
     }
   };
 
+  const fetchOverviewQueue = async () => {
+    try {
+      const res = await superAdminFetch("/api/super-admin/reports/overview-action-queue?include_test=false");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const body = await res.json();
+      const items = Array.isArray(body) ? body : Array.isArray(body?.items) ? body.items : null;
+      if (!items) throw new Error("Formato inválido");
+      if (tenantMountedRef.current) {
+        setQueueSnapshot({ items: items as ActionQueueItem[], status: "ready" });
+      }
+    } catch {
+      if (tenantMountedRef.current) {
+        setQueueSnapshot(prev => (prev.status === "ready" ? prev : { items: [], status: "unavailable" }));
+      }
+    }
+  };
+
+  const fetchAttentionSnapshot = async () => {
+    if (attentionFlightRef.current) return attentionFlightRef.current;
+    const flight = (async () => {
+      try {
+        const res = await superAdminFetch("/api/super-admin/incidents/attention");
+        const data = await res.json();
+        if (!res.ok || !Array.isArray(data?.items) || typeof data?.checked_at !== "string") {
+          throw new Error("Diagnóstico indisponível");
+        }
+        if (tenantMountedRef.current) {
+          setAttentionSnapshot({ items: data.items, checkedAt: data.checked_at, status: "ready" });
+        }
+      } catch {
+        if (tenantMountedRef.current) {
+          setAttentionSnapshot(prev => (prev.status === "ready" ? prev : { items: [], checkedAt: null, status: "error" }));
+        }
+      } finally {
+        attentionFlightRef.current = null;
+      }
+    })();
+    attentionFlightRef.current = flight;
+    return flight;
+  };
+
+  const fetchDevicesSnapshot = async () => {
+    try {
+      const res = await superAdminFetch("/api/super-admin/devices?active_only=true&include_test=false");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const body = await res.json();
+      const items = Array.isArray(body) ? body : Array.isArray(body?.items) ? body.items : [];
+      if (tenantMountedRef.current) {
+        setDevicesSnapshot({ items: items as ManagedDeviceRecord[], status: "ready" });
+      }
+    } catch {
+      if (tenantMountedRef.current) {
+        setDevicesSnapshot(prev => (prev.status === "ready" ? prev : { items: [], status: "error" }));
+      }
+    }
+  };
+
   useEffect(() => {
     tenantMountedRef.current = true;
     publicApiFetch("/health/live")
@@ -214,6 +288,9 @@ export default function SuperAdminPanel() {
 
     void fetchTenants();
     void fetchContracts();
+    void fetchOverviewQueue();
+    void fetchAttentionSnapshot();
+    void fetchDevicesSnapshot();
     addAuditLog("Sessão autenticada de SuperAdmin iniciada.", "INFO", "AUTH");
 
     const refreshContractInboxWhenVisible = () => {
@@ -225,6 +302,124 @@ export default function SuperAdminPanel() {
       tenantMountedRef.current = false;
       window.clearInterval(contractInboxPoll);
       document.removeEventListener("visibilitychange", refreshContractInboxWhenVisible);
+    };
+  }, []);
+
+  useEffect(() => {
+    const token = getSuperAdminToken();
+    if (!token || typeof WebSocket === "undefined") return;
+
+    let socket: WebSocket | null = null;
+    let disposed = false;
+    let denied = false;
+    let attempt = 0;
+    let retryTimer: number | null = null;
+    let pingTimer: number | null = null;
+    let syncTimer: number | null = null;
+    let lastPong = Date.now();
+    const pendingScopes = new Set<string>();
+
+    const flushSync = () => {
+      syncTimer = null;
+      const scopes = new Set(pendingScopes);
+      pendingScopes.clear();
+      const refreshAll = scopes.has("all");
+      if (refreshAll || scopes.has("tenants")) void fetchTenants();
+      if (refreshAll || scopes.has("queue")) void fetchOverviewQueue();
+      if (refreshAll || scopes.has("incidents") || scopes.has("tenants")) void fetchAttentionSnapshot();
+      if (refreshAll || scopes.has("devices")) void fetchDevicesSnapshot();
+    };
+
+    const scheduleSync = (scope: string) => {
+      pendingScopes.add(scope);
+      if (syncTimer !== null) window.clearTimeout(syncTimer);
+      syncTimer = window.setTimeout(flushSync, 250);
+    };
+
+    const scheduleReconnect = () => {
+      if (disposed || denied || retryTimer !== null) return;
+      const delay = Math.min(30_000, 1000 * Math.pow(2, Math.min(attempt, 5)));
+      attempt += 1;
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        connect();
+      }, delay);
+    };
+
+    const connect = () => {
+      if (disposed || denied || socket || !navigator.onLine || document.hidden) return;
+      let current: WebSocket;
+      try {
+        current = new WebSocket(`${WS_BASE_URL}/ws/super-admin`, ["koma-auth", token]);
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+      socket = current;
+      current.onopen = () => {
+        if (socket !== current) return;
+        attempt = 0;
+        lastPong = Date.now();
+        pingTimer = window.setInterval(() => {
+          if (socket !== current) return;
+          if (Date.now() - lastPong > 75_000) {
+            current.close();
+            return;
+          }
+          if (current.readyState === WebSocket.OPEN) current.send("ping");
+        }, 30_000);
+      };
+      current.onmessage = event => {
+        if (socket !== current) return;
+        try {
+          const data = JSON.parse(event.data) as { type?: string; scope?: string };
+          if (data.type === "pong" || data.type === "central_ready") {
+            lastPong = Date.now();
+            return;
+          }
+          if (data.type === "central_sync") {
+            scheduleSync(data.scope || "all");
+          }
+        } catch {
+          // Ignore malformed control messages
+        }
+      };
+      current.onclose = event => {
+        if (socket !== current) return;
+        socket = null;
+        if (pingTimer !== null) {
+          window.clearInterval(pingTimer);
+          pingTimer = null;
+        }
+        if (event.code === 1008) {
+          denied = true;
+          return;
+        }
+        scheduleReconnect();
+      };
+      current.onerror = () => {
+        current.close();
+      };
+    };
+
+    const onVisibilityOrOnline = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) connect();
+    };
+
+    connect();
+    document.addEventListener("visibilitychange", onVisibilityOrOnline);
+    window.addEventListener("online", onVisibilityOrOnline);
+
+    return () => {
+      disposed = true;
+      if (syncTimer !== null) window.clearTimeout(syncTimer);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      if (pingTimer !== null) window.clearInterval(pingTimer);
+      document.removeEventListener("visibilitychange", onVisibilityOrOnline);
+      window.removeEventListener("online", onVisibilityOrOnline);
+      const old = socket;
+      socket = null;
+      old?.close();
     };
   }, []);
 
@@ -689,6 +884,8 @@ export default function SuperAdminPanel() {
               onToggleStatus={handleToggleTenantStatus}
               globalSearch={globalSearch}
               runtimeHealth={runtimeHealth}
+              preloadedQueue={queueSnapshot}
+              onQueueRefresh={fetchOverviewQueue}
             />
           )}
           {activeTab === "restaurants" && (
@@ -710,6 +907,7 @@ export default function SuperAdminPanel() {
               initialSelectedTenantId={selectedTenantIdShortcut}
               onSelectTenantHandled={() => setSelectedTenantIdShortcut(null)}
               hideHubHeader
+              preloadedAttention={attentionSnapshot}
             />
           )}
           {activeTab === "commercial" && (
@@ -730,6 +928,7 @@ export default function SuperAdminPanel() {
               globalSearch={globalSearch}
               activeView={operationsView}
               onChangeView={setOperationsView}
+              preloadedDevices={devicesSnapshot}
             />
           )}
           {activeTab === "finance" && (

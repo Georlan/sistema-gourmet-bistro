@@ -1,6 +1,6 @@
 import React from "react";
 import { AlertOctagon, Cpu } from "lucide-react";
-import { SuperAdminDevicesTab } from "./SuperAdminDevicesTab";
+import { SuperAdminDevicesTab, type ManagedDeviceRecord } from "./SuperAdminDevicesTab";
 import { SuperAdminIncidentCenterTab } from "./SuperAdminIncidentCenterTab";
 import type { Tenant } from "./superAdminTypes";
 
@@ -11,6 +11,7 @@ interface SuperAdminOperationsHubProps {
   globalSearch: string;
   activeView: OperationsHubView;
   onChangeView: (view: OperationsHubView) => void;
+  preloadedDevices?: { items: ManagedDeviceRecord[]; status: "loading" | "ready" | "error" };
 }
 
 export function SuperAdminOperationsHub({
@@ -18,6 +19,7 @@ export function SuperAdminOperationsHub({
   globalSearch,
   activeView,
   onChangeView,
+  preloadedDevices,
 }: SuperAdminOperationsHubProps) {
   return (
     <div className="space-y-5" id="superadmin-operations-hub">
@@ -64,7 +66,7 @@ export function SuperAdminOperationsHub({
       </div>
 
       {activeView === "devices" ? (
-        <SuperAdminDevicesTab tenants={tenants} globalSearch={globalSearch} />
+        <SuperAdminDevicesTab tenants={tenants} globalSearch={globalSearch} preloadedDevices={preloadedDevices} />
       ) : (
         <SuperAdminIncidentCenterTab tenants={tenants} globalSearch={globalSearch} />
       )}
