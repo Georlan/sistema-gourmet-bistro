@@ -1,27 +1,29 @@
-import { parseBackendTimestamp } from "../utils/dateTime";
 import React, { useState } from "react";
 import {
-  Store,
-  ShoppingBag,
-  CreditCard,
-  Search,
-  ExternalLink,
-  RefreshCw,
   AlertTriangle,
-  ChevronRight,
   CheckCircle2,
+  ChevronRight,
+  CreditCard,
+  ExternalLink,
+  Plus,
+  RefreshCw,
+  Search,
+  ShoppingBag,
+  Store,
 } from "lucide-react";
+import { SUBSCRIPTION_PLANS } from "../config/subscriptionPlans";
+import { parseBackendTimestamp } from "../utils/dateTime";
+import { SuperAdminNewTenantModal } from "./SuperAdminNewTenantModal";
 import type { Tenant } from "./superAdminTypes";
-import {
-  SUBSCRIPTION_PLANS,
-} from "../config/subscriptionPlans";
 
 interface SuperAdminOverviewTabProps {
   tenants: Tenant[];
   tenantsAvailable?: boolean;
   isLoadingTenants: boolean;
   refreshTenants: () => void;
-  onNavigateToTab: (tab: "incidents" | "tenants" | "payments" | "billing" | "operations" | "audit" | "settings") => void;
+  onNavigateToTab: (
+    tab: "incidents" | "tenants" | "payments" | "billing" | "operations" | "audit" | "settings",
+  ) => void;
   onSelectTenantDetails?: (tenant: Tenant) => void;
   onToggleStatus: (id: string, currentStatus: "ACTIVE" | "SUSPENDED" | "PENDING") => Promise<boolean>;
   globalSearch: string;
@@ -50,213 +52,290 @@ export function SuperAdminOverviewTab({
   runtimeHealth,
 }: SuperAdminOverviewTabProps) {
   const [tableSearch, setTableSearch] = useState("");
+  const [showNewTenantModal, setShowNewTenantModal] = useState(false);
   const effectiveSearch = (globalSearch || tableSearch).toLowerCase().trim();
 
   const filteredTenants = tenants.filter(t =>
-    !effectiveSearch ||
-    t.name.toLowerCase().includes(effectiveSearch) ||
-    t.id.toLowerCase().includes(effectiveSearch) ||
-    Boolean(t.subdomain?.toLowerCase().includes(effectiveSearch)) ||
-    Boolean(t.plan?.toLowerCase().includes(effectiveSearch))
+    !effectiveSearch
+    || t.name.toLowerCase().includes(effectiveSearch)
+    || t.id.toLowerCase().includes(effectiveSearch)
+    || Boolean(t.subdomain?.toLowerCase().includes(effectiveSearch))
+    || Boolean(t.plan?.toLowerCase().includes(effectiveSearch)),
   );
 
   const activeCount = tenantsAvailable ? tenants.filter(t => t.status === "ACTIVE").length : null;
   const monthlyOrders = tenantsAvailable && tenants.every(t => t.monthlyOrders != null)
     ? tenants.reduce((sum, tenant) => sum + Number(tenant.monthlyOrders || 0), 0)
     : null;
-
   const connectedPayments = tenantsAvailable
     ? tenants.filter(tenant => tenant.onlinePaymentStatus === "connected").length
     : null;
 
   return (
     <div className="space-y-6">
-      <section aria-label="Indicadores operacionais" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-koma-card border border-[#1e293b] rounded-xl p-4">
+      <section aria-label="Indicadores operacionais" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-koma-muted">Restaurantes ativos</span>
-            <Store className="w-4 h-4 text-[#00b894]" />
+            <Store className="h-4 w-4" style={{ color: "var(--koma-accent-text)" }} aria-hidden="true" />
           </div>
-          <div className="mt-3 text-2xl font-bold text-koma-foreground">
+          <div className="sa-tabular font-display mt-3 text-2xl font-bold text-koma-foreground">
             {activeCount !== null ? activeCount : "—"}
           </div>
-          <p className="text-[11px] text-koma-subtle mt-1">
+          <p className="mt-1 text-[11px] text-koma-subtle">
             {tenantsAvailable ? `${tenants.length} tenant(s) na fonte cross-tenant` : "Fonte indisponível"}
           </p>
         </div>
 
-        <div className="bg-koma-card border border-[#1e293b] rounded-xl p-4">
+        <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-koma-muted">Pedidos no mês</span>
-            <ShoppingBag className="w-4 h-4 text-blue-400" />
+            <ShoppingBag className="h-4 w-4 text-koma-info-text" aria-hidden="true" />
           </div>
-          <div className="mt-3 text-2xl font-bold text-koma-foreground">
+          <div className="sa-tabular font-display mt-3 text-2xl font-bold text-koma-foreground">
             {monthlyOrders !== null ? monthlyOrders : "—"}
           </div>
-          <p className="text-[11px] text-koma-subtle mt-1">
+          <p className="mt-1 text-[11px] text-koma-subtle">
             {monthlyOrders !== null ? "Consolidado dos tenants retornados" : "Dados ainda não disponíveis"}
           </p>
         </div>
 
-        <button type="button" onClick={() => onNavigateToTab("billing")} className="rounded-xl border border-[#1e293b] bg-koma-card p-4 text-left hover:border-[#00b894]">
+        <button
+          type="button"
+          onClick={() => onNavigateToTab("billing")}
+          className="sa-focus-ring rounded-2xl border border-koma-border bg-koma-card p-4 text-left transition-colors hover:border-koma-border-strong"
+        >
           <span className="text-xs font-medium text-koma-muted">Financeiro KÔMA</span>
-          <strong className="mt-3 block text-xl text-koma-foreground">Recebimentos e custos</strong>
-          <span className="mt-1 block text-[11px] text-koma-subtle">Abrir apuração mensal e registrar despesas</span>
+          <strong className="font-display mt-3 block text-xl font-bold text-koma-foreground">
+            Recebimentos e custos
+          </strong>
+          <span className="mt-1 block text-[11px] text-koma-subtle">
+            Abrir apuração mensal e registrar despesas
+          </span>
         </button>
 
-        <div className="bg-koma-card border border-[#1e293b] rounded-xl p-4">
+        <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-koma-muted">Pagamentos online conectados</span>
-            <CreditCard className="w-4 h-4 text-koma-subtle" />
+            <CreditCard className="h-4 w-4 text-koma-subtle" aria-hidden="true" />
           </div>
-          <div className="mt-3 text-2xl font-bold text-koma-foreground">
+          <div className="sa-tabular font-display mt-3 text-2xl font-bold text-koma-foreground">
             {connectedPayments !== null ? connectedPayments : "—"}
           </div>
-          <p className="text-[11px] text-koma-subtle mt-1">
+          <p className="mt-1 text-[11px] text-koma-subtle">
             {connectedPayments !== null ? `${connectedPayments} conexão(ões) confirmada(s) pela fonte` : "Fonte indisponível"}
           </p>
         </div>
       </section>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 bg-koma-card border border-[#1e293b] rounded-xl p-5 shadow-sm space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1e293b]/60">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="space-y-4 rounded-2xl border border-koma-border bg-koma-card p-5 lg:col-span-2">
+          <div className="flex flex-col justify-between gap-3 border-b border-koma-border pb-3 sm:flex-row sm:items-center">
             <div>
-              <h2 className="text-base font-bold text-koma-foreground flex items-center gap-2">
-                <Store className="w-4 h-4 text-[#00b894]" />
+              <h2 className="font-display flex items-center gap-2 text-base font-bold text-koma-foreground">
+                <Store className="h-4 w-4" style={{ color: "var(--koma-accent-text)" }} aria-hidden="true" />
                 Restaurantes
-                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-zinc-800 text-koma-secondary">
+                <span className="sa-tabular rounded-full border border-koma-border bg-koma-raised px-2 py-0.5 text-xs font-semibold text-koma-secondary">
                   {tenantsAvailable ? filteredTenants.length : "—"}
                 </span>
               </h2>
-              <p className="text-xs text-koma-muted mt-0.5">Leitura cross-tenant com isolamento RLS por restaurante</p>
+              <p className="mt-0.5 text-xs text-koma-muted">
+                Leitura cross-tenant com criação rápida e atalhos operacionais
+              </p>
             </div>
 
-            <div className="flex items-center gap-2">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-koma-subtle" />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 sm:flex-none">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-koma-subtle" aria-hidden="true" />
                 <input
-                  type="text"
+                  type="search"
                   placeholder="Filtrar restaurantes..."
                   value={tableSearch}
                   onChange={e => setTableSearch(e.target.value)}
                   disabled={!tenantsAvailable}
-                  className="w-44 sm:w-56 bg-koma-page border border-zinc-800 rounded-lg pl-8 pr-3 py-1.5 text-xs text-koma-foreground placeholder:text-koma-subtle focus:outline-none focus:border-[#00b894] disabled:opacity-50"
+                  aria-label="Filtrar restaurantes"
+                  className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input pl-8 pr-3 text-xs text-koma-foreground placeholder:text-koma-subtle focus:border-koma-accent focus:outline-none disabled:opacity-50 sm:w-52"
                 />
               </div>
+
+              <button
+                type="button"
+                onClick={() => setShowNewTenantModal(true)}
+                className="sa-btn-primary text-xs"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Novo restaurante
+              </button>
+
               <button
                 type="button"
                 onClick={refreshTenants}
                 disabled={isLoadingTenants}
-                className="p-1.5 bg-koma-page border border-zinc-800 hover:border-zinc-700 rounded-lg text-koma-secondary hover:text-koma-foreground disabled:opacity-50"
+                className="sa-btn-secondary min-w-11 px-2.5"
                 title="Atualizar lista"
+                aria-label="Atualizar lista de restaurantes"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingTenants ? "animate-spin" : ""}`} />
+                <RefreshCw className={`h-4 w-4 ${isLoadingTenants ? "animate-spin" : ""}`} aria-hidden="true" />
               </button>
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+          <div className="sa-table-region" role="region" aria-label="Resumo rápido de restaurantes">
+            <table className="min-w-[640px] w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-zinc-800/80 text-koma-muted font-medium">
-                  <th className="py-2.5 px-3">Restaurante</th>
-                  <th className="py-2.5 px-3">Plano</th>
-                  <th className="py-2.5 px-3">Pagamento online</th>
-                  <th className="py-2.5 px-3">Última atividade</th>
-                  <th className="py-2.5 px-3 text-right">Ação</th>
+                <tr className="border-b border-koma-border font-medium text-koma-muted">
+                  <th className="px-3 py-2.5">Restaurante</th>
+                  <th className="px-3 py-2.5">Plano</th>
+                  <th className="px-3 py-2.5">Pagamento online</th>
+                  <th className="px-3 py-2.5">Última atividade</th>
+                  <th className="px-3 py-2.5 text-right">Ação</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-zinc-800/40">
+              <tbody className="divide-y divide-koma-border-subtle">
                 {!tenantsAvailable ? (
                   <tr>
                     <td colSpan={5} className="py-12 text-center text-koma-muted">
-                      <Store className="w-8 h-8 text-zinc-600 mx-auto mb-2" />
-                      <div className="font-semibold text-koma-foreground text-sm">Dados dos restaurantes indisponíveis</div>
-                      <p className="text-xs text-koma-subtle mt-1">A API cross-tenant não respondeu com uma fonte utilizável.</p>
+                      <Store className="mx-auto mb-2 h-8 w-8 text-koma-subtle" aria-hidden="true" />
+                      <div className="text-sm font-semibold text-koma-foreground">
+                        Dados dos restaurantes indisponíveis
+                      </div>
+                      <p className="mt-1 text-xs text-koma-subtle">
+                        A API cross-tenant não respondeu com uma fonte utilizável.
+                      </p>
                     </td>
                   </tr>
                 ) : filteredTenants.length === 0 ? (
-                  <tr><td colSpan={5} className="py-8 text-center text-koma-muted">Nenhum restaurante encontrado.</td></tr>
-                ) : filteredTenants.map(tenant => (
-                  <tr key={tenant.id} className="hover:bg-koma-page/50 transition-colors">
-                    <td className="py-3 px-3">
-                      <div className="font-semibold text-koma-foreground flex items-center gap-1.5">
-                        {tenant.name}
-                        {tenant.subdomain && (
-                          <a href={`/c/${tenant.subdomain}`} target="_blank" rel="noopener noreferrer" className="text-koma-subtle hover:text-[#00b894]">
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-koma-muted font-mono">#{tenant.id} {tenant.subdomain ? `• /c/${tenant.subdomain}` : ""}</div>
-                    </td>
-                    <td className="py-3 px-3 text-koma-secondary">{planLabel(tenant.plan)}</td>
-                    <td className="py-3 px-3">
-                      {tenant.onlinePaymentStatus === "connected" ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-400"><CheckCircle2 className="w-3 h-3" /> Conectado</span>
-                      ) : tenant.onlinePaymentStatus === "disconnected" ? (
-                        <span className="text-amber-400">Desconectado</span>
-                      ) : (
-                        <span className="text-koma-muted">Não disponível</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-3 text-koma-muted">{formatActivity(tenant.lastActivity)}</td>
-                    <td className="py-3 px-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onSelectTenantDetails ? onSelectTenantDetails(tenant) : onNavigateToTab("tenants")}
-                        className="px-2 py-1 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 rounded text-koma-secondary hover:text-koma-foreground"
-                      >
-                        Gerenciar
-                      </button>
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-koma-muted">
+                      Nenhum restaurante encontrado.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  filteredTenants.map(tenant => (
+                    <tr key={tenant.id} className="transition-colors hover:bg-koma-raised/50">
+                      <td className="px-3 py-3">
+                        <div className="flex items-center gap-1.5 font-semibold text-koma-foreground">
+                          <span>{tenant.name}</span>
+                          {tenant.subdomain && (
+                            <a
+                              href={`/c/${tenant.subdomain}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label={`Abrir cardápio de ${tenant.name}`}
+                              className="text-koma-subtle hover:text-koma-foreground"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                            </a>
+                          )}
+                        </div>
+                        <div className="sa-tabular font-mono text-[11px] text-koma-muted">
+                          #{tenant.id} {tenant.subdomain ? `· /c/${tenant.subdomain}` : ""}
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-koma-secondary">{planLabel(tenant.plan)}</td>
+                      <td className="px-3 py-3">
+                        {tenant.onlinePaymentStatus === "connected" ? (
+                          <span className="inline-flex items-center gap-1 text-koma-success-text">
+                            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> Conectado
+                          </span>
+                        ) : tenant.onlinePaymentStatus === "disconnected" ? (
+                          <span className="text-koma-warning-text">Desconectado</span>
+                        ) : (
+                          <span className="text-koma-muted">Não disponível</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-koma-muted">
+                        {formatActivity(tenant.lastActivity)}
+                      </td>
+                      <td className="px-3 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSelectTenantDetails
+                              ? onSelectTenantDetails(tenant)
+                              : onNavigateToTab("tenants")
+                          }
+                          className="sa-btn-secondary min-h-10 px-3 py-1.5 text-xs"
+                        >
+                          Gerenciar
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
 
-          <div className="pt-2 flex items-center justify-between text-xs text-koma-muted">
-            <span>{tenantsAvailable ? `${tenants.length} tenant(s) carregado(s)` : "Fonte indisponível"}</span>
-            <button type="button" onClick={() => onNavigateToTab("tenants")} className="font-medium text-[#00b894] hover:underline flex items-center gap-1">
-              Gestão completa <ChevronRight className="w-3.5 h-3.5" />
+          <div className="flex items-center justify-between pt-2 text-xs text-koma-muted">
+            <span className="sa-tabular">
+              {tenantsAvailable ? `${tenants.length} tenant(s) carregado(s)` : "Fonte indisponível"}
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigateToTab("tenants")}
+              className="flex min-h-10 items-center gap-1 font-semibold hover:underline"
+              style={{ color: "var(--koma-accent-text)" }}
+            >
+              Gestão completa <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>
 
         <div className="space-y-4">
-          <div className="bg-koma-card border border-[#1e293b] rounded-xl p-5 shadow-sm space-y-3">
-            <h3 className="text-sm font-bold text-koma-foreground flex items-center gap-2 pb-2 border-b border-[#1e293b]/60">
-              <AlertTriangle className="w-4 h-4 text-amber-400" />
+          <div className="space-y-3 rounded-2xl border border-koma-border bg-koma-card p-5">
+            <h3 className="font-display flex items-center gap-2 border-b border-koma-border pb-2 text-sm font-bold text-koma-foreground">
+              <AlertTriangle className="h-4 w-4 text-koma-warning-text" aria-hidden="true" />
               Central de Incidentes
             </h3>
-            <div className="py-3 space-y-2">
-              <p className="text-xs font-semibold text-koma-foreground">Diagnóstico operacional com fonte real</p>
-              <p className="text-[11px] text-koma-muted">Consulte falhas de impressão e outbox retornadas pelos endpoints de incidentes.</p>
-              <button type="button" onClick={() => onNavigateToTab("incidents")} className="w-full py-1.5 bg-koma-page hover:bg-zinc-800 border border-zinc-700 rounded-lg text-xs font-semibold text-koma-secondary flex items-center justify-center gap-1">
-                Abrir Central de Incidentes <ChevronRight className="w-3.5 h-3.5" />
+            <div className="space-y-2 py-2">
+              <p className="text-xs font-semibold text-koma-foreground">
+                Diagnóstico operacional com fonte real
+              </p>
+              <p className="text-[11px] text-koma-muted">
+                Consulte falhas de impressão e outbox retornadas pelos endpoints de incidentes.
+              </p>
+              <button
+                type="button"
+                onClick={() => onNavigateToTab("incidents")}
+                className="sa-btn-secondary w-full text-xs"
+              >
+                Abrir Central de Incidentes <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
           </div>
 
-          <div className="bg-koma-card border border-[#1e293b] rounded-xl p-5 shadow-sm space-y-3">
-            <h3 className="text-sm font-bold text-koma-foreground pb-2 border-b border-[#1e293b]/60">Serviços centrais</h3>
+          <div className="space-y-3 rounded-2xl border border-koma-border bg-koma-card p-5">
+            <h3 className="font-display border-b border-koma-border pb-2 text-sm font-bold text-koma-foreground">
+              Serviços centrais
+            </h3>
             <div className="space-y-2.5 text-xs">
               <div className="flex items-center justify-between">
                 <span className="text-koma-secondary">Backend API</span>
-                <span className={runtimeHealth?.status === "ok" ? "text-emerald-400" : "text-koma-muted"}>
+                <span className={runtimeHealth?.status === "ok" ? "font-semibold text-koma-success-text" : "text-koma-muted"}>
                   {runtimeHealth?.status === "ok" ? "Saudável" : "Não verificado"}
                 </span>
               </div>
-
             </div>
-            <button type="button" onClick={() => onNavigateToTab("operations")} className="w-full py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 rounded-lg text-xs font-semibold text-koma-secondary flex items-center justify-center gap-1">
-              Abrir Central de Operações <ChevronRight className="w-3.5 h-3.5" />
+            <button
+              type="button"
+              onClick={() => onNavigateToTab("operations")}
+              className="sa-btn-secondary w-full text-xs"
+            >
+              Abrir Central de Operações <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>
       </div>
+
+      {showNewTenantModal && (
+        <SuperAdminNewTenantModal
+          onClose={() => setShowNewTenantModal(false)}
+          onCreated={() => {
+            refreshTenants();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -16,6 +16,13 @@ from .super_admin_profile_onboarding import _parse_tenant_id
 router = APIRouter()
 
 
+def _validate_reason_text(value: str) -> str:
+    cleaned = value.strip()
+    if len(cleaned) < 3:
+        raise ValueError("Informe um motivo com pelo menos 3 caracteres.")
+    return cleaned
+
+
 class CapabilityUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["grant", "revoke", "baseline"]
@@ -24,10 +31,53 @@ class CapabilityUpdate(BaseModel):
     @field_validator("reason")
     @classmethod
     def clean_reason(cls, value: str) -> str:
-        value = value.strip()
-        if len(value) < 3:
-            raise ValueError("Informe um motivo com pelo menos 3 caracteres.")
-        return value
+        return _validate_reason_text(value)
+
+
+class CapabilityChangeItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    capability: str = Field(min_length=1, max_length=64)
+    mode: Literal["grant", "revoke", "baseline"]
+
+    @field_validator("capability")
+    @classmethod
+    def validate_capability(cls, value: str) -> str:
+        cleaned = value.strip()
+        if cleaned not in KNOWN_ENTITLEMENTS:
+            raise ValueError("Recurso desconhecido ou não administrável neste fluxo.")
+        return cleaned
+
+
+class CapabilityBatchUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    changes: list[CapabilityChangeItem] = Field(min_length=1, max_length=20)
+    reason: str = Field(min_length=3, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def clean_reason(cls, value: str) -> str:
+        return _validate_reason_text(value)
+
+
+def _apply_capability_mode(db, tenant_id: int, capability: str, mode: Literal["grant", "revoke", "baseline"]) -> None:
+    """Applies a single capability override change inside the active tenant transaction."""
+    row = db.query(RestauranteCapability).filter(
+        RestauranteCapability.restaurante_id == tenant_id,
+        RestauranteCapability.capability == capability,
+    ).one_or_none()
+    if mode == "baseline":
+        if row is not None:
+            db.delete(row)
+    elif row is None:
+        db.add(RestauranteCapability(
+            restaurante_id=tenant_id,
+            capability=capability,
+            enabled=mode == "grant",
+            source="manual",
+        ))
+    else:
+        row.enabled = mode == "grant"
+        row.source = "manual"
 
 
 def _snapshot(db, restaurant):
@@ -74,21 +124,7 @@ def update_capability(
             if restaurant is None:
                 raise HTTPException(404, "Restaurante não encontrado.")
             before = _snapshot(db, restaurant)
-            row = db.query(RestauranteCapability).filter(
-                RestauranteCapability.restaurante_id == tenant_id,
-                RestauranteCapability.capability == capability,
-            ).one_or_none()
-            if payload.mode == "baseline":
-                if row is not None:
-                    db.delete(row)
-            elif row is None:
-                db.add(RestauranteCapability(
-                    restaurante_id=tenant_id, capability=capability,
-                    enabled=payload.mode == "grant", source="manual",
-                ))
-            else:
-                row.enabled = payload.mode == "grant"
-                row.source = "manual"
+            _apply_capability_mode(db, tenant_id, capability, payload.mode)
             db.flush()
             after = _snapshot(db, restaurant)
             db.add(SuperAdminAuditLog(
@@ -96,6 +132,46 @@ def update_capability(
                 action="SUPERADMIN_CAPABILITY_UPDATE", reason=payload.reason,
                 before_data={"capability": capability, **before},
                 after_data={"capability": capability, "mode": payload.mode, **after},
+            ))
+            db.commit()
+            return after
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+@router.put("/restaurantes/{tenant_id}/capabilities")
+def update_capabilities_batch(
+    tenant_id: str, payload: CapabilityBatchUpdate,
+    admin: dict = Depends(get_current_admin),
+):
+    """Applies multiple capability changes atomically in a single audited transaction."""
+    tenant_id = _parse_tenant_id(tenant_id)
+    deduped_changes: dict[str, Literal["grant", "revoke", "baseline"]] = {}
+    for item in payload.changes:
+        deduped_changes[item.capability] = item.mode
+
+    db = SessionLocal()
+    try:
+        with tenant_session_scope(db, tenant_id):
+            restaurant = db.query(Restaurante).filter(Restaurante.id == tenant_id).with_for_update().one_or_none()
+            if restaurant is None:
+                raise HTTPException(404, "Restaurante não encontrado.")
+            before = _snapshot(db, restaurant)
+            for cap, mode in deduped_changes.items():
+                _apply_capability_mode(db, tenant_id, cap, mode)
+            db.flush()
+            after = _snapshot(db, restaurant)
+            changes_summary = [{"capability": cap, "mode": mode} for cap, mode in deduped_changes.items()]
+            db.add(SuperAdminAuditLog(
+                restaurante_id=tenant_id,
+                actor=str(admin["user"]),
+                action="SUPERADMIN_CAPABILITY_BATCH_UPDATE",
+                reason=payload.reason,
+                before_data={"changes": changes_summary, **before},
+                after_data={"changes": changes_summary, **after},
             ))
             db.commit()
             return after

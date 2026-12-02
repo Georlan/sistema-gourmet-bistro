@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Ban,
-  CalendarClock,
   CheckCircle2,
   ExternalLink,
   FileText,
@@ -10,10 +9,10 @@ import {
   Play,
   RefreshCw,
   ShieldAlert,
-  X,
 } from 'lucide-react';
 import { formatCurrency } from '../config/subscriptionPlans';
 import { superAdminErrorMessage, superAdminFetch } from './superAdminApi';
+import { SuperAdminDialog } from './SuperAdminDialog';
 
 type DatePair = {
   utc: string | null;
@@ -535,44 +534,27 @@ export function SuperAdminSubscriptionManagerModal({
   const sub = detail?.subscription;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Gerenciar assinatura #${restaurantId}`}
-      data-testid="super-admin-subscription-manager-modal"
+    <SuperAdminDialog
+      title={`Assinatura #${restaurantId} · ${detail?.restaurant.name || restaurantName || 'Restaurante'}`}
+      subtitle="Gestão Financeira · Fuso America/Fortaleza"
+      onClose={onClose}
+      busy={busy}
+      size="xl"
+      closeLabel="Fechar gerenciador de assinatura"
+      testId="super-admin-subscription-manager-modal"
+      headerExtra={(
+        <button
+          type="button"
+          disabled={loading || busy}
+          onClick={() => void loadDetail()}
+          className="sa-btn-secondary min-h-10 px-3 text-xs"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          Recarregar
+        </button>
+      )}
     >
-      <div className="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-koma-border bg-koma-card p-4 sm:p-6 text-koma-foreground shadow-2xl space-y-5">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-koma-border pb-3">
-          <div>
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-koma-muted">
-              <CalendarClock className="h-3.5 w-3.5" /> Gestão Financeira · Fuso America/Fortaleza
-            </span>
-            <h2 className="font-display text-lg font-bold text-koma-foreground">
-              Assinatura #{restaurantId} · {detail?.restaurant.name || restaurantName || 'Restaurante'}
-            </h2>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={loading || busy}
-              onClick={() => void loadDetail()}
-              className="min-h-10 inline-flex items-center gap-1.5 rounded-lg border border-koma-border bg-koma-page px-3 text-xs font-semibold cursor-pointer"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Recarregar
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onClose}
-              aria-label="Fechar gerenciador de assinatura"
-              className="min-h-10 min-w-10 inline-flex items-center justify-center rounded-lg border border-koma-border bg-koma-page text-koma-muted hover:text-koma-foreground cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
+      <div className="space-y-5 text-koma-foreground">
 
         {error && (
           <div role="alert" className="flex items-start gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-500">
@@ -626,10 +608,10 @@ export function SuperAdminSubscriptionManagerModal({
               <div className="rounded-xl border border-koma-border bg-koma-page p-3">
                 <span className="block text-koma-muted">Worker Automático</span>
                 <strong className="mt-1 block text-sm">
-                  {detail.workerReadiness.eligible ? 'Elegível agora' : 'Aguardando / Bloqueado'}
+                  {detail.workerReadiness?.eligible ? 'Elegível agora' : 'Aguardando / Bloqueado'}
                 </strong>
                 <span className="mt-0.5 block text-[11px] text-koma-muted break-all">
-                  {detail.workerReadiness.reason}
+                  {detail.workerReadiness?.reason || 'Não informado'}
                 </span>
               </div>
             </div>
@@ -1174,6 +1156,6 @@ export function SuperAdminSubscriptionManagerModal({
           </>
         )}
       </div>
-    </div>
+    </SuperAdminDialog>
   );
 }

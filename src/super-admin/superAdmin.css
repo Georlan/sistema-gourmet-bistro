@@ -1,0 +1,157 @@
+/* Fundação visual do Super Admin KÔMA
+ * Usa exclusivamente tokens --koma-* (komaFoundation.css) com suporte nativo a dark/light.
+ */
+
+.sa-shell {
+  min-height: 100dvh;
+  background-color: var(--koma-surface-page);
+  color: var(--koma-text-primary);
+  font-family: var(--koma-font-body);
+  accent-color: var(--koma-accent);
+  color-scheme: dark;
+}
+
+[data-koma-theme="light"] .sa-shell,
+.sa-shell[data-koma-theme="light"] {
+  color-scheme: light;
+}
+
+.sa-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  border-radius: 0.75rem;
+  background-color: var(--koma-action-bg);
+  color: var(--koma-action-text);
+  font-weight: 700;
+  border: 1px solid transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 0 rgba(8, 45, 32, 0.25);
+  transition: background-color 140ms ease, transform 90ms ease;
+}
+
+.sa-btn-primary:hover:not(:disabled) {
+  background-color: var(--koma-action-hover);
+}
+
+.sa-btn-primary:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.sa-btn-primary:focus-visible,
+.sa-btn-secondary:focus-visible,
+.sa-btn-danger:focus-visible,
+.sa-focus-ring:focus-visible {
+  outline: 2px solid var(--koma-focus-ring);
+  outline-offset: 2px;
+}
+
+.sa-btn-primary:disabled,
+.sa-btn-secondary:disabled,
+.sa-btn-danger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sa-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.875rem;
+  border-radius: 0.75rem;
+  background-color: var(--koma-surface-raised);
+  color: var(--koma-text-secondary);
+  border: 1px solid var(--koma-border-default);
+  font-weight: 600;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.sa-btn-secondary:hover:not(:disabled) {
+  border-color: var(--koma-border-strong);
+  color: var(--koma-text-primary);
+}
+
+.sa-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.875rem;
+  border-radius: 0.75rem;
+  background-color: var(--koma-danger-bg);
+  color: var(--koma-danger-text);
+  border: 1px solid var(--koma-danger-border);
+  font-weight: 700;
+  transition: background-color 140ms ease;
+}
+
+.sa-btn-danger:hover:not(:disabled) {
+  background-color: var(--koma-danger-hover);
+}
+
+/* Top-layer modal dialog nativo sem backdrop-blur e sem scroll chaining */
+dialog.sa-dialog {
+  padding: 0;
+  margin: auto;
+  max-width: min(94vw, 42rem);
+  width: 100%;
+  max-height: 92dvh;
+  border-radius: 1rem;
+  border: 1px solid var(--koma-border-default);
+  background-color: var(--koma-surface-dialog);
+  color: var(--koma-text-primary);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+dialog.sa-dialog[data-size="sm"] {
+  max-width: min(94vw, 30rem);
+}
+
+dialog.sa-dialog[data-size="md"] {
+  max-width: min(94vw, 40rem);
+}
+
+dialog.sa-dialog[data-size="lg"] {
+  max-width: min(94vw, 52rem);
+}
+
+dialog.sa-dialog[data-size="xl"] {
+  max-width: min(94vw, 64rem);
+}
+
+dialog.sa-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.sa-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.sa-dialog::backdrop {
+  background-color: var(--koma-surface-overlay);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Tabelas responsivas preservando semântica nativa table/row em todos os viewports */
+.sa-table-region {
+  container-type: inline-size;
+  overflow-x: auto;
+  max-inline-size: 100%;
+}
+
+.sa-table-region table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+}
+
+.sa-tabular {
+  font-variant-numeric: tabular-nums;
+}

@@ -77,9 +77,13 @@ export function SuperAdminWhatsAppPanel() {
       });
       const response = await superAdminFetch(`/api/super-admin/whatsapp/overview?${query.toString()}`);
       if (!response.ok) throw new Error(`Falha ao consultar WhatsApp (HTTP ${response.status}).`);
-      const payload: Overview = await response.json();
-      setData(payload);
-      setOffset(nextOffset);
+      const payload = (await response.json().catch(() => null)) as Overview | null;
+      if (payload && typeof payload === "object" && payload.sender && payload.page_totals && Array.isArray(payload.tenants)) {
+        setData(payload);
+        setOffset(nextOffset);
+      } else {
+        setData(null);
+      }
     } catch (err) {
       setError(superAdminErrorMessage(err));
     } finally {

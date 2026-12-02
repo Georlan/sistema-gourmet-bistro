@@ -1,15 +1,20 @@
-import { PasswordRecoveryHelp } from "../components/auth/PasswordRecoveryHelp";
 import React, { useEffect, useState } from "react";
-import { LockKeyhole, LogIn } from "lucide-react";
-const SuperAdminPanel = React.lazy(() => import("./SuperAdminPanel"));
+import { LockKeyhole, LogIn, Moon, Sun } from "lucide-react";
+import { KOMA_SYMBOL_ON_DARK_SRC, KOMA_SYMBOL_ON_LIGHT_SRC } from "../brand/komaBrand";
+import { PasswordRecoveryHelp } from "../components/auth/PasswordRecoveryHelp";
+import "./superAdmin.css";
 import {
   getSuperAdminToken,
   loginSuperAdmin,
   SUPER_ADMIN_AUTH_REQUIRED_EVENT,
   superAdminErrorMessage,
 } from "./superAdminApi";
+import { useSuperAdminTheme } from "./useSuperAdminTheme";
+
+const SuperAdminPanel = React.lazy(() => import("./SuperAdminPanel"));
 
 export function SuperAdminGate() {
+  const { theme, toggleTheme } = useSuperAdminTheme();
   const [isAuthenticated, setIsAuthenticated] = useState(() => Boolean(getSuperAdminToken()));
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -57,8 +62,13 @@ export function SuperAdminGate() {
     return (
       <React.Suspense
         fallback={
-          <main className="min-h-screen bg-koma-page text-koma-foreground flex items-center justify-center p-6">
-            <p role="status" className="text-sm text-koma-muted">Carregando painel SuperAdmin…</p>
+          <main
+            className="sa-shell flex items-center justify-center p-6"
+            data-koma-theme={theme}
+          >
+            <p role="status" className="text-sm text-koma-muted">
+              Carregando painel SuperAdmin…
+            </p>
           </main>
         }
       >
@@ -67,26 +77,42 @@ export function SuperAdminGate() {
     );
   }
 
+  const brandSrc = theme === "light" ? KOMA_SYMBOL_ON_LIGHT_SRC : KOMA_SYMBOL_ON_DARK_SRC;
+
   return (
     <main
-      className="min-h-screen bg-koma-page text-koma-foreground flex items-center justify-center p-6"
+      className="sa-shell flex items-center justify-center p-4 sm:p-6"
       id="superadmin-login"
       data-testid="superadmin-login"
+      data-koma-theme={theme}
     >
-      <section className="w-full max-w-md rounded-lg border border-[#1e293b] bg-koma-card p-7 shadow-2xl">
-        <div className="mb-6 flex items-center gap-3">
-          <div className="rounded-md bg-[#00b894] p-2 text-black">
-            <LockKeyhole className="h-5 w-5" aria-hidden="true" />
+      <section className="w-full max-w-md rounded-2xl border border-koma-border bg-koma-card p-6 shadow-xl sm:p-7">
+        <div className="mb-6 flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-koma-border bg-koma-raised">
+              <img src={brandSrc} alt="KÔMA" className="h-6 w-6 object-contain" />
+            </div>
+            <div>
+              <h1 className="font-display text-lg font-bold tracking-tight text-koma-foreground">
+                Acesso SuperAdmin
+              </h1>
+              <p className="text-xs text-koma-muted">Sessão restrita da operação KÔMA</p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-lg font-bold">Acesso SuperAdmin</h1>
-            <p className="text-xs text-koma-muted">Sessão restrita da operação Kôma</p>
-          </div>
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={theme === "dark" ? "Ativar modo claro" : "Ativar modo escuro"}
+            title={theme === "dark" ? "Modo claro" : "Modo escuro"}
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-koma-border bg-koma-raised text-koma-secondary transition-colors hover:border-koma-border-strong hover:text-koma-foreground"
+          >
+            {theme === "dark" ? <Sun className="h-4 w-4" aria-hidden="true" /> : <Moon className="h-4 w-4" aria-hidden="true" />}
+          </button>
         </div>
 
         <form className="space-y-4" onSubmit={handleSubmit}>
           <div>
-            <label className="mb-1 block text-xs font-semibold" htmlFor="superadmin-username">
+            <label className="mb-1.5 block text-xs font-semibold text-koma-secondary" htmlFor="superadmin-username">
               Usuário
             </label>
             <input
@@ -98,12 +124,12 @@ export function SuperAdminGate() {
               disabled={isSubmitting}
               value={username}
               onChange={event => updateUsername(event.target.value)}
-              className="w-full rounded border border-[#334155] bg-black/30 px-3 py-2 text-sm outline-none focus:border-[#00b894]"
+              className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 py-2 text-sm text-koma-foreground placeholder:text-koma-subtle focus:border-koma-accent focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold" htmlFor="superadmin-password">
+            <label className="mb-1.5 block text-xs font-semibold text-koma-secondary" htmlFor="superadmin-password">
               Senha
             </label>
             <input
@@ -115,23 +141,24 @@ export function SuperAdminGate() {
               disabled={isSubmitting}
               value={password}
               onChange={event => updatePassword(event.target.value)}
-              className="w-full rounded border border-[#334155] bg-black/30 px-3 py-2 text-sm outline-none focus:border-[#00b894]"
+              className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 py-2 text-sm text-koma-foreground placeholder:text-koma-subtle focus:border-koma-accent focus:outline-none"
             />
           </div>
 
           {error && (
-            <p className="rounded border border-red-800 bg-red-950/40 px-3 py-2 text-xs text-red-300" role="alert">
+            <p className="rounded-xl border border-koma-danger-border bg-koma-danger-bg px-3.5 py-2.5 text-xs font-medium text-koma-danger-text" role="alert">
               {error}
             </p>
           )}
 
           <PasswordRecoveryHelp />
+
           <button
             type="submit"
             disabled={isSubmitting || !username.trim() || !password}
-            className="flex w-full items-center justify-center gap-2 rounded bg-[#00b894] px-4 py-2.5 text-sm font-bold text-black disabled:cursor-not-allowed disabled:opacity-50"
+            className="sa-btn-primary w-full text-sm"
           >
-            <LogIn className="h-4 w-4" aria-hidden="true" />
+            {isSubmitting ? <LockKeyhole className="h-4 w-4" aria-hidden="true" /> : <LogIn className="h-4 w-4" aria-hidden="true" />}
             {isSubmitting ? "Autenticando..." : "Entrar"}
           </button>
         </form>

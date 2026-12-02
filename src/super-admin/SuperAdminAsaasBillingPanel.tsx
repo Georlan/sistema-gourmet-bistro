@@ -186,10 +186,15 @@ export function SuperAdminAsaasBillingPanel() {
         const body = await ovRes.json().catch(() => null);
         throw new Error(body?.detail || 'Não foi possível carregar assinaturas.');
       }
-      setOverview(await ovRes.json());
+      const ovData = await ovRes.json().catch(() => null);
+      if (ovData && typeof ovData === 'object' && ovData.asaas && Array.isArray(ovData.tenants)) {
+        setOverview(ovData);
+      } else {
+        setOverview(null);
+      }
       if (whRes.ok) {
-        const whBody = await whRes.json();
-        setWebhooks(whBody.events || []);
+        const whBody = await whRes.json().catch(() => null);
+        setWebhooks(Array.isArray(whBody?.events) ? whBody.events : []);
       }
     } catch (err) {
       setError(superAdminErrorMessage(err));
