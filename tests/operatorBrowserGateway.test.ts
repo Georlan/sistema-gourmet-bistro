@@ -33,7 +33,7 @@ test('fixed upstream: only auth cookie, no caller authorization, no broad cookie
       assert.equal(init.headers.get('Cookie'), testCookie);
       assert.equal(init.headers.get('Authorization'), null);
       assert.equal(init.headers.get('X-Koma-Operator-Edge'), 'qa-only');
-      assert.equal(init.redirect, 'error');
+      assert.equal(init.redirect, 'manual');
       assert.equal(await init.body.text(), '{}');
       const headers = new Headers({ 'Content-Type': 'application/json' });
       headers.append('Set-Cookie', testCookie + '; Path=/; Secure; HttpOnly; SameSite=Lax');
@@ -47,6 +47,24 @@ test('fixed upstream: only auth cookie, no caller authorization, no broad cookie
   assert.equal(await resp.text(), '{"kind":"login"}');
 });
 
+
+test('upstream redirect is rejected without following it or forwarding its headers', async () => {
+  let calls = 0;
+  const response = await forwardOperatorBrowser(request(), {
+    ...config,
+    upstream: async (_url, init) => {
+      calls++;
+      assert.equal(init.redirect, 'manual');
+      return new Response(null, { status: 307, headers: {
+        Location: 'https://outside.example.test',
+      } });
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(response.status, 502);
+  assert.equal(response.headers.get('Location'), null);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+});
 
 test('Pages worker leaves production unarmed and refuses preview that points at production', async () => {
   const settings = {
