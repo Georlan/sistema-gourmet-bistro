@@ -236,7 +236,7 @@ export default function SuperAdminPanel() {
 
   useEffect(() => {
     const q = globalSearch.trim();
-    if (q.length < 2) {
+    if (q.length < 2 && !/^\d$/.test(q)) {
       setSearchResults(null);
       setSearchLoading(false);
       return;
@@ -446,7 +446,7 @@ export default function SuperAdminPanel() {
             />
           </div>
 
-          {searchFocused && globalSearch.trim().length >= 2 && (
+          {searchFocused && (globalSearch.trim().length >= 2 || /^\d$/.test(globalSearch.trim())) && (
             <div
               className="absolute left-0 right-0 top-full z-40 mt-1.5 max-h-80 overflow-y-auto rounded-2xl border border-koma-border bg-koma-dialog p-3 text-xs shadow-2xl"
               role="region"

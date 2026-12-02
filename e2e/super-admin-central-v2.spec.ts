@@ -709,3 +709,24 @@ test('agentes protocolo v1 mantêm leitura e explicam indisponibilidade dos coma
   await expect(tab.getByText(/2026\.10\.05\.1 \(p1\)/)).toBeVisible();
   expect(state.commandCalls).toHaveLength(0);
 });
+
+test('busca global aceita ID numérico de um dígito com resultado e retorno visível', async ({ page }) => {
+  const state = { ackCalls: [], resolveCalls: [], commandCalls: [], leadFilterSeen: [] };
+  await installCentralV2Mocks(page, state);
+  const queries: string[] = [];
+  await page.route('**/api/super-admin/search?*', route => {
+    const query = new URL(route.request().url()).searchParams.get('q') || '';
+    queries.push(query);
+    return route.fulfill({ json: { tenants: [{ id: '8', name: 'Restaurante QA ID curto' }], devices: [], incidents: [] } });
+  });
+  await page.goto('/super-admin');
+  const search = page.getByRole('searchbox', { name: 'Busca global' });
+  await search.fill('8');
+  await search.press('Enter');
+  const results = page.getByTestId('global-search-results');
+  await expect(results.getByRole('button', { name: /Restaurante QA ID curto/ })).toBeVisible();
+  expect(queries).toContain('8');
+  await search.fill('a');
+  await expect(results).toBeHidden();
+  expect(queries).not.toContain('a');
+});
