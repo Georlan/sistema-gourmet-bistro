@@ -125,216 +125,247 @@ export function SuperAdminOverviewTab({
 
   return (
     <div className="space-y-4">
-      <section
-        aria-label="O que exige ação hoje"
-        className="sa-surface p-4"
-        data-testid="overview-action-queue"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-koma-border pb-3">
-          <div>
-            <h2 className="font-display flex items-center gap-2 text-base font-bold text-koma-foreground">
-              <ListChecks className="h-4 w-4 text-koma-accent" aria-hidden="true" />
-              O que exige ação hoje
-            </h2>
-            <p className="mt-0.5 text-xs text-koma-muted">
-              {includeTest
-                ? "Mostrando pendências reais e contas de teste."
-                : "Apenas pendências de clientes reais (contas de teste ocultas)."}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIncludeTest(prev => !prev)}
-              aria-pressed={includeTest}
-              className={`sa-focus-ring min-h-10 rounded-lg border px-3 text-xs font-semibold transition-colors ${
-                includeTest
-                  ? "border-koma-warning-border bg-koma-warning-bg text-koma-warning-text"
-                  : "border-koma-border bg-koma-page text-koma-muted hover:text-koma-foreground"
-              }`}
-            >
-              {includeTest ? `Incluindo testes (${testCount})` : `Somente reais (${testCount} teste ocultos)`}
-            </button>
-            <button
-              type="button"
-              onClick={() => void loadActionQueue()}
-              disabled={queueState === "loading"}
-              className="sa-btn-secondary min-h-10 px-3 text-xs"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${queueState === "loading" ? "animate-spin" : ""}`} aria-hidden="true" />
-              Atualizar fila
-            </button>
-          </div>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-koma-border bg-koma-panel px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIncludeTest(prev => !prev)}
+            aria-pressed={includeTest}
+            className={`sa-focus-ring min-h-10 rounded-xl border px-3 text-xs font-bold transition-colors ${
+              includeTest
+                ? "border-koma-warning-border bg-koma-warning-bg text-koma-warning-text"
+                : "border-transparent"
+            }`}
+            style={
+              !includeTest
+                ? {
+                    backgroundColor: "var(--kc-chrome-selected)",
+                    color: "var(--kc-chrome-on-selected)",
+                  }
+                : undefined
+            }
+          >
+            {includeTest ? `Incluindo testes (${testCount})` : `Somente reais (${testCount} teste ocultos)`}
+          </button>
 
-        <div className="mt-2">
-          {queueState === "loading" ? (
-            <p role="status" className="py-3 text-xs text-koma-muted">Consultando pendências reais do dia…</p>
-          ) : queueState === "unavailable" ? (
-            <div className="rounded-lg border border-koma-border bg-koma-page p-3 text-xs text-koma-muted">
-              Fila de ações do dia indisponível no backend atual; utilize os atalhos de Suporte, Dispositivos e Financeiro abaixo.
-            </div>
-          ) : actionQueue.length === 0 ? (
-            <div className="rounded-lg border border-koma-success-border bg-koma-success-bg px-3.5 py-2.5 text-xs font-medium text-koma-success-text">
-              Nenhuma pendência crítica detectada na fila do dia.
-            </div>
-          ) : (
-            <div className="divide-y divide-koma-border-subtle">
-              {actionQueue.slice(0, 6).map(item => (
-                <div
-                  key={item.id}
-                  className={`flex items-center justify-between gap-3 py-2.5 pl-3 text-xs border-l-2 ${
-                    item.severity === "critical"
-                      ? "border-l-rose-400"
-                      : item.severity === "high"
-                        ? "border-l-amber-400"
-                        : "border-l-koma-border-strong"
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <p className="font-semibold text-koma-foreground">{item.title}</p>
-                    <p className="mt-0.5 text-koma-muted">{item.detail}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateToTab(mapQueueTarget(item))}
-                    className="sa-btn-secondary min-h-9 shrink-0 px-2.5 py-1 text-xs"
-                  >
-                    {(item as { actionLabel?: string }).actionLabel || item.cta_label || "Abrir"}
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
-
-      <section aria-label="Indicadores operacionais" className="sa-kpi-strip">
-        <div className="sa-kpi-cell">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-koma-muted">
-              {includeTest ? "Restaurantes ativos (todos)" : "Clientes reais"}
-            </span>
-            <Store className="h-4 w-4 text-koma-accent" aria-hidden="true" />
-          </div>
-          <div className="sa-tabular font-display mt-1.5 text-2xl font-bold text-koma-foreground">
-            {includeTest ? (activeCount ?? "—") : (realCount ?? "—")}
-          </div>
-          <p className="mt-0.5 text-[11px] text-koma-subtle">
-            {tenantsAvailable
-              ? `${operatingRealCount ?? 0} operando de verdade · ${(realCount ?? 0) - (operatingRealCount ?? 0)} sem operação`
-              : "Consultando…"}
-          </p>
-        </div>
-
-        <div className="sa-kpi-cell">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-koma-muted">Pedidos no mês</span>
-            <ShoppingBag className="h-4 w-4 text-koma-info-text" aria-hidden="true" />
-          </div>
-          <div className="sa-tabular font-display mt-1.5 text-2xl font-bold text-koma-foreground">
-            {monthlyOrders !== null ? monthlyOrders : "—"}
-          </div>
-          <p className="mt-0.5 text-[11px] text-koma-subtle">
-            {monthlyOrders !== null
-              ? includeTest
-                ? "Total do mês (incluindo testes)"
-                : "Apenas contas reais"
-              : "Consultando…"}
-          </p>
+          <button
+            type="button"
+            onClick={() => void loadActionQueue()}
+            disabled={queueState === "loading"}
+            className="sa-btn-secondary min-h-10 px-3 text-xs"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${queueState === "loading" ? "animate-spin" : ""}`} aria-hidden="true" />
+            Atualizar fila
+          </button>
         </div>
 
         <button
           type="button"
-          onClick={() => onNavigateToTab("billing")}
-          className="sa-focus-ring sa-kpi-cell text-left transition-colors hover:bg-koma-raised"
+          onClick={() => setShowNewTenantModal(true)}
+          className="sa-btn-primary text-xs"
         >
-          <span className="text-xs font-medium text-koma-muted">Financeiro KÔMA</span>
-          <strong className="font-display mt-1.5 block text-lg font-bold text-koma-foreground">
-            Cobranças e caixa
-          </strong>
-          <span className="mt-0.5 block text-[11px] text-koma-subtle">
-            Vencimentos, assinaturas e custos reais
-          </span>
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          Novo restaurante
         </button>
+      </div>
 
-        <div className="sa-kpi-cell">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-koma-muted">Pagamentos online</span>
-            <CreditCard className="h-4 w-4 text-koma-subtle" aria-hidden="true" />
-          </div>
-          <div className="sa-tabular font-display mt-1.5 text-2xl font-bold text-koma-foreground">
-            {connectedPayments !== null ? connectedPayments : "—"}
-          </div>
-          <p className="mt-0.5 text-[11px] text-koma-subtle">
-            {connectedPayments !== null ? `${connectedPayments} loja(s) com recebedor ativo` : "Consultando…"}
-          </p>
-        </div>
-      </section>
-
-      <section className="sa-surface space-y-3 p-4">
-          <div className="flex flex-col justify-between gap-3 border-b border-koma-border pb-3 sm:flex-row sm:items-center">
-            <div>
-              <h2 className="font-display flex items-center gap-2 text-base font-bold text-koma-foreground">
-                <Store className="h-4 w-4" style={{ color: "var(--koma-accent-text)" }} aria-hidden="true" />
-                {includeTest ? "Contas carregadas" : "Clientes reais em foco"}
-                <span className="sa-tabular rounded-full border border-koma-border bg-koma-raised px-2 py-0.5 text-xs font-semibold text-koma-secondary">
-                  {tenantsAvailable ? visibleTenants.length : "—"}
-                </span>
-              </h2>
-              <p className="mt-0.5 text-xs text-koma-muted">
-                Acesso direto sem duplicar a tabela completa — gerencie todos em Restaurantes.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onNavigateToTab("tenants")}
-                className="sa-btn-secondary text-xs"
-              >
-                Ver todos em Restaurantes <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowNewTenantModal(true)}
-                className="sa-btn-primary text-xs"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                Novo restaurante
-              </button>
-            </div>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <section
+          aria-label="O que exige ação hoje"
+          className="sa-board-col"
+          data-testid="overview-action-queue"
+        >
+          <div className="sa-board-col__header">
+            <h2 className="font-display flex items-center gap-2 text-sm font-bold text-koma-foreground">
+              <ListChecks className="h-4 w-4 text-koma-accent" aria-hidden="true" />
+              O que exige ação hoje
+            </h2>
+            <span className="sa-tabular text-sm font-bold text-koma-foreground">
+              {queueState === "ready" ? actionQueue.length : "—"}
+            </span>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {!tenantsAvailable ? (
-              <p className="py-6 text-xs text-koma-muted">Carregando clientes…</p>
-            ) : visibleTenants.slice(0, 6).map(tenant => (
-              <button
-                key={tenant.id}
-                type="button"
-                onClick={() =>
-                  onSelectTenantDetails
-                    ? onSelectTenantDetails(tenant)
-                    : onNavigateToTab("tenants")
-                }
-                className="sa-focus-ring flex items-center justify-between gap-3 rounded-xl border border-koma-border bg-koma-page p-3.5 text-left transition-colors hover:border-koma-border-strong"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-bold text-koma-foreground">
-                    #{tenant.id} · {tenant.name}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-koma-muted">
-                    {tenant.operationalStage === "operating" ? "Operando" : tenant.operationalStage === "paused" ? "Pausado" : "Sem operação"}
-                    {" · "}
-                    {tenant.plan}
-                  </p>
+          <div className="sa-board-col__body">
+            {queueState === "loading" ? (
+              <p role="status" className="py-4 text-center text-xs text-koma-muted">Consultando pendências reais do dia…</p>
+            ) : queueState === "unavailable" ? (
+              <div className="sa-ticket-card text-xs text-koma-muted">
+                Fila de ações do dia indisponível no backend atual; utilize os atalhos de Operação e Financeiro.
+              </div>
+            ) : actionQueue.length === 0 ? (
+              <div className="sa-ticket-card border-koma-success-border bg-koma-success-bg text-xs font-medium text-koma-success-text">
+                Nenhuma pendência crítica detectada na fila do dia.
+              </div>
+            ) : (
+              actionQueue.slice(0, 6).map(item => (
+                <div key={item.id} className="sa-ticket-card space-y-2.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-bold text-koma-foreground">{item.title}</p>
+                      <p className="mt-1 text-koma-secondary">{item.detail}</p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                        item.severity === "critical"
+                          ? "bg-koma-danger-bg text-koma-danger-text"
+                          : item.severity === "high"
+                            ? "bg-koma-warning-bg text-koma-warning-text"
+                            : "bg-koma-raised text-koma-muted"
+                      }`}
+                    >
+                      {item.severity === "critical" ? "Crítico" : item.severity === "high" ? "Atenção" : "Aviso"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateToTab(mapQueueTarget(item))}
+                    className="sa-btn-primary min-h-9 w-full text-xs"
+                  >
+                    {(item as { actionLabel?: string }).actionLabel || item.cta_label || "Abrir"}
+                  </button>
                 </div>
-                <ChevronRight className="h-4 w-4 shrink-0 text-koma-subtle" aria-hidden="true" />
-              </button>
-            ))}
+              ))
+            )}
           </div>
-      </section>
+        </section>
+
+        <section aria-label={includeTest ? "Contas carregadas" : "Clientes reais em foco"} className="sa-board-col">
+          <div className="sa-board-col__header">
+            <h2 className="font-display flex items-center gap-2 text-sm font-bold text-koma-foreground">
+              <Store className="h-4 w-4 text-koma-accent" aria-hidden="true" />
+              {includeTest ? "Contas carregadas" : "Clientes reais"}
+            </h2>
+            <span className="sa-tabular text-sm font-bold text-koma-foreground">
+              {tenantsAvailable ? visibleTenants.length : "—"}
+            </span>
+          </div>
+
+          <div className="sa-board-col__body">
+            {!tenantsAvailable ? (
+              <p className="py-4 text-center text-xs text-koma-muted">Carregando clientes…</p>
+            ) : visibleTenants.slice(0, 6).map(tenant => (
+              <div key={tenant.id} className="sa-ticket-card space-y-2.5">
+                <div className="flex items-start gap-3">
+                  <div className="sa-ticket-badge shrink-0">
+                    <span className="block text-[10px] font-semibold text-koma-muted">ID</span>
+                    <strong className="sa-tabular font-display text-sm font-bold text-koma-foreground">
+                      {String(tenant.id).padStart(2, "0")}
+                    </strong>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="truncate text-sm font-bold text-koma-foreground">{tenant.name}</p>
+                      <span className="sa-tabular shrink-0 text-xs font-bold text-koma-foreground">
+                        {tenant.monthlyOrders ?? 0} ped/mês
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-koma-muted">
+                      {tenant.operationalStage === "operating" ? "Operando" : tenant.operationalStage === "paused" ? "Pausado" : "Sem operação"}
+                      {" · "}
+                      {tenant.plan}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSelectTenantDetails
+                      ? onSelectTenantDetails(tenant)
+                      : onNavigateToTab("tenants")
+                  }
+                  className="sa-btn-primary min-h-9 w-full text-xs"
+                >
+                  Abrir 360°
+                </button>
+              </div>
+            ))}
+
+            <button
+              type="button"
+              onClick={() => onNavigateToTab("tenants")}
+              className="sa-btn-secondary min-h-9 w-full text-xs"
+            >
+              Ver todos em Restaurantes <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </section>
+
+        <section aria-label="Indicadores operacionais" className="sa-board-col">
+          <div className="sa-board-col__header">
+            <h2 className="font-display flex items-center gap-2 text-sm font-bold text-koma-foreground">
+              <ShoppingBag className="h-4 w-4 text-koma-accent" aria-hidden="true" />
+              Resumo & Financeiro
+            </h2>
+            <span className="sa-tabular text-xs font-semibold text-koma-muted">
+              {includeTest ? "Base total" : "Somente reais"}
+            </span>
+          </div>
+
+          <div className="sa-board-col__body">
+            <div className="sa-ticket-card flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium text-koma-muted">
+                  {includeTest ? "Restaurantes ativos (todos)" : "Clientes reais"}
+                </p>
+                <p className="mt-0.5 text-[11px] text-koma-subtle">
+                  {tenantsAvailable
+                    ? `${operatingRealCount ?? 0} operando de verdade · ${(realCount ?? 0) - (operatingRealCount ?? 0)} sem operação`
+                    : "Consultando…"}
+                </p>
+              </div>
+              <strong className="sa-tabular font-display text-2xl font-bold text-koma-foreground">
+                {includeTest ? (activeCount ?? "—") : (realCount ?? "—")}
+              </strong>
+            </div>
+
+            <div className="sa-ticket-card flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium text-koma-muted">Pedidos no mês</p>
+                <p className="mt-0.5 text-[11px] text-koma-subtle">
+                  {monthlyOrders !== null
+                    ? includeTest
+                      ? "Total do mês (incluindo testes)"
+                      : "Apenas contas reais"
+                    : "Consultando…"}
+                </p>
+              </div>
+              <strong className="sa-tabular font-display text-2xl font-bold text-koma-foreground">
+                {monthlyOrders !== null ? monthlyOrders : "—"}
+              </strong>
+            </div>
+
+            <div className="sa-ticket-card flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium text-koma-muted">Pagamentos online</p>
+                <p className="mt-0.5 text-[11px] text-koma-subtle">
+                  {connectedPayments !== null ? `${connectedPayments} loja(s) com recebedor ativo` : "Consultando…"}
+                </p>
+              </div>
+              <strong className="sa-tabular font-display text-2xl font-bold text-koma-foreground">
+                {connectedPayments !== null ? connectedPayments : "—"}
+              </strong>
+            </div>
+
+            <div className="sa-ticket-card space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-medium text-koma-muted">Financeiro KÔMA</p>
+                  <p className="font-display text-base font-bold text-koma-foreground">Cobranças e caixa</p>
+                  <p className="text-[11px] text-koma-subtle">Vencimentos, assinaturas e custos reais</p>
+                </div>
+                <CreditCard className="h-5 w-5 text-koma-accent" aria-hidden="true" />
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateToTab("billing")}
+                className="sa-btn-primary min-h-9 w-full text-xs"
+              >
+                Abrir Financeiro KÔMA
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
 
       {showNewTenantModal && (
         <SuperAdminNewTenantModal
