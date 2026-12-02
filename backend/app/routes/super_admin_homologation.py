@@ -1,4 +1,5 @@
 from __future__ import annotations
+from ..services.super_admin_rbac import require_super_admin_permission
 
 import os
 from typing import Any
@@ -123,7 +124,7 @@ def _resolve_active_provider() -> str:
 @router.get("/readiness")
 def get_homologation_readiness(
     request: Request,
-    admin=Depends(get_current_admin),
+    admin=Depends(require_super_admin_permission("platform:health:read")),
 ) -> dict[str, object]:
     """Return non-sensitive operational readiness aligned with the active SaaS billing provider."""
     _ = admin

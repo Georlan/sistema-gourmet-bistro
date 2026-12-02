@@ -104,7 +104,7 @@ def _parse_tenant_id(tenant_id: str) -> int:
 def start_support_session(
     tenant_id: str,
     payload: SupportSessionStartRequest,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("support:manage")),
 ):
     """Inicia uma sessão de suporte administrativo temporária e auditada no tenant.
 
@@ -225,7 +225,7 @@ def start_support_session(
 def end_support_session(
     tenant_id: str,
     payload: SupportSessionEndRequest = SupportSessionEndRequest(),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("support:manage")),
 ):
     """Encerra as sessões de suporte ativas de um restaurante pelo Super Admin."""
     target_tenant_id = _parse_tenant_id(tenant_id)
@@ -288,7 +288,7 @@ def end_support_session(
 @router.get("/{tenant_id}/active")
 def get_active_support_session(
     tenant_id: str,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("support:read")),
 ):
     """Consulta se há sessão de suporte ativa para o restaurante."""
     target_tenant_id = _parse_tenant_id(tenant_id)
@@ -395,7 +395,7 @@ def end_current_support_session(
 def list_tenant_support_feedbacks(
     tenant_id: str,
     limit: int = Query(default=20, ge=1, le=50),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("support:read")),
 ):
     """Lista chamados recentes de Ajuda e feedback de um restaurante (somente leitura)."""
     _ = admin
@@ -447,7 +447,7 @@ def list_support_investigations(
     status_filter: Optional[str] = Query(default=None, alias="status"),
     severity: Optional[str] = Query(default=None),
     limit: int = Query(default=30, ge=1, le=100),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("support:read")),
 ):
     """Lista investigações de suporte duráveis para triagem do fundador e agentes."""
     _ = admin
@@ -477,7 +477,7 @@ def list_support_investigations(
 @router.get("/investigations/{investigation_id}")
 def get_support_investigation_bundle(
     investigation_id: str,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("support:read")),
 ):
     """Retorna o pacote estruturado da investigação para ops:triage e agentes."""
     _ = admin
@@ -495,7 +495,7 @@ def get_support_investigation_bundle(
 def submit_support_investigation_result(
     investigation_id: str,
     payload: InvestigationAgentResultInput,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("support:manage")),
 ):
     """Registra resultado estruturado de um executor de agente com limite de tentativas."""
     _ = admin

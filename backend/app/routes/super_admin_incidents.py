@@ -68,7 +68,7 @@ def list_incidents(
     tenant_id: Optional[int] = Query(None, description="Filtrar por ID do restaurante"),
     source: Optional[str] = Query(None, description="Filtrar por origem (outbox, mercado_pago, impressao, acesso, tenant)"),
     severity: Optional[str] = Query(None, description="Filtrar por severidade (critical, high, medium, low, info)"),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("incidents:read")),
 ):
     """Diagnostica e lista incidentes operacionais reais do KÔMA."""
     if source and source not in [s.value for s in IncidentSource]:
@@ -126,7 +126,7 @@ def _attention_item(tenant_id, snapshot, incidents, unavailable_sources):
 
 
 @router.get("/attention")
-def get_operational_attention(admin: dict = Depends(get_current_admin)):
+def get_operational_attention(admin: dict = Depends(require_super_admin_permission("incidents:read"))):
     """Consolida blockers e incidentes existentes; GET sem mutações ou polling."""
     from .onboarding import _build_onboarding_status
 
@@ -163,7 +163,7 @@ def get_operational_attention(admin: dict = Depends(get_current_admin)):
 @router.get("/summary", response_model=IncidentSummaryResponse)
 def get_incidents_summary(
     tenant_id: Optional[int] = Query(None),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("incidents:read")),
 ):
     """Retorna contadores consolidados de incidentes por severidade e origem."""
     db = SessionLocal()
@@ -192,7 +192,7 @@ def get_incidents_summary(
 @router.post("/action")
 def perform_incident_action(
     payload: IncidentActionRequest,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("playbooks:execute")),
 ):
     """Executa ação corretiva canônica auditada sobre um incidente operacional."""
     operator = str(admin.get("user") or "superadmin")

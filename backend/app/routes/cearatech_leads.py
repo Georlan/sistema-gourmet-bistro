@@ -1,8 +1,9 @@
 """
 Rotas para captação de leads e operação comercial do Siará Tech Summit 2026.
 """
-
 from __future__ import annotations
+
+from ..services.super_admin_rbac import require_super_admin_permission
 
 import datetime
 import hashlib
@@ -323,7 +324,7 @@ def list_cearatech_leads(
     search: Optional[str] = Query(default=None, max_length=120),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("commercial:read")),
     db: Session = Depends(get_db),
 ):
     del admin
@@ -400,7 +401,7 @@ def list_cearatech_leads(
 @router.get("/cearatech/{lead_id}", include_in_schema=False, summary="Detalhar lead comercial (Super Admin)")
 def get_cearatech_lead(
     lead_id: int,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("commercial:read")),
     db: Session = Depends(get_db),
 ):
     del admin
@@ -415,7 +416,7 @@ def get_cearatech_lead(
 def update_cearatech_lead(
     lead_id: int,
     payload: CearaTechLeadUpdate,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("commercial:manage")),
     db: Session = Depends(get_db),
 ):
     lead = (
@@ -467,7 +468,7 @@ def update_cearatech_lead(
 @router.post("/cearatech/print", include_in_schema=False, summary="Disparar impressão da ficha promocional (1, 20, 30, 50 cópias)")
 def print_cearatech_promo(
     req: PrintPromoRequest,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("commercial:manage")),
 ):
     """
     Mantido como fallback operacional. A apresentação principal pode usar o QR

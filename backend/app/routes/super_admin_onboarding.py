@@ -1,3 +1,4 @@
+from ..services.super_admin_rbac import require_super_admin_permission
 import datetime
 import hashlib
 import logging
@@ -360,7 +361,7 @@ def _commercial_release_preview(
 @router.get("/onboarding/restaurantes/{tenant_id}/release")
 def preview_commercial_release(
     tenant_id: str,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:read")),
 ):
     tenant_id_int = _parse_tenant_id(tenant_id)
     db = SessionLocal()
@@ -375,7 +376,7 @@ def preview_commercial_release(
 def update_super_admin_operations(
     tenant_id: str,
     payload: SuperAdminOperationsUpdateRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Corrige a política canônica de modalidades sem configurar domínios especializados."""
     tenant_id_int = _parse_tenant_id(tenant_id)
@@ -457,7 +458,7 @@ def update_super_admin_operations(
 def super_admin_bootstrap_tables(
     tenant_id: str,
     payload: SuperAdminTableBootstrapRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Atalho auditável de implantação para criar/completar mesas do salão."""
     tenant_id_int = _parse_tenant_id(tenant_id)
@@ -506,7 +507,7 @@ def super_admin_bootstrap_tables(
 def update_operational_qa(
     tenant_id: str,
     payload: SuperAdminOperationalQaRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Liberação temporária para homologação sem fingir contrato ou faturamento.
 
@@ -618,7 +619,7 @@ def update_operational_qa(
 def release_commercial_operation(
     tenant_id: str,
     payload: SuperAdminReleaseRequest | None = None,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Starts the commercial trial only after an explicit SuperAdmin release."""
     from ..services.onboarding_trial import ensure_trial_started_after_onboarding
@@ -685,7 +686,7 @@ def release_commercial_operation(
 
 
 @router.get("/trials")
-def list_trials(admin: dict[str, Any] = Depends(get_current_admin)):
+def list_trials(admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:read"))):
     """Lista o entitlement de teste grátis sem inferir cobrança ou MRR."""
     from ..services.restaurant_provisioning import is_provisional_preparation
 
@@ -759,7 +760,7 @@ def list_trials(admin: dict[str, Any] = Depends(get_current_admin)):
 def update_trial(
     tenant_id: str,
     payload: TrialActionRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Concede, estende, encerra ou renova trial com motivo e auditoria append-only.
 
@@ -924,7 +925,7 @@ def update_trial(
 def get_tenant_id_eligibility(
     candidate_id: int | None = None,
     limit: int = 10,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:read")),
 ):
     """Retorna o menor ID elegível sugerido e o diagnóstico de elegibilidade para o Super Admin."""
     _ = admin
@@ -956,7 +957,7 @@ def get_tenant_id_eligibility(
 @router.post("/restaurantes", status_code=status.HTTP_201_CREATED)
 def create_tenant(
     payload: TenantOnboardingRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Cria restaurante, administrador inicial, defaults e auditoria via motor central."""
     normalized = _normalize_payload(payload)

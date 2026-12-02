@@ -1,5 +1,6 @@
 """Administração auditável do programa KÔMA Founders (limite de 5 beneficiários)."""
 from __future__ import annotations
+from ..services.super_admin_rbac import require_super_admin_permission
 
 import datetime
 import threading
@@ -91,7 +92,7 @@ def _collect_founders_grants(db) -> list[dict[str, Any]]:
 
 
 @router.get("/founders")
-def list_founders_grants(admin: dict = Depends(get_current_admin)):
+def list_founders_grants(admin: dict = Depends(require_super_admin_permission("founders:manage"))):
     db = SessionLocal()
     try:
         grants = _collect_founders_grants(db)
@@ -114,7 +115,7 @@ def list_founders_grants(admin: dict = Depends(get_current_admin)):
 def grant_founders_benefit(
     tenant_id: str,
     payload: FoundersGrantRequest,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("founders:manage")),
 ):
     parsed_id = _parse_tenant_id(tenant_id)
     with _FOUNDERS_LOCK:
@@ -188,7 +189,7 @@ def grant_founders_benefit(
 def revoke_founders_benefit(
     tenant_id: str,
     payload: FoundersRevokeRequest,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("founders:manage")),
 ):
     parsed_id = _parse_tenant_id(tenant_id)
     with _FOUNDERS_LOCK:

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from ..services.super_admin_rbac import require_super_admin_permission
 
 import datetime
 from typing import Any
@@ -24,7 +25,7 @@ def _iso(value: datetime.datetime | None) -> str | None:
 
 @router.get("")
 def get_fiscal_compliance_health(
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("fiscal:read")),
 ) -> dict[str, object]:
     del admin
     db = SessionLocal()
