@@ -141,7 +141,7 @@ export function SuperAdminOverviewTab({
               O que exige ação hoje
             </h2>
             <p className="mt-0.5 text-xs text-koma-muted">
-              Prioridades reais de cobrança SaaS, incidentes críticos, dispositivos primários offline e implantações.
+              Apenas pendências reais de restaurantes ativos (cobrança, operação e implantações).
             </p>
           </div>
           <button
@@ -188,7 +188,7 @@ export function SuperAdminOverviewTab({
                     onClick={() => onNavigateToTab(mapQueueTarget(item))}
                     className="sa-btn-secondary min-h-10 shrink-0 px-2.5 py-1.5 text-xs"
                   >
-                    {item.cta_label || "Abrir"}
+                    {(item as { actionLabel?: string }).actionLabel || item.cta_label || "Abrir"}
                   </button>
                 </div>
               ))}
@@ -207,7 +207,7 @@ export function SuperAdminOverviewTab({
             {activeCount !== null ? activeCount : "—"}
           </div>
           <p className="mt-1 text-[11px] text-koma-subtle">
-            {tenantsAvailable ? `${tenants.length} tenant(s) na fonte cross-tenant` : "Fonte indisponível"}
+            {tenantsAvailable ? `${tenants.length} cadastrados no total` : "Fonte indisponível"}
           </p>
         </div>
 
@@ -220,7 +220,7 @@ export function SuperAdminOverviewTab({
             {monthlyOrders !== null ? monthlyOrders : "—"}
           </div>
           <p className="mt-1 text-[11px] text-koma-subtle">
-            {monthlyOrders !== null ? "Consolidado dos tenants retornados" : "Dados ainda não disponíveis"}
+            {monthlyOrders !== null ? "Total do mês atual" : "Dados ainda não disponíveis"}
           </p>
         </div>
 
@@ -247,7 +247,7 @@ export function SuperAdminOverviewTab({
             {connectedPayments !== null ? connectedPayments : "—"}
           </div>
           <p className="mt-1 text-[11px] text-koma-subtle">
-            {connectedPayments !== null ? `${connectedPayments} conexão(ões) confirmada(s) pela fonte` : "Fonte indisponível"}
+            {connectedPayments !== null ? `${connectedPayments} loja(s) com recebedor ativo` : "Fonte indisponível"}
           </p>
         </div>
       </section>

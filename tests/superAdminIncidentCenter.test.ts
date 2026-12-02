@@ -6,15 +6,20 @@ const panel = readFileSync(
   new URL('../src/super-admin/SuperAdminPanel.tsx', import.meta.url),
   'utf8',
 );
+const operationsHub = readFileSync(
+  new URL('../src/super-admin/SuperAdminOperationsHub.tsx', import.meta.url),
+  'utf8',
+);
 const incidentTab = readFileSync(
   new URL('../src/super-admin/SuperAdminIncidentCenterTab.tsx', import.meta.url),
   'utf8',
 );
 
 test('Super Admin integra Central de Incidentes na navegação principal', () => {
-  assert.match(panel, /SuperAdminIncidentCenterTab/);
-  assert.match(panel, /id: "incidents" as TabId, label: "Suporte e operações"/);
-  assert.match(panel, /activeTab === "incidents"/);
+  assert.match(panel, /SuperAdminOperationsHub/);
+  assert.match(panel, /id: "operations" as TabId, label: "Operação & Dispositivos"/);
+  assert.match(operationsHub, /SuperAdminIncidentCenterTab/);
+  assert.match(operationsHub, /Suporte & Incidentes/);
 });
 
 test('Central de Incidentes consulta endpoints canônicos de diagnóstico', () => {

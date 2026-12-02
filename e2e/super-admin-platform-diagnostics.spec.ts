@@ -32,7 +32,8 @@ test('plataforma distingue acesso opcional e verifica Telegram somente por leitu
   await page.route('**/health/live', route => route.fulfill({ json: { status: 'ok', commit: 'real-sha', version: '3.5' } }));
   await page.goto('/super-admin');
   if (page.viewportSize()!.width < 768) await page.getByRole('button', { name: 'Abrir menu lateral' }).click();
-  await page.getByRole('button', { name: 'Plataforma e segurança', exact: true }).click();
+  await page.getByRole('button', { name: /^Mais & Configurações/i }).click();
+  await page.getByRole('tab', { name: 'Plataforma & Operadores', exact: true }).click();
   await expect(page.getByText('Runtime Railway identificado')).toHaveCount(0);
   await expect(page.getByText('Hospedagem e DNS · consultas administrativas opcionais')).toHaveCount(0);
   await expect(page.getByText('Respondendo (live)')).toBeVisible();
@@ -74,7 +75,8 @@ test('integrações distingue não verificado e remove resultados antigos após 
   await page.route('**/health/live', route => route.fulfill({ json: { status: 'ok' } }));
   await page.goto('/super-admin');
   if (page.viewportSize()!.width < 768) await page.getByRole('button', { name: 'Abrir menu lateral' }).click();
-  await page.getByRole('button', { name: 'Plataforma e segurança', exact: true }).click();
+  await page.getByRole('button', { name: /^Mais & Configurações/i }).click();
+  await page.getByRole('tab', { name: 'Plataforma & Operadores', exact: true }).click();
   await page.getByRole('button', { name: 'Integrações', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Integrações da plataforma' })).toBeVisible();
   await expect(page.locator('div.rounded-2xl').filter({ has: page.getByRole('heading', { name: 'PostHog', exact: true }) }).getByText('Não verificado', { exact: true })).toBeVisible();
