@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  ChevronRight,
   ClipboardCheck,
   Cpu,
   LayoutDashboard,
@@ -15,7 +14,7 @@ import {
   Sun,
   X,
 } from "lucide-react";
-import { KOMA_SYMBOL_ON_DARK_SRC, KOMA_SYMBOL_ON_LIGHT_SRC } from "../brand/komaBrand";
+import { KOMA_WORDMARK_ON_DARK_SRC, KOMA_WORDMARK_ON_LIGHT_SRC } from "../brand/komaBrand";
 import { WS_BASE_URL } from "../config/api";
 import { readAdminShortcut } from "./adminShortcut";
 import type { OperationalAttention } from "./operationalAttention";
@@ -541,7 +540,7 @@ export default function SuperAdminPanel() {
   };
 
   const backendIsOnline = runtimeHealth?.status === "ok";
-  const brandSrc = theme === "light" ? KOMA_SYMBOL_ON_LIGHT_SRC : KOMA_SYMBOL_ON_DARK_SRC;
+  const brandSrc = theme === "light" ? KOMA_WORDMARK_ON_LIGHT_SRC : KOMA_WORDMARK_ON_DARK_SRC;
 
   const hasAnySearchResults = Boolean(
     searchResults
@@ -585,34 +584,25 @@ export default function SuperAdminPanel() {
             {isMobileMenuOpen ? <X className="h-5 w-5" aria-hidden="true" /> : <Menu className="h-5 w-5" aria-hidden="true" />}
           </button>
 
-          <div className="flex items-center gap-3">
-            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-koma-border bg-koma-card">
-              <img src={brandSrc} alt="KÔMA" className="h-5 w-5 object-contain" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="font-display text-sm font-bold tracking-tight text-koma-foreground sm:text-base">
-                  KÔMA Central
-                </h1>
-                <span
-                  className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold sm:inline-flex ${
-                    backendIsOnline
-                      ? "border-koma-success-border bg-koma-success-bg text-koma-success-text"
-                      : "border-koma-border bg-koma-raised text-koma-muted"
-                  }`}
-                >
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: "currentColor" }}
-                    aria-hidden="true"
-                  />
-                  {backendIsOnline ? "Backend online" : "Backend não verificado"}
-                </span>
-              </div>
-              <p className="hidden text-[11px] text-koma-muted sm:block">
-                Operação, dispositivos, financeiro e governança multi-tenant
-              </p>
-            </div>
+          <div className="flex items-center gap-2.5">
+            <img src={brandSrc} alt="KÔMA" className="h-6 w-auto object-contain" />
+            <span className="font-display text-sm font-bold tracking-tight text-koma-secondary sm:text-base">
+              Central
+            </span>
+            <span
+              className={`hidden items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold sm:inline-flex ${
+                backendIsOnline
+                  ? "border-koma-success-border bg-koma-success-bg text-koma-success-text"
+                  : "border-koma-border bg-koma-raised text-koma-muted"
+              }`}
+            >
+              <span
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: "currentColor" }}
+                aria-hidden="true"
+              />
+              {backendIsOnline ? "Backend online" : "Backend não verificado"}
+            </span>
           </div>
         </div>
 
@@ -729,12 +719,7 @@ export default function SuperAdminPanel() {
           <button
             type="button"
             onClick={() => setSupportToolkitOpen(true)}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors"
-            style={{
-              backgroundColor: "var(--koma-accent-soft)",
-              borderColor: "var(--koma-accent-border)",
-              color: "var(--koma-accent-text)",
-            }}
+            className="sa-btn-secondary text-xs"
           >
             <Link2 className="h-4 w-4" aria-hidden="true" />
             <span className="hidden sm:inline">Suporte & Links</span>
@@ -777,40 +762,24 @@ export default function SuperAdminPanel() {
                       setIsMobileMenuOpen(false);
                     }}
                     aria-current={isActive ? "page" : undefined}
-                    className={`sa-focus-ring flex min-h-11 w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-colors ${
-                      isActive
-                        ? "font-bold"
-                        : "border-transparent text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground"
-                    }`}
-                    style={
-                      isActive
-                        ? {
-                            backgroundColor: "var(--koma-accent-soft)",
-                            borderColor: "var(--koma-accent-border)",
-                            color: "var(--koma-accent-text)",
-                          }
-                        : undefined
-                    }
+                    className={`sa-focus-ring sa-nav-item ${isActive ? "sa-nav-item--active" : ""}`}
                   >
                     <div className="flex items-center gap-2.5">
                       <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                       <span>{item.label}</span>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      {item.badge > 0 && (
-                        <span className="sa-tabular min-w-5 rounded-full border border-koma-warning-border bg-koma-warning-bg px-1.5 py-0.5 text-center text-[10px] font-bold text-koma-warning-text">
-                          {item.badge > 99 ? "99+" : item.badge}
-                        </span>
-                      )}
-                      {isActive && <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
-                    </div>
+                    {item.badge > 0 && (
+                      <span className="sa-tabular min-w-5 rounded-md border border-koma-warning-border bg-koma-warning-bg px-1.5 py-0.5 text-center text-[10px] font-bold text-koma-warning-text">
+                        {item.badge > 99 ? "99+" : item.badge}
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </nav>
           </div>
 
-          <div className="space-y-2 border-t border-koma-border bg-koma-card/60 p-3 text-[11px] text-koma-muted">
+          <div className="space-y-2 border-t border-koma-border bg-koma-panel p-3 text-[11px] text-koma-muted">
             <button
               type="button"
               onClick={() => {
@@ -818,30 +787,16 @@ export default function SuperAdminPanel() {
                 setIsMobileMenuOpen(false);
               }}
               aria-current={activeTab === "more" ? "page" : undefined}
-              className={`sa-focus-ring flex min-h-10 w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-colors ${
-                activeTab === "more"
-                  ? "font-bold"
-                  : "border-transparent text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground"
-              }`}
-              style={
-                activeTab === "more"
-                  ? {
-                      backgroundColor: "var(--koma-accent-soft)",
-                      borderColor: "var(--koma-accent-border)",
-                      color: "var(--koma-accent-text)",
-                    }
-                  : undefined
-              }
+              className={`sa-focus-ring sa-nav-item ${activeTab === "more" ? "sa-nav-item--active" : ""}`}
             >
-              <span className="flex items-center gap-2">
+              <span className="flex items-center gap-2.5">
                 <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
                 Configurações
               </span>
-              {activeTab === "more" && <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
             </button>
             <div className="flex items-center justify-between gap-2 px-2 pt-1">
-              <span className="font-semibold text-koma-foreground">KÔMA Central</span>
-              <span className="font-bold" style={{ color: "var(--koma-accent-text)" }}>
+              <span className="font-medium text-koma-muted">KÔMA Central</span>
+              <span className="sa-tabular font-mono text-[11px] font-semibold text-koma-secondary">
                 {runtimeHealth?.version || "versão não informada"}
               </span>
             </div>
