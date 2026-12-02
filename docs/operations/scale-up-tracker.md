@@ -189,3 +189,35 @@ repasse, boleto, cartão ou Pix Automático.
   - SmartPOS (PagBank A930/GPOS700/adquirentes) permanece restrito ao SDK de pagamento/impressão local e às lojas fechadas da adquirente (sem instalação silenciosa ou controle de SO pelo KÔMA).
   - Android comum exige confirmação local do operador para instalação/atualização de APK (`requires_local_confirmation`).
   - Atualização autônoma Windows/Linux via `print-agent` e impressão térmica física pós-comando remoto ainda exigem prova em bancada física antes de marcar homologação operacional.
+
+
+## KÔMA Central — retomada de 02/12/2026
+
+Entrega dos PRs #1628/#1629 recupera `df680c6d`, preservando #1630. Backend
+candidato `19641314`: permissões aplicadas às rotas legadas, confirmação assinada
+vinculada a estado, concorrência ACK/cancelamento, journal durável e substituição
+pela autoridade canônica da impressão. A interface de oito áreas sincroniza
+prévia, token, idempotência, expiração, negativas e ação dedicada de revogação.
+
+Validação local da retomada: 425 testes backend aprovados (1 PG ignorado nessa
+rodada SQLite e exercitado separadamente), 45 regressões finais de impacto e
+playbooks, 252 Print Agent aprovados com 29 dependentes de plataforma ignorados,
+1.564 unitários frontend, lint/build/audit:perf/audit:light e 40 cenários
+Playwright desktop 1366/mobile 390 em claro/escuro com APIs simuladas. PostgreSQL
+17 temporário: migration upgrade/downgrade/upgrade, RLS e disputa ACK/cancelamento
+(4 testes), incidentes/segurança/14 cenários (13 testes) aprovados. Stress SmartPOS
+(5) e billing (4) aprovados isoladamente: fixtures antigas removem schema SQLite.
+O container temporário foi removido.
+
+Não aumentar percentuais de homologação. Impressão física USB/Bluetooth,
+pacotes instalados Windows/Linux, APKs em aparelhos reais e distribuição por
+adquirente continuam pendentes. Worker sem instalador autônomo; staging não é
+instalação e limpeza não prova rollback. Fila genérica e playbook alternativo
+não revogam vínculo: usar ação dedicada com permissão e prévia assinada.
+Nenhuma escrita em produção ou teste no ID 6 durante essa validação.
+
+A [matriz de dispositivos](../engineering/remote-device-management-matrix.md)
+detalha comandos disponíveis/bloqueados e fontes oficiais PagBank, Stone e Cielo.
+Contas individuais e MCP de leitura têm contratos preparados, sem criar
+credenciais, ativar mensagens Slack ou declarar novas ferramentas publicadas.
+Merge, migration e SHA servido são evidências separadas; consultar PRs e deploy.
