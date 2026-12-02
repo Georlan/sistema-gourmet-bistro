@@ -170,3 +170,64 @@ def test_devices_inventory_active_only_filters_revoked_and_inactive_tenants():
     assert uid_keep in uids
     assert uid_revoked not in uids
     assert uid_susp not in uids
+
+
+def test_account_type_classification_and_queue_filtering():
+    slug_real = f"real-v3-{uuid.uuid4().hex[:6]}"
+    slug_test = f"test-v3-{uuid.uuid4().hex[:6]}"
+    with SessionLocal() as db:
+        r_real = Restaurante(
+            nome="Cliente Real Sem Operacao",
+            slug=slug_real,
+            plano="pocket",
+            saas_status="active",
+            account_type="real",
+        )
+        r_test = Restaurante(
+            nome="Conta Teste Fila",
+            slug=slug_test,
+            plano="pro",
+            saas_status="active",
+            account_type="test",
+        )
+        db.add_all([r_real, r_test])
+        db.commit()
+        db.refresh(r_real)
+        db.refresh(r_test)
+        rid_real = int(r_real.id)
+        rid_test = int(r_test.id)
+
+        d_test = ManagedDevice(
+            id=str(uuid.uuid4()),
+            restaurante_id=rid_test,
+            device_uid=f"dev-test-{uuid.uuid4().hex[:6]}",
+            friendly_name="Impressora Teste",
+            device_type="print_agent_pc",
+            os_family="windows",
+            app_name="koma-agent",
+            link_state="active",
+            observed_state="offline",
+            is_primary=True,
+        )
+        db.add(d_test)
+        db.commit()
+
+        q_default = build_overview_action_queue(db, include_test=False)
+        q_with_test = build_overview_action_queue(db, include_test=True)
+        assert not any(str(item.get("tenantId")) == str(rid_test) for item in q_default["items"])
+        assert any(str(item.get("tenantId")) == str(rid_test) for item in q_with_test["items"])
+
+    res = client.get("/api/super-admin/restaurantes", headers=_founder_headers())
+    assert res.status_code == 200, res.text
+    by_id = {str(r["id"]): r for r in res.json()}
+    assert by_id[str(rid_real)]["accountType"] == "real"
+    assert by_id[str(rid_real)]["operationalStage"] == "not_started"
+    assert by_id[str(rid_test)]["accountType"] == "test"
+
+    patch_res = client.patch(
+        f"/api/super-admin/restaurantes/{rid_test}/account-type",
+        json={"account_type": "internal_demo", "reason": "Classificação de validação"},
+        headers=_founder_headers(),
+    )
+    assert patch_res.status_code == 200, patch_res.text
+    assert patch_res.json()["accountType"] == "internal_demo"

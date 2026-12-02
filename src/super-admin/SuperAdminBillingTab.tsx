@@ -32,11 +32,11 @@ export function SuperAdminBillingTab({
   tenants,
   tenantsAvailable = false,
 }: SuperAdminBillingTabProps) {
-  const [subTab, setSubTab] = useState<FinanceSubTab>("company");
+  const [subTab, setSubTab] = useState<FinanceSubTab>("subscriptions");
 
   const tabs = [
-    { id: "company" as const, label: "Empresa KÔMA", icon: Building2 },
-    { id: "subscriptions" as const, label: "Assinaturas SaaS", icon: CreditCard },
+    { id: "subscriptions" as const, label: "Cobranças & Assinaturas", icon: CreditCard },
+    { id: "company" as const, label: "Caixa KÔMA", icon: Building2 },
     { id: "restaurants" as const, label: "Pagamentos dos Restaurantes", icon: Store },
   ];
 

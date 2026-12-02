@@ -149,6 +149,7 @@ export function SuperAdminTenantsTab({
   const [attentionLoading, setAttentionLoading] = useState(false);
   const [attentionFilter, setAttentionFilter] = useState("ALL");
   const [sortBy, setSortBy] = useState("attention");
+  const [includeTest, setIncludeTest] = useState(false);
   const [attentionRefresh, setAttentionRefresh] = useState(0);
   const attentionFlight = useRef<Promise<{ checked_at: string; items: OperationalAttention[] }> | null>(null);
 
@@ -192,8 +193,10 @@ export function SuperAdminTenantsTab({
   const attentionByTenant = new Map(attention.map(item => [item.tenant_id, item]));
 
   const effectiveSearch = (globalSearch || searchTerm).toLowerCase().trim();
+  const testAccountsCount = tenants.filter(t => (t.accountType || "real") !== "real").length;
   const filteredTenants = tenants
     .filter(tenant => {
+      const matchesAccountType = includeTest || Boolean(effectiveSearch) || (tenant.accountType || "real") === "real";
       const matchesSearch = !effectiveSearch
         || tenant.name.toLowerCase().includes(effectiveSearch)
         || tenant.id.toLowerCase().includes(effectiveSearch)
@@ -203,7 +206,8 @@ export function SuperAdminTenantsTab({
       const normalizedStatus = tenant.status?.toUpperCase() || "ACTIVE";
       const matchesStatus = selectedStatus === "ALL" || normalizedStatus === selectedStatus;
       const matchesPayment = selectedPayment === "ALL" || tenant.onlinePaymentStatus === selectedPayment;
-      return matchesSearch
+      return matchesAccountType
+        && matchesSearch
         && matchesPlan
         && matchesStatus
         && matchesPayment
@@ -507,6 +511,19 @@ export function SuperAdminTenantsTab({
                   <option value="disconnected">Desconectado</option>
                   <option value="pending">Pendente</option>
                 </select>
+
+                <button
+                  type="button"
+                  onClick={() => setIncludeTest(prev => !prev)}
+                  aria-pressed={includeTest}
+                  className={`sa-focus-ring min-h-11 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                    includeTest
+                      ? "border-koma-warning-border bg-koma-warning-bg text-koma-warning-text"
+                      : "border-koma-border bg-koma-input text-koma-muted hover:text-koma-foreground"
+                  }`}
+                >
+                  {includeTest ? `Incluindo testes (${testAccountsCount})` : `Somente reais (${testAccountsCount} teste)`}
+                </button>
               </div>
             </div>
           </div>

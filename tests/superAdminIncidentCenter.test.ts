@@ -17,7 +17,7 @@ const incidentTab = readFileSync(
 
 test('Super Admin integra Central de Incidentes na navegação principal', () => {
   assert.match(panel, /SuperAdminOperationsHub/);
-  assert.match(panel, /id: "operations" as TabId, label: "Operação & Dispositivos"/);
+  assert.match(panel, /id: "operations" as TabId, label: "Operação"/);
   assert.match(operationsHub, /SuperAdminIncidentCenterTab/);
   assert.match(operationsHub, /Suporte & Incidentes/);
 });

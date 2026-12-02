@@ -6,12 +6,10 @@ const source = (path: string) => readFileSync(path, "utf8");
 
 test("Super Admin exposes the event lead CRM and WhatsApp workflow", () => {
   const panel = source("src/super-admin/SuperAdminPanel.tsx");
-  const moreHub = source("src/super-admin/SuperAdminMoreHub.tsx");
   const commercialHub = source("src/super-admin/SuperAdminCommercialHub.tsx");
   const crm = source("src/super-admin/SuperAdminLeadsTab.tsx");
 
-  assert.match(panel, /label: "Mais & Configurações"/);
-  assert.match(moreHub, /label: "Comercial & Implantação"/);
+  assert.match(panel, /label: "Comercial"/);
   assert.match(commercialHub, /label: "Leads"/);
   assert.match(commercialHub, /SuperAdminLeadsTab/);
   assert.match(crm, /new/);

@@ -703,18 +703,24 @@ export function SuperAdminRestaurant360({
           ? "Contrato vinculado · " + (linkedContract.status === "ACTIVATED" ? "ativado" : "ativação pendente")
           : release.onboarding?.mode === "commercial"
             ? "Implantação comercial sem contrato vinculado"
-            : "Tenant administrativo/QA · sem contratação comercial",
+            : (tenant.accountType || "real") === "real"
+              ? "Cliente real histórico · sem contrato digital vinculado"
+              : "Conta de teste/QA · sem contratação comercial",
       evidence: linkedContract
         ? "Protocolo " + linkedContract.protocol + " · billing " + (linkedContract.billingStatus || "não informado")
         : release.onboarding?.mode === "commercial"
           ? "Onboarding comercial sem ContractAcceptance vinculado ao tenant"
-          : "Modo de onboarding administrativo",
+          : (tenant.accountType || "real") === "real"
+            ? "Cadastro anterior ao fluxo de aceite digital"
+            : "Modo de onboarding administrativo",
       owner: linkedContract || release.onboarding?.mode !== "commercial" ? "—" : "KÔMA",
       nextStep: linkedContract
         ? "Nenhuma ação necessária; condições congeladas estão disponíveis em Plano & benefícios."
         : release.onboarding?.mode === "commercial"
           ? "Revisar a contratação e o vínculo do restaurante antes de continuar a implantação."
-          : "Nenhuma ação comercial obrigatória para tenant administrativo/QA.",
+          : (tenant.accountType || "real") === "real"
+            ? "Preservar operação atual; formalizar contrato apenas quando aplicável."
+            : "Nenhuma ação comercial obrigatória para conta de teste/QA.",
     },
     {
       key: "access",

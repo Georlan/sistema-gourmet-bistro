@@ -2233,7 +2233,7 @@ def _is_overview_actionable_incident(inc: Any, *, active_tenant_ids: set[int], n
     return True
 
 
-def build_overview_action_queue(db: Session) -> dict[str, Any]:
+def build_overview_action_queue(db: Session, *, include_test: bool = False) -> dict[str, Any]:
     now_utc = dt.datetime.now(dt.timezone.utc)
     tenant_ids = _discover_restaurant_ids(db)
     items: list[dict[str, Any]] = []
@@ -2250,7 +2250,12 @@ def build_overview_action_queue(db: Session) -> dict[str, Any]:
     for tid in tenant_ids:
         with tenant_session_scope(db, tid):
             rest = db.query(Restaurante).filter(Restaurante.id == tid).one_or_none()
-            if rest is not None and str(getattr(rest, "saas_status", "active") or "active").lower() not in {"cancelled", "canceled", "archived", "deleted"}:
+            if rest is None:
+                continue
+            acct_type = str(getattr(rest, "account_type", "real") or "real").lower()
+            if not include_test and acct_type != "real":
+                continue
+            if str(getattr(rest, "saas_status", "active") or "active").lower() not in {"cancelled", "canceled", "archived", "deleted"}:
                 active_tenant_ids.add(int(tid))
 
     # 1. Active incidents (excluding phantom stale agents, noisy outbox dead-letters and already-resolved incidents)
@@ -2289,6 +2294,8 @@ def build_overview_action_queue(db: Session) -> dict[str, Any]:
         with tenant_session_scope(db, tid):
             rest = db.query(Restaurante).filter(Restaurante.id == tid).one_or_none()
             if rest is None:
+                continue
+            if not include_test and str(getattr(rest, "account_type", "real") or "real").lower() != "real":
                 continue
             sub = (
                 db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == tid).one_or_none()

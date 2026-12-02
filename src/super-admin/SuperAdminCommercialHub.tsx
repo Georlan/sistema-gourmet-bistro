@@ -42,16 +42,13 @@ export function SuperAdminCommercialHub({
 
   return (
     <div className="space-y-5" data-testid="superadmin-commercial-hub">
-      <div className="rounded-2xl border border-koma-border bg-koma-card p-5">
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-          <div>
-            <h2 className="font-display flex items-center gap-2 text-lg font-bold text-koma-foreground">
-              <ClipboardCheck className="h-5 w-5" style={{ color: "var(--koma-accent-text)" }} aria-hidden="true" />
-              Comercial e implantação
+      <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="flex items-center gap-2">
+            <ClipboardCheck className="h-5 w-5" style={{ color: "var(--koma-accent-text)" }} aria-hidden="true" />
+            <h2 className="font-display text-base font-bold text-koma-foreground">
+              Comercial & Entrada
             </h2>
-            <p className="mt-1 text-xs text-koma-muted">
-              Captação de leads, inscrições, diagnóstico SaaS Asaas, aceite contratual e liberação de trials.
-            </p>
           </div>
 
           <div className="sa-subtabs">
