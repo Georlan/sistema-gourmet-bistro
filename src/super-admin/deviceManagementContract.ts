@@ -34,3 +34,8 @@ export function deviceCurrentState(device: {
   if (device.working === false && device.observed_state === "working") return "unverified";
   return device.current_state || device.observed_state || "unverified";
 }
+
+
+export function supportsTypedDeviceCommands(protocolVersion: number | null | undefined): boolean {
+  return Number.isInteger(protocolVersion) && Number(protocolVersion) >= 2;
+}
