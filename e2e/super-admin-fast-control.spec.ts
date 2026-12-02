@@ -271,7 +271,24 @@ test('Super Admin simplificado cria restaurante sem travas e opera plano, módul
   if (page.viewportSize()!.width < 768) {
     await page.getByRole('button', { name: 'Abrir menu lateral' }).click();
   }
-  await page.getByRole('button', { name: 'Clientes', exact: true }).click();
+  await page.getByRole('button', { name: 'Restaurantes', exact: true }).click();
+  const isMobileViewport = (page.viewportSize()?.width ?? 1366) < 768;
+  if (isMobileViewport) {
+    const mobileCard = page.getByLabel('Lista de restaurantes mobile').locator('article').filter({ hasText: 'Bistrô Teste QA' });
+    await expect(mobileCard).toBeVisible();
+    await mobileCard.getByRole('button', { name: 'Travar', exact: true }).click();
+    const statusDialog = page.getByTestId('superadmin-status-dialog');
+    await statusDialog.getByRole('button', { name: 'Inadimplência da assinatura SaaS', exact: true }).click();
+    await statusDialog.getByRole('button', { name: 'Confirmar Suspensão' }).click();
+    await expect(statusDialog).toHaveCount(0);
+    expect(capturedStatusPayload).toEqual({
+      status: 'SUSPENDED',
+      reason: 'Inadimplência da assinatura SaaS',
+    });
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+    return;
+  }
   const row = page.getByRole('table').first().getByRole('row').filter({ hasText: 'Bistrô Teste QA' });
   await expect(row).toBeVisible();
 

@@ -26,10 +26,12 @@ export function useSuperAdminTheme() {
     if (typeof document !== "undefined") {
       document.documentElement.setAttribute("data-koma-theme", theme);
     }
-    try {
-      window.localStorage.setItem(STORAGE_KEY, theme);
-    } catch {
-      // Ignora erro de storage em navegação privada
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, theme);
+      } catch {
+        // Ignora erro de storage em navegação privada
+      }
     }
   }, [theme]);
 

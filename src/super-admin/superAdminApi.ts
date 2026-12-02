@@ -131,7 +131,10 @@ async function responseError(response: Response): Promise<SuperAdminApiError> {
   }
 
   if (response.status === 403) {
-    return new SuperAdminApiError("Acesso negado: a sessão não possui permissão de SuperAdmin.", response.status);
+    return new SuperAdminApiError(
+      detail || "Acesso negado: seu papel de operador não possui permissão para esta ação.",
+      response.status,
+    );
   }
 
   return new SuperAdminApiError(detail || `A API respondeu HTTP ${response.status}.`, response.status);
@@ -178,7 +181,7 @@ async function checkedFetch(
   }
 
   const apiError = await responseError(response);
-  if (response.status === 401 || response.status === 403) {
+  if (response.status === 401) {
     clearSuperAdminSession();
   }
   throw apiError;
