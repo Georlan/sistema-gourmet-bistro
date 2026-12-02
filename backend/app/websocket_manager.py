@@ -27,6 +27,7 @@ class ConnectionManager:
         # Keeps track of active WebSocket connections grouped by restaurante_id and client_type
         # Structure: { tenant: {"internal": [...], "client": [...], "courier:<id>": [...] } }
         self.active_connections: dict[int, dict[str, list[WebSocket]]] = {}
+        self.super_admin_connections: list[WebSocket] = []
         self.identities: dict[WebSocket, tuple[int, str, asyncio.AbstractEventLoop]] = {}
         self._public_client_ips: dict[WebSocket, str] = {}
         self._public_ip_counts: dict[str, int] = defaultdict(int)
@@ -57,11 +58,18 @@ class ConnectionManager:
     def _on_bus_event(self, envelope: dict) -> None:
         if self.bus and envelope.get("origin") == self.bus.instance_id:
             return
-        rid = envelope.get("restaurante_id")
-        if not isinstance(rid, int) or isinstance(rid, bool) or rid <= 0:
-            return
         loop = self._loop
         if loop is None or loop.is_closed():
+            return
+        if envelope.get("action") == "super_admin_broadcast":
+            message = envelope.get("message")
+            if isinstance(message, dict):
+                loop.call_soon_threadsafe(
+                    lambda: asyncio.create_task(self._broadcast_super_admin_local(message))
+                )
+            return
+        rid = envelope.get("restaurante_id")
+        if not isinstance(rid, int) or isinstance(rid, bool) or rid <= 0:
             return
         if envelope.get("action") == "revoke":
             user_id = envelope.get("user_id")
@@ -310,6 +318,77 @@ class ConnectionManager:
                 self.bus.publish(self._envelope("broadcast", rid, message=message, audience=audience))
             except Exception as exc:
                 logger.warning("Cross-process WebSocket broadcast failed: %s", type(exc).__name__)
+
+    async def connect_super_admin(
+        self,
+        websocket: WebSocket,
+        *,
+        subprotocol: str | None = None,
+    ) -> bool:
+        if self.bus:
+            await websocket.accept(subprotocol=subprotocol, headers=[
+                (b"x-koma-instance", self.bus.instance_id[:8].encode())
+            ])
+        else:
+            await websocket.accept(subprotocol=subprotocol)
+        self._loop = asyncio.get_running_loop()
+        if websocket not in self.super_admin_connections:
+            self.super_admin_connections.append(websocket)
+        logger.info("WebSocket SuperAdmin conectado.")
+        return True
+
+    def disconnect_super_admin(self, websocket: WebSocket) -> None:
+        if websocket in self.super_admin_connections:
+            self.super_admin_connections.remove(websocket)
+
+    async def _broadcast_super_admin_local(self, message: dict) -> None:
+        sockets = list(self.super_admin_connections)
+        if not sockets:
+            return
+        results = await asyncio.gather(
+            *(asyncio.wait_for(ws.send_json(message), timeout=2.0) for ws in sockets),
+            return_exceptions=True,
+        )
+        for ws, result in zip(sockets, results):
+            if isinstance(result, Exception):
+                self.disconnect_super_admin(ws)
+
+    async def broadcast_super_admin(self, scope: str = "all", *, reason: str | None = None) -> None:
+        message: dict[str, str] = {"type": "central_sync", "scope": scope}
+        if reason:
+            message["reason"] = reason
+        await self._broadcast_super_admin_local(message)
+        if self.bus:
+            try:
+                await asyncio.to_thread(
+                    self.bus.publish,
+                    self._envelope("super_admin_broadcast", 0, message=message),
+                )
+            except Exception as exc:
+                logger.warning("Cross-process SuperAdmin WebSocket broadcast failed: %s", type(exc).__name__)
+
+    def broadcast_super_admin_sync(self, scope: str = "all", *, reason: str | None = None) -> None:
+        """Notifica sessões da KÔMA Central de forma segura a partir de código síncrono."""
+        try:
+            loop = asyncio.get_running_loop()
+            if loop.is_running():
+                loop.create_task(self.broadcast_super_admin(scope, reason=reason))
+                return
+        except RuntimeError:
+            pass
+
+        message: dict[str, str] = {"type": "central_sync", "scope": scope}
+        if reason:
+            message["reason"] = reason
+        if self._loop and not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(
+                lambda: asyncio.create_task(self._broadcast_super_admin_local(message))
+            )
+        if self.bus:
+            try:
+                self.bus.publish(self._envelope("super_admin_broadcast", 0, message=message))
+            except Exception as exc:
+                logger.warning("Cross-process SuperAdmin WebSocket broadcast failed: %s", type(exc).__name__)
 
 # Singleton instance of the connection manager
 manager = ConnectionManager(shared_transport=True)

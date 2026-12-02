@@ -3,6 +3,7 @@ import { RefreshCw, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { formatCurrency } from '../config/subscriptionPlans';
 import { superAdminErrorMessage, superAdminFetch } from './superAdminApi';
 import { SuperAdminSubscriptionManagerModal } from './SuperAdminSubscriptionManagerModal';
+import type { Tenant } from './superAdminTypes';
 
 type InvoiceSummary = {
   id: string;
@@ -162,9 +163,10 @@ function BillingPricingSimulator() {
   );
 }
 
-export function SuperAdminAsaasBillingPanel() {
+export function SuperAdminAsaasBillingPanel({ tenants = [] }: { tenants?: Tenant[] }) {
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [webhooks, setWebhooks] = useState<WebhookEventRow[]>([]);
+  const [includeTest, setIncludeTest] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -330,6 +332,16 @@ export function SuperAdminAsaasBillingPanel() {
             <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
             Atualizar assinaturas
           </button>
+          {tenants.some(t => (t.accountType || 'real') !== 'real') && (
+            <button
+              type="button"
+              onClick={() => setIncludeTest(prev => !prev)}
+              aria-pressed={includeTest}
+              className="min-h-10 rounded-lg border border-koma-border bg-koma-page px-3 text-xs font-semibold cursor-pointer"
+            >
+              {includeTest ? 'Incluindo testes' : 'Somente reais'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -373,7 +385,13 @@ export function SuperAdminAsaasBillingPanel() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-koma-border">
-                {overview.tenants.map(row => {
+                {overview.tenants
+                  .filter(row => {
+                    if (includeTest || tenants.length === 0) return true;
+                    const match = tenants.find(t => String(t.id) === String(row.restaurantId));
+                    return !match || (match.accountType || 'real') === 'real';
+                  })
+                  .map(row => {
                   const inv = row.latestInvoice;
                   return (
                     <tr key={row.restaurantId}>

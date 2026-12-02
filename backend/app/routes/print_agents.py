@@ -3498,6 +3498,11 @@ def _agent_heartbeat_impl(
             background_tasks,
             restaurante_id,
         )
+        background_tasks.add_task(
+            manager.broadcast_super_admin_sync,
+            "devices",
+            reason="agent_presence_or_diagnostics",
+        )
 
     response_payload: dict[str, Any] = {
         "status": "ok",

@@ -260,17 +260,19 @@ interface SuperAdminDevicesTabProps {
   tenants?: Tenant[];
   tenantId?: string;
   globalSearch?: string;
+  preloadedDevices?: { items: ManagedDeviceRecord[]; status: "loading" | "ready" | "error" };
 }
 
 export function SuperAdminDevicesTab({
   tenants = [],
   tenantId,
   globalSearch = "",
+  preloadedDevices,
 }: SuperAdminDevicesTabProps) {
-  const [devices, setDevices] = useState<ManagedDeviceRecord[]>([]);
+  const [devices, setDevices] = useState<ManagedDeviceRecord[]>(() => preloadedDevices?.items ?? []);
   const [releases, setReleases] = useState<DeviceReleaseRecord[]>([]);
   const [matrix, setMatrix] = useState<CapabilityPlatformRow[]>(DEFAULT_CAPABILITIES_MATRIX);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !(preloadedDevices && preloadedDevices.status === "ready"));
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -280,6 +282,7 @@ export function SuperAdminDevicesTab({
   const [linkFilter, setLinkFilter] = useState("ALL");
   const [observedFilter, setObservedFilter] = useState("ALL");
   const [activeOnly, setActiveOnly] = useState(true);
+  const [includeTest, setIncludeTest] = useState(Boolean(tenantId));
   const [localSearch, setLocalSearch] = useState("");
 
   const [selectedDevice, setSelectedDevice] = useState<ManagedDeviceRecord | null>(null);
@@ -357,8 +360,19 @@ export function SuperAdminDevicesTab({
 
   const effectiveSearch = (globalSearch || localSearch).trim().toLowerCase();
 
+  const isDefaultView = !tenantId && tenantFilter === "ALL" && typeFilter === "ALL" && linkFilter === "ALL" && observedFilter === "ALL" && activeOnly && !includeTest && !effectiveSearch;
+
+  useEffect(() => {
+    if (isDefaultView && preloadedDevices?.status === "ready") {
+      setDevices(preloadedDevices.items);
+      setLoading(false);
+    }
+  }, [isDefaultView, preloadedDevices]);
+
   const loadDevices = useCallback(async () => {
-    setLoading(true);
+    if (!(isDefaultView && preloadedDevices?.status === "ready")) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const params = new URLSearchParams();
@@ -367,6 +381,7 @@ export function SuperAdminDevicesTab({
       if (typeFilter !== "ALL") params.set("device_type", typeFilter);
       if (linkFilter !== "ALL") params.set("link_state", linkFilter);
       if (activeOnly && linkFilter === "ALL") params.set("active_only", "true");
+      params.set("include_test", includeTest || Boolean(targetTenant) || Boolean(effectiveSearch) ? "true" : "false");
       if (observedFilter !== "ALL") params.set("observed_state", observedFilter);
       if (effectiveSearch) params.set("q", effectiveSearch);
 
@@ -404,7 +419,7 @@ export function SuperAdminDevicesTab({
     } finally {
       setLoading(false);
     }
-  }, [tenantId, tenantFilter, typeFilter, linkFilter, activeOnly, observedFilter, effectiveSearch]);
+  }, [tenantId, tenantFilter, typeFilter, linkFilter, activeOnly, includeTest, observedFilter, effectiveSearch, isDefaultView, preloadedDevices?.status]);
 
   useEffect(() => {
     void loadDevices();
@@ -950,6 +965,21 @@ export function SuperAdminDevicesTab({
                 {activeOnly ? "Somente ativos" : "Mostrando inativos"}
               </button>
 
+              {!tenantId && (
+                <button
+                  type="button"
+                  onClick={() => setIncludeTest(prev => !prev)}
+                  aria-pressed={includeTest}
+                  className={`sa-focus-ring min-h-11 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                    includeTest
+                      ? "border-koma-accent-border bg-koma-accent-soft text-koma-accent-text"
+                      : "border-koma-border bg-koma-input text-koma-muted hover:text-koma-foreground"
+                  }`}
+                >
+                  {includeTest ? "Incluindo testes" : "Somente reais"}
+                </button>
+              )}
+
               <select
                 aria-label="Filtrar funcionamento"
                 value={observedFilter}
@@ -1009,7 +1039,7 @@ export function SuperAdminDevicesTab({
                               {DEVICE_TYPE_LABELS[device.device_type] || device.device_type} · {device.os_family} {device.os_version || ""} · v{device.app_version || "?"} (p{device.protocol_version})
                             </p>
                             {!supportsTypedDeviceCommands(device.protocol_version) && (
-                              <p className="mt-2 max-w-xs text-xs text-koma-muted">Comandos remotos exigem agente compatível com protocolo v2; comunicação e impressão atuais continuam disponíveis</p>
+                              <p className="mt-1 text-[11px] text-koma-muted">Protocolo v1 · somente impressão</p>
                             )}
                             <p className="font-mono text-[10px] text-koma-subtle">{device.device_uid}</p>
                           </td>

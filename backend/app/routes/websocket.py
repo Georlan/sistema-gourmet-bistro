@@ -263,6 +263,54 @@ async def websocket_courier_endpoint(websocket: WebSocket):
             await watcher
 
 
+def _validated_super_admin_websocket_identity(token: str) -> dict:
+    from ..services.super_admin_rbac import has_super_admin_permission, resolve_admin_principal
+
+    payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+    principal = resolve_admin_principal(payload, db=None)
+    if not principal.get("active", True) or not has_super_admin_permission(principal, "overview:read"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Acesso negado ao WebSocket da KÔMA Central.")
+    return principal
+
+
+@router.websocket("/ws/super-admin")
+async def websocket_super_admin_endpoint(
+    websocket: WebSocket,
+    token: str = None,
+):
+    if not await validate_websocket_origin(websocket):
+        return
+
+    token = _websocket_auth_token(websocket, token)
+    if not token:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    try:
+        await run_in_threadpool(_validated_super_admin_websocket_identity, token)
+    except (HTTPException, jwt.PyJWTError, ValueError):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    except Exception:
+        await websocket.close(code=status.WS_1011_INTERNAL_ERROR)
+        return
+
+    await manager.connect_super_admin(websocket, subprotocol=KOMA_AUTH_SUBPROTOCOL)
+    try:
+        await websocket.send_json({"type": "central_ready"})
+        while True:
+            data = await websocket.receive_text()
+            if len(data.encode("utf-8")) > MAX_WS_MESSAGE_BYTES:
+                await websocket.close(code=status.WS_1009_MESSAGE_TOO_BIG)
+                break
+            if data == "ping":
+                await websocket.send_json({"type": "pong"})
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        manager.disconnect_super_admin(websocket)
+
+
 @router.websocket("/ws/{garcom_id}")
 async def websocket_endpoint(
     websocket: WebSocket,

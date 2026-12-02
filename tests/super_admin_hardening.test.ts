@@ -79,7 +79,6 @@ describe('Super Admin Hardening & Integrity', () => {
 
   it('usa a fonte oficial compartilhada de planos', () => {
     for (const file of [
-      'SuperAdminBillingTab.tsx',
       'SuperAdminTenantsTab.tsx',
       'SuperAdminPaymentsTab.tsx',
     ]) {
@@ -97,7 +96,7 @@ describe('Super Admin Hardening & Integrity', () => {
     assert.equal(formatPercentage(0.10), '10,00%');
   });
 
-  it('rotula o catálogo do Super Admin como oferta, não como contrato do tenant', () => {
+  it('mantém Financeiro KÔMA focado em cobrança real, caixa e pagamentos sem catálogo estático', () => {
     const billing = fs.readFileSync(
       path.join(process.cwd(), 'src/super-admin/SuperAdminBillingTab.tsx'),
       'utf-8'
@@ -110,9 +109,9 @@ describe('Super Admin Hardening & Integrity', () => {
       path.join(process.cwd(), 'src/super-admin/SuperAdminPaymentsTab.tsx'),
       'utf-8'
     );
-    assert.ok(billing.includes('Catálogo vigente para novas contratações'));
-    assert.ok(billing.includes('não é receita recebida'));
-    assert.ok(billing.includes('não representa os contratos dos tenants'));
+    assert.equal(billing.includes('Catálogo e roadmap (referência)'), false);
+    assert.ok(billing.includes('SuperAdminAsaasBillingPanel'));
+    assert.ok(billing.includes('SuperAdminFoundersPanel'));
     assert.ok(overview.includes('Cobranças e caixa'));
     assert.equal(overview.includes('Catálogo de split'), false);
     assert.ok(payments.includes('A taxa efetiva de cada restaurante vem do contrato vinculado'));

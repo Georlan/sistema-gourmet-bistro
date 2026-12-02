@@ -49,6 +49,7 @@ interface SuperAdminTenantsTabProps {
   onOpenContracts: () => void;
   initialSelectedTenantId?: string | null;
   onSelectTenantHandled?: () => void;
+  preloadedAttention?: { items: OperationalAttention[]; checkedAt: string | null; status: "loading" | "ready" | "error" };
 }
 
 const OPERATION_PROFILES = [
@@ -94,6 +95,7 @@ export function SuperAdminTenantsTab({
   onOpenContracts,
   initialSelectedTenantId = null,
   onSelectTenantHandled,
+  preloadedAttention,
 }: SuperAdminTenantsTabProps) {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedPlan, setSelectedPlan] = useState("ALL");
@@ -143,10 +145,10 @@ export function SuperAdminTenantsTab({
   const [isSubmittingStatus, setIsSubmittingStatus] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
 
-  const [attention, setAttention] = useState<OperationalAttention[]>([]);
-  const [attentionCheckedAt, setAttentionCheckedAt] = useState<string | null>(null);
+  const [attention, setAttention] = useState<OperationalAttention[]>(() => preloadedAttention?.items ?? []);
+  const [attentionCheckedAt, setAttentionCheckedAt] = useState<string | null>(() => preloadedAttention?.checkedAt ?? null);
   const [attentionError, setAttentionError] = useState<string | null>(null);
-  const [attentionLoading, setAttentionLoading] = useState(false);
+  const [attentionLoading, setAttentionLoading] = useState(() => preloadedAttention?.status === "loading");
   const [attentionFilter, setAttentionFilter] = useState("ALL");
   const [sortBy, setSortBy] = useState("attention");
   const [includeTest, setIncludeTest] = useState(false);
@@ -154,12 +156,20 @@ export function SuperAdminTenantsTab({
   const attentionFlight = useRef<Promise<{ checked_at: string; items: OperationalAttention[] }> | null>(null);
 
   useEffect(() => {
+    if (attentionRefresh === 0 && preloadedAttention?.status === "ready") {
+      setAttention(preloadedAttention.items);
+      setAttentionCheckedAt(preloadedAttention.checkedAt);
+      setAttentionLoading(false);
+      setAttentionError(null);
+    }
+  }, [attentionRefresh, preloadedAttention]);
+
+  useEffect(() => {
     if (!tenantsAvailable) return;
+    if (attentionRefresh === 0 && preloadedAttention && preloadedAttention.status !== "error") return;
     let active = true;
     setAttentionLoading(true);
     setAttentionError(null);
-    setAttention([]);
-    setAttentionCheckedAt(null);
     if (!attentionFlight.current) {
       attentionFlight.current = (async () => {
         const response = await superAdminFetch("/api/super-admin/incidents/attention");
@@ -180,7 +190,11 @@ export function SuperAdminTenantsTab({
         }
       })
       .catch(error => {
-        if (active) setAttentionError(`Diagnóstico de prioridades indisponível. ${superAdminErrorMessage(error)}`);
+        if (active) {
+          setAttention([]);
+          setAttentionCheckedAt(null);
+          setAttentionError(`Diagnóstico de prioridades indisponível. ${superAdminErrorMessage(error)}`);
+        }
       })
       .finally(() => {
         if (active) setAttentionLoading(false);
@@ -188,7 +202,7 @@ export function SuperAdminTenantsTab({
     return () => {
       active = false;
     };
-  }, [tenants, tenantsAvailable, attentionRefresh]);
+  }, [tenants, tenantsAvailable, attentionRefresh, preloadedAttention?.status]);
 
   const attentionByTenant = new Map(attention.map(item => [item.tenant_id, item]));
 

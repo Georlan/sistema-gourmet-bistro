@@ -2225,9 +2225,9 @@ def _is_overview_actionable_incident(inc: Any, *, active_tenant_ids: set[int], n
     if detected_dt is not None and (now_utc - detected_dt) > dt.timedelta(days=7):
         return False
 
-    # Evita duplicar falha de agente sem heartbeat não-primário/antigo:
+    # Evita duplicar falha de agente sem heartbeat:
     # dispositivos/agentes primários offline já são reportados na seção dedicada abaixo.
-    if src == "print" and "sem heartbeat" in raw_title:
+    if src in ("print", "impressao") and "sem heartbeat" in raw_title:
         return False
 
     return True
@@ -2241,7 +2241,6 @@ def build_overview_action_queue(db: Session, *, include_test: bool = False) -> d
     has_direct_pix = _table_exists(db, "direct_pix_fee_invoices")
     has_saas_sub = _table_exists(db, "saas_subscriptions")
     has_managed_devices = _table_exists(db, "managed_devices")
-    has_owner_finance = _table_exists(db, "super_admin_finance_months", schema=FINANCE_SCHEMA)
     has_signups = _table_exists(db, "restaurant_signups")
 
     online_cutoff = now_utc - dt.timedelta(seconds=_ONLINE_DEVICE_SECONDS)
@@ -2444,30 +2443,6 @@ def build_overview_action_queue(db: Session, *, include_test: bool = False) -> d
                         "targetArea": "commercial",
                     }
                 )
-
-    # 4. Pending company costs for current month
-    if has_owner_finance:
-        current_period = now_utc.astimezone(REPORT_TIMEZONE).strftime("%Y-%m")
-        month_row = db.get(OwnerFinanceMonth, current_period)
-        unknown_cats = (
-            list(COST_CATEGORIES)
-            if month_row is None or not isinstance(month_row.costs, dict)
-            else [cat for cat in COST_CATEGORIES if month_row.costs.get(cat) is None]
-        )
-        if unknown_cats:
-            items.append(
-                {
-                    "id": f"company_costs:{current_period}",
-                    "category": "pending_company_costs",
-                    "severity": "medium",
-                    "tenantId": None,
-                    "tenantName": "KÔMA Empresa",
-                    "title": f"Custos da empresa pendentes ({current_period})",
-                    "detail": f"Categorias sem lançamento: {', '.join(unknown_cats)}. Margem real permanece indisponível até preenchimento.",
-                    "actionLabel": "Lançar custos do mês",
-                    "targetArea": "finance",
-                }
-            )
 
     severity_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
     items.sort(key=lambda item: (severity_rank.get(item["severity"], 99), item["category"], item["id"]))
