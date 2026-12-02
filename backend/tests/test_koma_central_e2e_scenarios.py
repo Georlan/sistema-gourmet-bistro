@@ -736,6 +736,12 @@ def test_scenario_07_and_09_replace_computer_and_config_rev_sync(central_env):
     assert desired_rev >= 1
 
     # Troca segura old_primary -> new_pc com revoke_old=True
+    preview = client.post(
+        f"/api/super-admin/devices/{TENANT_A}/{old_primary['id']}/replace",
+        headers=_founder_headers(),
+        json={"replacement_device_id": new_pc["id"], "revoke_old": True, "dry_run": True, "reason": "Troca do computador do caixa"},
+    )
+    assert preview.status_code == 200, preview.text
     replace_resp = client.post(
         f"/api/super-admin/devices/{TENANT_A}/{old_primary['id']}/replace",
         headers=_founder_headers(),
@@ -743,6 +749,7 @@ def test_scenario_07_and_09_replace_computer_and_config_rev_sync(central_env):
             "replacement_device_id": new_pc["id"],
             "revoke_old": True,
             "confirm_impact": True,
+            "impact_confirmation_token": preview.json()["impact_preview"]["impact_confirmation_token"],
             "reason": "Troca do computador do caixa",
         },
     )

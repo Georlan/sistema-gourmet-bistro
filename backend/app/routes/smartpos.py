@@ -1229,7 +1229,7 @@ def smartpos_device_heartbeat(
             "device_id": None,
             "restaurante_id": restaurante_id,
             "link_state": "active",
-            "observed_state": "working",
+            "observed_state": "unverified",
             "desired_config_rev": 0,
             "desired_config": None,
             "config_sync_needed": False,
@@ -1245,7 +1245,7 @@ def smartpos_device_heartbeat(
         .first()
     )
 
-    if device is not None and device.link_state == "revoked":
+    if device is not None and device.link_state in {"revoked", "disabled"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Dispositivo revogado pelo administrador.",
@@ -1259,7 +1259,7 @@ def smartpos_device_heartbeat(
         or int(device.protocol_version or 1) != int(payload.protocol_version)
         or int(device.applied_config_rev or 0) < int(payload.applied_config_rev)
         or (list(device.capabilities_json or []) != clean_caps and bool(clean_caps))
-        or device.observed_state != "working"
+        or device.observed_state != "unverified"
     )
     should_persist = (
         device is None
@@ -1282,10 +1282,10 @@ def smartpos_device_heartbeat(
                 protocol_version=int(payload.protocol_version),
                 capabilities_json=clean_caps,
                 link_state="active",
-                observed_state="working",
+                observed_state="unverified",
                 is_primary=False,
                 last_seen_at=now,
-                last_working_at=now,
+                last_working_at=None,
                 desired_config_json={},
                 desired_config_rev=0,
                 applied_config_json={},
@@ -1305,9 +1305,8 @@ def smartpos_device_heartbeat(
             device.protocol_version = int(payload.protocol_version)
             if clean_caps:
                 device.capabilities_json = clean_caps
-            device.observed_state = "working"
+            device.observed_state = "unverified"
             device.last_seen_at = now
-            device.last_working_at = now
             device.applied_config_rev = max(
                 int(device.applied_config_rev or 0),
                 int(payload.applied_config_rev),

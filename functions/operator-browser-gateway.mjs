@@ -51,7 +51,9 @@ export async function forwardOperatorBrowser(request, { enabled, appOrigin, apiO
   try {
     const result = await upstream(new URL(path, apiOrigin), {
       method: 'POST', headers, body: isForget ? null : new Blob(chunks),
-      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(3000),
+      // Workers only support follow/manual. Never follow a redirect with the
+      // edge credential or the browser cookie; the response guard rejects 3xx.
+      redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(3000),
     });
     if (result.status < 200 || (result.status >= 300 && result.status < 400)) return unavailable(502);
     const responseHeaders = new Headers({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });

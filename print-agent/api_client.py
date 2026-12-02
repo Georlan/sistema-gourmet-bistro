@@ -167,7 +167,8 @@ class KomaApiClient:
         try:
             resp = self.session.post(url, json={}, headers=self.headers, timeout=5)
             self._check_auth(resp)
-            return resp.status_code in (200, 409)
+            # A conflict can mean cancellation or expiry; it is not execution authority.
+            return resp.status_code == 200 and resp.json().get("status") in {"running", "ok"}
         except AgentAuthenticationError:
             raise
         except Exception as exc:
@@ -196,7 +197,7 @@ class KomaApiClient:
         try:
             resp = self.session.post(url, json=body, headers=self.headers, timeout=10)
             self._check_auth(resp)
-            return resp.status_code in (200, 409)
+            return resp.status_code == 200
         except AgentAuthenticationError:
             raise
         except Exception as exc:

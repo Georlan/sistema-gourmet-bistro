@@ -1,4 +1,5 @@
 from __future__ import annotations
+from ..services.super_admin_rbac import require_super_admin_permission
 
 import datetime
 import re
@@ -31,7 +32,7 @@ class ReissueActivationInviteRequest(BaseModel):
 def reissue_initial_activation_invite(
     protocol: str,
     payload: ReissueActivationInviteRequest | None = None,
-    admin=Depends(get_current_admin),
+    admin=Depends(require_super_admin_permission("onboarding:manage")),
     db: Session = Depends(get_db),
 ):
     """Gera um novo convite para o primeiro administrador sem recriar tenant/trial."""

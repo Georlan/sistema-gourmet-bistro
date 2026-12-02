@@ -1,4 +1,5 @@
 """Benefícios individuais: control plane auditável, sem alteração de plano."""
+from ..services.super_admin_rbac import require_super_admin_permission
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -95,7 +96,7 @@ def _snapshot(db, restaurant):
 
 
 @router.get("/restaurantes/{tenant_id}/capabilities")
-def get_capabilities(tenant_id: str, admin: dict = Depends(get_current_admin)):
+def get_capabilities(tenant_id: str, admin: dict = Depends(require_super_admin_permission("tenants:read"))):
     tenant_id = _parse_tenant_id(tenant_id)
     db = SessionLocal()
     try:
@@ -111,7 +112,7 @@ def get_capabilities(tenant_id: str, admin: dict = Depends(get_current_admin)):
 @router.patch("/restaurantes/{tenant_id}/capabilities/{capability}")
 def update_capability(
     tenant_id: str, capability: str, payload: CapabilityUpdate,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("capabilities:manage")),
 ):
     tenant_id = _parse_tenant_id(tenant_id)
     if capability not in KNOWN_ENTITLEMENTS:
@@ -145,7 +146,7 @@ def update_capability(
 @router.put("/restaurantes/{tenant_id}/capabilities")
 def update_capabilities_batch(
     tenant_id: str, payload: CapabilityBatchUpdate,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("capabilities:manage")),
 ):
     """Applies multiple capability changes atomically in a single audited transaction."""
     tenant_id = _parse_tenant_id(tenant_id)

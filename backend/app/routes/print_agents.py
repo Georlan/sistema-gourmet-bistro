@@ -342,15 +342,17 @@ def _ensure_agent_device_not_revoked(
     if not _central_table_exists(db, "managed_devices"):
         return
     revoked_device = (
-        db.query(ManagedDevice.id)
+        db.query(ManagedDevice.id, ManagedDevice.link_state)
         .filter(
             ManagedDevice.restaurante_id == agent_record.restaurante_id,
             ManagedDevice.print_agent_token_id == agent_record.id,
-            ManagedDevice.link_state == "revoked",
+            ManagedDevice.link_state.in_(["revoked", "disabled"]),
         )
         .first()
     )
     if revoked_device is not None:
+        if revoked_device.link_state == "disabled":
+            raise HTTPException(status_code=403, detail="Dispositivo desativado ou substituído pelo administrador.")
         invalidate_print_agent_token_cache(computed_hash)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -3213,7 +3215,7 @@ def _upsert_managed_device_for_print_agent(
     )[:128]
     device = _find_managed_device_for_agent(db, agent, resolved_uid)
 
-    if device is not None and device.link_state == "revoked":
+    if device is not None and device.link_state in {"revoked", "disabled"}:
         invalidate_print_agent_token_cache(agent.token_hash)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -3311,6 +3313,21 @@ def _upsert_managed_device_for_print_agent(
         applied_map = dict(device.applied_config_json) if isinstance(device.applied_config_json, Mapping) else {}
         applied_map["hash"] = req.applied_config_hash.strip()[:64]
         device.applied_config_json = applied_map
+
+    if _central_table_exists(db, "remote_device_commands"):
+        from ..services.remote_command_engine import reconcile_update_confirmation_on_heartbeat
+
+        rollback_hint = bool(
+            isinstance(diagnostics, Mapping) and diagnostics.get("last_update_rollback") is True
+        )
+        reconcile_update_confirmation_on_heartbeat(
+            db,
+            restaurante_id=agent.restaurante_id,
+            device=device,
+            reported_version=resolved_app_version or device.app_version,
+            now=now,
+            rollback_detected_hint=rollback_hint,
+        )
     return device
 
 
@@ -3432,7 +3449,7 @@ def _agent_heartbeat_impl(
         if has_managed_table
         else None
     )
-    if existing_device is not None and existing_device.link_state == "revoked":
+    if existing_device is not None and existing_device.link_state in {"revoked", "disabled"}:
         invalidate_print_agent_token_cache(agent.token_hash)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

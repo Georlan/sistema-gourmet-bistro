@@ -26,6 +26,7 @@ from endpoints import PrinterEndpoint
 from remote_commands import (
     RESTART_REQUESTED_EXIT,
     NonceReplayGuard,
+    RemoteCommandJournal,
     RemoteCommandExecutor,
     collect_sanitized_logs,
     compute_command_hmac,
@@ -37,7 +38,7 @@ from worker import AgentMaintenance
 
 def _signed_command(
     *,
-    command_id: str = "cmd-1",
+    command_id: str | None = None,
     restaurante_id: int = 1,
     device_id: str = "dev-1",
     command_type: str = "request_diagnostics",
@@ -47,6 +48,7 @@ def _signed_command(
     expires_delta_seconds: int = 300,
     agent_token: str = "koma_ag_test_token_123",
 ) -> dict:
+    command_id = command_id or f"cmd-{nonce}"
     expires = (
         dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=expires_delta_seconds)
     ).replace(microsecond=0)
@@ -67,13 +69,13 @@ def _signed_command(
 
 def test_protocol_version_and_capabilities_declared():
     assert PROTOCOL_VERSION == 2
+    assert "request_app_update" not in REMOTE_CAPABILITIES
     for expected in (
         "request_diagnostics",
         "collect_sanitized_logs",
         "sync_config",
         "update_print_config",
         "restart_component",
-        "request_app_update",
         "recover_communication",
     ):
         assert expected in REMOTE_CAPABILITIES
@@ -281,6 +283,8 @@ def test_request_app_update_validates_origin_sha256_and_rollback(tmp_path):
         adapter=MagicMock(),
         agent_token=token,
         http_session=fake_session,
+        allow_autonomous_update=True,
+        on_update_staged=lambda *_args: {"phase": "update_staged"},
     )
 
     # 1. Untrusted origin
@@ -304,6 +308,7 @@ def test_request_app_update_validates_origin_sha256_and_rollback(tmp_path):
             params={
                 "download_url": "https://releases.komafood.com.br/print-agent/2.0.0.zip",
                 "sha256": "f" * 64,
+                "version": "2026.12.03.1",
             },
             nonce="nonce-upd-badsha",
         )
@@ -311,12 +316,37 @@ def test_request_app_update_validates_origin_sha256_and_rollback(tmp_path):
     assert mismatch["success"] is False
     assert mismatch["result_code"] == "checksum_mismatch"
 
+    # 2b. Without autonomous update flag / callback, verified download MUST NOT report success
+    disabled_executor = RemoteCommandExecutor(
+        config=cfg,
+        adapter=MagicMock(),
+        agent_token=token,
+        http_session=fake_session,
+        on_update_staged=None,
+    )
+    disabled_res = disabled_executor.execute(
+        _signed_command(
+            agent_token=token,
+            command_type="request_app_update",
+            params={
+                "download_url": "https://github.com/Georlan/koma-print-distribution/releases/download/v2.0/agent.zip",
+                "sha256": good_sha,
+                "version": "2026.12.03.1",
+            },
+            nonce="nonce-upd-disabled",
+        )
+    )
+    assert disabled_res["success"] is False
+    assert disabled_res["result_code"] in {"autonomous_update_not_enabled", "update_installer_unavailable"}
+    assert disabled_res["evidence"]["downloaded"] is False
+
     # 3. Staging failure triggers rollback
     failing_executor = RemoteCommandExecutor(
         config=cfg,
         adapter=MagicMock(),
         agent_token=token,
         http_session=fake_session,
+        allow_autonomous_update=True,
         on_update_staged=lambda _path, _ver: (_ for _ in ()).throw(RuntimeError("swap failed")),
     )
     rolled_back = failing_executor.execute(
@@ -326,22 +356,24 @@ def test_request_app_update_validates_origin_sha256_and_rollback(tmp_path):
             params={
                 "download_url": "https://github.com/Georlan/koma-print-distribution/releases/download/v2.0/agent.zip",
                 "sha256": good_sha,
-                "version": "2.0.0",
+                "version": "2026.12.03.1",
             },
             nonce="nonce-upd-rollback",
         )
     )
     assert rolled_back["success"] is False
-    assert rolled_back["result_code"] == "update_failed_rolled_back"
-    assert rolled_back["evidence"]["rolled_back"] is True
+    assert rolled_back["result_code"] == "update_installation_failed"
+    assert rolled_back["evidence"]["rolled_back"] is False
+    assert rolled_back["evidence"]["requires_reconciliation"] is True
 
-    # 4. Success when origin + sha256 match
+    # 4. Success when origin + sha256 match and autonomous update is enabled with callback
     staged_versions = []
     ok_executor = RemoteCommandExecutor(
         config=cfg,
         adapter=MagicMock(),
         agent_token=token,
         http_session=fake_session,
+        allow_autonomous_update=True,
         on_update_staged=lambda path, ver: staged_versions.append((path.is_file(), ver)),
     )
     ok_res = ok_executor.execute(
@@ -351,14 +383,14 @@ def test_request_app_update_validates_origin_sha256_and_rollback(tmp_path):
             params={
                 "download_url": "https://releases.komafood.com.br/print-agent/2.0.0.zip",
                 "sha256": good_sha,
-                "version": "2.0.0",
+                "version": "2026.12.03.1",
             },
             nonce="nonce-upd-ok",
         )
     )
-    assert ok_res["success"] is True
-    assert ok_res["result_code"] == "update_staged"
-    assert staged_versions == [(True, "2.0.0")]
+    assert ok_res["success"] is False
+    assert ok_res["result_code"] == "update_installation_pending"
+    assert staged_versions == [(True, "2026.12.03.1")]
 
 
 def test_agent_maintenance_v2_heartbeat_acks_and_completes_remote_command(tmp_path):
@@ -430,3 +462,218 @@ def test_agent_maintenance_v2_heartbeat_acks_and_completes_remote_command(tmp_pa
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def _executor_with_journal(tmp_path, *, journal=None, **kwargs):
+    token = "koma_ag_durable_fixture"
+    cfg = AgentConfig(agent_token=token, config_path=str(tmp_path / "config.json"))
+    adapter = MagicMock()
+    adapter.get_diagnostics.return_value = {"printers": []}
+    return RemoteCommandExecutor(
+        config=cfg, adapter=adapter, agent_token=token,
+        command_journal=journal or RemoteCommandJournal(store_path=tmp_path / "commands.json"),
+        **kwargs,
+    )
+
+
+def test_journal_replays_lost_result_after_restart_without_repeating_effect(tmp_path):
+    effects = []
+    cmd = _signed_command(agent_token="koma_ag_durable_fixture", command_type="restart_component")
+    first = _executor_with_journal(tmp_path, on_restart_requested=lambda _component: effects.append(1))
+    result = first.execute(cmd)
+    assert result["success"] is True
+    assert len(first.command_journal.unconfirmed()) == 1
+    second = _executor_with_journal(tmp_path, on_restart_requested=lambda _component: effects.append(2))
+    assert second.execute(cmd)["journal_replayed"] is True
+    assert effects == [1]
+    second.command_journal.mark_backend_confirmed(cmd["id"])
+    third = _executor_with_journal(tmp_path)
+    assert third.command_journal.unconfirmed() == []
+    assert third.execute(cmd)["result_code"] == "restart_scheduled"
+
+
+def test_crash_after_side_effect_leaves_durable_uncertainty_and_never_reexecutes(tmp_path):
+    cmd = _signed_command(agent_token="koma_ag_durable_fixture", command_type="restart_component")
+    first = _executor_with_journal(tmp_path)
+    effects = []
+    def interrupted_dispatch(*_args):
+        effects.append(1)
+        raise SystemExit("simulated power loss")
+    first._dispatch_verified = interrupted_dispatch
+    with pytest.raises(SystemExit):
+        first.execute(cmd)
+    restarted = _executor_with_journal(tmp_path, on_restart_requested=lambda _component: effects.append(2))
+    outcome = restarted.execute(cmd)
+    assert outcome["result_code"] == "execution_outcome_unknown"
+    assert outcome["evidence"]["requires_reconciliation"] is True
+    assert effects == [1]
+
+
+def test_journal_refuses_changed_action_or_target_for_an_executed_id(tmp_path):
+    executor = _executor_with_journal(tmp_path)
+    cmd = _signed_command(agent_token="koma_ag_durable_fixture")
+    assert executor.execute(cmd)["success"] is True
+    for changes in ({"restaurante_id": 2}, {"device_id": "other"}, {"command_type": "restart_component"}, {"signature_hmac": "0" * 64}):
+        changed = {**cmd, **changes}
+        assert executor.execute(changed)["result_code"] == "journal_command_mismatch"
+    assert executor.adapter.get_diagnostics.call_count == 1
+
+
+def test_unwritable_journal_blocks_remote_side_effect(tmp_path, monkeypatch):
+    journal = RemoteCommandJournal(store_path=tmp_path / "commands.json")
+    monkeypatch.setattr(journal, "_save", MagicMock(side_effect=OSError("disk full")))
+    executor = _executor_with_journal(tmp_path, journal=journal)
+    result = executor.execute(_signed_command(agent_token="koma_ag_durable_fixture"))
+    assert result["result_code"] == "journal_unavailable"
+    executor.adapter.get_diagnostics.assert_not_called()
+
+
+def test_journal_never_evicts_unconfirmed_effects(tmp_path):
+    journal = RemoteCommandJournal(max_entries=16, store_path=tmp_path / "commands.json")
+    executor = _executor_with_journal(tmp_path, journal=journal)
+    for index in range(16):
+        assert executor.execute(_signed_command(agent_token="koma_ag_durable_fixture", nonce=f"nonce-durable-{index}"))["success"] is True
+    refused = executor.execute(_signed_command(agent_token="koma_ag_durable_fixture", nonce="nonce-journal-full"))
+    assert refused["result_code"] == "journal_unavailable"
+    assert len(journal.unconfirmed()) == 16
+    journal.mark_backend_confirmed(journal.unconfirmed()[0]["command_id"])
+    assert executor.execute(_signed_command(agent_token="koma_ag_durable_fixture", nonce="nonce-after-reconcile"))["success"] is True
+    assert len(journal.unconfirmed()) == 16
+
+
+def test_corrupt_journal_blocks_only_remote_commands_and_preserves_file(tmp_path):
+    path = tmp_path / ".remote_cmd_journal.json"
+    path.write_text("invalid-json", encoding="utf-8")
+    adapter = SimpleNamespace(requires_physical_printer=False, get_diagnostics=lambda: {"printers": []})
+    config = AgentConfig(agent_token="koma_ag_durable_fixture", config_path=str(tmp_path / "config.json"))
+    maintenance = AgentMaintenance(config, adapter, Lock())
+    result = maintenance.remote_executor.execute(_signed_command(agent_token=config.agent_token))
+    assert result["result_code"] == "journal_unavailable"
+    assert path.read_text(encoding="utf-8") == "invalid-json"
+    assert maintenance.snapshot[0]["printers"] == []
+
+
+def test_default_config_uses_durable_state_and_never_advertises_unintegrated_installer(tmp_path, monkeypatch):
+    monkeypatch.setenv("KOMA_PRINT_AUTONOMOUS_UPDATE_ENABLED", "true")
+    config = AgentConfig(agent_token="koma_ag_durable_fixture", config_path="config.json")
+    adapter = SimpleNamespace(requires_physical_printer=False, get_diagnostics=lambda: {"printers": []})
+    maintenance = AgentMaintenance(config, adapter, Lock())
+    assert maintenance.remote_executor.command_journal.store_path == tmp_path / ".remote_cmd_journal.json"
+    assert maintenance.remote_executor.nonce_guard.store_path == tmp_path / ".remote_nonces.json"
+    assert maintenance.remote_executor.allow_autonomous_update is False
+    assert "request_app_update" not in maintenance._build_device_metadata()["capabilities"]
+
+
+@pytest.mark.parametrize("ack_status", [False, True])
+def test_worker_executes_only_after_ack_authorizes_command(tmp_path, ack_status):
+    config = AgentConfig(agent_token="koma_ag_durable_fixture", config_path=str(tmp_path / "config.json"))
+    adapter = SimpleNamespace(requires_physical_printer=False, get_diagnostics=lambda: {"printers": []})
+    maintenance = AgentMaintenance(config, adapter, Lock())
+    maintenance.client = MagicMock()
+    maintenance.client.ack_remote_command.return_value = ack_status
+    maintenance.remote_executor.execute = MagicMock(return_value={"success": True})
+    maintenance._process_remote_commands_v2({"remote_commands": [_signed_command(agent_token=config.agent_token)]})
+    assert maintenance.remote_executor.execute.call_count == int(ack_status)
+    assert maintenance.client.complete_remote_command.call_count == int(ack_status)
+
+
+@pytest.mark.parametrize("status_code,body,authorized", [
+    (409, {"detail": "canceled"}, False),
+    (200, {"status": "canceled"}, False),
+    (200, {"status": "succeeded"}, False),
+    (200, {"status": "running"}, True),
+])
+def test_remote_ack_conflict_or_terminal_state_never_authorizes_execution(status_code, body, authorized):
+    client = KomaApiClient("http://127.0.0.1", "koma_ag_test")
+    response = MagicMock(status_code=status_code)
+    response.json.return_value = body
+    client.session.post = MagicMock(return_value=response)
+    assert client.ack_remote_command("cmd-test") is authorized
+
+
+def _update_fixture(tmp_path, response, **kwargs):
+    session = MagicMock()
+    session.get.side_effect = response if isinstance(response, list) else None
+    session.get.return_value = response
+    kwargs.setdefault("allow_autonomous_update", True)
+    kwargs.setdefault("on_update_staged", lambda *_args: {"phase": "update_staged"})
+    executor = _executor_with_journal(tmp_path, http_session=session, **kwargs)
+    data = b"official-package-fixture"
+    params = {"download_url": "https://releases.komafood.com.br/print-agent/future.zip",
+              "sha256": hashlib.sha256(data).hexdigest(), "version": "2026.12.03.1"}
+    return executor, session, params, data
+
+
+def test_downloader_validates_redirect_before_contacting_untrusted_destination(tmp_path):
+    response = MagicMock(status_code=302, headers={"Location": "https://evil.example/payload"})
+    executor, session, params, _ = _update_fixture(tmp_path, response)
+    result = executor._handle_app_update(params)
+    assert result["result_code"] == "untrusted_redirect"
+    assert session.get.call_count == 1
+    assert session.get.call_args.kwargs["allow_redirects"] is False
+    response.iter_content.assert_not_called()
+
+
+def test_downloader_accepts_official_redirect_but_staging_does_not_prove_installation(tmp_path):
+    first = MagicMock(status_code=302, headers={"Location": "https://downloads.komafood.com.br/agent.zip"})
+    second = MagicMock(status_code=200)
+    executor, session, params, data = _update_fixture(tmp_path, [first, second], allow_autonomous_update=True,
+                                                   on_update_staged=lambda *_args: {"phase": "update_staged"})
+    second.iter_content.return_value = [data]
+    result = executor._handle_app_update(params)
+    assert result["success"] is False
+    assert result["result_code"] == "update_installation_pending"
+    assert result["evidence"]["installed"] is False
+    assert session.get.call_count == 2
+    assert all(call.kwargs["allow_redirects"] is False for call in session.get.call_args_list)
+
+
+def test_installer_evidence_waits_for_new_version_heartbeat(tmp_path):
+    response = MagicMock(status_code=200)
+    executor, _, params, data = _update_fixture(tmp_path, response, allow_autonomous_update=True,
+        on_update_staged=lambda *_args: {"installed": True, "phase": "awaiting_version_confirmation", "install_dispatched": True})
+    response.iter_content.return_value = [data]
+    result = executor._handle_app_update(params)
+    assert result["success"] is True
+    assert result["result_code"] == "update_applied_awaiting_version_confirmation"
+    assert result["evidence"]["phase"] == "awaiting_version_confirmation"
+
+
+@pytest.mark.parametrize("version", ["2026.12.01.1", "2026.12.02.1", "latest", ""])
+def test_automatic_update_rejects_downgrade_or_unverifiable_version_before_download(tmp_path, version):
+    executor, session, params, _ = _update_fixture(tmp_path, MagicMock(status_code=200))
+    result = executor._handle_app_update({**params, "version": version})
+    assert result["result_code"] in {"update_version_not_newer", "invalid_update_version"}
+    session.get.assert_not_called()
+
+
+@pytest.mark.parametrize("component", ["spooler_bridge", "bluetooth_worker", "sync_worker"])
+def test_restart_never_reports_success_for_components_without_implementation(tmp_path, component):
+    restarts = []
+    executor = _executor_with_journal(tmp_path, on_restart_requested=lambda value: restarts.append(value))
+    result = executor.execute(_signed_command(agent_token="koma_ag_durable_fixture", command_type="restart_component",
+                                             params={"component": component}))
+    assert result["success"] is False
+    assert result["result_code"] == "invalid_params"
+    assert restarts == []
+
+
+def test_restart_requires_integrated_runtime_callback(tmp_path):
+    executor = _executor_with_journal(tmp_path)
+    result = executor.execute(_signed_command(agent_token="koma_ag_durable_fixture", command_type="restart_component"))
+    assert result["result_code"] == "restart_handler_unavailable"
+    assert executor.restart_pending is False
+
+
+@pytest.mark.parametrize("has_listener", [False, True])
+def test_listener_reload_failure_cannot_report_success(tmp_path, has_listener):
+    config = AgentConfig(agent_token="koma_ag_durable_fixture", config_path=str(tmp_path / "config.json"))
+    adapter = SimpleNamespace(requires_physical_printer=False, get_diagnostics=lambda: {"printers": []})
+    maintenance = AgentMaintenance(config, adapter, Lock())
+    if has_listener:
+        maintenance.wakeup_listener = MagicMock()
+        maintenance.wakeup_listener.start.side_effect = OSError("listener failed")
+    result = maintenance.remote_executor.execute(_signed_command(agent_token=config.agent_token,
+        command_type="restart_component", params={"component": "wakeup_listener"}))
+    assert result["success"] is False
+    assert result["result_code"] == "execution_error"
