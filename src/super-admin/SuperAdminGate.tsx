@@ -2,24 +2,52 @@ import React, { useEffect, useState } from "react";
 import { LockKeyhole, LogIn, Moon, Sun } from "lucide-react";
 import { KOMA_SYMBOL_ON_DARK_SRC, KOMA_SYMBOL_ON_LIGHT_SRC } from "../brand/komaBrand";
 import { PasswordRecoveryHelp } from "../components/auth/PasswordRecoveryHelp";
-import "./superAdmin.css";
 import {
   getSuperAdminToken,
   loginSuperAdmin,
   SUPER_ADMIN_AUTH_REQUIRED_EVENT,
   superAdminErrorMessage,
 } from "./superAdminApi";
-import { useSuperAdminTheme } from "./useSuperAdminTheme";
 
 const SuperAdminPanel = React.lazy(() => import("./SuperAdminPanel"));
 
+const THEME_STORAGE_KEY = "koma_superadmin_theme";
+
+function readGateTheme(): "dark" | "light" {
+  if (typeof window !== "undefined") {
+    try {
+      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === "light" || saved === "dark") return saved;
+    } catch {
+      // ignore storage errors
+    }
+  }
+  if (typeof document !== "undefined") {
+    return document.documentElement.getAttribute("data-koma-theme") === "light" ? "light" : "dark";
+  }
+  return "dark";
+}
+
 export function SuperAdminGate() {
-  const { theme, toggleTheme } = useSuperAdminTheme();
+  const [theme, setTheme] = useState<"dark" | "light">(readGateTheme);
   const [isAuthenticated, setIsAuthenticated] = useState(() => Boolean(getSuperAdminToken()));
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.setAttribute("data-koma-theme", theme);
+    }
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [theme]);
 
   useEffect(() => {
     const requireLogin = () => {
@@ -63,7 +91,7 @@ export function SuperAdminGate() {
       <React.Suspense
         fallback={
           <main
-            className="sa-shell flex items-center justify-center p-6"
+            className="min-h-screen bg-koma-page text-koma-foreground flex items-center justify-center p-6"
             data-koma-theme={theme}
           >
             <p role="status" className="text-sm text-koma-muted">
@@ -81,10 +109,11 @@ export function SuperAdminGate() {
 
   return (
     <main
-      className="sa-shell flex items-center justify-center p-4 sm:p-6"
+      className="min-h-screen bg-koma-page text-koma-foreground flex items-center justify-center p-4 sm:p-6 antialiased"
       id="superadmin-login"
       data-testid="superadmin-login"
       data-koma-theme={theme}
+      style={{ colorScheme: theme }}
     >
       <section className="w-full max-w-md rounded-2xl border border-koma-border bg-koma-card p-6 shadow-xl sm:p-7">
         <div className="mb-6 flex items-start justify-between gap-3">
@@ -101,7 +130,7 @@ export function SuperAdminGate() {
           </div>
           <button
             type="button"
-            onClick={toggleTheme}
+            onClick={() => setTheme(current => (current === "dark" ? "light" : "dark"))}
             aria-label={theme === "dark" ? "Ativar modo claro" : "Ativar modo escuro"}
             title={theme === "dark" ? "Modo claro" : "Modo escuro"}
             className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-koma-border bg-koma-raised text-koma-secondary transition-colors hover:border-koma-border-strong hover:text-koma-foreground"
@@ -124,7 +153,7 @@ export function SuperAdminGate() {
               disabled={isSubmitting}
               value={username}
               onChange={event => updateUsername(event.target.value)}
-              className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 py-2 text-sm text-koma-foreground placeholder:text-koma-subtle focus:border-koma-accent focus:outline-none"
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 py-2 text-sm text-koma-foreground placeholder:text-koma-subtle focus:border-koma-accent focus:outline-none"
             />
           </div>
 
@@ -141,7 +170,7 @@ export function SuperAdminGate() {
               disabled={isSubmitting}
               value={password}
               onChange={event => updatePassword(event.target.value)}
-              className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 py-2 text-sm text-koma-foreground placeholder:text-koma-subtle focus:border-koma-accent focus:outline-none"
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 py-2 text-sm text-koma-foreground placeholder:text-koma-subtle focus:border-koma-accent focus:outline-none"
             />
           </div>
 
@@ -156,7 +185,11 @@ export function SuperAdminGate() {
           <button
             type="submit"
             disabled={isSubmitting || !username.trim() || !password}
-            className="sa-btn-primary w-full text-sm"
+            style={{
+              backgroundColor: "var(--koma-action-bg)",
+              color: "var(--koma-action-text)",
+            }}
+            className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
           >
             {isSubmitting ? <LockKeyhole className="h-4 w-4" aria-hidden="true" /> : <LogIn className="h-4 w-4" aria-hidden="true" />}
             {isSubmitting ? "Autenticando..." : "Entrar"}
