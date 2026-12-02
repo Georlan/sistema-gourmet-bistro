@@ -5,13 +5,11 @@ Gerencia a execução em loop (polling + heartbeat) com resiliência e idempotê
 
 import time
 import hashlib
-import json
 import re
 from collections import Counter
 import logging
 import os
 import platform
-import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Lock
 from pathlib import Path
@@ -82,19 +80,10 @@ class AgentMaintenance:
         )
         raw_cfg_path = getattr(config, "config_path", None)
         has_cfg_file = bool(raw_cfg_path and raw_cfg_path != "config.json")
-        nonce_path = (
-            Path(raw_cfg_path).resolve().with_name(".remote_nonces.json")
-            if has_cfg_file
-            else None
-        )
-        cmd_journal_path = (
-            Path(raw_cfg_path).resolve().with_name(".remote_cmd_journal.json")
-            if has_cfg_file
-            else None
-        )
-        autonomous_update_flag = os.getenv(
-            "KOMA_PRINT_AUTONOMOUS_UPDATE_ENABLED", "false"
-        ).strip().lower() in {"1", "true", "yes"}
+        from pairing import credentials_path
+        state_dir = Path(raw_cfg_path).resolve().parent if has_cfg_file else credentials_path().parent
+        nonce_path = state_dir / ".remote_nonces.json"
+        cmd_journal_path = state_dir / ".remote_cmd_journal.json"
         self.remote_executor = RemoteCommandExecutor(
             config=config,
             adapter=adapter,
@@ -103,8 +92,10 @@ class AgentMaintenance:
             command_journal=RemoteCommandJournal(store_path=cmd_journal_path),
             on_recover_communication=self._recover_communication,
             on_restart_requested=self._on_restart_requested,
-            on_update_staged=self._stage_official_update if autonomous_update_flag else None,
-            allow_autonomous_update=autonomous_update_flag,
+            # No integrated installer consumes the staging marker yet. An env flag
+            # must not turn staging into an installation or a restart loop.
+            on_update_staged=None,
+            allow_autonomous_update=False,
         )
         self.client = KomaApiClient(config.api_url, config.agent_token)
         self.client._device_metadata_provider = self._build_device_metadata
@@ -122,7 +113,8 @@ class AgentMaintenance:
             "os_family": detect_os_family(),
             "os_version": platform.release()[:64],
             "device_uid": self._device_uid,
-            "capabilities": ["connect_usb", "test_bluetooth", EXPLICIT_ENDPOINT_CAPABILITY, *REMOTE_CAPABILITIES],
+            "capabilities": ["connect_usb", "test_bluetooth", EXPLICIT_ENDPOINT_CAPABILITY,
+                             *(cap for cap in REMOTE_CAPABILITIES if cap != "request_app_update")],
             "applied_config_rev": self.remote_executor.applied_config_rev,
             "applied_config_hash": self.remote_executor.applied_config_hash,
         }
@@ -137,43 +129,6 @@ class AgentMaintenance:
             except Exception:
                 pass
         return {"retry_budgets_reset": True}
-
-    def _stage_official_update(self, staged_file: Path, target_version: str) -> dict:
-        """Valida pacote oficial de atualização, grava marcador pendente e solicita reinício controlado."""
-        if not zipfile.is_zipfile(staged_file):
-            raise ValueError("Pacote de atualização inválido: arquivo não é um ZIP íntegro.")
-        with zipfile.ZipFile(staged_file, "r") as zf:
-            names = set(zf.namelist())
-            has_installer = any(
-                n.endswith(("install-linux.sh", "install-windows.ps1", "print-agent/main.py", "main.py"))
-                for n in names
-            )
-            if not has_installer:
-                raise ValueError("Pacote oficial não contém manifesto/instalador KÔMA Print.")
-
-        pending_marker = staged_file.parent / ".pending_update.json"
-        tmp_marker = pending_marker.with_suffix(".tmp")
-        tmp_marker.write_text(
-            json.dumps(
-                {
-                    "staged_path": str(staged_file),
-                    "target_version": target_version,
-                    "previous_version": AGENT_VERSION,
-                    "staged_at": time.time(),
-                },
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
-        )
-        os.replace(tmp_marker, pending_marker)
-        self.restart_requested.set()
-        return {
-            "phase": "awaiting_version_confirmation",
-            "result_code": "update_applied_awaiting_version_confirmation",
-            "install_dispatched": True,
-            "restart_requested": True,
-            "previous_version": AGENT_VERSION,
-        }
 
     def _on_restart_requested(self, component: str):
         if component == "agent":
@@ -325,7 +280,10 @@ class AgentMaintenance:
                     continue
                 if str(remote_cmd.get("command_type") or "") in ("sync_config", "update_print_config"):
                     saw_sync_command = True
-                self.client.ack_remote_command(rc_id)
+                # Recheck server state immediately before local execution. A lost
+                # ACK is retried on a later heartbeat; cancellation never executes.
+                if not self.client.ack_remote_command(rc_id):
+                    continue
                 result = self.remote_executor.execute(remote_cmd)
                 confirmed = self.client.complete_remote_command(rc_id, result)
                 if confirmed:

@@ -26,7 +26,7 @@ import uuid
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Mapping, Optional, Tuple
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin
 
 import requests
 
@@ -43,14 +43,14 @@ REMOTE_CAPABILITIES: Tuple[str, ...] = (
     "sync_config",
     "update_print_config",
     "restart_component",
-    "request_app_update",
     "recover_communication",
 )
 
-ALLOWED_REMOTE_COMMANDS = frozenset(REMOTE_CAPABILITIES)
+# Recognized for a future integrated installer, but never advertised as available.
+ALLOWED_REMOTE_COMMANDS = frozenset((*REMOTE_CAPABILITIES, "request_app_update"))
 
 ALLOWED_UPDATE_URL_PREFIXES: Tuple[str, ...] = (
-    "https://github.com/Georlan/",
+    "https://github.com/Georlan/koma-print-distribution/releases/download/",
     "https://objects.githubusercontent.com/",
     "https://release-assets.githubusercontent.com/",
     "https://releases.komafood.com.br/",
@@ -425,33 +425,67 @@ class RemoteCommandJournal:
         self.max_entries = max(16, int(max_entries))
         self.store_path = Path(store_path) if store_path is not None else None
         self._entries: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
-        self._load()
+        self._load_error = False
+        try:
+            self._load()
+        except (OSError, ValueError, TypeError):
+            # A damaged remote-command journal must never stop ticket printing.
+            # Only the remote execution lane remains closed until reconciled.
+            self._load_error = True
+            log.error("[REMOTE CMD] Journal indisponível; comandos remotos bloqueados.")
 
     def _load(self) -> None:
         if self.store_path is None or not self.store_path.is_file():
             return
-        try:
-            raw = json.loads(self.store_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
-            return
-        if isinstance(raw, list):
-            for entry in raw[-self.max_entries :]:
-                if isinstance(entry, dict) and entry.get("command_id"):
-                    self._entries[str(entry["command_id"])] = dict(entry)
+        raw = json.loads(self.store_path.read_text(encoding="utf-8"))
+        if not isinstance(raw, list) or any(not isinstance(entry, dict) or not entry.get("command_id") for entry in raw):
+            raise ValueError("Journal de comandos inválido; reconciliação local necessária.")
+        for entry in raw:
+            self._entries[str(entry["command_id"])] = dict(entry)
 
     def _save(self) -> None:
         if self.store_path is None:
             return
-        try:
-            self.store_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.store_path.with_suffix(".tmp")
-            tmp.write_text(
-                json.dumps(list(self._entries.values()), ensure_ascii=False),
-                encoding="utf-8",
-            )
-            os.replace(tmp, self.store_path)
-        except OSError:
-            pass
+        self.store_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.store_path.with_suffix(".tmp")
+        with tmp.open("w", encoding="utf-8") as handle:
+            json.dump(list(self._entries.values()), handle, ensure_ascii=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, self.store_path)
+        if os.name != "nt":
+            descriptor = os.open(str(self.store_path.parent), os.O_RDONLY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+
+    def begin(self, command: Mapping[str, Any], fingerprint: str) -> None:
+        if self._load_error:
+            raise OSError("Journal inválido; reconciliação necessária.")
+        cid = str(command.get("command_id") or command.get("id") or "").strip()
+        # Never evict unreported effects. Refuse new work if reconciliation is
+        # stalled, while leaving the official print queue independent.
+        while len(self._entries) >= self.max_entries:
+            confirmed = next((key for key, item in self._entries.items()
+                              if item.get("state") == "backend_confirmed"), None)
+            if confirmed is None:
+                raise OSError("Journal cheio; reconciliação de comandos pendente.")
+            del self._entries[confirmed]
+        self._entries[cid] = {
+            "command_id": cid,
+            "command_type": str(command.get("command_type") or ""),
+            "nonce": str(command.get("nonce") or ""),
+            "fingerprint": fingerprint,
+            "state": "execution_started",
+            "result": {
+                "success": False,
+                "result_code": "execution_outcome_unknown",
+                "result_message": "Execução interrompida; efeito não será repetido automaticamente.",
+                "evidence": {"requires_reconciliation": True},
+            },
+        }
+        self._save()
 
     def get(self, command_id: str) -> Optional[Dict[str, Any]]:
         item = self._entries.get(str(command_id or "").strip())
@@ -469,9 +503,8 @@ class RemoteCommandJournal:
         if not cid:
             return dict(result)
         existing = self._entries.get(cid)
-        if existing is not None:
-            return dict(existing)
         entry = {
+            **(existing or {}),
             "command_id": cid,
             "command_type": str(command_type or "").strip(),
             "nonce": str(nonce or "").strip(),
@@ -480,8 +513,6 @@ class RemoteCommandJournal:
             "recorded_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         }
         self._entries[cid] = entry
-        while len(self._entries) > self.max_entries:
-            self._entries.popitem(last=False)
         self._save()
         return dict(entry)
 
@@ -553,6 +584,9 @@ class RemoteCommandExecutor:
         if cmd_id:
             existing = self.command_journal.get(cmd_id)
             if existing is not None and isinstance(existing.get("result"), Mapping):
+                if not existing.get("fingerprint") or not hmac.compare_digest(str(existing["fingerprint"]), self._fingerprint(command)):
+                    return {"success": False, "result_code": "journal_command_mismatch",
+                            "result_message": "Identificador reutilizado com comando diferente.", "evidence": {}}
                 cached = dict(existing["result"])
                 cached["journal_replayed"] = True
                 return cached
@@ -579,15 +613,30 @@ class RemoteCommandExecutor:
         if not isinstance(params, Mapping):
             params = {}
 
+        try:
+            self.command_journal.begin(command, self._fingerprint(command))
+        except (OSError, ValueError, TypeError):
+            return {"success": False, "result_code": "journal_unavailable",
+                    "result_message": "Não foi possível registrar a execução com segurança.", "evidence": {}}
         result = self._dispatch_verified(cmd_type, params)
         if cmd_id:
-            self.command_journal.record_execution(
-                cmd_id,
-                cmd_type,
-                result,
-                nonce=str(command.get("nonce") or ""),
-            )
+            try:
+                self.command_journal.record_execution(
+                    cmd_id, cmd_type, result, nonce=str(command.get("nonce") or ""),
+                )
+            except (OSError, ValueError, TypeError):
+                # The durable 'started' entry still prevents another side effect
+                # after a crash. Keep the result in memory for this connection.
+                log.error("[REMOTE CMD] Resultado pendente de persistência no journal.")
         return result
+
+    @staticmethod
+    def _fingerprint(command: Mapping[str, Any]) -> str:
+        try:
+            payload = build_canonical_command_payload(command)
+        except (TypeError, ValueError):
+            return ""
+        return hashlib.sha256(payload + str(command.get("signature_hmac") or "").encode()).hexdigest()
 
     def _dispatch_verified(self, cmd_type: str, params: Mapping[str, Any]) -> Dict[str, Any]:
         try:
@@ -865,9 +914,48 @@ class RemoteCommandExecutor:
                 "evidence": {},
             }
 
-        staged_file: Optional[Path] = None
+        from api_client import AGENT_VERSION
+        def version_tuple(value: str) -> tuple[int, ...]:
+            if not re.fullmatch(r"\d+(?:\.\d+){1,4}", value):
+                raise ValueError("Versão numérica inválida.")
+            parts = tuple(int(part) for part in value.split("."))
+            return parts + (0,) * (5 - len(parts))
         try:
-            resp = self.http_session.get(download_url, stream=True, timeout=30)
+            if version_tuple(target_version) <= version_tuple(AGENT_VERSION):
+                return {"success": False, "result_code": "update_version_not_newer",
+                        "result_message": "Downgrade ou reinstalação automática recusados.", "evidence": {"installed": False}}
+        except ValueError:
+            return {"success": False, "result_code": "invalid_update_version",
+                    "result_message": "Versão de atualização inválida.", "evidence": {"installed": False}}
+
+        if not self.allow_autonomous_update or self.on_update_staged is None:
+            return {
+                "success": False,
+                "result_code": "autonomous_update_not_enabled" if not self.allow_autonomous_update else "update_installer_unavailable",
+                "result_message": "Atualização autônoma indisponível neste dispositivo; instalador não homologado.",
+                "evidence": {"phase": "not_started", "downloaded": False, "installed": False},
+            }
+
+        staged_file: Optional[Path] = None
+        resp = None
+        try:
+            # Validate every redirect before contacting its destination. SHA-256
+            # validates integrity, not the identity of an arbitrary publisher.
+            current_url = download_url
+            for redirect_count in range(6):
+                resp = self.http_session.get(current_url, stream=True, timeout=30, allow_redirects=False)
+                if resp.status_code not in (301, 302, 303, 307, 308):
+                    break
+                next_url = urljoin(current_url, str(resp.headers.get("Location") or ""))
+                resp.close()
+                if redirect_count == 5 or not is_allowed_update_url(next_url, allowed_prefixes=self.allowed_update_prefixes):
+                    return {"success": False, "result_code": "untrusted_redirect",
+                            "result_message": "Redirecionamento do pacote recusado.", "evidence": {"installed": False}}
+                current_url = next_url
+            final_url = getattr(resp, "url", None)
+            if isinstance(final_url, str) and not is_allowed_update_url(final_url, allowed_prefixes=self.allowed_update_prefixes):
+                return {"success": False, "result_code": "untrusted_redirect",
+                        "result_message": "Destino final do pacote recusado.", "evidence": {"installed": False}}
             if resp.status_code != 200:
                 return {
                     "success": False,
@@ -908,58 +996,35 @@ class RemoteCommandExecutor:
                     },
                 }
 
-            if not self.allow_autonomous_update or self.on_update_staged is None:
-                staged_file.unlink(missing_ok=True)
-                reason_code = (
-                    "autonomous_update_not_enabled"
-                    if not self.allow_autonomous_update
-                    else "update_installer_unavailable"
-                )
-                return {
-                    "success": False,
-                    "result_code": reason_code,
-                    "result_message": (
-                        "Pacote baixado e verificado com SHA-256, mas atualização autônoma não está "
-                        "habilitada/integrada ao instalador deste dispositivo."
-                    ),
-                    "evidence": {
-                        "phase": "verified_not_installed",
-                        "downloaded": True,
-                        "checksum_verified": True,
-                        "installed": False,
-                        "version": target_version,
-                        "sha256": actual_sha256,
-                        "bytes": total_bytes,
-                    },
-                }
-
             try:
                 stage_outcome = self.on_update_staged(staged_file, target_version)
             except Exception as exc:
                 staged_file.unlink(missing_ok=True)
                 return {
                     "success": False,
-                    "result_code": "update_failed_rolled_back",
-                    "result_message": f"Falha ao aplicar atualização; rollback executado: {str(exc)[:140]}",
+                    "result_code": "update_installation_failed",
+                    "result_message": f"Falha no instalador; recuperação precisa ser verificada: {str(exc)[:140]}",
                     "evidence": {
-                        "phase": "rolled_back",
+                        "phase": "installation_failed",
                         "downloaded": True,
                         "checksum_verified": True,
-                        "rolled_back": True,
+                        "rolled_back": False,
+                        "requires_reconciliation": True,
                         "version": target_version,
                     },
                 }
 
             stage_meta = dict(stage_outcome) if isinstance(stage_outcome, Mapping) else {}
-            phase = str(stage_meta.get("phase") or "update_staged")
-            result_code = str(
-                stage_meta.get("result_code")
-                or (
-                    "update_applied_awaiting_version_confirmation"
-                    if phase in {"awaiting_version_confirmation", "install_dispatched", "restart_requested"}
-                    else "update_staged"
-                )
-            )
+            if stage_meta.get("installed") is not True:
+                return {
+                    "success": False,
+                    "result_code": "update_installation_pending",
+                    "result_message": "Pacote verificado; instalação não comprovada.",
+                    "evidence": {"phase": "installation_pending", "downloaded": True,
+                                 "checksum_verified": True, "installed": False, "version": target_version},
+                }
+            phase = "awaiting_version_confirmation"
+            result_code = "update_applied_awaiting_version_confirmation"
             return {
                 "success": True,
                 "result_code": result_code,
@@ -973,6 +1038,7 @@ class RemoteCommandExecutor:
                     "downloaded": True,
                     "checksum_verified": True,
                     "staged": True,
+                    "installed": True,
                     "install_dispatched": bool(stage_meta.get("install_dispatched", False)),
                     "restart_requested": bool(stage_meta.get("restart_requested", self.restart_pending)),
                     "target_version": target_version,
@@ -987,7 +1053,10 @@ class RemoteCommandExecutor:
                 staged_file.unlink(missing_ok=True)
             return {
                 "success": False,
-                "result_code": "update_failed_rolled_back",
+                "result_code": "update_download_failed",
                 "result_message": f"Erro durante atualização segura; estado anterior preservado: {str(exc)[:140]}",
-                "evidence": {"rolled_back": True},
+                "evidence": {"phase": "download_failed", "installed": False, "rolled_back": False},
             }
+        finally:
+            if resp is not None:
+                resp.close()
