@@ -1,10 +1,19 @@
-import { isOperationalAppHost } from '../domain/komaHost';
+import { isEnrolledOperatorBrowser } from './operatorBrowserPilotEnrollment';
+import { isOperationalAppHost, KOMA_OPERATOR_QA_HOST } from '../domain/komaHost';
 
-// First-party session is disabled in builds without the pilot flag.
+// Keep every ordinary production profile on the existing login. The enrollment
+// link only flips a non-secret, same-browser UI marker; the server authorizes
+// tenant and role and still requires explicit trust on the first login.
+function allowPilotThisBrowser() {
+  if (KOMA_OPERATOR_QA_HOST && window.location.hostname === KOMA_OPERATOR_QA_HOST) return true;
+  try { return isEnrolledOperatorBrowser('', window.localStorage); }
+  catch { return false; }
+}
 export const operatorBrowserSessionEnabled = Boolean(import.meta.env.VITE_KOMA_BROWSER_SESSION_PILOT === '1'
   && typeof window !== 'undefined' && isOperationalAppHost()
   && !window.matchMedia('(display-mode: standalone)').matches
-  && !(navigator as Navigator & { standalone?: boolean }).standalone);
+  && !(navigator as Navigator & { standalone?: boolean }).standalone
+  && allowPilotThisBrowser());
 
 const FORGET_PENDING = '@koma:operator-browser-forget-pending';
 

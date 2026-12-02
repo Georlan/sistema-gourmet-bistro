@@ -4,6 +4,7 @@ import "./components/auth/passwordRecoveryToken";
 import "./components/auth/customerRegistrationToken";
 import React from "react";
 import { initializeTabSessionOwnership } from "./utils/tabSessionOwnership";
+import { isEnrolledOperatorBrowser } from "./utils/operatorBrowserPilotEnrollment";
 import { getPersistedOperationalPortal, saveOperatorSession } from "./utils/authSession";
 import { forgetInstalledOperatorSession, loadInstalledOperatorSession } from "./utils/installedOperatorSession";
 import ReactDOM from "react-dom/client";
@@ -240,6 +241,15 @@ if (
   && !isInternalSupportOperationalRoute
 ) {
   capturePendingDeepLink(window.location.search, window.location.pathname);
+}
+
+// Capture only the pilot UI hint before canonical URL cleanup. This
+// neither authenticates a user nor changes the link destination.
+if (import.meta.env.VITE_KOMA_BROWSER_SESSION_PILOT === '1'
+    && isUnifiedOperationalRoute && !isInternalSupportOperationalRoute && isOperationalAppHost()
+    && pathname === '/ir/online_pagamentos') {
+  try { isEnrolledOperatorBrowser(window.location.search, window.localStorage); }
+  catch { /* An unavailable storage keeps the normal login. */ }
 }
 
 // O Chrome mobile pode esconder path/query na barra e fazer links legados
