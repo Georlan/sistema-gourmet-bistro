@@ -16,10 +16,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from ...database import TenantSession, engine, tenant_session_scope
 from ..scheduled_orders import release_due_scheduled_orders_in_session
+from ..operator_browser_registry import purge_expired_operator_browser_grants
 from ..order_chat_retention import purge_expired_order_chat_content
 from .dispatcher import DEFAULT_STALE_TIMEOUT_SECONDS, dispatch_pending_outbox_events
 
 logger = logging.getLogger("koma.outbox.worker")
+OPERATOR_BROWSER_RETENTION_INTERVAL_SECONDS = 6 * 3600
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, class_=TenantSession)
 
@@ -96,6 +98,7 @@ class OutboxWorker:
         self._wake_event: Optional[asyncio.Event] = None
         self._loop = None
         self._last_chat_retention_at = 0.0
+        self._next_operator_browser_retention_at = 0.0
         self._cached_restaurant_ids: Optional[list[int]] = None
         self._restaurant_cache_expires_at = 0.0
 
@@ -228,6 +231,16 @@ class OutboxWorker:
         finally:
             db.close()
 
+    @staticmethod
+    def _purge_operator_browser_grants() -> None:
+        try:
+            purged = purge_expired_operator_browser_grants(engine)
+            if purged:
+                logger.info("[OUTBOX WORKER] Grants de navegador expirados removidos: %d.", purged)
+        except Exception:
+            # Não vincular a retenção ao despacho, nem logar identificadores.
+            logger.warning("[OUTBOX WORKER] Limpeza de grants de navegador falhou; despacho preservado.")
+
     async def run_loop(self) -> None:
         """Loop contínuo de varredura assíncrona com tratamento de paradas graciosas."""
         logger.info("[OUTBOX WORKER] Iniciando worker %s (intervalo=%0.1fs, lote=%d)", self.worker_id, self.poll_interval_seconds, self.batch_size)
@@ -243,6 +256,16 @@ class OutboxWorker:
                 loop = asyncio.get_running_loop()
                 self._wake_event.clear()
                 stats = await loop.run_in_executor(None, self.run_once)
+                now = time.monotonic()
+                if (
+                    now >= self._next_operator_browser_retention_at
+                    and os.getenv("KOMA_BROWSER_SESSION_ENABLED") == "true"
+                    and engine.dialect.name == "postgresql"
+                ):
+                    # Independent, bounded maintenance must not delay dispatch
+                    # even if the database pool is temporarily exhausted.
+                    self._next_operator_browser_retention_at = now + OPERATOR_BROWSER_RETENTION_INTERVAL_SECONDS
+                    loop.run_in_executor(None, self._purge_operator_browser_grants)
 
                 if stats["total"] > 0 or stats["recovered_stale"] > 0 or stats["scheduled_released"] > 0:
                     logger.debug("[OUTBOX WORKER] Ciclo concluído: %s", stats)

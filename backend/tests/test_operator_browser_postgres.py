@@ -4,13 +4,14 @@ from time import time
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 
 from app.database import SessionLocal, engine, tenant_session_scope
 from app.main import app
 from app.models import Restaurante, Usuario
 from app.routes.operator_browser import COOKIE, ORIGIN
 from app.security import get_password_hash, revoke_user_sessions
+from app.services.operator_browser_registry import purge_expired_operator_browser_grants
 
 pytestmark = pytest.mark.skipif(engine.dialect.name != "postgresql", reason="requires migrated PostgreSQL")
 
@@ -35,9 +36,9 @@ def test_first_party_browser_lifecycle_and_boundaries(monkeypatch):
         return client.post(f"/api/operator-browser/{action}", json=body if body is not None else {},
                            **kwargs)
 
-    def remember(rid, yes=True):
+    def remember(rid, yes=True, *, client=primary):
         return call("login", {"username": f"qa-{rid}@example.test", "password": "browser-only-qa",
-                              "remember_browser": yes})
+                              "remember_browser": yes}, client=client)
 
     monkeypatch.delenv("KOMA_BROWSER_SESSION_ROLLOUT", raising=False)
     monkeypatch.setenv("KOMA_BROWSER_SESSION_EDGE_KEY", edge_key)
@@ -84,6 +85,33 @@ def test_first_party_browser_lifecycle_and_boundaries(monkeypatch):
             assert conn.execute(text("SELECT count(*) FROM koma_internal.operator_browser_grants")).scalar_one() == 0
     assert remember(99001, False).status_code == 200
     assert call("resume").json()["kind"] == "login"
+
+    # Expired browser cookies are not necessarily presented again. Maintenance
+    # purges them without disturbing any active account or relying on a browser.
+    second_expired = TestClient(app, base_url=ORIGIN, headers=primary.headers)
+    assert remember(99001).json()["browser_remembered"] is True
+    assert remember(99001, client=isolated).json()["browser_remembered"] is True
+    assert remember(99001, client=second_expired).json()["browser_remembered"] is True
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE koma_internal.operator_browser_grants SET expires_at=:t"), {"t": time() - 1})
+    # Make only primary's grant current again using the canonical login.
+    assert remember(99001).json()["browser_remembered"] is True
+    runtime = create_engine(engine.url, connect_args={"options": "-c role=koma_app"})
+    try:
+        with runtime.connect() as conn:
+            assert conn.execute(text("SELECT current_user")).scalar_one() == "koma_app"
+            assert not conn.execute(text(
+                "SELECT has_table_privilege(current_user, 'koma_internal.operator_browser_grants', 'UPDATE')"
+            )).scalar_one()
+        assert purge_expired_operator_browser_grants(runtime, batch_size=1) == 1
+        assert purge_expired_operator_browser_grants(runtime) == 1
+        assert purge_expired_operator_browser_grants(runtime) == 0
+    finally:
+        runtime.dispose()
+    assert call("resume").json()["usuario"]["restaurante_id"] == 99001
+    assert call("resume", client=isolated).json()["kind"] == "login"
+    assert call("resume", client=second_expired).json()["kind"] == "login"
+    assert call("forget").status_code == 204
 
     # The general mode is explicit; it keeps ordinary login and opt-in semantics.
     assert not remember(99003).json().get("browser_remembered")
