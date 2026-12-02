@@ -1,20 +1,22 @@
-import { readAdminShortcut } from "./adminShortcut";
-import React, { useState, useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  LayoutDashboard,
-  Store,
-  Settings,
-  LogOut,
-  Search,
-  ChevronRight,
-  Menu,
-  X,
   AlertOctagon,
+  ChevronRight,
   ContactRound,
+  LayoutDashboard,
   Link2,
+  LogOut,
+  Menu,
+  Moon,
+  Search,
+  Settings,
+  Store,
+  Sun,
+  X,
 } from "lucide-react";
-import type { Tenant } from "./superAdminTypes";
-import { SuperAdminSupportToolkitModal } from "./SuperAdminSupportToolkitModal";
+import { KOMA_SYMBOL_ON_DARK_SRC, KOMA_SYMBOL_ON_LIGHT_SRC } from "../brand/komaBrand";
+import { readAdminShortcut } from "./adminShortcut";
+import "./superAdmin.css";
 import {
   clearSuperAdminSession,
   getSuperAdminToken,
@@ -22,32 +24,45 @@ import {
   superAdminErrorMessage,
   superAdminFetch,
 } from "./superAdminApi";
-import { SuperAdminOverviewTab } from "./SuperAdminOverviewTab";
-import { SuperAdminIncidentCenterTab } from "./SuperAdminIncidentCenterTab";
+import type { AuditLogItem } from "./SuperAdminAuditTab";
 import {
   SuperAdminClientsHub,
   type ClientsView,
   type NewClientsView,
 } from "./SuperAdminClientsHub";
+import type { ContractInboxItem } from "./SuperAdminContractsTab";
+import { SuperAdminIncidentCenterTab } from "./SuperAdminIncidentCenterTab";
+import { SuperAdminLeadsTab } from "./SuperAdminLeadsTab";
+import { SuperAdminOverviewTab } from "./SuperAdminOverviewTab";
 import {
   SuperAdminPlatformHub,
   type PlatformView,
 } from "./SuperAdminPlatformHub";
-import type { ContractInboxItem } from "./SuperAdminContractsTab";
-import type { AuditLogItem } from "./SuperAdminAuditTab";
-import { SuperAdminLeadsTab } from "./SuperAdminLeadsTab";
+import { SuperAdminSupportToolkitModal } from "./SuperAdminSupportToolkitModal";
+import type { Tenant } from "./superAdminTypes";
+import { useSuperAdminTheme } from "./useSuperAdminTheme";
 
 type TabId = "overview" | "clients" | "leads" | "incidents" | "platform";
 
 export default function SuperAdminPanel() {
+  const { theme, toggleTheme } = useSuperAdminTheme();
   const frontendBuildSha = import.meta.env.VITE_BUILD_SHA || "desconhecido";
-  const [activeTab, setActiveTab] = useState<TabId>(() => { const shortcut = readAdminShortcut(window.location.search); return shortcut.finance || shortcut.tenantId ? "clients" : "overview"; });
-  const [clientsView, setClientsView] = useState<ClientsView>(() => readAdminShortcut(window.location.search).finance ? "billing" : "restaurants");
+  const [activeTab, setActiveTab] = useState<TabId>(() => {
+    const shortcut = readAdminShortcut(window.location.search);
+    return shortcut.finance || shortcut.tenantId ? "clients" : "overview";
+  });
+  const [clientsView, setClientsView] = useState<ClientsView>(() =>
+    readAdminShortcut(window.location.search).finance ? "billing" : "restaurants",
+  );
   const [newClientsView, setNewClientsView] = useState<NewClientsView>("signups");
   const [platformView, setPlatformView] = useState<PlatformView>("health");
   const [globalSearch, setGlobalSearch] = useState("");
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [tenantSnapshot, setTenantSnapshot] = useState<{ data: Tenant[]; hasSnapshot: boolean; status: "loading" | "ready" | "refreshing" | "error" }>({ data: [], hasSnapshot: false, status: "loading" });
+  const [tenantSnapshot, setTenantSnapshot] = useState<{
+    data: Tenant[];
+    hasSnapshot: boolean;
+    status: "loading" | "ready" | "refreshing" | "error";
+  }>({ data: [], hasSnapshot: false, status: "loading" });
   const tenantFlightRef = useRef<Promise<void> | null>(null);
   const tenantMountedRef = useRef(false);
   const tenantSessionRef = useRef(getSuperAdminToken());
@@ -58,8 +73,12 @@ export default function SuperAdminPanel() {
   const [contractsAvailable, setContractsAvailable] = useState(false);
   const [isLoadingContracts, setIsLoadingContracts] = useState(false);
   const [pendingContractsCount, setPendingContractsCount] = useState(0);
-  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
-  const [runtimeHealth, setRuntimeHealth] = useState<{ status: "ok" | "unavailable"; commit?: string | null; version?: string } | null>(null);
+  const [, setAuditLogs] = useState<AuditLogItem[]>([]);
+  const [runtimeHealth, setRuntimeHealth] = useState<{
+    status: "ok" | "unavailable";
+    commit?: string | null;
+    version?: string;
+  } | null>(null);
   const [runtimeEnvironment, setRuntimeEnvironment] = useState<string | null>(null);
   const [apiNotice, setApiNotice] = useState<string | null>(null);
   const [supportToolkitOpen, setSupportToolkitOpen] = useState(false);
@@ -73,7 +92,7 @@ export default function SuperAdminPanel() {
   const addAuditLog = (
     text: string,
     level: "INFO" | "WARNING" | "ERROR" | "CRITICAL" | "info" | "warning" | "error" | "critical" | "success" = "INFO",
-    source: string = "CONSOLE"
+    source = "CONSOLE",
   ) => {
     const now = new Date();
     const timeStr = now.toTimeString().split(" ")[0];
@@ -191,7 +210,7 @@ export default function SuperAdminPanel() {
 
   const handleToggleTenantStatus = async (
     id: string,
-    currentStatus: "ACTIVE" | "SUSPENDED" | "PENDING"
+    currentStatus: "ACTIVE" | "SUSPENDED" | "PENDING",
   ) => {
     const targetStatus = currentStatus === "ACTIVE" ? "SUSPENDED" : "ACTIVE";
     try {
@@ -200,7 +219,10 @@ export default function SuperAdminPanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: targetStatus }),
       });
-      setTenantSnapshot(prev => ({ ...prev, data: prev.data.map(t => t.id === id ? { ...t, status: targetStatus } : t) }));
+      setTenantSnapshot(prev => ({
+        ...prev,
+        data: prev.data.map(t => (t.id === id ? { ...t, status: targetStatus } : t)),
+      }));
       addAuditLog(`Status do restaurante #${id} alterado para ${targetStatus}.`, "INFO", "TENANTS");
       return true;
     } catch (err) {
@@ -250,149 +272,289 @@ export default function SuperAdminPanel() {
   const requiresTenants = activeTab === "overview"
     || activeTab === "incidents"
     || (activeTab === "clients" && clientsView !== "new");
+  const brandSrc = theme === "light" ? KOMA_SYMBOL_ON_LIGHT_SRC : KOMA_SYMBOL_ON_DARK_SRC;
 
   return (
-    <div className="min-h-screen bg-koma-page text-koma-foreground flex flex-col font-sans antialiased" id="superadmin-root">
+    <div
+      className="sa-shell flex flex-col antialiased"
+      id="superadmin-root"
+      data-koma-theme={theme}
+    >
       {apiNotice && (
-        <div className="flex items-center justify-between gap-4 border-b border-amber-800/60 bg-amber-950/40 px-6 py-2 text-xs text-amber-200" role="status">
+        <div
+          className="flex items-center justify-between gap-4 border-b border-koma-warning-border bg-koma-warning-bg px-4 py-2 text-xs text-koma-warning-text sm:px-6"
+          role="status"
+        >
           <span>{apiNotice}</span>
-          <button type="button" className="underline font-bold" onClick={() => setApiNotice(null)}>fechar</button>
+          <button
+            type="button"
+            className="min-h-8 px-2 font-bold underline"
+            onClick={() => setApiNotice(null)}
+          >
+            fechar
+          </button>
         </div>
       )}
 
-      <header className="flex items-center justify-between px-6 py-3.5 bg-koma-card border-b border-[#1e293b] shrink-0 gap-4" id="superadmin-header">
-        <div className="flex items-center gap-3.5">
-          <button type="button" onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} className="md:hidden p-1.5 text-koma-muted hover:text-koma-foreground rounded-lg border border-zinc-800" aria-label="Abrir menu lateral">
-            {isMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+      <header
+        className="flex shrink-0 items-center justify-between gap-3 border-b border-koma-border bg-koma-panel px-4 py-3 sm:px-6"
+        id="superadmin-header"
+      >
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-koma-border bg-koma-raised text-koma-secondary transition-colors hover:border-koma-border-strong hover:text-koma-foreground md:hidden"
+            aria-label="Abrir menu lateral"
+            aria-expanded={isMobileMenuOpen}
+          >
+            {isMobileMenuOpen ? <X className="h-5 w-5" aria-hidden="true" /> : <Menu className="h-5 w-5" aria-hidden="true" />}
           </button>
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[#00b894] flex items-center justify-center font-black text-black text-sm tracking-tight shadow-sm select-none">K</div>
+
+          <div className="flex items-center gap-3">
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-koma-border bg-koma-card">
+              <img src={brandSrc} alt="KÔMA" className="h-5 w-5 object-contain" />
+            </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-base font-bold text-koma-foreground tracking-tight">Super Admin KÔMA</h1>
-                <span className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${backendIsOnline ? "bg-emerald-950/80 text-emerald-400 border-emerald-800/40" : "bg-zinc-900 text-koma-muted border-zinc-800"}`}>
-                  <span className={`w-1.5 h-1.5 rounded-full ${backendIsOnline ? "bg-emerald-400" : "bg-zinc-600"}`}></span>
+                <h1 className="font-display text-sm font-bold tracking-tight text-koma-foreground sm:text-base">
+                  Super Admin KÔMA
+                </h1>
+                <span
+                  className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold sm:inline-flex ${
+                    backendIsOnline
+                      ? "border-koma-success-border bg-koma-success-bg text-koma-success-text"
+                      : "border-koma-border bg-koma-raised text-koma-muted"
+                  }`}
+                >
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: "currentColor" }}
+                    aria-hidden="true"
+                  />
                   {backendIsOnline ? "Backend online" : "Backend não verificado"}
                 </span>
               </div>
-              <p className="text-[11px] text-koma-muted hidden sm:block">Console operacional central</p>
+              <p className="hidden text-[11px] text-koma-muted sm:block">
+                Controle operacional de restaurantes, planos, módulos e acesso
+              </p>
             </div>
           </div>
         </div>
 
-        <div className="flex-1 max-w-md hidden md:block">
+        <div className="hidden max-w-md flex-1 md:block">
           <div className="relative">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-koma-subtle" />
-            <input type="text" placeholder="Buscar por restaurante, ID ou slug..." value={globalSearch} onChange={e => setGlobalSearch(e.target.value)} className="w-full bg-koma-page border border-zinc-800 rounded-lg pl-9 pr-3 py-1.5 text-xs text-koma-foreground placeholder:text-koma-subtle focus:outline-none focus:border-[#00b894]" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-koma-subtle" aria-hidden="true" />
+            <input
+              type="search"
+              placeholder="Buscar restaurante, ID ou slug..."
+              value={globalSearch}
+              onChange={e => setGlobalSearch(e.target.value)}
+              aria-label="Buscar restaurante, ID ou slug"
+              className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input pl-9 pr-3 text-xs text-koma-foreground placeholder:text-koma-subtle focus:border-koma-accent focus:outline-none"
+            />
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="hidden lg:flex flex-col items-end text-[11px] text-koma-muted font-mono">
-            <span className="text-koma-foreground font-semibold">BE {runtimeHealth?.commit || "não informado"} • FE {frontendBuildSha}</span>
-            <span className="text-[10px] text-koma-subtle">
+        <div className="flex items-center gap-2">
+          <div className="hidden flex-col items-end font-mono text-[10px] text-koma-muted xl:flex">
+            <span className="font-semibold text-koma-secondary">
+              BE {runtimeHealth?.commit || "não informado"} · FE {frontendBuildSha}
+            </span>
+            <span className="text-koma-subtle">
               ambiente: {runtimeEnvironment || "não verificado"}
             </span>
           </div>
-          <div className="h-6 w-px bg-zinc-800 hidden lg:block"></div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSupportToolkitOpen(true)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-emerald-800/60 bg-emerald-950/30 px-2.5 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-950/60"
-            >
-              <Link2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Suporte & Links</span>
-              <span className="sm:hidden">Links</span>
-            </button>
-            <span className="hidden sm:inline-block px-2.5 py-1 bg-zinc-900 border border-zinc-800 rounded-lg text-xs font-semibold text-koma-secondary">superadmin</span>
-            <button type="button" onClick={() => clearSuperAdminSession()} className="px-3 py-1.5 bg-zinc-900 hover:bg-rose-950/50 border border-zinc-800 hover:border-rose-800/60 text-koma-secondary hover:text-rose-300 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5" title="Encerrar sessão de SuperAdmin">
-              <LogOut className="w-3.5 h-3.5" /><span>Sair</span>
-            </button>
-          </div>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={theme === "dark" ? "Mudar para modo claro" : "Mudar para modo escuro"}
+            title={theme === "dark" ? "Modo claro" : "Modo escuro"}
+            className="sa-btn-secondary min-w-11 px-2.5 text-xs"
+          >
+            {theme === "dark" ? <Sun className="h-4 w-4" aria-hidden="true" /> : <Moon className="h-4 w-4" aria-hidden="true" />}
+            <span className="hidden lg:inline">{theme === "dark" ? "Modo claro" : "Modo escuro"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSupportToolkitOpen(true)}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors"
+            style={{
+              backgroundColor: "var(--koma-accent-soft)",
+              borderColor: "var(--koma-accent-border)",
+              color: "var(--koma-accent-text)",
+            }}
+          >
+            <Link2 className="h-4 w-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Suporte & Links</span>
+            <span className="sm:hidden">Links</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => clearSuperAdminSession()}
+            className="sa-btn-secondary text-xs hover:border-koma-danger-border hover:bg-koma-danger-bg hover:text-koma-danger-text"
+            title="Encerrar sessão de SuperAdmin"
+          >
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Sair</span>
+          </button>
         </div>
       </header>
 
-      <div className="flex-1 flex min-h-0 relative" id="superadmin-body-container">
-        <aside className={`w-64 bg-koma-card border-r border-[#1e293b] flex flex-col justify-between shrink-0 z-30 ${isMobileMenuOpen ? "absolute inset-y-0 left-0 shadow-2xl" : "hidden md:flex"}`} id="superadmin-sidebar">
-          <div className="p-3 space-y-1.5">
-            <div className="px-3 py-2 text-[10px] font-bold text-koma-muted uppercase tracking-wider">Navegação</div>
-            <nav className="space-y-1">
+      <div className="relative flex min-h-0 flex-1" id="superadmin-body-container">
+        <aside
+          className={`z-30 flex w-64 shrink-0 flex-col justify-between border-r border-koma-border bg-koma-panel ${
+            isMobileMenuOpen ? "absolute inset-y-0 left-0 shadow-2xl" : "hidden md:flex"
+          }`}
+          id="superadmin-sidebar"
+        >
+          <div className="space-y-1.5 p-3">
+            <div className="px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-koma-subtle">
+              Navegação
+            </div>
+            <nav className="space-y-1" aria-label="Menu Super Admin">
               {navItems.map(item => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
                 return (
-                  <button key={item.id} type="button" onClick={() => { setActiveTab(item.id); setIsMobileMenuOpen(false); }} className={`w-full text-left text-xs font-semibold px-3 py-2.5 rounded-lg transition-all flex items-center justify-between ${isActive ? "bg-[#00b894] text-black font-bold shadow-sm" : "text-koma-secondary hover:bg-koma-page hover:text-koma-foreground"}`}>
-                    <div className="flex items-center gap-2.5"><Icon className={`w-4 h-4 ${isActive ? "text-black" : "text-koma-muted"}`} /><span>{item.label}</span></div>
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setIsMobileMenuOpen(false);
+                    }}
+                    aria-current={isActive ? "page" : undefined}
+                    className={`sa-focus-ring flex min-h-11 w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                      isActive
+                        ? "font-bold"
+                        : "border-transparent text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground"
+                    }`}
+                    style={
+                      isActive
+                        ? {
+                            backgroundColor: "var(--koma-accent-soft)",
+                            borderColor: "var(--koma-accent-border)",
+                            color: "var(--koma-accent-text)",
+                          }
+                        : undefined
+                    }
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>{item.label}</span>
+                    </div>
                     <div className="flex items-center gap-1.5">
                       {item.badge > 0 && (
-                        <span className={`min-w-5 rounded-full px-1.5 py-0.5 text-center text-[9px] font-black ${isActive ? "bg-black/15 text-black" : "bg-amber-950 text-amber-300"}`}>
+                        <span className="sa-tabular min-w-5 rounded-full border border-koma-warning-border bg-koma-warning-bg px-1.5 py-0.5 text-center text-[10px] font-bold text-koma-warning-text">
                           {item.badge > 99 ? "99+" : item.badge}
                         </span>
                       )}
-                      {isActive && <ChevronRight className="w-3.5 h-3.5 text-black" />}
+                      {isActive && <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
                     </div>
                   </button>
                 );
               })}
             </nav>
           </div>
-          <div className="p-4 border-t border-zinc-800/80 bg-koma-page/40 text-[11px] text-koma-muted space-y-1">
-            <div className="flex items-center justify-between gap-2"><span className="font-semibold text-koma-foreground">KÔMA SaaS Platform</span><span className="text-right text-[#00b894] font-bold">{runtimeHealth?.version || "versão não informada"}</span></div>
+
+          <div className="space-y-1 border-t border-koma-border bg-koma-card/60 p-4 text-[11px] text-koma-muted">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-koma-foreground">KÔMA SaaS Platform</span>
+              <span className="font-bold" style={{ color: "var(--koma-accent-text)" }}>
+                {runtimeHealth?.version || "versão não informada"}
+              </span>
+            </div>
             <p className="text-[10px] text-koma-subtle">Operação multi-tenant</p>
           </div>
         </aside>
 
-        <main className="flex-1 bg-koma-page p-6 overflow-y-auto" id="superadmin-content">
+        <main className="flex-1 overflow-y-auto bg-koma-page p-4 sm:p-6" id="superadmin-content">
           {requiresTenants && !tenantsAvailable && (
-            <div className="rounded-xl border border-zinc-800 bg-koma-card p-8 text-center" role={tenantSnapshot.status === "error" ? "alert" : "status"}>
-              <p className="font-bold">{tenantSnapshot.status === "error" ? "Não foi possível carregar os restaurantes" : "Carregando restaurantes…"}</p>
-              {tenantSnapshot.status === "error" && <button type="button" className="mt-4 rounded-lg border border-zinc-700 px-4 py-2 text-sm" onClick={() => void fetchTenants()}>Tentar novamente</button>}
+            <div
+              className="rounded-2xl border border-koma-border bg-koma-card p-8 text-center"
+              role={tenantSnapshot.status === "error" ? "alert" : "status"}
+            >
+              <p className="font-bold text-koma-foreground">
+                {tenantSnapshot.status === "error"
+                  ? "Não foi possível carregar os restaurantes"
+                  : "Carregando restaurantes…"}
+              </p>
+              {tenantSnapshot.status === "error" && (
+                <button
+                  type="button"
+                  className="sa-btn-secondary mt-4 text-sm"
+                  onClick={() => void fetchTenants()}
+                >
+                  Tentar novamente
+                </button>
+              )}
             </div>
           )}
-          {requiresTenants && tenantsAvailable && tenantSnapshot.status === "refreshing" && <p role="status" className="mb-3 text-xs text-koma-muted">Atualizando restaurantes…</p>}
-          {requiresTenants && tenantsAvailable && tenantSnapshot.status === "error" && <div role="alert" className="mb-3 rounded-lg border border-amber-700 p-3 text-xs text-amber-300">Mostrando os últimos restaurantes carregados. <button type="button" className="underline" onClick={() => void fetchTenants()}>Tentar novamente</button></div>}
-          {(!requiresTenants || tenantsAvailable) && <>
-          {activeTab === "overview" && (
-            <SuperAdminOverviewTab
-              tenants={tenants}
-              tenantsAvailable={tenantsAvailable}
-              isLoadingTenants={isLoadingTenants}
-              refreshTenants={fetchTenants}
-              onNavigateToTab={navigateFromOverview}
-              onToggleStatus={handleToggleTenantStatus}
-              globalSearch={globalSearch}
-              runtimeHealth={runtimeHealth}
-            />
+
+          {requiresTenants && tenantsAvailable && tenantSnapshot.status === "refreshing" && (
+            <p role="status" className="mb-3 text-xs text-koma-muted">
+              Atualizando restaurantes…
+            </p>
           )}
-          {activeTab === "incidents" && (
-            <SuperAdminIncidentCenterTab
-              tenants={tenants}
-              globalSearch={globalSearch}
-            />
+
+          {requiresTenants && tenantsAvailable && tenantSnapshot.status === "error" && (
+            <div
+              role="alert"
+              className="mb-3 rounded-xl border border-koma-warning-border bg-koma-warning-bg p-3 text-xs text-koma-warning-text"
+            >
+              Mostrando os últimos restaurantes carregados.{" "}
+              <button type="button" className="font-bold underline" onClick={() => void fetchTenants()}>
+                Tentar novamente
+              </button>
+            </div>
           )}
-          {activeTab === "clients" && (
-            <SuperAdminClientsHub
-              tenants={tenants}
-              tenantsAvailable={tenantsAvailable}
-              isLoadingTenants={isLoadingTenants}
-              refreshTenants={fetchTenants}
-              globalSearch={globalSearch}
-              contracts={contracts}
-              contractsAvailable={contractsAvailable}
-              isLoadingContracts={isLoadingContracts}
-              pendingContractsCount={pendingContractsCount}
-              refreshContracts={fetchContracts}
-              activeView={clientsView}
-              onChangeView={setClientsView}
-              activeNewClientsView={newClientsView}
-              onChangeNewClientsView={setNewClientsView}
-            />
+
+          {(!requiresTenants || tenantsAvailable) && (
+            <>
+              {activeTab === "overview" && (
+                <SuperAdminOverviewTab
+                  tenants={tenants}
+                  tenantsAvailable={tenantsAvailable}
+                  isLoadingTenants={isLoadingTenants}
+                  refreshTenants={fetchTenants}
+                  onNavigateToTab={navigateFromOverview}
+                  onToggleStatus={handleToggleTenantStatus}
+                  globalSearch={globalSearch}
+                  runtimeHealth={runtimeHealth}
+                />
+              )}
+              {activeTab === "incidents" && (
+                <SuperAdminIncidentCenterTab
+                  tenants={tenants}
+                  globalSearch={globalSearch}
+                />
+              )}
+              {activeTab === "clients" && (
+                <SuperAdminClientsHub
+                  tenants={tenants}
+                  tenantsAvailable={tenantsAvailable}
+                  isLoadingTenants={isLoadingTenants}
+                  refreshTenants={fetchTenants}
+                  globalSearch={globalSearch}
+                  contracts={contracts}
+                  contractsAvailable={contractsAvailable}
+                  isLoadingContracts={isLoadingContracts}
+                  pendingContractsCount={pendingContractsCount}
+                  refreshContracts={fetchContracts}
+                  activeView={clientsView}
+                  onChangeView={setClientsView}
+                  activeNewClientsView={newClientsView}
+                  onChangeNewClientsView={setNewClientsView}
+                />
+              )}
+            </>
           )}
-          </>}
-          {activeTab === "leads" && (
-            <SuperAdminLeadsTab />
-          )}
+
+          {activeTab === "leads" && <SuperAdminLeadsTab />}
           {activeTab === "platform" && (
             <SuperAdminPlatformHub
               activeView={platformView}
@@ -401,6 +563,7 @@ export default function SuperAdminPanel() {
           )}
         </main>
       </div>
+
       <SuperAdminSupportToolkitModal
         open={supportToolkitOpen}
         onClose={() => setSupportToolkitOpen(false)}

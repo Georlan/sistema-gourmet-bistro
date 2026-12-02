@@ -927,46 +927,83 @@ export function SuperAdminRestaurant360({
 
   return (
     <section className="space-y-5" data-testid="superadmin-restaurant-360">
-      <div className="rounded-xl border border-[#1e293b] bg-koma-card p-5 shadow-sm">
+      <div className="rounded-2xl border border-koma-border bg-koma-card p-5">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
           <div className="flex items-start gap-3">
             <button
               type="button"
               onClick={onBack}
-              className="mt-0.5 rounded-lg border border-zinc-800 bg-koma-page p-2 text-koma-muted hover:text-koma-foreground"
+              className="sa-btn-secondary mt-0.5 min-h-11 min-w-11 px-2.5"
               aria-label="Voltar para restaurantes"
             >
-              <ArrowLeft className="h-4 w-4" />
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             </button>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-xl font-black text-koma-foreground">{tenant.name}</h2>
-                <span className={
-                  "rounded-full border px-2 py-0.5 text-[10px] font-black " +
-                  (suspended
-                    ? "border-rose-800/50 bg-rose-950/30 text-rose-300"
-                    : "border-emerald-800/50 bg-emerald-950/30 text-emerald-300")
-                }>
+                <h2 className="font-display text-xl font-black text-koma-foreground">{tenant.name}</h2>
+                <span
+                  className={
+                    "rounded-full border px-2.5 py-0.5 text-[11px] font-bold " +
+                    (suspended
+                      ? "border-koma-danger-border bg-koma-danger-bg text-koma-danger-text"
+                      : "border-koma-success-border bg-koma-success-bg text-koma-success-text")
+                  }
+                >
                   {suspended ? "SUSPENSO" : "ATIVO"}
                 </span>
-                <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-bold text-koma-secondary">
+                <span className="rounded-full border border-koma-border bg-koma-raised px-2.5 py-0.5 text-[11px] font-bold text-koma-secondary">
                   {plan.name || tenant.plan}
                 </span>
               </div>
-              <p className="mt-1 font-mono text-[11px] text-koma-muted">
+              <p className="sa-tabular mt-1 font-mono text-[11px] text-koma-muted">
                 Tenant #{tenant.id}
                 {tenant.subdomain ? " · " + tenant.subdomain + ".komafood.com.br" : ""}
               </p>
-              <p className="mt-2 text-xs text-koma-muted">
+              <p className="mt-1.5 text-xs text-koma-muted">
                 Ficha operacional única do restaurante.
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => onBenefits(tenant)} className="rounded-lg bg-[#00b894] px-3 py-2 text-xs font-bold text-black">Recursos e exceções</button>
-            <button type="button" onClick={() => onSupport(tenant)} className="inline-flex items-center gap-1.5 rounded-lg border border-amber-800/60 bg-amber-950/30 px-3 py-2 text-xs font-bold text-amber-300">
-              <Headphones className="h-3.5 w-3.5" /> Modo suporte
+            <button
+              type="button"
+              onClick={() => setSubscriptionManagerOpen(true)}
+              className="sa-btn-primary text-xs"
+            >
+              <CreditCard className="h-4 w-4" aria-hidden="true" />
+              Plano & Cobrança
+            </button>
+            <button
+              type="button"
+              onClick={() => onBenefits(tenant)}
+              className="sa-btn-secondary text-xs"
+            >
+              Recursos e exceções
+            </button>
+            <button
+              type="button"
+              onClick={() => setTrialOpen(true)}
+              className="sa-btn-secondary text-xs"
+            >
+              <CalendarClock className="h-4 w-4" aria-hidden="true" />
+              Liberar dias
+            </button>
+            <button
+              type="button"
+              onClick={() => onStatus(tenant)}
+              className={suspended ? "sa-btn-secondary border-koma-success-border bg-koma-success-bg text-xs text-koma-success-text" : "sa-btn-danger text-xs"}
+            >
+              {suspended ? <Unlock className="h-4 w-4" aria-hidden="true" /> : <Lock className="h-4 w-4" aria-hidden="true" />}
+              {suspended ? "Reativar" : "Suspender"}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSupport(tenant)}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-3 text-xs font-bold text-koma-warning-text"
+            >
+              <Headphones className="h-4 w-4" aria-hidden="true" />
+              Modo suporte
             </button>
             <button
               type="button"
@@ -974,48 +1011,58 @@ export function SuperAdminRestaurant360({
                 setSupportToolkitTab("links");
                 setSupportToolkitOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-800/60 bg-emerald-950/25 px-3 py-2 text-xs font-bold text-emerald-200"
+              className="sa-btn-secondary text-xs"
             >
-              <Link2 className="h-3.5 w-3.5" /> Links & Investigação
-            </button>
-            <button type="button" onClick={() => onEdit(tenant)} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-koma-secondary">
-              <Pencil className="h-3.5 w-3.5" /> Editar cadastro
+              <Link2 className="h-4 w-4" aria-hidden="true" />
+              Links & Investigação
             </button>
             <button
               type="button"
-              onClick={() => onStatus(tenant)}
-              className={
-                "inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold " +
-                (suspended
-                  ? "border-emerald-800/60 bg-emerald-950/30 text-emerald-300"
-                  : "border-rose-800/60 bg-rose-950/30 text-rose-300")
-              }
+              onClick={() => onEdit(tenant)}
+              className="sa-btn-secondary text-xs"
             >
-              {suspended ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-              {suspended ? "Reativar" : "Suspender"}
+              <Pencil className="h-4 w-4" aria-hidden="true" />
+              Editar cadastro
             </button>
-            <button type="button" onClick={() => void refreshAll()} disabled={loading} className="rounded-lg border border-zinc-800 p-2 text-koma-muted disabled:opacity-50">
-              <RefreshCw className={"h-4 w-4 " + (loading ? "animate-spin" : "")} />
+            <button
+              type="button"
+              onClick={() => void refreshAll()}
+              disabled={loading}
+              aria-label="Atualizar ficha do restaurante"
+              className="sa-btn-secondary min-w-11 px-2.5"
+            >
+              <RefreshCw className={"h-4 w-4 " + (loading ? "animate-spin" : "")} aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        <div className="mt-5 flex gap-1 overflow-x-auto border-t border-zinc-800 pt-4">
+        <div className="mt-5 flex gap-1.5 overflow-x-auto border-t border-koma-border pt-4">
           {sections.map(item => {
             const Icon = item.icon;
+            const active = section === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setSection(item.id)}
+                aria-pressed={active}
                 className={
-                  "inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-[11px] font-bold " +
-                  (section === item.id
-                    ? "bg-[#00b894] text-black"
-                    : "text-koma-muted hover:bg-koma-page hover:text-koma-foreground")
+                  "inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors " +
+                  (active
+                    ? ""
+                    : "border-transparent text-koma-muted hover:bg-koma-raised hover:text-koma-foreground")
+                }
+                style={
+                  active
+                    ? {
+                        backgroundColor: "var(--koma-accent-soft)",
+                        borderColor: "var(--koma-accent-border)",
+                        color: "var(--koma-accent-text)",
+                      }
+                    : undefined
                 }
               >
-                <Icon className="h-3.5 w-3.5" />
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                 {item.label}
               </button>
             );
@@ -1420,16 +1467,35 @@ export function SuperAdminRestaurant360({
 
       {section === "plan" && (
         <div className="grid gap-5 xl:grid-cols-2">
-          <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
-            <span className="text-[10px] font-black uppercase tracking-wide text-[#00b894]">Plano de recursos atual</span>
-            <h3 className="mt-1 text-xl font-black text-koma-foreground">{plan.name}</h3>
+          <div className="rounded-2xl border border-koma-border bg-koma-card p-5">
+            <span className="text-[11px] font-bold uppercase tracking-wide" style={{ color: "var(--koma-accent-text)" }}>
+              Plano de recursos atual
+            </span>
+            <h3 className="font-display mt-1 text-xl font-black text-koma-foreground">{plan.name}</h3>
             <p className="mt-2 text-xs text-koma-muted">{plan.tagline}</p>
-            <div className="mt-4 rounded-lg border border-zinc-800 bg-koma-page p-3 text-xs">
+            <div className="mt-4 rounded-xl border border-koma-border bg-koma-page p-3 text-xs">
               <span className="text-koma-muted">Catálogo vigente</span>
-              <strong className="mt-1 block text-base text-koma-foreground">{formatCurrency(plan.price)}/mês</strong>
+              <strong className="sa-tabular mt-1 block text-base text-koma-foreground">
+                {formatCurrency(plan.price)}/mês
+              </strong>
               <p className="mt-1 text-[11px] text-koma-subtle">Referência atual; não substitui o aceite congelado.</p>
             </div>
-            <button type="button" onClick={() => onBenefits(tenant)} className="mt-4 rounded-lg bg-[#00b894] px-3 py-2 text-xs font-black text-black">Gerenciar recursos fora do plano</button>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setSubscriptionManagerOpen(true)}
+                className="sa-btn-primary text-xs"
+              >
+                Gerenciar plano e cobrança
+              </button>
+              <button
+                type="button"
+                onClick={() => onBenefits(tenant)}
+                className="sa-btn-secondary text-xs"
+              >
+                Gerenciar recursos fora do plano
+              </button>
+            </div>
           </div>
 
           <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
@@ -1915,13 +1981,15 @@ export function SuperAdminRestaurant360({
 
       {incidentAction && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" role="dialog" aria-modal="true" aria-label="Resolver incidente">
-          <div className="w-full max-w-md rounded-xl border border-zinc-800 bg-koma-card p-5 shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl border border-koma-border bg-koma-dialog p-5 shadow-2xl">
             <div>
-              <span className="text-[10px] font-black uppercase tracking-wide text-[#00b894]">Ação corretiva auditada</span>
-              <h3 className="mt-1 text-base font-bold text-koma-foreground">{incidentAction.title}</h3>
+              <span className="text-[11px] font-bold uppercase tracking-wide" style={{ color: "var(--koma-accent-text)" }}>
+                Ação corretiva auditada
+              </span>
+              <h3 className="font-display mt-1 text-base font-bold text-koma-foreground">{incidentAction.title}</h3>
               <p className="mt-2 text-xs text-koma-muted">{incidentAction.recommended_action}</p>
             </div>
-            <div className="mt-4 rounded-lg border border-zinc-800 bg-koma-page p-3 text-[11px] text-koma-muted">
+            <div className="mt-4 rounded-xl border border-koma-border bg-koma-page p-3 text-[11px] text-koma-muted">
               <p><strong className="text-koma-secondary">Ação:</strong> {incidentAction.action_type}</p>
               <p className="mt-1"><strong className="text-koma-secondary">Alvo:</strong> {incidentAction.action_target_id}</p>
               <p className="mt-1">A execução fica restrita ao tenant #{tenant.id} e registrada na auditoria persistente.</p>
@@ -1934,13 +2002,19 @@ export function SuperAdminRestaurant360({
                 onChange={event => setIncidentReason(event.target.value)}
                 disabled={incidentBusy}
                 placeholder="Ex.: agente voltou a operar; reenviando o documento retido."
-                className="mt-1 w-full resize-none rounded-lg border border-zinc-800 bg-koma-page px-3 py-2 text-koma-foreground"
+                className="sa-focus-ring mt-1 w-full resize-none rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-koma-foreground"
               />
             </label>
-            {incidentActionError && <div className="mt-3 rounded-lg border border-rose-900/50 bg-rose-950/20 p-3 text-xs text-rose-300">{incidentActionError}</div>}
-            <div className="mt-4 flex justify-end gap-2 border-t border-zinc-800 pt-4">
-              <button type="button" onClick={() => setIncidentAction(null)} disabled={incidentBusy} className="rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-koma-secondary">Cancelar</button>
-              <button type="button" onClick={() => void executeIncidentAction()} disabled={incidentBusy} className="rounded-lg bg-[#00b894] px-4 py-2 text-xs font-black text-black disabled:opacity-50">
+            {incidentActionError && (
+              <div role="alert" className="mt-3 rounded-xl border border-koma-danger-border bg-koma-danger-bg p-3 text-xs text-koma-danger-text">
+                {incidentActionError}
+              </div>
+            )}
+            <div className="mt-4 flex justify-end gap-2 border-t border-koma-border pt-4">
+              <button type="button" onClick={() => setIncidentAction(null)} disabled={incidentBusy} className="sa-btn-secondary text-xs">
+                Cancelar
+              </button>
+              <button type="button" onClick={() => void executeIncidentAction()} disabled={incidentBusy} className="sa-btn-primary text-xs">
                 {incidentBusy ? "Executando…" : "Confirmar e executar"}
               </button>
             </div>

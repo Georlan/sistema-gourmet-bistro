@@ -51,7 +51,11 @@ export function SuperAdminFoundersPanel({ tenants = [] }: { tenants?: Tenant[] }
         const body = await res.json();
         if (!res.ok) throw new Error(body.detail || "Não foi possível carregar o programa Founders.");
         if (!controller.signal.aborted) {
-          setStatus(body);
+          if (body && typeof body === "object" && Array.isArray(body.grants)) {
+            setStatus(body);
+          } else {
+            setStatus(null);
+          }
         }
       })
       .catch((err) => {

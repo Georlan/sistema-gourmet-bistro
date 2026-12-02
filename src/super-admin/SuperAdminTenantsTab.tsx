@@ -1,9 +1,8 @@
-import { readAdminShortcut } from "./adminShortcut";
-import { parseBackendTimestamp } from "../utils/dateTime";
 import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Edit3,
+  CalendarClock,
+  CreditCard,
   ExternalLink,
   Eye,
   Headphones,
@@ -11,22 +10,30 @@ import {
   Plus,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Store,
   Unlock,
-  X,
 } from "lucide-react";
+import { SUBSCRIPTION_PLANS } from "../config/subscriptionPlans";
+import { parseBackendTimestamp } from "../utils/dateTime";
 import {
-  SUBSCRIPTION_PLANS,
-} from "../config/subscriptionPlans";
+  attentionLabels,
+  compareAttention,
+  matchesAttention,
+  type OperationalAttention,
+} from "./operationalAttention";
 import { superAdminErrorMessage, superAdminFetch } from "./superAdminApi";
-import { SuperAdminNewTenantModal } from "./SuperAdminNewTenantModal";
-import { SuperAdminSupportModal, type SupportNavigationTarget } from "./SuperAdminSupportModal";
-import { SuperAdminCapabilitiesModal } from "./SuperAdminCapabilitiesModal";
-import { attentionLabels, compareAttention, matchesAttention, type OperationalAttention } from "./operationalAttention";
-import { SuperAdminRestaurant360, READINESS_BLOCKER_LABELS } from "./SuperAdminRestaurant360";
-import type { ContractInboxItem } from "./SuperAdminContractsTab";
 import { SuperAdminBillingHistory } from "./SuperAdminBillingHistory";
+import { SuperAdminCapabilitiesModal } from "./SuperAdminCapabilitiesModal";
+import { SuperAdminDialog } from "./SuperAdminDialog";
+import { SuperAdminNewTenantModal } from "./SuperAdminNewTenantModal";
+import { READINESS_BLOCKER_LABELS, SuperAdminRestaurant360 } from "./SuperAdminRestaurant360";
+import { SuperAdminSubscriptionManagerModal } from "./SuperAdminSubscriptionManagerModal";
+import { SuperAdminSupportModal, type SupportNavigationTarget } from "./SuperAdminSupportModal";
+import { SuperAdminTrialModal } from "./SuperAdminTrialModal";
+import type { ContractInboxItem } from "./SuperAdminContractsTab";
 import type { Tenant } from "./superAdminTypes";
+import { readAdminShortcut } from "./adminShortcut";
 
 interface SuperAdminTenantsTabProps {
   tenants: Tenant[];
@@ -48,6 +55,17 @@ const OPERATION_PROFILES = [
   { id: "churrasco", label: "Churrasco" },
   { id: "marmitaria", label: "Marmitaria" },
 ] as const;
+
+const SUSPEND_QUICK_REASONS = [
+  "Inadimplência da assinatura SaaS",
+  "Solicitação do cliente",
+  "Manutenção operacional",
+];
+
+const REACTIVATE_QUICK_REASONS = [
+  "Pagamento regularizado",
+  "Liberação comercial aprovada",
+];
 
 function officialPlan(planId?: string) {
   if (!planId) return undefined;
@@ -86,6 +104,9 @@ export function SuperAdminTenantsTab({
   const [selectedTenant, setSelectedTenant] = useState<Tenant | null>(null);
   const shortcutOpened = useRef(false);
   const [benefitsTenant, setBenefitsTenant] = useState<Tenant | null>(null);
+  const [planManagerTenant, setPlanManagerTenant] = useState<Tenant | null>(null);
+  const [trialTenant, setTrialTenant] = useState<Tenant | null>(null);
+
   useEffect(() => {
     if (shortcutOpened.current || !tenantsAvailable) return;
     const shortcut = readAdminShortcut(window.location.search);
@@ -102,7 +123,7 @@ export function SuperAdminTenantsTab({
 
   const [editingTenant, setEditingTenant] = useState<Tenant | null>(null);
   const [editName, setEditName] = useState("");
-  const [billingTenant,setBillingTenant] = useState<Tenant | null>(null);
+  const [billingTenant, setBillingTenant] = useState<Tenant | null>(null);
   const [editSlug, setEditSlug] = useState("");
   const [editOperationProfile, setEditOperationProfile] = useState<string | null>(null);
   const [isLoadingOperationProfile, setIsLoadingOperationProfile] = useState(false);
@@ -139,34 +160,53 @@ export function SuperAdminTenantsTab({
           throw new Error("Diagnóstico de prioridades indisponível.");
         }
         return data;
-      })().finally(() => { attentionFlight.current = null; });
+      })().finally(() => {
+        attentionFlight.current = null;
+      });
     }
-    attentionFlight.current.then(data => {
-      if (active) { setAttention(data.items); setAttentionCheckedAt(data.checked_at); }
-    }).catch(error => {
-      if (active) setAttentionError("Diagnóstico de prioridades indisponível. " + superAdminErrorMessage(error));
-    }).finally(() => { if (active) setAttentionLoading(false); });
-    return () => { active = false; };
+    attentionFlight.current
+      .then(data => {
+        if (active) {
+          setAttention(data.items);
+          setAttentionCheckedAt(data.checked_at);
+        }
+      })
+      .catch(error => {
+        if (active) setAttentionError(`Diagnóstico de prioridades indisponível. ${superAdminErrorMessage(error)}`);
+      })
+      .finally(() => {
+        if (active) setAttentionLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [tenants, tenantsAvailable, attentionRefresh]);
+
   const attentionByTenant = new Map(attention.map(item => [item.tenant_id, item]));
 
   const effectiveSearch = (globalSearch || searchTerm).toLowerCase().trim();
-  const filteredTenants = tenants.filter(tenant => {
-    const matchesSearch =
-      !effectiveSearch
-      || tenant.name.toLowerCase().includes(effectiveSearch)
-      || tenant.id.toLowerCase().includes(effectiveSearch)
-      || Boolean(tenant.subdomain?.toLowerCase().includes(effectiveSearch))
-      || Boolean(tenant.plan?.toLowerCase().includes(effectiveSearch));
-    const matchesPlan = selectedPlan === "ALL" || tenant.plan?.toLowerCase() === selectedPlan;
-    const normalizedStatus = tenant.status?.toUpperCase() || "ACTIVE";
-    const matchesStatus = selectedStatus === "ALL" || normalizedStatus === selectedStatus;
-    const matchesPayment = selectedPayment === "ALL" || tenant.onlinePaymentStatus === selectedPayment;
-    return matchesSearch && matchesPlan && matchesStatus && matchesPayment
-      && matchesAttention(attentionByTenant.get(tenant.id), attentionFilter);
-  }).sort((a, b) => sortBy === "attention"
-    ? compareAttention(attentionByTenant.get(a.id), attentionByTenant.get(b.id)) || a.name.localeCompare(b.name)
-    : a.name.localeCompare(b.name));
+  const filteredTenants = tenants
+    .filter(tenant => {
+      const matchesSearch = !effectiveSearch
+        || tenant.name.toLowerCase().includes(effectiveSearch)
+        || tenant.id.toLowerCase().includes(effectiveSearch)
+        || Boolean(tenant.subdomain?.toLowerCase().includes(effectiveSearch))
+        || Boolean(tenant.plan?.toLowerCase().includes(effectiveSearch));
+      const matchesPlan = selectedPlan === "ALL" || tenant.plan?.toLowerCase() === selectedPlan;
+      const normalizedStatus = tenant.status?.toUpperCase() || "ACTIVE";
+      const matchesStatus = selectedStatus === "ALL" || normalizedStatus === selectedStatus;
+      const matchesPayment = selectedPayment === "ALL" || tenant.onlinePaymentStatus === selectedPayment;
+      return matchesSearch
+        && matchesPlan
+        && matchesStatus
+        && matchesPayment
+        && matchesAttention(attentionByTenant.get(tenant.id), attentionFilter);
+    })
+    .sort((a, b) =>
+      sortBy === "attention"
+        ? compareAttention(attentionByTenant.get(a.id), attentionByTenant.get(b.id)) || a.name.localeCompare(b.name)
+        : a.name.localeCompare(b.name),
+    );
 
   const loadOperationProfile = async (tenant: Tenant) => {
     setIsLoadingOperationProfile(true);
@@ -299,129 +339,465 @@ export function SuperAdminTenantsTab({
   };
 
   return (
-    <div className="space-y-6">
-      {benefitsTenant && <SuperAdminCapabilitiesModal key={benefitsTenant.id} tenant={benefitsTenant} onClose={() => setBenefitsTenant(null)} />}
-      {!selectedTenant && <>
-      <div className="space-y-4 rounded-xl border border-[#1e293b] bg-koma-card p-5 shadow-sm">
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div>
-            <h2 className="flex items-center gap-2 text-lg font-bold text-koma-foreground">
-              <Store className="h-5 w-5 text-[#00b894]" /> Gestão de Restaurantes
-            </h2>
-            <p className="mt-0.5 text-xs text-koma-muted">Prioridades por incidentes e blockers canônicos, sem score artificial.</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => setShowNewTenantModal(true)} className="flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-2 text-xs font-bold text-koma-secondary hover:text-koma-foreground" title="Novo restaurante">
-              <Plus className="h-4 w-4" /> Novo restaurante
-            </button>
-            <button type="button" onClick={() => setAttentionRefresh(value => value + 1)} disabled={attentionLoading} className="rounded-lg border border-zinc-800 px-3 py-2 text-xs text-koma-secondary disabled:opacity-50">{attentionLoading ? "Diagnosticando…" : "Atualizar prioridades"}</button>
-            <button type="button" onClick={refreshTenants} disabled={isLoading} className="rounded-lg border border-zinc-800 bg-koma-page p-2 text-koma-secondary hover:border-zinc-700 hover:text-koma-foreground disabled:opacity-50" title="Atualizar lista">
-              <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
-            </button>
-          </div>
-        </div>
+    <div className="space-y-5">
+      {benefitsTenant && (
+        <SuperAdminCapabilitiesModal
+          key={benefitsTenant.id}
+          tenant={benefitsTenant}
+          onClose={() => setBenefitsTenant(null)}
+        />
+      )}
 
-        <div className="flex flex-col items-center justify-between gap-3 border-t border-zinc-800/80 pt-3 sm:flex-row">
-          <div className="relative w-full sm:w-80">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-koma-subtle" />
-            <input type="text" placeholder="Buscar por nome, ID, slug ou plano..." value={searchTerm} onChange={event => setSearchTerm(event.target.value)} disabled={!tenantsAvailable} className="w-full rounded-lg border border-zinc-800 bg-koma-page py-2 pl-9 pr-3 text-xs text-koma-foreground placeholder:text-koma-subtle focus:border-[#00b894] focus:outline-none disabled:opacity-50" />
-          </div>
-          <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-            <select aria-label="Filtrar atenção" value={attentionFilter} onChange={event => setAttentionFilter(event.target.value)} className="rounded-lg border border-zinc-800 bg-koma-page px-3 py-2 text-xs text-koma-foreground">
-              <option value="ALL">Toda atenção</option>
-              {Object.entries(attentionLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              <option value="acesso">Acesso</option><option value="mercado_pago">Pagamento</option><option value="impressao">Impressão</option><option value="outbox">Outbox</option>
-            </select>
-            <select aria-label="Ordenar restaurantes" value={sortBy} onChange={event => setSortBy(event.target.value)} className="rounded-lg border border-zinc-800 bg-koma-page px-3 py-2 text-xs text-koma-foreground">
-              <option value="attention">Atenção primeiro</option><option value="name">Nome</option>
-            </select>
-            <select value={selectedPlan} onChange={event => setSelectedPlan(event.target.value)} disabled={!tenantsAvailable} className="rounded-lg border border-zinc-800 bg-koma-page px-3 py-2 text-xs text-koma-foreground focus:border-[#00b894] focus:outline-none disabled:opacity-50">
-              <option value="ALL">Todos os planos</option>
-              {SUBSCRIPTION_PLANS.map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}
-            </select>
-            <select value={selectedStatus} onChange={event => setSelectedStatus(event.target.value)} disabled={!tenantsAvailable} className="rounded-lg border border-zinc-800 bg-koma-page px-3 py-2 text-xs text-koma-foreground focus:border-[#00b894] focus:outline-none disabled:opacity-50">
-              <option value="ALL">Todos os status</option>
-              <option value="ACTIVE">Ativos</option>
-              <option value="SUSPENDED">Suspensos</option>
-              <option value="PENDING">Pendentes</option>
-            </select>
-            <select value={selectedPayment} onChange={event => setSelectedPayment(event.target.value)} disabled={!tenantsAvailable} className="rounded-lg border border-zinc-800 bg-koma-page px-3 py-2 text-xs text-koma-foreground focus:border-[#00b894] focus:outline-none disabled:opacity-50">
-              <option value="ALL">Todo pagamento online</option>
-              <option value="connected">Mercado Pago conectado</option>
-              <option value="disconnected">Mercado Pago desconectado</option>
-              <option value="pending">Mercado Pago pendente</option>
-            </select>
-          </div>
-        </div>
-      </div>
+      {planManagerTenant && Number.isFinite(Number(planManagerTenant.id)) && (
+        <SuperAdminSubscriptionManagerModal
+          restaurantId={Number(planManagerTenant.id)}
+          restaurantName={planManagerTenant.name}
+          onClose={() => setPlanManagerTenant(null)}
+          onUpdated={refreshTenants}
+        />
+      )}
 
-      <p role="status" className="text-xs text-koma-muted">{attentionError || (attentionLoading ? "Consultando implantação e incidentes…" : attentionCheckedAt ? `Diagnóstico consultado em ${formatActivity(attentionCheckedAt)}. Ausência de incidentes não comprova saúde de todas as integrações.` : "Diagnóstico não verificado.")}</p>
-      <div className="overflow-hidden rounded-xl border border-[#1e293b] bg-koma-card shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-zinc-800 bg-koma-page/30 font-medium text-koma-muted">
-                <th className="px-4 py-3">Estabelecimento</th><th className="px-4 py-3">Status SaaS</th><th className="px-4 py-3">Plano</th><th className="px-4 py-3">Pagamento online</th><th className="px-4 py-3">Cobrança KÔMA</th><th className="px-4 py-3">Situação operacional</th><th className="px-4 py-3">Principal atenção / próximo passo</th><th className="px-4 py-3">Última atividade</th><th className="px-4 py-3 text-right">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-800/40">
-              {!tenantsAvailable ? (
-                <tr><td colSpan={9} className="py-12 text-center text-koma-muted"><Store className="mx-auto mb-2 h-8 w-8 text-zinc-600" /><div className="text-sm font-semibold text-koma-foreground">Dados dos restaurantes indisponíveis</div><p className="mt-1 text-xs text-koma-subtle">A API cross-tenant não retornou uma fonte utilizável.</p></td></tr>
-              ) : filteredTenants.length === 0 ? (
-                <tr><td colSpan={9} className="py-12 text-center text-koma-muted">Nenhum restaurante localizado.</td></tr>
-              ) : filteredTenants.map(tenant => {
-                const operational = attentionByTenant.get(tenant.id);
-                const plan = officialPlan(tenant.plan);
-                const isSuspended = tenant.status?.toUpperCase() === "SUSPENDED";
-                return (
-                  <tr key={tenant.id} className="transition-colors hover:bg-koma-page/40">
-                    <td className="px-4 py-3.5">
-                      <div className="flex items-center gap-1.5 font-semibold text-koma-foreground">
-                        {tenant.name}
-                        {tenant.subdomain && (
-                          <a
-                            href={`https://${tenant.subdomain}.komafood.com.br/`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-koma-subtle hover:text-[#00b894]"
-                            title={`Abrir cardápio digital (https://${tenant.subdomain}.komafood.com.br/)`}
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                      </div>
-                      <div className="font-mono text-[11px] text-koma-muted">
-                        #{tenant.id}
-                        {tenant.subdomain ? ` • ${tenant.subdomain}.komafood.com.br` : ""}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5"><span className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-bold ${isSuspended ? "border-rose-800/40 bg-rose-950/60 text-rose-400" : "border-emerald-800/30 bg-emerald-950/60 text-emerald-400"}`}><span className={`h-1.5 w-1.5 rounded-full ${isSuspended ? "bg-rose-400" : "bg-emerald-400"}`} />{isSuspended ? "Suspenso" : tenant.status === "ACTIVE" ? "Ativo" : tenant.status === "PENDING" ? "Pendente" : tenant.status || "Não verificado"}</span></td>
-                    <td className="px-4 py-3.5"><span className="inline-flex rounded border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] font-semibold text-koma-secondary">{plan?.name || tenant.plan || "Não disponível"}</span></td>
-                    <td className="px-4 py-3.5"><span className={tenant.onlinePaymentStatus === "connected" ? "text-emerald-400" : tenant.onlinePaymentStatus === "disconnected" ? "text-amber-400" : "text-koma-muted"}>{paymentStatusLabel(tenant.onlinePaymentStatus)}</span></td>
-                    <td className="px-4 py-3.5 text-koma-secondary">{tenant.billing ? <><strong>{({restricted:'Novas vendas restritas',overdue:'Em atraso',due_soon:'Próxima do vencimento',open:'Fatura aberta',current:'Sem fatura de taxas aberta'} as Record<string,string>)[tenant.billing.status] || tenant.billing.status}</strong><p className="mt-1 text-[10px] text-koma-muted">Assinatura: {tenant.billing.subscription_status}{tenant.billing.subscription_due_at ? ` · ${new Date(tenant.billing.subscription_due_at).toLocaleDateString('pt-BR')}` : ''}</p>{tenant.billing.open_count>0 && <p className="mt-1 text-xs">{Number(tenant.billing.open_total).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})} · {tenant.billing.due_at ? new Date(tenant.billing.due_at).toLocaleDateString('pt-BR') : 'Vencimento não definido'}</p>}</> : 'Não verificado'}<button type="button" className="mt-2 block min-h-9 text-xs underline" onClick={()=>setBillingTenant(tenant)}>Histórico de faturas</button></td>
-                    <td className="px-4 py-3.5"><strong className={operational?.priority === "critical" ? "text-rose-300" : operational?.priority === "incident" || operational?.priority === "blocked" ? "text-amber-300" : "text-koma-secondary"}>{attentionLabels[operational?.priority || "unverified"]}</strong>
-                      {!!operational?.unavailable_sources.length && <p className="mt-1 text-[10px] text-amber-300">Fonte indisponível: {operational.unavailable_sources.join(", ")}</p>}
-                    </td>
-                    <td className="max-w-xs px-4 py-3.5 text-koma-secondary">
-                      {operational?.primary_incident ? <><p>{operational.primary_incident.title}</p><p className="mt-1 text-[10px] text-koma-muted">{operational.primary_incident.id} · detectado {formatActivity(operational.primary_incident.detected_at)}</p><p className="mt-1">{operational.primary_incident.recommended_action}</p></>
-                        : operational?.blockers.length ? <><p>{operational.blockers.map(code => READINESS_BLOCKER_LABELS[code] || code.replaceAll("_", " ")).join(" · ")}</p><p className="mt-1 text-[10px] text-koma-muted">{operational.blockers.includes("trial") ? "KÔMA: revisar liberação no 360°" : "Cliente / KÔMA: abrir implantação no 360°"}</p></>
-                        : operational?.priority === "no_attention" ? "Sem blocker ou incidente nas fontes consultadas."
-                        : "Abra o 360° para consultar as fontes disponíveis."}
-                    </td>
-                    <td className="px-4 py-3.5 text-koma-muted">{formatActivity(tenant.lastActivity)}</td>
-                    <td className="px-4 py-3.5 text-right"><div className="inline-flex items-center gap-1.5">
-                      <button type="button" onClick={() => setSelectedTenant(tenant)} className="flex items-center gap-1 rounded bg-[#00b894] px-2.5 py-1.5 font-bold text-black hover:bg-[#00c9a3]" title="Abrir ficha operacional completa"><Eye className="h-3 w-3" /> Abrir 360°</button>
-                      <button type="button" onClick={() => openSupportModal(tenant)} className="flex items-center gap-1 rounded border border-amber-800/60 bg-amber-950/40 px-2 py-1.5 text-amber-300 hover:bg-amber-900/60 hover:text-amber-100" title="Acessar estabelecimento em Modo Suporte auditado"><Headphones className="h-3 w-3" /> Suporte</button>
-                    </div></td>
+      {trialTenant && (
+        <SuperAdminTrialModal
+          tenant={trialTenant}
+          onClose={() => setTrialTenant(null)}
+          onUpdated={refreshTenants}
+        />
+      )}
+
+      {!selectedTenant && (
+        <>
+          <div className="space-y-4 rounded-2xl border border-koma-border bg-koma-card p-5">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div>
+                <h2 className="font-display flex items-center gap-2 text-lg font-bold text-koma-foreground">
+                  <Store className="h-5 w-5" style={{ color: "var(--koma-accent-text)" }} aria-hidden="true" />
+                  Gestão de Restaurantes
+                </h2>
+                <p className="mt-0.5 text-xs text-koma-muted">
+                  Controle direto de plano, módulos, dias grátis, travamento operacional e suporte em um lugar.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowNewTenantModal(true)}
+                  className="sa-btn-primary text-xs"
+                  title="Novo restaurante"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Novo restaurante
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAttentionRefresh(value => value + 1)}
+                  disabled={attentionLoading}
+                  className="sa-btn-secondary text-xs"
+                >
+                  {attentionLoading ? "Diagnosticando…" : "Atualizar prioridades"}
+                </button>
+                <button
+                  type="button"
+                  onClick={refreshTenants}
+                  disabled={isLoading}
+                  className="sa-btn-secondary min-w-11 px-2.5"
+                  title="Atualizar lista"
+                  aria-label="Atualizar lista"
+                >
+                  <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col items-stretch justify-between gap-3 border-t border-koma-border pt-3 lg:flex-row lg:items-center">
+              <div className="relative w-full lg:w-72">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-koma-subtle" aria-hidden="true" />
+                <input
+                  type="search"
+                  placeholder="Buscar por nome, ID, slug ou plano..."
+                  value={searchTerm}
+                  onChange={event => setSearchTerm(event.target.value)}
+                  disabled={!tenantsAvailable}
+                  aria-label="Buscar por nome, ID, slug ou plano"
+                  className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input pl-9 pr-3 text-xs text-koma-foreground placeholder:text-koma-subtle focus:border-koma-accent focus:outline-none disabled:opacity-50"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <select
+                  aria-label="Filtrar atenção"
+                  value={attentionFilter}
+                  onChange={event => setAttentionFilter(event.target.value)}
+                  className="sa-focus-ring min-h-11 rounded-xl border border-koma-border bg-koma-input px-3 text-xs text-koma-foreground"
+                >
+                  <option value="ALL">Toda atenção</option>
+                  {Object.entries(attentionLabels).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                  <option value="acesso">Acesso</option>
+                  <option value="mercado_pago">Pagamento</option>
+                  <option value="impressao">Impressão</option>
+                  <option value="outbox">Outbox</option>
+                </select>
+
+                <select
+                  aria-label="Ordenar restaurantes"
+                  value={sortBy}
+                  onChange={event => setSortBy(event.target.value)}
+                  className="sa-focus-ring min-h-11 rounded-xl border border-koma-border bg-koma-input px-3 text-xs text-koma-foreground"
+                >
+                  <option value="attention">Atenção primeiro</option>
+                  <option value="name">Nome</option>
+                </select>
+
+                <select
+                  aria-label="Filtrar plano"
+                  value={selectedPlan}
+                  onChange={event => setSelectedPlan(event.target.value)}
+                  disabled={!tenantsAvailable}
+                  className="sa-focus-ring min-h-11 rounded-xl border border-koma-border bg-koma-input px-3 text-xs text-koma-foreground focus:border-koma-accent focus:outline-none disabled:opacity-50"
+                >
+                  <option value="ALL">Todos os planos</option>
+                  {SUBSCRIPTION_PLANS.map(plan => (
+                    <option key={plan.id} value={plan.id}>
+                      {plan.name}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Filtrar status"
+                  value={selectedStatus}
+                  onChange={event => setSelectedStatus(event.target.value)}
+                  disabled={!tenantsAvailable}
+                  className="sa-focus-ring min-h-11 rounded-xl border border-koma-border bg-koma-input px-3 text-xs text-koma-foreground focus:border-koma-accent focus:outline-none disabled:opacity-50"
+                >
+                  <option value="ALL">Todos os status</option>
+                  <option value="ACTIVE">Ativos</option>
+                  <option value="SUSPENDED">Suspensos</option>
+                  <option value="PENDING">Pendentes</option>
+                </select>
+
+                <select
+                  aria-label="Filtrar pagamento online"
+                  value={selectedPayment}
+                  onChange={event => setSelectedPayment(event.target.value)}
+                  disabled={!tenantsAvailable}
+                  className="sa-focus-ring min-h-11 rounded-xl border border-koma-border bg-koma-input px-3 text-xs text-koma-foreground focus:border-koma-accent focus:outline-none disabled:opacity-50"
+                >
+                  <option value="ALL">Todo pagamento online</option>
+                  <option value="connected">Mercado Pago conectado</option>
+                  <option value="disconnected">Mercado Pago desconectado</option>
+                  <option value="pending">Mercado Pago pendente</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <p role="status" className="text-xs text-koma-muted">
+            {attentionError
+              || (attentionLoading
+                ? "Consultando implantação e incidentes…"
+                : attentionCheckedAt
+                  ? `Diagnóstico consultado em ${formatActivity(attentionCheckedAt)}. Ausência de incidentes não comprova saúde de todas as integrações.`
+                  : "Diagnóstico não verificado.")}
+          </p>
+
+          <div className="overflow-hidden rounded-2xl border border-koma-border bg-koma-card">
+            <div className="sa-table-region" role="region" aria-label="Lista de restaurantes" tabIndex={0}>
+              <table className="min-w-[920px] w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-koma-border bg-koma-panel font-medium text-koma-muted">
+                    <th className="px-4 py-3">Estabelecimento</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Plano</th>
+                    <th className="px-4 py-3">Pagamento online</th>
+                    <th className="px-4 py-3">Cobrança KÔMA</th>
+                    <th className="px-4 py-3">Situação operacional</th>
+                    <th className="px-4 py-3">Atenção / próximo passo</th>
+                    <th className="px-4 py-3">Última atividade</th>
+                    <th className="px-4 py-3 text-right">Ações</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                </thead>
+                <tbody className="divide-y divide-koma-border-subtle">
+                  {!tenantsAvailable ? (
+                    <tr>
+                      <td colSpan={9} className="py-12 text-center text-koma-muted">
+                        <Store className="mx-auto mb-2 h-8 w-8 text-koma-subtle" aria-hidden="true" />
+                        <div className="text-sm font-semibold text-koma-foreground">
+                          Dados dos restaurantes indisponíveis
+                        </div>
+                        <p className="mt-1 text-xs text-koma-subtle">
+                          A API cross-tenant não retornou uma fonte utilizável.
+                        </p>
+                      </td>
+                    </tr>
+                  ) : filteredTenants.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-12 text-center text-koma-muted">
+                        Nenhum restaurante localizado.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredTenants.map(tenant => {
+                      const operational = attentionByTenant.get(tenant.id);
+                      const plan = officialPlan(tenant.plan);
+                      const isSuspended = tenant.status?.toUpperCase() === "SUSPENDED";
+                      const hasNumericId = Number.isFinite(Number(tenant.id)) && Number(tenant.id) > 0;
 
-      </>}
+                      return (
+                        <tr key={tenant.id} className="transition-colors hover:bg-koma-raised/40">
+                          <td className="px-4 py-3.5 align-top">
+                            <div className="flex items-center gap-1.5 font-semibold text-koma-foreground">
+                              <span>{tenant.name}</span>
+                              {tenant.subdomain && (
+                                <a
+                                  href={`https://${tenant.subdomain}.komafood.com.br/`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-koma-subtle hover:text-koma-foreground"
+                                  title={`Abrir cardápio digital (https://${tenant.subdomain}.komafood.com.br/)`}
+                                  aria-label={`Abrir cardápio de ${tenant.name}`}
+                                >
+                                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                                </a>
+                              )}
+                            </div>
+                            <div className="sa-tabular font-mono text-[11px] text-koma-muted">
+                              #{tenant.id}
+                              {tenant.subdomain ? ` · ${tenant.subdomain}.komafood.com.br` : ""}
+                            </div>
+                          </td>
+
+                          <td className="px-4 py-3.5 align-top">
+                            <span
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                                isSuspended
+                                  ? "border-koma-danger-border bg-koma-danger-bg text-koma-danger-text"
+                                  : "border-koma-success-border bg-koma-success-bg text-koma-success-text"
+                              }`}
+                            >
+                              <span
+                                className="h-1.5 w-1.5 rounded-full"
+                                style={{ backgroundColor: "currentColor" }}
+                                aria-hidden="true"
+                              />
+                              {isSuspended
+                                ? "Suspenso"
+                                : tenant.status === "ACTIVE"
+                                  ? "Ativo"
+                                  : tenant.status === "PENDING"
+                                    ? "Pendente"
+                                    : tenant.status || "Não verificado"}
+                            </span>
+                          </td>
+
+                          <td className="px-4 py-3.5 align-top">
+                            <span className="inline-flex rounded-full border border-koma-border bg-koma-raised px-2.5 py-0.5 text-[11px] font-semibold text-koma-secondary">
+                              {plan?.name || tenant.plan || "Não disponível"}
+                            </span>
+                          </td>
+
+                          <td className="px-4 py-3.5 align-top">
+                            <span
+                              className={
+                                tenant.onlinePaymentStatus === "connected"
+                                  ? "font-medium text-koma-success-text"
+                                  : tenant.onlinePaymentStatus === "disconnected"
+                                    ? "font-medium text-koma-warning-text"
+                                    : "text-koma-muted"
+                              }
+                            >
+                              {paymentStatusLabel(tenant.onlinePaymentStatus)}
+                            </span>
+                          </td>
+
+                          <td className="px-4 py-3.5 align-top text-koma-secondary">
+                            {tenant.billing ? (
+                              <>
+                                <strong className="text-koma-foreground">
+                                  {(
+                                    {
+                                      restricted: "Novas vendas restritas",
+                                      overdue: "Em atraso",
+                                      due_soon: "Próxima do vencimento",
+                                      open: "Fatura aberta",
+                                      current: "Sem fatura de taxas aberta",
+                                    } as Record<string, string>
+                                  )[tenant.billing.status] || tenant.billing.status}
+                                </strong>
+                                <p className="mt-1 text-[10px] text-koma-muted">
+                                  Assinatura: {tenant.billing.subscription_status}
+                                  {tenant.billing.subscription_due_at
+                                    ? ` · ${new Date(tenant.billing.subscription_due_at).toLocaleDateString("pt-BR")}`
+                                    : ""}
+                                </p>
+                                {tenant.billing.open_count > 0 && (
+                                  <p className="sa-tabular mt-1 text-xs">
+                                    {Number(tenant.billing.open_total).toLocaleString("pt-BR", {
+                                      style: "currency",
+                                      currency: "BRL",
+                                    })}{" "}
+                                    ·{" "}
+                                    {tenant.billing.due_at
+                                      ? new Date(tenant.billing.due_at).toLocaleDateString("pt-BR")
+                                      : "Vencimento não definido"}
+                                  </p>
+                                )}
+                              </>
+                            ) : (
+                              "Não verificado"
+                            )}
+                            <button
+                              type="button"
+                              className="mt-1.5 block min-h-9 text-xs font-semibold text-koma-secondary underline hover:text-koma-foreground"
+                              onClick={() => setBillingTenant(tenant)}
+                            >
+                              Histórico de faturas
+                            </button>
+                          </td>
+
+                          <td className="px-4 py-3.5 align-top">
+                            <strong
+                              className={
+                                operational?.priority === "critical"
+                                  ? "text-koma-danger-text"
+                                  : operational?.priority === "incident" || operational?.priority === "blocked"
+                                    ? "text-koma-warning-text"
+                                    : "text-koma-secondary"
+                              }
+                            >
+                              {attentionLabels[operational?.priority || "unverified"]}
+                            </strong>
+                            {!!operational?.unavailable_sources.length && (
+                              <p className="mt-1 text-[10px] text-koma-warning-text">
+                                Fonte indisponível: {operational.unavailable_sources.join(", ")}
+                              </p>
+                            )}
+                          </td>
+
+                          <td className="max-w-xs px-4 py-3.5 align-top text-koma-secondary">
+                            {operational?.primary_incident ? (
+                              <>
+                                <p>{operational.primary_incident.title}</p>
+                                <p className="mt-1 text-[10px] text-koma-muted">
+                                  {operational.primary_incident.id} · detectado{" "}
+                                  {formatActivity(operational.primary_incident.detected_at)}
+                                </p>
+                                <p className="mt-1">{operational.primary_incident.recommended_action}</p>
+                              </>
+                            ) : operational?.blockers.length ? (
+                              <>
+                                <p>
+                                  {operational.blockers
+                                    .map(code => READINESS_BLOCKER_LABELS[code] || code.replaceAll("_", " "))
+                                    .join(" · ")}
+                                </p>
+                                <p className="mt-1 text-[10px] text-koma-muted">
+                                  {operational.blockers.includes("trial")
+                                    ? "KÔMA: revisar liberação no 360°"
+                                    : "Cliente / KÔMA: abrir implantação no 360°"}
+                                </p>
+                              </>
+                            ) : operational?.priority === "no_attention" ? (
+                              "Sem blocker ou incidente nas fontes consultadas."
+                            ) : (
+                              "Abra o 360° para consultar as fontes disponíveis."
+                            )}
+                          </td>
+
+                          <td className="px-4 py-3.5 align-top text-koma-muted">
+                            {formatActivity(tenant.lastActivity)}
+                          </td>
+
+                          <td className="px-4 py-3.5 align-top text-right">
+                            <div className="inline-flex flex-wrap justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedTenant(tenant)}
+                                className="sa-btn-primary min-h-10 px-3 py-1.5 text-xs"
+                                title="Abrir ficha operacional completa"
+                              >
+                                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                                Abrir 360°
+                              </button>
+
+                              {hasNumericId && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPlanManagerTenant(tenant)}
+                                  className="sa-btn-secondary min-h-10 px-2.5 py-1.5 text-xs"
+                                  title="Mudar plano, vencimento, dia âncora e bloqueio por inadimplência"
+                                >
+                                  <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Plano
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => setBenefitsTenant(tenant)}
+                                className="sa-btn-secondary min-h-10 px-2.5 py-1.5 text-xs"
+                                title="Dar ou bloquear módulos por restaurante"
+                              >
+                                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                                Módulos
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setTrialTenant(tenant)}
+                                className="sa-btn-secondary min-h-10 px-2.5 py-1.5 text-xs"
+                                title="Liberar mais dias de trial ou cortesia"
+                              >
+                                <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
+                                + Dias
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => openStatusModal(tenant)}
+                                className={
+                                  isSuspended
+                                    ? "sa-btn-secondary min-h-10 border-koma-success-border bg-koma-success-bg px-2.5 py-1.5 text-xs text-koma-success-text"
+                                    : "sa-btn-danger min-h-10 px-2.5 py-1.5 text-xs"
+                                }
+                                title={isSuspended ? "Ativar operação do restaurante" : "Travar operação do restaurante"}
+                              >
+                                {isSuspended ? (
+                                  <>
+                                    <Unlock className="h-3.5 w-3.5" aria-hidden="true" /> Ativar
+                                  </>
+                                ) : (
+                                  <>
+                                    <Lock className="h-3.5 w-3.5" aria-hidden="true" /> Travar
+                                  </>
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => openSupportModal(tenant)}
+                                className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-2.5 py-1.5 text-xs font-bold text-koma-warning-text transition-colors"
+                                title="Acessar estabelecimento em Modo Suporte auditado"
+                              >
+                                <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
+                                Suporte
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
 
       {selectedTenant && (
         <SuperAdminRestaurant360
@@ -430,10 +806,10 @@ export function SuperAdminTenantsTab({
           contractsAvailable={contractsAvailable}
           onBack={() => setSelectedTenant(null)}
           onRefreshTenant={refreshTenants}
-          onEdit={(tenant) => openEditModal(tenant)}
+          onEdit={tenant => openEditModal(tenant)}
           onSupport={(tenant, target) => openSupportModal(tenant, target)}
-          onStatus={(tenant) => openStatusModal(tenant)}
-          onBenefits={(tenant) => setBenefitsTenant(tenant)}
+          onStatus={tenant => openStatusModal(tenant)}
+          onBenefits={tenant => setBenefitsTenant(tenant)}
           onOpenTeamControls={onOpenTeamControls}
           onOpenCatalogAssistance={onOpenCatalogAssistance}
           onOpenContracts={onOpenContracts}
@@ -441,53 +817,236 @@ export function SuperAdminTenantsTab({
       )}
 
       {editingTenant && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg space-y-4 rounded-xl border border-[#1e293b] bg-koma-card p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3"><div className="flex items-center gap-2"><Edit3 className="h-5 w-5 text-[#00b894]" /><h3 className="text-base font-bold text-koma-foreground">Editar Estabelecimento #{editingTenant.id}</h3></div><button type="button" onClick={() => setEditingTenant(null)} className="text-koma-subtle hover:text-koma-foreground"><X className="h-5 w-5" /></button></div>
-            <form onSubmit={handleSaveEdit} className="space-y-4 text-xs">
-              <label className="block"><span className="mb-1 block font-medium text-koma-secondary">Nome do Estabelecimento</span><input type="text" value={editName} onChange={event => setEditName(event.target.value)} required className="w-full rounded-lg border border-zinc-800 bg-koma-page p-2.5 text-koma-foreground focus:border-[#00b894] focus:outline-none" /></label>
-              <label className="block"><span className="mb-1 block font-medium text-koma-secondary">Subdomínio / Slug</span><input type="text" value={editSlug} onChange={event => setEditSlug(event.target.value)} placeholder="slug-do-restaurante" className="w-full rounded-lg border border-zinc-800 bg-koma-page p-2.5 font-mono text-koma-foreground focus:border-[#00b894] focus:outline-none" /></label>
-              <div className="rounded-lg border border-zinc-800 bg-koma-page p-3">
-                <span className="block font-medium text-koma-secondary">Plano de recursos</span>
-                <p className="mt-1 font-bold text-koma-foreground">{officialPlan(editingTenant.plan)?.name || editingTenant.plan || "Não disponível"}</p>
-                <p className="mt-1 text-[10px] leading-relaxed text-koma-subtle">Mudança de plano não é permitida por esta edição genérica. Ela exige o fluxo canônico de assinatura para sincronizar contrato, billing, provider, taxa transacional, entitlements e auditoria.</p>
+        <SuperAdminDialog
+          title={`Editar Estabelecimento #${editingTenant.id}`}
+          onClose={() => setEditingTenant(null)}
+          busy={isSubmittingEdit}
+          size="md"
+          testId="superadmin-edit-tenant-dialog"
+          footer={(
+            <>
+              <button
+                type="button"
+                onClick={() => setEditingTenant(null)}
+                disabled={isSubmittingEdit}
+                className="sa-btn-secondary text-xs"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                form="edit-tenant-form"
+                disabled={isSubmittingEdit || isLoadingOperationProfile || !editOperationProfile}
+                className="sa-btn-primary text-xs"
+              >
+                {isSubmittingEdit ? "Salvando..." : "Salvar Alterações"}
+              </button>
+            </>
+          )}
+        >
+          <form id="edit-tenant-form" onSubmit={handleSaveEdit} className="space-y-4 text-xs">
+            <label className="block">
+              <span className="mb-1.5 block font-semibold text-koma-secondary">Nome do Estabelecimento</span>
+              <input
+                type="text"
+                value={editName}
+                onChange={event => setEditName(event.target.value)}
+                required
+                className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-koma-foreground focus:border-koma-accent focus:outline-none"
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-1.5 block font-semibold text-koma-secondary">Subdomínio / Slug</span>
+              <input
+                type="text"
+                value={editSlug}
+                onChange={event => setEditSlug(event.target.value)}
+                placeholder="slug-do-restaurante"
+                className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 font-mono text-koma-foreground focus:border-koma-accent focus:outline-none"
+              />
+            </label>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-koma-border bg-koma-page p-3.5">
+              <div>
+                <span className="block font-semibold text-koma-secondary">Plano de assinatura</span>
+                <p className="mt-1 font-bold text-koma-foreground">
+                  {officialPlan(editingTenant.plan)?.name || editingTenant.plan || "Não disponível"}
+                </p>
+                <p className="mt-0.5 text-[10px] text-koma-subtle">
+                  Mudança de plano não é permitida por esta edição genérica; use o fluxo de assinatura.
+                </p>
               </div>
-              <label className="block">
-                <span className="mb-1 block font-medium text-koma-secondary">Tipo de operação</span>
-                <select
-                  value={editOperationProfile || ""}
-                  onChange={event => setEditOperationProfile(event.target.value)}
-                  disabled={isLoadingOperationProfile || editOperationProfile === null}
-                  className="w-full rounded-lg border border-zinc-800 bg-koma-page p-2.5 text-koma-foreground focus:border-[#00b894] focus:outline-none disabled:opacity-60"
+              {Number.isFinite(Number(editingTenant.id)) && Number(editingTenant.id) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = editingTenant;
+                    setEditingTenant(null);
+                    setPlanManagerTenant(target);
+                  }}
+                  className="sa-btn-secondary min-h-10 text-xs"
                 >
-                  {editOperationProfile === null && <option value="">Carregando configuração...</option>}
-                  {OPERATION_PROFILES.map(profile => <option key={profile.id} value={profile.id}>{profile.label}</option>)}
-                </select>
-                <span className="mt-1 block text-[10px] leading-relaxed text-koma-subtle">Por enquanto este campo é somente uma configuração. Mudar o tipo não altera cardápio, preços, complementos, Caixa, Garçom ou regras de pedido automaticamente.</span>
-              </label>
-              <label className="block"><span className="mb-1 block font-medium text-koma-secondary">Motivo da Alteração <span className="text-rose-400">*</span></span><textarea rows={2} value={editReason} onChange={event => setEditReason(event.target.value)} required placeholder="Ex: Ajuste cadastral solicitado pelo restaurante." className="w-full rounded-lg border border-zinc-800 bg-koma-page p-2.5 text-koma-foreground placeholder:text-koma-subtle focus:border-[#00b894] focus:outline-none" /><span className="mt-0.5 block text-[10px] text-koma-subtle">Obrigatório para a trilha de auditoria administrativa persistente.</span></label>
-              {editError && <div className="rounded-lg border border-rose-800/50 bg-rose-950/40 p-2.5 text-xs text-rose-300">{editError}</div>}
-              <div className="flex justify-end gap-2 border-t border-zinc-800 pt-3"><button type="button" onClick={() => setEditingTenant(null)} disabled={isSubmittingEdit} className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-semibold text-koma-secondary disabled:opacity-50">Cancelar</button><button type="submit" disabled={isSubmittingEdit || isLoadingOperationProfile || !editOperationProfile} className="rounded-lg bg-[#00b894] px-4 py-2 text-xs font-bold text-black disabled:opacity-50">{isSubmittingEdit ? "Salvando..." : "Salvar Alterações"}</button></div>
-            </form>
-          </div>
-        </div>
+                  <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
+                  Alterar plano e cobrança
+                </button>
+              )}
+            </div>
+
+            <label className="block">
+              <span className="mb-1.5 block font-semibold text-koma-secondary">Tipo de operação</span>
+              <select
+                value={editOperationProfile || ""}
+                onChange={event => setEditOperationProfile(event.target.value)}
+                disabled={isLoadingOperationProfile || editOperationProfile === null}
+                className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-koma-foreground focus:border-koma-accent focus:outline-none disabled:opacity-60"
+              >
+                {editOperationProfile === null && <option value="">Carregando configuração...</option>}
+                {OPERATION_PROFILES.map(profile => (
+                  <option key={profile.id} value={profile.id}>
+                    {profile.label}
+                  </option>
+                ))}
+              </select>
+              <span className="mt-1 block text-[10px] text-koma-subtle">
+                Este campo é somente uma configuração: não altera cardápio, preços, complementos, Caixa, Garçom ou regras de pedido automaticamente.
+              </span>
+            </label>
+
+            <label className="block">
+              <span className="mb-1.5 block font-semibold text-koma-secondary">
+                Motivo da Alteração *
+              </span>
+              <textarea
+                rows={2}
+                value={editReason}
+                onChange={event => setEditReason(event.target.value)}
+                required
+                placeholder="Ex.: Ajuste cadastral solicitado pelo restaurante."
+                className="sa-focus-ring w-full rounded-xl border border-koma-border bg-koma-input p-3 text-koma-foreground placeholder:text-koma-subtle focus:border-koma-accent focus:outline-none"
+              />
+            </label>
+
+            {editError && (
+              <div role="alert" className="rounded-xl border border-koma-danger-border bg-koma-danger-bg p-3 text-xs text-koma-danger-text">
+                {editError}
+              </div>
+            )}
+          </form>
+        </SuperAdminDialog>
       )}
 
       {statusTargetTenant && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md space-y-4 rounded-xl border border-[#1e293b] bg-koma-card p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3"><div className="flex items-center gap-2"><AlertTriangle className={`h-5 w-5 ${statusTargetTenant.status?.toUpperCase() === "SUSPENDED" ? "text-emerald-400" : "text-rose-400"}`} /><h3 className="text-base font-bold text-koma-foreground">{statusTargetTenant.status?.toUpperCase() === "SUSPENDED" ? "Reativar Estabelecimento" : "Suspender Estabelecimento"}</h3></div><button type="button" onClick={() => setStatusTargetTenant(null)} className="text-koma-subtle hover:text-koma-foreground"><X className="h-5 w-5" /></button></div>
-            <form onSubmit={handleConfirmStatusChange} className="space-y-4 text-xs">
-              <div className={`rounded-lg border p-3 ${statusTargetTenant.status?.toUpperCase() === "SUSPENDED" ? "border-emerald-800/40 bg-emerald-950/30 text-emerald-200" : "border-rose-800/50 bg-rose-950/40 text-rose-200"}`}>{statusTargetTenant.status?.toUpperCase() === "SUSPENDED" ? <p>O restaurante <strong>{statusTargetTenant.name}</strong> terá o acesso da equipe e a criação de novos pedidos públicos restabelecidos imediatamente.</p> : <p>A suspensão de <strong>{statusTargetTenant.name}</strong> bloqueará o acesso de funcionários do tenant ao Caixa/Garçom e rejeitará novos pedidos no Cardápio Digital. Reconciliações de pagamentos anteriores permanecerão ativas.</p>}</div>
-              <label className="block"><span className="mb-1 block font-medium text-koma-secondary">Motivo da {statusTargetTenant.status?.toUpperCase() === "SUSPENDED" ? "Reativação" : "Suspensão"} <span className="text-rose-400">*</span></span><textarea rows={3} value={statusReason} onChange={event => setStatusReason(event.target.value)} required placeholder={statusTargetTenant.status?.toUpperCase() === "SUSPENDED" ? "Ex: Pagamento da fatura confirmado." : "Ex: Inadimplência da assinatura SaaS."} className="w-full rounded-lg border border-zinc-800 bg-koma-page p-2.5 text-koma-foreground placeholder:text-koma-subtle focus:border-[#00b894] focus:outline-none" /><span className="mt-0.5 block text-[10px] text-koma-subtle">Obrigatório para registro em trilha de auditoria imutável.</span></label>
-              {statusError && <div className="rounded-lg border border-rose-800/50 bg-rose-950/40 p-2.5 text-xs text-rose-300">{statusError}</div>}
-              <div className="flex justify-end gap-2 border-t border-zinc-800 pt-3"><button type="button" onClick={() => setStatusTargetTenant(null)} disabled={isSubmittingStatus} className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-semibold text-koma-secondary disabled:opacity-50">Cancelar</button><button type="submit" disabled={isSubmittingStatus} className={`rounded-lg px-4 py-2 text-xs font-bold disabled:opacity-50 ${statusTargetTenant.status?.toUpperCase() === "SUSPENDED" ? "bg-emerald-500 text-black" : "bg-rose-600 text-white"}`}>{isSubmittingStatus ? "Processando..." : statusTargetTenant.status?.toUpperCase() === "SUSPENDED" ? "Confirmar Reativação" : "Confirmar Suspensão"}</button></div>
-            </form>
-          </div>
-        </div>
+        <SuperAdminDialog
+          title={
+            statusTargetTenant.status?.toUpperCase() === "SUSPENDED"
+              ? `Reativar ${statusTargetTenant.name}`
+              : `Travar operação — ${statusTargetTenant.name}`
+          }
+          onClose={() => setStatusTargetTenant(null)}
+          busy={isSubmittingStatus}
+          size="sm"
+          testId="superadmin-status-dialog"
+          footer={(
+            <>
+              <button
+                type="button"
+                onClick={() => setStatusTargetTenant(null)}
+                disabled={isSubmittingStatus}
+                className="sa-btn-secondary text-xs"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                form="status-change-form"
+                disabled={isSubmittingStatus}
+                className={
+                  statusTargetTenant.status?.toUpperCase() === "SUSPENDED"
+                    ? "sa-btn-primary text-xs"
+                    : "sa-btn-danger text-xs"
+                }
+              >
+                {isSubmittingStatus
+                  ? "Processando..."
+                  : statusTargetTenant.status?.toUpperCase() === "SUSPENDED"
+                    ? "Confirmar Reativação"
+                    : "Confirmar Suspensão"}
+              </button>
+            </>
+          )}
+        >
+          <form id="status-change-form" onSubmit={handleConfirmStatusChange} className="space-y-4 text-xs">
+            <div
+              className={`flex gap-2.5 rounded-xl border p-3.5 ${
+                statusTargetTenant.status?.toUpperCase() === "SUSPENDED"
+                  ? "border-koma-success-border bg-koma-success-bg text-koma-success-text"
+                  : "border-koma-danger-border bg-koma-danger-bg text-koma-danger-text"
+              }`}
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              {statusTargetTenant.status?.toUpperCase() === "SUSPENDED" ? (
+                <p>
+                  O restaurante <strong>{statusTargetTenant.name}</strong> voltará a operar normalmente no Caixa,
+                  Garçom e Cardápio Digital assim que confirmar.
+                </p>
+              ) : (
+                <p>
+                  Suspender <strong>{statusTargetTenant.name}</strong> bloqueia imediatamente o Caixa/Garçom e impede
+                  novos pedidos públicos.
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-1.5">
+                {(statusTargetTenant.status?.toUpperCase() === "SUSPENDED"
+                  ? REACTIVATE_QUICK_REASONS
+                  : SUSPEND_QUICK_REASONS
+                ).map(item => (
+                  <button
+                    key={item}
+                    type="button"
+                    disabled={isSubmittingStatus}
+                    onClick={() => setStatusReason(item)}
+                    className="rounded-full border border-koma-border bg-koma-raised px-2.5 py-1 text-[11px] font-medium text-koma-secondary hover:border-koma-border-strong hover:text-koma-foreground"
+                  >
+                    {item}
+                  </button>
+                ))}
+              </div>
+
+              <label className="block">
+                <span className="mb-1.5 block font-semibold text-koma-secondary">
+                  Motivo da{" "}
+                  {statusTargetTenant.status?.toUpperCase() === "SUSPENDED" ? "Reativação" : "Suspensão"} *
+                </span>
+                <textarea
+                  rows={3}
+                  value={statusReason}
+                  onChange={event => setStatusReason(event.target.value)}
+                  required
+                  placeholder={
+                    statusTargetTenant.status?.toUpperCase() === "SUSPENDED"
+                      ? "Ex.: Pagamento da fatura confirmado."
+                      : "Ex.: Inadimplência da assinatura SaaS."
+                  }
+                  className="sa-focus-ring w-full rounded-xl border border-koma-border bg-koma-input p-3 text-koma-foreground placeholder:text-koma-subtle focus:border-koma-accent focus:outline-none"
+                />
+              </label>
+            </div>
+
+            {statusError && (
+              <div role="alert" className="rounded-xl border border-koma-danger-border bg-koma-danger-bg p-3 text-xs text-koma-danger-text">
+                {statusError}
+              </div>
+            )}
+          </form>
+        </SuperAdminDialog>
       )}
 
-      {billingTenant && <SuperAdminBillingHistory tenant={billingTenant} onClose={()=>setBillingTenant(null)}/>}
+      {billingTenant && <SuperAdminBillingHistory tenant={billingTenant} onClose={() => setBillingTenant(null)} />}
+
       {showNewTenantModal && (
         <SuperAdminNewTenantModal
           onClose={() => setShowNewTenantModal(false)}
