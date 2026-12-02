@@ -279,6 +279,7 @@ export function SuperAdminDevicesTab({
   const [typeFilter, setTypeFilter] = useState("ALL");
   const [linkFilter, setLinkFilter] = useState("ALL");
   const [observedFilter, setObservedFilter] = useState("ALL");
+  const [activeOnly, setActiveOnly] = useState(true);
   const [localSearch, setLocalSearch] = useState("");
 
   const [selectedDevice, setSelectedDevice] = useState<ManagedDeviceRecord | null>(null);
@@ -365,6 +366,7 @@ export function SuperAdminDevicesTab({
       if (targetTenant) params.set("tenant_id", targetTenant);
       if (typeFilter !== "ALL") params.set("device_type", typeFilter);
       if (linkFilter !== "ALL") params.set("link_state", linkFilter);
+      if (activeOnly && linkFilter === "ALL") params.set("active_only", "true");
       if (observedFilter !== "ALL") params.set("observed_state", observedFilter);
       if (effectiveSearch) params.set("q", effectiveSearch);
 
@@ -402,7 +404,7 @@ export function SuperAdminDevicesTab({
     } finally {
       setLoading(false);
     }
-  }, [tenantId, tenantFilter, typeFilter, linkFilter, observedFilter, effectiveSearch]);
+  }, [tenantId, tenantFilter, typeFilter, linkFilter, activeOnly, observedFilter, effectiveSearch]);
 
   useEffect(() => {
     void loadDevices();
@@ -920,12 +922,25 @@ export function SuperAdminDevicesTab({
                 onChange={e => setLinkFilter(e.target.value)}
                 className="sa-focus-ring rounded-xl border border-koma-border bg-koma-input px-3 text-xs text-koma-foreground"
               >
-                <option value="ALL">Todos os vínculos</option>
+                <option value="ALL">{activeOnly ? "Vínculos ativos" : "Todos os vínculos"}</option>
                 <option value="active">Registrado ativo</option>
                 <option value="paired">Pareado</option>
                 <option value="disabled">Desativado</option>
                 <option value="revoked">Revogado</option>
               </select>
+
+              <button
+                type="button"
+                onClick={() => setActiveOnly(prev => !prev)}
+                aria-pressed={activeOnly}
+                className={`sa-focus-ring min-h-11 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                  activeOnly
+                    ? "border-koma-accent-border bg-koma-accent-soft text-koma-accent-text"
+                    : "border-koma-border bg-koma-input text-koma-muted hover:text-koma-foreground"
+                }`}
+              >
+                {activeOnly ? "Somente ativos" : "Mostrando inativos"}
+              </button>
 
               <select
                 aria-label="Filtrar funcionamento"

@@ -1,9 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  AlertOctagon,
-  BarChart3,
   ChevronRight,
-  ClipboardCheck,
   Cpu,
   LayoutDashboard,
   Link2,
@@ -34,16 +31,11 @@ import {
   type ClientsView,
   type NewClientsView,
 } from "./SuperAdminClientsHub";
-import { SuperAdminCommercialHub } from "./SuperAdminCommercialHub";
 import type { ContractInboxItem } from "./SuperAdminContractsTab";
-import { SuperAdminDevicesTab } from "./SuperAdminDevicesTab";
-import { SuperAdminIncidentCenterTab } from "./SuperAdminIncidentCenterTab";
+import { SuperAdminMoreHub, type MoreHubView } from "./SuperAdminMoreHub";
+import { SuperAdminOperationsHub, type OperationsHubView } from "./SuperAdminOperationsHub";
 import { SuperAdminOverviewTab, type OverviewNavTarget } from "./SuperAdminOverviewTab";
-import {
-  SuperAdminPlatformHub,
-  type PlatformView,
-} from "./SuperAdminPlatformHub";
-import { SuperAdminReportsTab } from "./SuperAdminReportsTab";
+import type { PlatformView } from "./SuperAdminPlatformHub";
 import { SuperAdminSupportToolkitModal } from "./SuperAdminSupportToolkitModal";
 import type { Tenant } from "./superAdminTypes";
 import { useSuperAdminTheme } from "./useSuperAdminTheme";
@@ -51,12 +43,9 @@ import { useSuperAdminTheme } from "./useSuperAdminTheme";
 type TabId =
   | "overview"
   | "restaurants"
-  | "incidents"
-  | "devices"
+  | "operations"
   | "finance"
-  | "reports"
-  | "commercial"
-  | "platform";
+  | "more";
 
 type GlobalSearchResults = {
   tenants: Array<{ id: string | number; name: string; subdomain?: string | null; slug?: string | null }>;
@@ -77,6 +66,8 @@ export default function SuperAdminPanel() {
     readAdminShortcut(window.location.search).finance ? "billing" : "restaurants",
   );
   const [newClientsView, setNewClientsView] = useState<NewClientsView>("signups");
+  const [operationsView, setOperationsView] = useState<OperationsHubView>("devices");
+  const [moreView, setMoreView] = useState<MoreHubView>("commercial");
   const [platformView, setPlatformView] = useState<PlatformView>("health");
   const [selectedTenantIdShortcut, setSelectedTenantIdShortcut] = useState<string | null>(null);
   const [globalSearch, setGlobalSearch] = useState("");
@@ -305,21 +296,20 @@ export default function SuperAdminPanel() {
   const navItems = [
     { id: "overview" as TabId, label: "Visão geral", icon: LayoutDashboard, badge: 0 },
     { id: "restaurants" as TabId, label: "Restaurantes", icon: Store, badge: 0 },
-    { id: "incidents" as TabId, label: "Suporte e operações", icon: AlertOctagon, badge: 0 },
-    { id: "devices" as TabId, label: "Dispositivos", icon: Cpu, badge: 0 },
+    { id: "operations" as TabId, label: "Operação & Dispositivos", icon: Cpu, badge: 0 },
     { id: "finance" as TabId, label: "Financeiro KÔMA", icon: ReceiptText, badge: 0 },
-    { id: "reports" as TabId, label: "Relatórios", icon: BarChart3, badge: 0 },
-    { id: "commercial" as TabId, label: "Comercial e implantação", icon: ClipboardCheck, badge: pendingContractsCount },
-    { id: "platform" as TabId, label: "Plataforma e segurança", icon: Settings, badge: 0 },
+    { id: "more" as TabId, label: "Mais & Configurações", icon: Settings, badge: pendingContractsCount },
   ];
 
   const navigateFromOverview = (target: OverviewNavTarget) => {
     if (target === "incidents") {
-      setActiveTab("incidents");
+      setOperationsView("incidents");
+      setActiveTab("operations");
       return;
     }
     if (target === "devices") {
-      setActiveTab("devices");
+      setOperationsView("devices");
+      setActiveTab("operations");
       return;
     }
     if (target === "billing" || target === "payments") {
@@ -327,15 +317,18 @@ export default function SuperAdminPanel() {
       return;
     }
     if (target === "reports") {
-      setActiveTab("reports");
+      setMoreView("reports");
+      setActiveTab("more");
       return;
     }
     if (target === "commercial") {
-      setActiveTab("commercial");
+      setMoreView("commercial");
+      setActiveTab("more");
       return;
     }
     if (target === "operations" || target === "audit" || target === "settings") {
-      setActiveTab("platform");
+      setMoreView("platform");
+      setActiveTab("more");
       setPlatformView(
         target === "operations"
           ? "health"
@@ -352,7 +345,7 @@ export default function SuperAdminPanel() {
 
   const backendIsOnline = runtimeHealth?.status === "ok";
   const requiresTenants = activeTab === "overview"
-    || activeTab === "incidents"
+    || activeTab === "operations"
     || activeTab === "restaurants"
     || activeTab === "finance";
   const brandSrc = theme === "light" ? KOMA_SYMBOL_ON_LIGHT_SRC : KOMA_SYMBOL_ON_DARK_SRC;
@@ -489,7 +482,8 @@ export default function SuperAdminPanel() {
                           key={d.id}
                           type="button"
                           onMouseDown={() => {
-                            setActiveTab("devices");
+                            setOperationsView("devices");
+                            setActiveTab("operations");
                             setSearchFocused(false);
                           }}
                           className="flex min-h-10 w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left hover:bg-koma-raised"
@@ -509,7 +503,8 @@ export default function SuperAdminPanel() {
                           key={inc.id}
                           type="button"
                           onMouseDown={() => {
-                            setActiveTab("incidents");
+                            setOperationsView("incidents");
+                            setActiveTab("operations");
                             setSearchFocused(false);
                           }}
                           className="flex min-h-10 w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left hover:bg-koma-raised"
@@ -527,15 +522,6 @@ export default function SuperAdminPanel() {
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="hidden flex-col items-end font-mono text-[10px] text-koma-muted md:flex" data-testid="header-build-sha">
-            <span className="font-semibold text-koma-secondary">
-              BE {runtimeHealth?.commit || "não informado"} · FE {frontendBuildSha}
-            </span>
-            <span className="text-koma-subtle">
-              ambiente: {runtimeEnvironment || "não verificado"}
-            </span>
-          </div>
-
           <button
             type="button"
             onClick={toggleTheme}
@@ -723,10 +709,12 @@ export default function SuperAdminPanel() {
                   hideHubHeader
                 />
               )}
-              {activeTab === "incidents" && (
-                <SuperAdminIncidentCenterTab
+              {activeTab === "operations" && (
+                <SuperAdminOperationsHub
                   tenants={tenants}
                   globalSearch={globalSearch}
+                  activeView={operationsView}
+                  onChangeView={setOperationsView}
                 />
               )}
               {activeTab === "finance" && (
@@ -738,16 +726,8 @@ export default function SuperAdminPanel() {
             </>
           )}
 
-          {activeTab === "devices" && (
-            <SuperAdminDevicesTab tenants={tenants} globalSearch={globalSearch} />
-          )}
-
-          {activeTab === "reports" && (
-            <SuperAdminReportsTab tenants={tenants} />
-          )}
-
-          {activeTab === "commercial" && (
-            <SuperAdminCommercialHub
+          {activeTab === "more" && (
+            <SuperAdminMoreHub
               tenants={tenants}
               refreshTenants={fetchTenants}
               globalSearch={globalSearch}
@@ -756,13 +736,13 @@ export default function SuperAdminPanel() {
               isLoadingContracts={isLoadingContracts}
               pendingContractsCount={pendingContractsCount}
               refreshContracts={fetchContracts}
-            />
-          )}
-
-          {activeTab === "platform" && (
-            <SuperAdminPlatformHub
-              activeView={platformView}
-              onChangeView={setPlatformView}
+              activeView={moreView}
+              onChangeView={setMoreView}
+              platformView={platformView}
+              onChangePlatformView={setPlatformView}
+              runtimeHealth={runtimeHealth}
+              runtimeEnvironment={runtimeEnvironment}
+              frontendBuildSha={frontendBuildSha}
             />
           )}
         </main>

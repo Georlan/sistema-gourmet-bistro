@@ -2164,6 +2164,74 @@ def export_report_csv(domain: str, report_payload: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 # OVERVIEW ACTION QUEUE ("O que exige ação hoje")
 # ---------------------------------------------------------------------------
+def _format_ptbr_date(raw_value: Any) -> str:
+    if not raw_value:
+        return "não definido"
+    parsed = _as_utc(raw_value)
+    if parsed is not None:
+        return parsed.astimezone(REPORT_TIMEZONE).strftime("%d/%m/%Y")
+    return str(raw_value)
+
+
+def _humanize_overview_incident(inc: Any) -> tuple[str, str]:
+    tenant_prefix = f"#{inc.tenant_id} {inc.tenant_name}"
+    src = str(getattr(getattr(inc, "source", None), "value", getattr(inc, "source", "")) or "").lower()
+    raw_title = str(getattr(inc, "title", "") or "")
+    raw_detail = str(getattr(inc, "detail", "") or "")
+    evidence = getattr(inc, "evidence", None) or {}
+
+    if src == "print":
+        destino = evidence.get("destino") or evidence.get("destination") or "produção"
+        if "sem heartbeat" in raw_title.lower() or "offline" in raw_title.lower():
+            return (
+                f"{tenant_prefix}: impressora sem resposta",
+                f"O agente de impressão de {inc.tenant_name} não envia sinal há mais de 10 minutos.",
+            )
+        return (
+            f"{tenant_prefix}: falha ao imprimir ({destino})",
+            f"Um pedido não conseguiu ser impresso em {inc.tenant_name}. Verifique o agente ou reimprima.",
+        )
+
+    if src == "outbox":
+        return (
+            f"{tenant_prefix}: falha de integração",
+            "Uma notificação externa não foi entregue. Abra o diagnóstico se o restaurante relatar atraso.",
+        )
+
+    if src in ("billing", "saas_billing"):
+        return f"{tenant_prefix}: pendência financeira", raw_detail
+
+    return f"{tenant_prefix}: {raw_title}", raw_detail
+
+
+def _is_overview_actionable_incident(inc: Any, *, active_tenant_ids: set[int], now_utc: dt.datetime) -> bool:
+    if int(inc.tenant_id) not in active_tenant_ids:
+        return False
+
+    src = str(getattr(getattr(inc, "source", None), "value", getattr(inc, "source", "")) or "").lower()
+    evidence = getattr(inc, "evidence", None) or {}
+    raw_title = str(getattr(inc, "title", "") or "").lower()
+
+    # Ignora dead_letter de aviso ao cliente com 0 tentativas (expirado/revogado intencionalmente)
+    if src == "outbox":
+        ev_status = str(evidence.get("status") or "").lower()
+        ev_name = str(evidence.get("event_name") or "").lower()
+        attempts = int(evidence.get("attempts") or 0)
+        if ev_status == "dead_letter" and (attempts == 0 or "whatsapp.customer_status" in ev_name):
+            return False
+
+    # Ignora incidentes antigos (> 7 dias) para não poluir a fila "O que exige ação hoje"
+    detected_dt = _as_utc(getattr(inc, "detected_at", None))
+    if detected_dt is not None and (now_utc - detected_dt) > dt.timedelta(days=7):
+        return False
+
+    # Evita duplicar falha de agente sem heartbeat antigo quando já há verificação de primário offline
+    if src == "print" and "sem heartbeat" in raw_title and "android-bt-" in raw_title:
+        return False
+
+    return True
+
+
 def build_overview_action_queue(db: Session) -> dict[str, Any]:
     now_utc = dt.datetime.now(dt.timezone.utc)
     tenant_ids = _discover_restaurant_ids(db)
@@ -2177,7 +2245,14 @@ def build_overview_action_queue(db: Session) -> dict[str, Any]:
 
     online_cutoff = now_utc - dt.timedelta(seconds=_ONLINE_DEVICE_SECONDS)
 
-    # 1. Active incidents (excluding phantom stale agents and already-resolved incidents)
+    active_tenant_ids: set[int] = set()
+    for tid in tenant_ids:
+        with tenant_session_scope(db, tid):
+            rest = db.query(Restaurante).filter(Restaurante.id == tid).one_or_none()
+            if rest is not None and str(getattr(rest, "saas_status", "active") or "active").lower() not in {"cancelled", "canceled", "archived", "deleted"}:
+                active_tenant_ids.add(int(tid))
+
+    # 1. Active incidents (excluding phantom stale agents, noisy outbox dead-letters and already-resolved incidents)
     all_incidents = diagnose_all_incidents(db, tenant_ids=tenant_ids)
     stale_non_primary_ids = _stale_non_primary_agent_token_ids(db, tenant_ids, now_utc)
     resolved_by_tenant: dict[int, set[str]] = {}
@@ -2190,7 +2265,10 @@ def build_overview_action_queue(db: Session) -> dict[str, Any]:
             continue
         if inc.id in resolved_by_tenant.get(int(inc.tenant_id), set()):
             continue
+        if not _is_overview_actionable_incident(inc, active_tenant_ids=active_tenant_ids, now_utc=now_utc):
+            continue
         if inc.severity in (IncidentSeverity.CRITICAL, IncidentSeverity.HIGH):
+            human_title, human_detail = _humanize_overview_incident(inc)
             items.append(
                 {
                     "id": f"incident:{inc.id}",
@@ -2198,9 +2276,9 @@ def build_overview_action_queue(db: Session) -> dict[str, Any]:
                     "severity": inc.severity.value,
                     "tenantId": str(inc.tenant_id),
                     "tenantName": inc.tenant_name,
-                    "title": inc.title,
-                    "detail": inc.detail,
-                    "actionLabel": "Diagnóstico e playbook",
+                    "title": human_title,
+                    "detail": human_detail,
+                    "actionLabel": "Ver operação",
                     "targetArea": "support",
                 }
             )
@@ -2227,6 +2305,18 @@ def build_overview_action_queue(db: Session) -> dict[str, Any]:
                 b_status = summary.get("status")
                 if b_status in ("restricted", "overdue", "due_soon"):
                     sev = "critical" if b_status == "restricted" else ("high" if b_status == "overdue" else "medium")
+                    pt_status = {
+                        "restricted": "Acesso restrito",
+                        "overdue": "Mensalidade vencida",
+                        "due_soon": "Vencimento próximo",
+                    }.get(b_status, b_status)
+                    total_open_val = float(summary.get("total_open") or 0)
+                    due_text = _format_ptbr_date(summary.get("due_at"))
+                    detail_text = (
+                        f"Operação restrita (vencimento em {due_text}). Verifique o plano ou libere dias."
+                        if total_open_val <= 0 and b_status == "restricted"
+                        else f"Saldo em aberto: R$ {summary.get('total_open', '0.00')} · Vencimento: {due_text}."
+                    )
                     items.append(
                         {
                             "id": f"billing:{tid}:{b_status}",
@@ -2234,9 +2324,9 @@ def build_overview_action_queue(db: Session) -> dict[str, Any]:
                             "severity": sev,
                             "tenantId": str(tid),
                             "tenantName": rest.nome,
-                            "title": f"Cobrança SaaS {b_status}: {rest.nome}",
-                            "detail": f"Saldo em aberto: R$ {summary.get('total_open', '0.00')} (vencimento: {summary.get('due_at') or 'n/d'}).",
-                            "actionLabel": "Ver cobrança SaaS",
+                            "title": f"#{tid} {rest.nome}: {pt_status}",
+                            "detail": detail_text,
+                            "actionLabel": "Gerenciar cobrança",
                             "targetArea": "finance",
                         }
                     )
@@ -2256,7 +2346,7 @@ def build_overview_action_queue(db: Session) -> dict[str, Any]:
                     }
                 )
 
-            if has_managed_devices:
+            if has_managed_devices and tid in active_tenant_ids:
                 prim_rows = db.execute(
                     text(
                         "SELECT id, friendly_name, device_type, observed_state, last_seen_at "
@@ -2275,13 +2365,13 @@ def build_overview_action_queue(db: Session) -> dict[str, Any]:
                                 "severity": "high",
                                 "tenantId": str(tid),
                                 "tenantName": rest.nome,
-                                "title": f"Dispositivo primário offline: {dev['friendly_name']}",
-                                "detail": f"Equipamento primário ({dev['device_type']}) sem comunicação recente no restaurante {rest.nome}.",
-                                "actionLabel": "Diagnosticar dispositivo",
+                                "title": f"#{tid} {rest.nome}: dispositivo principal offline ({dev['friendly_name']})",
+                                "detail": f"Equipamento principal ({dev['device_type']}) sem sinal recente.",
+                                "actionLabel": "Ver dispositivo",
                                 "targetArea": "devices",
                             }
                         )
-            else:
+            elif tid in active_tenant_ids:
                 prim_agents = (
                     db.query(PrintAgentToken)
                     .filter(
@@ -2301,9 +2391,9 @@ def build_overview_action_queue(db: Session) -> dict[str, Any]:
                                 "severity": "high",
                                 "tenantId": str(tid),
                                 "tenantName": rest.nome,
-                                "title": f"Agente primário de impressão offline: {ag.agent_id}",
-                                "detail": f"Agente primário sem heartbeat recente no restaurante {rest.nome}.",
-                                "actionLabel": "Diagnosticar impressão",
+                                "title": f"#{tid} {rest.nome}: impressora principal offline",
+                                "detail": f"Agente principal de impressão ({ag.agent_id}) sem sinal recente.",
+                                "actionLabel": "Ver impressão",
                                 "targetArea": "devices",
                             }
                         )

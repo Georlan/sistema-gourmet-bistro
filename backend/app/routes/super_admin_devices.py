@@ -291,6 +291,7 @@ def list_devices_inventory(
     device_type: Optional[str] = Query(default=None),
     link_state: Optional[str] = Query(default=None),
     observed_state: Optional[str] = Query(default=None),
+    active_only: bool = Query(default=False),
     q: Optional[str] = Query(default=None, max_length=120),
     admin: dict[str, Any] = Depends(require_super_admin_permission("devices:read")),
 ):
@@ -331,8 +332,13 @@ def list_devices_inventory(
         for tid in target_ids:
             with tenant_session_scope(db, tid):
                 rest = db.query(Restaurante).filter(Restaurante.id == tid).one_or_none()
+                tenant_status = str(getattr(rest, "saas_status", "active") or "active").lower() if rest else "unknown"
+                if active_only and tenant_status != "active":
+                    continue
                 tenant_name = str(rest.nome) if rest else f"Restaurante #{tid}"
                 qry = db.query(ManagedDevice).filter(ManagedDevice.restaurante_id == tid)
+                if active_only and not link_state:
+                    qry = qry.filter(ManagedDevice.link_state.in_(("paired", "active")))
                 if device_type:
                     qry = qry.filter(ManagedDevice.device_type == device_type.strip())
                 if link_state:
@@ -343,6 +349,7 @@ def list_devices_inventory(
                 ).all()
                 for row in rows:
                     serialized = _serialize_device(row, tenant_name=tenant_name, now=now)
+                    serialized["tenant_status"] = tenant_status
                     if observed_state and serialized["current_state"] != observed_state.strip():
                         continue
                     if query_text:
