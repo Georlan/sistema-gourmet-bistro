@@ -2225,8 +2225,9 @@ def _is_overview_actionable_incident(inc: Any, *, active_tenant_ids: set[int], n
     if detected_dt is not None and (now_utc - detected_dt) > dt.timedelta(days=7):
         return False
 
-    # Evita duplicar falha de agente sem heartbeat antigo quando já há verificação de primário offline
-    if src == "print" and "sem heartbeat" in raw_title and "android-bt-" in raw_title:
+    # Evita duplicar falha de agente sem heartbeat não-primário/antigo:
+    # dispositivos/agentes primários offline já são reportados na seção dedicada abaixo.
+    if src == "print" and "sem heartbeat" in raw_title:
         return False
 
     return True
