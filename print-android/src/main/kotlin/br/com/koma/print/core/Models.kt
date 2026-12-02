@@ -164,6 +164,16 @@ data class JournalEntry(
     val errorMessage: String? = null,
 )
 
+const val PRINT_ANDROID_PROTOCOL_VERSION = 2
+
+val PRINT_ANDROID_REMOTE_CAPABILITIES: List<String> = listOf(
+    "test_bluetooth",
+    "request_diagnostics",
+    "sync_config",
+    "update_print_config",
+    "recover_communication",
+)
+
 data class AgentCommand(
     val id: String,
     val action: String,
@@ -171,11 +181,32 @@ data class AgentCommand(
     val printerUri: String? = null,
 )
 
+data class RemoteDeviceCommand(
+    val id: String,
+    val commandType: String,
+    val paramsJson: String = "{}",
+    val nonce: String = "",
+    val signatureHmac: String = "",
+    val minProtocolVersion: Int = 1,
+    val expiresAt: String? = null,
+    val correlationId: String? = null,
+)
+
+data class AndroidRemoteConfigState(
+    val pollingProfile: String = "balanced",
+    val paperWidthMm: Int = 58,
+    val preferredPrinterAddress: String? = null,
+    val appliedConfigRev: Int = 0,
+    val appliedConfigHash: String = "",
+)
+
 data class AgentCommandResult(
     val success: Boolean,
     val code: String,
     val message: String,
     val printerName: String? = null,
+    val requiresLocalConfirmation: Boolean = false,
+    val evidenceJson: String = "{}",
 )
 
 data class HeartbeatResponse(
@@ -183,6 +214,9 @@ data class HeartbeatResponse(
     val agentId: String,
     val restauranteId: Int,
     val command: AgentCommand? = null,
+    val remoteCommands: List<RemoteDeviceCommand> = emptyList(),
+    val desiredConfigRev: Int = 0,
+    val desiredConfigJson: String? = null,
 )
 
 data class RegisteredAgentCredentials(

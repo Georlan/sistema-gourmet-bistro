@@ -1,0 +1,432 @@
+"""Tests for print-agent protocol v2 remote command verification and safe execution."""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Lock, Thread
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+import sys
+
+AGENT_DIR = Path(__file__).resolve().parents[1]
+if str(AGENT_DIR) not in sys.path:
+    sys.path.insert(0, str(AGENT_DIR))
+
+from agent import PROTOCOL_VERSION, REMOTE_CAPABILITIES
+from api_client import KomaApiClient
+from config import AgentConfig
+from endpoints import PrinterEndpoint
+from remote_commands import (
+    RESTART_REQUESTED_EXIT,
+    NonceReplayGuard,
+    RemoteCommandExecutor,
+    collect_sanitized_logs,
+    compute_command_hmac,
+    derive_agent_hmac_key,
+    sanitize_log_text,
+)
+from worker import AgentMaintenance
+
+
+def _signed_command(
+    *,
+    command_id: str = "cmd-1",
+    restaurante_id: int = 1,
+    device_id: str = "dev-1",
+    command_type: str = "request_diagnostics",
+    params: dict | None = None,
+    nonce: str = "nonce-12345678",
+    min_protocol_version: int = 2,
+    expires_delta_seconds: int = 300,
+    agent_token: str = "koma_ag_test_token_123",
+) -> dict:
+    expires = (
+        dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=expires_delta_seconds)
+    ).replace(microsecond=0)
+    cmd = {
+        "id": command_id,
+        "command_id": command_id,
+        "restaurante_id": restaurante_id,
+        "device_id": device_id,
+        "command_type": command_type,
+        "params": params or {},
+        "nonce": nonce,
+        "min_protocol_version": min_protocol_version,
+        "expires_at": expires.isoformat(),
+    }
+    cmd["signature_hmac"] = compute_command_hmac(cmd, derive_agent_hmac_key(agent_token))
+    return cmd
+
+
+def test_protocol_version_and_capabilities_declared():
+    assert PROTOCOL_VERSION == 2
+    for expected in (
+        "request_diagnostics",
+        "collect_sanitized_logs",
+        "sync_config",
+        "update_print_config",
+        "restart_component",
+        "request_app_update",
+        "recover_communication",
+    ):
+        assert expected in REMOTE_CAPABILITIES
+
+
+def test_verify_rejects_bad_hmac_expired_replayed_incompatible_and_unknown(tmp_path):
+    token = "koma_ag_verify_secret"
+    cfg = AgentConfig(agent_token=token, config_path=str(tmp_path / "config.json"))
+    adapter = MagicMock()
+    adapter.get_diagnostics.return_value = {"printers": []}
+    guard = NonceReplayGuard(store_path=tmp_path / ".nonces.json")
+    executor = RemoteCommandExecutor(
+        config=cfg,
+        adapter=adapter,
+        agent_token=token,
+        nonce_guard=guard,
+    )
+
+    bad_sig = _signed_command(agent_token=token, nonce="nonce-bad-sig-1")
+    bad_sig["signature_hmac"] = "0" * 64
+    res_sig = executor.execute(bad_sig)
+    assert res_sig["success"] is False
+    assert res_sig["result_code"] == "invalid_signature"
+
+    expired = _signed_command(agent_token=token, nonce="nonce-exp-1", expires_delta_seconds=-30)
+    res_exp = executor.execute(expired)
+    assert res_exp["success"] is False
+    assert res_exp["result_code"] == "command_expired"
+
+    incompatible = _signed_command(
+        agent_token=token,
+        nonce="nonce-proto-9",
+        min_protocol_version=9,
+    )
+    res_proto = executor.execute(incompatible)
+    assert res_proto["success"] is False
+    assert res_proto["result_code"] == "incompatible_protocol_version"
+
+    unknown = _signed_command(
+        agent_token=token,
+        nonce="nonce-shell-1",
+        command_type="run_shell",
+    )
+    res_unknown = executor.execute(unknown)
+    assert res_unknown["success"] is False
+    assert res_unknown["result_code"] == "unsupported_command"
+
+    valid = _signed_command(agent_token=token, nonce="nonce-replay-1")
+    res_ok = executor.execute(valid)
+    assert res_ok["success"] is True
+
+    # Replay must be rejected even on a fresh executor sharing the persisted nonce store
+    executor_reloaded = RemoteCommandExecutor(
+        config=cfg,
+        adapter=adapter,
+        agent_token=token,
+        nonce_guard=NonceReplayGuard(store_path=tmp_path / ".nonces.json"),
+    )
+    res_replay = executor_reloaded.execute(valid)
+    assert res_replay["success"] is False
+    assert res_replay["result_code"] == "replayed_nonce"
+
+
+def test_collect_sanitized_logs_strips_tokens_urls_and_pii(tmp_path):
+    log_file = tmp_path / "agent.log"
+    log_file.write_text(
+        "\n".join(
+            [
+                "2026-12-02 [INFO] Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret.sig",
+                "2026-12-02 [INFO] Header X-Agent-Token: koma_ag_super_secret_token_999",
+                "2026-12-02 [WARN] GET https://app.komafood.com.br/pair?token=abc123&code=999888",
+                "2026-12-02 [INFO] Cliente joao@restaurante.com.br tel (11) 98765-4321 cpf 123.456.789-00 ip 192.168.1.44",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    sanitized = sanitize_log_text(log_file.read_text(encoding="utf-8"))
+    assert "eyJhbGciOiJIUzI1NiJ9" not in sanitized
+    assert "koma_ag_super_secret_token_999" not in sanitized
+    assert "abc123" not in sanitized
+    assert "999888" not in sanitized
+    assert "joao@restaurante.com.br" not in sanitized
+    assert "98765-4321" not in sanitized
+    assert "123.456.789-00" not in sanitized
+    assert "192.168.1.44" not in sanitized
+
+    cfg = AgentConfig(agent_token="koma_ag_log_tok", config_path=str(tmp_path / "config.json"))
+    executor = RemoteCommandExecutor(
+        config=cfg,
+        adapter=MagicMock(),
+        agent_token="koma_ag_log_tok",
+        log_path=log_file,
+    )
+    cmd = _signed_command(
+        agent_token="koma_ag_log_tok",
+        command_type="collect_sanitized_logs",
+        params={"lines": 10},
+        nonce="nonce-logs-1",
+    )
+    res = executor.execute(cmd)
+    assert res["success"] is True
+    assert res["result_code"] == "logs_collected"
+    joined = "\n".join(res["evidence"]["lines"])
+    assert "koma_ag_super_secret_token_999" not in joined
+    assert "[REDACTED" in joined
+
+
+def test_sync_config_applies_allowlist_and_rejects_arbitrary_keys(tmp_path):
+    token = "koma_ag_cfg_tok"
+    cfg_file = tmp_path / "config.json"
+    cfg = AgentConfig(
+        agent_token=token,
+        config_path=str(cfg_file),
+        endpoints=[PrinterEndpoint(id="ep-coz", name="Epson Cozinha", transport="windows_spooler", address="Epson Cozinha")],
+    )
+    executor = RemoteCommandExecutor(config=cfg, adapter=MagicMock(), agent_token=token)
+
+    bad_cmd = _signed_command(
+        agent_token=token,
+        command_type="sync_config",
+        params={"api_url": "https://evil.example", "desired_config_rev": 2},
+        nonce="nonce-cfg-bad",
+    )
+    bad_res = executor.execute(bad_cmd)
+    assert bad_res["success"] is False
+    assert bad_res["result_code"] == "invalid_config_param"
+    assert cfg.api_url.startswith("https://sistema-gourmet-bistro")
+
+    good_cmd = _signed_command(
+        agent_token=token,
+        command_type="update_print_config",
+        params={
+            "desired_config_rev": 5,
+            "desired_config": {
+                "polling_profile": "eco",
+                "paper_width": 58,
+                "printer_endpoint_map": {"COZINHA": "ep-coz"},
+            },
+        },
+        nonce="nonce-cfg-good",
+    )
+    good_res = executor.execute(good_cmd)
+    assert good_res["success"] is True
+    assert good_res["result_code"] == "config_applied"
+    assert good_res["evidence"]["applied_config_rev"] == 5
+    assert cfg.poll_interval_seconds == 2.0
+    assert cfg.heartbeat_interval_seconds == 30.0
+    assert cfg.destinations["COZINHA"] == "ep-coz"
+    assert cfg.endpoints[0].options["paper_width_mm"] == 58
+    saved = json.loads(cfg_file.read_text(encoding="utf-8"))
+    assert saved["applied_config_rev"] == 5
+
+
+def test_restart_component_and_recover_communication(tmp_path):
+    token = "koma_ag_restart_tok"
+    cfg = AgentConfig(agent_token=token, config_path=str(tmp_path / "config.json"))
+    adapter = MagicMock()
+    adapter.get_diagnostics.return_value = {"printers": [{"name": "G250", "available": True}]}
+    recovered = []
+    restarts = []
+    executor = RemoteCommandExecutor(
+        config=cfg,
+        adapter=adapter,
+        agent_token=token,
+        on_recover_communication=lambda: (recovered.append(True) or {"retry_budgets_reset": True}),
+        on_restart_requested=lambda comp: restarts.append(comp),
+    )
+
+    rec_res = executor.execute(
+        _signed_command(agent_token=token, command_type="recover_communication", nonce="nonce-rec-1")
+    )
+    assert rec_res["success"] is True
+    assert rec_res["result_code"] == "communication_recovered"
+    assert recovered == [True]
+
+    rst_res = executor.execute(
+        _signed_command(
+            agent_token=token,
+            command_type="restart_component",
+            params={"component": "agent"},
+            nonce="nonce-rst-1",
+        )
+    )
+    assert rst_res["success"] is True
+    assert rst_res["result_code"] == "restart_scheduled"
+    assert rst_res["evidence"]["exit_code"] == RESTART_REQUESTED_EXIT
+    assert executor.restart_pending is True
+    assert restarts == ["agent"]
+
+
+def test_request_app_update_validates_origin_sha256_and_rollback(tmp_path):
+    token = "koma_ag_upd_tok"
+    cfg = AgentConfig(agent_token=token, config_path=str(tmp_path / "config.json"))
+    payload_bytes = b"koma-print-agent-signed-release-fixture"
+    good_sha = hashlib.sha256(payload_bytes).hexdigest()
+
+    fake_session = MagicMock()
+    good_resp = MagicMock(status_code=200)
+    good_resp.iter_content.return_value = [payload_bytes]
+    fake_session.get.return_value = good_resp
+
+    executor = RemoteCommandExecutor(
+        config=cfg,
+        adapter=MagicMock(),
+        agent_token=token,
+        http_session=fake_session,
+    )
+
+    # 1. Untrusted origin
+    untrusted = executor.execute(
+        _signed_command(
+            agent_token=token,
+            command_type="request_app_update",
+            params={"download_url": "http://evil.example/agent.zip", "sha256": good_sha},
+            nonce="nonce-upd-evil",
+        )
+    )
+    assert untrusted["success"] is False
+    assert untrusted["result_code"] == "untrusted_source"
+    fake_session.get.assert_not_called()
+
+    # 2. Checksum mismatch
+    mismatch = executor.execute(
+        _signed_command(
+            agent_token=token,
+            command_type="request_app_update",
+            params={
+                "download_url": "https://releases.komafood.com.br/print-agent/2.0.0.zip",
+                "sha256": "f" * 64,
+            },
+            nonce="nonce-upd-badsha",
+        )
+    )
+    assert mismatch["success"] is False
+    assert mismatch["result_code"] == "checksum_mismatch"
+
+    # 3. Staging failure triggers rollback
+    failing_executor = RemoteCommandExecutor(
+        config=cfg,
+        adapter=MagicMock(),
+        agent_token=token,
+        http_session=fake_session,
+        on_update_staged=lambda _path, _ver: (_ for _ in ()).throw(RuntimeError("swap failed")),
+    )
+    rolled_back = failing_executor.execute(
+        _signed_command(
+            agent_token=token,
+            command_type="request_app_update",
+            params={
+                "download_url": "https://github.com/Georlan/koma-print-distribution/releases/download/v2.0/agent.zip",
+                "sha256": good_sha,
+                "version": "2.0.0",
+            },
+            nonce="nonce-upd-rollback",
+        )
+    )
+    assert rolled_back["success"] is False
+    assert rolled_back["result_code"] == "update_failed_rolled_back"
+    assert rolled_back["evidence"]["rolled_back"] is True
+
+    # 4. Success when origin + sha256 match
+    staged_versions = []
+    ok_executor = RemoteCommandExecutor(
+        config=cfg,
+        adapter=MagicMock(),
+        agent_token=token,
+        http_session=fake_session,
+        on_update_staged=lambda path, ver: staged_versions.append((path.is_file(), ver)),
+    )
+    ok_res = ok_executor.execute(
+        _signed_command(
+            agent_token=token,
+            command_type="request_app_update",
+            params={
+                "download_url": "https://releases.komafood.com.br/print-agent/2.0.0.zip",
+                "sha256": good_sha,
+                "version": "2.0.0",
+            },
+            nonce="nonce-upd-ok",
+        )
+    )
+    assert ok_res["success"] is True
+    assert ok_res["result_code"] == "update_staged"
+    assert staged_versions == [(True, "2.0.0")]
+
+
+def test_agent_maintenance_v2_heartbeat_acks_and_completes_remote_command(tmp_path):
+    token = "koma_ag_maint_v2"
+    cmd = _signed_command(
+        command_id="rc-maint-1",
+        agent_token=token,
+        command_type="request_diagnostics",
+        nonce="nonce-maint-1",
+    )
+    requests_log = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+            requests_log.append((self.path, body))
+            if self.path == "/api/print-agents/heartbeat":
+                resp = json.dumps({"status": "ok", "command": None, "remote_commands": [cmd]}).encode("utf-8")
+            else:
+                resp = json.dumps({"status": "ok"}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(resp)))
+            self.end_headers()
+            self.wfile.write(resp)
+
+        def log_message(self, *_):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    maint = None
+    try:
+        cfg = AgentConfig(
+            api_url=f"http://127.0.0.1:{server.server_port}",
+            agent_token=token,
+            config_path=str(tmp_path / "config.json"),
+            heartbeat_interval_seconds=0.0,
+        )
+        adapter = SimpleNamespace(
+            requires_physical_printer=True,
+            get_diagnostics=lambda: {
+                "platform": "linux",
+                "adapter": "linux",
+                "printers": [{"name": "G250", "connection": "usb", "available": True, "present": True, "configured": True}],
+            },
+        )
+        maint = AgentMaintenance(cfg, adapter, Lock())
+        maint.client.session.trust_env = False
+        maint.tick()
+
+        paths = [path for path, _ in requests_log]
+        assert paths == [
+            "/api/print-agents/heartbeat",
+            "/api/print-agents/v2/commands/rc-maint-1/ack",
+            "/api/print-agents/v2/commands/rc-maint-1/complete",
+        ]
+        hb_body = requests_log[0][1]
+        assert hb_body["protocol_version"] == 2
+        assert "request_diagnostics" in hb_body["capabilities"]
+        complete_body = requests_log[2][1]
+        assert complete_body["success"] is True
+        assert complete_body["result_code"] == "diagnostics_collected"
+    finally:
+        if maint is not None:
+            maint.client.session.close()
+        server.shutdown()
+        server.server_close()
+        thread.join()

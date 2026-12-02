@@ -116,11 +116,12 @@ def run(config: AgentConfig, reporter=None) -> int:
 
         try:
             if reporter is None:
-                run_agent_loop(config)
+                loop_exit = run_agent_loop(config)
             else:
-                run_agent_loop(config, status_reporter=reporter)
-                reporter.publish("stopped")
-            return 0
+                loop_exit = run_agent_loop(config, status_reporter=reporter)
+                if not loop_exit:
+                    reporter.publish("stopped")
+            return int(loop_exit) if isinstance(loop_exit, int) and loop_exit != 0 else 0
         except AgentAuthenticationError:
             from pairing import clear_stored_token
 

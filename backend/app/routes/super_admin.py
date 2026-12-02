@@ -2,7 +2,6 @@ import datetime
 import os
 import time
 import uuid
-import hmac
 from decimal import Decimal
 from typing import Any, Dict, Optional
 
@@ -16,7 +15,7 @@ from pydantic import BaseModel, Field
 from ..config import settings
 from ..database import SessionLocal, engine, tenant_session_scope
 from ..models import Lancamento, Pagamento, RestaurantPaymentAccount, Restaurante, SuperAdminAuditLog
-from ..security import IPRateLimiter, create_access_token, verify_password, superadmin_session_generation
+from ..security import IPRateLimiter
 from ..subscription import VALID_SUBSCRIPTION_PLANS
 from .super_admin_services import (
     CloudflareService,
@@ -76,33 +75,37 @@ def _get_superadmin_credentials() -> tuple[str, str]:
 
 @router.post("/token", response_model=TokenResponse)
 def login_for_access_token(payload: TokenRequest, request: Request):
-    """Verifica credenciais dedicadas e emite JWT exclusivo de superadmin."""
+    """Verifica credenciais dedicadas ou operador RBAC e emite JWT exclusivo de superadmin."""
+    from ..services.super_admin_rbac import (
+        authenticate_super_admin_operator,
+        create_super_admin_token,
+    )
+
     superadmin_login_rate_limiter.check(request)
-    try:
-        expected_username, expected_password_hash = _get_superadmin_credentials()
-    except RuntimeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(exc),
+    env_configured = bool(
+        os.getenv("SUPERADMIN_USERNAME") and os.getenv("SUPERADMIN_PASSWORD_HASH")
+    )
+    with SessionLocal() as db:
+        principal = authenticate_super_admin_operator(
+            db, payload.username, payload.password
         )
 
-    username_ok = hmac.compare_digest(
-        payload.username.encode("utf-8"),
-        expected_username.encode("utf-8"),
-    )
-    password_ok = verify_password(payload.password, expected_password_hash)
-    if not (username_ok and password_ok):
+    if principal is None:
+        if not env_configured:
+            try:
+                _get_superadmin_credentials()
+            except RuntimeError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=str(exc),
+                )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    access_token = create_access_token(
-        subject=payload.username,
-        restaurante_id=0,
-        role="superadmin",
-    )
+    access_token = create_super_admin_token(principal)
     return {
         "access_token": access_token,
         "token_type": "bearer",
@@ -110,6 +113,8 @@ def login_for_access_token(payload: TokenRequest, request: Request):
 
 
 def get_current_admin(authorization: str = Header(None)) -> Dict[str, Any]:
+    from ..services.super_admin_rbac import resolve_admin_principal
+
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -131,25 +136,7 @@ def get_current_admin(authorization: str = Header(None)) -> Dict[str, Any]:
             detail="Valid authorization bearer token required.",
         )
 
-    if payload.get("role") != "superadmin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Acesso restrito a superadministradores.",
-        )
-
-    if payload.get("sub") is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Valid authorization bearer token required.",
-        )
-
-    if (payload.get("sub") != os.getenv("SUPERADMIN_USERNAME")
-        or payload.get("restaurante_id") != 0
-        or not isinstance(payload.get("sa_gen"), str)
-        or not hmac.compare_digest(payload["sa_gen"], superadmin_session_generation())):
-        raise HTTPException(status_code=401, detail="Sessão administrativa encerrada. Entre novamente.")
-
-    return {"user": payload.get("sub"), "role": payload.get("role")}
+    return resolve_admin_principal(payload)
 
 
 # --- TENANTS MANAGEMENT ---

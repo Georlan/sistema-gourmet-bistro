@@ -6,11 +6,12 @@ from decimal import Decimal, ROUND_CEILING
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import or_
+from sqlalchemy import inspect, or_
 from sqlalchemy.exc import IntegrityError
 from ..database import SessionLocal, tenant_session_scope
-from ..models import DirectPixFeeInvoice, Restaurante
+from ..models import Comanda, DirectPixFeeInvoice, OnlinePaymentIntent, Pagamento, Restaurante
 from ..saas_billing_models import SaaSSubscription
+from ..smartpos_models import SmartPosPaymentIntent
 from ..services.billing_service import (
     effective_catalog_monthly_price,
     tenant_commercial_terms,
@@ -18,6 +19,17 @@ from ..services.billing_service import (
 )
 from ..super_admin_finance_models import OwnerFinanceAudit, OwnerFinanceMonth, SaaSCompanyReceipt
 from .super_admin import _discover_restaurant_ids, get_current_admin
+
+try:
+    from ..services.super_admin_rbac import require_super_admin_permission as _require_perm
+except ImportError:  # pragma: no cover
+    _require_perm = None
+
+
+def _finance_perm_dep(permission: str):
+    if _require_perm is not None:
+        return _require_perm(permission)
+    return get_current_admin
 
 router = APIRouter(prefix='/api/super-admin/finance', tags=['SuperAdmin'])
 COST_CATEGORIES = ('chatgpt', 'database', 'railway', 'tools', 'taxes', 'other')
@@ -71,6 +83,14 @@ def _zero_money() -> Decimal:
     return Decimal('0.00')
 
 
+def _table_exists(db, table_name: str) -> bool:
+    try:
+        bind = db.get_bind()
+        return bool(bind is not None and inspect(bind).has_table(table_name))
+    except Exception:
+        return False
+
+
 def _build_finance_snapshot(db, period: str) -> dict:
     start, end = month_bounds(period)
     now = dt.datetime.now(dt.timezone.utc)
@@ -102,6 +122,13 @@ def _build_finance_snapshot(db, period: str) -> dict:
     receipts = _zero_money()
     outstanding = _zero_money()
     gateway_fees_total = _zero_money()
+    consumer_payments_available = _table_exists(db, 'pagamentos') and _table_exists(db, 'comandas')
+    online_intents_available = _table_exists(db, 'online_payment_intents')
+    smartpos_available = _table_exists(db, 'smartpos_payment_intents')
+    consumer_gmv = _zero_money()
+    consumer_payments_count = 0
+    online_consumer_gmv = _zero_money()
+    smartpos_consumer_gmv = _zero_money()
 
     for tenant_id in _discover_restaurant_ids(db):
         tenant_counts['total'] += 1
@@ -199,6 +226,50 @@ def _build_finance_snapshot(db, period: str) -> dict:
                 bucket_key = 'overdue' if (due is not None and due < now) else 'open'
                 invoices[bucket_key]['count'] += 1
                 invoices[bucket_key]['amount'] += val
+
+            # Consumer payments belong strictly to restaurants (GMV) and are NEVER added to KÔMA revenue.
+            if consumer_payments_available:
+                pay_rows = (
+                    db.query(Pagamento.valor)
+                    .join(Comanda, Comanda.id == Pagamento.comanda_id)
+                    .filter(
+                        Pagamento.restaurante_id == tenant_id,
+                        Pagamento.status == 'aprovado',
+                        Comanda.onboarding_test.is_(False),
+                        Pagamento.criado_em >= start,
+                        Pagamento.criado_em < end,
+                    )
+                    .all()
+                )
+                for (p_val,) in pay_rows:
+                    consumer_gmv += Decimal(str(p_val or 0))
+                    consumer_payments_count += 1
+            if online_intents_available:
+                online_rows = (
+                    db.query(OnlinePaymentIntent.amount)
+                    .filter(
+                        OnlinePaymentIntent.restaurante_id == tenant_id,
+                        OnlinePaymentIntent.status == 'approved',
+                        OnlinePaymentIntent.approved_at >= start,
+                        OnlinePaymentIntent.approved_at < end,
+                    )
+                    .all()
+                )
+                for (o_val,) in online_rows:
+                    online_consumer_gmv += Decimal(str(o_val or 0))
+            if smartpos_available:
+                spos_rows = (
+                    db.query(SmartPosPaymentIntent.valor)
+                    .filter(
+                        SmartPosPaymentIntent.restaurante_id == tenant_id,
+                        SmartPosPaymentIntent.status == 'aprovada',
+                        SmartPosPaymentIntent.liquidado_em >= start,
+                        SmartPosPaymentIntent.liquidado_em < end,
+                    )
+                    .all()
+                )
+                for (s_val,) in spos_rows:
+                    smartpos_consumer_gmv += Decimal(str(s_val or 0))
 
         tenant_rows_map[int(tenant_id)] = {'received': tenant_paid, 'outstanding': tenant_open}
 
@@ -299,6 +370,55 @@ def _build_finance_snapshot(db, period: str) -> dict:
         for tid, vals in sorted(tenant_rows_map.items())
     ]
 
+    domain_separation = {
+        'koma_company_finance': {
+            'label': 'Financeiro da empresa KÔMA',
+            'description': 'Custos operacionais, margem e receita SaaS líquida recebida pela KÔMA.',
+            'excluded_from_koma_revenue': False,
+        },
+        'saas_subscription_billing': {
+            'label': 'Cobrança das assinaturas SaaS',
+            'description': 'MRR contratado, faturas Asaas/Pix/MP, trial, inadimplência e recebimentos de assinaturas.',
+            'excluded_from_koma_revenue': False,
+        },
+        'restaurant_consumer_payments_excluded_from_koma_revenue': {
+            'label': 'Pagamentos dos consumidores aos restaurantes',
+            'description': 'PagBank, Mercado Pago e Pix Direto pagos pelos consumidores aos restaurantes (GMV dos lojistas). Pertence aos lojistas e NÃO é receita da KÔMA.',
+            'excluded_from_koma_revenue': True,
+        },
+    }
+    domains_health = {
+        'koma_company_finance': {
+            'net_saas_cash_received': str(net_received.quantize(Decimal('0.01'))),
+            'net_saas_after_gateway': str(net_received_after_gateway.quantize(Decimal('0.01'))),
+            'known_costs': str(known_costs.quantize(Decimal('0.01'))),
+            'costs_complete': len(unknown) == 0,
+            'unknown_costs': unknown,
+            'contribution_margin': str(contribution_margin.quantize(Decimal('0.01'))) if contribution_margin is not None else None,
+            'operating_result': str(recorded_result.quantize(Decimal('0.01'))) if recorded_result is not None else None,
+            'data_quality': 'real' if len(unknown) == 0 else 'unavailable',
+        },
+        'saas_subscription_billing': {
+            'mrr_contracted': str(mrr_contracted.quantize(Decimal('0.01'))),
+            'gross_received': str(receipts.quantize(Decimal('0.01'))),
+            'outstanding': str(outstanding.quantize(Decimal('0.01'))),
+            'invoices': {
+                k: {'count': v['count'], 'amount': str(v['amount'].quantize(Decimal('0.01')))}
+                for k, v in invoices.items()
+            },
+            'tenant_counts': tenant_counts,
+            'data_quality': 'real',
+        },
+        'restaurant_consumer_payments_excluded_from_koma_revenue': {
+            'excluded_from_koma_revenue': True,
+            'gmv_approved': str(consumer_gmv.quantize(Decimal('0.01'))) if consumer_payments_available else None,
+            'approved_payments_count': consumer_payments_count if consumer_payments_available else None,
+            'online_approved_amount': str(online_consumer_gmv.quantize(Decimal('0.01'))) if online_intents_available else None,
+            'smartpos_approved_amount': str(smartpos_consumer_gmv.quantize(Decimal('0.01'))) if smartpos_available else None,
+            'data_quality': 'real' if consumer_payments_available else 'unavailable',
+        },
+    }
+
     return {
         'period': period,
         'received': str(receipts.quantize(Decimal('0.01'))),
@@ -328,18 +448,37 @@ def _build_finance_snapshot(db, period: str) -> dict:
         'recorded_result': str(recorded_result.quantize(Decimal('0.01'))) if recorded_result is not None else None,
         'coverage': 'Recebimentos KÔMA consolidados (Asaas, faturas Pix direto/manual e pagamentos recorrentes Mercado Pago reconciliados). Custos desconhecidos permanecem null; resultado não informado quando incompleto.',
         'cost_updated_at': cost_updated_at,
+        'domain_separation': domain_separation,
+        'domains_health': domains_health,
     }
 
 
 @router.get('')
-def finance_summary(period: str = Query(pattern=r'^20\d{2}-\d{2}$'), admin=Depends(get_current_admin)):
+def finance_summary(period: str = Query(pattern=r'^20\d{2}-\d{2}$'), admin=Depends(_finance_perm_dep('finance:read'))):
+    del admin
     with SessionLocal() as db:
         return _build_finance_snapshot(db, period)
 
 
+@router.get('/domains-health')
+def finance_domains_health(period: str = Query(pattern=r'^20\d{2}-\d{2}$'), admin=Depends(_finance_perm_dep('finance:read'))):
+    """Visão consolidada da saúde dos 3 domínios financeiros sem misturar GMV dos lojistas com caixa KÔMA."""
+    del admin
+    with SessionLocal() as db:
+        snap = _build_finance_snapshot(db, period)
+    return {
+        'period': snap['period'],
+        'generated_at': dt.datetime.now(dt.timezone.utc).isoformat(),
+        'currency': 'BRL',
+        'domain_separation': snap['domain_separation'],
+        'domains_health': snap['domains_health'],
+    }
+
+
 @router.get('/cfo-summary')
-def finance_cfo_summary(period: str = Query(pattern=r'^20\d{2}-\d{2}$'), admin=Depends(get_current_admin)):
+def finance_cfo_summary(period: str = Query(pattern=r'^20\d{2}-\d{2}$'), admin=Depends(_finance_perm_dep('finance:read'))):
     """Read-only structured summary for CFO / Chief of Staff AI without PII or secrets."""
+    del admin
     with SessionLocal() as db:
         snap = _build_finance_snapshot(db, period)
     return {
@@ -382,11 +521,13 @@ def finance_cfo_summary(period: str = Query(pattern=r'^20\d{2}-\d{2}$'), admin=D
             'unknown_cost_categories': snap['unknown_costs'],
             'coverage': snap['coverage'],
         },
+        'domain_separation': snap['domain_separation'],
+        'domains_health': snap['domains_health'],
     }
 
 
 @router.put('/costs/{period}')
-def save_costs(period: str, payload: CostUpdate, admin=Depends(get_current_admin)):
+def save_costs(period: str, payload: CostUpdate, admin=Depends(_finance_perm_dep('finance:write'))):
     if not re.fullmatch(r'20\d{2}-\d{2}', period):
         raise HTTPException(422, 'Mês inválido.')
     month_bounds(period)

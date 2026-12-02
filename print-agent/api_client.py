@@ -3,13 +3,14 @@ Cliente HTTP para comunicação com a API de impressão do Kôma Bistrô (/api/p
 """
 
 import logging
-from typing import Any, Dict, Iterable, List, Optional, Set
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set
 import requests
 from retry_budget import RetryBudget
+from remote_commands import PROTOCOL_VERSION, REMOTE_CAPABILITIES
 
 log = logging.getLogger("print-agent.api")
 AGENT_CAPABILITIES = ["connect_usb", "test_bluetooth"]
-AGENT_VERSION = "2026.11.29.8"
+AGENT_VERSION = "2026.12.02.1"
 
 
 class AgentAuthenticationError(RuntimeError):
@@ -41,10 +42,17 @@ def _diagnostics_with_capabilities(
 
 
 class KomaApiClient:
-    def __init__(self, api_url: str, agent_token: str):
+    def __init__(
+        self,
+        api_url: str,
+        agent_token: str,
+        *,
+        device_metadata_provider: Optional[Callable[[], Dict[str, Any]]] = None,
+    ):
         self.api_url = api_url.rstrip("/")
         self.agent_token = agent_token
         self.registered_agent_id = ""
+        self._device_metadata_provider = device_metadata_provider
         # Mantém a conexão HTTP/TLS aberta entre os ciclos de polling. Além de
         # reduzir a latência, evita um novo handshake para cada job consultado.
         self.session = requests.Session()
@@ -99,19 +107,41 @@ class KomaApiClient:
     def heartbeat(
         self,
         diagnostics: Optional[Dict[str, Any]] = None,
+        device_metadata: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Envia o heartbeat e recebe um eventual comando do painel."""
         if not self.agent_token or not self._heartbeat_retry.ready():
             return None
         url = f"{self.api_url}/api/print-agents/heartbeat"
+        body: Dict[str, Any] = (
+            {"diagnostics": _diagnostics_with_capabilities(diagnostics)}
+            if diagnostics
+            else {}
+        )
+        metadata = device_metadata
+        if metadata is None and self._device_metadata_provider is not None:
+            try:
+                metadata = self._device_metadata_provider()
+            except Exception:
+                metadata = None
+        if isinstance(metadata, dict) and metadata:
+            for key in (
+                "protocol_version",
+                "app_name",
+                "app_version",
+                "os_family",
+                "os_version",
+                "device_uid",
+                "capabilities",
+                "applied_config_rev",
+                "applied_config_hash",
+            ):
+                if key in metadata and metadata[key] is not None:
+                    body[key] = metadata[key]
         try:
             resp = self.session.post(
                 url,
-                json={
-                    "diagnostics": _diagnostics_with_capabilities(
-                        diagnostics
-                    )
-                } if diagnostics else {},
+                json=body,
                 headers=self.headers,
                 timeout=5,
             )
@@ -128,6 +158,50 @@ class KomaApiClient:
             self._heartbeat_retry.fail()
             log.debug(f"Erro ao enviar heartbeat: {e}")
             return None
+
+    def ack_remote_command(self, command_id: str) -> bool:
+        """Confirma o recebimento de um comando remoto v2 antes de executá-lo."""
+        if not self.agent_token or not command_id:
+            return False
+        url = f"{self.api_url}/api/print-agents/v2/commands/{command_id}/ack"
+        try:
+            resp = self.session.post(url, json={}, headers=self.headers, timeout=5)
+            self._check_auth(resp)
+            return resp.status_code in (200, 409)
+        except AgentAuthenticationError:
+            raise
+        except Exception as exc:
+            log.debug("Erro ao confirmar ACK do comando v2 '%s': %s", command_id, exc)
+            return False
+
+    def complete_remote_command(
+        self,
+        command_id: str,
+        result: Dict[str, Any],
+    ) -> bool:
+        """Reporta resultado, evidência sanitizada e diagnóstico de um comando remoto v2."""
+        if not self.agent_token or not command_id:
+            return False
+        url = f"{self.api_url}/api/print-agents/v2/commands/{command_id}/complete"
+        body: Dict[str, Any] = {
+            "success": bool(result.get("success")),
+            "result_code": str(result.get("result_code") or result.get("code") or "unknown")[:64],
+            "result_message": str(
+                result.get("result_message") or result.get("message") or "Comando concluído."
+            )[:500],
+            "evidence": result.get("evidence") if isinstance(result.get("evidence"), dict) else {},
+        }
+        if isinstance(result.get("diagnostics"), dict):
+            body["diagnostics"] = _diagnostics_with_capabilities(result["diagnostics"])
+        try:
+            resp = self.session.post(url, json=body, headers=self.headers, timeout=10)
+            self._check_auth(resp)
+            return resp.status_code in (200, 409)
+        except AgentAuthenticationError:
+            raise
+        except Exception as exc:
+            log.error("Erro ao concluir comando v2 '%s': %s", command_id, exc)
+            return False
 
     def get_simulator_feed(
         self,

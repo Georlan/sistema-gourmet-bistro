@@ -254,6 +254,52 @@ def _parse_tenant_id(tenant_id: str) -> int:
         )
 
 
+def resolve_onboarding_release_readiness(
+    snapshot: dict[str, Any],
+    subscription: Any | None,
+) -> tuple[dict[str, Any], bool, str]:
+    """Unifica cálculo de blockers e readyForRelease para evitar estado 4/4 sem blockers e bloqueado."""
+    readiness = snapshot["readiness"]
+    blockers = list(readiness.get("blockers") or [])
+    trial_started = bool(readiness.get("trialStarted"))
+    operation_released = bool(readiness.get("operationReleased"))
+    ready_for_release = bool(snapshot.get("readyForRelease"))
+
+    if trial_started or operation_released:
+        return readiness, ready_for_release, "released"
+
+    if ready_for_release:
+        return readiness, True, "ready_for_release"
+
+    if not blockers:
+        operations = snapshot.get("operations") or {}
+        for op_blocker in operations.get("blockers") or []:
+            if op_blocker not in blockers:
+                blockers.append(str(op_blocker))
+
+        steps = snapshot.get("steps") or {}
+        for step_key in ("profile", "hours", "catalog", "operations"):
+            if steps and not steps.get(step_key) and step_key not in blockers:
+                blockers.append(step_key)
+
+        onboarding = snapshot.get("onboarding") or {}
+        if not blockers and subscription is None and (
+            onboarding.get("provisionalPreparation") or onboarding.get("mode") == "commercial"
+        ):
+            blockers.append("contract")
+
+        if not blockers:
+            blockers.append("trial")
+
+        unified_readiness = {
+            **readiness,
+            "blockers": blockers,
+        }
+        return unified_readiness, False, "blocked"
+
+    return readiness, False, "blocked"
+
+
 def _commercial_release_preview(
     db, tenant_id: int, *, require_subscription: bool = True
 ) -> dict[str, Any]:
@@ -275,6 +321,10 @@ def _commercial_release_preview(
         get_active_operational_qa_record(db, tenant_id)
         if subscription is None and isinstance(db, Session)
         else None
+    )
+    unified_readiness, ready_for_release, release_status = resolve_onboarding_release_readiness(
+        snapshot,
+        subscription,
     )
     return {
         "restaurant": snapshot["restaurant"],
@@ -300,9 +350,10 @@ def _commercial_release_preview(
             "hasToken": bool(qa_record and qa_record.get("qa_token_hash")),
         },
         "trial": snapshot["trial"],
-        "readiness": snapshot["readiness"],
-        "readyForRelease": snapshot["readyForRelease"],
-        "trialStarted": snapshot["readiness"]["trialStarted"],
+        "readiness": unified_readiness,
+        "readyForRelease": ready_for_release,
+        "releaseStatus": release_status,
+        "trialStarted": unified_readiness["trialStarted"],
     }
 
 

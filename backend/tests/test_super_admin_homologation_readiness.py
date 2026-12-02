@@ -29,6 +29,7 @@ def test_readiness_reports_complete_homologation_without_exposing_secrets(monkey
     resend_key = "re_super_secret"
 
     monkeypatch.setenv("ENVIRONMENT", "homologation")
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "mercado_pago")
     monkeypatch.setenv("KOMA_SAAS_CHECKOUT_ENABLED", "true")
     monkeypatch.setenv("ENABLE_OUTBOX_WORKER", "true")
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-bot-token")
@@ -68,6 +69,7 @@ def test_readiness_reports_complete_homologation_without_exposing_secrets(monkey
 
 def test_readiness_turns_missing_manual_release_and_checkout_into_payment_blockers(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "homologation")
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "mercado_pago")
     monkeypatch.setenv("KOMA_SAAS_CHECKOUT_ENABLED", "false")
     monkeypatch.setattr(settings, "KOMA_SAAS_MERCADO_PAGO_ACCESS_TOKEN", "TEST-token")
     monkeypatch.setattr(settings, "KOMA_SAAS_MERCADO_PAGO_PUBLIC_KEY", "TEST-public")
@@ -87,6 +89,7 @@ def test_readiness_turns_missing_manual_release_and_checkout_into_payment_blocke
 
 def test_readiness_explicitly_names_missing_environment_variables(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "homologation")
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "mercado_pago")
     monkeypatch.setenv("KOMA_SAAS_CHECKOUT_ENABLED", "false")
     monkeypatch.setattr(settings, "KOMA_SAAS_MERCADO_PAGO_ACCESS_TOKEN", "")
     monkeypatch.setattr(settings, "KOMA_SAAS_MERCADO_PAGO_PUBLIC_KEY", "")
@@ -108,6 +111,7 @@ def test_readiness_explicitly_names_missing_environment_variables(monkeypatch):
 
 def test_readiness_blocks_when_public_api_url_is_missing(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "homologation")
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "mercado_pago")
     monkeypatch.setenv("KOMA_SAAS_CHECKOUT_ENABLED", "true")
     monkeypatch.setattr(settings, "KOMA_SAAS_MERCADO_PAGO_ACCESS_TOKEN", "TEST-token")
     monkeypatch.setattr(settings, "KOMA_SAAS_MERCADO_PAGO_PUBLIC_KEY", "TEST-public")
@@ -127,6 +131,7 @@ def test_readiness_blocks_when_public_api_url_is_missing(monkeypatch):
 
 def test_readiness_blocks_when_public_api_url_points_to_production(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "homologation")
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "mercado_pago")
     monkeypatch.setenv("KOMA_SAAS_CHECKOUT_ENABLED", "true")
     monkeypatch.setattr(settings, "KOMA_SAAS_MERCADO_PAGO_ACCESS_TOKEN", "TEST-token")
     monkeypatch.setattr(settings, "KOMA_SAAS_MERCADO_PAGO_PUBLIC_KEY", "TEST-public")
@@ -145,6 +150,7 @@ def test_readiness_blocks_when_public_api_url_points_to_production(monkeypatch):
 
 def test_readiness_blocks_when_public_api_url_does_not_match_homologation(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "homologation")
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "mercado_pago")
     monkeypatch.setenv("KOMA_SAAS_CHECKOUT_ENABLED", "true")
     monkeypatch.setattr(settings, "KOMA_SAAS_MERCADO_PAGO_ACCESS_TOKEN", "TEST-token")
     monkeypatch.setattr(settings, "KOMA_SAAS_MERCADO_PAGO_PUBLIC_KEY", "TEST-public")
@@ -163,6 +169,7 @@ def test_readiness_blocks_when_public_api_url_does_not_match_homologation(monkey
 
 def test_readiness_accepts_app_usr_test_token_in_homologation(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "homologation")
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "mercado_pago")
     monkeypatch.setenv("KOMA_SAAS_CHECKOUT_ENABLED", "true")
     monkeypatch.setattr(settings, "KOMA_SAAS_MERCADO_PAGO_ACCESS_TOKEN", "APP_USR-test-token")
     monkeypatch.setattr(settings, "KOMA_SAAS_MERCADO_PAGO_PUBLIC_KEY", "APP_USR-test-public")
@@ -176,5 +183,70 @@ def test_readiness_accepts_app_usr_test_token_in_homologation(monkeypatch):
 
     assert "mercado-pago-test-access-token" not in result["paymentBlockers"]
     assert details["mercado-pago-test-access-token"] == "Credencial TEST isolada configurada"
+
+
+def test_readiness_defaults_to_asaas_in_production_without_mp_false_positives(monkeypatch):
+    asaas_key = "$aact_prod_super_secret_key"
+    asaas_wh = "wh_asaas_super_secret"
+    monkeypatch.delenv("KOMA_SAAS_BILLING_PROVIDER", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_ENV", "production")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_API_KEY", asaas_key)
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_WEBHOOK_TOKEN", asaas_wh)
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_ENABLED", "true")
+    monkeypatch.setenv("ENABLE_OUTBOX_WORKER", "true")
+    monkeypatch.setenv("RESEND_API_KEY", "re_live_secret")
+    monkeypatch.setenv("EMAIL_FROM", "KOMA <noreply@komafood.com.br>")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "bot-token")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "12345")
+    monkeypatch.setattr(settings, "KOMA_SAAS_MANUAL_RELEASE_REQUIRED", True)
+    monkeypatch.setattr(settings, "KOMA_PUBLIC_APP_URL", "https://app.komafood.com.br")
+    monkeypatch.setattr(settings, "KOMA_PUBLIC_API_URL", "https://api.komafood.com.br")
+
+    result = get_homologation_readiness(_request(), admin={"user": "qa"})
+    serialized = json.dumps(result)
+
+    assert result["billingProvider"] == "asaas"
+    assert result["environmentMode"] == "production"
+    assert result["readyForPayments"] is True
+    assert result["paymentBlockers"] == []
+    assert result["webhookPath"] == "/api/integrations/saas-billing/asaas/webhook"
+    assert "Mercado Pago" not in serialized
+    assert "KOMA_SAAS_MERCADO_PAGO" not in serialized
+    assert "homologação" not in json.dumps(
+        [c for c in result["checks"] if c["id"] in {"public-app-url", "public-api-url"}],
+        ensure_ascii=False,
+    ).lower()
+    assert asaas_key not in serialized
+    assert asaas_wh not in serialized
+
+    delivery_checks = {c["id"]: c for c in result["checks"] if c["scope"] == "delivery"}
+    assert delivery_checks["email-provider"]["configured"] is True
+    assert delivery_checks["email-provider"]["verified"] is False
+    assert delivery_checks["email-provider"]["verificationStatus"] == "unverified"
+    assert "tudo pronto" not in delivery_checks["email-provider"]["detail"].lower()
+    assert delivery_checks["admin-alert-channel"]["configured"] is True
+    assert delivery_checks["admin-alert-channel"]["verified"] is False
+    assert "tudo pronto" not in delivery_checks["admin-alert-channel"]["detail"].lower()
+
+
+def test_readiness_asaas_reports_missing_asaas_vars_never_mp(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
+    monkeypatch.delenv("KOMA_SAAS_ASAAS_API_KEY", raising=False)
+    monkeypatch.delenv("KOMA_SAAS_ASAAS_WEBHOOK_TOKEN", raising=False)
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_ENABLED", "false")
+    monkeypatch.setattr(settings, "KOMA_SAAS_ASAAS_API_KEY", "")
+    monkeypatch.setattr(settings, "KOMA_SAAS_ASAAS_WEBHOOK_TOKEN", "")
+
+    result = get_homologation_readiness(_request(), admin={"user": "qa"})
+    details = {item["id"]: str(item["detail"]) for item in result["checks"]}
+
+    assert "asaas-api-key" in result["paymentBlockers"]
+    assert "asaas-webhook-token" in result["paymentBlockers"]
+    assert "checkout-enabled" in result["paymentBlockers"]
+    assert "KOMA_SAAS_ASAAS_API_KEY" in details["asaas-api-key"]
+    assert "KOMA_SAAS_ASAAS_WEBHOOK_TOKEN" in details["asaas-webhook-token"]
+    assert "mercado-pago-test-access-token" not in details
 
 

@@ -400,7 +400,7 @@ function Complete-KomaConfirmedActivation($markerPath, $root, $taskName, $status
 }
 
 $requiredFiles = @(
-    "agent.py", "main.py", "config.py", "endpoints.py", "printer_profiles.py", "pairing.py", "worker.py", "wake_listener.py", "simulator.py", "dispatcher.py", "agent_runtime.py",
+    "agent.py", "main.py", "config.py", "endpoints.py", "printer_profiles.py", "pairing.py", "worker.py", "wake_listener.py", "remote_commands.py", "simulator.py", "dispatcher.py", "agent_runtime.py",
     "api_client.py", "retry_budget.py", "journal.py", "requirements.txt", "constraints.txt",
     "koma-print-launcher.ps1", "check-windows.ps1", "hardware_preflight.py"
 )

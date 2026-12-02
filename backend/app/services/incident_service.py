@@ -4,7 +4,7 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel
-from sqlalchemy import or_
+from sqlalchemy import inspect as sa_inspect, or_
 from sqlalchemy.orm import Session
 
 from ..database import tenant_session_scope
@@ -55,6 +55,38 @@ class IncidentItem(BaseModel):
     action_available: bool = False
     action_type: Optional[str] = None
     action_target_id: Optional[str] = None
+    group_key: Optional[str] = None
+    hypothesis: Optional[str] = None
+    recovery_evidence_hint: Optional[str] = None
+    playbook_key: Optional[str] = None
+    state: str = "open"
+    acknowledged_by: Optional[str] = None
+    acknowledged_at: Optional[str] = None
+    resolved_by: Optional[str] = None
+    resolved_at: Optional[str] = None
+    resolution_evidence: Optional[str] = None
+
+
+def _as_utc(value: datetime.datetime | None) -> datetime.datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=datetime.timezone.utc)
+    return value.astimezone(datetime.timezone.utc)
+
+
+def _load_incident_states(db: Session, tenant_id: int) -> Dict[str, Any]:
+    bind = db.get_bind()
+    if bind is None or not sa_inspect(bind).has_table("super_admin_incident_states"):
+        return {}
+    from ..central_control_models import SuperAdminIncidentState
+
+    rows = (
+        db.query(SuperAdminIncidentState)
+        .filter(SuperAdminIncidentState.restaurante_id == tenant_id)
+        .all()
+    )
+    return {str(row.incident_key): row for row in rows}
 
 
 SEVERITY_ORDER = {
@@ -185,6 +217,10 @@ def _diagnose_tenant_incidents(
                         action_available=True,
                         action_type="reprocess_outbox_event",
                         action_target_id=ev.id,
+                        group_key=f"outbox_failed:{ev.restaurante_id}:{ev.event_name}",
+                        hypothesis="Falha temporária ou rejeição no webhook/integração externa ao entregar evento.",
+                        recovery_evidence_hint="Confirmar status 'sent'/'processed' no outbox após reprocessamento.",
+                        playbook_key="reclaim_stale_outbox",
                     )
                 )
             elif ev.status == "processing":
@@ -209,6 +245,10 @@ def _diagnose_tenant_incidents(
                         action_available=True,
                         action_type="reclaim_outbox_stale",
                         action_target_id=str(ev.restaurante_id),
+                        group_key=f"outbox_stale:{ev.restaurante_id}",
+                        hypothesis="Worker de outbox reiniciou durante o processamento deixando lock expirado.",
+                        recovery_evidence_hint="Confirmar fila sem eventos presos em 'processing' há > 5 minutos.",
+                        playbook_key="reclaim_stale_outbox",
                     )
                 )
             elif ev.status == "pending":
@@ -232,6 +272,10 @@ def _diagnose_tenant_incidents(
                         action_available=True,
                         action_type="reprocess_outbox_event",
                         action_target_id=ev.id,
+                        group_key=f"outbox_delayed:{ev.restaurante_id}",
+                        hypothesis="Backlog ou backoff de retry no worker de notificações.",
+                        recovery_evidence_hint="Verificar drenagem da fila pendente no outbox.",
+                        playbook_key="reclaim_stale_outbox",
                     )
                 )
 
@@ -271,6 +315,10 @@ def _diagnose_tenant_incidents(
                     last_seen_at=wh.processed_at.isoformat() if wh.processed_at else None,
                     recommended_action="Reconciliar o pagamento correspondente com base no ID externo.",
                     action_available=False,
+                    group_key=f"mp_webhook_failed:{wh.restaurante_id}",
+                    hypothesis="Falha na validação HMAC ou payload divergente na notificação de pagamento online.",
+                    recovery_evidence_hint="Verificar evento marcado como processado/pago após conciliação.",
+                    playbook_key="reconcile_subscription_status",
                 )
             )
 
@@ -306,6 +354,10 @@ def _diagnose_tenant_incidents(
                     detected_at=acc.updated_at.isoformat() if acc.updated_at else now_utc.isoformat(),
                     recommended_action="Solicitar reconexão OAuth da conta Mercado Pago nas configurações do caixa.",
                     action_available=False,
+                    group_key=f"mp_account_disconnected:{acc.restaurante_id}",
+                    hypothesis="Token OAuth da conta do restaurante expirou ou foi desconectado.",
+                    recovery_evidence_hint="Confirmar conta Mercado Pago com status 'active' no painel de pagamentos.",
+                    playbook_key="verify_support_link",
                 )
             )
 
@@ -358,6 +410,10 @@ def _diagnose_tenant_incidents(
                         action_available=True,
                         action_type="retry_print_job",
                         action_target_id=pj.id,
+                        group_key=f"print_job_failed:{pj.restaurante_id}:{pj.destination}",
+                        hypothesis="Impressora sem papel, desligada ou erro de comunicação USB/rede com o agente.",
+                        recovery_evidence_hint="Confirmar PrintJob em status 'printed' após reenvio e agente online.",
+                        playbook_key="retry_failed_print_jobs",
                     )
                 )
             elif pj.status == "pending":
@@ -382,10 +438,15 @@ def _diagnose_tenant_incidents(
                         action_available=True,
                         action_type="retry_print_job",
                         action_target_id=pj.id,
+                        group_key=f"print_job_delayed:{pj.restaurante_id}:{pj.destination}",
+                        hypothesis="Agente de impressão não está consumindo a fila FIFO para este destino.",
+                        recovery_evidence_hint="Confirmar claim e conclusão do PrintJob pelo agente ativo.",
+                        playbook_key="retry_failed_print_jobs",
                     )
                 )
 
         agent_heartbeat_cutoff = now_utc - datetime.timedelta(minutes=10)
+        ghost_agent_cutoff = now_utc - datetime.timedelta(days=7)
         stale_agents = (
             db.query(PrintAgentToken)
             .filter(
@@ -401,27 +462,74 @@ def _diagnose_tenant_incidents(
         for ag in stale_agents:
             tenant = tenants_map.get(ag.restaurante_id)
             tenant_name = tenant.nome if tenant else f"Tenant #{ag.restaurante_id}"
-            incidents.append(
-                IncidentItem(
-                    id=f"print_agent_offline_{ag.id}",
-                    tenant_id=ag.restaurante_id,
-                    tenant_name=tenant_name,
-                    source=IncidentSource.IMPRESSAO,
-                    severity=IncidentSeverity.HIGH,
-                    title=f"Impressão: Print Agent '{ag.agent_id}' sem heartbeat",
-                    detail=f"O agente de impressão '{ag.agent_id}' está ativo mas não envia heartbeat há mais de 10 minutos.",
-                    evidence={
-                        "token_id": ag.id,
-                        "agent_id": ag.agent_id,
-                        "ativo": ag.ativo,
-                        "last_seen_at": ag.last_seen_at.isoformat() if ag.last_seen_at else None,
-                        "created_at": ag.created_at.isoformat() if ag.created_at else None,
-                    },
-                    detected_at=ag.last_seen_at.isoformat() if ag.last_seen_at else (ag.created_at.isoformat() if ag.created_at else now_utc.isoformat()),
-                    recommended_action="Certificar que o aplicativo Print Agent está em execução na máquina de impressão.",
-                    action_available=False,
-                )
+            is_primary = bool(getattr(ag, "is_primary", False))
+            ref_seen = _as_utc(ag.last_seen_at) or _as_utc(ag.created_at)
+            is_stale_legacy_ghost = (
+                not is_primary
+                and ref_seen is not None
+                and ref_seen <= ghost_agent_cutoff
             )
+
+            if is_stale_legacy_ghost:
+                incidents.append(
+                    IncidentItem(
+                        id=f"print_agent_stale_legacy_{ag.id}",
+                        tenant_id=ag.restaurante_id,
+                        tenant_name=tenant_name,
+                        source=IncidentSource.IMPRESSAO,
+                        severity=IncidentSeverity.LOW,
+                        title=f"Impressão: agente secundário legado '{ag.agent_id}' sem atividade há >7 dias",
+                        detail=(
+                            f"Token não primário '{ag.agent_id}' segue ativo no cadastro mas não envia "
+                            "heartbeat há mais de 7 dias; provável instalação antiga substituída."
+                        ),
+                        evidence={
+                            "token_id": ag.id,
+                            "agent_id": ag.agent_id,
+                            "ativo": ag.ativo,
+                            "is_primary": False,
+                            "stale_legacy_ghost": True,
+                            "last_seen_at": ag.last_seen_at.isoformat() if ag.last_seen_at else None,
+                            "created_at": ag.created_at.isoformat() if ag.created_at else None,
+                        },
+                        detected_at=ag.last_seen_at.isoformat() if ag.last_seen_at else (ag.created_at.isoformat() if ag.created_at else now_utc.isoformat()),
+                        recommended_action="Desativar tokens não primários obsoletos mantendo histórico de impressão.",
+                        action_available=True,
+                        action_type="deactivate_stale_agents",
+                        action_target_id=ag.id,
+                        group_key=f"stale_legacy_print_agent:{ag.restaurante_id}",
+                        hypothesis="Instalação antiga ou computador substituído deixou token secundário ativo sem uso.",
+                        recovery_evidence_hint="Confirmar PrintAgentToken legado marcado como ativo=false preservando histórico.",
+                        playbook_key="deactivate_stale_agents",
+                    )
+                )
+            else:
+                incidents.append(
+                    IncidentItem(
+                        id=f"print_agent_offline_{ag.id}",
+                        tenant_id=ag.restaurante_id,
+                        tenant_name=tenant_name,
+                        source=IncidentSource.IMPRESSAO,
+                        severity=IncidentSeverity.HIGH,
+                        title=f"Impressão: Print Agent '{ag.agent_id}' sem heartbeat",
+                        detail=f"O agente de impressão '{ag.agent_id}' está ativo mas não envia heartbeat há mais de 10 minutos.",
+                        evidence={
+                            "token_id": ag.id,
+                            "agent_id": ag.agent_id,
+                            "ativo": ag.ativo,
+                            "is_primary": is_primary,
+                            "last_seen_at": ag.last_seen_at.isoformat() if ag.last_seen_at else None,
+                            "created_at": ag.created_at.isoformat() if ag.created_at else None,
+                        },
+                        detected_at=ag.last_seen_at.isoformat() if ag.last_seen_at else (ag.created_at.isoformat() if ag.created_at else now_utc.isoformat()),
+                        recommended_action="Certificar que o aplicativo Print Agent está em execução na máquina de impressão.",
+                        action_available=False,
+                        group_key=f"print_agent_offline:{ag.restaurante_id}",
+                        hypothesis="Computador desligado, aplicativo Print Agent fechado ou perda de rede no restaurante.",
+                        recovery_evidence_hint="Confirmar novo heartbeat <= 90s e diagnóstico de impressora pronta.",
+                        playbook_key="request_device_diagnostics",
+                    )
+                )
 
     # 4. ACESSO E EQUIPE: Tenants sem administrador ou sem nenhum usuário ativo
     if not filter_source or filter_source == IncidentSource.ACESSO.value:
@@ -458,6 +566,10 @@ def _diagnose_tenant_incidents(
                         detected_at=tenant.created_at.isoformat() if hasattr(tenant, "created_at") and tenant.created_at else now_utc.isoformat(),
                         recommended_action="Criar ou ativar um usuário na aba Acessos e equipe.",
                         action_available=False,
+                        group_key=f"access_no_users:{tenant_id}",
+                        hypothesis="Cadastro sem operador ativo ou convite inicial ainda não ativado.",
+                        recovery_evidence_hint="Confirmar ao menos 1 usuário com status 'ativo' no restaurante.",
+                        playbook_key="verify_support_link",
                     )
                 )
             elif not active_admins:
@@ -478,6 +590,10 @@ def _diagnose_tenant_incidents(
                         detected_at=now_utc.isoformat(),
                         recommended_action="Promover ao menos um operador ao cargo de 'admin' na aba Acessos e equipe.",
                         action_available=False,
+                        group_key=f"access_no_admin:{tenant_id}",
+                        hypothesis="Equipe possui apenas operadores de salão/caixa sem perfil administrador ativo.",
+                        recovery_evidence_hint="Confirmar ao menos 1 operador ativo com cargo 'admin'.",
+                        playbook_key="verify_support_link",
                     )
                 )
 
@@ -502,8 +618,34 @@ def _diagnose_tenant_incidents(
                         detected_at=now_utc.isoformat(),
                         recommended_action="Reativar o estabelecimento na aba Restaurantes após regularização comercial.",
                         action_available=False,
+                        group_key=f"tenant_suspended:{tenant_id}",
+                        hypothesis="Suspensão administrativa ou inadimplência SaaS bloqueando operação.",
+                        recovery_evidence_hint="Confirmar assinatura SaaS regularizada e saas_status='active'.",
+                        playbook_key="reconcile_subscription_status",
                     )
                 )
+
+    states_map = _load_incident_states(db, tenant_id)
+    if states_map:
+        for inc in incidents:
+            state_row = states_map.get(inc.id) or (
+                states_map.get(inc.group_key) if inc.group_key else None
+            )
+            if state_row is not None:
+                inc.state = str(state_row.state or "open")
+                inc.acknowledged_by = state_row.acknowledged_by
+                inc.acknowledged_at = (
+                    _as_utc(state_row.acknowledged_at).isoformat()
+                    if state_row.acknowledged_at
+                    else None
+                )
+                inc.resolved_by = state_row.resolved_by
+                inc.resolved_at = (
+                    _as_utc(state_row.resolved_at).isoformat()
+                    if state_row.resolved_at
+                    else None
+                )
+                inc.resolution_evidence = state_row.resolution_evidence
 
     if filter_severity:
         incidents = [inc for inc in incidents if inc.severity.value == filter_severity]
@@ -661,6 +803,66 @@ def execute_incident_action(
             "action": action_type,
             "target_id": target_id,
             "message": f"Documento de impressão '{job.document_type}' retornado à fila de impressão.",
+        }
+
+    elif action_type == "deactivate_stale_agents":
+        cutoff = now_utc - datetime.timedelta(days=7)
+        candidates = (
+            db.query(PrintAgentToken)
+            .filter(
+                PrintAgentToken.restaurante_id == tenant_id,
+                PrintAgentToken.ativo.is_(True),
+            )
+            .all()
+        )
+        deactivated_ids: list[str] = []
+        for ag in candidates:
+            if target_id not in {"all", str(tenant_id)} and ag.id != target_id:
+                continue
+            if bool(getattr(ag, "is_primary", False)):
+                continue
+            ref_seen = _as_utc(ag.last_seen_at) or _as_utc(ag.created_at)
+            if ref_seen is None or ref_seen > cutoff:
+                continue
+            ag.ativo = False
+            deactivated_ids.append(str(ag.id))
+            try:
+                from ..routes.print_agents import (
+                    _forget_agent_token_tenant,
+                    _remember_invalid_agent_token,
+                )
+
+                _forget_agent_token_tenant(ag.token_hash)
+                _remember_invalid_agent_token(ag.token_hash)
+            except Exception:
+                pass
+
+        if target_id not in {"all", str(tenant_id)} and not deactivated_ids:
+            raise ValueError(
+                f"Agente legado obsoleto '{target_id}' não encontrado ou não elegível para desativação."
+            )
+
+        audit = SuperAdminAuditLog(
+            restaurante_id=tenant_id,
+            actor=operator,
+            action="SUPERADMIN_INCIDENT_DEACTIVATE_STALE_AGENTS",
+            reason=clean_reason,
+            after_data={
+                "deactivated_token_ids": deactivated_ids,
+                "count": len(deactivated_ids),
+                "history_preserved": True,
+            },
+        )
+        db.add(audit)
+        db.commit()
+        return {
+            "success": True,
+            "action": action_type,
+            "target_id": target_id,
+            "deactivated_count": len(deactivated_ids),
+            "deactivated_token_ids": deactivated_ids,
+            "history_preserved": True,
+            "message": f"{len(deactivated_ids)} agente(s) legado(s) desativado(s) preservando histórico.",
         }
 
     else:

@@ -1,0 +1,585 @@
+"""RBAC granular, autenticação de operadores e confirmação de impacto da KÔMA Central."""
+
+from __future__ import annotations
+
+import hmac
+import inspect
+import os
+from types import MappingProxyType
+from typing import Any, Callable
+
+import jwt
+from fastapi import Depends, Header, HTTPException, Request, status
+from sqlalchemy.orm import Session
+
+from ..central_control_models import OPERATOR_ROLES, SuperAdminOperator
+from ..config import settings
+from ..database import SessionLocal
+from ..security import (
+    create_access_token,
+    superadmin_session_generation,
+    verify_password,
+)
+
+SUPER_ADMIN_ROLES: tuple[str, ...] = OPERATOR_ROLES
+
+_FOUNDER_ONLY_PERMISSIONS = frozenset({
+    "operators:read",
+    "operators:manage",
+    "founders:manage",
+})
+
+_ENGINEERING_PERMISSIONS = frozenset({
+    "overview:read",
+    "search:read",
+    "tenants:read",
+    "tenants:manage",
+    "tenants:suspend",
+    "audit:read",
+    "platform:health:read",
+    "platform:integrations:manage",
+    "platform:settings:manage",
+    "incidents:read",
+    "incidents:ack",
+    "incidents:resolve",
+    "playbooks:execute",
+    "support:read",
+    "support:manage",
+    "devices:read",
+    "devices:manage",
+    "devices:command",
+    "devices:revoke",
+    "releases:read",
+    "releases:manage",
+    "onboarding:manage",
+    "reports:read",
+    "reports:activation",
+    "reports:operation",
+    "reports:reliability",
+    "reports:support",
+    "reports:export",
+})
+
+_SUPPORT_PERMISSIONS = frozenset({
+    "overview:read",
+    "search:read",
+    "tenants:read",
+    "tenants:manage",
+    "audit:read",
+    "platform:health:read",
+    "incidents:read",
+    "incidents:ack",
+    "incidents:resolve",
+    "playbooks:execute",
+    "support:read",
+    "support:manage",
+    "devices:read",
+    "devices:manage",
+    "devices:command",
+    "devices:revoke",
+    "releases:read",
+    "billing:read",
+    "commercial:read",
+    "onboarding:manage",
+    "reports:read",
+    "reports:activation",
+    "reports:operation",
+    "reports:reliability",
+    "reports:support",
+})
+
+_FINANCE_PERMISSIONS = frozenset({
+    "overview:read",
+    "search:read",
+    "tenants:read",
+    "tenants:suspend",
+    "audit:read",
+    "finance:read",
+    "finance:write",
+    "billing:read",
+    "billing:manage",
+    "commercial:read",
+    "reports:read",
+    "reports:business",
+    "reports:operation",
+    "reports:export",
+})
+
+_COMMERCIAL_PERMISSIONS = frozenset({
+    "overview:read",
+    "search:read",
+    "tenants:read",
+    "tenants:manage",
+    "billing:read",
+    "commercial:read",
+    "commercial:manage",
+    "onboarding:manage",
+    "reports:read",
+    "reports:business",
+    "reports:activation",
+    "reports:operation",
+    "reports:export",
+})
+
+_AI_AGENT_PERMISSIONS = frozenset({
+    "overview:read",
+    "search:read",
+    "tenants:read",
+    "platform:health:read",
+    "incidents:read",
+    "support:read",
+    "devices:read",
+    "releases:read",
+    "reports:read",
+    "reports:activation",
+    "reports:operation",
+    "reports:reliability",
+    "reports:support",
+})
+
+ALL_SUPER_ADMIN_PERMISSIONS: frozenset[str] = (
+    _FOUNDER_ONLY_PERMISSIONS
+    | _ENGINEERING_PERMISSIONS
+    | _SUPPORT_PERMISSIONS
+    | _FINANCE_PERMISSIONS
+    | _COMMERCIAL_PERMISSIONS
+    | _AI_AGENT_PERMISSIONS
+)
+
+ROLE_PERMISSIONS: MappingProxyType[str, frozenset[str]] = MappingProxyType({
+    "founder": ALL_SUPER_ADMIN_PERMISSIONS,
+    "engineering": _ENGINEERING_PERMISSIONS,
+    "support": _SUPPORT_PERMISSIONS,
+    "finance": _FINANCE_PERMISSIONS,
+    "commercial": _COMMERCIAL_PERMISSIONS,
+    "ai_agent": _AI_AGENT_PERMISSIONS,
+})
+
+SENSITIVE_IMPACT_ACTIONS: MappingProxyType[str, dict[str, Any]] = MappingProxyType({
+    "revoke_device_link": {
+        "risk_level": "high",
+        "reversible": False,
+        "warning": "Revoga imediatamente o vínculo e a autenticação do dispositivo no servidor.",
+    },
+    "disable_koma_feature": {
+        "risk_level": "high",
+        "reversible": True,
+        "warning": "Desativa uma funcionalidade operacional remota no restaurante alvo.",
+    },
+    "request_app_update": {
+        "risk_level": "medium",
+        "reversible": True,
+        "warning": "Aciona atualização e reinício do aplicativo no dispositivo conectado.",
+    },
+    "restart_component": {
+        "risk_level": "medium",
+        "reversible": True,
+        "warning": "Reinicia o componente do dispositivo, causando breve indisponibilidade.",
+    },
+    "deactivate_legacy_agent": {
+        "risk_level": "medium",
+        "reversible": True,
+        "warning": "Desativa o token legado do agente de impressão selecionado.",
+    },
+    "request_managed_install_action": {
+        "risk_level": "high",
+        "reversible": False,
+        "warning": "Solicita ação de instalação/desinstalação gerenciada conforme suporte da plataforma.",
+    },
+    "tenant_suspend": {
+        "risk_level": "critical",
+        "reversible": True,
+        "warning": "Interrompe acesso operacional do restaurante até reativação.",
+    },
+    "financial_adjustment": {
+        "risk_level": "high",
+        "reversible": False,
+        "warning": "Altera lançamentos ou estados financeiros auditados.",
+    },
+    "batch_operation": {
+        "risk_level": "high",
+        "reversible": False,
+        "warning": "Aplica alteração em lote sobre múltiplos registros ou dispositivos.",
+    },
+    "operator_role_change": {
+        "risk_level": "high",
+        "reversible": True,
+        "warning": "Altera privilégios RBAC e invalida sessões ativas do operador.",
+    },
+    "operator_deactivate": {
+        "risk_level": "high",
+        "reversible": True,
+        "warning": "Desativa o operador e revoga todas as sessões ativas imediatamente.",
+    },
+})
+
+
+def effective_permissions_for_role(
+    role: str,
+    allowed_scopes: list[str] | tuple[str, ...] | None = None,
+) -> frozenset[str]:
+    """Retorna o conjunto efetivo de permissões de um papel, opcionalmente restringido por escopos."""
+    base = ROLE_PERMISSIONS.get(role)
+    if base is None:
+        return frozenset()
+    if allowed_scopes:
+        narrowed = frozenset(str(s).strip() for s in allowed_scopes if str(s).strip())
+        return base & narrowed
+    return base
+
+
+def authenticate_super_admin_operator(
+    db: Session,
+    username: str,
+    password: str,
+) -> dict[str, Any] | None:
+    """Autentica fundador via env ou operador persistido em super_admin_operators."""
+    raw_username = (username or "").strip()
+    if not raw_username or not password:
+        return None
+
+    env_username = os.getenv("SUPERADMIN_USERNAME") or ""
+    env_password_hash = os.getenv("SUPERADMIN_PASSWORD_HASH") or ""
+    if (
+        env_username
+        and env_password_hash
+        and hmac.compare_digest(raw_username, env_username)
+        and verify_password(password, env_password_hash)
+    ):
+        perms = ROLE_PERMISSIONS["founder"]
+        return {
+            "operator_id": None,
+            "username": env_username,
+            "display_name": env_username,
+            "email": None,
+            "sa_role": "founder",
+            "auth_source": "env",
+            "session_generation": None,
+            "allowed_scopes": [],
+            "permissions": sorted(perms),
+        }
+
+    normalized = raw_username.lower()
+    operator = (
+        db.query(SuperAdminOperator)
+        .filter(SuperAdminOperator.username == normalized)
+        .one_or_none()
+    )
+    if operator is None or not bool(operator.active):
+        return None
+    if operator.role not in ROLE_PERMISSIONS:
+        return None
+    if not verify_password(password, operator.password_hash):
+        return None
+
+    perms = effective_permissions_for_role(operator.role, operator.allowed_scopes_json)
+    return {
+        "operator_id": operator.id,
+        "username": operator.username,
+        "display_name": operator.display_name,
+        "email": operator.email,
+        "sa_role": operator.role,
+        "auth_source": "database",
+        "session_generation": operator.session_generation,
+        "allowed_scopes": list(operator.allowed_scopes_json or []),
+        "permissions": sorted(perms),
+    }
+
+
+def create_super_admin_token(principal: dict[str, Any]) -> str:
+    """Emite JWT de superadmin preservando formato legado para o founder de env."""
+    if principal.get("auth_source") == "database" and principal.get("operator_id"):
+        return create_access_token(
+            subject=principal["username"],
+            restaurante_id=0,
+            role="superadmin",
+            extra_claims={
+                "sa_role": principal["sa_role"],
+                "sa_op_id": principal["operator_id"],
+                "sa_op_gen": principal["session_generation"],
+            },
+        )
+    return create_access_token(
+        subject=principal["username"],
+        restaurante_id=0,
+        role="superadmin",
+    )
+
+
+def resolve_admin_principal(
+    payload: dict[str, Any],
+    db: Session | None = None,
+) -> dict[str, Any]:
+    """Valida claims do JWT e resolve o operador/papel efetivo de forma retrocompatível."""
+    if payload.get("role") != "superadmin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Acesso restrito a superadministradores.",
+        )
+
+    subject = payload.get("sub")
+    if subject is None or str(subject).strip() == "":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Valid authorization bearer token required.",
+        )
+
+    sa_gen = payload.get("sa_gen")
+    if (
+        payload.get("restaurante_id") != 0
+        or not isinstance(sa_gen, str)
+        or not hmac.compare_digest(sa_gen, superadmin_session_generation())
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sessão administrativa encerrada. Entre novamente.",
+        )
+
+    operator_id = payload.get("sa_op_id")
+    if operator_id:
+        own_session = db is None
+        session = SessionLocal() if own_session else db
+        try:
+            operator = (
+                session.query(SuperAdminOperator)
+                .filter(
+                    SuperAdminOperator.id == str(operator_id),
+                    SuperAdminOperator.username == str(subject),
+                )
+                .one_or_none()
+            )
+            op_gen = payload.get("sa_op_gen")
+            if (
+                operator is None
+                or not bool(operator.active)
+                or operator.role not in ROLE_PERMISSIONS
+                or not isinstance(op_gen, str)
+                or not hmac.compare_digest(op_gen, operator.session_generation)
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Sessão administrativa encerrada. Entre novamente.",
+                )
+            perms = effective_permissions_for_role(
+                operator.role,
+                operator.allowed_scopes_json,
+            )
+            return {
+                "user": operator.username,
+                "role": "superadmin",
+                "sa_role": operator.role,
+                "operator_id": operator.id,
+                "display_name": operator.display_name,
+                "email": operator.email,
+                "auth_source": "database",
+                "active": True,
+                "allowed_scopes": list(operator.allowed_scopes_json or []),
+                "permissions": sorted(perms),
+            }
+        finally:
+            if own_session:
+                session.close()
+
+    env_username = os.getenv("SUPERADMIN_USERNAME")
+    if not env_username or not hmac.compare_digest(str(subject), env_username):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sessão administrativa encerrada. Entre novamente.",
+        )
+
+    claimed_role = payload.get("sa_role")
+    sa_role = "founder" if claimed_role is None else str(claimed_role)
+    if sa_role not in ROLE_PERMISSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Papel administrativo inválido.",
+        )
+
+    perms = ROLE_PERMISSIONS[sa_role]
+    return {
+        "user": str(subject),
+        "role": "superadmin",
+        "sa_role": sa_role,
+        "operator_id": None,
+        "display_name": str(subject),
+        "email": None,
+        "auth_source": "env",
+        "active": True,
+        "allowed_scopes": [],
+        "permissions": sorted(perms),
+    }
+
+
+def _normalize_override_principal(raw: dict[str, Any]) -> dict[str, Any]:
+    sa_role = str(raw.get("sa_role") or "founder")
+    if sa_role not in ROLE_PERMISSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Papel administrativo inválido.",
+        )
+    perms = raw.get("permissions")
+    if perms is None:
+        perms = sorted(
+            effective_permissions_for_role(sa_role, raw.get("allowed_scopes"))
+        )
+    return {
+        "user": raw.get("user") or "superadmin",
+        "role": raw.get("role") or "superadmin",
+        "sa_role": sa_role,
+        "operator_id": raw.get("operator_id"),
+        "display_name": raw.get("display_name") or raw.get("user") or "superadmin",
+        "email": raw.get("email"),
+        "auth_source": raw.get("auth_source") or "override",
+        "active": bool(raw.get("active", True)),
+        "allowed_scopes": list(raw.get("allowed_scopes") or []),
+        "permissions": list(perms),
+    }
+
+
+def _extract_bearer_payload(authorization: str | None) -> dict[str, Any]:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Valid authorization bearer token required.",
+        )
+    token = authorization.split(" ", 1)[1].strip()
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Valid authorization bearer token required.",
+        )
+    try:
+        return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+    except jwt.PyJWTError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Valid authorization bearer token required.",
+        )
+
+
+async def get_current_admin_principal(
+    request: Request,
+    authorization: str | None = Header(None),
+) -> dict[str, Any]:
+    """Dependência FastAPI que resolve o principal RBAC preservando overrides legados."""
+    from ..routes.super_admin import get_current_admin
+
+    overrides = getattr(getattr(request, "app", None), "dependency_overrides", None)
+    if overrides and get_current_admin in overrides:
+        override_fn = overrides[get_current_admin]
+        sig = inspect.signature(override_fn)
+        result = override_fn(authorization) if sig.parameters else override_fn()
+        if inspect.isawaitable(result):
+            result = await result
+        return _normalize_override_principal(dict(result or {}))
+
+    payload = _extract_bearer_payload(authorization)
+    return resolve_admin_principal(payload, db=None)
+
+
+def has_super_admin_permission(admin: dict[str, Any], permission: str) -> bool:
+    """Verifica se o principal possui a permissão solicitada."""
+    explicit = admin.get("permissions")
+    if isinstance(explicit, (list, set, frozenset, tuple)):
+        return permission in explicit
+    sa_role = str(admin.get("sa_role") or "founder")
+    return permission in ROLE_PERMISSIONS.get(sa_role, frozenset())
+
+
+def require_super_admin_permission(permission: str) -> Callable[..., dict[str, Any]]:
+    """Fábrica de dependência FastAPI que exige uma permissão específica da Central."""
+    if permission not in ALL_SUPER_ADMIN_PERMISSIONS:
+        raise ValueError(f"Permissão desconhecida: {permission!r}")
+
+    def _permission_guard(
+        admin: dict[str, Any] = Depends(get_current_admin_principal),
+    ) -> dict[str, Any]:
+        if not has_super_admin_permission(admin, permission):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Acesso negado: papel '{admin.get('sa_role')}' não possui permissão '{permission}'.",
+            )
+        return admin
+
+    return _permission_guard
+
+
+def build_impact_preview(
+    action_key: str,
+    impact_summary: dict[str, Any] | None = None,
+    *,
+    affected_count: int | None = None,
+    targets: list[Any] | None = None,
+) -> dict[str, Any]:
+    """Constrói prévia estruturada de impacto para ações sensíveis ou destrutivas."""
+    meta = SENSITIVE_IMPACT_ACTIONS.get(
+        action_key,
+        {
+            "risk_level": "medium",
+            "reversible": True,
+            "warning": "Esta ação produz efeito operacional imediato.",
+        },
+    )
+    summary = dict(impact_summary or {})
+    resolved_targets = list(targets if targets is not None else summary.get("targets") or [])
+    if affected_count is not None:
+        count = int(affected_count)
+    elif "affected_count" in summary:
+        count = int(summary["affected_count"])
+    else:
+        count = len(resolved_targets) if resolved_targets else 1
+
+    return {
+        "confirmation_required": True,
+        "confirmed": False,
+        "action_key": action_key,
+        "risk_level": meta["risk_level"],
+        "reversible": bool(meta["reversible"]),
+        "warning": meta["warning"],
+        "affected_count": count,
+        "targets": resolved_targets,
+        "impact_summary": summary,
+        "next_step": "Revise os alvos e reenvie com confirmação explícita (confirm=true).",
+    }
+
+
+def require_impact_confirmation(
+    action_key: str,
+    impact_summary: dict[str, Any] | None,
+    confirm: bool,
+    *,
+    raise_on_unconfirmed: bool = False,
+) -> dict[str, Any]:
+    """Retorna prévia estruturada quando confirm=False ou aprova execução quando confirm=True."""
+    preview = build_impact_preview(action_key, impact_summary)
+    if not confirm:
+        if raise_on_unconfirmed:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=preview,
+            )
+        return preview
+
+    return {
+        **preview,
+        "confirmation_required": False,
+        "confirmed": True,
+        "next_step": None,
+    }
+
+
+__all__ = [
+    "ALL_SUPER_ADMIN_PERMISSIONS",
+    "ROLE_PERMISSIONS",
+    "SENSITIVE_IMPACT_ACTIONS",
+    "SUPER_ADMIN_ROLES",
+    "authenticate_super_admin_operator",
+    "build_impact_preview",
+    "create_super_admin_token",
+    "effective_permissions_for_role",
+    "get_current_admin_principal",
+    "has_super_admin_permission",
+    "require_impact_confirmation",
+    "require_super_admin_permission",
+    "resolve_admin_principal",
+]

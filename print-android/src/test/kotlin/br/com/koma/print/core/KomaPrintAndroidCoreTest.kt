@@ -499,6 +499,39 @@ class KomaPrintAndroidCoreTest {
         assertEquals(12_000L, nextIdlePollIntervalMs(4))
         assertEquals(12_000L, nextIdlePollIntervalMs(10))
     }
+
+    @Test
+    fun `AndroidPrintWorker executes protocol v2 diagnostics, config sync, recover, and flags app update as requires_local_confirmation`() {
+        val tempDir = Files.createTempDirectory("koma-worker-v2-test")
+        val journal = FilePrintJournal(tempDir.resolve("journal.properties"))
+        val fakeHttp = FakePrintAgentHttpTransport(
+            remoteCommandsJson = """
+                [
+                  {"id":"rc-diag","command_type":"request_diagnostics","params":{},"nonce":"nonce-diag-1","min_protocol_version":2},
+                  {"id":"rc-cfg","command_type":"sync_config","params":{"desired_config":{"polling_profile":"fast","paper_width":80},"desired_config_rev":4},"nonce":"nonce-cfg-1","min_protocol_version":2},
+                  {"id":"rc-rec","command_type":"recover_communication","params":{},"nonce":"nonce-rec-1","min_protocol_version":2},
+                  {"id":"rc-upd","command_type":"request_app_update","params":{"version":"1.5.0"},"nonce":"nonce-upd-1","min_protocol_version":2}
+                ]
+            """.trimIndent(),
+        )
+        val fakeBt = FakeBluetoothSppTransport()
+        val client = KomaPrintAgentClient(fakeHttp, agentTokenProvider = { "tok-123" })
+        val worker = AndroidPrintWorker(client, fakeBt, journal)
+
+        val outcome = worker.runCycle()
+        assertEquals("rc-diag", outcome.executedCommandId)
+        assertEquals(4, worker.remoteConfigState.appliedConfigRev)
+        assertEquals("fast", worker.remoteConfigState.pollingProfile)
+        assertEquals(80, worker.remoteConfigState.paperWidthMm)
+        assertEquals(listOf("rc-diag", "rc-cfg", "rc-rec", "rc-upd"), fakeHttp.ackedRemoteCommandIds)
+        assertEquals(listOf("rc-diag", "rc-cfg", "rc-rec", "rc-upd"), fakeHttp.completedRemoteCommandIds)
+        val updPayload = fakeHttp.completedRemoteCommandBodies["rc-upd"].orEmpty()
+        assertTrue(updPayload.contains("\"result_code\":\"requires_local_confirmation\""))
+        assertTrue(updPayload.contains("\"requires_local_confirmation\":true"))
+        val hbBody = fakeHttp.heartbeatBodies.first()
+        assertTrue(hbBody.contains("\"protocol_version\":2"))
+        assertTrue(hbBody.contains("\"request_diagnostics\""))
+    }
 }
 
 private class FakeBluetoothSppTransport(
@@ -539,20 +572,39 @@ private class FakeBluetoothSppTransport(
 private class FakePrintAgentHttpTransport(
     private val claimedJobsJson: String = "[]",
     private val heartbeatCommandJson: String = "null",
+    private val remoteCommandsJson: String = "[]",
 ) : PrintAgentHttpTransport {
     val requests = mutableListOf<String>()
+    val heartbeatBodies = mutableListOf<String>()
     val completedJobIds = mutableListOf<String>()
     val failedJobIds = mutableListOf<String>()
     val releasedJobIds = mutableListOf<String>()
     val completedCommandIds = mutableListOf<String>()
+    val ackedRemoteCommandIds = mutableListOf<String>()
+    val completedRemoteCommandIds = mutableListOf<String>()
+    val completedRemoteCommandBodies = mutableMapOf<String, String>()
 
     override fun post(path: String, body: String, headers: Map<String, String>): HttpResponsePayload {
         requests.add(path)
         return when {
-            path == "/api/print-agents/heartbeat" -> HttpResponsePayload(
-                statusCode = 200,
-                body = """{"status":"ok","agent_id":"android-je-lanches","restaurante_id":1,"command":$heartbeatCommandJson}""",
-            )
+            path == "/api/print-agents/heartbeat" -> {
+                heartbeatBodies.add(body)
+                HttpResponsePayload(
+                    statusCode = 200,
+                    body = """{"status":"ok","agent_id":"android-je-lanches","restaurante_id":1,"command":$heartbeatCommandJson,"remote_commands":$remoteCommandsJson}""",
+                )
+            }
+            path.startsWith("/api/print-agents/v2/commands/") && path.endsWith("/ack") -> {
+                val cmdId = path.removePrefix("/api/print-agents/v2/commands/").removeSuffix("/ack")
+                ackedRemoteCommandIds.add(cmdId)
+                HttpResponsePayload(200, """{"status":"acked","command_id":"$cmdId"}""")
+            }
+            path.startsWith("/api/print-agents/v2/commands/") && path.endsWith("/complete") -> {
+                val cmdId = path.removePrefix("/api/print-agents/v2/commands/").removeSuffix("/complete")
+                completedRemoteCommandIds.add(cmdId)
+                completedRemoteCommandBodies[cmdId] = body
+                HttpResponsePayload(200, """{"status":"completed","command_id":"$cmdId"}""")
+            }
             path.startsWith("/api/print-agents/actions/") && path.endsWith("/complete") -> {
                 val cmdId = path.removePrefix("/api/print-agents/actions/").removeSuffix("/complete")
                 completedCommandIds.add(cmdId)

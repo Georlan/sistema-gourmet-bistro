@@ -12,6 +12,22 @@ if current_dir not in sys.path:
     sys.path.insert(0, current_dir)
 
 from main import main
+from remote_commands import (
+    PROTOCOL_VERSION,
+    REMOTE_CAPABILITIES,
+    RemoteCommandExecutor,
+    collect_sanitized_logs,
+    sanitize_log_text,
+)
+
+__all__ = [
+    "PROTOCOL_VERSION",
+    "REMOTE_CAPABILITIES",
+    "RemoteCommandExecutor",
+    "collect_sanitized_logs",
+    "main",
+    "sanitize_log_text",
+]
 
 if __name__ == "__main__":
     sys.exit(main())

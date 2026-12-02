@@ -78,6 +78,7 @@ required_files=(
     pairing.py
     worker.py
     wake_listener.py
+    remote_commands.py
     simulator.py
     dispatcher.py
     api_client.py
