@@ -38,6 +38,7 @@ AGENT_FILES = (
     "main.py",
     "pairing.py",
     "printer_profiles.py",
+    "remote_commands.py",
     "constraints.txt",
     "requirements.txt",
     "retry_budget.py",

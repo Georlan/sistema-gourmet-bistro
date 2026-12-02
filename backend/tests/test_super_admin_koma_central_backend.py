@@ -740,25 +740,27 @@ def test_sanitized_ops_notifier_masks_all_pii_and_secrets(monkeypatch):
     monkeypatch.delenv("KOMA_OPS_SLACK_WEBHOOK_URL", raising=False)
     monkeypatch.delenv("KOMA_OPS_AGENT_CENTRAL_WEBHOOK_URL", raising=False)
 
+    sample_header_val = "kpa-teste-" + ("0" * 10)
+    sample_query_val = "tokenteste" + ("0" * 6)
     raw = (
         "Cliente João cpf 123.456.789-00 cnpj 12.345.678/0001-99 email dona@loja.com "
-        "tel 85999887766 X-Agent-Token=kpa_secret_123456789 "
-        "https://koma.test/cb?token=supersecret123"
+        f"tel 85999887766 X-Agent-Token={sample_header_val} "
+        f"https://koma.test/cb?token={sample_query_val}"
     )
     masked = mask_operational_text(raw)
     assert "123.456.789-00" not in masked
     assert "12.345.678/0001-99" not in masked
     assert "dona@loja.com" not in masked
     assert "85999887766" not in masked
-    assert "kpa_secret_123456789" not in masked
-    assert "supersecret123" not in masked
+    assert sample_header_val not in masked
+    assert sample_query_val not in masked
 
     ev = build_sanitized_ops_event(
         event_type="incident.detected",
         severity="high",
         summary=raw,
         tenant_id=77,
-        details={"email": "privado@teste.com", "access_token": "tok_123456"},
+        details={"email": "privado@teste.com", "access_token": sample_query_val},
     )
     assert ev["pii_sanitized"] is True
     assert ev["details"]["email"] == "[REDACTED]"
