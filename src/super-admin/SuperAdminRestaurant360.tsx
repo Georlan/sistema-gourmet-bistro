@@ -1,4 +1,5 @@
 import { parseBackendTimestamp } from "../utils/dateTime";
+import { paymentStatusLabel } from "./paymentStatusLabel";
 import { supportTargetForCockpit } from "./supportNavigation";
 import { summarizeIncidents } from "./incidentSummary";
 
@@ -246,13 +247,6 @@ function formatDate(value?: string | null) {
   if (!value) return "—";
   const parsed = parseBackendTimestamp(value);
   return parsed ? parsed.toLocaleString("pt-BR") : "—";
-}
-
-function paymentStatusLabel(status?: string | null) {
-  if (status === "connected") return "Mercado Pago conectado";
-  if (status === "disconnected") return "Mercado Pago desconectado";
-  if (status === "pending") return "Mercado Pago pendente";
-  return "Status não informado";
 }
 
 function trialStatusLabel(status?: TrialRecord["trialStatus"] | null) {
@@ -847,15 +841,19 @@ export function SuperAdminRestaurant360({
     {
       key: "payment",
       label: "Pagamento online",
-      state: release.payments?.mercadoPagoConnected ? "ready" : "optional",
+      state: (release.payments?.mercadoPagoConnected || tenant.onlinePaymentStatus === "connected") ? "ready" : "optional",
       detail: release.payments?.mercadoPagoConnected
-        ? "Mercado Pago conectado"
-        : "Mercado Pago não conectado",
+        ? paymentStatusLabel("connected", tenant.onlinePaymentProvider || "mercado_pago")
+        : tenant.onlinePaymentStatus === "connected"
+          ? paymentStatusLabel("connected", tenant.onlinePaymentProvider)
+          : "Pagamento online não conectado",
       evidence: "Conta de pagamento do Cardápio Online",
-      owner: release.payments?.mercadoPagoConnected ? "—" : "Cliente quando quiser pagamento online",
-      nextStep: release.payments?.mercadoPagoConnected
+      owner: (release.payments?.mercadoPagoConnected || tenant.onlinePaymentStatus === "connected")
+        ? "—"
+        : "Cliente quando quiser pagamento online",
+      nextStep: (release.payments?.mercadoPagoConnected || tenant.onlinePaymentStatus === "connected")
         ? "Revisar somente se houver incidente de pagamento."
-        : "Configurar formas de pagamento; conectar Mercado Pago apenas se quiser pagamento online.",
+        : "Configurar formas de pagamento; conectar recebedor apenas se quiser pagamento online.",
     },
     {
       key: "printing",
@@ -1116,7 +1114,9 @@ export function SuperAdminRestaurant360({
             </div>
             <div className="rounded-xl border border-koma-border bg-koma-card p-4">
               <span className="text-[10px] font-bold uppercase text-koma-muted">Pagamento online</span>
-              <strong className="mt-2 block text-base text-koma-foreground">{paymentStatusLabel(tenant.onlinePaymentStatus)}</strong>
+              <strong className="mt-2 block text-base text-koma-foreground">
+                {paymentStatusLabel(tenant.onlinePaymentStatus, tenant.onlinePaymentProvider)}
+              </strong>
               <p className="mt-1 text-[11px] text-koma-muted">Recebimento dos clientes do restaurante</p>
             </div>
           </div>
@@ -1145,41 +1145,49 @@ export function SuperAdminRestaurant360({
                               : "Não configurada"}
                   </strong>
                   <p className="mt-1 text-[11px] text-koma-muted">
-                    {printStatus?.agent_id
-                      ? `${printStatus.agent_id} · fila ${printStatus.queue.pending} pendente(s), ${printStatus.queue.failed} falha(s)`
-                      : printStatusError || "Nenhum agente pareado ainda"}
+                    {printStatusLoading
+                      ? "Consultando agente…"
+                      : printStatus?.agent_id
+                        ? `${printStatus.agent_id} · fila ${printStatus.queue.pending} pendente(s), ${printStatus.queue.failed} falha(s)`
+                        : printStatusError || "Nenhum agente pareado ainda"}
                   </p>
                 </div>
 
                 <div className="rounded-lg border border-zinc-800 bg-koma-page p-3">
                   <span className="text-[10px] font-bold uppercase text-koma-muted">Catálogo publicado</span>
                   <strong className="mt-1 block text-sm text-koma-foreground">
-                    {release?.counts?.activeProducts != null
-                      ? `${release.counts.activeProducts} produto(s) ativo(s)`
-                      : "—"}
+                    {!release
+                      ? "Consultando…"
+                      : release.counts?.activeProducts != null
+                        ? `${release.counts.activeProducts} produto(s) ativo(s)`
+                        : "—"}
                   </strong>
                   <p className="mt-1 text-[11px] text-koma-muted">
-                    {release?.catalogAssistance?.status
-                      ? `Assistência: ${release.catalogAssistance.status}`
-                      : release?.steps.catalog
-                        ? "Pronto para operar"
-                        : "Sem produtos ativos"}
+                    {!release
+                      ? "Consultando catálogo…"
+                      : release.catalogAssistance?.status
+                        ? `Assistência: ${release.catalogAssistance.status}`
+                        : release.steps.catalog
+                          ? "Pronto para operar"
+                          : "Sem produtos ativos"}
                   </p>
                 </div>
 
                 <div className="rounded-lg border border-zinc-800 bg-koma-page p-3">
                   <span className="text-[10px] font-bold uppercase text-koma-muted">Impedimentos reais</span>
                   <strong className="mt-1 block text-sm text-koma-foreground">
-                    {release?.readiness?.blockers?.length
-                      ? `${release.readiness.blockers.length} pendência(s)`
-                      : release
-                        ? "Sem impedimentos"
-                        : "—"}
+                    {!release
+                      ? "Consultando…"
+                      : release.readiness?.blockers?.length
+                        ? `${release.readiness.blockers.length} pendência(s)`
+                        : "Sem impedimentos"}
                   </strong>
                   <p className="mt-1 text-[11px] text-koma-muted">
-                    {release?.readiness?.blockers?.length
-                      ? formatBlockers(release.readiness.blockers, READINESS_BLOCKER_LABELS)
-                      : "Pronto conforme readiness do servidor"}
+                    {!release
+                      ? "Consultando readiness…"
+                      : release.readiness?.blockers?.length
+                        ? formatBlockers(release.readiness.blockers, READINESS_BLOCKER_LABELS)
+                        : "Pronto conforme readiness do servidor"}
                   </p>
                 </div>
               </div>
@@ -1629,7 +1637,9 @@ export function SuperAdminRestaurant360({
         <div className="grid gap-5 xl:grid-cols-2">
           <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
             <h3 className="flex items-center gap-2 text-base font-bold text-koma-foreground"><CreditCard className="h-4 w-4 text-[#00b894]" /> Pagamentos dos clientes</h3>
-            <strong className="mt-4 block text-xl text-koma-foreground">{paymentStatusLabel(tenant.onlinePaymentStatus)}</strong>
+            <strong className="mt-4 block text-xl text-koma-foreground">
+              {paymentStatusLabel(tenant.onlinePaymentStatus, tenant.onlinePaymentProvider)}
+            </strong>
             <p className="mt-2 text-xs text-koma-muted">Mercado Pago do Cardápio Online. Não representa mensalidade SaaS nem Pix anual da contratação.</p>
           </div>
           <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">

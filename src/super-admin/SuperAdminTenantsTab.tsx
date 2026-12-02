@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { SUBSCRIPTION_PLANS } from "../config/subscriptionPlans";
 import { parseBackendTimestamp } from "../utils/dateTime";
+import { paymentStatusLabel } from "./paymentStatusLabel";
 import {
   attentionLabels,
   compareAttention,
@@ -72,13 +73,6 @@ const REACTIVATE_QUICK_REASONS = [
 function officialPlan(planId?: string) {
   if (!planId) return undefined;
   return SUBSCRIPTION_PLANS.find(plan => plan.id === planId.toLowerCase());
-}
-
-function paymentStatusLabel(status?: string | null) {
-  if (status === "connected") return "Mercado Pago conectado";
-  if (status === "disconnected") return "Desconectado";
-  if (status === "pending") return "Pendente";
-  return "Não disponível";
 }
 
 function formatActivity(value?: string | null) {
@@ -215,11 +209,18 @@ export function SuperAdminTenantsTab({
         && matchesPayment
         && matchesAttention(attentionByTenant.get(tenant.id), attentionFilter);
     })
-    .sort((a, b) =>
-      sortBy === "attention"
-        ? compareAttention(attentionByTenant.get(a.id), attentionByTenant.get(b.id)) || a.name.localeCompare(b.name)
-        : a.name.localeCompare(b.name),
-    );
+    .sort((a, b) => {
+      if (sortBy === "attention") {
+        return compareAttention(attentionByTenant.get(a.id), attentionByTenant.get(b.id)) || a.name.localeCompare(b.name);
+      }
+      if (sortBy === "name") {
+        return a.name.localeCompare(b.name);
+      }
+      const idA = Number(a.id);
+      const idB = Number(b.id);
+      if (Number.isFinite(idA) && Number.isFinite(idB)) return idA - idB;
+      return String(a.id).localeCompare(String(b.id));
+    });
 
   const loadOperationProfile = async (tenant: Tenant) => {
     setIsLoadingOperationProfile(true);
@@ -461,6 +462,7 @@ export function SuperAdminTenantsTab({
                   onChange={event => setSortBy(event.target.value)}
                   className="sa-focus-ring min-h-11 rounded-xl border border-koma-border bg-koma-input px-3 text-xs text-koma-foreground"
                 >
+                  <option value="id">ID (estável)</option>
                   <option value="attention">Atenção primeiro</option>
                   <option value="name">Nome</option>
                 </select>
@@ -501,9 +503,9 @@ export function SuperAdminTenantsTab({
                   className="sa-focus-ring min-h-11 rounded-xl border border-koma-border bg-koma-input px-3 text-xs text-koma-foreground focus:border-koma-accent focus:outline-none disabled:opacity-50"
                 >
                   <option value="ALL">Todo pagamento online</option>
-                  <option value="connected">Mercado Pago conectado</option>
-                  <option value="disconnected">Mercado Pago desconectado</option>
-                  <option value="pending">Mercado Pago pendente</option>
+                  <option value="connected">Pagamento online conectado</option>
+                  <option value="disconnected">Desconectado</option>
+                  <option value="pending">Pendente</option>
                 </select>
               </div>
             </div>
@@ -702,7 +704,12 @@ export function SuperAdminTenantsTab({
                           </td>
 
                           <td className="px-3 py-3 align-top text-right">
-                            <div className="inline-flex max-w-[230px] flex-wrap justify-end gap-1">
+                            <div
+                              className={`inline-flex max-w-[230px] flex-wrap justify-end gap-1 ${
+                                attentionLoading && sortBy === "attention" ? "pointer-events-none opacity-60" : ""
+                              }`}
+                              aria-busy={attentionLoading && sortBy === "attention"}
+                            >
                               <button
                                 type="button"
                                 onClick={() => setSelectedTenant(tenant)}
@@ -799,6 +806,15 @@ export function SuperAdminTenantsTab({
                   const operational = attentionByTenant.get(tenant.id);
                   const plan = officialPlan(tenant.plan);
                   const isSuspended = tenant.status?.toUpperCase() === "SUSPENDED";
+                  const hasNumericId = /^\d+$/.test(String(tenant.id));
+                  const billingStateLabel = tenant.billing
+                    ? ({
+                        ok: "Cobrança em dia",
+                        due_soon: "Vencimento próximo",
+                        overdue: "Fatura em atraso",
+                        restricted: "Novas vendas restritas",
+                      }[tenant.billing.status] || tenant.billing.status)
+                    : null;
                   return (
                     <article key={tenant.id} className="space-y-3 p-4 text-xs">
                       <div className="flex items-start justify-between gap-2">
@@ -834,11 +850,27 @@ export function SuperAdminTenantsTab({
                         <span className="rounded-full border border-koma-border bg-koma-raised px-2 py-0.5 font-semibold">
                           {plan?.name || tenant.plan}
                         </span>
-                        <span>{paymentStatusLabel(tenant.onlinePaymentStatus)}</span>
+                        <span>{paymentStatusLabel(tenant.onlinePaymentStatus, tenant.onlinePaymentProvider)}</span>
                         <span>· {attentionLabels[operational?.priority || "unverified"]}</span>
+                        {billingStateLabel && (
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                              tenant.billing?.status === "restricted" || tenant.billing?.status === "overdue"
+                                ? "border-koma-danger-border bg-koma-danger-bg text-koma-danger-text"
+                                : "border-koma-border bg-koma-raised text-koma-secondary"
+                            }`}
+                          >
+                            {billingStateLabel}
+                          </span>
+                        )}
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2">
+                      <div
+                        className={`grid grid-cols-2 gap-2 ${
+                          attentionLoading && sortBy === "attention" ? "pointer-events-none opacity-60" : ""
+                        }`}
+                        aria-busy={attentionLoading && sortBy === "attention"}
+                      >
                         <button
                           type="button"
                           onClick={() => setSelectedTenant(tenant)}
@@ -846,6 +878,39 @@ export function SuperAdminTenantsTab({
                         >
                           <Eye className="h-4 w-4" aria-hidden="true" />
                           Abrir 360°
+                        </button>
+                        {hasNumericId && (
+                          <button
+                            type="button"
+                            onClick={() => setPlanManagerTenant(tenant)}
+                            className="sa-btn-secondary min-h-11 text-xs"
+                          >
+                            <CreditCard className="h-4 w-4" aria-hidden="true" />
+                            Plano
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setBenefitsTenant(tenant)}
+                          className="sa-btn-secondary min-h-11 text-xs"
+                        >
+                          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+                          Módulos
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTrialTenant(tenant)}
+                          className="sa-btn-secondary min-h-11 text-xs"
+                        >
+                          <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                          + Dias
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBillingTenant(tenant)}
+                          className="sa-btn-secondary min-h-11 text-xs"
+                        >
+                          Histórico de faturas
                         </button>
                         <button
                           type="button"
