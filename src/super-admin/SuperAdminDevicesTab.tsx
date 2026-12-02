@@ -860,37 +860,37 @@ export function SuperAdminDevicesTab({
 
       {subView === "inventory" && (
         <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
+          <div className="sa-kpi-strip">
+            <div className="sa-kpi-cell">
               <span className="text-xs text-koma-muted">Registrados ativos</span>
-              <strong className="sa-tabular font-display mt-2 block text-2xl text-koma-foreground">
+              <strong className="sa-tabular font-display mt-1 block text-2xl text-koma-foreground">
                 {error || loading ? "…" : stats.registered}
               </strong>
               <span className="text-[11px] text-koma-subtle">
                 {loading ? "Atualizando filtro…" : "Vínculo ativo/pareado"}
               </span>
             </div>
-            <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
+            <div className="sa-kpi-cell">
               <span className="text-xs text-koma-muted">Online (heartbeat &le; 90s)</span>
-              <strong className="sa-tabular font-display mt-2 block text-2xl text-koma-foreground">
+              <strong className="sa-tabular font-display mt-1 block text-2xl text-koma-foreground">
                 {error || loading ? "…" : stats.online}
               </strong>
               <span className="text-[11px] text-koma-subtle">
                 {loading ? "Atualizando filtro…" : "Comunicação recente"}
               </span>
             </div>
-            <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
+            <div className="sa-kpi-cell">
               <span className="text-xs text-koma-muted">Funcionando</span>
-              <strong className="sa-tabular font-display mt-2 block text-2xl text-koma-success-text">
+              <strong className="sa-tabular font-display mt-1 block text-2xl text-koma-success-text">
                 {error || loading ? "…" : stats.working}
               </strong>
               <span className="text-[11px] text-koma-subtle">
                 {loading ? "Atualizando filtro…" : "Pronto operacionalmente"}
               </span>
             </div>
-            <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
+            <div className="sa-kpi-cell">
               <span className="text-xs text-koma-muted">Config pendente</span>
-              <strong className="sa-tabular font-display mt-2 block text-2xl text-koma-warning-text">
+              <strong className="sa-tabular font-display mt-1 block text-2xl text-koma-warning-text">
                 {error || loading ? "…" : stats.drift}
               </strong>
               <span className="text-[11px] text-koma-subtle">
@@ -899,7 +899,7 @@ export function SuperAdminDevicesTab({
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 rounded-2xl border border-koma-border bg-koma-card p-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="sa-surface flex flex-col gap-3 p-3.5 lg:flex-row lg:items-center lg:justify-between">
             <div className="relative w-full lg:w-72">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-koma-subtle" aria-hidden="true" />
               <input

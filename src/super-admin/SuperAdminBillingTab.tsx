@@ -31,16 +31,16 @@ export function SuperAdminBillingTab({
   ];
 
   return (
-    <div className="space-y-6" data-testid="superadmin-finance-hub">
-      <div className="rounded-2xl border border-koma-border bg-koma-card p-5">
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+    <div className="space-y-4" data-testid="superadmin-finance-hub">
+      <div className="sa-surface p-4">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           <div>
             <h2 className="font-display flex items-center gap-2 text-lg font-bold text-koma-foreground">
-              <ReceiptText className="h-5 w-5" style={{ color: "var(--koma-accent-text)" }} aria-hidden="true" />
+              <ReceiptText className="h-5 w-5 text-koma-accent" aria-hidden="true" />
               Financeiro KÔMA
             </h2>
-            <p className="mt-1 text-xs text-koma-muted">
-              Separação explícita entre receita/custos da empresa KÔMA, cobrança de assinaturas SaaS e pagamentos dos consumidores aos lojistas.
+            <p className="mt-0.5 text-xs text-koma-muted">
+              Receita/custos da empresa KÔMA, cobranças SaaS e pagamentos dos consumidores aos lojistas.
             </p>
           </div>
 
@@ -54,15 +54,16 @@ export function SuperAdminBillingTab({
                   type="button"
                   onClick={() => setSubTab(item.id)}
                   aria-pressed={active}
-                  className={`sa-focus-ring inline-flex min-h-11 items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
-                    active ? "" : "border-koma-border bg-koma-page text-koma-secondary hover:border-koma-border-strong hover:text-koma-foreground"
+                  className={`sa-focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors ${
+                    active
+                      ? "border-transparent"
+                      : "border-koma-border bg-koma-page text-koma-secondary hover:border-koma-border-strong hover:text-koma-foreground"
                   }`}
                   style={
                     active
                       ? {
-                          backgroundColor: "var(--koma-accent-soft)",
-                          borderColor: "var(--koma-accent-border)",
-                          color: "var(--koma-accent-text)",
+                          backgroundColor: "var(--sa-nav-active-bg)",
+                          color: "var(--sa-nav-active-text)",
                         }
                       : undefined
                   }

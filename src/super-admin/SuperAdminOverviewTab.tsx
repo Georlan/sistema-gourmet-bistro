@@ -124,16 +124,16 @@ export function SuperAdminOverviewTab({
     : null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <section
         aria-label="O que exige ação hoje"
-        className="rounded-2xl border border-koma-border bg-koma-card p-5"
+        className="sa-surface p-4"
         data-testid="overview-action-queue"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-koma-border pb-3">
           <div>
             <h2 className="font-display flex items-center gap-2 text-base font-bold text-koma-foreground">
-              <ListChecks className="h-4 w-4" style={{ color: "var(--koma-accent-text)" }} aria-hidden="true" />
+              <ListChecks className="h-4 w-4 text-koma-accent" aria-hidden="true" />
               O que exige ação hoje
             </h2>
             <p className="mt-0.5 text-xs text-koma-muted">
@@ -147,7 +147,7 @@ export function SuperAdminOverviewTab({
               type="button"
               onClick={() => setIncludeTest(prev => !prev)}
               aria-pressed={includeTest}
-              className={`sa-focus-ring min-h-10 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+              className={`sa-focus-ring min-h-10 rounded-lg border px-3 text-xs font-semibold transition-colors ${
                 includeTest
                   ? "border-koma-warning-border bg-koma-warning-bg text-koma-warning-text"
                   : "border-koma-border bg-koma-page text-koma-muted hover:text-koma-foreground"
@@ -167,38 +167,38 @@ export function SuperAdminOverviewTab({
           </div>
         </div>
 
-        <div className="mt-3">
+        <div className="mt-2">
           {queueState === "loading" ? (
-            <p role="status" className="py-4 text-xs text-koma-muted">Consultando pendências reais do dia…</p>
+            <p role="status" className="py-3 text-xs text-koma-muted">Consultando pendências reais do dia…</p>
           ) : queueState === "unavailable" ? (
-            <div className="rounded-xl border border-koma-border bg-koma-page p-4 text-xs text-koma-muted">
+            <div className="rounded-lg border border-koma-border bg-koma-page p-3 text-xs text-koma-muted">
               Fila de ações do dia indisponível no backend atual; utilize os atalhos de Suporte, Dispositivos e Financeiro abaixo.
             </div>
           ) : actionQueue.length === 0 ? (
-            <div className="rounded-xl border border-koma-success-border bg-koma-success-bg p-4 text-xs font-medium text-koma-success-text">
+            <div className="rounded-lg border border-koma-success-border bg-koma-success-bg px-3.5 py-2.5 text-xs font-medium text-koma-success-text">
               Nenhuma pendência crítica detectada na fila do dia.
             </div>
           ) : (
-            <div className="grid gap-2.5 md:grid-cols-2">
+            <div className="divide-y divide-koma-border-subtle">
               {actionQueue.slice(0, 6).map(item => (
                 <div
                   key={item.id}
-                  className={`flex items-start justify-between gap-3 rounded-xl border p-3 text-xs ${
+                  className={`flex items-center justify-between gap-3 py-2.5 pl-3 text-xs border-l-2 ${
                     item.severity === "critical"
-                      ? "border-koma-danger-border bg-koma-danger-bg"
+                      ? "border-l-rose-400"
                       : item.severity === "high"
-                        ? "border-koma-warning-border bg-koma-warning-bg"
-                        : "border-koma-border bg-koma-page"
+                        ? "border-l-amber-400"
+                        : "border-l-koma-border-strong"
                   }`}
                 >
                   <div className="min-w-0">
-                    <p className="font-bold text-koma-foreground">{item.title}</p>
-                    <p className="mt-0.5 text-koma-secondary">{item.detail}</p>
+                    <p className="font-semibold text-koma-foreground">{item.title}</p>
+                    <p className="mt-0.5 text-koma-muted">{item.detail}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => onNavigateToTab(mapQueueTarget(item))}
-                    className="sa-btn-secondary min-h-10 shrink-0 px-2.5 py-1.5 text-xs"
+                    className="sa-btn-secondary min-h-9 shrink-0 px-2.5 py-1 text-xs"
                   >
                     {(item as { actionLabel?: string }).actionLabel || item.cta_label || "Abrir"}
                   </button>
@@ -209,33 +209,33 @@ export function SuperAdminOverviewTab({
         </div>
       </section>
 
-      <section aria-label="Indicadores operacionais" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
+      <section aria-label="Indicadores operacionais" className="sa-kpi-strip">
+        <div className="sa-kpi-cell">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-koma-muted">
               {includeTest ? "Restaurantes ativos (todos)" : "Clientes reais"}
             </span>
-            <Store className="h-4 w-4" style={{ color: "var(--koma-accent-text)" }} aria-hidden="true" />
+            <Store className="h-4 w-4 text-koma-accent" aria-hidden="true" />
           </div>
-          <div className="sa-tabular font-display mt-3 text-2xl font-bold text-koma-foreground">
+          <div className="sa-tabular font-display mt-1.5 text-2xl font-bold text-koma-foreground">
             {includeTest ? (activeCount ?? "—") : (realCount ?? "—")}
           </div>
-          <p className="mt-1 text-[11px] text-koma-subtle">
+          <p className="mt-0.5 text-[11px] text-koma-subtle">
             {tenantsAvailable
               ? `${operatingRealCount ?? 0} operando de verdade · ${(realCount ?? 0) - (operatingRealCount ?? 0)} sem operação`
               : "Consultando…"}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
+        <div className="sa-kpi-cell">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-koma-muted">Pedidos no mês</span>
             <ShoppingBag className="h-4 w-4 text-koma-info-text" aria-hidden="true" />
           </div>
-          <div className="sa-tabular font-display mt-3 text-2xl font-bold text-koma-foreground">
+          <div className="sa-tabular font-display mt-1.5 text-2xl font-bold text-koma-foreground">
             {monthlyOrders !== null ? monthlyOrders : "—"}
           </div>
-          <p className="mt-1 text-[11px] text-koma-subtle">
+          <p className="mt-0.5 text-[11px] text-koma-subtle">
             {monthlyOrders !== null
               ? includeTest
                 ? "Total do mês (incluindo testes)"
@@ -247,32 +247,32 @@ export function SuperAdminOverviewTab({
         <button
           type="button"
           onClick={() => onNavigateToTab("billing")}
-          className="sa-focus-ring rounded-2xl border border-koma-border bg-koma-card p-4 text-left transition-colors hover:border-koma-border-strong"
+          className="sa-focus-ring sa-kpi-cell text-left transition-colors hover:bg-koma-raised"
         >
           <span className="text-xs font-medium text-koma-muted">Financeiro KÔMA</span>
-          <strong className="font-display mt-3 block text-xl font-bold text-koma-foreground">
+          <strong className="font-display mt-1.5 block text-lg font-bold text-koma-foreground">
             Cobranças e caixa
           </strong>
-          <span className="mt-1 block text-[11px] text-koma-subtle">
+          <span className="mt-0.5 block text-[11px] text-koma-subtle">
             Vencimentos, assinaturas e custos reais
           </span>
         </button>
 
-        <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
+        <div className="sa-kpi-cell">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-koma-muted">Pagamentos online</span>
             <CreditCard className="h-4 w-4 text-koma-subtle" aria-hidden="true" />
           </div>
-          <div className="sa-tabular font-display mt-3 text-2xl font-bold text-koma-foreground">
+          <div className="sa-tabular font-display mt-1.5 text-2xl font-bold text-koma-foreground">
             {connectedPayments !== null ? connectedPayments : "—"}
           </div>
-          <p className="mt-1 text-[11px] text-koma-subtle">
+          <p className="mt-0.5 text-[11px] text-koma-subtle">
             {connectedPayments !== null ? `${connectedPayments} loja(s) com recebedor ativo` : "Consultando…"}
           </p>
         </div>
       </section>
 
-      <section className="space-y-4 rounded-2xl border border-koma-border bg-koma-card p-5">
+      <section className="sa-surface space-y-3 p-4">
           <div className="flex flex-col justify-between gap-3 border-b border-koma-border pb-3 sm:flex-row sm:items-center">
             <div>
               <h2 className="font-display flex items-center gap-2 text-base font-bold text-koma-foreground">
