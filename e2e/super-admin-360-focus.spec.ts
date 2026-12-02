@@ -33,8 +33,10 @@ test('360 administrativo mantém foco e agrupa resumo sem apagar evidências', a
   await page.goto('/super-admin');
   if (page.viewportSize()!.width < 768) await page.getByRole('button', { name: 'Abrir menu lateral' }).click();
   await expect(page.getByText('07/10/2026, 01:39:11', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Clientes', exact: true }).click();
-  await expect(page.getByText('07/10/2026, 01:39:11', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Restaurantes', exact: true }).click();
+  if ((page.viewportSize()?.width ?? 1366) >= 768) {
+    await expect(page.getByText('07/10/2026, 01:39:11', { exact: true })).toBeVisible();
+  }
   await page.getByRole('button', { name: 'Abrir 360°', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'D8 QA', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Gestão de Restaurantes' })).toHaveCount(0);

@@ -20,7 +20,7 @@ test('liberação de homologação exige motivo, respeita duração e registra s
   await page.route('**/health/live', route => route.fulfill({ json: { status: 'ok' } }));
   await page.goto('/super-admin');
   if (page.viewportSize()!.width < 768) await page.getByRole('button', { name: 'Abrir menu lateral' }).click();
-  await page.getByRole('button', { name: 'Clientes', exact: true }).click();
+  await page.getByRole('button', { name: 'Restaurantes', exact: true }).click();
   await page.getByRole('button', { name: 'Abrir 360°', exact: true }).click();
   await page.getByRole('button', { name: 'Implantação', exact: true }).click();
   await page.getByRole('button', { name: 'Preparar liberação de teste' }).click();
@@ -116,7 +116,7 @@ test('Super Admin mobile/desktop exibe link QA, gera aceite com Pix e abre toolk
   await page.route('**/health/live', route => route.fulfill({ json: { status: 'ok' } }));
   await page.goto('/super-admin');
   if (page.viewportSize()!.width < 768) await page.getByRole('button', { name: 'Abrir menu lateral' }).click();
-  await page.getByRole('button', { name: 'Clientes', exact: true }).click();
+  await page.getByRole('button', { name: 'Restaurantes', exact: true }).click();
   await page.getByRole('button', { name: 'Abrir 360°', exact: true }).click();
   await page.getByRole('button', { name: 'Implantação', exact: true }).click();
 
@@ -142,7 +142,7 @@ test('Super Admin mobile/desktop exibe link QA, gera aceite com Pix e abre toolk
 
   await page.getByRole('button', { name: 'Links & Investigação' }).click();
   await page.getByLabel('Pesquisar deep links de suporte').fill('entrega');
-  await expect(page.getByText('https://app.komafood.com.br/?go=online_entrega')).toBeVisible();
+  await expect(page.getByText('https://app.komafood.com.br/ir/online_entrega')).toBeVisible();
   await page.getByRole('button', { name: /Iniciar investigação/i }).click();
   await expect(page.getByText('Não imprime comanda na cozinha')).toBeVisible();
   await page.getByRole('button', { name: 'Usar no diagnóstico' }).click();

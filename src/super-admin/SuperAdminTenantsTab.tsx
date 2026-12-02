@@ -46,6 +46,8 @@ interface SuperAdminTenantsTabProps {
   onOpenTeamControls: () => void;
   onOpenCatalogAssistance: () => void;
   onOpenContracts: () => void;
+  initialSelectedTenantId?: string | null;
+  onSelectTenantHandled?: () => void;
 }
 
 const OPERATION_PROFILES = [
@@ -96,6 +98,8 @@ export function SuperAdminTenantsTab({
   onOpenTeamControls,
   onOpenCatalogAssistance,
   onOpenContracts,
+  initialSelectedTenantId = null,
+  onSelectTenantHandled,
 }: SuperAdminTenantsTabProps) {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedPlan, setSelectedPlan] = useState("ALL");
@@ -106,6 +110,15 @@ export function SuperAdminTenantsTab({
   const [benefitsTenant, setBenefitsTenant] = useState<Tenant | null>(null);
   const [planManagerTenant, setPlanManagerTenant] = useState<Tenant | null>(null);
   const [trialTenant, setTrialTenant] = useState<Tenant | null>(null);
+
+  useEffect(() => {
+    if (!initialSelectedTenantId || !tenantsAvailable) return;
+    const target = tenants.find(item => String(item.id) === String(initialSelectedTenantId));
+    if (target) {
+      setSelectedTenant(target);
+      onSelectTenantHandled?.();
+    }
+  }, [initialSelectedTenantId, tenants, tenantsAvailable, onSelectTenantHandled]);
 
   useEffect(() => {
     if (shortcutOpened.current || !tenantsAvailable) return;
@@ -506,25 +519,22 @@ export function SuperAdminTenantsTab({
           </p>
 
           <div className="overflow-hidden rounded-2xl border border-koma-border bg-koma-card">
-            <div className="sa-table-region" role="region" aria-label="Lista de restaurantes" tabIndex={0}>
-              <table className="min-w-[920px] w-full text-left text-xs">
+            <div className="hidden md:block" role="region" aria-label="Lista de restaurantes">
+              <table className="w-full table-auto text-left text-xs">
                 <thead>
                   <tr className="border-b border-koma-border bg-koma-panel font-medium text-koma-muted">
-                    <th className="px-4 py-3">Estabelecimento</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Plano</th>
-                    <th className="px-4 py-3">Pagamento online</th>
-                    <th className="px-4 py-3">Cobrança KÔMA</th>
-                    <th className="px-4 py-3">Situação operacional</th>
-                    <th className="px-4 py-3">Atenção / próximo passo</th>
-                    <th className="px-4 py-3">Última atividade</th>
-                    <th className="px-4 py-3 text-right">Ações</th>
+                    <th className="px-3 py-3">Estabelecimento</th>
+                    <th className="px-3 py-3">Status & Plano</th>
+                    <th className="px-3 py-3">Pagamentos & Cobrança</th>
+                    <th className="px-3 py-3">Situação / próximo passo</th>
+                    <th className="px-3 py-3">Atividade</th>
+                    <th className="px-3 py-3 text-right">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-koma-border-subtle">
                   {!tenantsAvailable ? (
                     <tr>
-                      <td colSpan={9} className="py-12 text-center text-koma-muted">
+                      <td colSpan={6} className="py-12 text-center text-koma-muted">
                         <Store className="mx-auto mb-2 h-8 w-8 text-koma-subtle" aria-hidden="true" />
                         <div className="text-sm font-semibold text-koma-foreground">
                           Dados dos restaurantes indisponíveis
@@ -536,7 +546,7 @@ export function SuperAdminTenantsTab({
                     </tr>
                   ) : filteredTenants.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-12 text-center text-koma-muted">
+                      <td colSpan={6} className="py-12 text-center text-koma-muted">
                         Nenhum restaurante localizado.
                       </td>
                     </tr>
@@ -549,16 +559,16 @@ export function SuperAdminTenantsTab({
 
                       return (
                         <tr key={tenant.id} className="transition-colors hover:bg-koma-raised/40">
-                          <td className="px-4 py-3.5 align-top">
+                          <td className="px-3 py-3 align-top">
                             <div className="flex items-center gap-1.5 font-semibold text-koma-foreground">
                               <span>{tenant.name}</span>
                               {tenant.subdomain && (
                                 <a
-                                  href={`https://${tenant.subdomain}.komafood.com.br/`}
+                                  href={`/c/${tenant.subdomain}`}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="text-koma-subtle hover:text-koma-foreground"
-                                  title={`Abrir cardápio digital (https://${tenant.subdomain}.komafood.com.br/)`}
+                                  title={`Abrir cardápio (/c/${tenant.subdomain})`}
                                   aria-label={`Abrir cardápio de ${tenant.name}`}
                                 >
                                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -569,39 +579,43 @@ export function SuperAdminTenantsTab({
                               #{tenant.id}
                               {tenant.subdomain ? ` · ${tenant.subdomain}.komafood.com.br` : ""}
                             </div>
+                            {tenant.subdomain && (
+                              <div className="font-mono text-[10px] text-koma-subtle">
+                                /c/{tenant.subdomain}
+                              </div>
+                            )}
                           </td>
 
-                          <td className="px-4 py-3.5 align-top">
-                            <span
-                              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
-                                isSuspended
-                                  ? "border-koma-danger-border bg-koma-danger-bg text-koma-danger-text"
-                                  : "border-koma-success-border bg-koma-success-bg text-koma-success-text"
-                              }`}
-                            >
+                          <td className="px-3 py-3 align-top">
+                            <div className="flex flex-col items-start gap-1.5">
                               <span
-                                className="h-1.5 w-1.5 rounded-full"
-                                style={{ backgroundColor: "currentColor" }}
-                                aria-hidden="true"
-                              />
-                              {isSuspended
-                                ? "Suspenso"
-                                : tenant.status === "ACTIVE"
-                                  ? "Ativo"
-                                  : tenant.status === "PENDING"
-                                    ? "Pendente"
-                                    : tenant.status || "Não verificado"}
-                            </span>
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                                  isSuspended
+                                    ? "border-koma-danger-border bg-koma-danger-bg text-koma-danger-text"
+                                    : "border-koma-success-border bg-koma-success-bg text-koma-success-text"
+                                }`}
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full"
+                                  style={{ backgroundColor: "currentColor" }}
+                                  aria-hidden="true"
+                                />
+                                {isSuspended
+                                  ? "Suspenso"
+                                  : tenant.status === "ACTIVE"
+                                    ? "Ativo"
+                                    : tenant.status === "PENDING"
+                                      ? "Pendente"
+                                      : tenant.status || "Não verificado"}
+                              </span>
+                              <span className="inline-flex rounded-full border border-koma-border bg-koma-raised px-2.5 py-0.5 text-[11px] font-semibold text-koma-secondary">
+                                {plan?.name || tenant.plan || "Não disponível"}
+                              </span>
+                            </div>
                           </td>
 
-                          <td className="px-4 py-3.5 align-top">
-                            <span className="inline-flex rounded-full border border-koma-border bg-koma-raised px-2.5 py-0.5 text-[11px] font-semibold text-koma-secondary">
-                              {plan?.name || tenant.plan || "Não disponível"}
-                            </span>
-                          </td>
-
-                          <td className="px-4 py-3.5 align-top">
-                            <span
+                          <td className="px-3 py-3 align-top text-koma-secondary">
+                            <div
                               className={
                                 tenant.onlinePaymentStatus === "connected"
                                   ? "font-medium text-koma-success-text"
@@ -611,12 +625,9 @@ export function SuperAdminTenantsTab({
                               }
                             >
                               {paymentStatusLabel(tenant.onlinePaymentStatus)}
-                            </span>
-                          </td>
-
-                          <td className="px-4 py-3.5 align-top text-koma-secondary">
+                            </div>
                             {tenant.billing ? (
-                              <>
+                              <div className="mt-1">
                                 <strong className="text-koma-foreground">
                                   {(
                                     {
@@ -628,38 +639,34 @@ export function SuperAdminTenantsTab({
                                     } as Record<string, string>
                                   )[tenant.billing.status] || tenant.billing.status}
                                 </strong>
-                                <p className="mt-1 text-[10px] text-koma-muted">
+                                <p className="mt-0.5 text-[10px] text-koma-muted">
                                   Assinatura: {tenant.billing.subscription_status}
                                   {tenant.billing.subscription_due_at
                                     ? ` · ${new Date(tenant.billing.subscription_due_at).toLocaleDateString("pt-BR")}`
                                     : ""}
                                 </p>
                                 {tenant.billing.open_count > 0 && (
-                                  <p className="sa-tabular mt-1 text-xs">
+                                  <p className="sa-tabular mt-0.5 text-[11px]">
                                     {Number(tenant.billing.open_total).toLocaleString("pt-BR", {
                                       style: "currency",
                                       currency: "BRL",
-                                    })}{" "}
-                                    ·{" "}
-                                    {tenant.billing.due_at
-                                      ? new Date(tenant.billing.due_at).toLocaleDateString("pt-BR")
-                                      : "Vencimento não definido"}
+                                    })}
                                   </p>
                                 )}
-                              </>
+                              </div>
                             ) : (
-                              "Não verificado"
+                              <p className="mt-1 text-[10px] text-koma-muted">Cobrança não verificada</p>
                             )}
                             <button
                               type="button"
-                              className="mt-1.5 block min-h-9 text-xs font-semibold text-koma-secondary underline hover:text-koma-foreground"
+                              className="mt-1 block min-h-8 text-[11px] font-semibold text-koma-secondary underline hover:text-koma-foreground"
                               onClick={() => setBillingTenant(tenant)}
                             >
                               Histórico de faturas
                             </button>
                           </td>
 
-                          <td className="px-4 py-3.5 align-top">
+                          <td className="max-w-[220px] px-3 py-3 align-top text-koma-secondary">
                             <strong
                               className={
                                 operational?.priority === "critical"
@@ -671,53 +678,35 @@ export function SuperAdminTenantsTab({
                             >
                               {attentionLabels[operational?.priority || "unverified"]}
                             </strong>
-                            {!!operational?.unavailable_sources.length && (
-                              <p className="mt-1 text-[10px] text-koma-warning-text">
-                                Fonte indisponível: {operational.unavailable_sources.join(", ")}
+                            {operational?.primary_incident ? (
+                              <p className="mt-1 text-[11px] text-koma-muted">
+                                {operational.primary_incident.title} — {operational.primary_incident.recommended_action}
+                              </p>
+                            ) : operational?.blockers.length ? (
+                              <p className="mt-1 text-[11px] text-koma-muted">
+                                {operational.blockers
+                                  .map(code => READINESS_BLOCKER_LABELS[code] || code.replaceAll("_", " "))
+                                  .join(" · ")}
+                              </p>
+                            ) : (
+                              <p className="mt-1 text-[11px] text-koma-subtle">
+                                {operational?.priority === "no_attention"
+                                  ? "Sem pendências detectadas."
+                                  : "Abra o 360° para detalhes."}
                               </p>
                             )}
                           </td>
 
-                          <td className="max-w-xs px-4 py-3.5 align-top text-koma-secondary">
-                            {operational?.primary_incident ? (
-                              <>
-                                <p>{operational.primary_incident.title}</p>
-                                <p className="mt-1 text-[10px] text-koma-muted">
-                                  {operational.primary_incident.id} · detectado{" "}
-                                  {formatActivity(operational.primary_incident.detected_at)}
-                                </p>
-                                <p className="mt-1">{operational.primary_incident.recommended_action}</p>
-                              </>
-                            ) : operational?.blockers.length ? (
-                              <>
-                                <p>
-                                  {operational.blockers
-                                    .map(code => READINESS_BLOCKER_LABELS[code] || code.replaceAll("_", " "))
-                                    .join(" · ")}
-                                </p>
-                                <p className="mt-1 text-[10px] text-koma-muted">
-                                  {operational.blockers.includes("trial")
-                                    ? "KÔMA: revisar liberação no 360°"
-                                    : "Cliente / KÔMA: abrir implantação no 360°"}
-                                </p>
-                              </>
-                            ) : operational?.priority === "no_attention" ? (
-                              "Sem blocker ou incidente nas fontes consultadas."
-                            ) : (
-                              "Abra o 360° para consultar as fontes disponíveis."
-                            )}
-                          </td>
-
-                          <td className="px-4 py-3.5 align-top text-koma-muted">
+                          <td className="px-3 py-3 align-top text-[11px] text-koma-muted">
                             {formatActivity(tenant.lastActivity)}
                           </td>
 
-                          <td className="px-4 py-3.5 align-top text-right">
-                            <div className="inline-flex flex-wrap justify-end gap-1.5">
+                          <td className="px-3 py-3 align-top text-right">
+                            <div className="inline-flex max-w-[230px] flex-wrap justify-end gap-1">
                               <button
                                 type="button"
                                 onClick={() => setSelectedTenant(tenant)}
-                                className="sa-btn-primary min-h-10 px-3 py-1.5 text-xs"
+                                className="sa-btn-primary min-h-10 px-2.5 py-1.5 text-xs"
                                 title="Abrir ficha operacional completa"
                               >
                                 <Eye className="h-3.5 w-3.5" aria-hidden="true" />
@@ -728,8 +717,8 @@ export function SuperAdminTenantsTab({
                                 <button
                                   type="button"
                                   onClick={() => setPlanManagerTenant(tenant)}
-                                  className="sa-btn-secondary min-h-10 px-2.5 py-1.5 text-xs"
-                                  title="Mudar plano, vencimento, dia âncora e bloqueio por inadimplência"
+                                  className="sa-btn-secondary min-h-10 px-2 py-1.5 text-xs"
+                                  title="Mudar plano, vencimento e bloqueio"
                                 >
                                   <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
                                   Plano
@@ -739,7 +728,7 @@ export function SuperAdminTenantsTab({
                               <button
                                 type="button"
                                 onClick={() => setBenefitsTenant(tenant)}
-                                className="sa-btn-secondary min-h-10 px-2.5 py-1.5 text-xs"
+                                className="sa-btn-secondary min-h-10 px-2 py-1.5 text-xs"
                                 title="Dar ou bloquear módulos por restaurante"
                               >
                                 <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
@@ -749,7 +738,7 @@ export function SuperAdminTenantsTab({
                               <button
                                 type="button"
                                 onClick={() => setTrialTenant(tenant)}
-                                className="sa-btn-secondary min-h-10 px-2.5 py-1.5 text-xs"
+                                className="sa-btn-secondary min-h-10 px-2 py-1.5 text-xs"
                                 title="Liberar mais dias de trial ou cortesia"
                               >
                                 <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
@@ -761,8 +750,8 @@ export function SuperAdminTenantsTab({
                                 onClick={() => openStatusModal(tenant)}
                                 className={
                                   isSuspended
-                                    ? "sa-btn-secondary min-h-10 border-koma-success-border bg-koma-success-bg px-2.5 py-1.5 text-xs text-koma-success-text"
-                                    : "sa-btn-danger min-h-10 px-2.5 py-1.5 text-xs"
+                                    ? "sa-btn-secondary min-h-10 border-koma-success-border bg-koma-success-bg px-2 py-1.5 text-xs text-koma-success-text"
+                                    : "sa-btn-danger min-h-10 px-2 py-1.5 text-xs"
                                 }
                                 title={isSuspended ? "Ativar operação do restaurante" : "Travar operação do restaurante"}
                               >
@@ -780,7 +769,7 @@ export function SuperAdminTenantsTab({
                               <button
                                 type="button"
                                 onClick={() => openSupportModal(tenant)}
-                                className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-2.5 py-1.5 text-xs font-bold text-koma-warning-text transition-colors"
+                                className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-2 py-1.5 text-xs font-bold text-koma-warning-text transition-colors"
                                 title="Acessar estabelecimento em Modo Suporte auditado"
                               >
                                 <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
@@ -794,6 +783,90 @@ export function SuperAdminTenantsTab({
                   )}
                 </tbody>
               </table>
+            </div>
+
+            <div className="divide-y divide-koma-border-subtle md:hidden" aria-label="Lista de restaurantes mobile">
+              {!tenantsAvailable ? (
+                <div className="p-8 text-center text-xs text-koma-muted">
+                  Dados dos restaurantes indisponíveis.
+                </div>
+              ) : filteredTenants.length === 0 ? (
+                <div className="p-8 text-center text-xs text-koma-muted">
+                  Nenhum restaurante localizado.
+                </div>
+              ) : (
+                filteredTenants.map(tenant => {
+                  const operational = attentionByTenant.get(tenant.id);
+                  const plan = officialPlan(tenant.plan);
+                  const isSuspended = tenant.status?.toUpperCase() === "SUSPENDED";
+                  return (
+                    <article key={tenant.id} className="space-y-3 p-4 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="truncate text-sm font-bold text-koma-foreground">{tenant.name}</h3>
+                          <p className="sa-tabular truncate font-mono text-[11px] text-koma-muted">
+                            #{tenant.id} {tenant.subdomain ? `· ${tenant.subdomain}.komafood.com.br` : ""}
+                          </p>
+                          {tenant.subdomain && (
+                            <a
+                              href={`/c/${tenant.subdomain}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mt-0.5 inline-flex items-center gap-1 font-mono text-[11px] underline"
+                              style={{ color: "var(--koma-accent-text)" }}
+                            >
+                              /c/{tenant.subdomain} <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                            </a>
+                          )}
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                            isSuspended
+                              ? "border-koma-danger-border bg-koma-danger-bg text-koma-danger-text"
+                              : "border-koma-success-border bg-koma-success-bg text-koma-success-text"
+                          }`}
+                        >
+                          {isSuspended ? "Suspenso" : tenant.status === "ACTIVE" ? "Ativo" : tenant.status}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-koma-secondary">
+                        <span className="rounded-full border border-koma-border bg-koma-raised px-2 py-0.5 font-semibold">
+                          {plan?.name || tenant.plan}
+                        </span>
+                        <span>{paymentStatusLabel(tenant.onlinePaymentStatus)}</span>
+                        <span>· {attentionLabels[operational?.priority || "unverified"]}</span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedTenant(tenant)}
+                          className="sa-btn-primary col-span-2 min-h-11 text-xs"
+                        >
+                          <Eye className="h-4 w-4" aria-hidden="true" />
+                          Abrir 360°
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openSupportModal(tenant)}
+                          className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-3 text-xs font-bold text-koma-warning-text"
+                        >
+                          <Headphones className="h-4 w-4" aria-hidden="true" />
+                          Suporte
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openStatusModal(tenant)}
+                          className={isSuspended ? "sa-btn-secondary min-h-11 text-xs" : "sa-btn-danger min-h-11 text-xs"}
+                        >
+                          {isSuspended ? "Ativar" : "Travar"}
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
             </div>
           </div>
         </>

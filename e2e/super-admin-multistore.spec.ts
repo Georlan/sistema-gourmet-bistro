@@ -35,7 +35,7 @@ test('SuperAdmin cadastra rede e autoriza contas de ida e volta com motivo', asy
   await page.route('**/health/live', route => route.fulfill({ json: { status: 'ok' } }));
   await page.goto('/super-admin');
   if (page.viewportSize()!.width < 768) await page.getByRole('button', { name: 'Abrir menu lateral' }).click();
-  await page.getByRole('button', { name: 'Clientes', exact: true }).click();
+  await page.getByRole('button', { name: 'Restaurantes', exact: true }).click();
   await page.getByRole('button', { name: 'Abrir 360°', exact: true }).click();
   await page.getByRole('button', { name: 'Equipe', exact: true }).click();
   const section = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Rede e unidades autorizadas' }) });

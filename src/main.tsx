@@ -91,6 +91,7 @@ function isLocalOperationalTestRoute(): boolean {
 }
 
 function isCanonicalOperationalEntryRoute(): boolean {
+  if (window.location.pathname.startsWith("/super-admin")) return false;
   const localOperationalTestRoute = isLocalOperationalTestRoute();
   if (!isOperationalAppHost() && !localOperationalTestRoute) return false;
 
@@ -260,6 +261,7 @@ if (import.meta.env.VITE_KOMA_BROWSER_SESSION_PILOT === '1'
 if (
   isUnifiedOperationalRoute
   && isOperationalAppHost()
+  && !pathname.startsWith("/super-admin")
   && (window.location.pathname !== "/" || window.location.search || window.location.hash)
 ) {
   if (isContextualSupportPath(pathname)) {

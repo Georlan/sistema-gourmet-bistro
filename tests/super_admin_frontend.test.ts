@@ -186,3 +186,19 @@ test("editar credenciais remove erro de login obsoleto antes de uma nova tentati
   assert.match(source, /onChange=\{event => updateUsername\(event\.target\.value\)\}/);
   assert.match(source, /onChange=\{event => updatePassword\(event\.target\.value\)\}/);
 });
+
+
+test("409 preserva a prévia assinada para uma nova confirmação explícita", async () => {
+  api.setSuperAdminToken("valid-token");
+  const preview = { impact_confirmation_token: "new-preview", preview_expires_at: "2030-01-01T00:00:00Z" };
+  globalThis.fetch = async () => new Response(JSON.stringify({ detail: {
+    code: "impact_confirmation_expired", message: "Gere uma nova prévia", impact_preview: preview,
+  } }), { status: 409, headers: { "Content-Type": "application/json" } });
+  await assert.rejects(api.superAdminFetch("/api/super-admin/devices/900/qa/commands"), (error: unknown) => {
+    assert.ok(error instanceof api.SuperAdminApiError);
+    assert.equal(error.status, 409);
+    assert.match(error.message, /nova prévia/);
+    assert.deepEqual((error.detail as { impact_preview: unknown }).impact_preview, preview);
+    return true;
+  });
+});

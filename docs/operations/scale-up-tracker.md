@@ -169,3 +169,55 @@ repasse, boleto, cartão ou Pix Automático.
 5. **Ativação comercial autônoma & documentação consolidada:**
    - Configurada liberação autônoma em produção (`KOMA_SAAS_MANUAL_RELEASE_REQUIRED=false`), mantendo Super Admin para exceções e preservando condições `Founders` (`R$ 79,90`).
    - Guia completo de operação + Blueprint Pizzaria em [`docs/operations/agent-operations-guide.md`](./agent-operations-guide.md) e Diagnóstico CTO + FinOps + Android consolidado em [`docs/operations/scale-up-architecture-and-cto-diagnosis.md`](./scale-up-architecture-and-cto-diagnosis.md).
+
+---
+
+## Missão KÔMA CENTRAL (02/12/2026 — Evidências em Bancada / Simulação, Pré-PR)
+
+- **Estado de entrega:** consolidado no branch `feat/koma-central-qa` (aguardando PR e checks obrigatórios de CI; não publicado em produção; tenant ID 6 não tocado).
+- **Arquitetura & Segurança entregues e verificadas em bancada:**
+  - Schema `20261202central1` com `ENABLE` + `FORCE ROW LEVEL SECURITY` em `managed_devices`, `remote_device_commands` e `super_admin_incident_states`, mais `super_admin_operators` e `device_app_releases`.
+  - RBAC de 6 papéis (`founder`, `engineering`, `support`, `finance`, `commercial`, `ai_agent`) com confirmação obrigatória de impacto (`dry_run` + `confirm_impact`) e auditoria em `SuperAdminAuditLog`.
+  - Motor de comandos remotos (`remote_command_engine.py`) em catálogo fechado tipado (HMAC-SHA256 + `nonce` + TTL + bloqueio de v1 incompatível sem corromper `PrintJob`), ponte v2 em `print_agents.py`, heartbeat em `smartpos.py` e cliente `print-agent/remote_commands.py` (allowlist HTTPS + SHA-256 + sanitização de logs sem shell/eval).
+  - Central de Suporte (agrupamento de incidentes, `ack` vs `resolve` com evidência >= 10 chars, 9 playbooks fechados, rebaixamento de agentes não primários >7d para `LOW`), 5 relatórios canônicos com `value: null`/`dataQuality: "unavailable"` (nunca `0`) e CSV seguro contra CSV injection, separação financeira dos 3 domínios, fix das contradições Asaas/onboarding e nova UI de 8 áreas em `src/super-admin/`.
+- **Bateria executada no branch integrado `feat/koma-central-qa`:**
+  - **PG17 Docker efêmero (`worker_test` sem bypassrls):** `alembic upgrade head -> downgrade -1 -> upgrade head` (`20261202central1`), `test_central_control_rls_postgres.py` (`2/2`), `test_super_admin_incidents_postgres.py` (`1/1`), `test_security_rls_postgres.py` (`1/1`), `test_koma_central_e2e_scenarios.py` (`11/11` cobrindo os 14 cenários).
+  - **SQLite:** `255 passed, 1 skipped` (PG17-only) + `167 passed` (`test_print_agents.py` + `test_smartpos*.py`).
+  - **Frontend & Browser (com APIs simuladas):** `npm run lint`, `npm run test:unit` (`1557/1557`), `npm run build`, `npm run audit:perf`, `npm run audit:light` e `playwright test e2e/super-admin*.spec.ts` (`34/34` em `mobile-390` e `desktop-1366`, temas claro/escuro, sem overflow horizontal).
+- **Limitações físicas explícitas (não homologado em hardware real):**
+  - Módulos Kotlin (`print-android/` e `smartpos-android/`) não compilados localmente neste container por ausência de Gradle/Android SDK; dependem do workflow Gradle no CI e de teste físico em aparelho real.
+  - SmartPOS (PagBank A930/GPOS700/adquirentes) permanece restrito ao SDK de pagamento/impressão local e às lojas fechadas da adquirente (sem instalação silenciosa ou controle de SO pelo KÔMA).
+  - Android comum exige confirmação local do operador para instalação/atualização de APK (`requires_local_confirmation`).
+  - Atualização autônoma Windows/Linux via `print-agent` e impressão térmica física pós-comando remoto ainda exigem prova em bancada física antes de marcar homologação operacional.
+
+
+## KÔMA Central — retomada de 02/12/2026
+
+Entrega dos PRs #1628/#1629 recupera `df680c6d`, preservando #1630. Backend
+candidato `19641314`: permissões aplicadas às rotas legadas, confirmação assinada
+vinculada a estado, concorrência ACK/cancelamento, journal durável e substituição
+pela autoridade canônica da impressão. A interface de oito áreas sincroniza
+prévia, token, idempotência, expiração, negativas e ação dedicada de revogação.
+
+Validação local da retomada: 425 testes backend aprovados (1 PG ignorado nessa
+rodada SQLite e exercitado separadamente), 45 regressões finais de impacto e
+playbooks, 252 Print Agent aprovados com 29 dependentes de plataforma ignorados,
+1.564 unitários frontend, lint/build/audit:perf/audit:light e 40 cenários
+Playwright desktop 1366/mobile 390 em claro/escuro com APIs simuladas. PostgreSQL
+17 temporário: migration upgrade/downgrade/upgrade, RLS e disputa ACK/cancelamento
+(4 testes), incidentes/segurança/14 cenários (13 testes) aprovados. Stress SmartPOS
+(5) e billing (4) aprovados isoladamente: fixtures antigas removem schema SQLite.
+O container temporário foi removido.
+
+Não aumentar percentuais de homologação. Impressão física USB/Bluetooth,
+pacotes instalados Windows/Linux, APKs em aparelhos reais e distribuição por
+adquirente continuam pendentes. Worker sem instalador autônomo; staging não é
+instalação e limpeza não prova rollback. Fila genérica e playbook alternativo
+não revogam vínculo: usar ação dedicada com permissão e prévia assinada.
+Nenhuma escrita em produção ou teste no ID 6 durante essa validação.
+
+A [matriz de dispositivos](../engineering/remote-device-management-matrix.md)
+detalha comandos disponíveis/bloqueados e fontes oficiais PagBank, Stone e Cielo.
+Contas individuais e MCP de leitura têm contratos preparados, sem criar
+credenciais, ativar mensagens Slack ou declarar novas ferramentas publicadas.
+Merge, migration e SHA servido são evidências separadas; consultar PRs e deploy.

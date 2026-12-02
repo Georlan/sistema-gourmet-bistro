@@ -144,7 +144,6 @@ export function SuperAdminFinance({ tenants = [] }: { tenants?: Tenant[] }) {
       });
       setSaved(true);
       setReason('');
-      setRefresh((value) => value + 1);
     } catch (err) {
       setError(superAdminErrorMessage(err));
     } finally {
@@ -207,9 +206,9 @@ export function SuperAdminFinance({ tenants = [] }: { tenants?: Tenant[] }) {
               ['Em aberto na competência', formatCurrency(Number(data.outstanding))],
               ['Custos informados', formatCurrency(Number(data.known_costs))],
               ['Resultado registrado', data.recorded_result === null ? 'Custos incompletos' : formatCurrency(Number(data.recorded_result))],
-              ['Margem de contribuição', data.contribution_margin == null ? 'Custos variáveis incompletos' : formatCurrency(Number(data.contribution_margin))],
+              ['Margem de contribuição', data.contribution_margin == null ? 'Custos variáveis pendentes' : formatCurrency(Number(data.contribution_margin))],
               ['ARPA (pagantes)', data.arpa == null ? 'Sem pagantes ativos' : formatCurrency(Number(data.arpa))],
-              ['Ponto de equilíbrio', data.break_even_tenants == null ? 'Custos incompletos' : `${data.break_even_tenants} restaurantes`],
+              ['Ponto de equilíbrio', data.break_even_tenants == null ? 'Base de custos pendente' : `${data.break_even_tenants} restaurantes`],
             ].map(([label, value]) => (
               <div key={label} className="rounded-lg border border-koma-border bg-koma-page p-4">
                 <p className="text-xs text-koma-muted">{label}</p>

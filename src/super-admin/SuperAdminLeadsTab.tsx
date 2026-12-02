@@ -66,12 +66,12 @@ const STATUS_LABELS: Record<LeadStatus, string> = {
 };
 
 const STATUS_STYLES: Record<LeadStatus, string> = {
-  new: "border-sky-700/50 bg-sky-950/40 text-sky-300",
-  contacted: "border-amber-700/50 bg-amber-950/40 text-amber-300",
-  qualified: "border-violet-700/50 bg-violet-950/40 text-violet-300",
-  demo_scheduled: "border-cyan-700/50 bg-cyan-950/40 text-cyan-300",
-  converted: "border-emerald-700/50 bg-emerald-950/40 text-emerald-300",
-  lost: "border-zinc-700 bg-zinc-900 text-zinc-400",
+  new: "border-koma-info-border bg-koma-info-bg text-koma-info-text",
+  contacted: "border-koma-warning-border bg-koma-warning-bg text-koma-warning-text",
+  qualified: "border-koma-border bg-koma-raised text-koma-foreground",
+  demo_scheduled: "border-koma-info-border bg-koma-info-bg text-koma-info-text",
+  converted: "border-koma-success-border bg-koma-success-bg text-koma-success-text",
+  lost: "border-koma-border bg-koma-page text-koma-muted",
 };
 
 const EMPTY_STATS: LeadStats = {
@@ -123,7 +123,7 @@ export function SuperAdminLeadsTab() {
   const [acquisition, setAcquisition] = useState<Record<string, number>>({});
   const [stats, setStats] = useState<LeadStats>(EMPTY_STATS);
   const [events, setEvents] = useState<LeadsResponse["events"]>([]);
-  const [eventFilter, setEventFilter] = useState("ceara-tech-summit-2026");
+  const [eventFilter, setEventFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<LeadStatus | "all">("all");
   const [searchText, setSearchText] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -419,9 +419,9 @@ export function SuperAdminLeadsTab() {
       </div>
 
       {draft && selectedLead && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Detalhes do lead">
-          <div className="h-full w-full max-w-xl overflow-y-auto border-l border-zinc-800 bg-koma-page shadow-2xl">
-            <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-zinc-800 bg-koma-page/95 px-5 py-4 backdrop-blur">
+        <div className="fixed inset-0 z-50 flex justify-end bg-koma-overlay" role="dialog" aria-modal="true" aria-label="Detalhes do lead">
+          <div className="h-full w-full max-w-xl overflow-y-auto border-l border-koma-border bg-koma-page shadow-2xl">
+            <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-koma-border bg-koma-page px-5 py-4">
               <div>
                 <p className="text-[10px] font-black uppercase tracking-[0.18em] text-[#00b894]">Lead #{draft.id}</p>
                 <h3 className="mt-1 text-xl font-black text-koma-foreground">{draft.nome}</h3>

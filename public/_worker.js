@@ -140,6 +140,18 @@ export function createSeoWorker(securityHeaders = {}, apiBaseUrl = PUBLIC_API_BA
           ...securityHeaders, Location: url.href, 'Cache-Control': 'no-store',
         } });
       }
+      if ((request.method === 'GET' || request.method === 'HEAD')
+        && (url.hostname === 'app.komafood.com.br' || BRAND_HOSTS.has(url.hostname))
+        && (url.pathname === '/super-admin' || url.pathname.startsWith('/super-admin/'))) {
+        const centralTarget = new URL('https://central.komafood.com.br/');
+        const tenantParam = url.searchParams.get('tenant');
+        const financeParam = url.searchParams.get('finance');
+        if (tenantParam) centralTarget.searchParams.set('tenant', tenantParam);
+        if (financeParam) centralTarget.searchParams.set('finance', financeParam);
+        return new Response(null, { status: 308, headers: {
+          ...securityHeaders, Location: centralTarget.href, 'Cache-Control': 'no-store',
+        } });
+      }
       if (url.pathname.startsWith('/assets/')) return serveAsset({ next: () => env.ASSETS.fetch(request) });
       const brandHost = BRAND_HOSTS.has(url.hostname);
       const privateHost = PRIVATE_HOSTS.has(url.hostname) || url.hostname.endsWith('.pages.dev');

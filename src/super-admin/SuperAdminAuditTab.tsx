@@ -114,15 +114,14 @@ export function SuperAdminAuditTab({ tenantId }: { tenantId?: string }) {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="bg-koma-card border border-[#1e293b] rounded-xl p-5 shadow-sm space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="space-y-4 rounded-2xl border border-koma-border bg-koma-card p-5">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <h2 className="text-lg font-bold text-koma-foreground flex items-center gap-2">
-              <History className="w-5 h-5 text-[#00b894]" />
+            <h2 className="font-display flex items-center gap-2 text-lg font-bold text-koma-foreground">
+              <History className="h-5 w-5" style={{ color: "var(--koma-accent-text)" }} aria-hidden="true" />
               Trilha de Auditoria Persistente
             </h2>
-            <p className="text-xs text-koma-muted mt-0.5">
+            <p className="mt-0.5 text-xs text-koma-muted">
               {tenantId ? `Histórico administrativo do tenant #${tenantId}` : "Intervenções administrativas de todos os tenants"}
             </p>
           </div>
@@ -131,7 +130,7 @@ export function SuperAdminAuditTab({ tenantId }: { tenantId?: string }) {
             <select
               value={actionFilter}
               onChange={e => setActionFilter(e.target.value)}
-              className="bg-koma-page border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-koma-foreground focus:outline-none focus:border-[#00b894]"
+              className="sa-focus-ring rounded-xl border border-koma-border bg-koma-input px-2.5 text-xs text-koma-foreground"
             >
               <option value="ALL">Todas as Ações</option>
               {actionOptions.map(action => (
@@ -143,52 +142,51 @@ export function SuperAdminAuditTab({ tenantId }: { tenantId?: string }) {
               type="button"
               onClick={fetchAuditLogs}
               disabled={isLoading}
-              className="p-2 bg-koma-page border border-zinc-800 hover:border-zinc-700 rounded-lg text-koma-secondary hover:text-koma-foreground transition-colors disabled:opacity-50 cursor-pointer"
+              className="sa-btn-secondary min-w-11 px-2.5"
               title="Atualizar trilha de auditoria"
             >
-              <RefreshCw className={`w-4 h-4 ${isLoading ? "animate-spin" : ""}`} />
+              <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} aria-hidden="true" />
             </button>
           </div>
         </div>
 
         <div className="flex flex-wrap items-end gap-3">
           <label className="text-xs text-koma-muted">Buscar ID, ator, motivo ou alteração
-            <input value={search} onChange={e => setSearch(e.target.value)} type="search" className="mt-1 block rounded-lg border border-zinc-800 bg-koma-page px-3 py-2 text-koma-foreground" />
+            <input value={search} onChange={e => setSearch(e.target.value)} type="search" className="sa-focus-ring mt-1 block min-h-11 rounded-xl border border-koma-border bg-koma-input px-3 text-koma-foreground" />
           </label>
           {!tenantId && <label className="text-xs text-koma-muted">Restaurante
-            <select value={tenantFilter} onChange={e => setTenantFilter(e.target.value)} className="mt-1 block rounded-lg border border-zinc-800 bg-koma-page px-3 py-2 text-koma-foreground">
+            <select value={tenantFilter} onChange={e => setTenantFilter(e.target.value)} className="sa-focus-ring mt-1 block rounded-xl border border-koma-border bg-koma-input px-3 text-koma-foreground">
               <option value="ALL">Todos os restaurantes</option>
               {tenantOptions.map(([id, name]) => <option key={id} value={id}>#{id} — {name}</option>)}
             </select>
           </label>}
           <label className="text-xs text-koma-muted">Ator
-            <select value={actorFilter} onChange={e => setActorFilter(e.target.value)} className="mt-1 block rounded-lg border border-zinc-800 bg-koma-page px-3 py-2 text-koma-foreground">
+            <select value={actorFilter} onChange={e => setActorFilter(e.target.value)} className="sa-focus-ring mt-1 block rounded-xl border border-koma-border bg-koma-input px-3 text-koma-foreground">
               <option value="ALL">Todos os atores</option>
               {actorOptions.map(actor => <option key={actor} value={actor}>{actor}</option>)}
             </select>
           </label>
           <label className="text-xs text-koma-muted">De
-            <input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className="mt-1 block rounded-lg border border-zinc-800 bg-koma-page px-3 py-2 text-koma-foreground" />
+            <input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className="sa-focus-ring mt-1 block min-h-11 rounded-xl border border-koma-border bg-koma-input px-3 text-koma-foreground" />
           </label>
           <label className="text-xs text-koma-muted">Até
-            <input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className="mt-1 block rounded-lg border border-zinc-800 bg-koma-page px-3 py-2 text-koma-foreground" />
+            <input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className="sa-focus-ring mt-1 block min-h-11 rounded-xl border border-koma-border bg-koma-input px-3 text-koma-foreground" />
           </label>
-          <button type="button" onClick={() => { setSearch(""); setTenantFilter("ALL"); setActorFilter("ALL"); setActionFilter("ALL"); setFromDate(""); setToDate(""); }} className="rounded-lg border border-zinc-800 px-3 py-2 text-xs text-koma-secondary">Limpar filtros</button>
+          <button type="button" onClick={() => { setSearch(""); setTenantFilter("ALL"); setActorFilter("ALL"); setActionFilter("ALL"); setFromDate(""); setToDate(""); }} className="sa-btn-secondary min-h-11 px-3 text-xs">Limpar filtros</button>
         </div>
         <p className="text-[11px] text-koma-muted">
           {filteredLogs.length} de {auditLogs.length} registros retornados. {tenantId ? "Até 100 ações recentes deste tenant." : "Até 200 ações recentes da plataforma, com limite de 100 por tenant."} Os filtros pesquisam somente esta janela; eventos mais antigos podem existir.
         </p>
 
         {error && (
-          <div className="p-3 bg-rose-950/40 border border-rose-800/50 rounded-lg text-rose-300 text-xs flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
+          <div className="flex items-center gap-2 rounded-xl border border-koma-danger-border bg-koma-danger-bg p-3 text-xs text-koma-danger-text" role="alert">
+            <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{error}</span>
           </div>
         )}
       </div>
 
-      {/* Logs Table / List */}
-      <div className="bg-koma-card border border-[#1e293b] rounded-xl p-5 shadow-sm">
+      <div className="rounded-2xl border border-koma-border bg-koma-card p-5">
         {filteredLogs.length === 0 ? (
           <div className="py-12 text-center space-y-2">
             {error ? (

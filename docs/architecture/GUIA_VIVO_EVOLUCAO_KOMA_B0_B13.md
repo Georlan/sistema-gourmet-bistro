@@ -708,4 +708,44 @@ nos dois estados do corte, com preservação da contratação publicada antes de
 
 - **01/12/2026 (Wave A integrada `94108215` + Wave B Super Admin Billing Manager `20261201submgr`):** PR `#1584` integrado à `main` (`94108215`), Railway e Cloudflare Pages implantados, Supabase em `20261201billrefund` com RLS/FORCE RLS e 13 variáveis de dark launch aplicadas no Railway (`KOMA_SAAS_BILLING_PROVIDER=asaas`, flags desligadas/allowlists vazias; ID 6 e ID 7 preservados intactos). Na Wave B, adicionado gerenciamento completo de assinaturas no Super Admin (`saas_subscription_admin.py`, rotas `/api/super-admin/billing/restaurants/{id}/*`, `SuperAdminSubscriptionManagerModal.tsx`, migração aditiva `20261201submgr` com `onboarding_completed_at`, `first_charge_eligible_at`, `billing_due_day`, `payment_term_days`, `next_emission_at`, `grace_days`, sincronização fail-closed `PUT /payments/{id}`, cancelamento de fatura não paga via `DELETE /payments/{id}`) e linha do tempo ampliada em `Meu Plano` (`SubscriptionControl.tsx`). Permanecem abertos até ação humana: 1 execução controlada `[run-bill02-debit]` no Sandbox (requer Token SMS para concluir `04.12B`–`05.11` e `15.11`), login/KYC/chave Pix/tarifas na conta Asaas de Produção, segredos de produção no Railway, decisão jurídica/contábil da Legal 3.8 (`#1602`) e piloto autorizado.
 
+- **02/12/2026 (Missão KÔMA CENTRAL — branch integrada `feat/koma-central-qa`, validação em código/SQLite/PG17/Playwright; SEM homologação física):**
+  - **Escopo implementado na branch de integração anterior (publicação exige evidência própria):** migration `20261202central1` (`managed_devices`, `remote_device_commands`, `super_admin_incident_states`, `super_admin_operators`, `device_app_releases` com `ENABLE` + `FORCE ROW LEVEL SECURITY`), RBAC granular de 6 papéis (`founder`, `engineering`, `support`, `finance`, `commercial`, `ai_agent`) com `require_impact_confirmation` e `/api/super-admin/operators/*`, motor fechado de comandos remotos (`remote_command_engine.py` com HMAC-SHA256 + `nonce` + TTL + `min_protocol_version`, sem shell arbitrário), ponte retrocompatível em `print_agents.py` (v2 `/heartbeat` + `/v2/commands/{ack,complete}` sem quebrar v1 ou fila FIFO de `PrintJob`) e `smartpos.py` (`/api/smartpos/device/heartbeat`), playbooks fechados + ack/resolve com evidência + reclassificação de agentes não primários >7 dias (`LOW` `deactivate_stale_agents` sem apagar histórico), correção das contradições SaaS Asaas (`super_admin_homologation.py`) e implantação (`super_admin_onboarding.py`), 5 relatórios canônicos com `null` / `"unavailable"` (anti-zero-falso) + CSV anti-injection (`super_admin_reports.py`) + separação financeira em 3 domínios, notificador sanitizado sem PII (`sanitized_ops_notifier.py`), redirecionamento `/super-admin` -> `central.komafood.com.br` (`308` em `public/_worker.js`), reorganização do Super Admin em 8 áreas (`SuperAdminPanel.tsx`, `SuperAdminDevicesTab.tsx`, `SuperAdminReportsTab.tsx`, `SuperAdminOperatorsTab.tsx`, `SuperAdminCommercialHub.tsx`, correções em `SuperAdminIncidentCenterTab.tsx` e `SuperAdminFinance.tsx`), e matriz honesta por plataforma (`docs/engineering/remote-device-management-matrix.md`).
+  - **Evidências medidas nesta rodada:**
+    - PG17 Docker efêmero (`worker_test` sem superuser/bypassrls): `alembic heads` = 1, `upgrade head -> downgrade -1 -> upgrade head` (`20261202central1`) OK; `test_central_control_rls_postgres.py` (`2/2`), `test_super_admin_incidents_postgres.py` (`1/1`), `test_security_rls_postgres.py` (`1/1`), `test_koma_central_e2e_scenarios.py` (14 cenários / 11 testes sob `FORCE RLS`: `11/11`).
+    - SQLite: `test_super_admin*.py` + `test_koma_central_e2e_scenarios.py` + `test_print_agent_remote_bridge.py` + `test_route_ownership.py` + `test_universal_printing_ownership.py` + `test_saas_delinquency_and_superadmin_v5.py` + `print-agent/tests/test_remote_commands.py` (`255 passed, 1 skipped` PG17-only) + `test_print_agents.py` + `test_smartpos*.py` (`167 passed` em processo único).
+    - Frontend: `npm run lint` (`tsc --noEmit`), `npm run test:unit` (`1557 passed, 0 failed`), `npm run build`, `npm run audit:perf`, `npm run audit:light` verdes; Playwright `e2e/super-admin*.spec.ts` (`34 passed` em `mobile-390` e `desktop-1366`, temas escuro e claro, `scrollWidth <= clientWidth`, com APIs simuladas).
+  - **Limites mantidos e NÃO inflados (homologação física inalterada):** as pontuações de homologação operacional (dimensão C) de `B4`, `B5`, `B6`, `B12` e `B13` **não aumentam** apenas por testes simulados. Permanecem abertos e não validados em campo: (a) compilação Gradle/CI e execução física de `print-android/` e `smartpos-android/` em hardware real (SmartPOS A930/GPOS700/Stone/Cielo seguem com restrições de loja da adquirente, sem instalação/desinstalação silenciosa ou controle de SO pelo KÔMA; Android comum exige confirmação local para instalação de APK); (b) atualização física real em Windows/Linux via `print-agent` e impressão térmica real ponta a ponta após comando remoto; (c) deploy efetivo de `feat/koma-central-qa` após PR/CI na `main` (nada foi escrito no tenant ID 6).
+
 A oferta futura pode estudar adicionais homologáveis, licenças por equipamento, marca e estabelecimento, campanhas KÔMA Black, indicações, descontos com vigência e upgrades/downgrades. Usar o catálogo e os entitlements atuais, congelar o snapshot de preço e condições no aceite e submeter prorrata a aprovação comercial e jurídica. O simulador tem finalidade interna. Dados e notas do baseline original conservam a sua data de referência.
+
+
+## KÔMA Central — retomada de 02/12/2026
+
+Entrega dos PRs #1628/#1629 recupera `df680c6d`, preservando #1630. Backend
+candidato `19641314`: permissões aplicadas às rotas legadas, confirmação assinada
+vinculada a estado, concorrência ACK/cancelamento, journal durável e substituição
+pela autoridade canônica da impressão. A interface de oito áreas sincroniza
+prévia, token, idempotência, expiração, negativas e ação dedicada de revogação.
+
+Validação local da retomada: 425 testes backend aprovados (1 PG ignorado nessa
+rodada SQLite e exercitado separadamente), 45 regressões finais de impacto e
+playbooks, 252 Print Agent aprovados com 29 dependentes de plataforma ignorados,
+1.564 unitários frontend, lint/build/audit:perf/audit:light e 40 cenários
+Playwright desktop 1366/mobile 390 em claro/escuro com APIs simuladas. PostgreSQL
+17 temporário: migration upgrade/downgrade/upgrade, RLS e disputa ACK/cancelamento
+(4 testes), incidentes/segurança/14 cenários (13 testes) aprovados. Stress SmartPOS
+(5) e billing (4) aprovados isoladamente: fixtures antigas removem schema SQLite.
+O container temporário foi removido.
+
+Não aumentar percentuais de homologação. Impressão física USB/Bluetooth,
+pacotes instalados Windows/Linux, APKs em aparelhos reais e distribuição por
+adquirente continuam pendentes. Worker sem instalador autônomo; staging não é
+instalação e limpeza não prova rollback. Fila genérica e playbook alternativo
+não revogam vínculo: usar ação dedicada com permissão e prévia assinada.
+Nenhuma escrita em produção ou teste no ID 6 durante essa validação.
+
+A [matriz de dispositivos](../engineering/remote-device-management-matrix.md)
+detalha comandos disponíveis/bloqueados e fontes oficiais PagBank, Stone e Cielo.
+Contas individuais e MCP de leitura têm contratos preparados, sem criar
+credenciais, ativar mensagens Slack ou declarar novas ferramentas publicadas.
+Merge, migration e SHA servido são evidências separadas; consultar PRs e deploy.

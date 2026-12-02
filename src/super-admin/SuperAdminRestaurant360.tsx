@@ -8,6 +8,7 @@ import {
   ArrowLeft,
   BarChart2,
   CalendarClock,
+  Cpu,
   CreditCard,
   ExternalLink,
   Headphones,
@@ -30,9 +31,11 @@ import {
 import { formatCurrency, getSubscriptionPlan } from "../config/subscriptionPlans";
 import { SuperAdminContractInviteCard, type ContractInviteGenerateInput, type ContractInviteGeneratedResult } from "./SuperAdminContractInviteCard";
 import { SuperAdminCreateIssueModal } from "./SuperAdminCreateIssueModal";
+import { SuperAdminDevicesTab } from "./SuperAdminDevicesTab";
 import { SuperAdminOnboardingQaCard, type OperationalQaSnapshot } from "./SuperAdminOnboardingQaCard";
 import { SuperAdminReleaseModal } from "./SuperAdminReleaseModal";
 import { SuperAdminSubscriptionManagerModal } from "./SuperAdminSubscriptionManagerModal";
+import { SuperAdminSupportLinksCatalog } from "./SuperAdminSupportLinksCatalog";
 import { SuperAdminSupportToolkitModal } from "./SuperAdminSupportToolkitModal";
 import { SuperAdminTrialModal } from "./SuperAdminTrialModal";
 import type { ContractInboxItem } from "./SuperAdminContractsTab";
@@ -50,7 +53,9 @@ type SectionId =
   | "plan"
   | "team"
   | "payments"
+  | "devices"
   | "operation"
+  | "support"
   | "history";
 
 type LinkedIssue = {
@@ -224,7 +229,9 @@ const sections: Array<{
   { id: "plan", label: "Plano & benefícios", icon: ShieldCheck },
   { id: "team", label: "Equipe", icon: UsersRound },
   { id: "payments", label: "Pagamentos", icon: CreditCard },
+  { id: "devices", label: "Dispositivos", icon: Cpu },
   { id: "operation", label: "Operação", icon: Wrench },
+  { id: "support", label: "Links & Suporte", icon: Link2 },
   { id: "history", label: "Histórico", icon: History },
 ];
 
@@ -957,7 +964,7 @@ export function SuperAdminRestaurant360({
               </div>
               <p className="sa-tabular mt-1 font-mono text-[11px] text-koma-muted">
                 Tenant #{tenant.id}
-                {tenant.subdomain ? " · " + tenant.subdomain + ".komafood.com.br" : ""}
+                {tenant.subdomain ? ` · ${tenant.subdomain}.komafood.com.br · /c/${tenant.subdomain}` : ""}
               </p>
               <p className="mt-1.5 text-xs text-koma-muted">
                 Ficha operacional única do restaurante.
@@ -1036,7 +1043,7 @@ export function SuperAdminRestaurant360({
           </div>
         </div>
 
-        <div className="mt-5 flex gap-1.5 overflow-x-auto border-t border-koma-border pt-4">
+        <div className="sa-subtabs mt-5 border-t border-koma-border pt-4">
           {sections.map(item => {
             const Icon = item.icon;
             const active = section === item.id;
@@ -1047,10 +1054,10 @@ export function SuperAdminRestaurant360({
                 onClick={() => setSection(item.id)}
                 aria-pressed={active}
                 className={
-                  "inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors " +
+                  "sa-focus-ring inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors " +
                   (active
                     ? ""
-                    : "border-transparent text-koma-muted hover:bg-koma-raised hover:text-koma-foreground")
+                    : "border-koma-border bg-koma-page text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground")
                 }
                 style={
                   active
@@ -1070,32 +1077,44 @@ export function SuperAdminRestaurant360({
         </div>
       </div>
 
-      {errors.length > 0 && (
-        <div className="rounded-xl border border-amber-900/60 bg-amber-950/20 p-4 text-xs text-amber-200" role="status">
+      {!loading && errors.length > 0 && (
+        <div className="rounded-xl border border-koma-warning-border bg-koma-warning-bg p-4 text-xs text-koma-warning-text" role="status">
           <strong>Algumas fontes estão indisponíveis.</strong>
-          {errors.map(message => <p key={message} className="mt-1 text-[11px] text-amber-200/80">{message}</p>)}
+          {errors.map(message => <p key={message} className="mt-1 text-[11px]">{message}</p>)}
         </div>
       )}
 
       {section === "summary" && (
         <div className="space-y-5">
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="rounded-xl border border-zinc-800 bg-koma-card p-4">
+            <div className="rounded-xl border border-koma-border bg-koma-card p-4">
               <span className="text-[10px] font-bold uppercase text-koma-muted">Trial</span>
-              <strong className="mt-2 block text-lg text-koma-foreground">{trialStatusLabel(trial?.trialStatus)}</strong>
-              <p className="mt-1 text-[11px] text-koma-muted">{trial?.trialStatus === "active" ? trial.daysRemaining + " dia(s) restante(s)" : formatDate(trial?.trialEndsAt)}</p>
+              <strong className="mt-2 block text-lg text-koma-foreground">
+                {loading && !trial ? "Carregando…" : trialStatusLabel(trial?.trialStatus)}
+              </strong>
+              <p className="mt-1 text-[11px] text-koma-muted">
+                {loading && !trial ? "Consultando período grátis…" : trial?.trialStatus === "active" ? trial.daysRemaining + " dia(s) restante(s)" : formatDate(trial?.trialEndsAt)}
+              </p>
             </div>
-            <div className="rounded-xl border border-zinc-800 bg-koma-card p-4">
+            <div className="rounded-xl border border-koma-border bg-koma-card p-4">
               <span className="text-[10px] font-bold uppercase text-koma-muted">Implantação</span>
-              <strong className="mt-2 block text-lg text-koma-foreground">{release ? String(readySteps) + "/4 itens" : "—"}</strong>
-              <p className="mt-1 text-[11px] text-koma-muted">{release?.trialStarted ? "Operação liberada" : release?.readyForRelease ? "Pronto para liberar" : "Configuração em andamento"}</p>
+              <strong className="mt-2 block text-lg text-koma-foreground">
+                {loading && !release ? "Carregando…" : release ? String(readySteps) + "/4 itens" : "—"}
+              </strong>
+              <p className="mt-1 text-[11px] text-koma-muted">
+                {loading && !release ? "Consultando readiness…" : release?.trialStarted ? "Operação liberada" : release?.readyForRelease ? "Pronto para liberar" : "Configuração em andamento"}
+              </p>
             </div>
-            <div className="rounded-xl border border-zinc-800 bg-koma-card p-4">
+            <div className="rounded-xl border border-koma-border bg-koma-card p-4">
               <span className="text-[10px] font-bold uppercase text-koma-muted">Equipe</span>
-              <strong className="mt-2 block text-lg text-koma-foreground">{access ? access.activeUsers + " ativo(s)" : "—"}</strong>
-              <p className="mt-1 text-[11px] text-koma-muted">{access ? access.activeAdmins + " administrador(es)" : "Fonte indisponível"}</p>
+              <strong className="mt-2 block text-lg text-koma-foreground">
+                {loading && !access ? "Carregando…" : access ? access.activeUsers + " ativo(s)" : "—"}
+              </strong>
+              <p className="mt-1 text-[11px] text-koma-muted">
+                {loading && !access ? "Consultando usuários…" : access ? access.activeAdmins + " administrador(es)" : "Fonte indisponível"}
+              </p>
             </div>
-            <div className="rounded-xl border border-zinc-800 bg-koma-card p-4">
+            <div className="rounded-xl border border-koma-border bg-koma-card p-4">
               <span className="text-[10px] font-bold uppercase text-koma-muted">Pagamento online</span>
               <strong className="mt-2 block text-base text-koma-foreground">{paymentStatusLabel(tenant.onlinePaymentStatus)}</strong>
               <p className="mt-1 text-[11px] text-koma-muted">Recebimento dos clientes do restaurante</p>
@@ -1191,10 +1210,10 @@ export function SuperAdminRestaurant360({
           </div>
 
           {release && !release.readiness?.trialStarted && (
-            <div className="rounded-xl border border-amber-900/50 bg-amber-950/20 p-4">
+            <div className="rounded-xl border border-koma-warning-border bg-koma-warning-bg p-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <p className="text-[10px] font-black uppercase tracking-wide text-amber-300">Próximo passo da implantação</p>
+                  <p className="text-[10px] font-black uppercase tracking-wide text-koma-warning-text">Próximo passo da implantação</p>
                   <p className="mt-1 text-sm font-bold text-koma-foreground">
                     {release.readyForRelease
                       ? "Implantação essencial pronta · aguardando revisão KÔMA"
@@ -1209,7 +1228,7 @@ export function SuperAdminRestaurant360({
                 <button
                   type="button"
                   onClick={() => setSection("implementation")}
-                  className="shrink-0 rounded-lg border border-amber-800/60 px-3 py-2 text-xs font-black text-amber-200 hover:bg-amber-950/40"
+                  className="sa-btn-secondary shrink-0 text-xs"
                 >
                   Abrir cockpit de implantação
                 </button>
@@ -1257,8 +1276,13 @@ export function SuperAdminRestaurant360({
                     {access ? "Nenhum incidente operacional ou alerta de acesso identificado." : "Diagnóstico de acesso indisponível."}
                   </div>
                 ))}
-                {!incidentsAvailable && (
-                  <div className="rounded-lg border border-zinc-800 bg-koma-page p-3 text-[11px] text-koma-muted">
+                {loading && !incidentsAvailable && (
+                  <div className="rounded-lg border border-koma-border bg-koma-page p-3 text-[11px] text-koma-muted">
+                    Consultando incidentes operacionais…
+                  </div>
+                )}
+                {!loading && !incidentsAvailable && (
+                  <div className="rounded-lg border border-koma-border bg-koma-page p-3 text-[11px] text-koma-muted">
                     Diagnóstico de incidentes indisponível; nenhum estado saudável foi presumido.
                   </div>
                 )}
@@ -1424,11 +1448,11 @@ export function SuperAdminRestaurant360({
                   </div>
                 )}
               </>
-            ) : <p className="mt-4 text-xs text-koma-muted">Fonte de implantação indisponível.</p>}
+            ) : loading ? <p className="mt-4 text-xs text-koma-muted">Consultando implantação…</p> : <p className="mt-4 text-xs text-koma-muted">Fonte de implantação indisponível.</p>}
           </div>
 
           <div className="grid gap-5 xl:grid-cols-[1.1fr_0.9fr]">
-            <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
+            <div className="rounded-xl border border-koma-border bg-koma-card p-5">
               <h3 className="text-sm font-bold text-koma-foreground">Resumo essencial</h3>
               {release ? (
                 <div className="mt-4 grid gap-2 sm:grid-cols-2">
@@ -1436,14 +1460,14 @@ export function SuperAdminRestaurant360({
                     <div key={key} className={
                       "rounded-lg border p-3 text-xs " +
                       (release.steps[key]
-                        ? "border-emerald-900/50 bg-emerald-950/20 text-emerald-200"
-                        : "border-zinc-800 bg-koma-page text-koma-muted")
+                        ? "border-koma-success-border bg-koma-success-bg text-koma-success-text"
+                        : "border-koma-border bg-koma-page text-koma-muted")
                     }>
                       {release.steps[key] ? "✓ " : "○ "}{stepLabels[key]}
                     </div>
                   ))}
                 </div>
-              ) : <p className="mt-4 text-xs text-koma-muted">Fonte de implantação indisponível.</p>}
+              ) : loading ? <p className="mt-4 text-xs text-koma-muted">Consultando resumo essencial…</p> : <p className="mt-4 text-xs text-koma-muted">Fonte de implantação indisponível.</p>}
             </div>
 
             <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
@@ -1516,14 +1540,13 @@ export function SuperAdminRestaurant360({
                 <p className="text-xs text-koma-muted">
                   {contractsAvailable ? "Nenhum aceite vinculado foi localizado para este tenant." : "Inbox de contratações indisponível; termos não são inferidos pelo plano."}
                 </p>
-                <SuperAdminContractInviteCard
-                  tenantId={tenant.id}
-                  tenantName={tenant.name}
-                  tenantPlan={tenant.plan}
-                  configurationComplete={Boolean(release?.readiness?.configurationComplete)}
-                  ctaLabel="Gerar link único de aceite"
-                  onGenerateInvite={handleGenerateContractInvite}
-                />
+                <button
+                  type="button"
+                  onClick={() => setSection("implementation")}
+                  className="sa-btn-secondary text-xs"
+                >
+                  Enviar aceite contratual na aba Implantação
+                </button>
               </div>
             )}
           </div>
@@ -1597,7 +1620,7 @@ export function SuperAdminRestaurant360({
                   </tbody>
                 </table>
               </div>
-            ) : <p className="p-6 text-xs text-koma-muted">Fonte de equipe indisponível.</p>}
+            ) : loading ? <p className="p-6 text-xs text-koma-muted">Consultando equipe…</p> : <p className="p-6 text-xs text-koma-muted">Fonte de equipe indisponível.</p>}
           </div>
         </div>
       )}
@@ -1925,7 +1948,9 @@ export function SuperAdminRestaurant360({
                     : "Sem incidentes"}
             </span>
           </div>
-          {!incidentsAvailable ? (
+          {loading && !incidentsAvailable ? (
+            <div className="p-6 text-xs text-koma-muted">Consultando incidentes operacionais…</div>
+          ) : !incidentsAvailable ? (
             <div className="p-6 text-xs text-koma-muted">A fonte de incidentes está indisponível. O painel não presume que o restaurante esteja saudável.</div>
           ) : incidents.length === 0 ? (
             <div className="p-6 text-xs text-emerald-300">Nenhum incidente foi detectado pelas fontes operacionais atuais.</div>
@@ -1973,6 +1998,14 @@ export function SuperAdminRestaurant360({
             </div>
           )}
         </div>
+      )}
+
+      {section === "devices" && (
+        <SuperAdminDevicesTab tenantId={tenant.id} tenants={[tenant]} />
+      )}
+
+      {section === "support" && (
+        <SuperAdminSupportLinksCatalog />
       )}
 
       {section === "history" && (

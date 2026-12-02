@@ -37,6 +37,9 @@ interface SuperAdminClientsHubProps {
   onChangeView: (view: ClientsView) => void;
   activeNewClientsView: NewClientsView;
   onChangeNewClientsView: (view: NewClientsView) => void;
+  initialSelectedTenantId?: string | null;
+  onSelectTenantHandled?: () => void;
+  hideHubHeader?: boolean;
 }
 
 const clientViews = [
@@ -60,11 +63,15 @@ export function SuperAdminClientsHub({
   onChangeView,
   activeNewClientsView,
   onChangeNewClientsView,
+  initialSelectedTenantId = null,
+  onSelectTenantHandled,
+  hideHubHeader = false,
 }: SuperAdminClientsHubProps) {
   const isRestaurantContext = activeView !== "new";
 
   return (
     <div className="space-y-5">
+      {!hideHubHeader && (
       <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
           <div>
@@ -130,6 +137,20 @@ export function SuperAdminClientsHub({
           </div>
         )}
       </div>
+      )}
+
+      {hideHubHeader && isRestaurantContext && activeView !== "restaurants" && (
+        <div>
+          <button
+            type="button"
+            onClick={() => onChangeView("restaurants")}
+            className="sa-btn-secondary min-h-10 px-3 py-1.5 text-xs"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            Voltar para restaurantes
+          </button>
+        </div>
+      )}
 
       {activeView === "new" && (
         <div className="space-y-4">
@@ -193,6 +214,8 @@ export function SuperAdminClientsHub({
             onChangeNewClientsView("contracts");
             onChangeView("new");
           }}
+          initialSelectedTenantId={initialSelectedTenantId}
+          onSelectTenantHandled={onSelectTenantHandled}
         />
       )}
 
