@@ -21,7 +21,7 @@ import {
 import { parseBackendTimestamp } from "../utils/dateTime";
 import { SuperAdminApiError, superAdminErrorMessage, superAdminFetch } from "./superAdminApi";
 import { SuperAdminDialog } from "./SuperAdminDialog";
-import { deviceCurrentState, isDevicePreviewCurrent, readDeviceImpactPreview, type DeviceImpactPreview } from "./deviceManagementContract";
+import { deviceCurrentState, isDevicePreviewCurrent, readDeviceImpactPreview, supportsTypedDeviceCommands, type DeviceImpactPreview } from "./deviceManagementContract";
 import type { Tenant } from "./superAdminTypes";
 
 export type DeviceType =
@@ -428,6 +428,7 @@ export function SuperAdminDevicesTab({
   };
 
   const openCommandModal = (device: ManagedDeviceRecord) => {
+    if (!supportsTypedDeviceCommands(device.protocol_version)) return;
     setCmdDevice(device);
     setCmdIdempotencyKey(crypto.randomUUID());
     setCmdType("request_diagnostics");
@@ -984,6 +985,9 @@ export function SuperAdminDevicesTab({
                             <p className="mt-0.5 font-mono text-[11px] text-koma-muted">
                               {DEVICE_TYPE_LABELS[device.device_type] || device.device_type} · {device.os_family} {device.os_version || ""} · v{device.app_version || "?"} (p{device.protocol_version})
                             </p>
+                            {!supportsTypedDeviceCommands(device.protocol_version) && (
+                              <p className="mt-2 max-w-xs text-xs text-koma-muted">Comandos remotos exigem agente compatível com protocolo v2; comunicação e impressão atuais continuam disponíveis</p>
+                            )}
                             <p className="font-mono text-[10px] text-koma-subtle">{device.device_uid}</p>
                           </td>
                           {!tenantId && (
@@ -1019,7 +1023,7 @@ export function SuperAdminDevicesTab({
                               <button
                                 type="button"
                                 onClick={() => openCommandModal(device)}
-                                disabled={device.link_state === "revoked"}
+                                disabled={device.link_state === "revoked" || !supportsTypedDeviceCommands(device.protocol_version)}
                                 className="sa-btn-primary min-h-10 px-2.5 py-1.5 text-xs"
                               >
                                 <Terminal className="h-3.5 w-3.5" aria-hidden="true" />

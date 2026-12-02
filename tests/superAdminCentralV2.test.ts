@@ -32,6 +32,26 @@ test('edge worker redirects /super-admin from app/brand hosts to central.komafoo
   assert.equal(centralRes.status, 200);
 });
 
+test('Pages manifest invokes the redirect worker for the admin root and descendants only', async () => {
+  const routes = JSON.parse(readFileSync('public/_routes.json', 'utf8')) as { include: string[]; exclude: string[] };
+  const matches = (pattern: string, path: string) => pattern === path
+    || (pattern.endsWith('*') && path.startsWith(pattern.slice(0, -1)));
+  for (const path of ['/super-admin', '/super-admin/', '/super-admin/restaurantes/97201']) {
+    const invokesWorker = routes.include.some(pattern => matches(pattern, path))
+      && !routes.exclude.some(pattern => matches(pattern, path));
+    for (const method of ['GET', 'HEAD']) {
+      // Model Pages routing before calling the worker; direct worker tests alone
+      // cannot detect a path omitted from the deployed routing manifest.
+      const response = invokesWorker
+        ? await runWorker(`https://app.komafood.com.br${path}?tenant=97201&finance=1&token=discard`, method)
+        : new Response('static SPA shell');
+      assert.equal(response.status, 308, `Cloudflare must invoke the worker for ${method} ${path}`);
+      assert.equal(response.headers.get('Location'), 'https://central.komafood.com.br/?tenant=97201&finance=1');
+    }
+  }
+  assert.equal(routes.include.some(pattern => matches(pattern, '/super-admin-other')), false);
+});
+
 test('SuperAdminGate keeps lazy isolation without importing superAdmin.css or useSuperAdminTheme', () => {
   const gate = readFileSync('src/super-admin/SuperAdminGate.tsx', 'utf8');
   assert.doesNotMatch(gate, /superAdmin\.css/);

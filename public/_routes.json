@@ -3,6 +3,8 @@
   "include": [
     "/",
     "/index.html",
+    "/super-admin",
+    "/super-admin/*",
     "/ir",
     "/ir/*",
     "/api/operator-browser/login",

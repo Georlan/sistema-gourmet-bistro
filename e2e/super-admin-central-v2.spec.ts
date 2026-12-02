@@ -690,3 +690,43 @@ test('permissão recusada não vira sucesso e atualização autônoma fica bloqu
   await expect(dialog.getByRole('alert')).toContainText('devices:command');
   await expect(dialog).toBeVisible();
 });
+
+test('agentes protocolo v1 mantêm leitura e explicam indisponibilidade dos comandos tipados', async ({ page }) => {
+  const state = { ackCalls: [], resolveCalls: [], commandCalls: [], leadFilterSeen: [] };
+  await installCentralV2Mocks(page, state);
+  await page.route('**/api/super-admin/devices', route => route.fulfill({ json: { items: [
+    { ...MOCK_DEVICES[0], protocol_version: 1, os_family: 'linux', app_version: '2026.10.05.1' },
+    { ...MOCK_DEVICES[1], protocol_version: 1, device_type: 'print_agent_android', app_version: '1.1.0' },
+  ] } }));
+  await page.goto('/super-admin');
+  await openNavArea(page, /^Dispositivos$/i);
+  const tab = page.getByTestId('superadmin-devices-tab');
+  const commands = tab.getByRole('button', { name: /^Comando$/ });
+  await expect(commands).toHaveCount(2);
+  for (const button of await commands.all()) await expect(button).toBeDisabled();
+  await expect(tab.getByText('Comandos remotos exigem agente compatível com protocolo v2; comunicação e impressão atuais continuam disponíveis')).toHaveCount(2);
+  await expect(tab.getByRole('button', { name: /^Detalhes$/ }).first()).toBeEnabled();
+  await expect(tab.getByText(/2026\.10\.05\.1 \(p1\)/)).toBeVisible();
+  expect(state.commandCalls).toHaveLength(0);
+});
+
+test('busca global aceita ID numérico de um dígito com resultado e retorno visível', async ({ page }) => {
+  const state = { ackCalls: [], resolveCalls: [], commandCalls: [], leadFilterSeen: [] };
+  await installCentralV2Mocks(page, state);
+  const queries: string[] = [];
+  await page.route('**/api/super-admin/search?*', route => {
+    const query = new URL(route.request().url()).searchParams.get('q') || '';
+    queries.push(query);
+    return route.fulfill({ json: { tenants: [{ id: '8', name: 'Restaurante QA ID curto' }], devices: [], incidents: [] } });
+  });
+  await page.goto('/super-admin');
+  const search = page.getByRole('searchbox', { name: 'Busca global' });
+  await search.fill('8');
+  await search.press('Enter');
+  const results = page.getByTestId('global-search-results');
+  await expect(results.getByRole('button', { name: /Restaurante QA ID curto/ })).toBeVisible();
+  expect(queries).toContain('8');
+  await search.fill('a');
+  await expect(results).toBeHidden();
+  expect(queries).not.toContain('a');
+});
