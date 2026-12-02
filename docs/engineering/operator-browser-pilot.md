@@ -17,8 +17,16 @@ O auth existente faz o login e verifica vínculo, cargo, status e geração de r
 1. Publique o código com as flags gerais ausentes e confirme os SHAs ativos, o login convencional e os links de suporte.
 2. Confirme o fluxo em HTTPS no D8, sem gravar testes no ID 6. Para abrir a todos, só após os gates e revisão, use `KOMA_BROWSER_SESSION_ROLLOUT=all` no backend e `VITE_KOMA_BROWSER_SESSION_ROLLOUT=all` no novo build do frontend. O modo `all` ainda exige o gateway autenticado ativo, a flag de backend e PostgreSQL. Sem o modo geral, o backend volta à allowlist explícita; ela continua excluindo o ID 6.
 3. A opção de lembrar a conta continua **desmarcada inicialmente**. Depois do primeiro login com essa opção, links normais devem abrir em novas abas do mesmo perfil sem nova senha enquanto a lembrança for válida. A implantação não converte sessões existentes automaticamente nem compartilha cookies entre Chrome, WhatsApp isolado e PWA.
-4. Acompanhe erros de login e retomada, latência e volume de grants vencidos. Defina a limpeza operacional de expirados antes de manter o modo geral ativo: o navegador deixa de enviar cookies expirados e, portanto, não aciona a revogação dessas linhas automaticamente. Não aumente o prazo de retenção.
+4. Acompanhe erros de login e retomada, latência e volume de grants vencidos. O navegador deixa de enviar cookies expirados. O worker de outbox limpa somente registros vencidos, em lotes de até 250 e no máximo a cada seis horas por processo, com a flag de sessão habilitada. Confirme a execução e a tendência do volume de expirados antes de expandir. Não aumente o prazo de retenção.
 
 ## Reversão
 
 Desligar backend e edge interrompe emissão e retomada; remover flag do frontend no próximo build. Os links e o login anteriores continuam. Revogar os registros do piloto antes de reativar ou de qualquer downgrade; a migration se recusa a descartar grants retidos. Não deixar o piloto ativo depois do teste e não ampliar a retenção sem uma limpeza de expirados. Nenhuma configuração real foi feita pela inclusão deste arquivo.
+
+## Evidência e limites do fechamento
+
+- Baseline observada em 02/12/2026: `main` e frontend `57df2847`; backend Railway `61420d49`. O domínio operacional respondeu `200` à retomada sem cookie. Isso valida a rota pública sem sessão, não a igualdade das flags de rollout nem a retomada autenticada.
+- D8, Chrome em nuvem, domínio real: login normal com adesão explícita, seis destinos corretos em novas abas, alias legado, reabertura após fechar as abas e retorno ao login após sair. Não foi reinício do processo nem homologação física. Não houve alteração de flags globais nem teste no ID 6.
+- Confirme, antes de ampliar, a seleção correta dos seis destinos de suporte em Chromium e o fallback que preserva o destino sem sessão. Separe nos resultados: sessão real de teste, fixtures de APIs operacionais, perfil isolado, PWA simulado, motores mobile e aparelhos físicos.
+- A retenção permanece sete dias e a adesão visível, porém desmarcada. Não converta sessões antigas automaticamente. Oriente o uso do mesmo perfil de navegador; o WhatsApp pode usar armazenamento separado. Nunca utilize o ID 6 como bancada.
+- A cobertura analítica genérica de telas não mede o funil de links de suporte. Não use volume de pageviews para declarar taxa de retomada ou economia em atendimento.

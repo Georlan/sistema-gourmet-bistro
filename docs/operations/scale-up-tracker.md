@@ -221,3 +221,8 @@ detalha comandos disponíveis/bloqueados e fontes oficiais PagBank, Stone e Ciel
 Contas individuais e MCP de leitura têm contratos preparados, sem criar
 credenciais, ativar mensagens Slack ou declarar novas ferramentas publicadas.
 Merge, migration e SHA servido são evidências separadas; consultar PRs e deploy.
+
+### B1/B13 · Links de suporte e navegador confiável (02/12/2026)
+
+- Baseline `57df2847` / API `61420d49`: retorno contextual e alias `/?go=` mantidos; rota pública de retomada respondeu HTTP 200 sem cookie. Isso não comprova sessão autenticada nem liberação geral.
+- Piloto D8 em Chrome na nuvem: seis destinos e alias legado abriram corretamente após lembrar a conta; fechar e reabrir abas retomou a sessão, e Sair voltou a exigir login. Aceite de rollout ainda exige evidência dos checks no candidato, saúde pós-publicação e reversão para o login convencional. Android/WhatsApp e iOS/PWA físicos continuam separados da evidência automatizada. Consulte o [runbook](../engineering/operator-browser-pilot.md).

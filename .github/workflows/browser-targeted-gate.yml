@@ -193,6 +193,13 @@ jobs:
                   if f == "src/components/auth/TenantSuspensionBoundary.tsx":
                       add_group(["e2e/tenant-suspension-idle.spec.ts"])
 
+              if f.startswith(("src/components/auth/", "src/components/caixa/navigation/")) or f in {
+                  "src/utils/authSession.ts", "src/utils/deepLinkStorage.ts",
+                  "src/utils/installedOperatorSession.ts", "src/utils/operatorBrowserSession.ts",
+                  "functions/operator-browser-gateway.mjs", "public/_routes.json", "public/_worker.js",
+              }:
+                  add_group(["e2e/cashier-deep-link.spec.ts", "e2e/installed-pwa-auth-persistence.spec.ts"])
+
               if f.startswith("src/components/printing/"):
                   add_group([
                       "e2e/print-local-connection.spec.ts",
@@ -367,6 +374,7 @@ jobs:
             e2e/courier-realtime-cache.spec.ts \
             e2e/auth-persistence.spec.ts \
             e2e/onboarding-first-client-ux.spec.ts \
+            e2e/cashier-deep-link.spec.ts \
             e2e/installed-pwa-auth-persistence.spec.ts \
             e2e/print-local-connection.spec.ts \
             e2e/print-action-identities.spec.ts \

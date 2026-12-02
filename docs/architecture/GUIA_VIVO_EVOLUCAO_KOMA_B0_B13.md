@@ -163,7 +163,7 @@ Os critérios, pesos e notas abaixo são da auditoria de referência. Atualizaç
 
 ### B1 — Integridade e segurança
 
-Links de suporte não transportam credenciais nem selecionam unidades. A correção do retorno ao login após sessão rejeitada não altera as regras de autenticação ou autorização; ver [evidência e limites](../operations/support-deep-link-incident-2026-12-01.md).
+Links de suporte não transportam credenciais nem selecionam unidades. A correção do retorno ao login após sessão rejeitada não altera as regras de autenticação ou autorização; ver [evidência e limites](../operations/support-deep-link-incident-2026-12-01.md). Em B1/B13, a conta lembrada continua opcional em navegador confiável. Gateway respondendo sem cookie não comprova retomada com uma conta; publicação geral e WhatsApp/PWA físico têm critérios separados no [runbook](../engineering/operator-browser-pilot.md).
 - **Objetivo:** impedir vazamento multi-tenant, inconsistências financeiras, fraudes e perdas.
 - **Critérios, pesos e cálculo:**
   - *Original (`88,75%`):* RLS/FORCE RLS `30%×100` (`30,00`) + Auth/RBAC/Revogação `25%×75` (`18,75`) + Idempotência/Transacional `25%×100` (`25,00`) + Auditoria/Credenciais `20%×75` (`15,00`) = **`88,75%`**.

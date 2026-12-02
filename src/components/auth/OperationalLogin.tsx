@@ -19,6 +19,7 @@ export interface OperationalLoginProps {
   password: string;
   error: string;
   browserRemember?: { checked: boolean; set: (value: boolean) => void };
+  fromSupportLink?: boolean;
   isLoggingIn: boolean;
   restaurantOptions?: LoginRestaurantOption[];
   restaurantId?: string;
@@ -31,7 +32,7 @@ export interface OperationalLoginProps {
 
 /** Controlled presentation; authentication, session and form state stay in the owner. */
 export function OperationalLogin({
-  portal, theme, username, password, error, isLoggingIn, browserRemember,
+  portal, theme, username, password, error, isLoggingIn, browserRemember, fromSupportLink = false,
   restaurantOptions = [], restaurantId = '', onRestaurantChange,
   onToggleTheme, onUsernameChange, onPasswordChange, onSubmit,
 }: OperationalLoginProps) {
@@ -71,7 +72,11 @@ export function OperationalLogin({
     </button>
   }>
     <h1 className="k-auth-heading">{portalLabel}</h1>
-    <p className="k-auth-intro">Seu e-mail da equipe e sua senha.</p>
+    <p className="k-auth-intro">
+      {fromSupportLink
+        ? 'Entre com sua conta de trabalho para continuar pelo link.'
+        : 'Seu e-mail da equipe e sua senha.'}
+    </p>
     <form onSubmit={handleSubmit} className="k-auth-form" aria-busy={isLoggingIn}>
       {error && <p id="login-feedback" role={restaurantOptions.length ? 'status' : 'alert'}
         className={`k-auth-feedback ${restaurantOptions.length ? 'k-auth-feedback--info' : ''}`}>{error}</p>}
@@ -88,10 +93,16 @@ export function OperationalLogin({
           value={password} disabled={isLoggingIn} onChange={event => onPasswordChange(event.target.value)}
           aria-describedby={error && !restaurantOptions.length ? 'login-feedback' : undefined} />
       </div>
-      {browserRemember && <label className="k-auth-hint">
-        <input type="checkbox" checked={browserRemember.checked} disabled={isLoggingIn}
-          onChange={event => browserRemember.set(event.target.checked)} /> Lembrar esta conta neste navegador (só em dispositivo confiável)
-      </label>}
+      {browserRemember && <div className="k-auth-field">
+        <label className="k-auth-hint">
+          <input type="checkbox" checked={browserRemember.checked} disabled={isLoggingIn}
+            aria-describedby="login-browser-remember-hint"
+            onChange={event => browserRemember.set(event.target.checked)} /> Lembrar esta conta neste navegador
+        </label>
+        <p id="login-browser-remember-hint" className="k-auth-hint">
+          Marque só em um dispositivo confiável. Se outras pessoas usam este perfil do navegador, deixe desmarcado.
+        </p>
+      </div>}
       <PasswordRecoveryHelp initialEmail={username} restaurantId={restaurantId} disabled={isLoggingIn} />
       {restaurantOptions.length > 0 && <div className="k-auth-field">
         <label htmlFor="login-restaurant" className="k-auth-label">Estabelecimento</label>
