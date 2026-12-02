@@ -24,7 +24,7 @@ test('CRM salva qualificação, mantém consentimento e apresenta histórico', a
   });
   await page.goto('/super-admin');
   if (page.viewportSize()!.width < 1024) await page.getByRole('button', { name: 'Abrir menu lateral' }).click();
-  await page.getByRole('button', { name: /^Comercial e implantação/i }).click();
+  await page.getByRole('button', { name: /^Mais & Configurações/i }).click();
   if (page.viewportSize()!.width < 768) await page.getByRole('button').filter({ hasText: 'Ana Teste' }).click();
   else await page.getByRole('button', { name: 'Ver lead', exact: true }).click();
   const dialog = page.getByRole('dialog');

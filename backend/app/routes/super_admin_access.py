@@ -214,16 +214,10 @@ def _diagnostics(
 
 
 def _tenant_access_payload(db, restaurante: Restaurante, users: list[Usuario]) -> dict[str, Any]:
+    from .super_admin import _resolve_online_payment_connection
+
     state = _access_state(users)
-    account = (
-        db.query(RestaurantPaymentAccount)
-        .filter(
-            RestaurantPaymentAccount.restaurante_id == restaurante.id,
-            RestaurantPaymentAccount.provider == "mercado_pago",
-        )
-        .one_or_none()
-    )
-    online_payment_status = _payment_status(account)
+    online_payment_status, online_payment_provider = _resolve_online_payment_connection(db, restaurante.id)
     saas_status = str(restaurante.saas_status or "active").lower().strip()
 
     return {
@@ -233,6 +227,7 @@ def _tenant_access_payload(db, restaurante: Restaurante, users: list[Usuario]) -
         "plan": restaurante.plano,
         "saasStatus": saas_status.upper(),
         "onlinePaymentStatus": online_payment_status,
+        "onlinePaymentProvider": online_payment_provider,
         **state,
         "diagnostics": _diagnostics(
             saas_status=saas_status,

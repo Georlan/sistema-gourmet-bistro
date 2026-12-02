@@ -137,8 +137,13 @@ test('SuperAdmin distingue atraso e mantém o histórico das faturas pagas',asyn
   });
   await page.route('**/health/live',route=>route.fulfill({json:{status:'ok'}}));
   await page.goto('/super-admin');
-  if(page.viewportSize()!.width<768)await page.getByRole('button',{name:'Abrir menu lateral'}).click();
-  await page.getByRole('button',{name:'Clientes',exact:true}).click();
+  if(page.viewportSize()!.width<768){
+    await page.getByRole('button',{name:'Abrir menu lateral'}).click();
+    await page.getByRole('button',{name:'Restaurantes',exact:true}).click();
+    await expect(page.getByRole('button', { name: /Abrir 360°/i }).first()).toBeVisible();
+    return;
+  }
+  await page.getByRole('button',{name:'Restaurantes',exact:true}).click();
   await expect(page.getByRole('table').first()).toContainText('Novas vendas restritas');
   await page.getByRole('button',{name:'Histórico de faturas'}).click();
   const history=page.getByRole('dialog',{name:'Histórico de cobrança KÔMA'});

@@ -158,6 +158,17 @@ def _payment_status(account: RestaurantPaymentAccount | None) -> str:
     return "connected" if account.status == "active" else "disconnected"
 
 
+def _resolve_online_payment_connection(db, restaurant_id: int) -> tuple[str, str | None]:
+    """Resolve active online payment status across all supported providers (PagBank, Mercado Pago, Direct Pix)."""
+    from ..services.online_payments.account_connection import receiver_connection_status
+
+    info = receiver_connection_status(db, restaurant_id=restaurant_id, provider="mercado_pago")
+    provider = info.get("receiver_provider")
+    if provider:
+        return "connected", str(provider)
+    return "disconnected", None
+
+
 def _check_slug_available(db, slug: str, tenant_id: int) -> bool:
     bind = db.get_bind()
     if bind is not None and bind.dialect.name == "postgresql":
@@ -272,7 +283,6 @@ def list_tenants(
                     db.query(
                         Restaurante,
                         SaaSSubscription,
-                        RestaurantPaymentAccount,
                         monthly_orders_sq,
                         monthly_billing_sq,
                         last_activity_sq,
@@ -280,11 +290,6 @@ def list_tenants(
                     .outerjoin(
                         SaaSSubscription,
                         SaaSSubscription.restaurante_id == Restaurante.id,
-                    )
-                    .outerjoin(
-                        RestaurantPaymentAccount,
-                        (RestaurantPaymentAccount.restaurante_id == Restaurante.id)
-                        & (RestaurantPaymentAccount.provider == "mercado_pago"),
                     )
                     .filter(Restaurante.id == restaurant_id)
                     .one_or_none()
@@ -294,7 +299,10 @@ def list_tenants(
                         f"Restaurante {restaurant_id} foi descoberto, mas não pôde ser lido no próprio escopo RLS."
                     )
 
-                restaurante, saas_sub, payment_account, monthly_orders, monthly_billing, last_activity = row
+                restaurante, saas_sub, monthly_orders, monthly_billing, last_activity = row
+                online_payment_status, online_payment_provider = _resolve_online_payment_connection(
+                    db, restaurante.id
+                )
                 if isinstance(last_activity, str):
                     try:
                         last_activity = datetime.datetime.fromisoformat(last_activity)
@@ -324,7 +332,8 @@ def list_tenants(
                             if hasattr(last_activity, "isoformat")
                             else (str(last_activity) if last_activity is not None else None)
                         ),
-                        "onlinePaymentStatus": _payment_status(payment_account),
+                        "onlinePaymentStatus": online_payment_status,
+                        "onlinePaymentProvider": online_payment_provider,
                         "billing": billing,
                     }
                 )

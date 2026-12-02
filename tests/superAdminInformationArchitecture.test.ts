@@ -6,6 +6,14 @@ const panel = readFileSync(
   new URL('../src/super-admin/SuperAdminPanel.tsx', import.meta.url),
   'utf8',
 );
+const operationsHub = readFileSync(
+  new URL('../src/super-admin/SuperAdminOperationsHub.tsx', import.meta.url),
+  'utf8',
+);
+const moreHub = readFileSync(
+  new URL('../src/super-admin/SuperAdminMoreHub.tsx', import.meta.url),
+  'utf8',
+);
 const clientsHub = readFileSync(
   new URL('../src/super-admin/SuperAdminClientsHub.tsx', import.meta.url),
   'utf8',
@@ -27,15 +35,19 @@ const restaurant360 = readFileSync(
   'utf8',
 );
 
-test('Super Admin organiza a navegação principal nas 8 áreas oficiais da KÔMA Central', () => {
+test('Super Admin organiza a navegação principal nas 5 áreas enxutas da KÔMA Central', () => {
   assert.match(panel, /label: "Visão geral"/);
   assert.match(panel, /label: "Restaurantes"/);
-  assert.match(panel, /label: "Suporte e operações"/);
-  assert.match(panel, /label: "Dispositivos"/);
+  assert.match(panel, /label: "Operação & Dispositivos"/);
   assert.match(panel, /label: "Financeiro KÔMA"/);
-  assert.match(panel, /label: "Relatórios"/);
-  assert.match(panel, /label: "Comercial e implantação"/);
-  assert.match(panel, /label: "Plataforma e segurança"/);
+  assert.match(panel, /label: "Mais & Configurações"/);
+  assert.match(operationsHub, /<SuperAdminDevicesTab/);
+  assert.match(operationsHub, /<SuperAdminIncidentCenterTab/);
+  assert.match(moreHub, /<SuperAdminCommercialHub/);
+  assert.match(moreHub, /<SuperAdminReportsTab/);
+  assert.match(moreHub, /<SuperAdminPlatformHub/);
+  assert.match(moreHub, /Diagnóstico técnico/);
+  assert.doesNotMatch(panel, /data-testid="header-build-sha"/);
 });
 
 test('Restaurantes e Comercial preservam fluxos reais e a ficha Restaurante 360', () => {
