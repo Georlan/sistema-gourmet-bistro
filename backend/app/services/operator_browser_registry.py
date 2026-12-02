@@ -50,6 +50,8 @@ def purge_expired_operator_browser_grants(engine, *, batch_size: int = 250) -> i
     with engine.begin() as conn:
         conn.execute(text("SET LOCAL statement_timeout = '1000ms'"))
         conn.execute(text("SET LOCAL lock_timeout = '250ms'"))
+        # The runtime role has SELECT and DELETE, not UPDATE. Let DELETE
+        # acquire the row lock and recheck the deadline on the target row.
         result = conn.execute(text("""
             WITH expired AS (
                 SELECT browser_hash
@@ -57,10 +59,10 @@ def purge_expired_operator_browser_grants(engine, *, batch_size: int = 250) -> i
                 WHERE expires_at <= :cutoff
                 ORDER BY expires_at
                 LIMIT :batch_size
-                FOR UPDATE SKIP LOCKED
             )
             DELETE FROM koma_internal.operator_browser_grants AS grants
             USING expired
             WHERE grants.browser_hash = expired.browser_hash
+              AND grants.expires_at <= :cutoff
         """), {"cutoff": time(), "batch_size": batch_size})
         return max(0, result.rowcount)

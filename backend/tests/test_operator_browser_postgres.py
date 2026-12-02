@@ -4,7 +4,7 @@ from time import time
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 
 from app.database import SessionLocal, engine, tenant_session_scope
 from app.main import app
@@ -96,9 +96,18 @@ def test_first_party_browser_lifecycle_and_boundaries(monkeypatch):
         conn.execute(text("UPDATE koma_internal.operator_browser_grants SET expires_at=:t"), {"t": time() - 1})
     # Make only primary's grant current again using the canonical login.
     assert remember(99001).json()["browser_remembered"] is True
-    assert purge_expired_operator_browser_grants(engine, batch_size=1) == 1
-    assert purge_expired_operator_browser_grants(engine) == 1
-    assert purge_expired_operator_browser_grants(engine) == 0
+    runtime = create_engine(engine.url, connect_args={"options": "-c role=koma_app"})
+    try:
+        with runtime.connect() as conn:
+            assert conn.execute(text("SELECT current_user")).scalar_one() == "koma_app"
+            assert not conn.execute(text(
+                "SELECT has_table_privilege(current_user, 'koma_internal.operator_browser_grants', 'UPDATE')"
+            )).scalar_one()
+        assert purge_expired_operator_browser_grants(runtime, batch_size=1) == 1
+        assert purge_expired_operator_browser_grants(runtime) == 1
+        assert purge_expired_operator_browser_grants(runtime) == 0
+    finally:
+        runtime.dispose()
     assert call("resume").json()["usuario"]["restaurante_id"] == 99001
     assert call("resume", client=isolated).json()["kind"] == "login"
     assert call("resume", client=second_expired).json()["kind"] == "login"
