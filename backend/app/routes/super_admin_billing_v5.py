@@ -1,5 +1,6 @@
 """Endpoints Super Admin V5 para acompanhamento Asaas, inadimplência, webhooks e conciliação."""
 from __future__ import annotations
+from ..services.super_admin_rbac import require_super_admin_permission
 
 import datetime as dt
 from dataclasses import replace
@@ -52,7 +53,7 @@ def super_admin_billing_pricing_simulation(
     discount: Decimal = Query(default=Decimal("0"), ge=0, le=100),
     absorption: Decimal = Query(default=Decimal("100"), ge=0, le=100),
     fee_period: Literal["promotional", "standard"] = "standard",
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("billing:read")),
 ):
     """Simulação isolada. O contrato e o checkout não consomem esta oferta."""
     if plan == "founders":
@@ -163,7 +164,7 @@ def super_admin_list_tariff_revisions(
     limit: int = Query(default=20, ge=1, le=50),
     offset: int = Query(default=0, ge=0),
     effective_on: dt.date | None = Query(default=None),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("billing:read")),
 ):
     del admin
     with SessionLocal() as db:
@@ -187,7 +188,7 @@ def super_admin_list_tariff_revisions(
 
 
 @router.get("/tariff-revisions/{version}")
-def super_admin_get_tariff_revision(version: str, admin: dict = Depends(get_current_admin)):
+def super_admin_get_tariff_revision(version: str, admin: dict = Depends(require_super_admin_permission("billing:read"))):
     del admin
     with SessionLocal() as db:
         revision = db.get(SaaSTariffRevision, version)
@@ -197,7 +198,7 @@ def super_admin_get_tariff_revision(version: str, admin: dict = Depends(get_curr
 
 
 @router.post("/tariff-revisions", status_code=201)
-def super_admin_create_tariff_revision(body: TariffDraft, admin: dict = Depends(get_current_admin)):
+def super_admin_create_tariff_revision(body: TariffDraft, admin: dict = Depends(require_super_admin_permission("billing:manage"))):
     if body.effective_from < tariff_today():
         raise HTTPException(422, "A vigência não pode ser retroativa.")
     with SessionLocal() as db:
@@ -215,7 +216,7 @@ def super_admin_create_tariff_revision(body: TariffDraft, admin: dict = Depends(
 
 @router.post("/tariff-revisions/{version}/approve", status_code=201)
 def super_admin_approve_tariff_revision(
-    version: str, body: TariffDecision, admin: dict = Depends(get_current_admin),
+    version: str, body: TariffDecision, admin: dict = Depends(require_super_admin_permission("billing:manage")),
 ):
     with SessionLocal() as db:
         revision = db.get(SaaSTariffRevision, version)
@@ -236,7 +237,7 @@ def super_admin_approve_tariff_revision(
 
 
 @router.get("/overview")
-def super_admin_billing_overview(admin: dict = Depends(get_current_admin)):
+def super_admin_billing_overview(admin: dict = Depends(require_super_admin_permission("billing:read"))):
     del admin
     now = dt.datetime.now(dt.timezone.utc)
     with SessionLocal() as db:
@@ -356,7 +357,7 @@ def super_admin_billing_overview(admin: dict = Depends(get_current_admin)):
 def list_billing_webhooks(
     limit: int = Query(default=50, ge=1, le=200),
     status_filter: str | None = Query(default=None),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("billing:read")),
 ):
     del admin
     with SessionLocal() as db:
@@ -390,7 +391,7 @@ def list_billing_webhooks(
 def super_admin_reconcile_invoice(
     restaurant_id: int,
     invoice_id: str,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("billing:manage")),
 ):
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
@@ -430,7 +431,7 @@ def super_admin_reconcile_invoice(
 @router.post("/webhooks/{event_id}/reprocess")
 def super_admin_reprocess_webhook(
     event_id: str,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("billing:manage")),
 ):
     del admin
     with SessionLocal() as db:
@@ -520,7 +521,7 @@ class SuperAdminLifecyclePayload(BaseModel):
 @router.get("/restaurants/{restaurant_id}/subscription")
 def super_admin_get_restaurant_subscription(
     restaurant_id: int,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("billing:read")),
 ):
     del admin
     with SessionLocal() as db:
@@ -532,7 +533,7 @@ def super_admin_get_restaurant_subscription(
 def super_admin_preview_restaurant_subscription(
     restaurant_id: int,
     payload: SuperAdminSubscriptionConfigPayload,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("billing:read")),
 ):
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
@@ -550,7 +551,7 @@ def super_admin_preview_restaurant_subscription(
 def super_admin_apply_restaurant_subscription(
     restaurant_id: int,
     payload: SuperAdminSubscriptionConfigPayload,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("billing:manage")),
 ):
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
@@ -568,7 +569,7 @@ def super_admin_apply_restaurant_subscription(
 def super_admin_emit_restaurant_invoice(
     restaurant_id: int,
     payload: SuperAdminEmitInvoicePayload,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("billing:manage")),
 ):
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
@@ -587,7 +588,7 @@ def super_admin_cancel_restaurant_invoice(
     restaurant_id: int,
     invoice_id: str,
     payload: SuperAdminCancelInvoicePayload,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("billing:manage")),
 ):
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
@@ -605,7 +606,7 @@ def super_admin_cancel_restaurant_invoice(
 def super_admin_transition_restaurant_subscription(
     restaurant_id: int,
     payload: SuperAdminLifecyclePayload,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("billing:manage")),
 ):
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
@@ -624,7 +625,7 @@ def super_admin_transition_restaurant_subscription(
 def super_admin_confirm_external_payment(
     restaurant_id: int,
     payload: SuperAdminExternalPaymentPayload,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("billing:manage")),
 ):
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:

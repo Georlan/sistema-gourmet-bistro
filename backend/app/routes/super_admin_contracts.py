@@ -1,4 +1,5 @@
 from __future__ import annotations
+from ..services.super_admin_rbac import require_super_admin_permission
 
 import datetime
 import hashlib
@@ -481,7 +482,7 @@ def _activation_response(
 def list_contracts(
     status_filter: str = Query("all", alias="status"),
     limit: int = Query(100, ge=1, le=200),
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("commercial:read")),
 ):
     normalized_status = status_filter.strip().lower()
     if normalized_status not in {"all", "pending", "activated"}:
@@ -520,7 +521,7 @@ def list_contracts(
 @router.get("/preview/{protocol}")
 def preview_contract(
     protocol: str,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("commercial:read")),
 ):
     normalized = _normalize_protocol_path(protocol)
 
@@ -569,7 +570,7 @@ def preview_contract(
 def activate_contract(
     protocol: str,
     payload: ContractActivationRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("commercial:manage")),
 ):
     normalized = _normalize_protocol_path(protocol)
     clean_reason = payload.reason.strip()
@@ -823,7 +824,7 @@ def activate_contract(
 @router.post("/link")
 def link_contract(
     payload: ContractLinkRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("commercial:manage")),
 ):
     db = SessionLocal()
     try:
@@ -1022,7 +1023,7 @@ def link_contract(
 @router.post("/invite", status_code=status.HTTP_201_CREATED)
 def create_contract_invite(
     payload: ContractInviteCreateRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("commercial:manage")),
 ):
     tenant_id = int(payload.restaurant_id)
     db = SessionLocal()

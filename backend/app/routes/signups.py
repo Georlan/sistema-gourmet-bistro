@@ -1,4 +1,5 @@
 """Recoverable signup before legal acceptance or payment details are requested."""
+from ..services.super_admin_rbac import require_super_admin_permission
 import datetime as dt
 import hashlib
 import json
@@ -142,7 +143,7 @@ def get_signup(response: Response, x_signup_token: str = Header(default=""), db=
 
 
 @admin_router.get("")
-def list_signups(response: Response, admin=Depends(get_current_admin), db=Depends(get_db)):
+def list_signups(response: Response, admin=Depends(require_super_admin_permission("commercial:read")), db=Depends(get_db)):
     response.headers["Cache-Control"] = "no-store"
     if db.get_bind().dialect.name == "postgresql":
         rows = db.execute(text("SELECT * FROM koma_internal.list_signups_for_admin()" )).mappings().all()
@@ -170,7 +171,7 @@ def list_signups(response: Response, admin=Depends(get_current_admin), db=Depend
     return {"items": items, "limit": 200}
 
 @admin_router.get("/deliveries")
-def delivery_status(admin=Depends(get_current_admin), db=Depends(get_db)):
+def delivery_status(admin=Depends(require_super_admin_permission("commercial:read")), db=Depends(get_db)):
     if db.get_bind().dialect.name == "postgresql":
         rows = db.execute(text("SELECT * FROM koma_internal.signup_delivery_status()" )).mappings().all()
     else:
@@ -192,7 +193,7 @@ def update_signup(payload: SignupInput, response: Response, x_signup_token: str 
     return {"id":row["id"], "token":x_signup_token, "message":"Inscrição atualizada."}
 
 @admin_router.post("/deliveries/{delivery_id}/retry")
-def retry_delivery(delivery_id: str, admin=Depends(get_current_admin), db=Depends(get_db)):
+def retry_delivery(delivery_id: str, admin=Depends(require_super_admin_permission("commercial:manage")), db=Depends(get_db)):
     if db.get_bind().dialect.name == "postgresql":
         updated = db.execute(text("SELECT koma_internal.retry_signup_notification(:id)"), {"id":delivery_id}).scalar()
     else:
@@ -213,7 +214,7 @@ class ReleaseSignupRequest(BaseModel):
 def release_signup(
     protocol: str,
     payload: ReleaseSignupRequest | None = None,
-    admin=Depends(get_current_admin),
+    admin=Depends(require_super_admin_permission("commercial:manage")),
     db=Depends(get_db),
 ):
     from ..services.restaurant_provisioning import (

@@ -2,6 +2,7 @@
 Rotas do SuperAdmin para o Integration Registry e Control Plane Linear / PostHog.
 Atende aos requisitos de KOM-8, KOM-9 e KOM-10.
 """
+from ..services.super_admin_rbac import require_super_admin_permission
 import asyncio
 import datetime
 import logging
@@ -349,7 +350,7 @@ async def _probe_resend() -> Dict[str, Any]:
 # --- ENDPOINTS DO REGISTRY & ISSUES ---
 
 @router.get("/integrations/registry")
-async def get_integration_registry(admin: dict = Depends(get_current_admin)):
+async def get_integration_registry(admin: dict = Depends(require_super_admin_permission("support:read"))):
     """
     KOM-8: Painel unificado de status das integrações no SuperAdmin.
     Executa testes assíncronos protegidos por timeout e expõe links diretos sem segredos.
@@ -418,7 +419,7 @@ async def get_integration_registry(admin: dict = Depends(get_current_admin)):
 async def list_restaurant_issues(
     restaurant_id: Annotated[int, Path(gt=0)],
     refresh_live: bool = Query(default=False, description="Tenta sincronizar o estado mais recente do Linear"),
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("support:read")),
 ):
     """
     KOM-10: Retorna a lista de issues associadas a este restaurante específico.
@@ -472,7 +473,7 @@ async def list_restaurant_issues(
 async def create_restaurant_issue(
     restaurant_id: Annotated[int, Path(gt=0)],
     payload: CreateIssueRequest,
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("support:manage")),
 ):
     """
     KOM-9: Criação de issue no Linear server-side com sanitização de PII e rastreabilidade bidirecional.
@@ -594,7 +595,7 @@ async def create_restaurant_issue(
 @router.get("/restaurantes/{restaurant_id}/analytics")
 async def get_restaurant_analytics_links(
     restaurant_id: Annotated[int, Path(gt=0)],
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("support:read")),
 ):
     """
     KOM-10: Retorna deep links seguros de observabilidade no PostHog para este tenant.
@@ -618,7 +619,7 @@ async def get_restaurant_analytics_links(
 @router.get("/restaurantes/{restaurant_id}/print-status")
 async def get_restaurant_print_status(
     restaurant_id: Annotated[int, Path(gt=0)],
-    admin: dict = Depends(get_current_admin),
+    admin: dict = Depends(require_super_admin_permission("support:read")),
 ):
     """
     KOM-10: Diagnóstico em tempo real do Print Agent e fila do tenant para o cockpit SuperAdmin.

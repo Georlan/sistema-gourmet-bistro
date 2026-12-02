@@ -51,6 +51,8 @@ class AgentConfig:
     destinations: Dict[str, str] = field(default_factory=dict)
     pair_only: bool = False
     config_path: str = "config.json"
+    applied_config_rev: int = 0
+    applied_config_hash: str = ""
 
     @classmethod
     def load(cls, config_path: Optional[str] = None) -> "AgentConfig":
@@ -93,6 +95,20 @@ class AgentConfig:
                             "max_parallel_printers",
                             config.max_parallel_printers,
                         )
+                    )
+                    config.applied_config_rev = int(
+                        data.get(
+                            "applied_config_rev",
+                            config.applied_config_rev,
+                        )
+                        or 0
+                    )
+                    config.applied_config_hash = str(
+                        data.get(
+                            "applied_config_hash",
+                            config.applied_config_hash,
+                        )
+                        or ""
                     )
 
                     # Carregar endpoints estruturados se definidos

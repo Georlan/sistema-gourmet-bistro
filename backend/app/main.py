@@ -41,6 +41,7 @@ from .routes import (
     products,
     relatorios,
     restaurant_features,
+    smartpos,
     super_admin,
     super_admin_whatsapp,
     super_admin_onboarding,
@@ -578,6 +579,7 @@ from .routes import marmitaria
 app.include_router(marmitaria.router)
 app.include_router(print_agents.router)
 app.include_router(printing.router)
+app.include_router(smartpos.device_router)
 app.include_router(cardapio_digital.router)
 app.include_router(relatorios.router)
 app.include_router(b8_finance.router)

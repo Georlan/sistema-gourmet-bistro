@@ -9,17 +9,28 @@ import re
 from collections import Counter
 import logging
 import os
+import platform
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Lock
 from pathlib import Path
 from config import AgentConfig, is_automatic_printer_name
 from endpoints import PrinterEndpoint
-from api_client import AgentAuthenticationError, KomaApiClient
+from api_client import AGENT_VERSION, AgentAuthenticationError, KomaApiClient
 from journal import PrintJournal
 from agent_runtime import read_agent_status
 from adapters import get_adapter
 from adapters.transports import BluetoothRfcommTransport
 from dispatcher import dispatch_claimed_jobs
+from remote_commands import (
+    PROTOCOL_VERSION,
+    REMOTE_CAPABILITIES,
+    RESTART_REQUESTED_EXIT,
+    NonceReplayGuard,
+    RemoteCommandExecutor,
+    RemoteCommandJournal,
+    detect_os_family,
+    resolve_device_uid,
+)
 from wake_listener import PrintWakeupListener
 from simulator import simulate_payload, start_simulator_server
 
@@ -61,12 +72,74 @@ class AgentMaintenance:
         self.adapter = adapter
         self.hardware_lock = hardware_lock
         self.status_reporter = status_reporter
+        self.restart_requested = Event()
+        self.wakeup_listener = None
+        self._device_uid = resolve_device_uid(
+            getattr(config, "agent_id", "agent-local"),
+            getattr(config, "config_path", None),
+        )
+        raw_cfg_path = getattr(config, "config_path", None)
+        has_cfg_file = bool(raw_cfg_path and raw_cfg_path != "config.json")
+        from pairing import credentials_path
+        state_dir = Path(raw_cfg_path).resolve().parent if has_cfg_file else credentials_path().parent
+        nonce_path = state_dir / ".remote_nonces.json"
+        cmd_journal_path = state_dir / ".remote_cmd_journal.json"
+        self.remote_executor = RemoteCommandExecutor(
+            config=config,
+            adapter=adapter,
+            agent_token=getattr(config, "agent_token", ""),
+            nonce_guard=NonceReplayGuard(store_path=nonce_path),
+            command_journal=RemoteCommandJournal(store_path=cmd_journal_path),
+            on_recover_communication=self._recover_communication,
+            on_restart_requested=self._on_restart_requested,
+            # No integrated installer consumes the staging marker yet. An env flag
+            # must not turn staging into an installation or a restart loop.
+            on_update_staged=None,
+            allow_autonomous_update=False,
+        )
         self.client = KomaApiClient(config.api_url, config.agent_token)
+        self.client._device_metadata_provider = self._build_device_metadata
         self.snapshot = ({}, 0.0)
         self.last_heartbeat = None
         self.last_command_id = ""
         self.last_command_result = None
         self.refresh()
+
+    def _build_device_metadata(self):
+        return {
+            "protocol_version": PROTOCOL_VERSION,
+            "app_name": "koma-print-agent",
+            "app_version": AGENT_VERSION,
+            "os_family": detect_os_family(),
+            "os_version": platform.release()[:64],
+            "device_uid": self._device_uid,
+            "capabilities": ["connect_usb", "test_bluetooth", EXPLICIT_ENDPOINT_CAPABILITY,
+                             *(cap for cap in REMOTE_CAPABILITIES if cap != "request_app_update")],
+            "applied_config_rev": self.remote_executor.applied_config_rev,
+            "applied_config_hash": self.remote_executor.applied_config_hash,
+        }
+
+    def _recover_communication(self):
+        self.client._claim_retry.recover()
+        self.client._heartbeat_retry.recover()
+        if self.wakeup_listener is not None:
+            try:
+                self.wakeup_listener.stop()
+                self.wakeup_listener.start()
+            except Exception:
+                pass
+        return {"retry_budgets_reset": True}
+
+    def _on_restart_requested(self, component: str):
+        if component == "agent":
+            self.restart_requested.set()
+        elif component == "diagnostics":
+            self.refresh()
+        elif component == "wakeup_listener":
+            if self.wakeup_listener is None:
+                raise ValueError("Listener de comunicação não está ativo neste runtime.")
+            self.wakeup_listener.stop()
+            self.wakeup_listener.start()
 
     def refresh(self):
         started = time.monotonic()
@@ -139,6 +212,7 @@ class AgentMaintenance:
                     save_stored_token(self.config.agent_token, resolved_agent_id)
                 except (ImportError, OSError, ValueError):
                     log.debug("[AGENTE] Não foi possível persistir o agent_id resolvido.")
+            self._process_remote_commands_v2(response)
         command = response.get("command") if isinstance(response, dict) else None
         if not isinstance(command, dict) or not command.get("id"):
             return
@@ -177,6 +251,59 @@ class AgentMaintenance:
                     self.snapshot = (self.with_endpoint_routing(result["diagnostics"]), time.monotonic())
         if self.client.complete_command(command_id, self.last_command_result):
             self.last_command_id, self.last_command_result = "", None
+
+    def _reconcile_unconfirmed_remote_commands(self) -> None:
+        for entry in self.remote_executor.command_journal.unconfirmed():
+            rc_id = str(entry.get("command_id") or "").strip()
+            res = entry.get("result")
+            if not rc_id or not isinstance(res, dict):
+                continue
+            try:
+                if self.client.complete_remote_command(rc_id, res):
+                    self.remote_executor.command_journal.mark_backend_confirmed(rc_id)
+            except AgentAuthenticationError:
+                raise
+            except Exception:
+                log.debug("[REMOTE CMD] Falha ao reconciliar resultado pendente '%s'.", rc_id)
+
+    def _process_remote_commands_v2(self, response: dict) -> None:
+        self._reconcile_unconfirmed_remote_commands()
+        remote_commands = response.get("remote_commands")
+        saw_sync_command = False
+        if isinstance(remote_commands, list):
+            for remote_cmd in remote_commands:
+                if not isinstance(remote_cmd, dict):
+                    continue
+                rc_id = str(remote_cmd.get("command_id") or remote_cmd.get("id") or "").strip()
+                if not rc_id:
+                    continue
+                if str(remote_cmd.get("command_type") or "") in ("sync_config", "update_print_config"):
+                    saw_sync_command = True
+                # Recheck server state immediately before local execution. A lost
+                # ACK is retried on a later heartbeat; cancellation never executes.
+                if not self.client.ack_remote_command(rc_id):
+                    continue
+                result = self.remote_executor.execute(remote_cmd)
+                confirmed = self.client.complete_remote_command(rc_id, result)
+                if confirmed:
+                    self.remote_executor.command_journal.mark_backend_confirmed(rc_id)
+                if isinstance(result.get("diagnostics"), dict):
+                    self.snapshot = (
+                        self.with_endpoint_routing(result["diagnostics"]),
+                        time.monotonic(),
+                    )
+        if (
+            not saw_sync_command
+            and response.get("config_sync_needed") is True
+            and isinstance(response.get("desired_config"), dict)
+            and response.get("desired_config")
+        ):
+            self.remote_executor._handle_sync_config(
+                {
+                    "desired_config": response["desired_config"],
+                    "desired_config_rev": response.get("desired_config_rev"),
+                }
+            )
 
 
 def _is_ready_printer_entry(printer: dict) -> bool:
@@ -659,6 +786,7 @@ def run_agent_loop(config: AgentConfig, max_loops: int | None = None, *, status_
             wakeup_event,
         )
         wakeup_listener.start()
+        maintenance.wakeup_listener = wakeup_listener
         simulator_server = start_simulator_server(
             type(adapter).__name__,
             agent_id_provider=lambda: config.agent_id,
@@ -776,6 +904,9 @@ def run_agent_loop(config: AgentConfig, max_loops: int | None = None, *, status_
                     except Exception:
                         consecutive_empty_polls += 1
                         log.exception("[AGENTE] Falha transitória; a fila local será reconciliada.")
+                    if maintenance.restart_requested.is_set():
+                        log.info("[AGENTE] Reinício controlado solicitado via comando remoto.")
+                        break
                     if max_loops is not None and loop_count >= max_loops:
                         break
                     if should_wait:
@@ -804,3 +935,6 @@ def run_agent_loop(config: AgentConfig, max_loops: int | None = None, *, status_
         client.session.close()
         ack_client.session.close()
         maintenance.client.session.close()
+    if maintenance.restart_requested.is_set():
+        return RESTART_REQUESTED_EXIT
+    return None

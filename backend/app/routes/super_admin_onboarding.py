@@ -1,3 +1,4 @@
+from ..services.super_admin_rbac import require_super_admin_permission
 import datetime
 import hashlib
 import logging
@@ -254,6 +255,52 @@ def _parse_tenant_id(tenant_id: str) -> int:
         )
 
 
+def resolve_onboarding_release_readiness(
+    snapshot: dict[str, Any],
+    subscription: Any | None,
+) -> tuple[dict[str, Any], bool, str]:
+    """Unifica cálculo de blockers e readyForRelease para evitar estado 4/4 sem blockers e bloqueado."""
+    readiness = snapshot["readiness"]
+    blockers = list(readiness.get("blockers") or [])
+    trial_started = bool(readiness.get("trialStarted"))
+    operation_released = bool(readiness.get("operationReleased"))
+    ready_for_release = bool(snapshot.get("readyForRelease"))
+
+    if trial_started or operation_released:
+        return readiness, ready_for_release, "released"
+
+    if ready_for_release:
+        return readiness, True, "ready_for_release"
+
+    if not blockers:
+        operations = snapshot.get("operations") or {}
+        for op_blocker in operations.get("blockers") or []:
+            if op_blocker not in blockers:
+                blockers.append(str(op_blocker))
+
+        steps = snapshot.get("steps") or {}
+        for step_key in ("profile", "hours", "catalog", "operations"):
+            if steps and not steps.get(step_key) and step_key not in blockers:
+                blockers.append(step_key)
+
+        onboarding = snapshot.get("onboarding") or {}
+        if not blockers and subscription is None and (
+            onboarding.get("provisionalPreparation") or onboarding.get("mode") == "commercial"
+        ):
+            blockers.append("contract")
+
+        if not blockers:
+            blockers.append("trial")
+
+        unified_readiness = {
+            **readiness,
+            "blockers": blockers,
+        }
+        return unified_readiness, False, "blocked"
+
+    return readiness, False, "blocked"
+
+
 def _commercial_release_preview(
     db, tenant_id: int, *, require_subscription: bool = True
 ) -> dict[str, Any]:
@@ -275,6 +322,10 @@ def _commercial_release_preview(
         get_active_operational_qa_record(db, tenant_id)
         if subscription is None and isinstance(db, Session)
         else None
+    )
+    unified_readiness, ready_for_release, release_status = resolve_onboarding_release_readiness(
+        snapshot,
+        subscription,
     )
     return {
         "restaurant": snapshot["restaurant"],
@@ -300,16 +351,17 @@ def _commercial_release_preview(
             "hasToken": bool(qa_record and qa_record.get("qa_token_hash")),
         },
         "trial": snapshot["trial"],
-        "readiness": snapshot["readiness"],
-        "readyForRelease": snapshot["readyForRelease"],
-        "trialStarted": snapshot["readiness"]["trialStarted"],
+        "readiness": unified_readiness,
+        "readyForRelease": ready_for_release,
+        "releaseStatus": release_status,
+        "trialStarted": unified_readiness["trialStarted"],
     }
 
 
 @router.get("/onboarding/restaurantes/{tenant_id}/release")
 def preview_commercial_release(
     tenant_id: str,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:read")),
 ):
     tenant_id_int = _parse_tenant_id(tenant_id)
     db = SessionLocal()
@@ -324,7 +376,7 @@ def preview_commercial_release(
 def update_super_admin_operations(
     tenant_id: str,
     payload: SuperAdminOperationsUpdateRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Corrige a política canônica de modalidades sem configurar domínios especializados."""
     tenant_id_int = _parse_tenant_id(tenant_id)
@@ -406,7 +458,7 @@ def update_super_admin_operations(
 def super_admin_bootstrap_tables(
     tenant_id: str,
     payload: SuperAdminTableBootstrapRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Atalho auditável de implantação para criar/completar mesas do salão."""
     tenant_id_int = _parse_tenant_id(tenant_id)
@@ -455,7 +507,7 @@ def super_admin_bootstrap_tables(
 def update_operational_qa(
     tenant_id: str,
     payload: SuperAdminOperationalQaRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Liberação temporária para homologação sem fingir contrato ou faturamento.
 
@@ -567,7 +619,7 @@ def update_operational_qa(
 def release_commercial_operation(
     tenant_id: str,
     payload: SuperAdminReleaseRequest | None = None,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Starts the commercial trial only after an explicit SuperAdmin release."""
     from ..services.onboarding_trial import ensure_trial_started_after_onboarding
@@ -634,7 +686,7 @@ def release_commercial_operation(
 
 
 @router.get("/trials")
-def list_trials(admin: dict[str, Any] = Depends(get_current_admin)):
+def list_trials(admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:read"))):
     """Lista o entitlement de teste grátis sem inferir cobrança ou MRR."""
     from ..services.restaurant_provisioning import is_provisional_preparation
 
@@ -708,7 +760,7 @@ def list_trials(admin: dict[str, Any] = Depends(get_current_admin)):
 def update_trial(
     tenant_id: str,
     payload: TrialActionRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Concede, estende, encerra ou renova trial com motivo e auditoria append-only.
 
@@ -873,7 +925,7 @@ def update_trial(
 def get_tenant_id_eligibility(
     candidate_id: int | None = None,
     limit: int = 10,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:read")),
 ):
     """Retorna o menor ID elegível sugerido e o diagnóstico de elegibilidade para o Super Admin."""
     _ = admin
@@ -905,7 +957,7 @@ def get_tenant_id_eligibility(
 @router.post("/restaurantes", status_code=status.HTTP_201_CREATED)
 def create_tenant(
     payload: TenantOnboardingRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Cria restaurante, administrador inicial, defaults e auditoria via motor central."""
     normalized = _normalize_payload(payload)

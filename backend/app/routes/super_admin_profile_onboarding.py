@@ -1,4 +1,5 @@
 from __future__ import annotations
+from ..services.super_admin_rbac import require_super_admin_permission
 
 import logging
 import re
@@ -96,7 +97,7 @@ class OperationProfileUpdateRequest(BaseModel):
 @router.post("/restaurantes/provisionar", status_code=status.HTTP_201_CREATED)
 def create_profiled_tenant(
     payload: ProfiledTenantOnboardingRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Provisiona tenant administrativo/QA + perfil via motor central."""
     normalized = _normalize_payload(payload)
@@ -170,7 +171,7 @@ def create_profiled_tenant(
 @router.get("/restaurantes/{tenant_id}/operation-profile")
 def get_operation_profile(
     tenant_id: str,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:read")),
 ):
     """Consulta somente o metadado de tipo operacional de um tenant existente."""
     tenant_id_int = _parse_tenant_id(tenant_id)
@@ -198,7 +199,7 @@ def get_operation_profile(
 def update_operation_profile(
     tenant_id: str,
     payload: OperationProfileUpdateRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("onboarding:manage")),
 ):
     """Altera apenas o metadado operacional, sem efeitos automáticos no produto."""
     tenant_id_int = _parse_tenant_id(tenant_id)

@@ -1,3 +1,4 @@
+from ..services.super_admin_rbac import require_super_admin_permission
 import datetime
 import logging
 from typing import Any, Literal
@@ -243,7 +244,7 @@ def _tenant_access_payload(db, restaurante: Restaurante, users: list[Usuario]) -
 
 
 @router.get("")
-def list_access_center(admin: dict[str, Any] = Depends(get_current_admin)):
+def list_access_center(admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:read"))):
     """Consolida acessos reais e sinais operacionais por tenant, sem expor credenciais."""
     db = SessionLocal()
     result: list[dict[str, Any]] = []
@@ -290,7 +291,7 @@ def list_access_center(admin: dict[str, Any] = Depends(get_current_admin)):
 @router.get("/restaurantes/{tenant_id}")
 def get_tenant_access(
     tenant_id: str,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:read")),
 ):
     tenant_id_int = _parse_tenant_id(tenant_id)
     db = SessionLocal()
@@ -340,7 +341,7 @@ def update_user_access(
     tenant_id: str,
     user_id: str,
     payload: UserAccessUpdateRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:manage")),
 ):
     """Altera acesso/cargo e permite override explícito do último admin com auditoria."""
     tenant_id_int = _parse_tenant_id(tenant_id)
@@ -530,7 +531,7 @@ def revoke_user_access_sessions(
     tenant_id: str,
     user_id: str,
     payload: UserSessionRevokeRequest,
-    admin: dict[str, Any] = Depends(get_current_admin),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:manage")),
 ):
     """Encerra JWTs operacionais já emitidos sem alterar senha, cargo ou status."""
     tenant_id_int = _parse_tenant_id(tenant_id)

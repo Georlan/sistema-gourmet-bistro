@@ -23,8 +23,14 @@ from fastapi import (
     status,
 )
 from pydantic import BaseModel, Field, SecretStr
-from sqlalchemy import and_, case, false, func, or_, select, text, update
+from sqlalchemy import and_, case, false, func, inspect as sa_inspect, or_, select, text, update
 from sqlalchemy.orm import Session
+
+from ..central_control_models import (
+    ManagedDevice,
+    OS_FAMILIES,
+    RemoteDeviceCommand,
+)
 
 from ..application.printing.diagnostics import (
     RETIRED_TEST_PRINT_SOURCE_TYPES,
@@ -308,6 +314,51 @@ def _clear_invalid_agent_token_cache() -> None:
         _cached_invalid_auth_last_log_at = 0.0
         _cached_invalid_auth_suppressed = 0
     _clear_agent_token_tenant_cache()
+
+
+def invalidate_print_agent_token_cache(token_hash: str) -> None:
+    """Invalida cache positivo e negativo ao revogar token/dispositivo."""
+    if not token_hash:
+        return
+    _forget_agent_token_tenant(token_hash)
+    _remember_invalid_agent_token(token_hash)
+
+
+def _central_table_exists(db: Session, table_name: str) -> bool:
+    try:
+        bind = db.get_bind()
+        if bind is None:
+            return False
+        return bool(sa_inspect(bind).has_table(table_name))
+    except Exception:
+        return False
+
+
+def _ensure_agent_device_not_revoked(
+    db: Session,
+    agent_record: PrintAgentToken,
+    computed_hash: str,
+) -> None:
+    if not _central_table_exists(db, "managed_devices"):
+        return
+    revoked_device = (
+        db.query(ManagedDevice.id, ManagedDevice.link_state)
+        .filter(
+            ManagedDevice.restaurante_id == agent_record.restaurante_id,
+            ManagedDevice.print_agent_token_id == agent_record.id,
+            ManagedDevice.link_state.in_(["revoked", "disabled"]),
+        )
+        .first()
+    )
+    if revoked_device is not None:
+        if revoked_device.link_state == "disabled":
+            raise HTTPException(status_code=403, detail="Dispositivo desativado ou substituído pelo administrador.")
+        invalidate_print_agent_token_cache(computed_hash)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Dispositivo revogado pelo administrador.",
+            headers={"Retry-After": "60"},
+        )
 
 
 def require_internal_print_simulator_user(current_user=Depends(get_current_user)):
@@ -1512,6 +1563,7 @@ def get_current_agent(
         agent_record = load_identity(cached_token_id)
         if agent_record is not None:
             try:
+                _ensure_agent_device_not_revoked(db, agent_record, computed_hash)
                 yield agent_record
             finally:
                 current_restaurante_id.set(None)
@@ -1588,6 +1640,7 @@ def get_current_agent(
                 headers={"Retry-After": "5"},
             )
 
+        _ensure_agent_device_not_revoked(db, agent_record, computed_hash)
         _remember_agent_token_tenant(computed_hash, token_id, restaurante_id)
         yield agent_record
     finally:
@@ -1708,6 +1761,24 @@ class PrinterDiagnosticsReport(BaseModel):
 
 
 class HeartbeatRequest(BaseModel):
+    diagnostics: Optional[PrinterDiagnosticsReport] = None
+    app_name: Optional[str] = Field(default=None, max_length=64)
+    app_version: Optional[str] = Field(default=None, max_length=64)
+    os_family: Optional[str] = Field(default=None, max_length=32)
+    os_version: Optional[str] = Field(default=None, max_length=64)
+    protocol_version: Optional[int] = Field(default=None, ge=1, le=20)
+    device_uid: Optional[str] = Field(default=None, max_length=128)
+    capabilities: Optional[List[str]] = Field(default=None, max_length=32)
+    applied_config_rev: Optional[int] = Field(default=None, ge=0)
+    applied_config_hash: Optional[str] = Field(default=None, max_length=64)
+
+
+class RemoteCommandCompleteRequest(BaseModel):
+    success: bool
+    result_code: str = Field(min_length=1, max_length=64)
+    result_message: str = Field(min_length=1, max_length=1000)
+    evidence: Optional[dict] = Field(default_factory=dict)
+    requires_local_confirmation: bool = False
     diagnostics: Optional[PrinterDiagnosticsReport] = None
 
 
@@ -3064,6 +3135,244 @@ def transfer_primary_agent(
     return response
 
 
+def _normalize_device_os_family(raw_os: Optional[str], diagnostics: Optional[Mapping[str, Any]]) -> str:
+    candidate = str(raw_os or (diagnostics.get("platform") if isinstance(diagnostics, Mapping) else "") or "").strip().lower()
+    if candidate in ("windows", "win32", "win64"):
+        return "windows"
+    if candidate.startswith("linux"):
+        return "linux"
+    if candidate == "android":
+        return "android"
+    if candidate in ("web", "browser"):
+        return "web"
+    return candidate if candidate in OS_FAMILIES else "unknown"
+
+
+def _infer_print_device_type(
+    agent: PrintAgentToken,
+    os_family: str,
+    diagnostics: Optional[Mapping[str, Any]],
+) -> str:
+    adapter = str(diagnostics.get("adapter") or "").strip().lower() if isinstance(diagnostics, Mapping) else ""
+    if os_family == "android" or agent.agent_id.startswith("android-") or "android" in adapter:
+        return "print_agent_android"
+    return "print_agent_pc"
+
+
+def _compute_print_device_observed_state(
+    agent: PrintAgentToken,
+    now: datetime.datetime,
+) -> str:
+    diagnostics = agent.printer_diagnostics if isinstance(agent.printer_diagnostics, Mapping) else None
+    if not diagnostics:
+        return "unverified"
+    if diagnostics.get("error"):
+        return "degraded"
+    state = _agent_printer_state(agent, now)
+    if state["printer_ready"] or state["printer_dispatchable"]:
+        return "working"
+    return "degraded"
+
+
+def _find_managed_device_for_agent(
+    db: Session,
+    agent: PrintAgentToken,
+    device_uid: Optional[str] = None,
+) -> Optional[ManagedDevice]:
+    device = (
+        db.query(ManagedDevice)
+        .filter(
+            ManagedDevice.restaurante_id == agent.restaurante_id,
+            ManagedDevice.print_agent_token_id == agent.id,
+        )
+        .first()
+    )
+    if device is not None or not device_uid:
+        return device
+    return (
+        db.query(ManagedDevice)
+        .filter(
+            ManagedDevice.restaurante_id == agent.restaurante_id,
+            ManagedDevice.device_uid == device_uid,
+        )
+        .first()
+    )
+
+
+def _upsert_managed_device_for_print_agent(
+    db: Session,
+    agent: PrintAgentToken,
+    req: Optional[HeartbeatRequest],
+    now: datetime.datetime,
+) -> ManagedDevice:
+    diagnostics = agent.printer_diagnostics if isinstance(agent.printer_diagnostics, Mapping) else None
+    os_family = _normalize_device_os_family(req.os_family if req else None, diagnostics)
+    device_type = _infer_print_device_type(agent, os_family, diagnostics)
+    resolved_uid = (
+        req.device_uid.strip()
+        if req and req.device_uid and req.device_uid.strip()
+        else f"print-agent:{agent.agent_id}"
+    )[:128]
+    device = _find_managed_device_for_agent(db, agent, resolved_uid)
+
+    if device is not None and device.link_state in {"revoked", "disabled"}:
+        invalidate_print_agent_token_cache(agent.token_hash)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Dispositivo revogado pelo administrador.",
+            headers={"Retry-After": "60"},
+        )
+
+    observed_state = _compute_print_device_observed_state(agent, now)
+    raw_caps = (
+        req.capabilities
+        if req and req.capabilities is not None
+        else (diagnostics.get("capabilities") if isinstance(diagnostics, Mapping) else [])
+    )
+    clean_caps = [str(item).strip()[:64] for item in (raw_caps or []) if str(item).strip()][:32]
+    resolved_app_name = (
+        req.app_name.strip()[:64]
+        if req and req.app_name and req.app_name.strip()
+        else ("koma-print-android" if device_type == "print_agent_android" else "koma-print-agent")
+    )
+    resolved_app_version = (
+        req.app_version.strip()[:64]
+        if req and req.app_version and req.app_version.strip()
+        else (
+            str(diagnostics.get("agent_version")).strip()[:64]
+            if isinstance(diagnostics, Mapping) and diagnostics.get("agent_version")
+            else None
+        )
+    )
+    resolved_os_version = (
+        req.os_version.strip()[:64]
+        if req and req.os_version and req.os_version.strip()
+        else None
+    )
+    resolved_proto = int(req.protocol_version) if req and req.protocol_version is not None else 1
+
+    if device is None:
+        applied_rev = int(req.applied_config_rev or 0) if req else 0
+        applied_cfg = (
+            {"hash": req.applied_config_hash.strip()[:64]}
+            if req and req.applied_config_hash and req.applied_config_hash.strip()
+            else {}
+        )
+        device = ManagedDevice(
+            restaurante_id=agent.restaurante_id,
+            device_uid=resolved_uid,
+            friendly_name=agent.agent_id[:160],
+            device_type=device_type,
+            os_family=os_family,
+            os_version=resolved_os_version,
+            app_name=resolved_app_name,
+            app_version=resolved_app_version,
+            protocol_version=resolved_proto,
+            capabilities_json=clean_caps,
+            link_state="active",
+            observed_state=observed_state,
+            is_primary=bool(agent.is_primary),
+            last_seen_at=now,
+            last_working_at=now if observed_state == "working" else None,
+            desired_config_json={},
+            desired_config_rev=0,
+            applied_config_json=applied_cfg,
+            applied_config_rev=applied_rev,
+            diagnostics_json=dict(diagnostics) if diagnostics else None,
+            print_agent_token_id=agent.id,
+        )
+        db.add(device)
+        db.flush()
+        return device
+
+    device.print_agent_token_id = agent.id
+    device.friendly_name = agent.agent_id[:160]
+    device.device_type = device_type
+    if os_family != "unknown" or not device.os_family:
+        device.os_family = os_family
+    if resolved_os_version is not None:
+        device.os_version = resolved_os_version
+    if req and req.app_name:
+        device.app_name = resolved_app_name
+    if resolved_app_version is not None:
+        device.app_version = resolved_app_version
+    if req and req.protocol_version is not None:
+        device.protocol_version = resolved_proto
+    if clean_caps:
+        device.capabilities_json = clean_caps
+    device.observed_state = observed_state
+    device.is_primary = bool(agent.is_primary)
+    device.last_seen_at = now
+    if observed_state == "working":
+        device.last_working_at = now
+    if diagnostics is not None:
+        device.diagnostics_json = dict(diagnostics)
+    if req and req.applied_config_rev is not None:
+        device.applied_config_rev = max(int(device.applied_config_rev or 0), int(req.applied_config_rev))
+    if req and req.applied_config_hash and req.applied_config_hash.strip():
+        applied_map = dict(device.applied_config_json) if isinstance(device.applied_config_json, Mapping) else {}
+        applied_map["hash"] = req.applied_config_hash.strip()[:64]
+        device.applied_config_json = applied_map
+
+    if _central_table_exists(db, "remote_device_commands"):
+        from ..services.remote_command_engine import reconcile_update_confirmation_on_heartbeat
+
+        rollback_hint = bool(
+            isinstance(diagnostics, Mapping) and diagnostics.get("last_update_rollback") is True
+        )
+        reconcile_update_confirmation_on_heartbeat(
+            db,
+            restaurante_id=agent.restaurante_id,
+            device=device,
+            reported_version=resolved_app_version or device.app_version,
+            now=now,
+            rollback_detected_hint=rollback_hint,
+        )
+    return device
+
+
+def _serialize_remote_command(cmd: RemoteDeviceCommand) -> dict[str, Any]:
+    expires = _as_utc(cmd.expires_at)
+    expires_iso = expires.replace(microsecond=0).isoformat() if expires is not None else None
+    return {
+        "id": cmd.id,
+        "command_id": cmd.id,
+        "restaurante_id": cmd.restaurante_id,
+        "device_id": cmd.device_id,
+        "command_type": cmd.command_type,
+        "params": dict(cmd.params_json) if isinstance(cmd.params_json, Mapping) else {},
+        "nonce": cmd.nonce,
+        "signature_hmac": cmd.signature_hmac,
+        "min_protocol_version": int(cmd.min_protocol_version or 1),
+        "priority": int(cmd.priority or 50),
+        "expires_at": expires_iso,
+        "correlation_id": cmd.correlation_id,
+        "status": cmd.status,
+    }
+
+
+def _reconcile_v2_commands_for_device(
+    db: Session,
+    device: ManagedDevice,
+    protocol_version: int,
+    now: datetime.datetime,
+    token_hash: Optional[str] = None,
+) -> dict[str, Any]:
+    from ..services.remote_command_engine import reconcile_device_poll
+
+    result = reconcile_device_poll(
+        db,
+        restaurante_id=device.restaurante_id,
+        device=device,
+        token_hash=token_hash,
+        mark_delivered=True,
+        limit=10,
+    )
+    if result.get("remote_commands") or result.get("expired_command_ids"):
+        db.commit()
+    return result
+
+
 @router.post("/heartbeat", dependencies=[Depends(_prefilter_agent_token_hash)])
 def agent_heartbeat(
     background_tasks: BackgroundTasks,
@@ -3072,6 +3381,19 @@ def agent_heartbeat(
     db: Session = Depends(get_db),
 ):
     """Heartbeat enviado periodicamente pelo agente local."""
+    ctx_token = current_restaurante_id.set(int(agent.restaurante_id))
+    try:
+        return _agent_heartbeat_impl(background_tasks, req, agent, db)
+    finally:
+        current_restaurante_id.reset(ctx_token)
+
+
+def _agent_heartbeat_impl(
+    background_tasks: BackgroundTasks,
+    req: Optional[HeartbeatRequest],
+    agent: PrintAgentToken,
+    db: Session,
+):
     now = datetime.datetime.now(datetime.timezone.utc)
     agent_id = agent.agent_id
     restaurante_id = agent.restaurante_id
@@ -3108,6 +3430,43 @@ def agent_heartbeat(
         and (diagnostics_age is None or diagnostics_age >= 20.0)
     )
 
+    has_v2_fields = bool(
+        req
+        and (
+            req.protocol_version is not None
+            or req.device_uid is not None
+            or req.applied_config_rev is not None
+            or req.app_version is not None
+        )
+    )
+    has_managed_table = _central_table_exists(db, "managed_devices")
+    existing_device = (
+        _find_managed_device_for_agent(
+            db,
+            agent,
+            req.device_uid.strip() if req and req.device_uid else None,
+        )
+        if has_managed_table
+        else None
+    )
+    if existing_device is not None and existing_device.link_state in {"revoked", "disabled"}:
+        invalidate_print_agent_token_cache(agent.token_hash)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Dispositivo revogado pelo administrador.",
+            headers={"Retry-After": "60"},
+        )
+
+    v2_metadata_changed = bool(
+        has_v2_fields
+        and (
+            existing_device is None
+            or (req.protocol_version is not None and int(existing_device.protocol_version or 1) != int(req.protocol_version))
+            or (req.applied_config_rev is not None and int(existing_device.applied_config_rev or 0) != int(req.applied_config_rev))
+            or (req.app_version is not None and existing_device.app_version != req.app_version.strip()[:64])
+        )
+    )
+
     # Economia de infraestrutura: coalescer persistência no banco.
     # O limite de agente online é 90s; persistir a cada 20s (ou quando a presença,
     # diagnósticos ou comandos mudarem) poupa ~75% de escritas e commits inúteis
@@ -3120,13 +3479,18 @@ def agent_heartbeat(
         or presence_changed
         or command is not None
         or command_expired
+        or v2_metadata_changed
     )
+    managed_device = existing_device
     if should_persist:
         agent.last_seen_at = now
         # An identical report still confirms the printer was observed recently.
         # Renew freshness in the same coalesced transaction, not on every ping.
         if req and req.diagnostics:
             agent.diagnostics_updated_at = now
+        if has_managed_table:
+            db.flush([agent])  # Match administrative token -> device -> command lock order.
+            managed_device = _upsert_managed_device_for_print_agent(db, agent, req, now)
         db.commit()
 
     if presence_changed or diagnostics_changed:
@@ -3134,12 +3498,189 @@ def agent_heartbeat(
             background_tasks,
             restaurante_id,
         )
-    return {
+
+    response_payload: dict[str, Any] = {
         "status": "ok",
         "agent_id": agent_id,
         "restaurante_id": restaurante_id,
         "timestamp": now.isoformat(),
         "command": command,
+    }
+
+    effective_protocol_version = (
+        int(req.protocol_version)
+        if req and req.protocol_version is not None
+        else (int(managed_device.protocol_version or 1) if managed_device is not None else 1)
+    )
+    if (
+        effective_protocol_version >= 2
+        and managed_device is not None
+        and _central_table_exists(db, "remote_device_commands")
+    ):
+        reconciled = _reconcile_v2_commands_for_device(
+            db,
+            managed_device,
+            effective_protocol_version,
+            now,
+            token_hash=agent.token_hash,
+        )
+        response_payload.update(
+            {
+                "device_id": managed_device.id,
+                "protocol_version": effective_protocol_version,
+                "remote_commands": reconciled.get("remote_commands", []),
+                "desired_config_rev": reconciled.get("desired_config_rev", 0),
+                "applied_config_rev": reconciled.get("applied_config_rev", 0),
+                "config_sync_needed": bool(reconciled.get("config_sync_needed", False)),
+                "desired_config": reconciled.get("desired_config"),
+            }
+        )
+
+    return response_payload
+
+
+@router.post(
+    "/v2/commands/{command_id}/ack",
+    dependencies=[Depends(_prefilter_agent_token_hash)],
+    summary="Confirmar recebimento de comando remoto v2",
+)
+def ack_remote_device_command(
+    command_id: str,
+    agent: PrintAgentToken = Depends(get_current_agent),
+    db: Session = Depends(get_db),
+):
+    """Confirma que o agente autenticado recebeu e iniciou o comando remoto v2."""
+    ctx_token = current_restaurante_id.set(int(agent.restaurante_id))
+    try:
+        return _ack_remote_device_command_impl(command_id, agent, db)
+    finally:
+        current_restaurante_id.reset(ctx_token)
+
+
+def _ack_remote_device_command_impl(
+    command_id: str,
+    agent: PrintAgentToken,
+    db: Session,
+):
+    if not _central_table_exists(db, "managed_devices") or not _central_table_exists(db, "remote_device_commands"):
+        raise HTTPException(status_code=404, detail="Comandos remotos v2 indisponíveis.")
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    device = _find_managed_device_for_agent(db, agent)
+    if device is None:
+        raise HTTPException(status_code=404, detail="Dispositivo não encontrado para este agente.")
+
+    from ..services.remote_command_engine import RemoteCommandError, ack_command
+
+    try:
+        cmd = ack_command(
+            db,
+            restaurante_id=agent.restaurante_id,
+            device_id=device.id,
+            command_id=command_id,
+        )
+        db.commit()
+    except RemoteCommandError as exc:
+        db.commit() if exc.code == "command_expired" else db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+    return {
+        "status": cmd.status,
+        "command_id": cmd.id,
+        "acked_at": _as_utc(cmd.acked_at).isoformat() if cmd.acked_at else now.isoformat(),
+    }
+
+
+@router.post(
+    "/v2/commands/{command_id}/complete",
+    dependencies=[Depends(_prefilter_agent_token_hash)],
+    summary="Concluir comando remoto v2 com evidência",
+)
+def complete_remote_device_command(
+    command_id: str,
+    req: RemoteCommandCompleteRequest,
+    background_tasks: BackgroundTasks,
+    agent: PrintAgentToken = Depends(get_current_agent),
+    db: Session = Depends(get_db),
+):
+    """Registra conclusão idempotente de comando remoto v2 e atualiza estado observado."""
+    ctx_token = current_restaurante_id.set(int(agent.restaurante_id))
+    try:
+        return _complete_remote_device_command_impl(
+            command_id,
+            req,
+            background_tasks,
+            agent,
+            db,
+        )
+    finally:
+        current_restaurante_id.reset(ctx_token)
+
+
+def _complete_remote_device_command_impl(
+    command_id: str,
+    req: RemoteCommandCompleteRequest,
+    background_tasks: BackgroundTasks,
+    agent: PrintAgentToken,
+    db: Session,
+):
+    if not _central_table_exists(db, "managed_devices") or not _central_table_exists(db, "remote_device_commands"):
+        raise HTTPException(status_code=404, detail="Comandos remotos v2 indisponíveis.")
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    device = _find_managed_device_for_agent(db, agent)
+    if device is None:
+        raise HTTPException(status_code=404, detail="Dispositivo não encontrado para este agente.")
+
+    if req.diagnostics is not None:
+        diag_payload = req.diagnostics.model_dump()
+        agent.printer_diagnostics = diag_payload
+        agent.diagnostics_updated_at = now
+        agent.last_seen_at = now
+        device.diagnostics_json = diag_payload
+        device.observed_state = _compute_print_device_observed_state(agent, now)
+        if device.observed_state == "working":
+            device.last_working_at = now
+
+    evidence_payload = dict(req.evidence) if isinstance(req.evidence, Mapping) else {}
+    if req.requires_local_confirmation:
+        evidence_payload.setdefault("requires_local_confirmation", True)
+
+    applied_rev = evidence_payload.get("applied_config_rev")
+    applied_rev_int = applied_rev if isinstance(applied_rev, int) else None
+    applied_hash = evidence_payload.get("applied_config_hash")
+    applied_cfg = {"hash": applied_hash.strip()[:64]} if isinstance(applied_hash, str) and applied_hash.strip() else None
+
+    from ..services.remote_command_engine import RemoteCommandError, complete_command
+
+    try:
+        if req.diagnostics is not None:
+            db.flush([agent])
+        cmd = complete_command(
+            db,
+            restaurante_id=agent.restaurante_id,
+            device_id=device.id,
+            command_id=command_id,
+            succeeded=req.success,
+            result_code=req.result_code,
+            result_message=req.result_message,
+            evidence=evidence_payload,
+            applied_config_rev=applied_rev_int,
+            applied_config=applied_cfg,
+        )
+        if req.diagnostics is not None:
+            device.observed_state = _compute_print_device_observed_state(agent, now)
+        db.commit()
+    except RemoteCommandError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+
+    _schedule_print_monitor_refresh(background_tasks, agent.restaurante_id)
+    return {
+        "status": "completed",
+        "command_id": cmd.id,
+        "command_status": cmd.status,
+        "result_code": cmd.result_code,
     }
 
 

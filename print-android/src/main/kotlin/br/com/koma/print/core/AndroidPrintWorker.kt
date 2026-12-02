@@ -42,6 +42,9 @@ class AndroidPrintWorker(
     private val journal: PrintJournal,
     private val restaurantDisplayName: String = "RESTAURANTE KÔMA",
 ) {
+    private val seenNonces = LinkedHashSet<String>()
+    var remoteConfigState: AndroidRemoteConfigState = AndroidRemoteConfigState()
+        private set
     fun resolvePrinters(preferredAddress: String? = null): List<BluetoothPrinterDevice> {
         val rawPrinters = bluetoothTransport.listPairedSppPrinters()
         if (rawPrinters.isEmpty()) return emptyList()
@@ -157,6 +160,170 @@ class AndroidPrintWorker(
         return result
     }
 
+    fun executeRemoteDeviceCommand(
+        command: RemoteDeviceCommand,
+        printers: List<BluetoothPrinterDevice>,
+        preferredAddress: String? = null,
+    ): AgentCommandResult {
+        if (command.minProtocolVersion > PRINT_ANDROID_PROTOCOL_VERSION) {
+            val incompatible = AgentCommandResult(
+                success = false,
+                code = "incompatible_protocol_version",
+                message = "App Android na versão de protocolo $PRINT_ANDROID_PROTOCOL_VERSION; comando exige >= ${command.minProtocolVersion}.",
+            )
+            apiClient.completeRemoteCommand(command.id, incompatible, printers)
+            return incompatible
+        }
+
+        if (command.nonce.isNotBlank() && !seenNonces.add(command.nonce)) {
+            val replayed = AgentCommandResult(
+                success = false,
+                code = "replayed_nonce",
+                message = "Comando com nonce repetido recusado.",
+            )
+            apiClient.completeRemoteCommand(command.id, replayed, printers)
+            return replayed
+        }
+        if (seenNonces.size > 256) {
+            val first = seenNonces.firstOrNull()
+            if (first != null) seenNonces.remove(first)
+        }
+
+        val normalizedType = command.commandType.trim().lowercase()
+        val result: AgentCommandResult = when (normalizedType) {
+            "test_bluetooth" -> {
+                val legacyCmd = AgentCommand(
+                    id = command.id,
+                    action = "test_bluetooth",
+                    printerName = MinimalJson.nullableString(command.paramsJson, "printer_name"),
+                    printerUri = MinimalJson.nullableString(command.paramsJson, "printer_uri"),
+                )
+                val target = findPrinterForCommand(legacyCmd, printers, preferredAddress)
+                if (target == null) {
+                    AgentCommandResult(
+                        success = false,
+                        code = "bluetooth_not_paired",
+                        message = "Nenhuma impressora Bluetooth SPP pareada encontrada no celular.",
+                    )
+                } else if (!target.dispatchable) {
+                    AgentCommandResult(
+                        success = false,
+                        code = "bluetooth_unavailable",
+                        message = "Impressora '${target.name}' (${target.normalizedAddress}) não está pronta para envio Bluetooth SPP.",
+                        printerName = target.name,
+                    )
+                } else {
+                    val testPayload = EscPos58Renderer.buildSelfTestPayload(
+                        restaurantName = restaurantDisplayName,
+                        printerName = target.name,
+                        printerAddress = target.normalizedAddress,
+                        profile = target.profile,
+                    )
+                    val tx = bluetoothTransport.sendRawPayload(target, testPayload)
+                    if (tx.success) {
+                        AgentCommandResult(
+                            success = true,
+                            code = "printed",
+                            message = "Teste ${target.profile.paperWidthMm}mm enviado para ${target.name} (${target.normalizedAddress}).",
+                            printerName = target.name,
+                            evidenceJson = "{\"printer_name\":${KomaPrintAgentClient.jsonString(target.name)},\"paper_width_mm\":${target.profile.paperWidthMm}}",
+                        )
+                    } else {
+                        AgentCommandResult(
+                            success = false,
+                            code = tx.errorCode ?: "bluetooth_send_failed",
+                            message = tx.errorMessage ?: "Falha ao transmitir teste para ${target.name}.",
+                            printerName = target.name,
+                        )
+                    }
+                }
+            }
+            "request_diagnostics" -> {
+                val pendingAckCount = journal.unconfirmedPrintedJobs().size
+                val dispatchableCount = printers.count { it.dispatchable }
+                val readyCount = printers.count { it.ready }
+                AgentCommandResult(
+                    success = true,
+                    code = "diagnostics_collected",
+                    message = "Diagnóstico Android coletado ($dispatchableCount despachável(is), $pendingAckCount ACK pendente).",
+                    evidenceJson = "{\"protocol_version\":$PRINT_ANDROID_PROTOCOL_VERSION,\"paired_count\":${printers.size},\"dispatchable_count\":$dispatchableCount,\"ready_count\":$readyCount,\"pending_ack_count\":$pendingAckCount,\"applied_config_rev\":${remoteConfigState.appliedConfigRev}}",
+                )
+            }
+            "sync_config", "update_print_config" -> {
+                val desiredBody = MinimalJson.nullableObject(command.paramsJson, "desired_config") ?: command.paramsJson
+                val paperWidth = MinimalJson.nullableInt(desiredBody, "paper_width")
+                val pollingProfile = MinimalJson.nullableString(desiredBody, "polling_profile")?.lowercase()
+                val preferredBt = MinimalJson.nullableString(desiredBody, "preferred_printer_address")
+                val rev = MinimalJson.nullableInt(command.paramsJson, "desired_config_rev")
+                    ?: MinimalJson.nullableInt(desiredBody, "desired_config_rev")
+                    ?: (remoteConfigState.appliedConfigRev + 1)
+
+                if (paperWidth != null && paperWidth !in listOf(58, 80)) {
+                    AgentCommandResult(
+                        success = false,
+                        code = "invalid_config_param",
+                        message = "paper_width inválido para impressão Android (use 58 ou 80).",
+                    )
+                } else if (pollingProfile != null && pollingProfile !in listOf("fast", "balanced", "eco", "economic")) {
+                    AgentCommandResult(
+                        success = false,
+                        code = "invalid_config_param",
+                        message = "polling_profile inválido: $pollingProfile.",
+                    )
+                } else {
+                    val updatedWidth = paperWidth ?: remoteConfigState.paperWidthMm
+                    val updatedProfile = pollingProfile ?: remoteConfigState.pollingProfile
+                    val updatedPreferred = preferredBt ?: remoteConfigState.preferredPrinterAddress
+                    val nextRev = maxOf(remoteConfigState.appliedConfigRev, rev)
+                    val hash = "${updatedProfile}_${updatedWidth}_${updatedPreferred.orEmpty()}"
+                    remoteConfigState = AndroidRemoteConfigState(
+                        pollingProfile = updatedProfile,
+                        paperWidthMm = updatedWidth,
+                        preferredPrinterAddress = updatedPreferred,
+                        appliedConfigRev = nextRev,
+                        appliedConfigHash = hash,
+                    )
+                    AgentCommandResult(
+                        success = true,
+                        code = "config_applied",
+                        message = "Configuração Android aplicada (rev $nextRev).",
+                        evidenceJson = "{\"applied_config_rev\":$nextRev,\"applied_config_hash\":${KomaPrintAgentClient.jsonString(hash)},\"paper_width\":$updatedWidth,\"polling_profile\":${KomaPrintAgentClient.jsonString(updatedProfile)}}",
+                    )
+                }
+            }
+            "recover_communication" -> {
+                val refreshed = resolvePrinters(preferredAddress)
+                val syncedAcks = reconcilePendingBackendAcks()
+                val dispatchableCount = refreshed.count { it.dispatchable }
+                AgentCommandResult(
+                    success = true,
+                    code = "communication_recovered",
+                    message = "Bluetooth SPP reavaliado ($dispatchableCount despachável(is), $syncedAcks ACK(s) reconciliados).",
+                    evidenceJson = "{\"paired_count\":${refreshed.size},\"dispatchable_count\":$dispatchableCount,\"reconciled_acks\":$syncedAcks}",
+                )
+            }
+            "request_app_update", "request_managed_install_action", "install_app", "uninstall_app" -> {
+                AgentCommandResult(
+                    success = false,
+                    code = "requires_local_confirmation",
+                    message = "Ação '$normalizedType' requer confirmação local do operador no Android (instalação/desinstalação silenciosa não é permitida pelo sistema operacional fora de MDM Device Owner).",
+                    requiresLocalConfirmation = true,
+                    evidenceJson = "{\"requires_local_confirmation\":true,\"os_family\":\"android\",\"action\":${KomaPrintAgentClient.jsonString(normalizedType)}}",
+                )
+            }
+            else -> {
+                AgentCommandResult(
+                    success = false,
+                    code = "unsupported_action",
+                    message = "Ação remota '${command.commandType}' não suportada no KÔMA Print Android.",
+                )
+            }
+        }
+
+        apiClient.completeRemoteCommand(command.id, result, printers)
+        return result
+    }
+
     fun runCycle(
         preferredPrinterAddress: String? = null,
         batchLimit: Int = 5,
@@ -167,10 +334,21 @@ class AndroidPrintWorker(
         var executedCommandId: String? = null
 
         if (includeHeartbeat) {
-            val hb = apiClient.heartbeat(printers)
+            val hb = apiClient.heartbeat(
+                printers = printers,
+                appliedConfigRev = remoteConfigState.appliedConfigRev,
+                appliedConfigHash = remoteConfigState.appliedConfigHash,
+            )
             if (hb.command != null) {
                 executeRemoteCommand(hb.command, printers, preferredPrinterAddress)
                 executedCommandId = hb.command.id
+            }
+            for (remoteCmd in hb.remoteCommands) {
+                apiClient.ackRemoteCommand(remoteCmd.id)
+                executeRemoteDeviceCommand(remoteCmd, printers, preferredPrinterAddress)
+                if (executedCommandId == null) {
+                    executedCommandId = remoteCmd.id
+                }
             }
         }
 

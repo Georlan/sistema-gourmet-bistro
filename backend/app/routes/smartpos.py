@@ -1,11 +1,15 @@
 import datetime
+from collections.abc import Mapping
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
+from ..central_control_models import ManagedDevice, RemoteDeviceCommand
 
 from ..database import get_db, require_tenant_id
 from ..models import (
@@ -47,6 +51,15 @@ from .websocket import manager
 
 
 router = APIRouter(prefix="/smartpos", tags=["SmartPOS"])
+device_router = APIRouter(prefix="/api/smartpos", tags=["SmartPOS"])
+_SMARTPOS_SAFE_REMOTE_COMMANDS = (
+    "request_diagnostics",
+    "collect_sanitized_logs",
+    "sync_config",
+    "recover_communication",
+    "disable_koma_feature",
+)
+_SMARTPOS_HEARTBEAT_COALESCE_SECONDS = 20.0
 _ALLOWED_ROLES = {"garcom", "caixa", "gerente"}
 _CENTAVO = Decimal("0.01")
 _CAPTURE_OPTIONS_BY_METHOD = {
@@ -1127,4 +1140,258 @@ def cancelar_payment_intent(
         **_intent_payload(intent),
         "transition_replayed": result.replayed,
         "financial_effect": False,
+    }
+
+
+class SmartPosDeviceHeartbeatRequest(BaseModel):
+    device_uid: str = Field(min_length=2, max_length=128)
+    device_type: Optional[Literal["smartpos_terminal", "waiter_mobile"]] = None
+    app_name: Optional[str] = Field(default=None, max_length=64)
+    app_version: str = Field(min_length=1, max_length=64)
+    os_family: Literal["android"] = "android"
+    os_version: Optional[str] = Field(default=None, max_length=64)
+    manufacturer: Optional[str] = Field(default=None, max_length=80)
+    model: Optional[str] = Field(default=None, max_length=80)
+    sdk_version: Optional[int] = Field(default=None, ge=1, le=99)
+    has_plugpag: bool = False
+    protocol_version: int = Field(default=2, ge=1, le=20)
+    applied_config_rev: int = Field(default=0, ge=0)
+    capabilities: list[str] = Field(default_factory=list, max_length=32)
+
+
+def _has_central_table(db: Session, table_name: str) -> bool:
+    try:
+        bind = db.get_bind()
+        return bool(bind is not None and sa_inspect(bind).has_table(table_name))
+    except Exception:
+        return False
+
+
+def _smartpos_age_seconds(
+    value: Optional[datetime.datetime],
+    now: datetime.datetime,
+) -> Optional[float]:
+    if value is None:
+        return None
+    normalized = _timeline_value(value)
+    return max(0.0, (now - normalized).total_seconds())
+
+
+@router.post("/device/heartbeat", summary="Heartbeat leve de dispositivo SmartPOS / Garçom Mobile")
+@device_router.post("/device/heartbeat", summary="Heartbeat leve de dispositivo SmartPOS / Garçom Mobile")
+def smartpos_device_heartbeat(
+    payload: SmartPosDeviceHeartbeatRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Registra presença/versão de terminal SmartPOS ou app Garçom com coalescing de 20s."""
+    restaurante_id = require_tenant_id()
+    now = datetime.datetime.now(datetime.timezone.utc)
+
+    resolved_type = payload.device_type or (
+        "smartpos_terminal" if payload.has_plugpag else "waiter_mobile"
+    )
+    resolved_app_name = (
+        payload.app_name.strip()[:64]
+        if payload.app_name and payload.app_name.strip()
+        else ("koma-smartpos-android" if resolved_type == "smartpos_terminal" else "koma-garcom-android")
+    )
+    clean_caps = [
+        str(item).strip()[:64]
+        for item in payload.capabilities
+        if str(item).strip()
+    ][:32]
+    friendly = " ".join(
+        part
+        for part in (
+            (payload.manufacturer or "").strip(),
+            (payload.model or "").strip(),
+            payload.device_uid.strip(),
+        )
+        if part
+    )[:160] or payload.device_uid.strip()[:160]
+    os_ver = (
+        payload.os_version.strip()[:64]
+        if payload.os_version and payload.os_version.strip()
+        else (f"SDK {payload.sdk_version}" if payload.sdk_version else None)
+    )
+    diagnostics_snapshot = {
+        "manufacturer": (payload.manufacturer or "").strip()[:80] or None,
+        "model": (payload.model or "").strip()[:80] or None,
+        "sdk_version": payload.sdk_version,
+        "has_plugpag": bool(payload.has_plugpag),
+        "operator_id": current_user.id,
+    }
+
+    if not _has_central_table(db, "managed_devices"):
+        return {
+            "status": "ok",
+            "device_id": None,
+            "restaurante_id": restaurante_id,
+            "link_state": "active",
+            "observed_state": "unverified",
+            "desired_config_rev": 0,
+            "desired_config": None,
+            "config_sync_needed": False,
+            "remote_commands": [],
+        }
+
+    device = (
+        db.query(ManagedDevice)
+        .filter(
+            ManagedDevice.restaurante_id == restaurante_id,
+            ManagedDevice.device_uid == payload.device_uid.strip(),
+        )
+        .first()
+    )
+
+    if device is not None and device.link_state in {"revoked", "disabled"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Dispositivo revogado pelo administrador.",
+        )
+
+    previous_age = _smartpos_age_seconds(device.last_seen_at if device else None, now)
+    metadata_changed = device is None or (
+        device.app_version != payload.app_version.strip()[:64]
+        or device.device_type != resolved_type
+        or device.os_version != os_ver
+        or int(device.protocol_version or 1) != int(payload.protocol_version)
+        or int(device.applied_config_rev or 0) < int(payload.applied_config_rev)
+        or (list(device.capabilities_json or []) != clean_caps and bool(clean_caps))
+        or device.observed_state != "unverified"
+    )
+    should_persist = (
+        device is None
+        or previous_age is None
+        or previous_age >= _SMARTPOS_HEARTBEAT_COALESCE_SECONDS
+        or metadata_changed
+    )
+
+    if should_persist:
+        if device is None:
+            device = ManagedDevice(
+                restaurante_id=restaurante_id,
+                device_uid=payload.device_uid.strip()[:128],
+                friendly_name=friendly,
+                device_type=resolved_type,
+                os_family="android",
+                os_version=os_ver,
+                app_name=resolved_app_name,
+                app_version=payload.app_version.strip()[:64],
+                protocol_version=int(payload.protocol_version),
+                capabilities_json=clean_caps,
+                link_state="active",
+                observed_state="unverified",
+                is_primary=False,
+                last_seen_at=now,
+                last_working_at=None,
+                desired_config_json={},
+                desired_config_rev=0,
+                applied_config_json={},
+                applied_config_rev=int(payload.applied_config_rev),
+                diagnostics_json=diagnostics_snapshot,
+            )
+            db.add(device)
+            db.flush()
+        else:
+            device.friendly_name = friendly
+            device.device_type = resolved_type
+            device.os_family = "android"
+            if os_ver is not None:
+                device.os_version = os_ver
+            device.app_name = resolved_app_name
+            device.app_version = payload.app_version.strip()[:64]
+            device.protocol_version = int(payload.protocol_version)
+            if clean_caps:
+                device.capabilities_json = clean_caps
+            device.observed_state = "unverified"
+            device.last_seen_at = now
+            device.applied_config_rev = max(
+                int(device.applied_config_rev or 0),
+                int(payload.applied_config_rev),
+            )
+            device.diagnostics_json = diagnostics_snapshot
+        db.commit()
+
+    remote_commands: list[dict[str, Any]] = []
+    if _has_central_table(db, "remote_device_commands"):
+        dirty_cmds = False
+        stale_cmds = (
+            db.query(RemoteDeviceCommand)
+            .filter(
+                RemoteDeviceCommand.restaurante_id == restaurante_id,
+                RemoteDeviceCommand.device_id == device.id,
+                RemoteDeviceCommand.status.in_(("requested", "pending", "delivered")),
+                RemoteDeviceCommand.expires_at <= now,
+            )
+            .all()
+        )
+        for stale in stale_cmds:
+            stale.status = "expired"
+            stale.result_code = stale.result_code or "expired"
+            stale.updated_at = now
+            dirty_cmds = True
+
+        safe_cmds = (
+            db.query(RemoteDeviceCommand)
+            .filter(
+                RemoteDeviceCommand.restaurante_id == restaurante_id,
+                RemoteDeviceCommand.device_id == device.id,
+                RemoteDeviceCommand.status.in_(("pending", "delivered")),
+                RemoteDeviceCommand.expires_at > now,
+                RemoteDeviceCommand.min_protocol_version <= payload.protocol_version,
+                RemoteDeviceCommand.command_type.in_(_SMARTPOS_SAFE_REMOTE_COMMANDS),
+            )
+            .order_by(RemoteDeviceCommand.priority.asc(), RemoteDeviceCommand.created_at.asc())
+            .limit(10)
+            .all()
+        )
+        for cmd in safe_cmds:
+            if cmd.status == "pending":
+                cmd.status = "delivered"
+                cmd.attempts = int(cmd.attempts or 0) + 1
+                cmd.updated_at = now
+                dirty_cmds = True
+            expires = _timeline_value(cmd.expires_at)
+            remote_commands.append(
+                {
+                    "id": cmd.id,
+                    "command_id": cmd.id,
+                    "restaurante_id": cmd.restaurante_id,
+                    "device_id": cmd.device_id,
+                    "command_type": cmd.command_type,
+                    "params": dict(cmd.params_json) if isinstance(cmd.params_json, Mapping) else {},
+                    "nonce": cmd.nonce,
+                    "signature_hmac": cmd.signature_hmac,
+                    "min_protocol_version": int(cmd.min_protocol_version or 1),
+                    "priority": int(cmd.priority or 50),
+                    "expires_at": expires.replace(microsecond=0).isoformat(),
+                    "correlation_id": cmd.correlation_id,
+                    "status": cmd.status,
+                }
+            )
+        if dirty_cmds:
+            db.commit()
+
+    desired_rev = int(device.desired_config_rev or 0)
+    applied_rev = int(device.applied_config_rev or 0)
+    sync_needed = desired_rev > applied_rev
+    desired_cfg = (
+        dict(device.desired_config_json)
+        if sync_needed and isinstance(device.desired_config_json, Mapping)
+        else None
+    )
+
+    return {
+        "status": "ok",
+        "device_id": device.id,
+        "restaurante_id": restaurante_id,
+        "link_state": device.link_state,
+        "observed_state": device.observed_state,
+        "desired_config_rev": desired_rev,
+        "applied_config_rev": applied_rev,
+        "config_sync_needed": sync_needed,
+        "desired_config": desired_cfg,
+        "remote_commands": remote_commands,
     }
