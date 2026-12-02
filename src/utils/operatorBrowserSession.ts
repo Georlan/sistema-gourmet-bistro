@@ -9,11 +9,12 @@ function allowPilotThisBrowser() {
   try { return isEnrolledOperatorBrowser('', window.localStorage); }
   catch { return false; }
 }
-export const operatorBrowserSessionEnabled = Boolean(import.meta.env.VITE_KOMA_BROWSER_SESSION_PILOT === '1'
+const browserRolloutEnabled = import.meta.env.VITE_KOMA_BROWSER_SESSION_ROLLOUT === 'all';
+export const operatorBrowserSessionEnabled = Boolean((browserRolloutEnabled || import.meta.env.VITE_KOMA_BROWSER_SESSION_PILOT === '1')
   && typeof window !== 'undefined' && isOperationalAppHost()
   && !window.matchMedia('(display-mode: standalone)').matches
   && !(navigator as Navigator & { standalone?: boolean }).standalone
-  && allowPilotThisBrowser());
+  && (browserRolloutEnabled || allowPilotThisBrowser()));
 
 const FORGET_PENDING = '@koma:operator-browser-forget-pending';
 

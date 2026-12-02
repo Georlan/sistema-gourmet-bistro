@@ -30,7 +30,14 @@ GRANT_SECONDS = 7 * 86400
 COOKIE_VALUE = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 
 
-def authenticate_operator_browser_edge(request: Request) -> frozenset[int]:
+TenantScope = frozenset[int] | None  # None is the explicit general rollout.
+
+
+def tenant_is_eligible(tenant_id: int, allowed: TenantScope) -> bool:
+    return tenant_id > 0 and (allowed is None or tenant_id in allowed)
+
+
+def authenticate_operator_browser_edge(request: Request) -> TenantScope:
     secret = os.environ.get("KOMA_BROWSER_SESSION_EDGE_KEY", "")
     qa_origin = os.environ.get("KOMA_BROWSER_SESSION_QA_ORIGIN", "")
     allowed_origin = qa_origin if re.fullmatch(r"https://[a-z0-9-]+\.[a-z0-9-]+\.pages\.dev", qa_origin) else ORIGIN
@@ -38,11 +45,15 @@ def authenticate_operator_browser_edge(request: Request) -> frozenset[int]:
             or request.headers.get("origin") != allowed_origin or not hmac.compare_digest(
                 request.headers.get("x-koma-operator-edge", "").encode(), secret.encode()):
         raise HTTPException(status_code=403)
+    if engine.dialect.name != "postgresql":
+        raise HTTPException(status_code=403)
+    if os.environ.get("KOMA_BROWSER_SESSION_ROLLOUT") == "all":
+        return None
     ids = frozenset(int(v) for item in os.environ.get("KOMA_BROWSER_SESSION_PILOT_TENANTS", "").split(",")
                     if (v := item.strip()).isascii() and v.isdigit() and len(v) <= 9 and int(v) > 0)
     # Explicitly excluded from this pilot, regardless of a mistaken allowlist.
     result = ids - {6}
-    if not result or engine.dialect.name != "postgresql":
+    if not result:
         raise HTTPException(status_code=403)
     return result
 
@@ -67,9 +78,9 @@ class ResumeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-def live_user(db: Session, grant: tuple, allowed: frozenset[int]) -> dict | None:
+def live_user(db: Session, grant: tuple, allowed: TenantScope) -> dict | None:
     user_id, tenant_id, version, expiry = grant
-    if expiry <= time() or tenant_id not in allowed:
+    if expiry <= time() or not tenant_is_eligible(tenant_id, allowed):
         return None
     with tenant_session_scope(db, tenant_id):
         # Canonical status/tenant/revocation check; this internal token never
@@ -88,7 +99,7 @@ def live_user(db: Session, grant: tuple, allowed: frozenset[int]) -> dict | None
 
 @router.post("/login")
 def browser_login(data: BrowserLogin, request: Request, response: Response,
-                  allowed: frozenset[int] = Depends(authenticate_operator_browser_edge), db: Session = Depends(get_db)):
+                  allowed: TenantScope = Depends(authenticate_operator_browser_edge), db: Session = Depends(get_db)):
     try:
         request.state.operator_edge_client_ip = str(ipaddress.ip_address(
             request.headers.get("x-koma-operator-client-ip", "")))
@@ -101,7 +112,7 @@ def browser_login(data: BrowserLogin, request: Request, response: Response,
     digest = cookie_hash(raw)
     result = login(data, request, db)
     u = result["usuario"]
-    if not digest and (not data.remember_browser or u["restaurante_id"] not in allowed or u["role"] not in ALLOWED_ROLES):
+    if not digest and (not data.remember_browser or not tenant_is_eligible(u["restaurante_id"], allowed) or u["role"] not in ALLOWED_ROLES):
         return result
     # Close the canonical login transaction before taking a separate registry
     # connection and its lock. Never hold the registry during bcrypt work.
@@ -111,7 +122,7 @@ def browser_login(data: BrowserLogin, request: Request, response: Response,
     if version != issued_version:
         return {**result, "browser_remembered": False}
     with locked_grant(engine, digest) as (grant, _conn):
-        if not data.remember_browser or u["restaurante_id"] not in allowed or u["role"] not in ALLOWED_ROLES:
+        if not data.remember_browser or not tenant_is_eligible(u["restaurante_id"], allowed) or u["role"] not in ALLOWED_ROLES:
             grant.identity = None
             set_cookie(response, None)
             return result
@@ -126,7 +137,7 @@ def browser_login(data: BrowserLogin, request: Request, response: Response,
 
 @router.post("/resume")
 def browser_resume(data: ResumeRequest, request: Request, response: Response,
-                   allowed: frozenset[int] = Depends(authenticate_operator_browser_edge)):
+                   allowed: TenantScope = Depends(authenticate_operator_browser_edge)):
     response.headers["Cache-Control"] = "no-store"
     digest = cookie_hash(request.cookies.get(COOKIE))
     if digest is None:

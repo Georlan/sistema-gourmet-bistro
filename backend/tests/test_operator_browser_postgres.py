@@ -19,7 +19,7 @@ def test_first_party_browser_lifecycle_and_boundaries(monkeypatch):
     if os.environ.get("KOMA_OPERATOR_BROWSER_TEST") != "1":
         pytest.skip("isolated explicit browser QA only")
     edge_key = "synthetic-qa-edge-key-000000000000000000"
-    ids = (99001, 99002)
+    ids = (99001, 99002, 99003)
     for rid in ids:
         with SessionLocal(restaurante_id=rid) as seed, tenant_session_scope(seed, rid):
             seed.add(Restaurante(id=rid, nome=f"Loja QA {rid}", plano="pro"))
@@ -39,6 +39,7 @@ def test_first_party_browser_lifecycle_and_boundaries(monkeypatch):
         return call("login", {"username": f"qa-{rid}@example.test", "password": "browser-only-qa",
                               "remember_browser": yes})
 
+    monkeypatch.delenv("KOMA_BROWSER_SESSION_ROLLOUT", raising=False)
     monkeypatch.setenv("KOMA_BROWSER_SESSION_EDGE_KEY", edge_key)
     monkeypatch.setenv("KOMA_BROWSER_SESSION_PILOT_TENANTS", "6,99001,99002")
     monkeypatch.delenv("KOMA_BROWSER_SESSION_ENABLED", raising=False)
@@ -83,3 +84,17 @@ def test_first_party_browser_lifecycle_and_boundaries(monkeypatch):
             assert conn.execute(text("SELECT count(*) FROM koma_internal.operator_browser_grants")).scalar_one() == 0
     assert remember(99001, False).status_code == 200
     assert call("resume").json()["kind"] == "login"
+
+    # The general mode is explicit; it keeps ordinary login and opt-in semantics.
+    assert not remember(99003).json().get("browser_remembered")
+    assert call("resume").json() == {"kind": "login"}
+    monkeypatch.setenv("KOMA_BROWSER_SESSION_ROLLOUT", "all")
+    monkeypatch.delenv("KOMA_BROWSER_SESSION_PILOT_TENANTS")
+    assert call("resume", headers={"X-Koma-Operator-Edge": ""}).status_code == 403
+    assert not remember(99003, False).json().get("browser_remembered")
+    assert call("resume").json() == {"kind": "login"}
+    assert remember(99003).json()["browser_remembered"] is True
+    assert call("resume").json()["usuario"]["restaurante_id"] == 99003
+    assert call("resume", client=isolated).json() == {"kind": "login"}
+    monkeypatch.delenv("KOMA_BROWSER_SESSION_ROLLOUT")
+    assert call("resume").status_code == 403
