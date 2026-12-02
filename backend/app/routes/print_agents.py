@@ -3489,6 +3489,7 @@ def _agent_heartbeat_impl(
         if req and req.diagnostics:
             agent.diagnostics_updated_at = now
         if has_managed_table:
+            db.flush([agent])  # Match administrative token -> device -> command lock order.
             managed_device = _upsert_managed_device_for_print_agent(db, agent, req, now)
         db.commit()
 
@@ -3653,6 +3654,8 @@ def _complete_remote_device_command_impl(
     from ..services.remote_command_engine import RemoteCommandError, complete_command
 
     try:
+        if req.diagnostics is not None:
+            db.flush([agent])
         cmd = complete_command(
             db,
             restaurante_id=agent.restaurante_id,

@@ -12,7 +12,7 @@
 | **Coleta de logs sanitizados (`collect_sanitized_logs`)** | Silencioso (`agent.log` com redação estrita) | Silencioso (`agent.log` com redação estrita) | Parcial / limitado ao escopo do app | Limitado (sem leitura de logs de sistema/adquirente) | Console / erros frontend (sem PII/tokens) |
 | **Sync de configuração (`sync_config` / `update_print_config`)** | Silencioso (allowlist: `polling_profile`, `paper_width`, `printer_endpoint_map`) | Silencioso (allowlist: `polling_profile`, `paper_width`, `printer_endpoint_map`) | Silencioso (allowlist: `polling_profile`, `paper_width`, `preferred_printer_address`) | Leitura passiva de `desired_config` | Sync via API / WebSocket |
 | **Recuperação de comunicação (`recover_communication`)** | Silencioso (reset retry budget, SSE, refresh) | Silencioso (reset retry budget, SSE, refresh) | Silencioso (reavalia BT pareado + reconcilia ACKs) | Reconexão HTTP segura (sem reenviar cobrança SDK) | Reconexão WebSocket / refresh de estado |
-| **Reinício do componente (`restart_component`)** | Exit code `75` -> Task Scheduler reinicia (~1 min) ou reload interno | Exit code `75` -> `systemd --user` reinicia (`RestartSec=3`) | **Somente reload interno de ciclo** (não reinicia SO) | **Não suportado** para sistema operacional / adquirente | Reload de aba/sessão (`location.reload`) |
+| **Reinício do componente (`restart_component`)** | Exit code `75` -> launcher configurado reinicia; somente componentes implementados | Exit code `75` -> `systemd --user` configurado reinicia (`RestartSec=3`); somente componentes implementados | **Somente reload interno de ciclo** (não reinicia SO) | **Não suportado** para sistema operacional / adquirente | Reload de aba/sessão (`location.reload`) |
 | **Atualização do app (`request_app_update`)** | **Indisponível no worker** até instalador homologado; instalação local oficial | **Indisponível no worker** até instalador homologado; instalação local oficial | **`requires_local_confirmation`** (PackageInstaller/loja) | **Não suportado remotamente** (loja fechada da adquirente) | Automática no próximo carregamento (`koma-sw.js` não cacheia bundle) |
 | **Instalação / Desinstalação física** | Local (`install-windows.ps1`) ou TI/MDM do cliente | Local (`install-linux.sh`) ou TI/MDM do cliente | **`requires_local_confirmation`** (Android bloqueia silent install fora MDM Device Owner) | **Proibido / Não suportado** | Não se aplica (aba do navegador / PWA gerenciada pelo usuário) |
 | **Revogação imediata de acesso (`revoke_device_link`)** | Efetivada no servidor (`401` imediato + invalidação de cache; agente limpa credencial local) | Efetivada no servidor (`401` imediato + invalidação de cache; agente limpa credencial local) | Efetivada no servidor (`401`/`403` imediato) | Efetivada no servidor (`403` no heartbeat + revogação de sessão JWT) | Revogação de sessão JWT no servidor (`401`/`403`) |
@@ -80,3 +80,48 @@ Esta seção registra possibilidades documentadas pelas adquirentes, não integr
 | **Cielo Smart / legado LIO** | [Jornada de publicação](https://docs.cielo.com.br/cielo-smart/docs/jornada-de-publicacao-de-um-aplicativo): conta no Dev Console, app preparado, certificação e promoção para piloto/produção. [Loja pública ou privada](https://docs.cielo.com.br/cielo-smart/docs/tipos-de-loja-na-cielo-store), com novas versões públicas sujeitas a certificação. | Na [loja privada](https://docs.cielo.com.br/cielo-smart/docs/distribuindo-aplicativos-na-loja-privada), o desenvolvedor associa/desassocia os ECs autorizados; essa seleção é por estabelecimento, não prova filtro individual por serial. Há [atualização pelo menu do terminal](https://docs.cielo.com.br/atendimento/docs/como-atualizar-aplicativos). [Desativar o app no Dev Console](https://docs.cielo.com.br/cielo-smart/docs/cielo-store-e-aplicativos) impede novas instalações, mas preserva instalações existentes. A documentação de [funcionalidades](https://docs.cielo.com.br/cielo-smart/docs/funcionalidades-1) declara Kiosk Mode/Device Owner indisponível. |
 
 **Evolução proposta para a Central, ainda não implementada:** guardar separadamente o restaurante KÔMA, o vínculo do dispositivo, o identificador comercial da adquirente e o serial permitido; consultar estado de distribuição pelo canal oficial quando houver acesso aprovado; reconciliar versão realmente reportada pelo app. Liberação na loja, download, instalação e versão em execução são etapas diferentes. Desativação do vínculo KÔMA não desinstala o aplicativo; desativação da oferta na loja pode não bloquear cópias instaladas. Configurações próprias do KÔMA continuam sob as permissões e sincronização existentes, sem criar controle do SO ou interferir no pagamento. A falta de parceria ou homologação destas integrações não bloqueia as demais entregas da Central.
+
+## 4. Segurança da retomada de 02/12/2026
+
+- Ações sensíveis exigem prévia assinada vinculada a operador, papel, restaurante,
+  equipamento, parâmetros e estado operacional. A validade é de cinco minutos;
+  mudanças relevantes exigem nova prévia. Retries preservam idempotência.
+- Cancelamento e ACK são serializados por bloqueio de linha; execução iniciada
+  não é apresentada como fisicamente cancelada. O journal do agente persiste
+  intenção antes do efeito e resultado antes de confirmar; resultado incerto após
+  queda exige conciliação, sem repetir automaticamente a ação.
+- `revoke_device_link` e `deactivate_legacy_agent` não são executores disponíveis
+  na fila genérica. A ação **Revogar vínculo** usa o endpoint dedicado no servidor.
+  Havendo impressão reservada ou sem confirmação no equipamento, a ação controlada
+  aguarda conciliação; cortar o vínculo não desfaz bytes enviados ou papel impresso.
+- Substituição de Print Agent valida token instalado distinto, origem sem comunicação,
+  destino com diagnóstico recente e fila conciliada. Preserva rotas dedicadas,
+  equipamentos terceiros e IDs dos trabalhos; não copia endereços locais de impressora.
+  O token antigo perde autoridade de claim na mesma transação da transferência.
+- Sucesso de diagnóstico/configuração e heartbeat não são prova de impressão física.
+  SmartPOS informa presença com estado operacional não verificado até evidência própria.
+- Publicação de release é reservada ao founder; engenharia pode distribuir somente
+  release oficial aprovada. Atualização autônoma continua indisponível no worker;
+  a configuração do servidor não habilita instalador inexistente.
+
+## 5. Preparação de operadores e leitura por agentes
+
+Contas devem ser individuais e criadas pelo founder com escopos mínimos. Não foram
+criadas contas ou credenciais nesta entrega. `ai_agent` começa somente com leitura;
+rotas administrativas antigas e novas negam mutações sem a permissão específica.
+
+A evolução do MCP deve reutilizar os endpoints autenticados existentes, sem novo
+serviço ou credencial universal. Contratos preparados para leitura (não declaração
+que essas ferramentas MCP já estão publicadas):
+
+| Consulta | Fonte existente | Permissão |
+| --- | --- | --- |
+| Restaurantes | `/api/super-admin/restaurantes` | `tenants:read` |
+| Prontidão | `/api/super-admin/onboarding/restaurantes/{id}/release` | `tenants:read` conforme contrato da rota |
+| Dispositivos e resultados | `/api/super-admin/devices` e `/{tenant_id}/{device_id}` | `devices:read` |
+| Incidentes | `/api/super-admin/incidents/grouped` | `incidents:read` |
+| Contexto de suporte | `/api/super-admin/support/restaurantes/{id}/context` | `support:read` |
+| Relatórios | `/api/super-admin/reports/{domain}` | `reports:read` e escopo do domínio |
+
+O Komandinha coordena o atendimento; eventos Slack/agentes passam pelo notificador
+sanitizado existente. Nenhuma mensagem externa ou novo canal foi ativado nesta rodada.

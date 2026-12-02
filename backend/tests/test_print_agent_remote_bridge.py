@@ -457,7 +457,8 @@ def test_smartpos_device_heartbeat_coalescing_isolation_and_desired_config():
             dev = db.query(ManagedDevice).filter(ManagedDevice.id == device_id).one()
             assert dev.device_type == "smartpos_terminal"
             assert dev.os_family == "android"
-            assert dev.observed_state == "working"
+            assert dev.observed_state == "unverified"
+            assert dev.last_working_at is None  # Heartbeat proves communication only.
             first_seen = dev.last_seen_at
             dev.desired_config_rev = 2
             dev.desired_config_json = {"polling_profile": "balanced"}

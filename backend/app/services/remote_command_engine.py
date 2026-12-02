@@ -13,6 +13,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from ..central_control_models import DeviceAppRelease, ManagedDevice, RemoteDeviceCommand
@@ -663,6 +664,31 @@ PLATFORM_CAPABILITIES_MATRIX: dict[str, dict[str, Any]] = {
 }
 
 
+@event.listens_for(Session, "after_commit")
+def _commit_revoked_agent_token_cache(session: Session) -> None:
+    if session.in_nested_transaction():
+        return
+    for token_hash in session.info.pop("central_revoked_agent_token_hashes", set()):
+        _invalidate_print_agent_token_caches(token_hash)
+
+
+@event.listens_for(Session, "after_rollback")
+def _rollback_revoked_agent_token_cache(session: Session) -> None:
+    session.info.pop("central_revoked_agent_token_hashes", None)
+
+
+def _schedule_token_cache_invalidation(db: Session, token_hash: str | None) -> None:
+    if token_hash:
+        db.info.setdefault("central_revoked_agent_token_hashes", set()).add(token_hash)
+
+
+def _lock_command_device(db: Session, restaurante_id: int, device_id: str) -> None:
+    # Write-side order is token (when present), device, then command.
+    db.query(ManagedDevice.id).filter(
+        ManagedDevice.restaurante_id == restaurante_id, ManagedDevice.id == device_id,
+    ).with_for_update().first()
+
+
 def check_device_command_compatibility(
     device: ManagedDevice,
     command_type: str,
@@ -670,6 +696,8 @@ def check_device_command_compatibility(
     min_protocol_version: int | None = None,
 ) -> int:
     """Valida versão de protocolo e capacidades antes de enfileirar comando."""
+    if command_type in {"revoke_device_link", "deactivate_legacy_agent"}:
+        raise RemoteCommandError("server_side_action_required", "Use a ação Revogar vínculo da Central; revogação é aplicada no servidor, sem executar no equipamento.", status_code=422)
     required_version = (
         int(min_protocol_version)
         if min_protocol_version is not None
@@ -917,6 +945,7 @@ def reconcile_device_poll(
     limit: int = 10,
 ) -> dict[str, Any]:
     """Reconcilia fila ao reconectar: expira vencidos, ignora cancelados e entrega válidos."""
+    _lock_command_device(db, restaurante_id, device.id)
     now = _utc_now()
     candidates = (
         db.query(RemoteDeviceCommand)
@@ -1043,6 +1072,7 @@ def ack_command(
     nonce: str | None = None,
 ) -> RemoteDeviceCommand:
     """Confirma recebimento e início de execução pelo agente de forma idempotente."""
+    _lock_command_device(db, restaurante_id, device_id)
     cmd = (
         db.query(RemoteDeviceCommand)
         .filter(
@@ -1181,6 +1211,7 @@ def reconcile_update_confirmation_on_heartbeat(
     """Confirma conclusão de atualização somente após heartbeat subir na nova versão."""
     if not reported_version and not rollback_detected_hint:
         return []
+    _lock_command_device(db, restaurante_id, device.id)
     ref = now or _utc_now()
     pending_confirmations = (
         db.query(RemoteDeviceCommand)
@@ -1235,6 +1266,7 @@ def complete_command(
     applied_config: dict[str, Any] | None = None,
 ) -> RemoteDeviceCommand:
     """Finaliza comando remoto com sanitização de evidência e atualização de estado do dispositivo."""
+    _lock_command_device(db, restaurante_id, device_id)
     cmd = (
         db.query(RemoteDeviceCommand)
         .filter(
@@ -1248,6 +1280,10 @@ def complete_command(
     if cmd is None:
         raise RemoteCommandError("command_not_found", "Comando não localizado.", status_code=404)
 
+    if succeeded and cmd.command_type in {"revoke_device_link", "deactivate_legacy_agent"}:
+        succeeded = False
+        result_code = "server_enforcement_unverified"
+        result_message = "O cliente não comprova revogação no servidor; utilize a ação administrativa dedicada."
     if succeeded and cmd.command_type == "request_app_update" and result_code != "update_applied_awaiting_version_confirmation":
         succeeded = False
         result_code = "update_installation_unverified"
@@ -1329,6 +1365,7 @@ def cancel_command(
     actor_username: str,
     reason: str,
 ) -> RemoteDeviceCommand:
+    _lock_command_device(db, restaurante_id, device_id)
     cmd = (
         db.query(RemoteDeviceCommand)
         .filter(
@@ -1394,6 +1431,14 @@ def revoke_device_access(
 
     if device.link_state == "revoked":
         return {"device_id": str(device.id), "link_state": "revoked", "idempotent_replay": True, "physical_uninstall_performed": False}
+    if device.print_agent_token_id:
+        from .central_print_transition import assert_no_inflight_print_jobs
+        token = db.query(PrintAgentToken).filter(
+            PrintAgentToken.id == device.print_agent_token_id,
+            PrintAgentToken.restaurante_id == restaurante_id,
+        ).one_or_none()
+        if token is not None:
+            assert_no_inflight_print_jobs(db, restaurante_id=restaurante_id, token=token)
     now = _utc_now()
     clean_reason = sanitize_text(reason.strip())
     previous_state = str(device.link_state)
@@ -1418,7 +1463,7 @@ def revoke_device_access(
         if token_row is not None:
             token_row.ativo = False
             revoked_token_id = str(token_row.id)
-            _invalidate_print_agent_token_caches(token_row.token_hash)
+            _schedule_token_cache_invalidation(db, token_row.token_hash)
 
     pending_cmds = (
         db.query(RemoteDeviceCommand)
@@ -1519,9 +1564,16 @@ def replace_device_safe(
             status_code=409,
         )
 
+    from .central_print_transition import transition_print_agent_replacement
+    print_transition = transition_print_agent_replacement(
+        db, restaurante_id=restaurante_id, old_device=old_device, new_device=new_device,
+    )
+    if print_transition:
+        _schedule_token_cache_invalidation(db, print_transition["retired_token_hash"])
     now = _utc_now()
     clean_reason = sanitize_text(reason.strip())
-    transferred_primary = bool(old_device.is_primary)
+    transferred_primary = (bool(print_transition["transferred_primary"]) if print_transition
+                           else bool(old_device.is_primary))
 
     old_device.replaced_by_device_id = str(new_device.id)
     old_device.is_primary = False
@@ -1536,7 +1588,7 @@ def replace_device_safe(
     if new_device.link_state == "paired":
         new_device.link_state = "active"
     # Copia desired_config se o substituto ainda estiver na revisão 0 e o antigo tinha config.
-    if int(new_device.desired_config_rev or 0) == 0 and old_device.desired_config_json:
+    if not print_transition and int(new_device.desired_config_rev or 0) == 0 and old_device.desired_config_json:
         new_device.desired_config_json = dict(old_device.desired_config_json)
         new_device.desired_config_rev = int(old_device.desired_config_rev or 1)
     new_device.updated_at = now
@@ -1552,7 +1604,7 @@ def replace_device_safe(
         )
         if old_token is not None:
             old_token.ativo = False
-            _invalidate_print_agent_token_caches(old_token.token_hash)
+            _schedule_token_cache_invalidation(db, old_token.token_hash)
 
     db.add(
         SuperAdminAuditLog(

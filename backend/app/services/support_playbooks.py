@@ -24,7 +24,6 @@ from .outbox.dispatcher import recover_stale_outbox_claims
 from .remote_command_engine import (
     RemoteCommandError,
     issue_command,
-    revoke_device_access,
     serialize_command,
 )
 
@@ -96,7 +95,7 @@ PLAYBOOK_CATALOG: dict[str, dict[str, Any]] = {
     "revoke_replaced_device": {
         "key": "revoke_replaced_device",
         "title": "Revogar acesso de dispositivo substituído",
-        "description": "Revoga link_state e token PrintAgent no servidor para máquina substituída.",
+        "description": "Use Revogar vínculo em Dispositivos: exige prévia assinada e permissão específica.",
         "requires_confirm_impact": True,
         "verification_hint": "Confirmar link_state='revoked' e PrintAgentToken.ativo=false.",
     },
@@ -542,34 +541,11 @@ def execute_support_playbook(
         }
 
     if playbook_key == "revoke_replaced_device":
-        if not target_id:
-            raise PlaybookExecutionError("target_required", "Informe target_id do dispositivo a revogar.", status_code=422)
-        if not confirm_impact:
-            raise PlaybookExecutionError(
-                "impact_confirmation_required",
-                "Playbook 'revoke_replaced_device' exige confirm_impact=true.",
-                status_code=409,
-            )
-        try:
-            res = revoke_device_access(
-                db,
-                restaurante_id=tenant_id,
-                device_id=target_id,
-                actor_username=actor,
-                reason=clean_reason,
-            )
-            db.commit()
-        except RemoteCommandError as exc:
-            db.rollback()
-            raise PlaybookExecutionError(exc.code, exc.message, status_code=exc.status_code) from exc
-        return {
-            "success": True,
-            "playbook_key": playbook_key,
-            "tenant_id": tenant_id,
-            "summary": f"Dispositivo '{target_id}' revogado no servidor.",
-            "changes": res,
-            "verification_evidence": PLAYBOOK_CATALOG[playbook_key]["verification_hint"],
-        }
+        raise PlaybookExecutionError(
+            "server_side_action_required",
+            "Use Revogar vínculo em Dispositivos, com permissão específica e prévia assinada.",
+            status_code=409,
+        )
 
     if playbook_key == "reconcile_subscription_status":
         sub = (

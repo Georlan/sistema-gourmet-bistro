@@ -148,6 +148,14 @@ def _serialize_device(
     }
 
 
+def _lock_print_tokens_before_devices(db: Session, tenant_id: int) -> None:
+    from .print_agents import _lock_print_agent_admin
+    _lock_print_agent_admin(db, tenant_id)
+    db.query(PrintAgentToken.id).filter(PrintAgentToken.restaurante_id == tenant_id).order_by(
+        PrintAgentToken.agent_id,
+    ).with_for_update().all()
+
+
 def _impact_device_state(device: ManagedDevice) -> dict[str, Any]:
     """Bind previews to operational changes, excluding routine heartbeat timestamps."""
     return {
@@ -688,6 +696,8 @@ def issue_device_remote_command(
     actor = str(admin.get("user") or "superadmin")
     actor_role = str(admin.get("sa_role") or "founder")
     is_sensitive = payload.command_type in SENSITIVE_COMMAND_TYPES
+    if payload.command_type in {"revoke_device_link", "deactivate_legacy_agent"} and not has_super_admin_permission(admin, "devices:revoke"):
+        raise HTTPException(status_code=403, detail="Permissão devices:revoke necessária para revogar ou desativar o equipamento.")
     if payload.command_type == "request_app_update" and not (
         has_super_admin_permission(admin, "releases:distribute")
         or has_super_admin_permission(admin, "releases:manage")
@@ -895,6 +905,7 @@ def revoke_device(
     with SessionLocal() as db:
         with tenant_session_scope(db, tenant_id):
             _ensure_tenant_exists(db, tenant_id)
+            _lock_print_tokens_before_devices(db, tenant_id)
             device = (
                 db.query(ManagedDevice)
                 .filter(
@@ -989,9 +1000,12 @@ def replace_device(
     """Substitui computador/agente transferindo is_primary sem afetar outros dispositivos."""
     actor = str(admin.get("user") or "superadmin")
     actor_role = str(admin.get("sa_role") or "founder")
+    if not has_super_admin_permission(admin, "devices:revoke"):
+        raise HTTPException(status_code=403, detail="Permissão devices:revoke necessária para substituir e desativar o equipamento antigo.")
     with SessionLocal() as db:
         with tenant_session_scope(db, tenant_id):
             _ensure_tenant_exists(db, tenant_id)
+            _lock_print_tokens_before_devices(db, tenant_id)
             devices = db.query(ManagedDevice).filter(
                 ManagedDevice.restaurante_id == tenant_id,
                 ManagedDevice.id.in_([device_id, payload.replacement_device_id]),
