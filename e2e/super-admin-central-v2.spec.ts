@@ -249,7 +249,9 @@ async function installCentralV2Mocks(page: Page, state: {
             dry_run: true,
             requires_confirmation: true,
             impact_preview: {
-              summary: 'Reinicia apenas o componente de impressão sem apagar fila local.',
+              impact_summary: { summary: 'Reinicia apenas o componente de impressão sem apagar fila local.' },
+              impact_confirmation_token: 'qa-preview-token',
+              preview_expires_at: new Date(Date.now() + 300_000).toISOString(),
               affected_devices: 1,
               interrupts_operation: false,
             },
@@ -497,9 +499,8 @@ async function openNavArea(page: Page, labelPattern: RegExp) {
   const isMobile = (page.viewportSize()?.width ?? 1366) < 768;
   if (isMobile) {
     const menuBtn = page.getByRole('button', { name: /Abrir menu lateral/i });
-    if (await menuBtn.isVisible().catch(() => false)) {
-      await menuBtn.click();
-    }
+    await expect(menuBtn).toBeVisible();
+    await menuBtn.click();
   }
   await page.getByRole('button', { name: labelPattern }).first().click();
 }
@@ -591,3 +592,101 @@ for (const theme of ['dark', 'light'] as const) {
     await assertNoHorizontalOverflow(page, `Plataforma e segurança (${theme})`);
   });
 }
+
+test('contrato de comandos sensíveis mantém prévia, idempotência e nova confirmação após expiração', async ({ page }) => {
+  const state = { ackCalls: [], resolveCalls: [], commandCalls: [], leadFilterSeen: [] };
+  await installCentralV2Mocks(page, state);
+  const calls: Array<Record<string, unknown>> = [];
+  let confirmationAttempts = 0;
+  await page.route('**/api/super-admin/devices/*/*/commands', async route => {
+    const body = route.request().postDataJSON();
+    calls.push(body);
+    const preview = { impact_confirmation_token: confirmationAttempts ? 'renewed-token' : 'initial-token', preview_expires_at: new Date(Date.now() + 300_000).toISOString(), impact_summary: { summary: 'Reiniciar somente este componente' } };
+    if (body.dry_run) return route.fulfill({ json: { dry_run: true, impact_preview: preview } });
+    confirmationAttempts += 1;
+    if (confirmationAttempts === 1) return route.fulfill({ status: 409, json: { detail: { code: 'impact_confirmation_expired', message: 'A prévia expirou. Confirme a nova prévia.', impact_preview: { ...preview, impact_confirmation_token: 'renewed-token' } } } });
+    expect(body.impact_confirmation_token).toBe('renewed-token');
+    expect(body.idempotency_key).toBe(calls[0].idempotency_key);
+    expect(body.params).toEqual(calls[0].params);
+    return route.fulfill({ json: { command: { id: 'cmd-new', status: 'pending' } } });
+  });
+  await page.goto('/super-admin');
+  await openNavArea(page, /^Dispositivos$/i);
+  await page.getByRole('button', { name: /^Comando$/ }).first().click();
+  const dialog = page.getByTestId('device-command-dialog');
+  await dialog.getByLabel('Comando permitido').selectOption('restart_component');
+  await dialog.getByLabel('Parâmetros tipados (JSON)').fill('{"component":"agent"}');
+  await dialog.getByRole('button', { name: 'Prévia de impacto' }).click();
+  await dialog.getByRole('checkbox').check();
+  await dialog.getByRole('button', { name: 'Executar comando' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('expirou');
+  await expect(dialog.getByRole('checkbox')).not.toBeChecked();
+  await expect(dialog.getByRole('button', { name: 'Executar comando' })).toBeDisabled();
+  await dialog.getByRole('checkbox').check();
+  await dialog.getByRole('button', { name: 'Executar comando' }).click();
+  await expect(dialog).toBeHidden();
+  expect(calls).toHaveLength(3);
+});
+
+test('revogação, troca e cancelamento enviam os contratos atuais sem executar a prévia', async ({ page }) => {
+  const state = { ackCalls: [], resolveCalls: [], commandCalls: [], leadFilterSeen: [] };
+  await installCentralV2Mocks(page, state);
+  const devices = [MOCK_DEVICES[0], { ...MOCK_DEVICES[0], id: 'dev-replacement', friendly_name: 'Novo computador', device_uid: 'new-computer', is_primary: false }];
+  const mutations: Array<{ path: string; body: Record<string, unknown> }> = [];
+  await page.route('**/api/super-admin/devices**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/super-admin/devices') return route.fulfill({ json: { items: devices } });
+    if (path.endsWith('/revoke') || path.endsWith('/replace')) {
+      const body = route.request().postDataJSON();
+      mutations.push({ path, body });
+      if (body.dry_run) return route.fulfill({ json: { dry_run: true, impact_preview: { impact_confirmation_token: `token-${path}`, preview_expires_at: new Date(Date.now() + 300_000).toISOString(), impact_summary: { summary: 'Impacto no equipamento antigo' } } } });
+      expect(body.impact_confirmation_token).toBe(`token-${path}`);
+      expect(body.confirm_impact).toBe(true);
+      return route.fulfill({ json: { success: true } });
+    }
+    if (path.endsWith('/cancel')) {
+      const body = route.request().postDataJSON();
+      expect(body.reason.length).toBeGreaterThanOrEqual(3);
+      mutations.push({ path, body });
+      return route.fulfill({ json: { status: 'cancelled' } });
+    }
+    if (path.endsWith('/dev-qa-win-1')) return route.fulfill({ json: { device: devices[0], commands: [{ id: 'cmd-pending', command_type: 'request_diagnostics', status: 'pending' }] } });
+    return route.fallback();
+  });
+  await page.goto('/super-admin');
+  await openNavArea(page, /^Dispositivos$/i);
+  await page.getByRole('button', { name: /^Revogar$/ }).first().click();
+  const revoke = page.getByRole('dialog');
+  await revoke.getByLabel('Motivo da revogação *').fill('Computador antigo desativado');
+  await revoke.getByRole('button', { name: 'Prévia da revogação' }).click();
+  expect(mutations.filter(c => c.body.confirm_impact)).toHaveLength(0);
+  await revoke.getByRole('checkbox').check();
+  await revoke.getByRole('button', { name: 'Confirmar revogação' }).click();
+  await expect(revoke).toBeHidden();
+  await page.getByRole('button', { name: /^Trocar$/ }).first().click();
+  const replace = page.getByRole('dialog');
+  await replace.getByLabel('Dispositivo substituto (mesmo restaurante)').selectOption('dev-replacement');
+  await replace.getByLabel('Motivo da troca *').fill('Substituição do computador antigo');
+  await replace.getByRole('button', { name: 'Prévia da troca' }).click();
+  await replace.getByLabel('Confirmo a troca e o impacto no equipamento antigo').check();
+  await replace.getByRole('button', { name: 'Confirmar troca' }).click();
+  await expect(replace).toBeHidden();
+  await page.getByRole('button', { name: /^Detalhes$/ }).first().click();
+  await page.getByRole('button', { name: /Cancelar comando/ }).click();
+  expect(mutations.filter(c => c.body.confirm_impact)).toHaveLength(2);
+  expect(mutations.at(-1)?.path).toContain('/cancel');
+});
+
+test('permissão recusada não vira sucesso e atualização autônoma fica bloqueada', async ({ page }) => {
+  const state = { ackCalls: [], resolveCalls: [], commandCalls: [], leadFilterSeen: [] };
+  await installCentralV2Mocks(page, state);
+  await page.route('**/api/super-admin/devices/*/*/commands', route => route.fulfill({ status: 403, json: { detail: 'Seu papel não possui devices:command.' } }));
+  await page.goto('/super-admin');
+  await openNavArea(page, /^Dispositivos$/i);
+  await page.getByRole('button', { name: /^Comando$/ }).first().click();
+  const dialog = page.getByTestId('device-command-dialog');
+  await expect(dialog.locator('option[value="request_app_update"]')).toHaveAttribute('disabled', '');
+  await dialog.getByRole('button', { name: 'Executar comando' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('devices:command');
+  await expect(dialog).toBeVisible();
+});

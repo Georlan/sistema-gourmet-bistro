@@ -19,8 +19,9 @@ import {
   WifiOff,
 } from "lucide-react";
 import { parseBackendTimestamp } from "../utils/dateTime";
-import { superAdminErrorMessage, superAdminFetch } from "./superAdminApi";
+import { SuperAdminApiError, superAdminErrorMessage, superAdminFetch } from "./superAdminApi";
 import { SuperAdminDialog } from "./SuperAdminDialog";
+import { deviceCurrentState, isDevicePreviewCurrent, readDeviceImpactPreview, type DeviceImpactPreview } from "./deviceManagementContract";
 import type { Tenant } from "./superAdminTypes";
 
 export type DeviceType =
@@ -52,6 +53,8 @@ export type ManagedDeviceRecord = {
   link_state: LinkState | string;
   observed_state: ObservedState | string;
   online?: boolean;
+  working?: boolean;
+  current_state?: string;
   is_primary: boolean;
   last_seen_at?: string | null;
   last_working_at?: string | null;
@@ -139,7 +142,7 @@ const DEFAULT_CAPABILITIES_MATRIX: CapabilityPlatformRow[] = [
     platform: "windows",
     label: "Windows (Print Agent Python)",
     silent_commands: ["request_diagnostics", "collect_sanitized_logs", "sync_config", "update_print_config", "recover_communication", "restart_component"],
-    local_confirmation: ["request_app_update (instalador assinado/SHA-256)", "request_managed_install_action"],
+    local_confirmation: ["Instalação pela distribuição oficial", "request_managed_install_action"],
     unsupported: ["Desinstalação remota se máquina desligada/offline"],
     notes: "Fila de impressão FIFO sempre tem prioridade sobre comandos remotos.",
   },
@@ -149,7 +152,7 @@ const DEFAULT_CAPABILITIES_MATRIX: CapabilityPlatformRow[] = [
     silent_commands: ["request_diagnostics", "collect_sanitized_logs", "sync_config", "update_print_config", "recover_communication", "restart_component"],
     local_confirmation: ["request_managed_install_action"],
     unsupported: ["Escalonamento root sem unidade gerenciada"],
-    notes: "Atualizações exigem SHA-256 conferido e URL HTTPS oficial.",
+    notes: "Atualização autônoma bloqueada até homologação do instalador; instalação local pela distribuição oficial.",
   },
   {
     platform: "android",
@@ -188,11 +191,7 @@ function formatTs(value?: string | null): string {
 }
 
 function isDeviceOnline(device: ManagedDeviceRecord): boolean {
-  if (typeof device.online === "boolean") return device.online;
-  if (!device.last_seen_at) return false;
-  const parsed = parseBackendTimestamp(device.last_seen_at);
-  if (!parsed) return false;
-  return Date.now() - parsed.getTime() <= 90_000;
+  return !["offline", "revoked", "disabled"].includes(deviceCurrentState(device));
 }
 
 function linkBadge(state: string) {
@@ -230,6 +229,7 @@ function onlineBadge(online: boolean) {
 }
 
 function workingBadge(observed: string) {
+  if (observed === "revoked" || observed === "disabled") return linkBadge(observed);
   if (observed === "working") {
     return (
       <span className="inline-flex items-center gap-1 rounded-full border border-koma-success-border bg-koma-success-bg px-2 py-0.5 text-[11px] font-bold text-koma-success-text">
@@ -247,7 +247,7 @@ function workingBadge(observed: string) {
   if (observed === "offline") {
     return (
       <span className="inline-flex items-center gap-1 rounded-full border border-koma-danger-border bg-koma-danger-bg px-2 py-0.5 text-[11px] font-bold text-koma-danger-text">
-        Inoperante
+        Offline
       </span>
     );
   }
@@ -291,11 +291,8 @@ export function SuperAdminDevicesTab({
   const [cmdDevice, setCmdDevice] = useState<ManagedDeviceRecord | null>(null);
   const [cmdType, setCmdType] = useState<string>("request_diagnostics");
   const [cmdParamsText, setCmdParamsText] = useState("{}");
-  const [cmdPreview, setCmdPreview] = useState<{
-    requiresConfirmation: boolean;
-    impactSummary: string;
-    warnings?: string[];
-  } | null>(null);
+  const [cmdPreview, setCmdPreview] = useState<DeviceImpactPreview | null>(null);
+  const [cmdIdempotencyKey, setCmdIdempotencyKey] = useState("");
   const [cmdConfirmChecked, setCmdConfirmChecked] = useState(false);
   const [cmdReason, setCmdReason] = useState("");
   const [cmdBusy, setCmdBusy] = useState(false);
@@ -312,6 +309,8 @@ export function SuperAdminDevicesTab({
   // Revoke modal
   const [revokeDevice, setRevokeDevice] = useState<ManagedDeviceRecord | null>(null);
   const [revokeReason, setRevokeReason] = useState("");
+  const [revokePreview, setRevokePreview] = useState<DeviceImpactPreview | null>(null);
+  const [revokeConfirmed, setRevokeConfirmed] = useState(false);
   const [revokeBusy, setRevokeBusy] = useState(false);
   const [revokeError, setRevokeError] = useState<string | null>(null);
 
@@ -319,6 +318,9 @@ export function SuperAdminDevicesTab({
   const [replaceDevice, setReplaceDevice] = useState<ManagedDeviceRecord | null>(null);
   const [replacementId, setReplacementId] = useState("");
   const [replaceReason, setReplaceReason] = useState("");
+  const [replacePreview, setReplacePreview] = useState<DeviceImpactPreview | null>(null);
+  const [replaceConfirmed, setReplaceConfirmed] = useState(false);
+  const [replaceRevokeOld, setReplaceRevokeOld] = useState(false);
   const [replaceBusy, setReplaceBusy] = useState(false);
   const [replaceError, setReplaceError] = useState<string | null>(null);
 
@@ -429,6 +431,7 @@ export function SuperAdminDevicesTab({
 
   const openCommandModal = (device: ManagedDeviceRecord) => {
     setCmdDevice(device);
+    setCmdIdempotencyKey(crypto.randomUUID());
     setCmdType("request_diagnostics");
     setCmdParamsText("{}");
     setCmdPreview(null);
@@ -453,7 +456,12 @@ export function SuperAdminDevicesTab({
     }
 
     const isSensitive = SENSITIVE_COMMANDS.has(cmdType);
-    if (!dryRun && isSensitive && !cmdPreview) {
+    if (cmdType === "request_app_update") {
+      setCmdError("Atualização autônoma bloqueada até homologação do instalador. Use a distribuição oficial com instalação local.");
+      return;
+    }
+    if (!dryRun && isSensitive && !isDevicePreviewCurrent(cmdPreview)) {
+      setCmdConfirmChecked(false);
       await submitCommand(true);
       return;
     }
@@ -465,7 +473,6 @@ export function SuperAdminDevicesTab({
     setCmdBusy(true);
     setCmdError(null);
     try {
-      const idempotencyKey = `sa-${cmdDevice.id}-${cmdType}-${Date.now()}`;
       const res = await superAdminFetch(
         `/api/super-admin/devices/${deviceTenantId(cmdDevice)}/${encodeURIComponent(cmdDevice.id)}/commands`,
         {
@@ -477,7 +484,8 @@ export function SuperAdminDevicesTab({
             dry_run: dryRun,
             confirm_impact: !dryRun,
             reason: cmdReason.trim() || undefined,
-            idempotency_key: idempotencyKey,
+            idempotency_key: cmdIdempotencyKey,
+            impact_confirmation_token: !dryRun ? cmdPreview?.impact_confirmation_token : undefined,
           }),
         },
       );
@@ -487,12 +495,10 @@ export function SuperAdminDevicesTab({
       }
 
       if (dryRun) {
-        setCmdPreview({
-          requiresConfirmation: Boolean(body?.requires_confirmation ?? isSensitive),
-          impactSummary:
-            String(body?.impact_summary || body?.summary || `Comando ${cmdType} será enviado ao dispositivo "${cmdDevice.friendly_name}".`),
-          warnings: Array.isArray(body?.warnings) ? body.warnings : undefined,
-        });
+        const preview = readDeviceImpactPreview(body);
+        setCmdPreview(preview);
+        setCmdConfirmChecked(false);
+        if (!preview) setCmdError("A API não forneceu uma prévia assinada. Atualize a Central após a publicação do servidor.");
       } else {
         setNotice(`Comando "${cmdType}" enfileirado para ${cmdDevice.friendly_name}.`);
         setCmdDevice(null);
@@ -502,6 +508,10 @@ export function SuperAdminDevicesTab({
         }
       }
     } catch (err) {
+      if (err instanceof SuperAdminApiError && err.status === 409) {
+        setCmdPreview(readDeviceImpactPreview(err.detail));
+        setCmdConfirmChecked(false);
+      }
       setCmdError(superAdminErrorMessage(err));
     } finally {
       setCmdBusy(false);
@@ -512,7 +522,7 @@ export function SuperAdminDevicesTab({
     try {
       const res = await superAdminFetch(
         `/api/super-admin/devices/${deviceTenantId(device)}/${encodeURIComponent(device.id)}/commands/${encodeURIComponent(commandId)}/cancel`,
-        { method: "POST" },
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: "Cancelamento solicitado pelo operador na Central" }) },
       );
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -583,6 +593,8 @@ export function SuperAdminDevicesTab({
       setRevokeError("Informe o motivo da revogação (mínimo 5 caracteres).");
       return;
     }
+    const confirming = Boolean(revokeConfirmed && isDevicePreviewCurrent(revokePreview));
+    if (revokeConfirmed && !confirming) { setRevokeConfirmed(false); setRevokePreview(null); }
     setRevokeBusy(true);
     setRevokeError(null);
     try {
@@ -593,19 +605,20 @@ export function SuperAdminDevicesTab({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             reason: revokeReason.trim(),
-            confirm_impact: true,
+            dry_run: !confirming,
+            confirm_impact: confirming,
+            impact_confirmation_token: confirming ? revokePreview?.impact_confirmation_token : undefined,
           }),
         },
       );
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body?.detail || "Falha ao revogar dispositivo.");
-      }
+      const body = await res.json().catch(() => ({}));
+      if (!confirming) { setRevokePreview(readDeviceImpactPreview(body)); setRevokeConfirmed(false); return; }
       setNotice(`Vínculo de "${revokeDevice.friendly_name}" revogado no servidor.`);
       setRevokeDevice(null);
       setRevokeReason("");
       await loadDevices();
     } catch (err) {
+      if (err instanceof SuperAdminApiError && err.status === 409) { setRevokePreview(readDeviceImpactPreview(err.detail)); setRevokeConfirmed(false); }
       setRevokeError(superAdminErrorMessage(err));
     } finally {
       setRevokeBusy(false);
@@ -619,6 +632,8 @@ export function SuperAdminDevicesTab({
       setReplaceError("Selecione o dispositivo substituto e informe o motivo (mínimo 5 caracteres).");
       return;
     }
+    const confirming = Boolean(replaceConfirmed && isDevicePreviewCurrent(replacePreview));
+    if (replaceConfirmed && !confirming) { setReplaceConfirmed(false); setReplacePreview(null); }
     setReplaceBusy(true);
     setReplaceError(null);
     try {
@@ -630,20 +645,22 @@ export function SuperAdminDevicesTab({
           body: JSON.stringify({
             replacement_device_id: replacementId.trim(),
             reason: replaceReason.trim(),
-            confirm_impact: true,
+            revoke_old: replaceRevokeOld,
+            dry_run: !confirming,
+            confirm_impact: confirming,
+            impact_confirmation_token: confirming ? replacePreview?.impact_confirmation_token : undefined,
           }),
         },
       );
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body?.detail || "Falha ao concluir troca de computador.");
-      }
+      const body = await res.json().catch(() => ({}));
+      if (!confirming) { setReplacePreview(readDeviceImpactPreview(body)); setReplaceConfirmed(false); return; }
       setNotice(`Troca concluída para "${replaceDevice.friendly_name}". Outros equipamentos não foram interrompidos.`);
       setReplaceDevice(null);
       setReplacementId("");
       setReplaceReason("");
       await loadDevices();
     } catch (err) {
+      if (err instanceof SuperAdminApiError && err.status === 409) { setReplacePreview(readDeviceImpactPreview(err.detail)); setReplaceConfirmed(false); }
       setReplaceError(superAdminErrorMessage(err));
     } finally {
       setReplaceBusy(false);
@@ -732,7 +749,7 @@ export function SuperAdminDevicesTab({
   const stats = useMemo(() => {
     const registered = devices.filter(d => d.link_state !== "revoked").length;
     const online = devices.filter(d => d.link_state !== "revoked" && isDeviceOnline(d)).length;
-    const working = devices.filter(d => d.link_state !== "revoked" && d.observed_state === "working").length;
+    const working = devices.filter(d => deviceCurrentState(d) === "working").length;
     const drift = devices.filter(d => d.desired_config_rev > d.applied_config_rev).length;
     return { registered, online, working, drift };
   }, [devices]);
@@ -750,7 +767,7 @@ export function SuperAdminDevicesTab({
               {tenantId ? "Equipamentos & Aplicativos vinculados" : "Dispositivos & Agentes KÔMA"}
             </h2>
             <p className="mt-1 text-xs text-koma-muted">
-              Separação explícita entre vínculo registrado, sinal online e funcionamento real observado.
+              Vínculo, comunicação e evidência de funcionamento são sinais distintos. Heartbeat e diagnóstico não comprovam papel impresso.
             </p>
           </div>
 
@@ -920,7 +937,7 @@ export function SuperAdminDevicesTab({
                 <option value="ALL">Todo estado operacional</option>
                 <option value="working">Funcionando</option>
                 <option value="degraded">Degradado</option>
-                <option value="offline">Inoperante</option>
+                <option value="offline">Offline</option>
                 <option value="unverified">Não verificado</option>
               </select>
             </div>
@@ -983,8 +1000,8 @@ export function SuperAdminDevicesTab({
                             <div className="mt-1 text-[10px] text-koma-subtle">{formatTs(device.last_seen_at)}</div>
                           </td>
                           <td className="px-4 py-3 align-top">
-                            {workingBadge(device.observed_state)}
-                            <div className="mt-1 text-[10px] text-koma-subtle">Último OK: {formatTs(device.last_working_at)}</div>
+                            {workingBadge(deviceCurrentState(device))}
+                            <div className="mt-1 text-[10px] text-koma-subtle">Última evidência: {formatTs(device.last_working_at)}</div>
                           </td>
                           <td className="sa-tabular px-4 py-3 align-top font-mono text-[11px]">
                             <span className={hasDrift ? "font-bold text-koma-warning-text" : "text-koma-secondary"}>
@@ -1022,6 +1039,7 @@ export function SuperAdminDevicesTab({
                                 type="button"
                                 onClick={() => {
                                   setReplaceDevice(device);
+                                  setReplacePreview(null); setReplaceConfirmed(false); setReplaceRevokeOld(false);
                                   setReplacementId("");
                                   setReplaceReason("");
                                   setReplaceError(null);
@@ -1036,6 +1054,7 @@ export function SuperAdminDevicesTab({
                                 type="button"
                                 onClick={() => {
                                   setRevokeDevice(device);
+                                  setRevokePreview(null); setRevokeConfirmed(false);
                                   setRevokeReason("");
                                   setRevokeError(null);
                                 }}
@@ -1108,6 +1127,7 @@ export function SuperAdminDevicesTab({
 
       {subView === "matrix" && (
         <div className="grid gap-4 md:grid-cols-2">
+          <p className="text-xs text-koma-warning-text md:col-span-2">Atualização autônoma indisponível até homologação do instalador. O catálogo registra pacotes oficiais; não confirma instalação.</p>
           {matrix.map(row => (
             <article key={row.platform} className="space-y-3 rounded-2xl border border-koma-border bg-koma-card p-5 text-xs">
               <h3 className="font-display text-sm font-bold text-koma-foreground">{row.label || row.platform}</h3>
@@ -1115,7 +1135,7 @@ export function SuperAdminDevicesTab({
                 <div>
                   <span className="font-bold text-koma-success-text">Suportado silenciosamente:</span>
                   <ul className="mt-1 list-inside list-disc text-koma-secondary">
-                    {row.silent_commands.map(c => <li key={c}>{c}</li>)}
+                    {row.silent_commands.filter(c => !c.startsWith("request_app_update")).map(c => <li key={c}>{c}</li>)}
                   </ul>
                 </div>
               )}
@@ -1153,9 +1173,10 @@ export function SuperAdminDevicesTab({
             <div className="flex flex-wrap gap-2">
               {linkBadge(selectedDevice.link_state)}
               {onlineBadge(isDeviceOnline(selectedDevice))}
-              {workingBadge(selectedDevice.observed_state)}
+              {workingBadge(deviceCurrentState(selectedDevice))}
             </div>
 
+            <p className="text-koma-muted">Última comunicação: {formatTs(selectedDevice.last_seen_at)} · Última evidência: {formatTs(selectedDevice.last_working_at)}. Diagnóstico e heartbeat não comprovam impressão física.</p>
             <div className="grid gap-3 md:grid-cols-2">
               <div className="rounded-xl border border-koma-border bg-koma-page p-3">
                 <p className="font-bold text-koma-foreground">Desired Config (rev {selectedDevice.desired_config_rev})</p>
@@ -1193,6 +1214,7 @@ export function SuperAdminDevicesTab({
                         <button
                           type="button"
                           onClick={() => void handleCancelCommand(selectedDevice, cmd.id)}
+                          aria-label={`Cancelar comando ${cmd.id}`}
                           className="sa-btn-secondary min-h-9 px-2.5 text-[11px]"
                         >
                           Cancelar
@@ -1223,7 +1245,7 @@ export function SuperAdminDevicesTab({
               <button
                 type="button"
                 onClick={() => void submitCommand(true)}
-                disabled={cmdBusy}
+                disabled={cmdBusy || cmdType === "request_app_update"}
                 className="sa-btn-secondary text-xs"
               >
                 Prévia de impacto
@@ -1231,7 +1253,7 @@ export function SuperAdminDevicesTab({
               <button
                 type="button"
                 onClick={() => void submitCommand(false)}
-                disabled={cmdBusy || (SENSITIVE_COMMANDS.has(cmdType) && (!cmdPreview || !cmdConfirmChecked))}
+                disabled={cmdBusy || cmdType === "request_app_update" || (SENSITIVE_COMMANDS.has(cmdType) && (!cmdPreview || !cmdConfirmChecked))}
                 className="sa-btn-primary text-xs"
               >
                 <Send className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1248,19 +1270,21 @@ export function SuperAdminDevicesTab({
                 value={cmdType}
                 onChange={e => {
                   setCmdType(e.target.value);
+                  setCmdIdempotencyKey(crypto.randomUUID());
                   setCmdPreview(null);
                   setCmdConfirmChecked(false);
                 }}
                 className="sa-focus-ring w-full rounded-xl border border-koma-border bg-koma-input px-3 text-koma-foreground"
               >
                 {COMMAND_CATALOG.map(c => (
-                  <option key={c.id} value={c.id}>
-                    {c.label} ({c.id}){c.sensitive ? " · Sensível" : ""}
+                  <option key={c.id} value={c.id} disabled={c.id === "request_app_update" || Boolean(cmdDevice.capabilities?.length && !cmdDevice.capabilities.includes(c.id))}>
+                    {c.label} ({c.id}){c.id === "request_app_update" ? " · Bloqueada para homologação" : c.sensitive ? " · Sensível" : ""}
                   </option>
                 ))}
               </select>
             </label>
 
+            <p className="text-koma-muted">Atualização autônoma permanece bloqueada até homologação do instalador. Comandos incompatíveis com as capacidades informadas ficam indisponíveis.</p>
             <p className="rounded-xl border border-koma-border bg-koma-page p-3 text-koma-muted">
               {COMMAND_CATALOG.find(c => c.id === cmdType)?.description}
             </p>
@@ -1270,7 +1294,7 @@ export function SuperAdminDevicesTab({
               <textarea
                 rows={3}
                 value={cmdParamsText}
-                onChange={e => setCmdParamsText(e.target.value)}
+                onChange={e => { setCmdParamsText(e.target.value); setCmdPreview(null); setCmdConfirmChecked(false); setCmdIdempotencyKey(crypto.randomUUID()); }}
                 className="sa-focus-ring w-full rounded-xl border border-koma-border bg-koma-input p-3 font-mono text-xs text-koma-foreground"
               />
             </label>
@@ -1280,7 +1304,7 @@ export function SuperAdminDevicesTab({
               <input
                 type="text"
                 value={cmdReason}
-                onChange={e => setCmdReason(e.target.value)}
+                onChange={e => { setCmdReason(e.target.value); setCmdPreview(null); setCmdConfirmChecked(false); }}
                 placeholder="Ex.: impressora travada no spooler após troca de cabo"
                 className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 text-koma-foreground"
               />
@@ -1289,8 +1313,8 @@ export function SuperAdminDevicesTab({
             {cmdPreview && (
               <div className="space-y-2 rounded-xl border border-koma-warning-border bg-koma-warning-bg p-3 text-koma-warning-text" data-testid="device-impact-preview">
                 <p className="font-bold">Prévia de impacto</p>
-                <p>{cmdPreview.impactSummary}</p>
-                {cmdPreview.warnings?.map(w => <p key={w} className="text-[11px]">• {w}</p>)}
+                <p>{cmdPreview.impact_summary?.summary || cmdPreview.warning}</p>
+                <p>Válida até {formatTs(cmdPreview.preview_expires_at)}. Se expirar, gere uma nova prévia.</p>
                 {SENSITIVE_COMMANDS.has(cmdType) && (
                   <label className="flex min-h-10 cursor-pointer items-center gap-2 pt-1 font-semibold">
                     <input
@@ -1372,7 +1396,7 @@ export function SuperAdminDevicesTab({
             <>
               <button type="button" onClick={() => setReplaceDevice(null)} className="sa-btn-secondary text-xs">Cancelar</button>
               <button type="submit" form="device-replace-form" disabled={replaceBusy} className="sa-btn-primary text-xs">
-                {replaceBusy ? "Substituindo…" : "Confirmar troca"}
+                {replaceBusy ? "Aguarde…" : replacePreview && replaceConfirmed ? "Confirmar troca" : "Prévia da troca"}
               </button>
             </>
           )}
@@ -1382,7 +1406,7 @@ export function SuperAdminDevicesTab({
               <span className="mb-1.5 block font-semibold text-koma-secondary">Dispositivo substituto (mesmo restaurante)</span>
               <select
                 value={replacementId}
-                onChange={e => setReplacementId(e.target.value)}
+                onChange={e => { setReplacementId(e.target.value); setReplacePreview(null); setReplaceConfirmed(false); }}
                 required
                 className="sa-focus-ring w-full rounded-xl border border-koma-border bg-koma-input px-3 text-koma-foreground"
               >
@@ -1400,11 +1424,13 @@ export function SuperAdminDevicesTab({
                 rows={2}
                 required
                 value={replaceReason}
-                onChange={e => setReplaceReason(e.target.value)}
+                onChange={e => { setReplaceReason(e.target.value); setReplacePreview(null); setReplaceConfirmed(false); }}
                 placeholder="Ex.: troca de computador do balcão mantendo cozinha ativa"
                 className="sa-focus-ring w-full rounded-xl border border-koma-border bg-koma-input p-3 text-koma-foreground"
               />
             </label>
+            <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={replaceRevokeOld} onChange={e => { setReplaceRevokeOld(e.target.checked); setReplacePreview(null); setReplaceConfirmed(false); }} />Revogar também o vínculo antigo no servidor</label>
+            {replacePreview && <div className="space-y-2 rounded-xl border border-koma-warning-border bg-koma-warning-bg p-3 text-koma-warning-text"><p>{replacePreview.impact_summary?.summary || replacePreview.warning}</p><p>Válida até {formatTs(replacePreview.preview_expires_at)}</p><label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={replaceConfirmed} onChange={e => setReplaceConfirmed(e.target.checked)} />Confirmo a troca e o impacto no equipamento antigo</label></div>}
             {replaceError && <p role="alert" className="rounded-xl border border-koma-danger-border bg-koma-danger-bg p-3 text-koma-danger-text">{replaceError}</p>}
           </form>
         </SuperAdminDialog>
@@ -1421,7 +1447,7 @@ export function SuperAdminDevicesTab({
             <>
               <button type="button" onClick={() => setRevokeDevice(null)} className="sa-btn-secondary text-xs">Cancelar</button>
               <button type="submit" form="device-revoke-form" disabled={revokeBusy} className="sa-btn-danger text-xs">
-                {revokeBusy ? "Revogando…" : "Confirmar revogação"}
+                {revokeBusy ? "Aguarde…" : revokePreview && revokeConfirmed ? "Confirmar revogação" : "Prévia da revogação"}
               </button>
             </>
           )}
@@ -1433,11 +1459,12 @@ export function SuperAdminDevicesTab({
                 rows={3}
                 required
                 value={revokeReason}
-                onChange={e => setRevokeReason(e.target.value)}
+                onChange={e => { setRevokeReason(e.target.value); setRevokePreview(null); setRevokeConfirmed(false); }}
                 placeholder="Ex.: equipamento extraviado ou substituído definitivamente"
                 className="sa-focus-ring w-full rounded-xl border border-koma-border bg-koma-input p-3 text-koma-foreground"
               />
             </label>
+            {revokePreview && <div className="space-y-2 rounded-xl border border-koma-warning-border bg-koma-warning-bg p-3 text-koma-warning-text"><p>{revokePreview.impact_summary?.summary || revokePreview.warning}</p><p>Válida até {formatTs(revokePreview.preview_expires_at)}</p><label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={revokeConfirmed} onChange={e => setRevokeConfirmed(e.target.checked)} />Confirmo a revogação de acesso deste equipamento</label></div>}
             {revokeError && <p role="alert" className="rounded-xl border border-koma-danger-border bg-koma-danger-bg p-3 text-koma-danger-text">{revokeError}</p>}
           </form>
         </SuperAdminDialog>

@@ -13,11 +13,13 @@ type ErrorPayload = {
 export class SuperAdminApiError extends Error {
   readonly status: number | null;
   readonly unavailable: boolean;
+  readonly detail: unknown;
 
-  constructor(message: string, status: number | null = null) {
+  constructor(message: string, status: number | null = null, detail?: unknown) {
     super(message);
     this.name = "SuperAdminApiError";
     this.status = status;
+    this.detail = detail;
     this.unavailable = status === 501 || status === 503;
   }
 }
@@ -137,7 +139,7 @@ async function responseError(response: Response): Promise<SuperAdminApiError> {
     );
   }
 
-  return new SuperAdminApiError(detail || `A API respondeu HTTP ${response.status}.`, response.status);
+  return new SuperAdminApiError(detail || `A API respondeu HTTP ${response.status}.`, response.status, payload.detail);
 }
 
 function hasSimulationMarker(value: unknown): boolean {
