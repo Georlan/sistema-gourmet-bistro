@@ -80,6 +80,7 @@ SENSITIVE_COMMAND_TYPES = frozenset(
         "disable_koma_feature",
         "request_app_update",
         "restart_component",
+        "deactivate_legacy_agent",
         "request_managed_install_action",
     }
 )
@@ -199,10 +200,12 @@ def validate_release_download_url(raw_url: str) -> str:
     host = (parsed.hostname or "").lower()
     if not host:
         raise ValueError("download_url sem hostname válido.")
-    if host not in OFFICIAL_RELEASE_HOSTS and not host.endswith(".komafood.com.br"):
+    if host not in OFFICIAL_RELEASE_HOSTS:
         raise ValueError(
             f"Origem '{host}' não está na allowlist oficial de releases KÔMA."
         )
+    if parsed.port not in (None, 443):
+        raise ValueError("download_url deve usar a porta HTTPS padrão.")
     if host == "github.com":
         path_lower = (parsed.path or "").lower()
         if not any(path_lower.startswith(prefix) for prefix in OFFICIAL_GITHUB_PATH_PREFIXES):
@@ -703,7 +706,7 @@ def check_device_command_compatibility(
 
     declared_caps = [str(c) for c in (device.capabilities_json or []) if c]
     if (
-        declared_caps
+        (declared_caps or command_type == "request_app_update")
         and command_type not in declared_caps
         and command_type not in {"revoke_device_link", "deactivate_legacy_agent", "disable_koma_feature"}
     ):
@@ -794,6 +797,10 @@ def issue_command(
         .one_or_none()
     )
     if existing is not None:
+        candidate = validate_command_params(command_type, params)
+        if (existing.command_type != command_type or existing.params_json != candidate
+                or existing.actor_username != actor_username):
+            raise RemoteCommandError("idempotency_conflict", "Chave de idempotência já utilizada para outra solicitação.", status_code=409)
         return existing, True
 
     if device.link_state not in {"paired", "active"} and command_type != "revoke_device_link":
@@ -919,6 +926,7 @@ def reconcile_device_poll(
             RemoteDeviceCommand.status.in_(ACTIVE_COMMAND_STATUSES),
         )
         .order_by(RemoteDeviceCommand.priority.asc(), RemoteDeviceCommand.created_at.asc())
+        .with_for_update()
         .all()
     )
 
@@ -1042,6 +1050,7 @@ def ack_command(
             RemoteDeviceCommand.device_id == device_id,
             RemoteDeviceCommand.id == command_id,
         )
+        .with_for_update()
         .one_or_none()
     )
     if cmd is None:
@@ -1189,7 +1198,6 @@ def reconcile_update_confirmation_on_heartbeat(
         if ev.get("phase") != "awaiting_version_confirmation":
             continue
         target_version = str(ev.get("target_version") or (cmd.params_json or {}).get("version") or "").strip()
-        previous_version = str(ev.get("previous_version") or "").strip()
         if rollback_detected_hint:
             _transition_command(cmd, COMMAND_STATUS_FAILED)
             cmd.result_code = "update_rollback_detected"
@@ -1207,25 +1215,6 @@ def reconcile_update_confirmation_on_heartbeat(
             cmd.completed_at = ref
             cmd.updated_at = ref
             ev["phase"] = "confirmed_running_version"
-            ev["confirmed_running_version"] = reported_version.strip()
-            cmd.evidence_json = sanitize_payload(ev)
-            device.last_working_at = ref
-            updated_ids.append(str(cmd.id))
-        elif (
-            previous_version
-            and reported_version
-            and reported_version.strip() == previous_version
-            and cmd.started_at is not None
-            and (ref - (_as_utc(cmd.started_at) or ref)).total_seconds() >= 10
-        ):
-            _transition_command(cmd, COMMAND_STATUS_FAILED)
-            cmd.result_code = "update_rollback_detected"
-            cmd.result_message = (
-                f"Dispositivo reiniciou na versão anterior '{previous_version}' em vez de '{target_version}'."
-            )
-            cmd.completed_at = ref
-            cmd.updated_at = ref
-            ev["phase"] = "rolled_back"
             ev["confirmed_running_version"] = reported_version.strip()
             cmd.evidence_json = sanitize_payload(ev)
             updated_ids.append(str(cmd.id))
@@ -1253,11 +1242,16 @@ def complete_command(
             RemoteDeviceCommand.device_id == device_id,
             RemoteDeviceCommand.id == command_id,
         )
+        .with_for_update()
         .one_or_none()
     )
     if cmd is None:
         raise RemoteCommandError("command_not_found", "Comando não localizado.", status_code=404)
 
+    if succeeded and cmd.command_type == "request_app_update" and result_code != "update_applied_awaiting_version_confirmation":
+        succeeded = False
+        result_code = "update_installation_unverified"
+        result_message = "Instalação não comprovada; download e integridade não concluem atualização."
     target_status = COMMAND_STATUS_SUCCEEDED if succeeded else COMMAND_STATUS_FAILED
     awaiting_version = (
         succeeded
@@ -1269,7 +1263,9 @@ def complete_command(
 
     if cmd.status == target_status and not awaiting_version:
         return cmd
-    if cmd.status == COMMAND_STATUS_RUNNING and awaiting_version:
+    if (cmd.status == COMMAND_STATUS_RUNNING and awaiting_version
+            and isinstance(cmd.evidence_json, dict)
+            and cmd.evidence_json.get("phase") == "awaiting_version_confirmation"):
         return cmd
     if cmd.status in TERMINAL_COMMAND_STATUSES:
         raise RemoteCommandError(
@@ -1307,10 +1303,6 @@ def complete_command(
     )
     if device is not None and succeeded:
         device.last_seen_at = now
-        if not awaiting_version:
-            device.last_working_at = now
-            if device.link_state == "active":
-                device.observed_state = "working"
         if cmd.command_type in {"sync_config", "update_print_config"}:
             if applied_config_rev is not None:
                 device.applied_config_rev = int(applied_config_rev)
@@ -1344,6 +1336,7 @@ def cancel_command(
             RemoteDeviceCommand.device_id == device_id,
             RemoteDeviceCommand.id == command_id,
         )
+        .with_for_update()
         .one_or_none()
     )
     if cmd is None:
@@ -1357,6 +1350,8 @@ def cancel_command(
             status_code=409,
         )
 
+    if cmd.status == COMMAND_STATUS_RUNNING:
+        raise RemoteCommandError("command_already_running", "Comando em execução; cancelamento físico não é garantido.", status_code=409)
     now = _utc_now()
     _transition_command(cmd, COMMAND_STATUS_CANCELED)
     cmd.completed_at = now
@@ -1397,6 +1392,8 @@ def revoke_device_access(
     if device is None:
         raise RemoteCommandError("device_not_found", "Dispositivo não localizado.", status_code=404)
 
+    if device.link_state == "revoked":
+        return {"device_id": str(device.id), "link_state": "revoked", "idempotent_replay": True, "physical_uninstall_performed": False}
     now = _utc_now()
     clean_reason = sanitize_text(reason.strip())
     previous_state = str(device.link_state)
@@ -1430,6 +1427,8 @@ def revoke_device_access(
             RemoteDeviceCommand.device_id == device.id,
             RemoteDeviceCommand.status.in_(ACTIVE_COMMAND_STATUSES),
         )
+        .order_by(RemoteDeviceCommand.id)
+        .with_for_update()
         .all()
     )
     canceled_count = 0

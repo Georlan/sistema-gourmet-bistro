@@ -512,3 +512,19 @@ def test_smartpos_device_heartbeat_coalescing_isolation_and_desired_config():
         json=payload,
     )
     assert res_revoked.status_code == 403
+
+
+def test_disabled_replaced_device_cannot_consume_queue_with_cached_token():
+    tenant_id = 9498
+    raw_token = f"koma_ag_disabled_{uuid.uuid4().hex}"
+    token_id, _ = _create_tenant_and_agent(tenant_id=tenant_id, agent_id="disabled-old-pc", raw_token=raw_token)
+    headers = {"X-Agent-Token": raw_token}
+    hb = client.post("/api/print-agents/heartbeat", headers=headers, json={"protocol_version": 2, "device_uid": "disabled-old-pc"})
+    assert hb.status_code == 200
+    assert _get_cached_agent_token_tenant(hash_token(raw_token)) is not None
+    with SessionLocal() as db, tenant_session_scope(db, tenant_id):
+        dev = db.query(ManagedDevice).filter(ManagedDevice.id == hb.json()["device_id"]).one()
+        dev.link_state = "disabled"
+        db.commit()
+    assert client.post("/api/print-agents/heartbeat", headers=headers, json={"protocol_version": 2}).status_code == 403
+    assert client.post("/api/print-agents/jobs/claim-batch", headers=headers, json={"limit": 1}).status_code == 403

@@ -342,7 +342,7 @@ def test_hmac_sign_verify_and_command_lifecycle_with_legacy_v1_and_reconcile():
                 assert "[TOKEN_REDACTED]" in completed.evidence_json["note"]
                 db.refresh(dev_v2)
                 assert dev_v2.applied_config_rev == 2
-                assert dev_v2.last_working_at is not None
+                assert dev_v2.last_working_at is None  # Config ACK is not operational/physical evidence.
 
                 # 5. Revogação imediata server-side + invalidação de token
                 revoked = revoke_device_access(
@@ -460,6 +460,7 @@ def test_devices_endpoints_rbac_impact_preview_and_replace():
                 "command_type": "restart_component",
                 "params": {"component": "print_agent"},
                 "confirm_impact": True,
+                "impact_confirmation_token": dry.json()["impact_preview"]["impact_confirmation_token"],
             },
         )
         assert issued.status_code == 200
@@ -483,10 +484,14 @@ def test_devices_endpoints_rbac_impact_preview_and_replace():
         assert patched.json()["config_in_sync"] is False
 
         # Troca segura transfere is_primary sem afetar o SmartPOS (other_id)
+        replace_url = f"/api/super-admin/devices/{tid}/{old_id}/replace"
+        replace_payload = {"replacement_device_id": new_id, "reason": "Troca de computador do caixa"}
+        preview = client.post(replace_url, headers=founder, json={**replace_payload, "dry_run": True})
+        assert preview.status_code == 200, preview.text
         replaced = client.post(
             f"/api/super-admin/devices/{tid}/{old_id}/replace",
             headers=founder,
-            json={"replacement_device_id": new_id, "reason": "Troca de computador do caixa"},
+            json={**replace_payload, "confirm_impact": True, "impact_confirmation_token": preview.json()["impact_preview"]["impact_confirmation_token"]},
         )
         assert replaced.status_code == 200
         assert replaced.json()["transferred_primary"] is True

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import re
 import uuid
 from typing import Any, Literal, Optional
@@ -147,6 +148,21 @@ def _serialize_device(
     }
 
 
+def _impact_device_state(device: ManagedDevice) -> dict[str, Any]:
+    """Bind previews to operational changes, excluding routine heartbeat timestamps."""
+    return {
+        "link_state": device.link_state,
+        "is_primary": bool(device.is_primary),
+        "replaced_by": device.replaced_by_device_id,
+        "desired_config_rev": int(device.desired_config_rev or 0),
+        "applied_config_rev": int(device.applied_config_rev or 0),
+        "app_version": device.app_version,
+        "protocol_version": int(device.protocol_version or 1),
+        "capabilities": sorted(device.capabilities_json or []),
+        "print_agent_token_id": device.print_agent_token_id,
+    }
+
+
 def _managed_devices_table_exists(db: Session) -> bool:
     bind = db.get_bind()
     if bind is None:
@@ -206,6 +222,7 @@ class CancelDeviceCommandRequest(BaseModel):
 
 class RevokeDeviceRequest(BaseModel):
     reason: str = Field(min_length=5, max_length=500)
+    dry_run: bool = False
     confirm_impact: bool = False
     impact_confirmation_token: Optional[str] = Field(default=None, max_length=2048)
 
@@ -215,6 +232,7 @@ class RevokeDeviceRequest(BaseModel):
 class ReplaceDeviceRequest(BaseModel):
     replacement_device_id: str = Field(min_length=2, max_length=64)
     revoke_old: bool = False
+    dry_run: bool = False
     confirm_impact: bool = False
     impact_confirmation_token: Optional[str] = Field(default=None, max_length=2048)
     reason: str = Field(min_length=5, max_length=500)
@@ -478,6 +496,7 @@ def get_device_detail(
                     ManagedDevice.restaurante_id == tenant_id,
                     ManagedDevice.id == device_id,
                 )
+                .with_for_update()
                 .one_or_none()
             )
             if device is None:
@@ -606,6 +625,7 @@ def update_managed_device(
                     ManagedDevice.restaurante_id == tenant_id,
                     ManagedDevice.id == device_id,
                 )
+                .with_for_update()
                 .one_or_none()
             )
             if device is None:
@@ -618,6 +638,10 @@ def update_managed_device(
                 "link_state": device.link_state,
             }
 
+            if payload.link_state is not None and payload.link_state != device.link_state:
+                raise HTTPException(status_code=409, detail="Use revogação ou substituição com prévia de impacto para alterar o vínculo.")
+            if payload.is_primary is not None and bool(payload.is_primary) != bool(device.is_primary) and device.print_agent_token_id:
+                raise HTTPException(status_code=409, detail="Use a transferência de impressão ou substituição com prévia para trocar o computador principal.")
             if payload.friendly_name is not None:
                 device.friendly_name = sanitize_text(payload.friendly_name)
             if payload.desired_config is not None:
@@ -682,6 +706,7 @@ def issue_device_remote_command(
                     ManagedDevice.restaurante_id == tenant_id,
                     ManagedDevice.id == device_id,
                 )
+                .with_for_update()
                 .one_or_none()
             )
             if device is None:
@@ -715,6 +740,12 @@ def issue_device_remote_command(
                     detail={"code": exc.code, "message": exc.message, "details": exc.details},
                 ) from exc
 
+            bound_params = {
+                "params": clean_params, "device_state": _impact_device_state(device),
+                "idempotency_key": payload.idempotency_key,
+                "ttl_seconds": payload.ttl_seconds, "priority": payload.priority,
+                "min_protocol_version": required_proto,
+            }
             action_key = f"device_command:{payload.command_type}"
             impact_preview = build_impact_preview(
                 action_key=action_key,
@@ -740,7 +771,7 @@ def issue_device_remote_command(
                     "actor_role": actor_role,
                     "tenant_id": tenant_id,
                     "target_id": str(device.id),
-                    "params_payload": clean_params,
+                    "params_payload": bound_params,
                 },
             )
 
@@ -752,6 +783,8 @@ def issue_device_remote_command(
                 }
 
             if is_sensitive:
+                if payload.dry_run:
+                    return {"dry_run": True, "impact_preview": impact_preview}
                 if not payload.confirm_impact:
                     raise HTTPException(
                         status_code=status.HTTP_409_CONFLICT,
@@ -771,7 +804,7 @@ def issue_device_remote_command(
                     tenant_id=tenant_id,
                     target_id=str(device.id),
                     action_key=action_key,
-                    params_payload=clean_params,
+                    params_payload=bound_params,
                 )
                 if not tok_ok:
                     raise HTTPException(
@@ -792,7 +825,10 @@ def issue_device_remote_command(
                     params=clean_params,
                     actor_username=actor,
                     actor_role=actor_role,
-                    idempotency_key=payload.idempotency_key,
+                    idempotency_key=(payload.idempotency_key or (
+                        "impact-" + hashlib.sha256(payload.impact_confirmation_token.encode()).hexdigest()
+                        if is_sensitive and payload.impact_confirmation_token else None
+                    )),
                     correlation_id=payload.correlation_id,
                     ttl_seconds=payload.ttl_seconds,
                     priority=payload.priority,
@@ -865,12 +901,13 @@ def revoke_device(
                     ManagedDevice.restaurante_id == tenant_id,
                     ManagedDevice.id == device_id,
                 )
+                .with_for_update()
                 .one_or_none()
             )
             if device is None:
                 raise HTTPException(status_code=404, detail="Dispositivo não localizado.")
 
-            revoke_binding_params = {"action": "revoke", "device_id": str(device.id)}
+            revoke_binding_params = {"action": "revoke", "device_id": str(device.id), "state": _impact_device_state(device)}
             impact_preview = build_impact_preview(
                 action_key="device_revoke",
                 impact_summary={
@@ -893,6 +930,8 @@ def revoke_device(
                     "params_payload": revoke_binding_params,
                 },
             )
+            if payload.dry_run:
+                return {"dry_run": True, "impact_preview": impact_preview}
             if not payload.confirm_impact:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
@@ -953,57 +992,66 @@ def replace_device(
     with SessionLocal() as db:
         with tenant_session_scope(db, tenant_id):
             _ensure_tenant_exists(db, tenant_id)
-            if payload.revoke_old:
-                replace_binding_params = {
-                    "replacement_device_id": payload.replacement_device_id,
-                    "revoke_old": True,
-                }
-                impact_preview = build_impact_preview(
-                    action_key="device_replace_revoke",
-                    impact_summary={
-                        "summary": "Substituir dispositivo e revogar vínculo antigo",
-                        "affected_tenants": [tenant_id],
-                        "affected_devices": [device_id, payload.replacement_device_id],
-                        "reversible": False,
-                        "operational_disruption": True,
-                    },
-                    affected_count=2,
-                    targets=[device_id, payload.replacement_device_id],
-                    binding={
-                        "actor_username": actor,
-                        "actor_role": actor_role,
-                        "tenant_id": tenant_id,
-                        "target_id": device_id,
-                        "params_payload": replace_binding_params,
+            devices = db.query(ManagedDevice).filter(
+                ManagedDevice.restaurante_id == tenant_id,
+                ManagedDevice.id.in_([device_id, payload.replacement_device_id]),
+            ).order_by(ManagedDevice.id).with_for_update().all()
+            by_id = {str(d.id): d for d in devices}
+            if len(by_id) != 2:
+                raise HTTPException(status_code=404, detail="Dispositivo original ou substituto não localizado.")
+            replace_binding_params = {
+                "replacement_device_id": payload.replacement_device_id,
+                "revoke_old": payload.revoke_old,
+                "states": {key: _impact_device_state(dev) for key, dev in by_id.items()},
+            }
+            impact_preview = build_impact_preview(
+                action_key="device_replace_revoke",
+                impact_summary={
+                    "summary": "Substituir dispositivo e desativar o antigo" + (" com revogação" if payload.revoke_old else ""),
+                    "affected_tenants": [tenant_id],
+                    "affected_devices": [device_id, payload.replacement_device_id],
+                    "reversible": False,
+                    "operational_disruption": True,
+                },
+                affected_count=2,
+                targets=[device_id, payload.replacement_device_id],
+                binding={
+                    "actor_username": actor,
+                    "actor_role": actor_role,
+                    "tenant_id": tenant_id,
+                    "target_id": device_id,
+                    "params_payload": replace_binding_params,
+                },
+            )
+            if payload.dry_run:
+                return {"dry_run": True, "impact_preview": impact_preview}
+            if not payload.confirm_impact:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": "impact_confirmation_required",
+                        "message": "Substituição de dispositivo exige confirm_impact=true e impact_confirmation_token.",
+                        "impact_preview": impact_preview,
                     },
                 )
-                if not payload.confirm_impact:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail={
-                            "code": "impact_confirmation_required",
-                            "message": "Substituição com revogação imediata exige confirm_impact=true e impact_confirmation_token.",
-                            "impact_preview": impact_preview,
-                        },
-                    )
-                tok_ok, tok_code, tok_msg = verify_impact_confirmation_token(
-                    token=payload.impact_confirmation_token,
-                    actor_username=actor,
-                    actor_role=actor_role,
-                    tenant_id=tenant_id,
-                    target_id=device_id,
-                    action_key="device_replace_revoke",
-                    params_payload=replace_binding_params,
+            tok_ok, tok_code, tok_msg = verify_impact_confirmation_token(
+                token=payload.impact_confirmation_token,
+                actor_username=actor,
+                actor_role=actor_role,
+                tenant_id=tenant_id,
+                target_id=device_id,
+                action_key="device_replace_revoke",
+                params_payload=replace_binding_params,
+            )
+            if not tok_ok:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": tok_code,
+                        "message": tok_msg,
+                        "impact_preview": impact_preview,
+                    },
                 )
-                if not tok_ok:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail={
-                            "code": tok_code,
-                            "message": tok_msg,
-                            "impact_preview": impact_preview,
-                        },
-                    )
 
             try:
                 result = replace_device_safe(

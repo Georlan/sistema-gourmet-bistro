@@ -28,6 +28,7 @@ from ..security import (
 SUPER_ADMIN_ROLES: tuple[str, ...] = OPERATOR_ROLES
 
 _FOUNDER_ONLY_PERMISSIONS = frozenset({
+    "releases:publish",
     "operators:read",
     "operators:manage",
     "founders:manage",
@@ -58,7 +59,6 @@ _ENGINEERING_PERMISSIONS = frozenset({
     "devices:revoke",
     "releases:read",
     "releases:manage",
-    "releases:publish",
     "releases:distribute",
     "onboarding:manage",
     "catalog:maintenance",
@@ -525,7 +525,9 @@ DEFAULT_IMPACT_CONFIRMATION_TTL_SECONDS = 300
 
 
 def _impact_signing_key() -> bytes:
-    secret = str(getattr(settings, "SECRET_KEY", "") or os.getenv("SECRET_KEY", "") or "koma-dev-impact")
+    secret = str(getattr(settings, "SECRET_KEY", "") or "").strip()
+    if not secret or (str(getattr(settings, "ENVIRONMENT", "production")).lower() == "production" and len(secret) < 32):
+        raise HTTPException(status_code=503, detail="Confirmação de impacto indisponível: segredo seguro não configurado.")
     return hashlib.sha256(f"koma-impact-confirm-v1:{secret}".encode("utf-8")).digest()
 
 
@@ -592,6 +594,8 @@ def verify_impact_confirmation_token(
     if len(parts) != 2 or not parts[0] or not parts[1]:
         return False, "impact_confirmation_mismatch", "Token de confirmação de impacto inválido."
     b64, provided_sig = parts
+    if not b64.isascii() or not provided_sig.isascii() or provided_sig != provided_sig.lower():
+        return False, "impact_confirmation_mismatch", "Token de confirmação inválido."
     expected_sig = hmac.new(_impact_signing_key(), b64.encode("ascii"), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(provided_sig.lower(), expected_sig.lower()):
         return False, "impact_confirmation_mismatch", "Assinatura do token de confirmação de impacto inválida."
@@ -619,11 +623,11 @@ def verify_impact_confirmation_token(
 
     expected_hash = _canonical_params_hash(params_payload)
     matches = (
-        hmac.compare_digest(str(claims.get("actor") or ""), str(actor_username).strip())
-        and hmac.compare_digest(str(claims.get("role") or ""), str(actor_role).strip())
+        hmac.compare_digest(str(claims.get("actor") or "").encode("utf-8"), str(actor_username).strip().encode("utf-8"))
+        and hmac.compare_digest(str(claims.get("role") or "").encode("utf-8"), str(actor_role).strip().encode("utf-8"))
         and int(claims.get("tenant_id") or -1) == int(tenant_id)
-        and hmac.compare_digest(str(claims.get("target_id") or ""), str(target_id).strip())
-        and hmac.compare_digest(str(claims.get("action_key") or ""), str(action_key).strip())
+        and hmac.compare_digest(str(claims.get("target_id") or "").encode("utf-8"), str(target_id).strip().encode("utf-8"))
+        and hmac.compare_digest(str(claims.get("action_key") or "").encode("utf-8"), str(action_key).strip().encode("utf-8"))
         and hmac.compare_digest(str(claims.get("params_hash") or ""), expected_hash)
     )
     if not matches:
@@ -671,7 +675,7 @@ def build_impact_preview(
         "affected_count": count,
         "targets": resolved_targets,
         "impact_summary": summary,
-        "next_step": "Revise os alvos e reenvie com confirmação explícita (confirm=true).",
+        "next_step": "Revise os alvos e confirme usando a prévia assinada.",
     }
     if isinstance(binding, dict):
         token, expires_at = issue_impact_confirmation_token(
