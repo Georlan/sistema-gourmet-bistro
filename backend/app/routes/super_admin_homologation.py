@@ -131,15 +131,18 @@ def get_homologation_readiness(
     is_homologation = environment in _HOMOLOGATION_ENVIRONMENTS
     active_provider = _resolve_active_provider()
 
-    public_app_url = (os.getenv("KOMA_PUBLIC_APP_URL") or settings.KOMA_PUBLIC_APP_URL or "").strip().rstrip("/")
-    configured_api_url = (os.getenv("KOMA_PUBLIC_API_URL") or settings.KOMA_PUBLIC_API_URL or "").strip().rstrip("/")
+    public_app_url = settings.KOMA_PUBLIC_APP_URL.strip().rstrip("/")
+    configured_api_url = settings.KOMA_PUBLIC_API_URL.strip().rstrip("/")
     request_api_url = str(request.base_url).rstrip("/")
     public_api_url = configured_api_url or request_api_url
 
     checkout_enabled = _env_flag("KOMA_SAAS_CHECKOUT_ENABLED")
     outbox_worker_enabled = _env_flag("ENABLE_OUTBOX_WORKER", default=True) and environment != "test"
-    email_ready = bool((os.getenv("RESEND_API_KEY") or settings.RESEND_API_KEY).strip() and (os.getenv("EMAIL_FROM") or settings.EMAIL_FROM).strip())
-    owner_email_ready = bool((os.getenv("KOMA_OWNER_EMAIL") or settings.KOMA_OWNER_EMAIL).strip())
+    email_ready = bool(
+        (settings.RESEND_API_KEY or os.getenv("RESEND_API_KEY", "")).strip()
+        and (settings.EMAIL_FROM or os.getenv("EMAIL_FROM", "")).strip()
+    )
+    owner_email_ready = bool((settings.KOMA_OWNER_EMAIL or os.getenv("KOMA_OWNER_EMAIL", "")).strip())
     telegram_ready = bool(
         os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
         and os.getenv("TELEGRAM_CHAT_ID", "").strip()

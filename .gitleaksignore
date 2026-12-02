@@ -9,3 +9,5 @@ bbfa797170317f0a0b5f7b428c0108604d9ea71f:backend/tests/test_pagbank_evidence_san
 800fd98a0244e55ad625e038ea748ccc65c9fc7e:backend/tests/test_pagbank_evidence_sanitization.py:generic-api-key:47
 # Mock signup response in Playwright. The literal was never issued by the application.
 c36a4c48f3f63689830fdea45964d9da326f6339:e2e/saas-billing-v5.spec.ts:generic-api-key:364
+# Synthetic redaction fixture replaced in follow-up commit of PR #1628.
+b482ae73cd1503d687656cd023e8bbc4ca6eb87f:backend/tests/test_super_admin_koma_central_backend.py:generic-api-key:745
