@@ -648,7 +648,7 @@ def test_scenario_06_legacy_v1_agent_incompatible_error_without_corrupting_print
             "params": {
                 "app_name": "koma-print",
                 "version": "2.2.0",
-                "download_url": "https://github.com/Georlan/sistema-gourmet-bistro/releases/download/v2.2.0/koma-print.zip",
+                "download_url": "https://github.com/Georlan/koma-print-distribution/releases/download/v2.2.0/koma-print.zip",
                 "sha256": "a" * 64,
             },
             "confirm_impact": True,
@@ -717,12 +717,24 @@ def test_scenario_07_and_09_replace_computer_and_config_rev_sync(central_env):
         is_primary=False,
         print_agent_token_id=central_env["pa_a2_id"],
     )
+    # A real replacement needs a distinct installed token and fresh target diagnostics.
+    with SessionLocal() as db, tenant_session_scope(db, TENANT_A):
+        old_token = db.get(PrintAgentToken, central_env["pa_a1_id"])
+        old_token.last_seen_at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=10)
+        new_token = PrintAgentToken(id="pa-new-" + uuid.uuid4().hex[:8], restaurante_id=TENANT_A,
+            agent_id="pc-replacement-new", token_hash=hash_token("replacement-" + uuid.uuid4().hex),
+            ativo=True, is_primary=False, last_seen_at=datetime.datetime.now(datetime.timezone.utc),
+            diagnostics_updated_at=datetime.datetime.now(datetime.timezone.utc),
+            printer_diagnostics=dict(old_token.printer_diagnostics))
+        db.add(new_token); db.commit()
+        replacement_token_id = new_token.id
     new_pc = _register_device(
         client,
         TENANT_A,
         device_uid="uid-new-pc",
         friendly_name="PC Novo Substituto",
         is_primary=False,
+        print_agent_token_id=replacement_token_id,
     )
 
     # Atualiza desired_config no PC Novo (incrementa desired_config_rev)
@@ -851,7 +863,7 @@ def test_scenario_08_update_failure_untrusted_origin_or_bad_hash_and_recovery(ce
     remote_commands = importlib.import_module("remote_commands")
     assert remote_commands.is_allowed_update_url("https://evil.attacker.example/malware.exe") is False
     assert remote_commands.is_allowed_update_url("http://github.com/Georlan/sistema-gourmet-bistro/releases/download/v2/a.zip") is False
-    assert remote_commands.is_allowed_update_url("https://github.com/Georlan/sistema-gourmet-bistro/releases/download/v2.2.0/koma-print.zip") is True
+    assert remote_commands.is_allowed_update_url("https://github.com/Georlan/koma-print-distribution/releases/download/v2.2.0/koma-print.zip") is True
 
 
 def test_scenario_10_print_incident_playbook_verification_and_ghost_alert_cleanup(central_env):

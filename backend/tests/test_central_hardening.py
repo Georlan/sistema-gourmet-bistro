@@ -132,3 +132,36 @@ def test_patch_cannot_disable_device_without_impact_preview(device):
     assert response.status_code == 409
     with SessionLocal() as db, tenant_session_scope(db, tid):
         assert db.get(ManagedDevice, did).link_state != "disabled"
+
+
+def test_scoped_operator_cannot_revoke_via_command_or_replacement(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.routes.super_admin_devices import router
+    from app.services.super_admin_rbac import get_current_admin_principal
+    probe = FastAPI()
+    probe.include_router(router)
+    probe.dependency_overrides[get_current_admin_principal] = lambda: {"user": "restricted-engineer", "sa_role": "engineering", "permissions": ["devices:command", "devices:manage"]}
+    scoped = TestClient(probe)
+    for command in ("revoke_device_link", "deactivate_legacy_agent"):
+        response = scoped.post("/devices/9793/device-a/commands", json={"command_type": command, "params": {}})
+        assert response.status_code == 403
+    response = scoped.post("/devices/9793/device-a/replace", json={"replacement_device_id": "device-b", "reason": "Troca autorizada somente para gestão"})
+    assert response.status_code == 403
+
+
+def test_generic_queue_cannot_claim_server_revocation_success(device):
+    tid, did = device
+    response = client.post(f"/api/super-admin/devices/{tid}/{did}/commands", headers=_founder_headers(), json={"command_type": "revoke_device_link", "params": {"reason": "Revogação de teste isolada"}, "dry_run": True})
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "server_side_action_required"
+
+
+def test_playbook_cannot_bypass_signed_device_revocation(device):
+    from app.services.support_playbooks import execute_support_playbook, PlaybookExecutionError
+    tid, did = device
+    with SessionLocal() as db, tenant_session_scope(db, tid):
+        with pytest.raises(PlaybookExecutionError) as exc:
+            execute_support_playbook(db, tenant_id=tid, playbook_key="revoke_replaced_device", actor="scoped-support", actor_role="support", reason="Troca controlada", target_id=did, confirm_impact=True)
+        assert exc.value.code == "server_side_action_required"
+        assert db.get(ManagedDevice, did).link_state != "revoked"

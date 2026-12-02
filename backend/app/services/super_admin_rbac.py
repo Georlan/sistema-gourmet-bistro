@@ -648,8 +648,11 @@ def build_impact_preview(
     binding: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Constrói prévia estruturada de impacto para ações sensíveis ou destrutivas."""
+    metadata_key = action_key.removeprefix("device_command:")
+    if metadata_key in {"device_revoke", "device_replace_revoke"}:
+        metadata_key = "revoke_device_link"
     meta = SENSITIVE_IMPACT_ACTIONS.get(
-        action_key,
+        metadata_key,
         {
             "risk_level": "medium",
             "reversible": True,
