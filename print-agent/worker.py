@@ -5,11 +5,13 @@ Gerencia a execução em loop (polling + heartbeat) com resiliência e idempotê
 
 import time
 import hashlib
+import json
 import re
 from collections import Counter
 import logging
 import os
 import platform
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Lock
 from pathlib import Path
@@ -27,6 +29,7 @@ from remote_commands import (
     RESTART_REQUESTED_EXIT,
     NonceReplayGuard,
     RemoteCommandExecutor,
+    RemoteCommandJournal,
     detect_os_family,
     resolve_device_uid,
 )
@@ -78,18 +81,30 @@ class AgentMaintenance:
             getattr(config, "config_path", None),
         )
         raw_cfg_path = getattr(config, "config_path", None)
+        has_cfg_file = bool(raw_cfg_path and raw_cfg_path != "config.json")
         nonce_path = (
             Path(raw_cfg_path).resolve().with_name(".remote_nonces.json")
-            if raw_cfg_path and raw_cfg_path != "config.json"
+            if has_cfg_file
             else None
         )
+        cmd_journal_path = (
+            Path(raw_cfg_path).resolve().with_name(".remote_cmd_journal.json")
+            if has_cfg_file
+            else None
+        )
+        autonomous_update_flag = os.getenv(
+            "KOMA_PRINT_AUTONOMOUS_UPDATE_ENABLED", "false"
+        ).strip().lower() in {"1", "true", "yes"}
         self.remote_executor = RemoteCommandExecutor(
             config=config,
             adapter=adapter,
             agent_token=getattr(config, "agent_token", ""),
             nonce_guard=NonceReplayGuard(store_path=nonce_path),
+            command_journal=RemoteCommandJournal(store_path=cmd_journal_path),
             on_recover_communication=self._recover_communication,
             on_restart_requested=self._on_restart_requested,
+            on_update_staged=self._stage_official_update if autonomous_update_flag else None,
+            allow_autonomous_update=autonomous_update_flag,
         )
         self.client = KomaApiClient(config.api_url, config.agent_token)
         self.client._device_metadata_provider = self._build_device_metadata
@@ -122,6 +137,43 @@ class AgentMaintenance:
             except Exception:
                 pass
         return {"retry_budgets_reset": True}
+
+    def _stage_official_update(self, staged_file: Path, target_version: str) -> dict:
+        """Valida pacote oficial de atualização, grava marcador pendente e solicita reinício controlado."""
+        if not zipfile.is_zipfile(staged_file):
+            raise ValueError("Pacote de atualização inválido: arquivo não é um ZIP íntegro.")
+        with zipfile.ZipFile(staged_file, "r") as zf:
+            names = set(zf.namelist())
+            has_installer = any(
+                n.endswith(("install-linux.sh", "install-windows.ps1", "print-agent/main.py", "main.py"))
+                for n in names
+            )
+            if not has_installer:
+                raise ValueError("Pacote oficial não contém manifesto/instalador KÔMA Print.")
+
+        pending_marker = staged_file.parent / ".pending_update.json"
+        tmp_marker = pending_marker.with_suffix(".tmp")
+        tmp_marker.write_text(
+            json.dumps(
+                {
+                    "staged_path": str(staged_file),
+                    "target_version": target_version,
+                    "previous_version": AGENT_VERSION,
+                    "staged_at": time.time(),
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        os.replace(tmp_marker, pending_marker)
+        self.restart_requested.set()
+        return {
+            "phase": "awaiting_version_confirmation",
+            "result_code": "update_applied_awaiting_version_confirmation",
+            "install_dispatched": True,
+            "restart_requested": True,
+            "previous_version": AGENT_VERSION,
+        }
 
     def _on_restart_requested(self, component: str):
         if component == "agent":
@@ -246,7 +298,22 @@ class AgentMaintenance:
         if self.client.complete_command(command_id, self.last_command_result):
             self.last_command_id, self.last_command_result = "", None
 
+    def _reconcile_unconfirmed_remote_commands(self) -> None:
+        for entry in self.remote_executor.command_journal.unconfirmed():
+            rc_id = str(entry.get("command_id") or "").strip()
+            res = entry.get("result")
+            if not rc_id or not isinstance(res, dict):
+                continue
+            try:
+                if self.client.complete_remote_command(rc_id, res):
+                    self.remote_executor.command_journal.mark_backend_confirmed(rc_id)
+            except AgentAuthenticationError:
+                raise
+            except Exception:
+                log.debug("[REMOTE CMD] Falha ao reconciliar resultado pendente '%s'.", rc_id)
+
     def _process_remote_commands_v2(self, response: dict) -> None:
+        self._reconcile_unconfirmed_remote_commands()
         remote_commands = response.get("remote_commands")
         saw_sync_command = False
         if isinstance(remote_commands, list):
@@ -260,7 +327,9 @@ class AgentMaintenance:
                     saw_sync_command = True
                 self.client.ack_remote_command(rc_id)
                 result = self.remote_executor.execute(remote_cmd)
-                self.client.complete_remote_command(rc_id, result)
+                confirmed = self.client.complete_remote_command(rc_id, result)
+                if confirmed:
+                    self.remote_executor.command_journal.mark_backend_confirmed(rc_id)
                 if isinstance(result.get("diagnostics"), dict):
                     self.snapshot = (
                         self.with_endpoint_routing(result["diagnostics"]),

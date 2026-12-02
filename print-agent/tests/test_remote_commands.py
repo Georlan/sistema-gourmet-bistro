@@ -311,12 +311,36 @@ def test_request_app_update_validates_origin_sha256_and_rollback(tmp_path):
     assert mismatch["success"] is False
     assert mismatch["result_code"] == "checksum_mismatch"
 
+    # 2b. Without autonomous update flag / callback, verified download MUST NOT report success
+    disabled_executor = RemoteCommandExecutor(
+        config=cfg,
+        adapter=MagicMock(),
+        agent_token=token,
+        http_session=fake_session,
+        on_update_staged=None,
+    )
+    disabled_res = disabled_executor.execute(
+        _signed_command(
+            agent_token=token,
+            command_type="request_app_update",
+            params={
+                "download_url": "https://github.com/Georlan/koma-print-distribution/releases/download/v2.0/agent.zip",
+                "sha256": good_sha,
+                "version": "2.0.0",
+            },
+            nonce="nonce-upd-disabled",
+        )
+    )
+    assert disabled_res["success"] is False
+    assert disabled_res["result_code"] in {"autonomous_update_not_enabled", "update_installer_unavailable"}
+
     # 3. Staging failure triggers rollback
     failing_executor = RemoteCommandExecutor(
         config=cfg,
         adapter=MagicMock(),
         agent_token=token,
         http_session=fake_session,
+        allow_autonomous_update=True,
         on_update_staged=lambda _path, _ver: (_ for _ in ()).throw(RuntimeError("swap failed")),
     )
     rolled_back = failing_executor.execute(
@@ -335,13 +359,14 @@ def test_request_app_update_validates_origin_sha256_and_rollback(tmp_path):
     assert rolled_back["result_code"] == "update_failed_rolled_back"
     assert rolled_back["evidence"]["rolled_back"] is True
 
-    # 4. Success when origin + sha256 match
+    # 4. Success when origin + sha256 match and autonomous update is enabled with callback
     staged_versions = []
     ok_executor = RemoteCommandExecutor(
         config=cfg,
         adapter=MagicMock(),
         agent_token=token,
         http_session=fake_session,
+        allow_autonomous_update=True,
         on_update_staged=lambda path, ver: staged_versions.append((path.is_file(), ver)),
     )
     ok_res = ok_executor.execute(

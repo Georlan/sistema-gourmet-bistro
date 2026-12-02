@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import datetime as dt
+import hashlib
 import hmac
 import inspect
+import json
 import os
 from types import MappingProxyType
 from typing import Any, Callable
@@ -27,6 +31,9 @@ _FOUNDER_ONLY_PERMISSIONS = frozenset({
     "operators:read",
     "operators:manage",
     "founders:manage",
+    "platform:credentials:manage",
+    "platform:infra:deploy",
+    "platform:db:manage",
 })
 
 _ENGINEERING_PERMISSIONS = frozenset({
@@ -51,7 +58,12 @@ _ENGINEERING_PERMISSIONS = frozenset({
     "devices:revoke",
     "releases:read",
     "releases:manage",
+    "releases:publish",
+    "releases:distribute",
     "onboarding:manage",
+    "catalog:maintenance",
+    "fiscal:read",
+    "whatsapp:manage",
     "reports:read",
     "reports:activation",
     "reports:operation",
@@ -81,6 +93,8 @@ _SUPPORT_PERMISSIONS = frozenset({
     "billing:read",
     "commercial:read",
     "onboarding:manage",
+    "catalog:maintenance",
+    "whatsapp:manage",
     "reports:read",
     "reports:activation",
     "reports:operation",
@@ -98,7 +112,9 @@ _FINANCE_PERMISSIONS = frozenset({
     "finance:write",
     "billing:read",
     "billing:manage",
+    "capabilities:manage",
     "commercial:read",
+    "fiscal:read",
     "reports:read",
     "reports:business",
     "reports:operation",
@@ -130,6 +146,7 @@ _AI_AGENT_PERMISSIONS = frozenset({
     "support:read",
     "devices:read",
     "releases:read",
+    "fiscal:read",
     "reports:read",
     "reports:activation",
     "reports:operation",
@@ -504,12 +521,127 @@ def require_super_admin_permission(permission: str) -> Callable[..., dict[str, A
     return _permission_guard
 
 
+DEFAULT_IMPACT_CONFIRMATION_TTL_SECONDS = 300
+
+
+def _impact_signing_key() -> bytes:
+    secret = str(getattr(settings, "SECRET_KEY", "") or os.getenv("SECRET_KEY", "") or "koma-dev-impact")
+    return hashlib.sha256(f"koma-impact-confirm-v1:{secret}".encode("utf-8")).digest()
+
+
+def _canonical_params_hash(params_payload: Any) -> str:
+    serialized = json.dumps(
+        params_payload if params_payload is not None else {},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=str,
+    )
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def issue_impact_confirmation_token(
+    *,
+    actor_username: str,
+    actor_role: str,
+    tenant_id: int,
+    target_id: str,
+    action_key: str,
+    params_payload: Any = None,
+    ttl_seconds: int = DEFAULT_IMPACT_CONFIRMATION_TTL_SECONDS,
+    now: dt.datetime | None = None,
+) -> tuple[str, str]:
+    """Emite token HMAC-SHA256 vinculando prévia de impacto a ator, restaurante, alvo, ação e parâmetros."""
+    ref = (now or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc).replace(microsecond=0)
+    bounded_ttl = max(30, min(int(ttl_seconds), 900))
+    expires_at = ref + dt.timedelta(seconds=bounded_ttl)
+    claims = {
+        "actor": str(actor_username).strip(),
+        "role": str(actor_role).strip(),
+        "tenant_id": int(tenant_id),
+        "target_id": str(target_id).strip(),
+        "action_key": str(action_key).strip(),
+        "params_hash": _canonical_params_hash(params_payload),
+        "exp": int(expires_at.timestamp()),
+    }
+    raw_json = json.dumps(claims, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(raw_json).decode("ascii").rstrip("=")
+    sig = hmac.new(_impact_signing_key(), b64.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{b64}.{sig}", expires_at.isoformat()
+
+
+def verify_impact_confirmation_token(
+    *,
+    token: str | None,
+    actor_username: str,
+    actor_role: str,
+    tenant_id: int,
+    target_id: str,
+    action_key: str,
+    params_payload: Any = None,
+    now: dt.datetime | None = None,
+) -> tuple[bool, str, str]:
+    """Valida token de confirmação contra ator, restaurante, dispositivo, ação, parâmetros e validade."""
+    if not isinstance(token, str) or "." not in token.strip():
+        return (
+            False,
+            "impact_confirmation_token_required",
+            "Prévia de impacto assinada (impact_confirmation_token) é obrigatória para esta ação crítica.",
+        )
+    parts = token.strip().split(".", 1)
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        return False, "impact_confirmation_mismatch", "Token de confirmação de impacto inválido."
+    b64, provided_sig = parts
+    expected_sig = hmac.new(_impact_signing_key(), b64.encode("ascii"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(provided_sig.lower(), expected_sig.lower()):
+        return False, "impact_confirmation_mismatch", "Assinatura do token de confirmação de impacto inválida."
+
+    try:
+        padded = b64 + "=" * (-len(b64) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return False, "impact_confirmation_mismatch", "Carga do token de confirmação malformada."
+
+    if not isinstance(claims, dict):
+        return False, "impact_confirmation_mismatch", "Token de confirmação inválido."
+
+    ref = (now or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc)
+    try:
+        exp_ts = int(claims.get("exp") or 0)
+    except (TypeError, ValueError):
+        return False, "impact_confirmation_mismatch", "Validade do token inválida."
+    if exp_ts <= int(ref.timestamp()):
+        return (
+            False,
+            "impact_confirmation_expired",
+            "A prévia de impacto expirou. Gere uma nova prévia (dry_run=true) antes de confirmar.",
+        )
+
+    expected_hash = _canonical_params_hash(params_payload)
+    matches = (
+        hmac.compare_digest(str(claims.get("actor") or ""), str(actor_username).strip())
+        and hmac.compare_digest(str(claims.get("role") or ""), str(actor_role).strip())
+        and int(claims.get("tenant_id") or -1) == int(tenant_id)
+        and hmac.compare_digest(str(claims.get("target_id") or ""), str(target_id).strip())
+        and hmac.compare_digest(str(claims.get("action_key") or ""), str(action_key).strip())
+        and hmac.compare_digest(str(claims.get("params_hash") or ""), expected_hash)
+    )
+    if not matches:
+        return (
+            False,
+            "impact_confirmation_mismatch",
+            "Confirmação de impacto não corresponde ao operador, restaurante, dispositivo, ação ou parâmetros atuais.",
+        )
+    return True, "ok", "Confirmação válida."
+
+
 def build_impact_preview(
     action_key: str,
     impact_summary: dict[str, Any] | None = None,
     *,
     affected_count: int | None = None,
     targets: list[Any] | None = None,
+    binding: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Constrói prévia estruturada de impacto para ações sensíveis ou destrutivas."""
     meta = SENSITIVE_IMPACT_ACTIONS.get(
@@ -529,7 +661,7 @@ def build_impact_preview(
     else:
         count = len(resolved_targets) if resolved_targets else 1
 
-    return {
+    preview: dict[str, Any] = {
         "confirmation_required": True,
         "confirmed": False,
         "action_key": action_key,
@@ -541,6 +673,18 @@ def build_impact_preview(
         "impact_summary": summary,
         "next_step": "Revise os alvos e reenvie com confirmação explícita (confirm=true).",
     }
+    if isinstance(binding, dict):
+        token, expires_at = issue_impact_confirmation_token(
+            actor_username=str(binding.get("actor_username") or "superadmin"),
+            actor_role=str(binding.get("actor_role") or "founder"),
+            tenant_id=int(binding.get("tenant_id") or 0),
+            target_id=str(binding.get("target_id") or ""),
+            action_key=action_key,
+            params_payload=binding.get("params_payload"),
+        )
+        preview["impact_confirmation_token"] = token
+        preview["preview_expires_at"] = expires_at
+    return preview
 
 
 def require_impact_confirmation(
@@ -570,6 +714,7 @@ def require_impact_confirmation(
 
 __all__ = [
     "ALL_SUPER_ADMIN_PERMISSIONS",
+    "DEFAULT_IMPACT_CONFIRMATION_TTL_SECONDS",
     "ROLE_PERMISSIONS",
     "SENSITIVE_IMPACT_ACTIONS",
     "SUPER_ADMIN_ROLES",
@@ -579,7 +724,9 @@ __all__ = [
     "effective_permissions_for_role",
     "get_current_admin_principal",
     "has_super_admin_permission",
+    "issue_impact_confirmation_token",
     "require_impact_confirmation",
     "require_super_admin_permission",
     "resolve_admin_principal",
+    "verify_impact_confirmation_token",
 ]

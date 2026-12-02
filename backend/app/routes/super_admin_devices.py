@@ -26,16 +26,20 @@ from ..services.remote_command_engine import (
     RemoteCommandError,
     cancel_command,
     check_device_command_compatibility,
+    is_remote_autonomous_update_enabled,
     issue_command,
     replace_device_safe,
     revoke_device_access,
     serialize_command,
     validate_command_params,
     validate_release_download_url,
+    validate_release_for_device_update,
 )
 from ..services.super_admin_rbac import (
     build_impact_preview,
+    has_super_admin_permission,
     require_super_admin_permission,
+    verify_impact_confirmation_token,
 )
 from .super_admin import _discover_restaurant_ids
 
@@ -84,12 +88,23 @@ def _serialize_device(
 ) -> dict[str, Any]:
     ref = now or _utc_now()
     online = _device_is_online(device, ref)
-    observed = str(device.observed_state or "unverified")
-    working = observed == "working" and str(device.link_state) in {"paired", "active"}
+    last_observed = str(device.observed_state or "unverified")
+    link_str = str(device.link_state)
+    working = online and last_observed == "working" and link_str in {"paired", "active"}
+    if link_str == "revoked":
+        current_state = "revoked"
+    elif link_str == "disabled":
+        current_state = "disabled"
+    elif not online:
+        current_state = "offline"
+    else:
+        current_state = last_observed
     desired_rev = int(device.desired_config_rev or 0)
     applied_rev = int(device.applied_config_rev or 0)
     last_seen = _as_utc(device.last_seen_at)
     last_working = _as_utc(device.last_working_at)
+    last_seen_age_seconds = max(0, int((ref - last_seen).total_seconds())) if last_seen else None
+    last_working_age_seconds = max(0, int((ref - last_working).total_seconds())) if last_working else None
     return {
         "id": str(device.id),
         "tenant_id": int(device.restaurante_id),
@@ -103,14 +118,20 @@ def _serialize_device(
         "app_version": device.app_version,
         "protocol_version": int(device.protocol_version or 1),
         "capabilities": list(device.capabilities_json or []),
-        "link_state": str(device.link_state),
-        "observed_state": observed,
+        "link_state": link_str,
+        "observed_state": current_state,
+        "last_observed_state": last_observed,
+        "current_state": current_state,
+        "telemetry_stale": not online,
         "registered": True,
         "online": online,
         "working": working,
         "is_primary": bool(device.is_primary),
         "last_seen_at": last_seen.isoformat() if last_seen else None,
+        "last_seen_age_seconds": last_seen_age_seconds,
         "last_working_at": last_working.isoformat() if last_working else None,
+        "last_confirmed_at": last_working.isoformat() if last_working else None,
+        "last_working_age_seconds": last_working_age_seconds,
         "desired_config": dict(device.desired_config_json or {}),
         "desired_config_rev": desired_rev,
         "applied_config": dict(device.applied_config_json or {}),
@@ -171,6 +192,7 @@ class IssueDeviceCommandRequest(BaseModel):
     min_protocol_version: Optional[int] = Field(default=None, ge=1, le=10)
     dry_run: bool = False
     confirm_impact: bool = False
+    impact_confirmation_token: Optional[str] = Field(default=None, max_length=2048)
     reason: str = Field(default="Ação administrativa via Central de Dispositivos", min_length=3, max_length=500)
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -185,6 +207,7 @@ class CancelDeviceCommandRequest(BaseModel):
 class RevokeDeviceRequest(BaseModel):
     reason: str = Field(min_length=5, max_length=500)
     confirm_impact: bool = False
+    impact_confirmation_token: Optional[str] = Field(default=None, max_length=2048)
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -193,6 +216,7 @@ class ReplaceDeviceRequest(BaseModel):
     replacement_device_id: str = Field(min_length=2, max_length=64)
     revoke_old: bool = False
     confirm_impact: bool = False
+    impact_confirmation_token: Optional[str] = Field(default=None, max_length=2048)
     reason: str = Field(min_length=5, max_length=500)
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -287,14 +311,14 @@ def list_devices_inventory(
                     qry = qry.filter(ManagedDevice.device_type == device_type.strip())
                 if link_state:
                     qry = qry.filter(ManagedDevice.link_state == link_state.strip())
-                if observed_state:
-                    qry = qry.filter(ManagedDevice.observed_state == observed_state.strip())
                 rows = qry.order_by(
                     ManagedDevice.is_primary.desc(),
                     ManagedDevice.updated_at.desc(),
                 ).all()
                 for row in rows:
                     serialized = _serialize_device(row, tenant_name=tenant_name, now=now)
+                    if observed_state and serialized["current_state"] != observed_state.strip():
+                        continue
                     if query_text:
                         haystack = " ".join(
                             [
@@ -318,7 +342,7 @@ def list_devices_inventory(
             "active": sum(1 for i in items if i["link_state"] in {"paired", "active"}),
             "online": sum(1 for i in items if i["online"]),
             "working": sum(1 for i in items if i["working"]),
-            "degraded": sum(1 for i in items if i["observed_state"] == "degraded"),
+            "degraded": sum(1 for i in items if i["current_state"] == "degraded"),
             "offline": sum(1 for i in items if not i["online"]),
             "revoked": sum(1 for i in items if i["link_state"] == "revoked"),
         },
@@ -335,6 +359,7 @@ def get_device_capabilities_matrix(
     return {
         "allowed_commands": list(ALLOWED_COMMAND_TYPES),
         "sensitive_commands": sorted(SENSITIVE_COMMAND_TYPES),
+        "autonomous_update_enabled": is_remote_autonomous_update_enabled(),
         "platforms": PLATFORM_CAPABILITIES_MATRIX,
     }
 
@@ -382,7 +407,7 @@ def list_app_releases(
 @router.post("/releases", status_code=status.HTTP_201_CREATED)
 def create_app_release(
     payload: ReleaseCreateRequest,
-    admin: dict[str, Any] = Depends(require_super_admin_permission("releases:manage")),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("releases:publish")),
 ):
     """Registra nova versão oficial verificável (URL HTTPS allowlisted + SHA-256)."""
     actor = str(admin.get("user") or "superadmin")
@@ -639,6 +664,14 @@ def issue_device_remote_command(
     actor = str(admin.get("user") or "superadmin")
     actor_role = str(admin.get("sa_role") or "founder")
     is_sensitive = payload.command_type in SENSITIVE_COMMAND_TYPES
+    if payload.command_type == "request_app_update" and not (
+        has_super_admin_permission(admin, "releases:distribute")
+        or has_super_admin_permission(admin, "releases:manage")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Acesso negado: papel '{actor_role}' não possui permissão 'releases:distribute'.",
+        )
 
     with SessionLocal() as db:
         with tenant_session_scope(db, tenant_id):
@@ -661,14 +694,30 @@ def issue_device_remote_command(
                     payload.command_type,
                     min_protocol_version=payload.min_protocol_version,
                 )
+                if payload.command_type == "request_app_update":
+                    if not is_remote_autonomous_update_enabled():
+                        raise RemoteCommandError(
+                            "autonomous_update_disabled",
+                            "Atualização autônoma remota desabilitada neste ambiente até homologação física.",
+                            status_code=409,
+                            details={"feature_flag": "KOMA_REMOTE_AUTONOMOUS_UPDATE_ENABLED"},
+                        )
+                    release = validate_release_for_device_update(
+                        db,
+                        device=device,
+                        params=clean_params,
+                    )
+                    clean_params["release_id"] = str(release.id)
+                    required_proto = max(required_proto, int(release.min_protocol_version or 1))
             except RemoteCommandError as exc:
                 raise HTTPException(
                     status_code=exc.status_code,
                     detail={"code": exc.code, "message": exc.message, "details": exc.details},
                 ) from exc
 
+            action_key = f"device_command:{payload.command_type}"
             impact_preview = build_impact_preview(
-                action_key=f"device_command:{payload.command_type}",
+                action_key=action_key,
                 impact_summary={
                     "summary": (
                         f"Executar '{payload.command_type}' em '{device.friendly_name}' "
@@ -686,6 +735,13 @@ def issue_device_remote_command(
                 },
                 affected_count=1,
                 targets=[str(device.id)],
+                binding={
+                    "actor_username": actor,
+                    "actor_role": actor_role,
+                    "tenant_id": tenant_id,
+                    "target_id": str(device.id),
+                    "params_payload": clean_params,
+                },
             )
 
             if payload.dry_run:
@@ -695,18 +751,37 @@ def issue_device_remote_command(
                     "impact_preview": impact_preview,
                 }
 
-            if is_sensitive and not payload.confirm_impact:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail={
-                        "code": "impact_confirmation_required",
-                        "message": (
-                            f"O comando sensível '{payload.command_type}' exige confirmação "
-                            "explícita de impacto (confirm_impact=true)."
-                        ),
-                        "impact_preview": impact_preview,
-                    },
+            if is_sensitive:
+                if not payload.confirm_impact:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={
+                            "code": "impact_confirmation_required",
+                            "message": (
+                                f"O comando sensível '{payload.command_type}' exige confirmação "
+                                "explícita de impacto (confirm_impact=true e impact_confirmation_token)."
+                            ),
+                            "impact_preview": impact_preview,
+                        },
+                    )
+                tok_ok, tok_code, tok_msg = verify_impact_confirmation_token(
+                    token=payload.impact_confirmation_token,
+                    actor_username=actor,
+                    actor_role=actor_role,
+                    tenant_id=tenant_id,
+                    target_id=str(device.id),
+                    action_key=action_key,
+                    params_payload=clean_params,
                 )
+                if not tok_ok:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={
+                            "code": tok_code,
+                            "message": tok_msg,
+                            "impact_preview": impact_preview,
+                        },
+                    )
 
             try:
                 cmd, replayed = issue_command(
@@ -780,6 +855,7 @@ def revoke_device(
 ):
     """Revoga vínculo e token do dispositivo no servidor imediatamente com confirmação de impacto."""
     actor = str(admin.get("user") or "superadmin")
+    actor_role = str(admin.get("sa_role") or "founder")
     with SessionLocal() as db:
         with tenant_session_scope(db, tenant_id):
             _ensure_tenant_exists(db, tenant_id)
@@ -794,6 +870,7 @@ def revoke_device(
             if device is None:
                 raise HTTPException(status_code=404, detail="Dispositivo não localizado.")
 
+            revoke_binding_params = {"action": "revoke", "device_id": str(device.id)}
             impact_preview = build_impact_preview(
                 action_key="device_revoke",
                 impact_summary={
@@ -808,13 +885,38 @@ def revoke_device(
                 },
                 affected_count=1,
                 targets=[str(device.id)],
+                binding={
+                    "actor_username": actor,
+                    "actor_role": actor_role,
+                    "tenant_id": tenant_id,
+                    "target_id": str(device.id),
+                    "params_payload": revoke_binding_params,
+                },
             )
             if not payload.confirm_impact:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail={
                         "code": "impact_confirmation_required",
-                        "message": "Revogação de dispositivo exige confirm_impact=true.",
+                        "message": "Revogação de dispositivo exige confirm_impact=true e impact_confirmation_token.",
+                        "impact_preview": impact_preview,
+                    },
+                )
+            tok_ok, tok_code, tok_msg = verify_impact_confirmation_token(
+                token=payload.impact_confirmation_token,
+                actor_username=actor,
+                actor_role=actor_role,
+                tenant_id=tenant_id,
+                target_id=str(device.id),
+                action_key="device_revoke",
+                params_payload=revoke_binding_params,
+            )
+            if not tok_ok:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": tok_code,
+                        "message": tok_msg,
                         "impact_preview": impact_preview,
                     },
                 )
@@ -847,10 +949,15 @@ def replace_device(
 ):
     """Substitui computador/agente transferindo is_primary sem afetar outros dispositivos."""
     actor = str(admin.get("user") or "superadmin")
+    actor_role = str(admin.get("sa_role") or "founder")
     with SessionLocal() as db:
         with tenant_session_scope(db, tenant_id):
             _ensure_tenant_exists(db, tenant_id)
-            if payload.revoke_old and not payload.confirm_impact:
+            if payload.revoke_old:
+                replace_binding_params = {
+                    "replacement_device_id": payload.replacement_device_id,
+                    "revoke_old": True,
+                }
                 impact_preview = build_impact_preview(
                     action_key="device_replace_revoke",
                     impact_summary={
@@ -862,15 +969,41 @@ def replace_device(
                     },
                     affected_count=2,
                     targets=[device_id, payload.replacement_device_id],
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail={
-                        "code": "impact_confirmation_required",
-                        "message": "Substituição com revogação imediata exige confirm_impact=true.",
-                        "impact_preview": impact_preview,
+                    binding={
+                        "actor_username": actor,
+                        "actor_role": actor_role,
+                        "tenant_id": tenant_id,
+                        "target_id": device_id,
+                        "params_payload": replace_binding_params,
                     },
                 )
+                if not payload.confirm_impact:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={
+                            "code": "impact_confirmation_required",
+                            "message": "Substituição com revogação imediata exige confirm_impact=true e impact_confirmation_token.",
+                            "impact_preview": impact_preview,
+                        },
+                    )
+                tok_ok, tok_code, tok_msg = verify_impact_confirmation_token(
+                    token=payload.impact_confirmation_token,
+                    actor_username=actor,
+                    actor_role=actor_role,
+                    tenant_id=tenant_id,
+                    target_id=device_id,
+                    action_key="device_replace_revoke",
+                    params_payload=replace_binding_params,
+                )
+                if not tok_ok:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={
+                            "code": tok_code,
+                            "message": tok_msg,
+                            "impact_preview": impact_preview,
+                        },
+                    )
 
             try:
                 result = replace_device_safe(

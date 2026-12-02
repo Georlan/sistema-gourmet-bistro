@@ -3311,6 +3311,21 @@ def _upsert_managed_device_for_print_agent(
         applied_map = dict(device.applied_config_json) if isinstance(device.applied_config_json, Mapping) else {}
         applied_map["hash"] = req.applied_config_hash.strip()[:64]
         device.applied_config_json = applied_map
+
+    if _central_table_exists(db, "remote_device_commands"):
+        from ..services.remote_command_engine import reconcile_update_confirmation_on_heartbeat
+
+        rollback_hint = bool(
+            isinstance(diagnostics, Mapping) and diagnostics.get("last_update_rollback") is True
+        )
+        reconcile_update_confirmation_on_heartbeat(
+            db,
+            restaurante_id=agent.restaurante_id,
+            device=device,
+            reported_version=resolved_app_version or device.app_version,
+            now=now,
+            rollback_detected_hint=rollback_hint,
+        )
     return device
 
 

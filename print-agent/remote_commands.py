@@ -418,6 +418,88 @@ def verify_remote_command(
     return True, "verified", "Comando verificado."
 
 
+class RemoteCommandJournal:
+    """Durable local journal preventing duplicate re-execution and recovering lost ACKs."""
+
+    def __init__(self, max_entries: int = 200, store_path: Optional[Path] = None):
+        self.max_entries = max(16, int(max_entries))
+        self.store_path = Path(store_path) if store_path is not None else None
+        self._entries: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+        self._load()
+
+    def _load(self) -> None:
+        if self.store_path is None or not self.store_path.is_file():
+            return
+        try:
+            raw = json.loads(self.store_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return
+        if isinstance(raw, list):
+            for entry in raw[-self.max_entries :]:
+                if isinstance(entry, dict) and entry.get("command_id"):
+                    self._entries[str(entry["command_id"])] = dict(entry)
+
+    def _save(self) -> None:
+        if self.store_path is None:
+            return
+        try:
+            self.store_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.store_path.with_suffix(".tmp")
+            tmp.write_text(
+                json.dumps(list(self._entries.values()), ensure_ascii=False),
+                encoding="utf-8",
+            )
+            os.replace(tmp, self.store_path)
+        except OSError:
+            pass
+
+    def get(self, command_id: str) -> Optional[Dict[str, Any]]:
+        item = self._entries.get(str(command_id or "").strip())
+        return dict(item) if item is not None else None
+
+    def record_execution(
+        self,
+        command_id: str,
+        command_type: str,
+        result: Mapping[str, Any],
+        *,
+        nonce: str = "",
+    ) -> Dict[str, Any]:
+        cid = str(command_id or "").strip()
+        if not cid:
+            return dict(result)
+        existing = self._entries.get(cid)
+        if existing is not None:
+            return dict(existing)
+        entry = {
+            "command_id": cid,
+            "command_type": str(command_type or "").strip(),
+            "nonce": str(nonce or "").strip(),
+            "state": "executed_unconfirmed",
+            "result": dict(result),
+            "recorded_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        }
+        self._entries[cid] = entry
+        while len(self._entries) > self.max_entries:
+            self._entries.popitem(last=False)
+        self._save()
+        return dict(entry)
+
+    def mark_backend_confirmed(self, command_id: str) -> None:
+        cid = str(command_id or "").strip()
+        if cid in self._entries:
+            self._entries[cid]["state"] = "backend_confirmed"
+            self._entries[cid]["confirmed_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
+            self._save()
+
+    def unconfirmed(self) -> list[Dict[str, Any]]:
+        return [
+            dict(entry)
+            for entry in self._entries.values()
+            if entry.get("state") != "backend_confirmed"
+        ]
+
+
 class RemoteCommandExecutor:
     """Executes verified v2 remote commands without blocking the print queue."""
 
@@ -429,24 +511,33 @@ class RemoteCommandExecutor:
         agent_token: str,
         log_path: Optional[Path] = None,
         nonce_guard: Optional[NonceReplayGuard] = None,
+        command_journal: Optional[RemoteCommandJournal] = None,
         http_session: Optional[requests.Session] = None,
         allowed_update_prefixes: Iterable[str] = ALLOWED_UPDATE_URL_PREFIXES,
         on_recover_communication: Optional[Callable[[], Dict[str, Any]]] = None,
         on_restart_requested: Optional[Callable[[str], None]] = None,
-        on_update_staged: Optional[Callable[[Path, str], None]] = None,
+        on_update_staged: Optional[Callable[[Path, str], Any]] = None,
         hmac_key: Optional[bytes | str] = None,
+        allow_autonomous_update: Optional[bool] = None,
     ):
         self.config = config
         self.adapter = adapter
         self.agent_token = agent_token
         self.log_path = log_path
         self.nonce_guard = nonce_guard or NonceReplayGuard()
+        self.command_journal = command_journal or RemoteCommandJournal()
         self.http_session = http_session or requests.Session()
         self.allowed_update_prefixes = tuple(allowed_update_prefixes)
         self.on_recover_communication = on_recover_communication
         self.on_restart_requested = on_restart_requested
         self.on_update_staged = on_update_staged
         self.hmac_key = hmac_key
+        if allow_autonomous_update is None:
+            self.allow_autonomous_update = os.getenv(
+                "KOMA_PRINT_AUTONOMOUS_UPDATE_ENABLED", "false"
+            ).strip().lower() in {"1", "true", "yes"}
+        else:
+            self.allow_autonomous_update = bool(allow_autonomous_update)
         self.applied_config_rev = int(getattr(config, "applied_config_rev", 0) or 0)
         self.applied_config_hash = str(getattr(config, "applied_config_hash", "") or "")
         self.restart_pending = False
@@ -458,6 +549,14 @@ class RemoteCommandExecutor:
         *,
         now: Optional[dt.datetime] = None,
     ) -> Dict[str, Any]:
+        cmd_id = str((command.get("command_id") or command.get("id") or "") if isinstance(command, Mapping) else "").strip()
+        if cmd_id:
+            existing = self.command_journal.get(cmd_id)
+            if existing is not None and isinstance(existing.get("result"), Mapping):
+                cached = dict(existing["result"])
+                cached["journal_replayed"] = True
+                return cached
+
         ok, code, message = verify_remote_command(
             command,
             agent_token=self.agent_token,
@@ -480,6 +579,17 @@ class RemoteCommandExecutor:
         if not isinstance(params, Mapping):
             params = {}
 
+        result = self._dispatch_verified(cmd_type, params)
+        if cmd_id:
+            self.command_journal.record_execution(
+                cmd_id,
+                cmd_type,
+                result,
+                nonce=str(command.get("nonce") or ""),
+            )
+        return result
+
+    def _dispatch_verified(self, cmd_type: str, params: Mapping[str, Any]) -> Dict[str, Any]:
         try:
             if cmd_type == "request_diagnostics":
                 return self._handle_request_diagnostics()
@@ -798,23 +908,75 @@ class RemoteCommandExecutor:
                     },
                 }
 
-            if self.on_update_staged is not None:
-                try:
-                    self.on_update_staged(staged_file, target_version)
-                except Exception as exc:
-                    staged_file.unlink(missing_ok=True)
-                    return {
-                        "success": False,
-                        "result_code": "update_failed_rolled_back",
-                        "result_message": f"Falha ao aplicar atualização; rollback executado: {str(exc)[:140]}",
-                        "evidence": {"rolled_back": True, "version": target_version},
-                    }
+            if not self.allow_autonomous_update or self.on_update_staged is None:
+                staged_file.unlink(missing_ok=True)
+                reason_code = (
+                    "autonomous_update_not_enabled"
+                    if not self.allow_autonomous_update
+                    else "update_installer_unavailable"
+                )
+                return {
+                    "success": False,
+                    "result_code": reason_code,
+                    "result_message": (
+                        "Pacote baixado e verificado com SHA-256, mas atualização autônoma não está "
+                        "habilitada/integrada ao instalador deste dispositivo."
+                    ),
+                    "evidence": {
+                        "phase": "verified_not_installed",
+                        "downloaded": True,
+                        "checksum_verified": True,
+                        "installed": False,
+                        "version": target_version,
+                        "sha256": actual_sha256,
+                        "bytes": total_bytes,
+                    },
+                }
 
+            try:
+                stage_outcome = self.on_update_staged(staged_file, target_version)
+            except Exception as exc:
+                staged_file.unlink(missing_ok=True)
+                return {
+                    "success": False,
+                    "result_code": "update_failed_rolled_back",
+                    "result_message": f"Falha ao aplicar atualização; rollback executado: {str(exc)[:140]}",
+                    "evidence": {
+                        "phase": "rolled_back",
+                        "downloaded": True,
+                        "checksum_verified": True,
+                        "rolled_back": True,
+                        "version": target_version,
+                    },
+                }
+
+            stage_meta = dict(stage_outcome) if isinstance(stage_outcome, Mapping) else {}
+            phase = str(stage_meta.get("phase") or "update_staged")
+            result_code = str(
+                stage_meta.get("result_code")
+                or (
+                    "update_applied_awaiting_version_confirmation"
+                    if phase in {"awaiting_version_confirmation", "install_dispatched", "restart_requested"}
+                    else "update_staged"
+                )
+            )
             return {
                 "success": True,
-                "result_code": "update_staged",
-                "result_message": f"Atualização '{target_version or 'verificada'}' validada com SHA-256.",
+                "result_code": result_code,
+                "result_message": (
+                    f"Atualização '{target_version or 'verificada'}' preparada e aguardando confirmação da versão em execução."
+                    if result_code == "update_applied_awaiting_version_confirmation"
+                    else f"Atualização '{target_version or 'verificada'}' validada com SHA-256."
+                ),
                 "evidence": {
+                    "phase": phase,
+                    "downloaded": True,
+                    "checksum_verified": True,
+                    "staged": True,
+                    "install_dispatched": bool(stage_meta.get("install_dispatched", False)),
+                    "restart_requested": bool(stage_meta.get("restart_requested", self.restart_pending)),
+                    "target_version": target_version,
+                    "previous_version": stage_meta.get("previous_version"),
                     "version": target_version,
                     "sha256": actual_sha256,
                     "bytes": total_bytes,
