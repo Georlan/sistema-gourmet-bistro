@@ -32,7 +32,7 @@ test('plataforma distingue acesso opcional e verifica Telegram somente por leitu
   await page.route('**/health/live', route => route.fulfill({ json: { status: 'ok', commit: 'real-sha', version: '3.5' } }));
   await page.goto('/super-admin');
   if (page.viewportSize()!.width < 768) await page.getByRole('button', { name: 'Abrir menu lateral' }).click();
-  await page.getByRole('button', { name: /^Mais & Configurações/i }).click();
+  await page.locator('#superadmin-sidebar').getByRole('button', { name: 'Configurações', exact: true }).click();
   await page.getByRole('tab', { name: 'Plataforma & Operadores', exact: true }).click();
   await expect(page.getByText('Runtime Railway identificado')).toHaveCount(0);
   await expect(page.getByText('Hospedagem e DNS · consultas administrativas opcionais')).toHaveCount(0);
@@ -41,7 +41,7 @@ test('plataforma distingue acesso opcional e verifica Telegram somente por leitu
   await expect(page.getByText('DNS Cloudflare', { exact: true })).toHaveCount(0);
   expect(dnsReads).toBe(0);
   expect(githubReads).toBe(0);
-  await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+  await page.getByTestId('superadmin-platform-hub').getByRole('button', { name: 'Configurações', exact: true }).click();
   await expect(page.getByRole('heading', {name: 'Integrações Centrais'})).toHaveCount(0);
   expect(telegramReads).toBe(0);
   await page.getByRole('button', { name: 'Verificar Telegram', exact: true }).click();
@@ -75,7 +75,7 @@ test('integrações distingue não verificado e remove resultados antigos após 
   await page.route('**/health/live', route => route.fulfill({ json: { status: 'ok' } }));
   await page.goto('/super-admin');
   if (page.viewportSize()!.width < 768) await page.getByRole('button', { name: 'Abrir menu lateral' }).click();
-  await page.getByRole('button', { name: /^Mais & Configurações/i }).click();
+  await page.locator('#superadmin-sidebar').getByRole('button', { name: 'Configurações', exact: true }).click();
   await page.getByRole('tab', { name: 'Plataforma & Operadores', exact: true }).click();
   await page.getByRole('button', { name: 'Integrações', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Integrações da plataforma' })).toBeVisible();

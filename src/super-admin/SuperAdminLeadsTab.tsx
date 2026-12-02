@@ -120,7 +120,6 @@ export function SuperAdminLeadsTab() {
   const listRequest = useRef(0);
   const detailRequest = useRef(0);
   const [leads, setLeads] = useState<Lead[]>([]);
-  const [acquisition, setAcquisition] = useState<Record<string, number>>({});
   const [stats, setStats] = useState<LeadStats>(EMPTY_STATS);
   const [events, setEvents] = useState<LeadsResponse["events"]>([]);
   const [eventFilter, setEventFilter] = useState("all");
@@ -156,7 +155,6 @@ export function SuperAdminLeadsTab() {
       const payload = await response.json() as LeadsResponse;
       if (requestId !== listRequest.current) return;
       setLeads(Array.isArray(payload.leads) ? payload.leads : []);
-      setAcquisition(payload.acquisition || {});
       setStats(payload.stats || EMPTY_STATS);
       setEvents(Array.isArray(payload.events) ? payload.events : []);
     } catch (err) {
@@ -303,15 +301,11 @@ export function SuperAdminLeadsTab() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {([['visits', 'Visitas por sessão'], ['signups', 'Inscrições iniciadas'], ['accounts', 'Contas criadas'], ['confirmed_plans', 'Planos confirmados']] as const).map(([key, label]) => <div key={key} className="rounded-xl border border-emerald-900 bg-koma-card p-4"><p className="text-xs text-koma-muted">{label}</p><p className="mt-1 text-2xl font-black">{acquisition[key] ?? '—'}</p></div>)}
-      </div>
-      <p className="text-xs text-koma-muted">Visitas e atribuição de contas medidas a partir desta atualização. Planos confirmados exigem contrato e autorização de cobrança; o estágio comercial é separado.</p>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
         {cards.map(([label, value]) => (
-          <div key={label} className="rounded-xl border border-zinc-800 bg-koma-card p-4">
+          <div key={label} className="rounded-xl border border-koma-border bg-koma-card p-4">
             <p className="text-[10px] font-bold uppercase tracking-wide text-koma-muted">{label}</p>
-            <p className="mt-1 text-2xl font-black text-koma-foreground">{value}</p>
+            <p className="sa-tabular mt-1 text-2xl font-black text-koma-foreground">{value}</p>
           </div>
         ))}
       </div>

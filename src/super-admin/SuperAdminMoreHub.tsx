@@ -1,22 +1,13 @@
 import React from "react";
-import { BarChart3, ClipboardCheck, Settings, Wrench } from "lucide-react";
-import { SuperAdminCommercialHub } from "./SuperAdminCommercialHub";
-import type { ContractInboxItem } from "./SuperAdminContractsTab";
+import { BarChart3, Settings, Wrench } from "lucide-react";
 import { SuperAdminPlatformHub, type PlatformView } from "./SuperAdminPlatformHub";
 import { SuperAdminReportsTab } from "./SuperAdminReportsTab";
 import type { Tenant } from "./superAdminTypes";
 
-export type MoreHubView = "commercial" | "reports" | "platform" | "diagnostics";
+export type MoreHubView = "platform" | "reports" | "diagnostics";
 
 interface SuperAdminMoreHubProps {
   tenants: Tenant[];
-  refreshTenants: () => Promise<void>;
-  globalSearch: string;
-  contracts: ContractInboxItem[];
-  contractsAvailable: boolean;
-  isLoadingContracts: boolean;
-  pendingContractsCount: number;
-  refreshContracts: () => Promise<void>;
   activeView: MoreHubView;
   onChangeView: (view: MoreHubView) => void;
   platformView: PlatformView;
@@ -32,13 +23,6 @@ interface SuperAdminMoreHubProps {
 
 export function SuperAdminMoreHub({
   tenants,
-  refreshTenants,
-  globalSearch,
-  contracts,
-  contractsAvailable,
-  isLoadingContracts,
-  pendingContractsCount,
-  refreshContracts,
   activeView,
   onChangeView,
   platformView,
@@ -47,10 +31,9 @@ export function SuperAdminMoreHub({
   runtimeEnvironment,
   frontendBuildSha,
 }: SuperAdminMoreHubProps) {
-  const tabs: Array<{ id: MoreHubView; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }> = [
-    { id: "commercial", label: "Comercial & Implantação", icon: ClipboardCheck, badge: pendingContractsCount },
-    { id: "reports", label: "Relatórios", icon: BarChart3 },
+  const tabs: Array<{ id: MoreHubView; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: "platform", label: "Plataforma & Operadores", icon: Settings },
+    { id: "reports", label: "Relatórios & CSV", icon: BarChart3 },
     { id: "diagnostics", label: "Diagnóstico técnico", icon: Wrench },
   ];
 
@@ -59,14 +42,14 @@ export function SuperAdminMoreHub({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-koma-border pb-3">
         <div>
           <h2 className="font-display text-lg font-bold text-koma-foreground">
-            Mais & Configurações
+            Configurações & Sistema
           </h2>
           <p className="text-xs text-koma-muted">
-            Implantação comercial, relatórios gerenciais, operadores e diagnóstico técnico
+            Equipe KÔMA (RBAC), relatórios gerenciais, integrações, auditoria e diagnóstico técnico
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-1 rounded-xl border border-koma-border bg-koma-card p-1" role="tablist" aria-label="Áreas secundárias da Central">
+        <div className="flex flex-wrap gap-1 rounded-xl border border-koma-border bg-koma-card p-1" role="tablist" aria-label="Áreas de Configurações">
           {tabs.map(tab => {
             const Icon = tab.icon;
             const isSelected = activeView === tab.id;
@@ -85,39 +68,21 @@ export function SuperAdminMoreHub({
               >
                 <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{tab.label}</span>
-                {tab.badge && tab.badge > 0 ? (
-                  <span className="sa-tabular rounded-full border border-koma-warning-border bg-koma-warning-bg px-1.5 py-0.5 text-[10px] font-bold text-koma-warning-text">
-                    {tab.badge}
-                  </span>
-                ) : null}
               </button>
             );
           })}
         </div>
       </div>
 
-      {activeView === "commercial" && (
-        <SuperAdminCommercialHub
-          tenants={tenants}
-          refreshTenants={refreshTenants}
-          globalSearch={globalSearch}
-          contracts={contracts}
-          contractsAvailable={contractsAvailable}
-          isLoadingContracts={isLoadingContracts}
-          pendingContractsCount={pendingContractsCount}
-          refreshContracts={refreshContracts}
-        />
-      )}
-
-      {activeView === "reports" && (
-        <SuperAdminReportsTab tenants={tenants} />
-      )}
-
       {activeView === "platform" && (
         <SuperAdminPlatformHub
           activeView={platformView}
           onChangeView={onChangePlatformView}
         />
+      )}
+
+      {activeView === "reports" && (
+        <SuperAdminReportsTab tenants={tenants} />
       )}
 
       {activeView === "diagnostics" && (

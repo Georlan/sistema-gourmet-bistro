@@ -13,7 +13,7 @@ test('super admin does not present inferred catalog values as received revenue',
 
   }
   assert.match(billing, /SuperAdminFinance/);
-  assert.match(overview, /Recebimentos e custos/);
+  assert.match(overview, /Cobranças e caixa/);
   assert.doesNotMatch(overview, /catalogMonthlyReference|Catálogo de split/);
   const finance = read('src/super-admin/SuperAdminFinance.tsx');
   assert.match(finance, /Custos incompletos/);

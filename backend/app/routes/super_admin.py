@@ -279,6 +279,12 @@ def list_tenants(
                     .correlate(None)
                     .scalar_subquery()
                 )
+                total_orders_sq = (
+                    db.query(func.count(Lancamento.id))
+                    .filter(Lancamento.restaurante_id == restaurant_id)
+                    .correlate(None)
+                    .scalar_subquery()
+                )
                 row = (
                     db.query(
                         Restaurante,
@@ -286,6 +292,7 @@ def list_tenants(
                         monthly_orders_sq,
                         monthly_billing_sq,
                         last_activity_sq,
+                        total_orders_sq,
                     )
                     .outerjoin(
                         SaaSSubscription,
@@ -299,7 +306,7 @@ def list_tenants(
                         f"Restaurante {restaurant_id} foi descoberto, mas não pôde ser lido no próprio escopo RLS."
                     )
 
-                restaurante, saas_sub, monthly_orders, monthly_billing, last_activity = row
+                restaurante, saas_sub, monthly_orders, monthly_billing, last_activity, total_orders = row
                 online_payment_status, online_payment_provider = _resolve_online_payment_connection(
                     db, restaurante.id
                 )
@@ -310,6 +317,13 @@ def list_tenants(
                         pass
 
                 saas_status = str(getattr(restaurante, "saas_status", "active") or "active").upper()
+                account_type = str(getattr(restaurante, "account_type", "real") or "real")
+                if saas_status == "SUSPENDED":
+                    operational_stage = "paused"
+                elif int(total_orders or 0) > 0 or last_activity is not None:
+                    operational_stage = "operating"
+                else:
+                    operational_stage = "not_started"
                 sub_pair = (saas_sub, restaurante.billing_mode) if saas_sub is not None else None
                 billing = billing_summary(
                     db,
@@ -324,6 +338,8 @@ def list_tenants(
                         "subdomain": restaurante.slug,
                         "plan": restaurante.plano,
                         "status": saas_status,
+                        "accountType": account_type,
+                        "operationalStage": operational_stage,
                         "monthlyOrders": int(monthly_orders or 0),
                         "monthlyBilling": float(monthly_billing or 0),
                         "createdAt": None,
@@ -352,6 +368,50 @@ def list_tenants(
             admin.get("user"),
         )
         _unavailable("Falha ao consolidar a listagem cross-tenant com isolamento RLS.")
+    finally:
+        db.close()
+
+
+class AccountTypeRequest(BaseModel):
+    account_type: str
+    reason: str = ""
+
+
+@router.patch("/restaurantes/{tenant_id}/account-type")
+def update_tenant_account_type(
+    tenant_id: int,
+    payload: AccountTypeRequest,
+    admin: dict = Depends(require_super_admin_permission("tenants:manage")),
+):
+    allowed = {"real", "test", "internal_demo", "pending_review"}
+    target_type = str(payload.account_type or "").strip().lower()
+    if target_type not in allowed:
+        raise HTTPException(status_code=400, detail="Natureza de conta inválida.")
+
+    db = SessionLocal()
+    try:
+        with tenant_session_scope(db, tenant_id):
+            restaurante = db.query(Restaurante).filter(Restaurante.id == tenant_id).one_or_none()
+            if restaurante is None:
+                raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
+            previous_type = str(getattr(restaurante, "account_type", "real") or "real")
+            restaurante.account_type = target_type
+            db.add(
+                SuperAdminAuditLog(
+                    restaurante_id=tenant_id,
+                    actor=str(admin.get("user") or "superadmin"),
+                    action="tenant_account_type_updated",
+                    reason=payload.reason.strip() or "Classificação de conta",
+                    before_data={"account_type": previous_type},
+                    after_data={"account_type": target_type},
+                )
+            )
+            db.commit()
+        return {
+            "id": str(tenant_id),
+            "accountType": target_type,
+            "previousAccountType": previous_type,
+        }
     finally:
         db.close()
 

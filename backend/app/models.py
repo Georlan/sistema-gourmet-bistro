@@ -56,6 +56,7 @@ class Restaurante(Base):
     longitude = Column(Float, nullable=True)
     status_override = Column(String, default="Automático")
     saas_status = Column(String(20), default="active", server_default="active", nullable=False)
+    account_type = Column(String(24), default="real", server_default="real", nullable=False)
     print_destination_routing = Column(JSON, nullable=True)  # explicit opt-in; absent = legacy
     socials = Column(JSON, nullable=True)
     horarios_funcionamento = Column(JSON, nullable=True)

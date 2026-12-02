@@ -35,15 +35,16 @@ const restaurant360 = readFileSync(
   'utf8',
 );
 
-test('Super Admin organiza a navegação principal nas 5 áreas enxutas da KÔMA Central', () => {
-  assert.match(panel, /label: "Visão geral"/);
+test('Super Admin organiza a navegação principal nas 5 áreas operacionais + Configurações secundária', () => {
+  assert.match(panel, /label: "Hoje"/);
   assert.match(panel, /label: "Restaurantes"/);
-  assert.match(panel, /label: "Operação & Dispositivos"/);
-  assert.match(panel, /label: "Financeiro KÔMA"/);
-  assert.match(panel, /label: "Mais & Configurações"/);
+  assert.match(panel, /label: "Comercial"/);
+  assert.match(panel, /label: "Financeiro"/);
+  assert.match(panel, /label: "Operação"/);
+  assert.match(panel, /Configurações/);
   assert.match(operationsHub, /<SuperAdminDevicesTab/);
   assert.match(operationsHub, /<SuperAdminIncidentCenterTab/);
-  assert.match(moreHub, /<SuperAdminCommercialHub/);
+  assert.match(panel, /<SuperAdminCommercialHub/);
   assert.match(moreHub, /<SuperAdminReportsTab/);
   assert.match(moreHub, /<SuperAdminPlatformHub/);
   assert.match(moreHub, /Diagnóstico técnico/);

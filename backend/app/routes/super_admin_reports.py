@@ -192,7 +192,10 @@ def export_domain_report_csv(
 
 @router.get("/overview-action-queue")
 @router.get("/overview/action-queue", include_in_schema=False)
-def get_overview_action_queue(admin: dict = Depends(_permission_dep("overview:read"))):
+def get_overview_action_queue(
+    include_test: bool = Query(default=False),
+    admin: dict = Depends(_permission_dep("overview:read")),
+):
     del admin
     with SessionLocal() as db:
-        return build_overview_action_queue(db)
+        return build_overview_action_queue(db, include_test=include_test)

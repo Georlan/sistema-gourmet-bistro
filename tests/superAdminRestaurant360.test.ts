@@ -173,7 +173,7 @@ test('Cockpit mostra contratação real e diferencia tenant comercial de adminis
   assert.match(restaurant360, /linkedContract/);
   assert.match(restaurant360, /contractsAvailable/);
   assert.match(restaurant360, /Implantação comercial sem contrato vinculado/);
-  assert.match(restaurant360, /Tenant administrativo\/QA · sem contratação comercial/);
+  assert.match(restaurant360, /Cliente real histórico · sem contrato digital vinculado/);
   assert.match(restaurant360, /ContractAcceptance vinculado ao tenant/);
   assert.match(restaurant360, /Abrir contratações/);
   assert.doesNotMatch(restaurant360, /mockContract|fakeContract|simulatedContract/);

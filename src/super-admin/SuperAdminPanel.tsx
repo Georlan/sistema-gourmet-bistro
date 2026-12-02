@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ChevronRight,
+  ClipboardCheck,
   Cpu,
   LayoutDashboard,
   Link2,
@@ -32,6 +33,7 @@ import {
   type NewClientsView,
 } from "./SuperAdminClientsHub";
 import type { ContractInboxItem } from "./SuperAdminContractsTab";
+import { SuperAdminCommercialHub } from "./SuperAdminCommercialHub";
 import { SuperAdminMoreHub, type MoreHubView } from "./SuperAdminMoreHub";
 import { SuperAdminOperationsHub, type OperationsHubView } from "./SuperAdminOperationsHub";
 import { SuperAdminOverviewTab, type OverviewNavTarget } from "./SuperAdminOverviewTab";
@@ -43,8 +45,9 @@ import { useSuperAdminTheme } from "./useSuperAdminTheme";
 type TabId =
   | "overview"
   | "restaurants"
-  | "operations"
+  | "commercial"
   | "finance"
+  | "operations"
   | "more";
 
 type GlobalSearchResults = {
@@ -67,7 +70,7 @@ export default function SuperAdminPanel() {
   );
   const [newClientsView, setNewClientsView] = useState<NewClientsView>("signups");
   const [operationsView, setOperationsView] = useState<OperationsHubView>("devices");
-  const [moreView, setMoreView] = useState<MoreHubView>("commercial");
+  const [moreView, setMoreView] = useState<MoreHubView>("platform");
   const [platformView, setPlatformView] = useState<PlatformView>("health");
   const [selectedTenantIdShortcut, setSelectedTenantIdShortcut] = useState<string | null>(null);
   const [globalSearch, setGlobalSearch] = useState("");
@@ -294,11 +297,11 @@ export default function SuperAdminPanel() {
   };
 
   const navItems = [
-    { id: "overview" as TabId, label: "Visão geral", icon: LayoutDashboard, badge: 0 },
+    { id: "overview" as TabId, label: "Hoje", icon: LayoutDashboard, badge: 0 },
     { id: "restaurants" as TabId, label: "Restaurantes", icon: Store, badge: 0 },
-    { id: "operations" as TabId, label: "Operação & Dispositivos", icon: Cpu, badge: 0 },
-    { id: "finance" as TabId, label: "Financeiro KÔMA", icon: ReceiptText, badge: 0 },
-    { id: "more" as TabId, label: "Mais & Configurações", icon: Settings, badge: pendingContractsCount },
+    { id: "commercial" as TabId, label: "Comercial", icon: ClipboardCheck, badge: pendingContractsCount },
+    { id: "finance" as TabId, label: "Financeiro", icon: ReceiptText, badge: 0 },
+    { id: "operations" as TabId, label: "Operação", icon: Cpu, badge: 0 },
   ];
 
   const navigateFromOverview = (target: OverviewNavTarget) => {
@@ -322,8 +325,7 @@ export default function SuperAdminPanel() {
       return;
     }
     if (target === "commercial") {
-      setMoreView("commercial");
-      setActiveTab("more");
+      setActiveTab("commercial");
       return;
     }
     if (target === "operations" || target === "audit" || target === "settings") {
@@ -344,10 +346,6 @@ export default function SuperAdminPanel() {
   };
 
   const backendIsOnline = runtimeHealth?.status === "ok";
-  const requiresTenants = activeTab === "overview"
-    || activeTab === "operations"
-    || activeTab === "restaurants"
-    || activeTab === "finance";
   const brandSrc = theme === "light" ? KOMA_SYMBOL_ON_LIGHT_SRC : KOMA_SYMBOL_ON_DARK_SRC;
 
   const hasAnySearchResults = Boolean(
@@ -617,117 +615,105 @@ export default function SuperAdminPanel() {
             </nav>
           </div>
 
-          <div className="space-y-1 border-t border-koma-border bg-koma-card/60 p-4 text-[11px] text-koma-muted">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-koma-foreground">KÔMA SaaS Platform</span>
+          <div className="space-y-2 border-t border-koma-border bg-koma-card/60 p-3 text-[11px] text-koma-muted">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("more");
+                setIsMobileMenuOpen(false);
+              }}
+              aria-current={activeTab === "more" ? "page" : undefined}
+              className={`sa-focus-ring flex min-h-10 w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                activeTab === "more"
+                  ? "font-bold"
+                  : "border-transparent text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground"
+              }`}
+              style={
+                activeTab === "more"
+                  ? {
+                      backgroundColor: "var(--koma-accent-soft)",
+                      borderColor: "var(--koma-accent-border)",
+                      color: "var(--koma-accent-text)",
+                    }
+                  : undefined
+              }
+            >
+              <span className="flex items-center gap-2">
+                <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
+                Configurações
+              </span>
+              {activeTab === "more" && <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
+            </button>
+            <div className="flex items-center justify-between gap-2 px-2 pt-1">
+              <span className="font-semibold text-koma-foreground">KÔMA Central</span>
               <span className="font-bold" style={{ color: "var(--koma-accent-text)" }}>
                 {runtimeHealth?.version || "versão não informada"}
               </span>
             </div>
-            <p className="text-[10px] text-koma-subtle">Operação multi-tenant</p>
           </div>
         </aside>
 
         <main className="min-w-0 flex-1 overflow-y-auto bg-koma-page p-4 sm:p-6" id="superadmin-content">
-          {requiresTenants && !tenantsAvailable && (
-            <div
-              className="rounded-2xl border border-koma-border bg-koma-card p-8 text-center"
-              role={tenantSnapshot.status === "error" ? "alert" : "status"}
-            >
-              <p className="font-bold text-koma-foreground">
-                {tenantSnapshot.status === "error"
-                  ? "Não foi possível carregar os restaurantes"
-                  : "Carregando restaurantes…"}
-              </p>
-              {tenantSnapshot.status === "error" && (
-                <button
-                  type="button"
-                  className="sa-btn-secondary mt-4 text-sm"
-                  onClick={() => void fetchTenants()}
-                >
-                  Tentar novamente
-                </button>
-              )}
-            </div>
-          )}
-
-          {requiresTenants && tenantsAvailable && tenantSnapshot.status === "refreshing" && (
+          {tenantSnapshot.status === "refreshing" && (
             <p role="status" className="mb-3 text-xs text-koma-muted">
               Atualizando restaurantes…
             </p>
           )}
 
-          {requiresTenants && tenantsAvailable && tenantSnapshot.status === "error" && (
+          {tenantSnapshot.status === "error" && (
             <div
               role="alert"
               className="mb-3 rounded-xl border border-koma-warning-border bg-koma-warning-bg p-3 text-xs text-koma-warning-text"
             >
-              Mostrando os últimos restaurantes carregados.{" "}
+              {tenantsAvailable
+                ? "Mostrando os últimos restaurantes carregados. "
+                : "Não foi possível carregar os restaurantes. "}
               <button type="button" className="font-bold underline" onClick={() => void fetchTenants()}>
                 Tentar novamente
               </button>
             </div>
           )}
 
-          {(!requiresTenants || tenantsAvailable) && (
-            <>
-              {activeTab === "overview" && (
-                <SuperAdminOverviewTab
-                  tenants={tenants}
-                  tenantsAvailable={tenantsAvailable}
-                  isLoadingTenants={isLoadingTenants}
-                  refreshTenants={fetchTenants}
-                  onNavigateToTab={navigateFromOverview}
-                  onSelectTenantDetails={tenant => {
-                    setSelectedTenantIdShortcut(tenant.id);
-                    setClientsView("restaurants");
-                    setActiveTab("restaurants");
-                  }}
-                  onToggleStatus={handleToggleTenantStatus}
-                  globalSearch={globalSearch}
-                  runtimeHealth={runtimeHealth}
-                />
-              )}
-              {activeTab === "restaurants" && (
-                <SuperAdminClientsHub
-                  tenants={tenants}
-                  tenantsAvailable={tenantsAvailable}
-                  isLoadingTenants={isLoadingTenants}
-                  refreshTenants={fetchTenants}
-                  globalSearch={globalSearch}
-                  contracts={contracts}
-                  contractsAvailable={contractsAvailable}
-                  isLoadingContracts={isLoadingContracts}
-                  pendingContractsCount={pendingContractsCount}
-                  refreshContracts={fetchContracts}
-                  activeView={clientsView}
-                  onChangeView={setClientsView}
-                  activeNewClientsView={newClientsView}
-                  onChangeNewClientsView={setNewClientsView}
-                  initialSelectedTenantId={selectedTenantIdShortcut}
-                  onSelectTenantHandled={() => setSelectedTenantIdShortcut(null)}
-                  hideHubHeader
-                />
-              )}
-              {activeTab === "operations" && (
-                <SuperAdminOperationsHub
-                  tenants={tenants}
-                  globalSearch={globalSearch}
-                  activeView={operationsView}
-                  onChangeView={setOperationsView}
-                />
-              )}
-              {activeTab === "finance" && (
-                <SuperAdminBillingTab
-                  tenants={tenants}
-                  tenantsAvailable={tenantsAvailable}
-                />
-              )}
-            </>
+          {activeTab === "overview" && (
+            <SuperAdminOverviewTab
+              tenants={tenants}
+              tenantsAvailable={tenantsAvailable}
+              isLoadingTenants={isLoadingTenants}
+              refreshTenants={fetchTenants}
+              onNavigateToTab={navigateFromOverview}
+              onSelectTenantDetails={tenant => {
+                setSelectedTenantIdShortcut(tenant.id);
+                setClientsView("restaurants");
+                setActiveTab("restaurants");
+              }}
+              onToggleStatus={handleToggleTenantStatus}
+              globalSearch={globalSearch}
+              runtimeHealth={runtimeHealth}
+            />
           )}
-
-          {activeTab === "more" && (
-            <SuperAdminMoreHub
+          {activeTab === "restaurants" && (
+            <SuperAdminClientsHub
+              tenants={tenants}
+              tenantsAvailable={tenantsAvailable}
+              isLoadingTenants={isLoadingTenants}
+              refreshTenants={fetchTenants}
+              globalSearch={globalSearch}
+              contracts={contracts}
+              contractsAvailable={contractsAvailable}
+              isLoadingContracts={isLoadingContracts}
+              pendingContractsCount={pendingContractsCount}
+              refreshContracts={fetchContracts}
+              activeView={clientsView}
+              onChangeView={setClientsView}
+              activeNewClientsView={newClientsView}
+              onChangeNewClientsView={setNewClientsView}
+              initialSelectedTenantId={selectedTenantIdShortcut}
+              onSelectTenantHandled={() => setSelectedTenantIdShortcut(null)}
+              hideHubHeader
+            />
+          )}
+          {activeTab === "commercial" && (
+            <SuperAdminCommercialHub
               tenants={tenants}
               refreshTenants={fetchTenants}
               globalSearch={globalSearch}
@@ -736,6 +722,26 @@ export default function SuperAdminPanel() {
               isLoadingContracts={isLoadingContracts}
               pendingContractsCount={pendingContractsCount}
               refreshContracts={fetchContracts}
+            />
+          )}
+          {activeTab === "operations" && (
+            <SuperAdminOperationsHub
+              tenants={tenants}
+              globalSearch={globalSearch}
+              activeView={operationsView}
+              onChangeView={setOperationsView}
+            />
+          )}
+          {activeTab === "finance" && (
+            <SuperAdminBillingTab
+              tenants={tenants}
+              tenantsAvailable={tenantsAvailable}
+            />
+          )}
+
+          {activeTab === "more" && (
+            <SuperAdminMoreHub
+              tenants={tenants}
               activeView={moreView}
               onChangeView={setMoreView}
               platformView={platformView}

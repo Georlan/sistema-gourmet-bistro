@@ -546,7 +546,7 @@ for (const theme of ['dark', 'light'] as const) {
     }
 
     // 3. Operação & Dispositivos -> Dispositivos (prévia de impacto + envio de comando)
-    await openNavArea(page, /^Operação & Dispositivos$/i);
+    await openNavArea(page, /^Operação$/i);
     await page.getByRole('tab', { name: 'Dispositivos', exact: true }).click();
     await assertNoHorizontalOverflow(page, `Dispositivos (${theme})`);
     await expect(page.getByText('Caixa Windows Principal')).toBeVisible();
@@ -562,21 +562,22 @@ for (const theme of ['dark', 'light'] as const) {
     }
 
     // 4. Operação & Dispositivos -> Suporte & Incidentes
-    await openNavArea(page, /^Operação & Dispositivos$/i);
+    await openNavArea(page, /^Operação$/i);
     await page.getByRole('tab', { name: 'Suporte & Incidentes', exact: true }).click();
     await assertNoHorizontalOverflow(page, `Suporte e operações (${theme})`);
     await expect(page.getByText('Falha de impressão na cozinha')).toBeVisible();
     await page.getByRole('button', { name: 'Reconhecer', exact: true }).first().click();
     expect(state.ackCalls.length).toBeGreaterThanOrEqual(1);
 
-    // 5. Financeiro KÔMA (separação + sem duplicação de "Custos incompletos")
-    await openNavArea(page, /^Financeiro KÔMA/i);
-    await assertNoHorizontalOverflow(page, `Financeiro KÔMA (${theme})`);
+    // 5. Financeiro (separação + sem duplicação de "Custos incompletos")
+    await openNavArea(page, /^Financeiro$/i);
+    await page.getByRole('button', { name: 'Caixa KÔMA', exact: true }).click();
+    await assertNoHorizontalOverflow(page, `Financeiro (${theme})`);
     await expect(page.getByText('Custos incompletos', { exact: true })).toHaveCount(1);
 
-    // 6. Mais & Configurações -> Relatórios
-    await openNavArea(page, /^Mais & Configurações/i);
-    await page.getByRole('tab', { name: 'Relatórios', exact: true }).click();
+    // 6. Configurações -> Relatórios & CSV
+    await openNavArea(page, /^Configurações$/i);
+    await page.getByRole('tab', { name: 'Relatórios & CSV', exact: true }).click();
     await assertNoHorizontalOverflow(page, `Relatórios (${theme})`);
     await expect(page.getByText(/Indisponível/i).first()).toBeVisible();
     await expect(page.getByRole('button', { name: /Exportar CSV/i })).toBeVisible();
@@ -584,13 +585,14 @@ for (const theme of ['dark', 'light'] as const) {
       await page.screenshot({ path: `${shotDir}/qa-reports-${vpTag}-${theme}.png` });
     }
 
-    // 7. Mais & Configurações -> Comercial & Implantação
-    await page.getByRole('tab', { name: 'Comercial & Implantação', exact: true }).click();
-    await assertNoHorizontalOverflow(page, `Comercial e implantação (${theme})`);
+    // 7. Comercial (Leads filtro padrão "todos" + Diagnóstico SaaS Asaas sem contradição MP)
+    await openNavArea(page, /^Comercial/i);
+    await assertNoHorizontalOverflow(page, `Comercial (${theme})`);
     expect(state.leadFilterSeen.every(v => v !== 'ceara-tech-summit-2026')).toBe(true);
     await expect(page.getByText(/KOMA_SAAS_MERCADO_PAGO_ACCESS_TOKEN/i)).toHaveCount(0);
 
-    // 8. Mais & Configurações -> Plataforma & Operadores
+    // 8. Configurações -> Plataforma & Operadores
+    await openNavArea(page, /^Configurações$/i);
     await page.getByRole('tab', { name: 'Plataforma & Operadores', exact: true }).click();
     await assertNoHorizontalOverflow(page, `Plataforma e segurança (${theme})`);
   });
@@ -614,7 +616,7 @@ test('contrato de comandos sensíveis mantém prévia, idempotência e nova conf
     return route.fulfill({ json: { command: { id: 'cmd-new', status: 'pending' } } });
   });
   await page.goto('/super-admin');
-  await openNavArea(page, /^Operação & Dispositivos$/i);
+  await openNavArea(page, /^Operação$/i);
   await page.getByRole('button', { name: /^Comando$/ }).first().click();
   const dialog = page.getByTestId('device-command-dialog');
   await dialog.getByLabel('Comando permitido').selectOption('restart_component');
@@ -657,7 +659,7 @@ test('revogação, troca e cancelamento enviam os contratos atuais sem executar 
     return route.fallback();
   });
   await page.goto('/super-admin');
-  await openNavArea(page, /^Operação & Dispositivos$/i);
+  await openNavArea(page, /^Operação$/i);
   await page.getByRole('button', { name: /^Revogar$/ }).first().click();
   const revoke = page.getByRole('dialog');
   await revoke.getByLabel('Motivo da revogação *').fill('Computador antigo desativado');
@@ -685,7 +687,7 @@ test('permissão recusada não vira sucesso e atualização autônoma fica bloqu
   await installCentralV2Mocks(page, state);
   await page.route('**/api/super-admin/devices/*/*/commands', route => route.fulfill({ status: 403, json: { detail: 'Seu papel não possui devices:command.' } }));
   await page.goto('/super-admin');
-  await openNavArea(page, /^Operação & Dispositivos$/i);
+  await openNavArea(page, /^Operação$/i);
   await page.getByRole('button', { name: /^Comando$/ }).first().click();
   const dialog = page.getByTestId('device-command-dialog');
   await expect(dialog.locator('option[value="request_app_update"]')).toHaveAttribute('disabled', '');
@@ -706,7 +708,7 @@ test('agentes protocolo v1 mantêm leitura e explicam indisponibilidade dos coma
     ] } });
   });
   await page.goto('/super-admin');
-  await openNavArea(page, /^Operação & Dispositivos$/i);
+  await openNavArea(page, /^Operação$/i);
   const tab = page.getByTestId('superadmin-devices-tab');
   const commands = tab.getByRole('button', { name: /^Comando$/ });
   await expect(commands).toHaveCount(2);

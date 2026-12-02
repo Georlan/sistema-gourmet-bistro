@@ -80,7 +80,6 @@ describe('Super Admin Hardening & Integrity', () => {
   it('usa a fonte oficial compartilhada de planos', () => {
     for (const file of [
       'SuperAdminBillingTab.tsx',
-      'SuperAdminOverviewTab.tsx',
       'SuperAdminTenantsTab.tsx',
       'SuperAdminPaymentsTab.tsx',
     ]) {
@@ -114,7 +113,7 @@ describe('Super Admin Hardening & Integrity', () => {
     assert.ok(billing.includes('Catálogo vigente para novas contratações'));
     assert.ok(billing.includes('não é receita recebida'));
     assert.ok(billing.includes('não representa os contratos dos tenants'));
-    assert.ok(overview.includes('Recebimentos e custos'));
+    assert.ok(overview.includes('Cobranças e caixa'));
     assert.equal(overview.includes('Catálogo de split'), false);
     assert.ok(payments.includes('A taxa efetiva de cada restaurante vem do contrato vinculado'));
   });

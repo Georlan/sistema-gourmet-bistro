@@ -6,6 +6,8 @@ export interface Tenant {
   monthlyOrders?: number | null;
   monthlyBilling?: number | null;
   status: "ACTIVE" | "SUSPENDED" | "PENDING" | string;
+  accountType?: "real" | "test" | "internal_demo" | "pending_review" | string;
+  operationalStage?: "operating" | "not_started" | "paused" | string;
   createdAt?: string | null;
   lastActivity?: string | null;
   printerStatus?: "online" | "offline" | null;
