@@ -121,10 +121,8 @@ const COMMAND_CATALOG: Array<{
   { id: "recover_communication", label: "Recuperar comunicação", sensitive: false, description: "Reestabelece sessão/polling ou transporte local." },
   { id: "restart_component", label: "Reiniciar componente", sensitive: true, description: "Reinício gracioso do serviço/componente após fila atual." },
   { id: "request_app_update", label: "Solicitar atualização do app", sensitive: true, description: "Valida SHA-256 e origem HTTPS oficial antes de atualizar." },
-  { id: "deactivate_legacy_agent", label: "Desativar agente legado", sensitive: true, description: "Desativa agente antigo sem apagar histórico operacional." },
   { id: "disable_koma_feature", label: "Desabilitar recurso KÔMA", sensitive: true, description: "Desabilita módulo/recurso controlado no terminal." },
   { id: "request_managed_install_action", label: "Ação de instalação gerenciada", sensitive: true, description: "Respeita política do SO (confirmação local no Android/SmartPOS)." },
-  { id: "revoke_device_link", label: "Revogar vínculo do dispositivo", sensitive: true, description: "Revoga token/acesso no servidor imediatamente." },
 ];
 
 const SENSITIVE_COMMANDS = new Set(COMMAND_CATALOG.filter(c => c.sensitive).map(c => c.id));
