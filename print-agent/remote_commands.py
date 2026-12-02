@@ -866,9 +866,6 @@ class RemoteCommandExecutor:
             "print_agent",
             "wakeup_listener",
             "diagnostics",
-            "spooler_bridge",
-            "bluetooth_worker",
-            "sync_worker",
         }
         if component not in allowed_components:
             return {
@@ -877,6 +874,9 @@ class RemoteCommandExecutor:
                 "result_message": f"Componente '{component}' não permitido para reinício.",
                 "evidence": {},
             }
+        if self.on_restart_requested is None:
+            return {"success": False, "result_code": "restart_handler_unavailable",
+                    "result_message": "Este runtime não possui um reiniciador integrado.", "evidence": {}}
         is_full_agent_restart = component in {"agent", "print_agent"}
         self.restart_component_name = component
         if is_full_agent_restart:

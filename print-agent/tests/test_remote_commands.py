@@ -645,3 +645,35 @@ def test_automatic_update_rejects_downgrade_or_unverifiable_version_before_downl
     result = executor._handle_app_update({**params, "version": version})
     assert result["result_code"] in {"update_version_not_newer", "invalid_update_version"}
     session.get.assert_not_called()
+
+
+@pytest.mark.parametrize("component", ["spooler_bridge", "bluetooth_worker", "sync_worker"])
+def test_restart_never_reports_success_for_components_without_implementation(tmp_path, component):
+    restarts = []
+    executor = _executor_with_journal(tmp_path, on_restart_requested=lambda value: restarts.append(value))
+    result = executor.execute(_signed_command(agent_token="koma_ag_durable_fixture", command_type="restart_component",
+                                             params={"component": component}))
+    assert result["success"] is False
+    assert result["result_code"] == "invalid_params"
+    assert restarts == []
+
+
+def test_restart_requires_integrated_runtime_callback(tmp_path):
+    executor = _executor_with_journal(tmp_path)
+    result = executor.execute(_signed_command(agent_token="koma_ag_durable_fixture", command_type="restart_component"))
+    assert result["result_code"] == "restart_handler_unavailable"
+    assert executor.restart_pending is False
+
+
+@pytest.mark.parametrize("has_listener", [False, True])
+def test_listener_reload_failure_cannot_report_success(tmp_path, has_listener):
+    config = AgentConfig(agent_token="koma_ag_durable_fixture", config_path=str(tmp_path / "config.json"))
+    adapter = SimpleNamespace(requires_physical_printer=False, get_diagnostics=lambda: {"printers": []})
+    maintenance = AgentMaintenance(config, adapter, Lock())
+    if has_listener:
+        maintenance.wakeup_listener = MagicMock()
+        maintenance.wakeup_listener.start.side_effect = OSError("listener failed")
+    result = maintenance.remote_executor.execute(_signed_command(agent_token=config.agent_token,
+        command_type="restart_component", params={"component": "wakeup_listener"}))
+    assert result["success"] is False
+    assert result["result_code"] == "execution_error"

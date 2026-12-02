@@ -135,12 +135,11 @@ class AgentMaintenance:
             self.restart_requested.set()
         elif component == "diagnostics":
             self.refresh()
-        elif component == "wakeup_listener" and self.wakeup_listener is not None:
-            try:
-                self.wakeup_listener.stop()
-                self.wakeup_listener.start()
-            except Exception:
-                pass
+        elif component == "wakeup_listener":
+            if self.wakeup_listener is None:
+                raise ValueError("Listener de comunicação não está ativo neste runtime.")
+            self.wakeup_listener.stop()
+            self.wakeup_listener.start()
 
     def refresh(self):
         started = time.monotonic()
