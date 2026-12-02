@@ -849,30 +849,38 @@ export function SuperAdminDevicesTab({
             <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
               <span className="text-xs text-koma-muted">Registrados ativos</span>
               <strong className="sa-tabular font-display mt-2 block text-2xl text-koma-foreground">
-                {error ? "—" : stats.registered}
+                {error || loading ? "…" : stats.registered}
               </strong>
-              <span className="text-[11px] text-koma-subtle">Vínculo ativo/pareado</span>
+              <span className="text-[11px] text-koma-subtle">
+                {loading ? "Atualizando filtro…" : "Vínculo ativo/pareado"}
+              </span>
             </div>
             <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
               <span className="text-xs text-koma-muted">Online (heartbeat &le; 90s)</span>
               <strong className="sa-tabular font-display mt-2 block text-2xl text-koma-foreground">
-                {error ? "—" : stats.online}
+                {error || loading ? "…" : stats.online}
               </strong>
-              <span className="text-[11px] text-koma-subtle">Comunicação recente</span>
+              <span className="text-[11px] text-koma-subtle">
+                {loading ? "Atualizando filtro…" : "Comunicação recente"}
+              </span>
             </div>
             <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
               <span className="text-xs text-koma-muted">Funcionando</span>
               <strong className="sa-tabular font-display mt-2 block text-2xl text-koma-success-text">
-                {error ? "—" : stats.working}
+                {error || loading ? "…" : stats.working}
               </strong>
-              <span className="text-[11px] text-koma-subtle">Pronto operacionalmente</span>
+              <span className="text-[11px] text-koma-subtle">
+                {loading ? "Atualizando filtro…" : "Pronto operacionalmente"}
+              </span>
             </div>
             <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
               <span className="text-xs text-koma-muted">Config pendente</span>
               <strong className="sa-tabular font-display mt-2 block text-2xl text-koma-warning-text">
-                {error ? "—" : stats.drift}
+                {error || loading ? "…" : stats.drift}
               </strong>
-              <span className="text-[11px] text-koma-subtle">Desired &gt; Applied</span>
+              <span className="text-[11px] text-koma-subtle">
+                {loading ? "Atualizando filtro…" : "Desired &gt; Applied"}
+              </span>
             </div>
           </div>
 

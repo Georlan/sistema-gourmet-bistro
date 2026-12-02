@@ -1,18 +1,12 @@
 import React from "react";
 import { CheckCircle2, CreditCard, HelpCircle, Layers, XCircle } from "lucide-react";
 import type { Tenant } from "./superAdminTypes";
+import { paymentStatusLabel } from "./paymentStatusLabel";
 import { SUBSCRIPTION_PLANS, formatPercentage } from "../config/subscriptionPlans";
 
 interface SuperAdminPaymentsTabProps {
   tenants: Tenant[];
   tenantsAvailable: boolean;
-}
-
-function paymentStatusLabel(status?: string | null) {
-  if (status === "connected") return "Conectado";
-  if (status === "disconnected") return "Desconectado";
-  if (status === "pending") return "Pendente";
-  return "Não informado";
 }
 
 export function SuperAdminPaymentsTab({
@@ -73,7 +67,7 @@ export function SuperAdminPaymentsTab({
                 <tr className="border-b border-koma-border font-medium text-koma-muted">
                   <th className="px-3 py-2.5">Restaurante</th>
                   <th className="px-3 py-2.5">Plano</th>
-                  <th className="px-3 py-2.5">Mercado Pago</th>
+                  <th className="px-3 py-2.5">Provedor online</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-koma-border-subtle">
@@ -85,7 +79,9 @@ export function SuperAdminPaymentsTab({
                   <tr key={tenant.id}>
                     <td className="px-3 py-3 font-semibold text-koma-foreground">{tenant.name}</td>
                     <td className="px-3 py-3 text-koma-secondary">{tenant.plan || "Não informado"}</td>
-                    <td className="px-3 py-3 text-koma-secondary">{paymentStatusLabel(tenant.onlinePaymentStatus)}</td>
+                    <td className="px-3 py-3 text-koma-secondary">
+                      {paymentStatusLabel(tenant.onlinePaymentStatus, tenant.onlinePaymentProvider)}
+                    </td>
                   </tr>
                 ))}
               </tbody>
