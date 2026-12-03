@@ -547,7 +547,7 @@ jobs:
                       )
           
               def wait_total(expected):
-                  for _ in range(25):
+                  for _ in range(45):
                       response = receiver.get_payment(payment_id)
                       done = sum((money(row["value"]) for row in response.get("refunds") or []
                                   if row.get("status") == "DONE"), Decimal("0"))
@@ -561,10 +561,22 @@ jobs:
                   return result.get("status") == "REFUND_REQUESTED" or any(
                       row.get("status") in {"PENDING", "IN_PROGRESS"} for row in result.get("refunds") or []
                   )
+
+              def observe_refund_state(initial, expected):
+                  if pending(initial):
+                      return initial
+                  for _ in range(10):
+                      current = receiver.get_payment(payment_id)
+                      done = sum((money(row["value"]) for row in current.get("refunds") or []
+                                  if row.get("status") == "DONE"), Decimal("0"))
+                      if pending(current) or done == expected:
+                          return current
+                      time.sleep(2)
+                  return receiver.get_payment(payment_id)
           
               expected_cash = AMOUNT, fee, net
               require(local_refund() == ("paid", [], expected_cash, False), "refund_precondition_mismatch")
-              first = receiver._request("POST", base, json_body={"value": float(partial)})
+              first = observe_refund_state(receiver._request("POST", base, json_body={"value": float(partial)}), partial)
               if pending(first):
                   receiver._request("POST", simulation + "/fail")
                   canceled = wait_total(Decimal("0"))
@@ -573,7 +585,7 @@ jobs:
                   require(local_refund() == ("paid", [], expected_cash, False), "failed_refund_booked")
                   save_checkpoint("refund_fail_verified")
                   print("BILL02: failed pending Pix refund did not create a financial reversal.", flush=True)
-                  first = receiver._request("POST", base, json_body={"value": float(partial)})
+                  first = observe_refund_state(receiver._request("POST", base, json_body={"value": float(partial)}), partial)
               else:
                   print("BILL02: provider did not expose a pending window for the refund-failure case.", flush=True)
               if pending(first):
@@ -587,7 +599,7 @@ jobs:
               print("BILL02: partial Pix refund reconciled by provider polling only and preserved access (05.12).", flush=True)
           
               remainder = AMOUNT - partial
-              final = receiver._request("POST", base, json_body={"value": float(remainder)})
+              final = observe_refund_state(receiver._request("POST", base, json_body={"value": float(remainder)}), AMOUNT)
               if pending(final):
                   receiver._request("POST", simulation + "/confirm")
               settled = wait_total(AMOUNT)
