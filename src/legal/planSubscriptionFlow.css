@@ -8,8 +8,8 @@
   --koma-accent: #0bd6ad;
   --koma-accent-strong: #17e8bd;
   --koma-text: #f5f7f6;
-  --koma-muted: #9aa7a1;
-  --koma-muted-2: #6f7d77;
+  --koma-muted: #a8b6af;
+  --koma-muted-2: #8f9e97;
   min-height: 100dvh;
   background:
     radial-gradient(circle at 18% -10%, rgba(11, 214, 173, 0.08), transparent 34rem),
@@ -19,7 +19,11 @@
 }
 
 .koma-sub-wrapper * { box-sizing: border-box; }
-.koma-sub-wrapper a { color: inherit; }
+.koma-sub-wrapper a:not(.koma-sub-primary-action) { color: inherit; }
+.koma-sub-wrapper :is(a, button, input, select):focus-visible {
+  outline: 2px solid var(--koma-accent);
+  outline-offset: 2px;
+}
 
 .koma-sub-header {
   position: sticky;
@@ -31,9 +35,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 1.5rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(7, 9, 8, 0.9);
-  backdrop-filter: blur(18px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(7, 9, 8, 0.97);
 }
 
 .koma-sub-brand img {
@@ -178,7 +181,7 @@
 }
 
 .koma-sub-plan-card > strong small {
-  color: #8d9a94;
+  color: #9eb0a7;
   font-size: 0.65rem;
   font-weight: 700;
   letter-spacing: 0;
@@ -187,7 +190,7 @@
 .koma-sub-plan-card > p {
   min-height: 52px;
   margin: 0 0 0.75rem;
-  color: #8e9b95;
+  color: #9eb0a7;
   font-size: 0.78rem;
   line-height: 1.45;
 }
@@ -268,7 +271,7 @@
   font-style: normal;
 }
 .koma-sub-billing-selector strong { font-size: 1.05rem; }
-.koma-sub-billing-selector small { color: #7d8984; line-height: 1.45; }
+.koma-sub-billing-selector small { color: #99a7a0; line-height: 1.45; }
 
 .koma-sub-trial-note,
 .koma-sub-payment-warning,
@@ -289,7 +292,7 @@
 }
 .koma-sub-trial-note svg { flex: none; color: var(--koma-accent); }
 .koma-sub-trial-note strong { font-size: 0.85rem; }
-.koma-sub-trial-note p { margin: 0.2rem 0 0; color: #829089; font-size: 0.76rem; line-height: 1.45; }
+.koma-sub-trial-note p { margin: 0.2rem 0 0; color: #9eb0a7; font-size: 0.76rem; line-height: 1.45; }
 
 .koma-sub-back {
   margin: 0 0 1.4rem;
@@ -297,7 +300,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
-  color: #8f9b96;
+  color: #9eb0a7;
   background: transparent;
   border: 0;
   font-size: 0.75rem;
@@ -369,7 +372,7 @@
   text-transform: uppercase;
 }
 .koma-sub-field > span small {
-  color: #6d7974;
+  color: #99a7a0;
   font-weight: 600;
   letter-spacing: 0;
   text-transform: none;
@@ -382,7 +385,7 @@
 .koma-sub-field > div > svg {
   position: absolute;
   left: 0.85rem;
-  color: #65716c;
+  color: #8f9e97;
   pointer-events: none;
 }
 .koma-sub-field input,
@@ -399,14 +402,14 @@
   font-size: 0.86rem;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.koma-sub-field input::placeholder { color: #5e6964; }
+.koma-sub-field input::placeholder { color: #8f9e97; }
 .koma-sub-field input:focus,
 .koma-sub-field select:focus {
   border-color: var(--koma-accent);
   box-shadow: 0 0 0 2px rgba(11, 214, 173, 0.1);
 }
 .koma-sub-field input:disabled {
-  color: #7d8983;
+  color: #99a7a0;
   background: #0b0e0d;
   cursor: not-allowed;
 }
@@ -436,7 +439,15 @@
   border-radius: 8px;
   cursor: pointer;
 }
-.koma-sub-methods button:hover { border-color: rgba(255, 255, 255, 0.2); }
+.koma-sub-methods button:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.24); }
+.koma-sub-methods button.is-disabled,
+.koma-sub-methods button:disabled {
+  cursor: not-allowed;
+  opacity: 0.86;
+  border-color: rgba(255, 255, 255, 0.08);
+  background: #0a0e0c;
+  color: #c7d1cc;
+}
 .koma-sub-methods button.is-selected {
   border-color: var(--koma-accent);
   background: rgba(11, 214, 173, 0.045);
@@ -444,12 +455,12 @@
 .koma-sub-methods button > svg { flex: none; color: var(--koma-accent); }
 .koma-sub-methods button > div { display: grid; gap: 0.2rem; }
 .koma-sub-methods button strong { font-size: 0.86rem; }
-.koma-sub-methods button small { color: #7c8983; font-size: 0.72rem; }
+.koma-sub-methods button small { color: #98a7a0; font-size: 0.74rem; }
 .koma-sub-method-radio {
   width: 15px;
   height: 15px;
   flex: none;
-  border: 2px solid #5e6964;
+  border: 2px solid #7f8d87;
   border-radius: 50%;
 }
 .koma-sub-methods button.is-selected .koma-sub-method-radio {
@@ -468,7 +479,7 @@
 }
 .koma-sub-payment-warning > svg { flex: none; color: var(--koma-accent); }
 .koma-sub-payment-warning strong { font-size: 0.82rem; }
-.koma-sub-payment-warning p { margin: 0.2rem 0 0; color: #84918b; font-size: 0.74rem; line-height: 1.45; }
+.koma-sub-payment-warning p { margin: 0.2rem 0 0; color: #9eb0a7; font-size: 0.74rem; line-height: 1.45; }
 
 .koma-sub-legal-acceptance {
   padding: 1.1rem 1.15rem;
@@ -486,7 +497,7 @@
   accent-color: var(--koma-accent);
 }
 .koma-sub-legal-acceptance label {
-  color: #8f9d96;
+  color: #9eb0a7;
   font-size: 0.74rem;
   line-height: 1.55;
 }
@@ -577,7 +588,7 @@
 }
 .koma-sub-summary-plan > div { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
 .koma-sub-summary-plan > div > strong { font-size: 1.12rem; }
-.koma-sub-summary-plan > div > span { color: #74817a; font-size: 0.7rem; }
+.koma-sub-summary-plan > div > span { color: #98a7a0; font-size: 0.7rem; }
 .koma-sub-summary-price { color: var(--koma-accent); font-size: 0.9rem; font-weight: 800; }
 
 .koma-sub-summary-list { margin: 0; }
@@ -589,7 +600,7 @@
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
 }
 .koma-sub-summary-list > div:last-child { border-bottom: 0; }
-.koma-sub-summary-list dt { color: #75817c; font-size: 0.72rem; }
+.koma-sub-summary-list dt { color: #98a7a0; font-size: 0.72rem; }
 .koma-sub-summary-list dd { margin: 0; max-width: 190px; color: #d9dfdc; font-size: 0.72rem; font-weight: 800; text-align: right; }
 
 .koma-sub-timeline {
@@ -618,7 +629,7 @@
   height: 32px;
   display: grid;
   place-items: center;
-  color: #78857e;
+  color: #98a7a0;
   background: #0a0d0c;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 50%;
@@ -630,7 +641,7 @@
   border-color: var(--koma-accent);
 }
 .koma-sub-timeline strong { display: block; margin: 0.05rem 0 0.2rem; font-size: 0.78rem; }
-.koma-sub-timeline p { margin: 0; color: #7f8b85; font-size: 0.7rem; line-height: 1.45; }
+.koma-sub-timeline p { margin: 0; color: #99a7a0; font-size: 0.7rem; line-height: 1.45; }
 
 .koma-sub-due-row {
   margin-top: 1.25rem;
@@ -646,14 +657,17 @@
 
 .koma-sub-summary-note,
 .koma-sub-fineprint {
-  color: #6f7b75;
-  font-size: 0.68rem;
+  color: #93a29b;
+  font-size: 0.72rem;
   line-height: 1.5;
 }
 .koma-sub-summary-note { margin: 0.6rem 0 0; }
 .koma-sub-fineprint { margin: 0.8rem 0 0; text-align: center; }
 
-.koma-sub-primary-action {
+.koma-sub-primary-action,
+a.koma-sub-primary-action,
+a.koma-sub-primary-action:visited,
+a.koma-sub-primary-action:hover {
   width: 100%;
   min-height: 49px;
   margin-top: 1rem;
@@ -732,7 +746,7 @@
   background: rgba(0, 0, 0, 0.16);
   border-radius: 7px;
 }
-.koma-sub-success-detail span { color: #718079; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.koma-sub-success-detail span { color: #98a7a0; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em; }
 .koma-sub-success-detail strong { color: #dce3df; font-size: 0.84rem; overflow-wrap: anywhere; }
 
 .koma-sub-success-card .koma-sub-primary-action,
@@ -748,7 +762,7 @@
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  color: #8c9993;
+  color: #9eb0a7;
   background: transparent;
   border: 0;
   font: inherit;
@@ -802,7 +816,7 @@
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 .koma-sub-receipt-head h2 { margin: 0.45rem 0 0; font-size: 1.15rem; }
-.koma-sub-receipt-head > span { color: #6f7c76; font-size: 0.7rem; }
+.koma-sub-receipt-head > span { color: #95a49d; font-size: 0.7rem; }
 .koma-sub-receipt-grid {
   padding: 1rem 0;
   display: grid;
@@ -817,7 +831,7 @@
 }
 .koma-sub-receipt-grid strong { font-size: 0.74rem; }
 .koma-sub-receipt-grid p,
-.koma-sub-receipt-note { margin: 0.4rem 0 0; color: #7f8b85; font-size: 0.7rem; line-height: 1.55; overflow-wrap: anywhere; }
+.koma-sub-receipt-note { margin: 0.4rem 0 0; color: #99a7a0; font-size: 0.7rem; line-height: 1.55; overflow-wrap: anywhere; }
 .koma-sub-receipt-actions { display: flex; gap: 0.65rem; flex-wrap: wrap; }
 .koma-sub-receipt-actions button {
   min-height: 38px;
