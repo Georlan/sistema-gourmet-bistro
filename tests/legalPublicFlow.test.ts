@@ -130,8 +130,8 @@ test('checkout reconhece opções Asaas e Pix universal', () => {
   assert.match(planContract, /payment-options/);
 });
 
-test('proveniência jurídica fixa commit e blob da Legal 3.7 sem documento fiscal pessoal', () => {
-  assert.match(legalEvidence, /legalContentV37/);
+test('proveniência jurídica fixa commit e blob da Legal 3.8 sem documento fiscal pessoal', () => {
+  assert.match(legalEvidence, /legalContentV38/);
   assert.match(legalEvidence, /LEGAL_SOURCE_COMMIT = '[0-9a-f]{40}'/);
   assert.match(legalEvidence, /LEGAL_SOURCE_BLOB_SHA = '[0-9a-f]{40}'/);
   assert.match(legalEvidence, /requireDocument\('termos'\)/);
@@ -224,7 +224,7 @@ test('Legal 3.5 publica modernização jurídica com CRM, PagBank e Pix Direto',
   const { LEGAL_DOCUMENTS, LEGAL_VERSION } = await import('../src/legal/legalContentV35');
   assert.equal(LEGAL_VERSION, '3.5');
   assert.match(legalV35, /from '\.\/legalContentV34'/);
-  assert.match(readFileSync('src/legal/legalContent.ts', 'utf8'), /export \* from '\.\/legalContentV37'/);
+  assert.match(readFileSync('src/legal/legalContent.ts', 'utf8'), /export \* from '\.\/legalContentV38'/);
   const serialized = JSON.stringify(LEGAL_DOCUMENTS);
   for (const amount of ['79,90', '179,90', '329,90', '862,92', '1.942,92', '3.562,92']) {
     assert.ok(serialized.includes(`R$ ${amount}`), `Preço ausente: ${amount}`);
@@ -342,7 +342,7 @@ test('Legal 3.5 preserva garantias do WhatsApp, estorno de Pix e notificação D
 });
 
 test('Legal 3.7 apresenta oferta V4 e conserva o compromisso Founders', async () => {
-  const { LEGAL_DOCUMENTS, LEGAL_VERSION } = await import('../src/legal/legalContent');
+  const { LEGAL_DOCUMENTS, LEGAL_VERSION } = await import('../src/legal/legalContentV37');
   assert.equal(LEGAL_VERSION, '3.7');
   const commercial = JSON.stringify(LEGAL_DOCUMENTS.find(d => d.slug === 'planos'));
   for (const amount of ['99,90','179,90','299,90','1.078,92','1.942,92','3.238,92','89,91','161,91','269,91','79,90']) {
@@ -351,4 +351,14 @@ test('Legal 3.7 apresenta oferta V4 e conserva o compromisso Founders', async ()
   assert.doesNotMatch(commercial, /R\$ (?:329,90|3\.562,92|296,91|862,92)/);
   assert.match(commercial, /Nenhum totem é incluído nas novas ofertas/);
   assert.match(commercial, /licenças adicionais homologadas gratuitas/);
+});
+
+test('Legal 3.8 formaliza Pix por ciclo com tarifa absorvida e regra pós-estorno 05.12', async () => {
+  const { LEGAL_DOCUMENTS, LEGAL_VERSION } = await import('../src/legal/legalContent');
+  assert.equal(LEGAL_VERSION, '3.8');
+  const commercial = JSON.stringify(LEGAL_DOCUMENTS.find(d => d.slug === 'planos'));
+  assert.match(commercial, /Pix por QR Code dinâmico interoperável \(provedor Asaas\)/);
+  assert.match(commercial, /tarifa do meio Pix absorvida pelo KÔMA/);
+  assert.match(commercial, /estorno parcial concluído não revoga o acesso ao período pago/);
+  assert.match(commercial, /Estorno integral concluído referente ao ciclo vigente encerra a cobertura paga daquele ciclo/);
 });

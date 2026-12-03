@@ -7,9 +7,9 @@ from .contract_validation import is_valid_cpf, normalize_tax_id
 
 
 DEFAULT_PROVIDER_NAME = "Georlan Gomes e Silva Júnior"
-LEGAL_VERSION = "3.7"
-LEGAL_SOURCE_COMMIT = "03427cae3ff5ee38c177d90b02fb9b2cbe7e9904"
-LEGAL_SOURCE_BLOB_SHA = "ef71bf434db62906db0d0430a1afbbd08b634347"
+LEGAL_VERSION = "3.8"
+LEGAL_SOURCE_COMMIT = "be7f6014f4cdcf41516bc76a1cb774bfb71c9665"
+LEGAL_SOURCE_BLOB_SHA = "db431d6aa89a8d9173c066d5b5161105006f29e7"
 
 
 @dataclass(frozen=True)
