@@ -506,6 +506,12 @@ def _ensure_asaas_invoice_charge_locked(
         raise HTTPException(404, "Assinatura não encontrada.")
     if str(subscription.status or "").lower() == "canceled":
         raise HTTPException(409, "Assinatura cancelada; nenhuma nova cobrança pode ser emitida.")
+    if str(subscription.provider or "").lower() == "asaas" and subscription.provider_subscription_id:
+        raise HTTPException(
+            409,
+            "Assinatura gerenciada por recorrência nativa no Asaas; "
+            "não é permitido emitir cobrança avulsa concorrente.",
+        )
 
     due_at = utc(subscription.current_period_end) or utc(subscription.trial_ends_at)
     if subscription.trial_started_at is None or str(subscription.status or "").lower() == "onboarding" or due_at is None:
@@ -1560,6 +1566,12 @@ def is_subscription_eligible_for_auto_billing(
     provider = str(subscription.provider or "").strip().lower()
     if provider != "asaas":
         return False, f"provider_not_asaas:{provider or 'unset'}", {}
+    if subscription.provider_subscription_id:
+        return (
+            False,
+            "managed_by_asaas_recurring_subscription",
+            {"providerSubscriptionId": str(subscription.provider_subscription_id)},
+        )
 
     status = str(subscription.status or "").strip().lower()
     if status not in {"trialing", "active", "past_due"}:
@@ -1619,9 +1631,16 @@ def is_subscription_eligible_for_auto_billing(
 
 def _cycle_billing_type(method: str) -> str:
     clean = (method or "pix").strip().lower()
-    if clean == "boleto":
-        return "BOLETO"
-    return "PIX"
+    mapping = {
+        "pix": "PIX",
+        "boleto": "BOLETO",
+        "credit_card": "CREDIT_CARD",
+    }
+    if clean in mapping:
+        return mapping[clean]
+    raise ValueError(
+        f"Modalidade de pagamento '{clean}' não suportada ou pendente de homologação no Asaas."
+    )
 
 
 def process_auto_billing_for_tenant(

@@ -700,7 +700,7 @@ def test_lifecycle_transitions_and_worker_schedule_rules(monkeypatch):
             sub = SaaSSubscription(
                 restaurante_id=tid,
                 provider="asaas",
-                provider_subscription_id="sub_ext_01",
+                provider_subscription_id=None,
                 payment_method_type="pix",
                 status="active",
                 billing_cycle="monthly",

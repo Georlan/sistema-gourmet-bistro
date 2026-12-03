@@ -839,6 +839,12 @@ def emit_restaurant_eligible_invoice(
         raise HTTPException(404, "Assinatura não configurada para o restaurante.")
     if str(sub.provider or "").lower() != "asaas":
         raise HTTPException(409, "Emissão Asaas disponível apenas quando o provedor da assinatura é Asaas.")
+    if sub.provider_subscription_id:
+        raise HTTPException(
+            409,
+            "Este restaurante já possui assinatura recorrente ativa no Asaas; "
+            "a emissão avulsa fica bloqueada para evitar dupla cobrança.",
+        )
     if str(sub.status or "").lower() in {"canceled", "suspended", "onboarding"} or sub.trial_started_at is None:
         raise HTTPException(409, f"Assinatura no estado '{sub.status}' não é elegível para emissão.")
 
@@ -864,7 +870,10 @@ def emit_restaurant_eligible_invoice(
     if not email:
         raise HTTPException(409, "Restaurante sem e-mail de cobrador configurado.")
 
-    billing_type = _cycle_billing_type(str(sub.payment_method_type or "pix"))
+    try:
+        billing_type = _cycle_billing_type(str(sub.payment_method_type or "pix"))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     result = ensure_asaas_invoice_charge(
         db,
         restaurant_id=restaurant_id,
@@ -1378,46 +1387,74 @@ def sync_subscription_with_asaas(
 
     asaas_subscription_id = sub.provider_subscription_id
     if create_recurring_subscription:
-        if str(sub.status or "").lower() in {"onboarding", "canceled", "suspended"}:
+        if str(sub.status or "").lower() in {"onboarding", "canceled", "suspended"} or sub.trial_started_at is None:
             raise HTTPException(
                 409,
-                f"Assinatura no status '{sub.status}' não permite ativar recorrência no Asaas. "
-                "Defina como trialing ou active antes.",
+                f"Assinatura no status '{sub.status}' ou sem trial iniciado não permite ativar recorrência no Asaas. "
+                "Conclua a implantação/liberação e defina como trialing ou active antes.",
+            )
+        _check_no_active_mp_conflict(db, subscription=sub, invoice=None)
+
+        method = str(sub.payment_method_type or "pix").strip().lower()
+        if method != "pix":
+            raise HTTPException(
+                409,
+                f"Modalidade '{method}' ainda não está homologada para recorrência direta no Asaas. "
+                "Somente 'pix' está liberado nesta etapa.",
             )
         try:
-            expected_amount = resolve_tenant_subscription_price(
+            billing_type = _cycle_billing_type(method)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+        try:
+            resolved_price = resolve_tenant_subscription_price(
                 db,
                 restaurant_id,
                 billing_cycle=_canonical_cycle(sub.billing_cycle),
                 subscription=sub,
-            ).amount
-        except ValueError:
-            terms = tenant_commercial_terms(db, restaurant_id)
-            grant = tenant_founders_benefit(db, restaurant_id)
-            expected_amount = _compute_expected_price(
-                plan_code=normalize_subscription_plan(rest.plano),
-                cycle=_canonical_cycle(sub.billing_cycle),
-                is_founder=bool(grant and grant.active),
-                terms=terms,
             )
+            expected_amount = resolved_price.amount
+        except (ValueError, FounderPriceConflictError) as exc:
+            raise HTTPException(
+                409,
+                f"Não é possível ativar recorrência no Asaas sem condição comercial válida/aceite: {exc}",
+            ) from exc
         if expected_amount <= Decimal("0"):
             raise HTTPException(409, "Valor da assinatura inválido para recorrência no Asaas.")
 
         due_dt = utc(sub.current_period_end) or utc(sub.trial_ends_at) or (now + dt.timedelta(days=1))
-        next_due_date = due_dt.astimezone(FORTALEZA_TZ).date()
+        trial_end = utc(sub.trial_ends_at)
+        first_eligible = utc(getattr(sub, "first_charge_eligible_at", None))
+        effective_due_dt = max(
+            d for d in (due_dt, trial_end, first_eligible) if d is not None
+        )
+        next_due_date = effective_due_dt.astimezone(FORTALEZA_TZ).date()
         today_fortaleza = now.astimezone(FORTALEZA_TZ).date()
         if next_due_date < today_fortaleza:
             next_due_date = today_fortaleza
 
         if sub.provider_subscription_id and replace_existing_subscription:
+            old_subscription_id = str(sub.provider_subscription_id)
             try:
-                asaas.cancel_subscription(sub.provider_subscription_id)
+                asaas.cancel_subscription(old_subscription_id)
             except SaasAsaasError as exc:
                 raise HTTPException(502, f"Falha ao cancelar assinatura anterior no Asaas: {exc}") from exc
             sub.provider_subscription_id = None
+            db.add(
+                SuperAdminAuditLog(
+                    restaurante_id=restaurant_id,
+                    actor=actor,
+                    action="SUPERADMIN_SUBSCRIPTION_ASAAS_CANCELLED_ON_REPLACE",
+                    reason=clean_reason,
+                    before_data={"providerSubscriptionId": old_subscription_id},
+                    after_data={"providerSubscriptionId": None},
+                )
+            )
+            db.commit()
+            asaas_subscription_id = None
 
         if not sub.provider_subscription_id:
-            billing_type = _cycle_billing_type(str(sub.payment_method_type or "pix"))
             try:
                 created_sub = asaas.create_subscription(
                     customer_id=customer_id,

@@ -7,8 +7,20 @@ from fastapi import HTTPException
 from app.database import SessionLocal, tenant_session_scope
 from app.models import DirectPixFeeInvoice, Restaurante
 from app.saas_billing_models import SaaSSubscription
-from app.services.saas_asaas import SaasAsaasService
-from app.services.saas_asaas_billing import _resolve_auto_billing_payer, reconcile_asaas_payment_event
+from app.services.saas_asaas import SaasAsaasError, SaasAsaasService
+from app.services.saas_asaas_billing import (
+    _cycle_billing_type,
+    _resolve_auto_billing_payer,
+    ensure_asaas_invoice_charge,
+    is_subscription_eligible_for_auto_billing,
+    reconcile_asaas_payment_event,
+)
+from app.services.saas_subscription_admin import (
+    emit_restaurant_eligible_invoice,
+    get_restaurant_subscription_detail,
+    sync_subscription_with_asaas,
+    update_subscription_payer,
+)
 from app.super_admin_finance_models import SaaSBillingWebhookEvent
 from app.services.saas_subscription_admin import (
     get_restaurant_subscription_detail,
@@ -110,6 +122,8 @@ def test_update_payer_and_sync_asaas_subscription():
             assert sub.payer_tax_id_encrypted and "12345678901" not in sub.payer_tax_id_encrypted
             sub.status = "active"
             sub.provider = "asaas"
+            sub.trial_started_at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=10)
+            sub.trial_ends_at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=3)
             db.commit()
 
             email, name, tax_id = _resolve_auto_billing_payer(
@@ -180,3 +194,122 @@ def test_update_payer_and_sync_asaas_subscription():
                 .one()
             )
             assert inv.status == "paid"
+
+            # Autoridade única por ciclo: com provider_subscription_id ativo, worker e emissão avulsa ficam bloqueados
+            rest.billing_mode = "subscription"
+            db.commit()
+            eligible, reason, _meta = is_subscription_eligible_for_auto_billing(db, sub)
+            assert eligible is False
+            assert reason == "managed_by_asaas_recurring_subscription"
+
+            with pytest.raises(HTTPException) as exc_emit:
+                emit_restaurant_eligible_invoice(
+                    db,
+                    rid,
+                    actor="superadmin",
+                    reason="Tentativa de emissão avulsa concorrente",
+                    asaas_service=fake_asaas,
+                )
+            assert exc_emit.value.status_code == 409
+
+            with pytest.raises(HTTPException) as exc_charge:
+                ensure_asaas_invoice_charge(
+                    db,
+                    restaurant_id=rid,
+                    payer_email="financeiro@qa.com.br",
+                    asaas_service=fake_asaas,
+                )
+            assert exc_charge.value.status_code == 409
+
+
+def test_cycle_billing_type_and_recurring_guards():
+    assert _cycle_billing_type("pix") == "PIX"
+    assert _cycle_billing_type("boleto") == "BOLETO"
+    assert _cycle_billing_type("credit_card") == "CREDIT_CARD"
+    with pytest.raises(ValueError):
+        _cycle_billing_type("pix_automatic")
+    with pytest.raises(ValueError):
+        _cycle_billing_type("desconhecido")
+
+    class _CancelThenFailCreateAsaas(_FakeAsaasService):
+        def __init__(self) -> None:
+            super().__init__()
+            self.cancelled: list[str] = []
+
+        def cancel_subscription(self, subscription_id: str):
+            self.cancelled.append(subscription_id)
+            return {"deleted": True, "id": subscription_id}
+
+        def create_subscription(self, **kwargs):
+            raise SaasAsaasError("Simulated create failure", status_code=502)
+
+    fake = _CancelThenFailCreateAsaas()
+    with SessionLocal() as db:
+        rest = Restaurante(nome="Restaurante Guards QA", plano="pro", billing_mode="subscription")
+        db.add(rest)
+        db.commit()
+        db.refresh(rest)
+        rid = int(rest.id)
+
+        with tenant_session_scope(db, rid):
+            update_subscription_payer(
+                db,
+                rid,
+                payer_name="Pagador Guards",
+                payer_email="guards@qa.com.br",
+                payer_cpf_cnpj="123.456.789-01",
+                actor="superadmin",
+                reason="Setup pagador guards",
+            )
+            sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == rid).one()
+            sub.status = "active"
+            sub.provider = "asaas"
+            sub.trial_started_at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=8)
+            sub.trial_ends_at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)
+
+            # Sem aceite comercial nem grant Founders -> bloqueado (409)
+            db.commit()
+            with pytest.raises(HTTPException) as exc_no_terms:
+                sync_subscription_with_asaas(
+                    db,
+                    rid,
+                    create_recurring_subscription=True,
+                    actor="superadmin",
+                    reason="Tentar sem aceite",
+                    asaas_service=fake,
+                )
+            assert exc_no_terms.value.status_code == 409
+
+            # Modalidade não homologada (credit_card) -> bloqueado (409)
+            sub.payment_method_type = "credit_card"
+            db.commit()
+            with pytest.raises(HTTPException) as exc_method:
+                sync_subscription_with_asaas(
+                    db,
+                    rid,
+                    create_recurring_subscription=True,
+                    actor="superadmin",
+                    reason="Tentar cartão não homologado",
+                    asaas_service=fake,
+                )
+            assert exc_method.value.status_code == 409
+
+            # Cancelamento seguido de falha na criação -> limpa provider_subscription_id no banco
+            rest.billing_mode = "legacy"
+            sub.payment_method_type = "pix"
+            sub.provider_subscription_id = "sub_old_999"
+            db.commit()
+            with pytest.raises(HTTPException) as exc_fail_create:
+                sync_subscription_with_asaas(
+                    db,
+                    rid,
+                    create_recurring_subscription=True,
+                    replace_existing_subscription=True,
+                    actor="superadmin",
+                    reason="Recriar com falha simulada",
+                    asaas_service=fake,
+                )
+            assert exc_fail_create.value.status_code == 502
+            assert fake.cancelled == ["sub_old_999"]
+            db.refresh(sub)
+            assert sub.provider_subscription_id is None
