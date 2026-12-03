@@ -41,11 +41,6 @@ export function CashierMobileSidebar({
   isSidebarTabActive,
   sidebarOrderCount,
   handleSidebarNavigation,
-  changeFontSize,
-  fontSize,
-  setTheme,
-  theme,
-  activeWaiterNome,
   restaurantName,
   restaurantLogo,
 }: BoundaryProps) {
@@ -176,15 +171,9 @@ export function CashierMobileSidebar({
             <SidebarFooter className="cashier-sidebar__footer cashier-sidebar__footer--mobile p-3 flex flex-col gap-2">
               {!setupMode && hasOnlineMenu && <OnlineOrderEmergencyControl mobile isWsConnected={isWsConnected} />}
               <CashierSidebarFooter
-                mobile
-                changeFontSize={changeFontSize}
-                fontSize={fontSize}
-                setTheme={setTheme}
-                theme={theme}
-                activeWaiterNome={activeWaiterNome}
-          restaurantName={restaurantName}
-          restaurantLogo={restaurantLogo}
-          onRestaurantClick={() => handleSidebarNavigation('config_aparencia')}
+                restaurantName={restaurantName}
+                restaurantLogo={restaurantLogo}
+                onRestaurantClick={() => handleSidebarNavigation('config_aparencia')}
               />
             </SidebarFooter>
           </aside>

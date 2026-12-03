@@ -43,8 +43,36 @@
 
 .orders-workspace .orders-cash-pending { border: 1px solid var(--koma-warning-border); }
 .orders-workspace .orders-cash-pending__heading { font-size: .85rem; font-weight: 600; color: var(--koma-text-primary); }
+.orders-workspace .orders-cash-pending__confirm { min-height: 44px; background: var(--koma-action-bg); color: var(--koma-action-text); }
+.orders-workspace .orders-cash-pending__confirm:hover { background: var(--koma-action-hover); }
+.orders-workspace .orders-cash-pending :is(.orders-cash-pending__confirm, .orders-cash-pending__reject):focus-visible { outline: 2px solid var(--koma-focus-ring); outline-offset: 2px; }
 .orders-workspace .orders-cash-pending__reject { min-height: 44px; border: 1px solid var(--koma-border-strong); color: var(--koma-text-secondary); background: var(--koma-surface-panel); }
 .orders-workspace .orders-cash-pending__reject:hover { background: var(--koma-surface-raised); }
+.orders-digital-sync {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  margin-block-end: .75rem;
+  padding: .75rem;
+  border: 1px solid var(--koma-border-strong);
+  border-radius: .75rem;
+  background: var(--koma-surface-panel);
+  color: var(--koma-text-primary);
+  font-size: .875rem;
+}
+.orders-digital-sync button {
+  min-height: 44px;
+  padding: .375rem .75rem;
+  border: 1px solid var(--koma-border-strong);
+  border-radius: .5rem;
+  background: var(--koma-surface-raised);
+  color: var(--koma-text-primary);
+  font-weight: 600;
+}
+.orders-digital-sync button:focus-visible,
+.orders-workspace .orders-queue-notice:focus-visible { outline: 2px solid var(--koma-focus-ring); outline-offset: 2px; }
 .orders-detail-modal .orders-detail-modal__item-status::before { background: #a6cddf; }
 
 /* Atendimento filters and search share the Pedidos toolbar. */
@@ -105,6 +133,7 @@
   font-variant-numeric: tabular-nums;
 }
 .orders-mobile-result { display: none; }
+.orders-mobile-filter-label { display: none; }
 .orders-workspace .orders-toolbar__actions { margin-inline-start: auto; justify-content: flex-end; }
 
 @media (min-width: 769px) {
@@ -113,6 +142,12 @@
   .orders-workspace .orders-toolbar { padding: .35rem .5rem; }
   .orders-workspace .orders-new-orders:not(.orders-pix-conference),
   .orders-workspace .orders-search__input, .orders-workspace .orders-auto-accept { min-height: 38px; }
+}
+
+@media (min-width: 385px) and (max-width: 768px) {
+  .orders-workspace .orders-mobile-stages .orders-filter-button { flex-direction: column; gap: 1px; }
+  .orders-mobile-filter-label { display: block; font-size: .6875rem; line-height: 1.1; }
+  .orders-workspace .orders-mobile-stages .orders-mobile-filter-icon { display: none; }
 }
 @media (max-width: 768px) {
   .orders-workspace .orders-desktop-filters, .orders-workspace .orders-desktop-result { display: none; }

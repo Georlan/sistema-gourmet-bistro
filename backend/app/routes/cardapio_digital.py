@@ -60,6 +60,7 @@ from ..schemas import (
 from ..websocket_manager import manager
 from ..services.plan_entitlements import ENTITLEMENT_COUPONS, ENTITLEMENT_LOYALTY, resolve_plan_entitlements
 from ..services.restaurant_profile import apply_restaurant_profile_update
+from ..services.restaurant_public_label import restaurant_display_name
 from ..services.image_optimization import ImageOptimizerBusy, InvalidImage, optimize_image
 from ..services.storage_paths import storage_object_path as _storage_object_path
 from ..services.online_order_policy import (
@@ -376,6 +377,8 @@ def _public_restaurant_payload(
     cardapio_ativo_id: Optional[str] = None,
     cardapio_ativo_nome: Optional[str] = None,
     qa_token: Optional[str] = None,
+    *,
+    display_name: Optional[str] = None,
 ) -> dict:
     policy = evaluate_online_order_policy(restaurante, configuracao, qa_token=qa_token)
     next_opening = (
@@ -390,7 +393,7 @@ def _public_restaurant_payload(
     )
     return {
         "id": restaurante.id,
-        "nome": restaurante.nome,
+        "nome": display_name if display_name is not None else restaurante.nome,
         "slug": restaurante.slug,
         "logo_url": restaurante.logo_url or restaurante.cardapio_logo_path,
         "banner_url": restaurante.banner_url or restaurante.cardapio_banner_path,
@@ -663,6 +666,7 @@ def obter_cardapio_publico(
                 cardapio_ativo_id=cardapio_ativo_id,
                 cardapio_ativo_nome=cardapio_ativo_nome,
                 qa_token=qa_token,
+                display_name=restaurant_display_name(restaurante),
             ),
             "categorias": [
                 _public_category_payload(category)

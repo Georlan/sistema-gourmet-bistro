@@ -62,7 +62,6 @@ function workspaceProps(): CaixaOrdersWorkspaceProps {
   return {
     columns: { tableProduction: [], digitalProduction: [], tableClosing: [], digitalFinalization: [] },
     pendingCashPayments: [],
-    insights: { oldestOrder: '1 min', openValue: 33, actionMetric: { label: 'sem pendências', value: 0, needsAttention: false } },
     search: { query: '', onChange: noop },
     acceptance: { orders: [], pendingOrderIds: new Set<string>(), automatic: false, drawerOpen: false, onAutomaticChange: noop, onDrawerChange: noop },
     navigation: { stage: 'digital', expandedCardIds: {}, onStageChange: noop, onToggleCard: noop },

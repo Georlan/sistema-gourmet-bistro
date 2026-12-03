@@ -402,6 +402,32 @@ def test_get_whitelabel_config_by_slug_success(test_setup):
     assert "cor_primaria" in data
 
 
+@pytest.mark.parametrize(
+    ("stored_name", "display_name"),
+    [("Kôma", "Sistema Gourmet Bistro"), ("Bistrô da Praça", "Bistrô da Praça"), ("山の台所", "山の台所")],
+)
+def test_storefront_resolves_legacy_brand_without_changing_editor_value(test_setup, stored_name, display_name):
+    scope = current_restaurante_id.set(999)
+    try:
+        with SessionLocal() as db:
+            restaurant = db.get(Restaurante, 999)
+            previous_name = restaurant.nome
+            restaurant.nome = stored_name
+            db.commit()
+        storefront = client.get("/api/cardapio-digital/public?slug=sistema-gourmet-bistro")
+        headers = {"Authorization": f"Bearer {test_setup['token']}"}
+        editor = client.get("/api/cardapio-digital/config", headers=headers)
+        assert storefront.status_code == 200
+        assert storefront.json()["restaurante"]["nome"] == display_name
+        assert editor.status_code == 200
+        assert editor.json()["nome"] == stored_name
+    finally:
+        with SessionLocal() as db:
+            db.get(Restaurante, 999).nome = previous_name
+            db.commit()
+        current_restaurante_id.reset(scope)
+
+
 @pytest.mark.parametrize("endpoint", ["public", "config"])
 @pytest.mark.parametrize("identifier", ["restaurante_id=999", "slug=sistema-gourmet-bistro"])
 def test_registered_whatsapp_never_breaks_public_menu_snapshot(test_setup, monkeypatch, endpoint, identifier):

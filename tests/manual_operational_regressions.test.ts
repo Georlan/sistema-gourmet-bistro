@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const caixa = readFileSync(new URL("../src/components/CaixaPanel.tsx", import.meta.url), "utf8");
+const workspace = readFileSync(new URL("../src/components/caixa/orders/CaixaOrdersWorkspace.tsx", import.meta.url), "utf8");
 const alerts = readFileSync(new URL("../src/components/caixa/realtime/useCashierAlerts.ts", import.meta.url), "utf8");
 const refund = readFileSync(new URL("../src/components/caixa/EstornoModal.tsx", import.meta.url), "utf8");
 
@@ -26,12 +27,11 @@ test("pedido digital mantém um alerta por fila pendente, com cancelamento e sem
   assert.doesNotMatch(caixa, /bg-amber-300 px-5 py-3 text-left text-amber-950/);
 });
 
-test("banner de pedidos explica a próxima ação em vez de usar atenção genérica", () => {
-  assert.match(caixa, /label: 'pagamentos para confirmar'/);
-  assert.match(caixa, /label: 'pedidos para aceitar'/);
-  assert.match(caixa, /label: 'prontos para concluir'/);
-  assert.match(caixa, /label: 'pedidos há \+15 min'/);
-  assert.doesNotMatch(caixa, /label: 'exigem atenção'/);
+test("Pedidos tem título acessível e oferece uma ação quando a sincronização falha", () => {
+  assert.match(workspace, /<h1 id="orders-heading" className="sr-only">Pedidos<\/h1>/);
+  assert.doesNotMatch(workspace, /insights|OperationalBanner/);
+  assert.match(caixa, /Pedidos digitais desatualizados\. Os últimos dados continuam visíveis/);
+  assert.match(caixa, /fetchDeliveryOrders\(\)\}>Tentar novamente/);
 });
 
 test("troca de pagamento na devolução atualiza formulário de forma atômica", () => {

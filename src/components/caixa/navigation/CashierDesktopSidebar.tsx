@@ -43,11 +43,6 @@ export function CashierDesktopSidebar({
   isSidebarTabActive,
   sidebarOrderCount,
   handleSidebarNavigation,
-  changeFontSize,
-  fontSize,
-  setTheme,
-  theme,
-  activeWaiterNome,
   restaurantName,
   restaurantLogo,
 }: BoundaryProps) {
@@ -153,11 +148,6 @@ export function CashierDesktopSidebar({
       <SidebarFooter className="cashier-sidebar__footer p-3 flex flex-col gap-2">
         {!setupMode && hasOnlineMenu && <OnlineOrderEmergencyControl isWsConnected={isWsConnected} />}
         <CashierSidebarFooter
-          changeFontSize={changeFontSize}
-          fontSize={fontSize}
-          setTheme={setTheme}
-          theme={theme}
-          activeWaiterNome={activeWaiterNome}
           restaurantName={restaurantName}
           restaurantLogo={restaurantLogo}
           onRestaurantClick={() => handleSidebarNavigation('config_aparencia')}

@@ -379,22 +379,6 @@ function projectTableClosing(orders: Order[], salonTables: Table[], now: number)
   return list;
 }
 
-export const formatCashierOldestAge = (values: unknown[], now: number) => {
-  const MIN_VALID_EPOCH = 1577836800000; // 2020-01-01T00:00:00Z
-  const timestamps = values
-    .map(v => normalizeOperationalTimestamp(v, now))
-    .filter((value): value is number => value !== null && value >= MIN_VALID_EPOCH && value <= now + 60_000);
-  if (timestamps.length === 0) return '—';
-  const elapsedMinutes = Math.max(0, Math.floor((now - Math.min(...timestamps)) / 60_000));
-  if (elapsedMinutes < 1) return 'Agora';
-  if (elapsedMinutes < 60) return `${elapsedMinutes} min`;
-  const hours = Math.floor(elapsedMinutes / 60);
-  const minutes = elapsedMinutes % 60;
-  if (hours < 24) return minutes ? `${hours}h ${minutes}min` : `${hours}h`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ${hours % 24}h`;
-};
-
 export interface DigitalOrderActionCapability {
   action: 'accept' | 'mark_ready' | 'dispatch' | 'finalize' | 'none';
   targetStatus?: 'aceito' | 'producao' | 'pronto' | 'transito' | 'finalizado';

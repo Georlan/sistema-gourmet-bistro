@@ -13,10 +13,8 @@ import {
   type SubscriptionEntitlements,
 } from '../config/subscriptionPlans';
 import {
-  formatCashierOldestAge as formatOldestAge,
   getCashierHumanOrderNumber,
   getCashierTableOrderPresentation,
-  getCashierOrderSlaData as getOrderSlaData,
   projectCashierDeliveryState,
   projectCashierTableSlices,
 } from '../domain/cashierOrderProjection';
@@ -693,70 +691,6 @@ export function CaixaPanel({
   );
   const sidebarOrderCount =
     tableOrdersInProduction.length + activeDeliveryOrdersCount + tableOrdersReady.length;
-  const operationalOrderInsights = useMemo(() => {
-    const activeDigitalOrders = deliveryOrders.filter(
-      (order) => projectCashierDeliveryState(order.status).active,
-    );
-
-    const activeTableList = [...tableOrdersInProduction, ...tableOrdersReady];
-
-    const tableValue = activeTableList.reduce((total, order) => {
-      const itens = Array.isArray(order.itens) ? order.itens : [];
-      return (
-        total +
-        itens.reduce((itemTotal: number, item: any) => {
-          return (
-            itemTotal + (!item.pago && String(item.status) !== 'cancelado' ? Number(item.preco) || 0 : 0)
-          );
-        }, 0)
-      );
-    }, 0);
-
-    const digitalValue = activeDigitalOrders.reduce(
-      (total, order) => total + (!order.pago ? Number(order.total) || 0 : 0),
-      0,
-    );
-
-    const timestamps = [
-      ...activeTableList.map(
-        (order) =>
-          order.aberta_em ||
-          order.data_abertura ||
-          order.aberto_em ||
-          order.timestamp ||
-          order.created_at ||
-          order.criadoEm,
-      ),
-      ...activeDigitalOrders.map((order) => order.criadoEm),
-    ];
-
-    const pendingPaymentCount = pagamentosPendentes.length;
-    const pendingAcceptanceCount = activeDigitalOrders.filter(
-      (order) => projectCashierDeliveryState(order.status).awaitingAcceptance,
-    ).length;
-    const readyToFinishCount = tableOrdersReady.length;
-    const overdueCount = [...activeTableList, ...activeDigitalOrders].filter(
-      (order) => getOrderSlaData(order, nowTimestamp).minutes >= 15,
-    ).length;
-
-    const actionMetric =
-      pendingPaymentCount > 0
-        ? { label: 'pagamentos para confirmar', value: pendingPaymentCount, needsAttention: true }
-        : pendingAcceptanceCount > 0
-          ? { label: 'pedidos para aceitar', value: pendingAcceptanceCount, needsAttention: true }
-          : readyToFinishCount > 0
-            ? { label: 'prontos para concluir', value: readyToFinishCount, needsAttention: true }
-            : overdueCount > 0
-              ? { label: 'pedidos há +15 min', value: overdueCount, needsAttention: true }
-              : { label: 'sem pendências', value: 0, needsAttention: false };
-
-    return {
-      oldestOrder: formatOldestAge(timestamps, nowTimestamp),
-      openValue: tableValue + digitalValue,
-      actionMetric,
-    };
-  }, [deliveryOrders, nowTimestamp, pagamentosPendentes, tableOrdersInProduction, tableOrdersReady]);
-
   const handleOpenSalonTableOrder = (tableId: number) => {
     setPdvOrderType('dine_in');
     setPdvTargetMesaId(tableId);
@@ -818,17 +752,12 @@ export function CaixaPanel({
                 setShowAbrirModal={setShowAbrirModal}
                 planId={currentPlanId}
                 entitlements={planEntitlements}
-                  showSalon={showSalon}
+                showSalon={showSalon}
                 hasOnlineMenu={hasOnlineMenu}
                 isWsConnected={isWsConnected}
                 isSidebarTabActive={isSidebarTabActive}
                 sidebarOrderCount={sidebarOrderCount}
                 handleSidebarNavigation={handleSidebarNavigation}
-                changeFontSize={changeFontSize}
-                fontSize={fontSize}
-                setTheme={setTheme}
-                theme={theme}
-                activeWaiterNome={activeWaiterNome}
                 restaurantName={String(restauranteConfig?.nome || 'KÔMA')}
                 restaurantLogo={String(restauranteConfig?.logo_url || '')}
               />
@@ -843,17 +772,12 @@ export function CaixaPanel({
           setShowAbrirModal={setShowAbrirModal}
           planId={currentPlanId}
           entitlements={planEntitlements}
-            showSalon={showSalon}
+          showSalon={showSalon}
           hasOnlineMenu={hasOnlineMenu}
           isWsConnected={isWsConnected}
           isSidebarTabActive={isSidebarTabActive}
           sidebarOrderCount={sidebarOrderCount}
           handleSidebarNavigation={handleSidebarNavigation}
-          changeFontSize={changeFontSize}
-          fontSize={fontSize}
-          setTheme={setTheme}
-          theme={theme}
-          activeWaiterNome={activeWaiterNome}
           restaurantName={String(restauranteConfig?.nome || 'KÔMA')}
           restaurantLogo={String(restauranteConfig?.logo_url || '')}
         />
@@ -971,20 +895,13 @@ export function CaixaPanel({
                       ? 'Não foi possível confirmar o turno'
                       : 'Sincronizando turno de caixa'}
                 </h3>
-                <p className={"max-w-md text-sm text-slate-200 leading-relaxed"}>
-                  {cashShiftUiState === 'closed'
-                    ? 'Abra o caixa para acessar vendas e pedidos.'
-                    : cashShiftUiState === 'error'
-                      ? 'O sistema não vai presumir que o caixa está aberto ou fechado enquanto o estado real estiver indisponível.'
-                      : 'Confirmando o turno atual. Nenhum estado operacional é presumido antes da resposta do servidor.'}
-                </p>
                 {cashShiftUiState === 'closed' && (
-                  <button onClick={() => setShowAbrirModal(true)} className={"min-h-11 px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl transition-all cursor-pointer text-sm"}>
+                  <button type="button" onClick={() => setShowAbrirModal(true)} className="min-h-11 rounded-xl bg-[var(--koma-action-bg)] px-5 py-2.5 text-sm font-bold text-[var(--koma-action-text)] hover:bg-[var(--koma-action-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]">
                     Abrir caixa
                   </button>
                 )}
                 {cashShiftUiState === 'error' && (
-                  <button onClick={() => void fetchTurno()} className={"px-5 py-2.5 bg-koma-raised hover:bg-koma-card border border-koma-border text-koma-foreground font-bold rounded-xl transition-all cursor-pointer text-[10px] uppercase tracking-wider"}>
+                  <button type="button" onClick={() => void fetchTurno()} className="min-h-11 rounded-xl border border-koma-border bg-koma-raised px-5 py-2.5 text-sm font-bold text-koma-foreground hover:bg-koma-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]">
                     Tentar novamente
                   </button>
                 )}
@@ -992,71 +909,82 @@ export function CaixaPanel({
             )}
 
             {activeTab === 'operacao' && activeSubTab === 'pedidos' && (
-              !hasDeliverySnapshot && deliveryOrdersLoadState === 'loading' ? <div role="status" data-testid="cashier-orders-loading" className="p-5 text-koma-muted">Carregando pedidos…</div> : !hasDeliverySnapshot && deliveryOrdersLoadState === 'error' ? <div role="alert" className="p-5">Não foi possível atualizar os pedidos digitais. <button onClick={() => void fetchDeliveryOrders()}>Tentar novamente</button></div> : <>
-              {deliveryOrdersLoadState === 'error' && <div role="alert" className="p-3 text-koma-muted">A atualização dos pedidos digitais falhou. Mantendo os últimos dados. <button onClick={() => void fetchDeliveryOrders()}>Tentar novamente</button></div>}
-              <CaixaOrdersWorkspace
-                pixConferenceTrigger={
-                  <DirectPixPendingPanel apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onRefreshOrders={onRefreshOrders} />
-                }
-                hasLocalServiceWork={hasLocalServiceWork}
-                queueNotices={deliveriesWithoutCourier.length > 0 && (
-                  <button type="button" className="orders-queue-notice"
-                    onClick={() => openDeliveryOrderDetails(deliveriesWithoutCourier[0])}>
-                    {deliveriesWithoutCourier.length} sem entregador
-                  </button>
+              <>
+                {deliveryOrdersLoadState === 'loading' && (
+                  <div role="status" data-testid={hasDeliverySnapshot ? undefined : 'cashier-orders-loading'} className="orders-digital-sync">
+                    {hasDeliverySnapshot ? 'Atualizando pedidos digitais…' : 'Carregando pedidos…'}
+                  </div>
                 )}
-                columns={cashierOrderColumns}
-                pendingCashPayments={pagamentosPendentes.map((pag) => {
-                  const comandaMesa = orders.find((order) => order.id === pag.comanda_id);
-                  return { ...pag, mesaNum: comandaMesa ? comandaMesa.mesaId : '?' };
-                })}
-                insights={operationalOrderInsights}
-                search={{ query: searchQuery, onChange: setSearchQuery }}
-                acceptance={{
-                  orders: pendingAcceptanceOrders,
-                  pendingOrderIds: pendingDeliveryOrderIds,
-                  automatic: autoAccept,
-                  drawerOpen: isDrawerOpen,
-                  onAutomaticChange: (enabled) => { void updateAutoAccept(enabled); },
-                  onDrawerChange: setIsDrawerOpen,
-                }}
-                navigation={{
-                  stage: mobileOrdersStage,
-                  onStageChange: setMobileOrdersStage,
-                  filter: orderLaneFilter,
-                  onFilterChange: setOrderLaneFilter,
-                  expandedCardIds,
-                  onToggleCard: toggleCardExpansion,
-                }}
-                couriers={{
-                  options: motoboys,
-                  loadState: motoboysLoadState,
-                  selectedByOrderId: selectedMotoboys,
-                  onChange: (orderId, courierId) => {
-                    setSelectedMotoboys((current) => ({ ...current, [orderId]: courierId }));
-                  },
-                  onRequestReassignment: courierReassignment.request,
-                }}
-                actions={{
-                  confirmCashPayment: handleConfirmPendingCashPayment,
-                  rejectCashPayment: handleRejectPendingCashPayment,
-                  acceptDigitalOrder: handleAcceptPendingDeliveryOrder,
-                  rejectDigitalOrder: handleRejectPendingDeliveryOrder,
-                  inspectTableOrder: (order) => setSelectedKanbanOrder(order),
-                  inspectDigitalOrder: openDeliveryOrderDetails,
-                  printConference: handleQuickPrintOrder,
-                  markTableItemsReady: handleMarkTableItemsReady,
-                  advanceDigitalOrder: handleAdvanceDigitalOrder,
-                  dispatchDelivery: handleDespacharKanban,
-                  openTablePayment: handleOpenTablePayment,
-                  finalizeDigitalOrder: handleFinalizeDigitalOrder,
-                }}
-                isLoading={isLoading}
-                now={nowTimestamp}
-                hasPrinting={hasPrinting}
-                restaurantConfig={restauranteConfig}
-                onToast={showToast}
-              />
+                {deliveryOrdersLoadState === 'error' && (
+                  <div role="alert" className="orders-digital-sync">
+                    <p>{hasDeliverySnapshot ? 'Pedidos digitais desatualizados. Os últimos dados continuam visíveis.' : 'Não foi possível carregar os pedidos digitais.'}</p>
+                    <button type="button" onClick={() => void fetchDeliveryOrders()}>Tentar novamente</button>
+                  </div>
+                )}
+                {hasDeliverySnapshot && <CaixaOrdersWorkspace
+                  pixConferenceTrigger={
+                    <DirectPixPendingPanel apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onRefreshOrders={onRefreshOrders} />
+                  }
+                  hasLocalServiceWork={hasLocalServiceWork}
+                  queueNotices={deliveriesWithoutCourier.length > 0 && (
+                    <button type="button" className="orders-queue-notice"
+                      aria-label={`Abrir primeiro pedido sem entregador. ${deliveriesWithoutCourier.length} na fila`}
+                      title="Abrir primeiro pedido sem entregador"
+                      onClick={() => openDeliveryOrderDetails(deliveriesWithoutCourier[0])}>
+                      {deliveriesWithoutCourier.length} sem entregador
+                    </button>
+                  )}
+                  columns={cashierOrderColumns}
+                  pendingCashPayments={pagamentosPendentes.map((pag) => {
+                    const comandaMesa = orders.find((order) => order.id === pag.comanda_id);
+                    return { ...pag, mesaNum: comandaMesa ? comandaMesa.mesaId : '?' };
+                  })}
+                  search={{ query: searchQuery, onChange: setSearchQuery }}
+                  acceptance={{
+                    orders: pendingAcceptanceOrders,
+                    pendingOrderIds: pendingDeliveryOrderIds,
+                    automatic: autoAccept,
+                    drawerOpen: isDrawerOpen,
+                    onAutomaticChange: (enabled) => { void updateAutoAccept(enabled); },
+                    onDrawerChange: setIsDrawerOpen,
+                  }}
+                  navigation={{
+                    stage: mobileOrdersStage,
+                    onStageChange: setMobileOrdersStage,
+                    filter: orderLaneFilter,
+                    onFilterChange: setOrderLaneFilter,
+                    expandedCardIds,
+                    onToggleCard: toggleCardExpansion,
+                  }}
+                  couriers={{
+                    options: motoboys,
+                    loadState: motoboysLoadState,
+                    selectedByOrderId: selectedMotoboys,
+                    onChange: (orderId, courierId) => {
+                      setSelectedMotoboys((current) => ({ ...current, [orderId]: courierId }));
+                    },
+                    onRequestReassignment: courierReassignment.request,
+                  }}
+                  actions={{
+                    confirmCashPayment: handleConfirmPendingCashPayment,
+                    rejectCashPayment: handleRejectPendingCashPayment,
+                    acceptDigitalOrder: handleAcceptPendingDeliveryOrder,
+                    rejectDigitalOrder: handleRejectPendingDeliveryOrder,
+                    inspectTableOrder: (order) => setSelectedKanbanOrder(order),
+                    inspectDigitalOrder: openDeliveryOrderDetails,
+                    printConference: handleQuickPrintOrder,
+                    markTableItemsReady: handleMarkTableItemsReady,
+                    advanceDigitalOrder: handleAdvanceDigitalOrder,
+                    dispatchDelivery: handleDespacharKanban,
+                    openTablePayment: handleOpenTablePayment,
+                    finalizeDigitalOrder: handleFinalizeDigitalOrder,
+                  }}
+                  isLoading={isLoading}
+                  now={nowTimestamp}
+                  hasPrinting={hasPrinting}
+                  restaurantConfig={restauranteConfig}
+                  onToast={showToast}
+                />}
               </>
             )}
 

@@ -39,8 +39,7 @@ function workspace(orders = [check()]): CaixaOrdersWorkspaceProps {
   return {
     columns: { tableProduction: slices.tableOrdersInProduction.map(card), digitalProduction: [],
       tableClosing: slices.tableOrdersReady.map(card), digitalFinalization: [] },
-    pendingCashPayments: [], insights: { oldestOrder: '2 min', openValue: 160,
-      actionMetric: { label: 'prontos para concluir', value: 1, needsAttention: true } },
+    pendingCashPayments: [],
     search: { query: '', onChange: noop },
     acceptance: { orders: [], pendingOrderIds: new Set<string>(), automatic: false, drawerOpen: false, onAutomaticChange: noop, onDrawerChange: noop },
     navigation: { stage: 'salon', expandedCardIds: {}, onStageChange: noop, onToggleCard: noop },
@@ -303,7 +302,7 @@ test('search, autoaccept and pending drawer report controlled changes and comple
   });
   invoke(find(view, element => element.props.placeholder === 'Buscar mesa, cliente, telefone ou item'), 'onChange', { target: { value: 'Varanda' } });
   invoke(find(view, element => element.props['aria-label'] === 'Aceitar pedidos online automaticamente'), 'onChange', { target: { checked: true } });
-  invoke(button(view, 'Confirmar Recebimento'), 'onClick');
+  invoke(button(view, 'Confirmar recebimento'), 'onClick');
   invoke(button(view, 'Rejeitar'), 'onClick');
   invoke(button(view, 'Aceitar'), 'onClick');
   invoke(button(view, 'Recusar'), 'onClick');

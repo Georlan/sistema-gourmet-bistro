@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from ..database import SessionLocal, get_db, tenant_session_scope
 from ..models import RestaurantNetwork, RestaurantNetworkUnit, RestaurantNetworkAccess, Restaurante, Usuario, SuperAdminAuditLog
 from ..security import get_current_user, create_access_token, get_user_token_version, revoke_user_sessions
+from ..services.restaurant_public_label import restaurant_display_name
 from .super_admin import get_current_admin
 
 router = APIRouter(prefix='/lojas', tags=['Multilojas'])
@@ -39,7 +40,7 @@ def _target(target_id, user_id, network_id, *, issue_token=False):
         if not membership or membership['id'] != network_id or not restaurant or restaurant.saas_status != 'active' or not user or user.removed_at is not None:
             raise HTTPException(403, 'Esta unidade não está disponível para seu acesso.')
         _manager(user)
-        result = {'id': target_id, 'nome': restaurant.nome}
+        result = {'id': target_id, 'nome': restaurant_display_name(restaurant)}
         if issue_token:
             version = get_user_token_version(db, user_id=user.id, restaurante_id=target_id)
             result = {'access_token': create_access_token(user.id, target_id, token_version=version),
@@ -52,7 +53,11 @@ def list_my_units(user: Usuario = Depends(get_current_user), db: Session = Depen
     _manager(user)
     membership = _membership(db, user.restaurante_id)
     restaurant = db.query(Restaurante).filter_by(id=user.restaurante_id).first()
-    result = {'current': {'id': user.restaurante_id, 'nome': restaurant.nome if restaurant else 'Loja atual'}, 'network': None, 'units': []}
+    result = {
+        'current': {'id': user.restaurante_id, 'nome': restaurant_display_name(restaurant) if restaurant else 'Loja atual'},
+        'network': None,
+        'units': [],
+    }
     if not membership:
         return result
     result['network'] = _network(membership['owner_id'], membership['id'])
