@@ -512,6 +512,48 @@
 }
 .koma-sub-locked-note svg { flex: none; color: var(--koma-accent); }
 
+.koma-sub-fasttrack-banner {
+  margin: 0 0 1rem;
+  padding: 0.95rem 1.05rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.025);
+  color: #b7c0bc;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+.koma-sub-fasttrack-banner > div {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.koma-sub-fasttrack-banner strong {
+  display: block;
+  color: #edf2ef;
+  margin-bottom: 0.2rem;
+}
+.koma-sub-fasttrack-banner p {
+  margin: 0;
+}
+.koma-sub-fasttrack-banner .koma-sub-primary-action {
+  width: auto;
+  min-height: 42px;
+  margin-top: 0;
+  padding: 0.65rem 1rem;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .koma-sub-fasttrack-banner .koma-sub-primary-action {
+    width: 100%;
+  }
+}
+
 .koma-sub-sidebar {
   position: sticky;
   top: 96px;

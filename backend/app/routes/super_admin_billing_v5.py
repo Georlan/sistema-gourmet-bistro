@@ -34,6 +34,7 @@ from ..services.saas_subscription_admin import (
     emit_restaurant_eligible_invoice,
     get_restaurant_subscription_detail,
     preview_or_apply_subscription_config,
+    pull_subscription_from_asaas,
     sync_subscription_with_asaas,
     transition_subscription_lifecycle,
     update_subscription_payer,
@@ -694,6 +695,33 @@ def super_admin_sync_subscription_with_asaas(
                 restaurant_id,
                 create_recurring_subscription=payload.create_recurring_subscription,
                 replace_existing_subscription=payload.replace_existing_subscription,
+                actor=actor,
+                reason=payload.reason,
+            )
+
+
+class SuperAdminPullAsaasPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider_customer_id: str | None = Field(default=None, max_length=100)
+    provider_subscription_id: str | None = Field(default=None, max_length=100)
+    reason: str = Field(min_length=5, max_length=255)
+
+
+@router.post("/restaurants/{restaurant_id}/subscription/pull-asaas")
+def super_admin_pull_subscription_from_asaas(
+    restaurant_id: int,
+    payload: SuperAdminPullAsaasPayload,
+    admin: dict = Depends(require_super_admin_permission("billing:manage")),
+):
+    actor = str(admin.get("user") or admin.get("email") or "superadmin")
+    with SessionLocal() as db:
+        with tenant_session_scope(db, restaurant_id):
+            return pull_subscription_from_asaas(
+                db,
+                restaurant_id,
+                provider_customer_id=payload.provider_customer_id,
+                provider_subscription_id=payload.provider_subscription_id,
                 actor=actor,
                 reason=payload.reason,
             )

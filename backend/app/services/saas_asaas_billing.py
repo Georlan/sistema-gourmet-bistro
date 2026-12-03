@@ -1909,3 +1909,158 @@ def emit_due_subscription_charges(
         "candidates": candidate_ids,
         "results": results,
     }
+
+
+def reconcile_asaas_subscription_event(
+    db: Session,
+    *,
+    event_id: str,
+    event_type: str,
+    subscription_payload: dict[str, Any],
+    raw_event_summary: dict[str, Any] | None = None,
+    asaas_service: SaasAsaasService | None = None,
+) -> dict[str, Any]:
+    """Concilia eventos SUBSCRIPTION_* do Asaas (criação/alteração/inativação no painel Asaas)."""
+    asaas = asaas_service or default_saas_asaas_service
+    clean_event_id = (event_id or "").strip()
+    clean_event_type = (event_type or "").strip().upper()
+    subscription_id = str(subscription_payload.get("id") or "").strip()
+
+    if not clean_event_id or not clean_event_type or not subscription_id:
+        raise HTTPException(400, "Payload de evento de assinatura Asaas incompleto.")
+
+    inbox = SaaSBillingWebhookEvent(
+        provider="asaas",
+        provider_event_id=clean_event_id,
+        event_type=clean_event_type,
+        provider_payment_id=None,
+        provider_customer_id=str(subscription_payload.get("customer") or "").strip()[:100] or None,
+        external_reference=str(subscription_payload.get("externalReference") or "").strip()[:128] or None,
+        processing_status="received",
+        payload_summary=raw_event_summary or subscription_payload,
+    )
+    db.add(inbox)
+    try:
+        db.commit()
+        db.refresh(inbox)
+    except IntegrityError:
+        db.rollback()
+        existing = (
+            db.query(SaaSBillingWebhookEvent)
+            .filter_by(provider="asaas", provider_event_id=clean_event_id)
+            .one_or_none()
+        )
+        if existing is not None and existing.processing_status != "received":
+            return {"status": "received", "duplicate": True, "reconciled": False}
+        if existing is None:
+            raise
+        inbox = existing
+
+    def _finish(status: str, reason: str, *, restaurant_id: int | None = None) -> None:
+        inbox.restaurante_id = restaurant_id
+        inbox.processing_status = status
+        inbox.processing_reason = reason[:255]
+        inbox.processed_at = dt.datetime.now(dt.timezone.utc)
+        db.commit()
+
+    verified: dict[str, Any] | None = None
+    try:
+        verified = asaas.get_subscription(subscription_id)
+    except SaasAsaasError as exc:
+        if exc.status_code in {400, 404} and clean_event_type in {"SUBSCRIPTION_DELETED", "SUBSCRIPTION_INACTIVATED"}:
+            verified = dict(subscription_payload)
+        elif exc.status_code in {400, 404}:
+            _finish("ignored", "subscription_not_found")
+            return {"status": "received", "reconciled": False, "reason": "subscription_not_found"}
+        else:
+            _finish("failed", f"gateway_lookup_failed:{exc.status_code or 502}")
+            raise HTTPException(502, "Não foi possível validar a assinatura no Asaas.") from exc
+
+    external_ref = str((verified or {}).get("externalReference") or subscription_payload.get("externalReference") or "").strip()
+    inbox.external_reference = external_ref[:128] or inbox.external_reference
+    verified_customer = str((verified or {}).get("customer") or subscription_payload.get("customer") or "").strip() or None
+    if verified_customer:
+        inbox.provider_customer_id = verified_customer[:100]
+
+    restaurant_id = parse_asaas_subscription_reference(external_ref)
+    if restaurant_id is None:
+        _finish("ignored", "foreign_external_reference")
+        return {"status": "received", "reconciled": False, "reason": "foreign_external_reference"}
+
+    inbox.restaurante_id = restaurant_id
+    inbox.processing_status = "received"
+    row_id = inbox.id
+    db.commit()
+
+    with tenant_session_scope(db, restaurant_id):
+        inbox = (
+            db.query(SaaSBillingWebhookEvent)
+            .filter_by(id=row_id, restaurante_id=restaurant_id)
+            .with_for_update()
+            .populate_existing()
+            .one()
+        )
+        if inbox.processing_status != "received":
+            return {"status": "received", "duplicate": True, "reconciled": False}
+        sub = (
+            db.query(SaaSSubscription)
+            .filter(SaaSSubscription.restaurante_id == restaurant_id)
+            .with_for_update()
+            .populate_existing()
+            .one_or_none()
+        )
+        if sub is None:
+            _finish("ignored", "subscription_not_found_local", restaurant_id=restaurant_id)
+            return {"status": "received", "reconciled": False, "reason": "subscription_not_found_local"}
+
+        if str(sub.provider or "").lower() == "mercado_pago" and sub.provider_subscription_id:
+            _finish("ignored", "active_mercado_pago_conflict", restaurant_id=restaurant_id)
+            return {"status": "received", "reconciled": False, "reason": "active_mercado_pago_conflict"}
+
+        asaas_status = str((verified or {}).get("status") or "").upper()
+        is_deleted = bool((verified or {}).get("deleted"))
+        before_sub_id = sub.provider_subscription_id
+
+        if clean_event_type in {"SUBSCRIPTION_DELETED", "SUBSCRIPTION_INACTIVATED"} or asaas_status in {"INACTIVE", "EXPIRED"} or is_deleted:
+            if sub.provider_subscription_id == subscription_id:
+                sub.provider_subscription_id = None
+                sub.updated_at = dt.datetime.now(dt.timezone.utc)
+                db.add(
+                    SuperAdminAuditLog(
+                        restaurante_id=restaurant_id,
+                        actor="webhook:asaas",
+                        action="ASAAS_WEBHOOK_SUBSCRIPTION_INACTIVATED",
+                        reason=f"Evento {clean_event_type} recebido do Asaas",
+                        before_data={"providerSubscriptionId": before_sub_id, "asaasStatus": asaas_status},
+                        after_data={"providerSubscriptionId": None},
+                    )
+                )
+            _finish("processed", f"subscription_inactivated:{clean_event_type}", restaurant_id=restaurant_id)
+            return {"status": "received", "reconciled": True, "event": clean_event_type}
+
+        if asaas_status == "ACTIVE" or clean_event_type in {"SUBSCRIPTION_CREATED", "SUBSCRIPTION_UPDATED"}:
+            sub.provider = "asaas"
+            if verified_customer and not sub.provider_customer_id:
+                sub.provider_customer_id = verified_customer
+            sub.provider_subscription_id = subscription_id
+            raw_cycle = str((verified or {}).get("cycle") or "").upper()
+            if raw_cycle == "YEARLY":
+                sub.billing_cycle = "annual"
+            elif raw_cycle == "MONTHLY":
+                sub.billing_cycle = "monthly"
+            sub.updated_at = dt.datetime.now(dt.timezone.utc)
+            db.add(
+                SuperAdminAuditLog(
+                    restaurante_id=restaurant_id,
+                    actor="webhook:asaas",
+                    action="ASAAS_WEBHOOK_SUBSCRIPTION_SYNCED",
+                    reason=f"Evento {clean_event_type} recebido do Asaas",
+                    before_data={"providerSubscriptionId": before_sub_id},
+                    after_data={"providerSubscriptionId": subscription_id, "asaasStatus": asaas_status},
+                )
+            )
+            _finish("processed", f"subscription_synced:{clean_event_type}", restaurant_id=restaurant_id)
+            return {"status": "received", "reconciled": True, "event": clean_event_type}
+
+        _finish("ignored", f"unhandled_subscription_status:{asaas_status}", restaurant_id=restaurant_id)
+        return {"status": "received", "reconciled": False, "reason": f"unhandled_subscription_status:{asaas_status}"}

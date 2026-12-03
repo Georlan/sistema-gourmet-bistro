@@ -452,6 +452,36 @@ class SaasAsaasService:
             raise SaasAsaasError("Identificador da assinatura Asaas inválido.", status_code=400)
         return self._request("DELETE", f"/subscriptions/{clean_id}")
 
+    def get_subscription(self, subscription_id: str) -> dict[str, Any]:
+        clean_id = (subscription_id or "").strip()
+        if not clean_id:
+            raise SaasAsaasError("Identificador da assinatura Asaas inválido.", status_code=400)
+        return self._request("GET", f"/subscriptions/{clean_id}")
+
+    def find_subscriptions(
+        self,
+        *,
+        customer_id: str | None = None,
+        external_reference: str | None = None,
+        limit: int = 10,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"limit": max(1, min(int(limit), 50))}
+        if customer_id:
+            params["customer"] = customer_id.strip()
+        if external_reference:
+            params["externalReference"] = external_reference.strip()
+        data = self._request("GET", "/subscriptions", params=params)
+        items = data.get("data") or []
+        return [item for item in items if isinstance(item, dict) and item.get("id")]
+
+    def list_subscription_payments(self, subscription_id: str, *, limit: int = 10) -> list[dict[str, Any]]:
+        clean_id = (subscription_id or "").strip()
+        if not clean_id:
+            raise SaasAsaasError("Identificador da assinatura Asaas inválido.", status_code=400)
+        data = self._request("GET", f"/subscriptions/{clean_id}/payments", params={"limit": max(1, min(int(limit), 50))})
+        items = data.get("data") or []
+        return [item for item in items if isinstance(item, dict) and item.get("id")]
+
     def normalize_payment(
         self,
         payment: dict[str, Any],

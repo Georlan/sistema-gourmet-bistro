@@ -17,6 +17,7 @@ from ..services.saas_asaas_billing import (
     ensure_asaas_invoice_charge,
     reconcile_asaas_invoice_status,
     reconcile_asaas_payment_event,
+    reconcile_asaas_subscription_event,
 )
 
 webhook_router = APIRouter(prefix=SAAS_ASAAS_WEBHOOK_PREFIX, tags=["SaaS Asaas Webhook"])
@@ -87,9 +88,30 @@ async def asaas_saas_billing_webhook(
 
     event_id = str(payload.get("id") or "").strip()
     event_type = str(payload.get("event") or "").strip().upper()
-    payment = payload.get("payment")
     if not event_id or not event_type:
         raise HTTPException(400, "Evento Asaas incompleto.")
+    if event_type.startswith("SUBSCRIPTION_"):
+        sub_obj = payload.get("subscription")
+        if not isinstance(sub_obj, dict):
+            sub_obj = {}
+        return reconcile_asaas_subscription_event(
+            db,
+            event_id=event_id,
+            event_type=event_type,
+            subscription_payload=sub_obj,
+            raw_event_summary={
+                "id": event_id,
+                "event": event_type,
+                "dateCreated": payload.get("dateCreated"),
+                "subscriptionId": sub_obj.get("id"),
+                "status": sub_obj.get("status"),
+                "billingType": sub_obj.get("billingType"),
+                "externalReference": sub_obj.get("externalReference"),
+                "value": sub_obj.get("value"),
+            },
+        )
+
+    payment = payload.get("payment")
     if not isinstance(payment, dict):
         payment = {}
 

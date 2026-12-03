@@ -14,10 +14,12 @@ from app.services.saas_asaas_billing import (
     ensure_asaas_invoice_charge,
     is_subscription_eligible_for_auto_billing,
     reconcile_asaas_payment_event,
+    reconcile_asaas_subscription_event,
 )
 from app.services.saas_subscription_admin import (
     emit_restaurant_eligible_invoice,
     get_restaurant_subscription_detail,
+    pull_subscription_from_asaas,
     sync_subscription_with_asaas,
     update_subscription_payer,
 )
@@ -311,5 +313,81 @@ def test_cycle_billing_type_and_recurring_guards():
                 )
             assert exc_fail_create.value.status_code == 502
             assert fake.cancelled == ["sub_old_999"]
+            db.refresh(sub)
+            assert sub.provider_subscription_id is None
+
+
+def test_bidirectional_pull_and_subscription_webhook():
+    class _BidirectionalAsaas(_FakeAsaasService):
+        def __init__(self) -> None:
+            super().__init__()
+            self.sub_record: dict = {}
+
+        def find_subscriptions(self, *, customer_id=None, external_reference=None, limit=10):
+            if self.sub_record and (
+                (external_reference and self.sub_record.get("externalReference") == external_reference)
+                or (customer_id and self.sub_record.get("customer") == customer_id)
+            ):
+                return [self.sub_record]
+            return []
+
+        def get_subscription(self, subscription_id: str):
+            if self.sub_record and self.sub_record.get("id") == subscription_id:
+                return self.sub_record
+            raise SaasAsaasError("Not found", status_code=404)
+
+    fake = _BidirectionalAsaas()
+    with SessionLocal() as db:
+        rest = Restaurante(nome="Restaurante Bidirecional QA", plano="pro", billing_mode="subscription")
+        db.add(rest)
+        db.commit()
+        db.refresh(rest)
+        rid = int(rest.id)
+
+        with tenant_session_scope(db, rid):
+            sub = SaaSSubscription(
+                restaurante_id=rid,
+                provider="asaas",
+                status="active",
+                billing_cycle="monthly",
+                payment_method_type="pix",
+                trial_started_at=dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=10),
+            )
+            db.add(sub)
+            db.commit()
+
+            fake.sub_record = {
+                "id": "sub_direct_asaas_01",
+                "customer": "cus_direct_asaas_01",
+                "externalReference": f"koma-sub-{rid}",
+                "status": "ACTIVE",
+                "cycle": "YEARLY",
+                "value": 1942.92,
+            }
+            pulled = pull_subscription_from_asaas(
+                db,
+                rid,
+                actor="superadmin",
+                reason="Puxar assinatura criada direto no Asaas",
+                asaas_service=fake,
+            )
+            assert pulled["pulled"] is True
+            assert pulled["foundSubscription"] is True
+            assert pulled["providerCustomerId"] == "cus_direct_asaas_01"
+            assert pulled["providerSubscriptionId"] == "sub_direct_asaas_01"
+            db.refresh(sub)
+            assert sub.billing_cycle == "annual"
+
+            # Webhook SUBSCRIPTION_INACTIVATED do Asaas deve limpar provider_subscription_id localmente
+            SaaSBillingWebhookEvent.__table__.create(bind=db.get_bind(), checkfirst=True)
+            fake.sub_record["status"] = "INACTIVE"
+            wh = reconcile_asaas_subscription_event(
+                db,
+                event_id="evt_sub_inact_01",
+                event_type="SUBSCRIPTION_INACTIVATED",
+                subscription_payload=fake.sub_record,
+                asaas_service=fake,
+            )
+            assert wh["reconciled"] is True
             db.refresh(sub)
             assert sub.provider_subscription_id is None
