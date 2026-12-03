@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { KomaLogo } from '../../components/KomaLogo';
 import { TabletFrame } from '../product/TabletFrame';
@@ -54,82 +54,51 @@ const HERO_BENEFITS = [
 ];
 
 export function Hero() {
-  const sectionRef = useRef<HTMLElement>(null);
   const openDemo = useLeadCapture();
   const [liveStep, setLiveStep] = useState(0);
 
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce), (max-width: 768px)').matches) return;
     const timer = window.setInterval(() => {
-      setLiveStep((current) => (current + 1) % HERO_LIVE_STEPS.length);
+      setLiveStep((current) => current + 1);
     }, 3200);
     return () => window.clearInterval(timer);
   }, []);
 
-  const activeStep = HERO_LIVE_STEPS[liveStep];
+  const activeStep = HERO_LIVE_STEPS[liveStep % HERO_LIVE_STEPS.length];
 
   return (
-    <section ref={sectionRef} className="koma-hero" aria-label="Apresentação do Kôma">
+    <section className="koma-hero" aria-label="Apresentação do Kôma">
       <div className="koma-hero-color-plane" aria-hidden="true" />
 
       <div className="koma-hero-grid">
-        <motion.div
-          className="koma-hero-content"
-          initial={{ opacity: 0, y: 24 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-        >
-          <motion.h1
-            className="koma-hero-eyebrow"
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, delay: 0.08 }}
-          >
+        <div className="koma-hero-content">
+          <h1 className="koma-hero-eyebrow">
             SISTEMA PARA RESTAURANTES
-          </motion.h1>
+          </h1>
 
           <p className="koma-hero-headline" aria-label="Venda mais. Controle a operação do restaurante.">
             <span className="koma-hero-line koma-hero-line--sm">VENDA</span>
             <span className="koma-hero-title-axis">
               <span className="koma-hero-line koma-hero-line--xl">MAIS.</span>
               <span className="koma-hero-bar-wrap" aria-hidden="true">
-                <motion.span
-                  className="koma-hero-bar"
-                  initial={{ scaleX: 0 }}
-                  animate={{ scaleX: 1 }}
-                  transition={{ duration: 0.75, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                />
+                <span className="koma-hero-bar" />
               </span>
             </span>
             <span className="koma-hero-line koma-hero-line--lg koma-hero-line--accent koma-hero-line--benefit">CONTROLE A OPERAÇÃO.</span>
           </p>
 
-          <motion.p
-            className="koma-hero-sub"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, delay: 0.45 }}
-          >
+          <p className="koma-hero-sub">
             Caixa, mesas, garçom e cozinha com cardápio digital integrado. Salão, balcão, retirada e delivery no mesmo fluxo — com 0% de comissão KÔMA por pedido online. Tarifas de pagamento de terceiros são cobradas à parte.
-          </motion.p>
+          </p>
 
-          <motion.ul
-            className="koma-hero-benefits"
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.65, delay: 0.5 }}
-          >
+          <ul className="koma-hero-benefits">
             {HERO_BENEFITS.map((benefit) => (
               <li key={benefit}><i aria-hidden="true" />{benefit}</li>
             ))}
-          </motion.ul>
+          </ul>
 
-          <motion.div
-            className="koma-hero-cta-group"
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.7, delay: 0.55 }}
-          >
+          <div className="koma-hero-cta-group">
             <button type="button" className="koma-btn koma-btn--primary" onClick={() => openDemo()}>
               Solicitar demonstração
             </button>
@@ -137,34 +106,24 @@ export function Hero() {
               <span>PLANOS A PARTIR DE</span>
               <strong><small>R$</small> {ENTRY_PRICE.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <em>/mês</em></strong>
             </div>
-          </motion.div>
+          </div>
 
-          <motion.p
-            className="koma-hero-cta-note"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.6, delay: 0.66 }}
-          >
+          <p className="koma-hero-cta-note">
             Sem compromisso. Veja se funciona para o seu restaurante.
-          </motion.p>
+          </p>
 
-          <motion.div
-            className="koma-hero-brand-signature"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.7, delay: 0.72 }}
-          >
+          <div className="koma-hero-brand-signature">
             <KomaLogo size="md" variant="dark" />
             <span>Se você está com fome, <strong>Kôma</strong></span>
-          </motion.div>
-        </motion.div>
+          </div>
+        </div>
 
         <div className="koma-hero-device-container">
           <TabletFrame view={activeStep.view} className="koma-hero-device-frame" priority />
           <motion.div
             key={activeStep.label}
             className="koma-hero-live-status"
-            initial={{ opacity: 0, x: 12, rotate: 7 }}
+            initial={liveStep > 0 && { opacity: 0, x: 12, rotate: 7 }}
             animate={{ opacity: 1, x: 0, rotate: 7 }}
             transition={{ duration: 0.42 }}
           >
@@ -175,13 +134,7 @@ export function Hero() {
         </div>
       </div>
 
-      <motion.div
-        className="koma-hero-strip"
-        role="list"
-        initial={{ opacity: 0, y: 15 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.7, delay: 0.65 }}
-      >
+      <div className="koma-hero-strip" role="list">
         {HERO_STRIP_ITEMS.map((item) => (
           <a
             key={item.num}
@@ -197,7 +150,7 @@ export function Hero() {
             </span>
           </a>
         ))}
-      </motion.div>
+      </div>
 
     </section>
   );

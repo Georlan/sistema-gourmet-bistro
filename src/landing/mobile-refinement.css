@@ -201,12 +201,6 @@
   .koma-plan-card--simple .koma-plan-billing-note { min-height: 0; font-size: 0.8rem; margin-top: 0.65rem; }
   .koma-plan-card--simple ul { margin: 1rem 0; }
   .koma-plan-card--simple li { padding-block: 0.4rem; font-size: 0.9rem; line-height: 1.5; gap: 0.5rem; }
-  .koma-plan-extra { font-size: 0.82rem; line-height: 1.5; margin-bottom: 1rem; color: #52645a; }
-  .koma-plan-card--featured .koma-plan-extra { color: #afc2b8; }
-  .koma-plan-addons { margin-bottom: 1rem; padding-top: 1rem; }
-  .koma-plan-addons dl > div { gap: 0.4rem; }
-  .koma-plan-addons dt { font-size: 0.8rem; }
-  .koma-plan-addons > p, .koma-plan-addons > .koma-plan-bundle-comparison { font-size: 0.78rem; }
   .koma-plan-savings { font-size: 0.66rem; white-space: normal; }
   .koma-plans-note { margin-top: 1.5rem; font-size: 0.8rem; line-height: 1.65; color: #526158; }
   .koma-faq-section--sales .koma-faq-list summary { min-height: 70px; padding-block: 1rem; grid-template-columns: 1.4rem minmax(0, 1fr) 1.25rem; gap: 0.6rem; }

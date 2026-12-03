@@ -60,7 +60,6 @@ export default function UnifiedOperationalEntry() {
   const [rememberBrowser, setRememberBrowser] = useState(false);
   const [checkingBrowser, setCheckingBrowser] = useState(operatorBrowserSessionEnabled && !activePortal);
   const [browserEndpointEnabled, setBrowserEndpointEnabled] = useState(false);
-  const [browserError, setBrowserError] = useState('');
   const probe = useRef<Promise<unknown> | null>(null);
 
   function acceptBrowserResume(value: unknown) {
@@ -78,14 +77,14 @@ export default function UnifiedOperationalEntry() {
     probe.current ??= operatorBrowserSessionResume();
     void probe.current.then(value => {
       if (!current) return;
-      setCheckingBrowser(false);
-      probe.current = null;
       if (value) setBrowserEndpointEnabled(true);
       if (!getPersistedOperationalPortal()) acceptBrowserResume(value);
     }).catch(() => {
-      if (current) setBrowserError('Não foi possível retomar a sessão neste navegador.');
+      // A tentativa automática é opcional. O formulário continua disponível.
     }).finally(() => {
-      if (current) setCheckingBrowser(false);
+      if (!current) return;
+      probe.current = null;
+      setCheckingBrowser(false);
     });
     return () => { current = false; };
   }, [activePortal, checkingBrowser]);
@@ -108,7 +107,7 @@ export default function UnifiedOperationalEntry() {
     const syncTheme = () => setTheme(readKomaTheme());
     window.addEventListener('storage', syncTheme);
     window.addEventListener(KOMA_THEME_CHANGED_EVENT, syncTheme);
-    // Warm the operational shell while thelogin screen is open so a deploy
+    // Warm the operational shell while the login screen is open so a deploy
     // before submitting credentials does not fail on the post-login transition.
     const warmTimer = window.setTimeout(() => {
       void loadOperationalApp().catch(() => null);
@@ -265,7 +264,7 @@ export default function UnifiedOperationalEntry() {
       theme={theme}
       username={username}
       password={password}
-      error={error || browserError}
+      error={error}
       browserRemember={browserEndpointEnabled ? { checked: rememberBrowser, set: setRememberBrowser } : undefined}
       isLoggingIn={isLoggingIn}
       restaurantOptions={restaurantOptions}

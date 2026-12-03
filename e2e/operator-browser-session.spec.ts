@@ -114,6 +114,29 @@ async function installLoginAndCashierRoutes(
 test.skip(process.env.KOMA_OPERATOR_BROWSER_TEST !== '1', 'requires explicitly isolated PG17 and edge QA');
 const support = OPERATIONAL_ORIGIN + '/ir/online_pagamentos';
 
+test('falha na retomada opcional mantém o login normal e o link de suporte', async ({ page }) => {
+  await installLoginAndCashierRoutes(page);
+  let resumeAttempts = 0;
+  await page.route(`${OPERATIONAL_ORIGIN}/api/operator-browser/resume`, async route => {
+    resumeAttempts += 1;
+    await route.abort('timedout');
+  });
+  await page.goto(support);
+
+  await expect(page.getByRole('heading', { name: 'Acesso da equipe' })).toBeVisible();
+  expect(resumeAttempts).toBe(1);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Entrar', exact: true })).toBeEnabled();
+  await expect(page.getByText('Entre com sua conta de trabalho para continuar pelo link.')).toBeVisible();
+  await expect(page).toHaveURL(support);
+  await page.getByLabel('E-mail', { exact: true }).fill('operador@example.test');
+  await page.getByLabel('Senha', { exact: true }).fill('browser-only-qa');
+  const normalLogin = page.waitForResponse(response => new URL(response.url()).pathname === '/auth/login');
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+  expect((await normalLogin).status()).toBe(200);
+  await expectPayments(page, 99001);
+});
+
 async function enter(page: Page, id: number, remember: boolean) {
   await page.getByLabel('E-mail', { exact: true }).fill(`qa-${id}@example.test`);
   await page.getByLabel('Senha', { exact: true }).fill('browser-only-qa');
