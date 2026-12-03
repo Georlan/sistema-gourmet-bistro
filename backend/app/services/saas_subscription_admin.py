@@ -36,6 +36,7 @@ from .saas_asaas_billing import (
     advance_paid_period_preserving_anchor,
     ensure_asaas_invoice_charge,
     is_subscription_eligible_for_auto_billing,
+    parse_asaas_subscription_reference,
     reconcile_asaas_invoice_status,
 )
 
@@ -1561,19 +1562,98 @@ def pull_subscription_from_asaas(
     }
 
     if asaas_sub is not None:
+        asaas_sub_id = str(asaas_sub.get("id") or "").strip() or None
+        asaas_cust_id = str(asaas_sub.get("customer") or "").strip() or None
+        asaas_ext_ref = str(asaas_sub.get("externalReference") or "").strip()
         sub_status = str(asaas_sub.get("status") or "").upper()
+        is_inactive = sub_status in {"INACTIVE", "EXPIRED"} or bool(asaas_sub.get("deleted"))
+
+        # 1. Correspondência inequívoca entre assinatura Asaas e restaurante
+        parsed_ref_rid = parse_asaas_subscription_reference(asaas_ext_ref) if asaas_ext_ref else None
+        if asaas_ext_ref and parsed_ref_rid is None:
+            raise HTTPException(
+                409,
+                f"Referência externa '{asaas_ext_ref}' da assinatura Asaas não corresponde ao padrão KÔMA deste restaurante.",
+            )
+        if parsed_ref_rid is not None and parsed_ref_rid != int(restaurant_id):
+            raise HTTPException(
+                409,
+                f"Assinatura Asaas pertence a outro restaurante (#{parsed_ref_rid}).",
+            )
+
+        # 2. Identidade do pagador / cliente
+        canonical_cust = None
+        if not asaas_ext_ref or (sub.provider_customer_id and asaas_cust_id and sub.provider_customer_id != asaas_cust_id):
+            if sub.provider_customer_id and asaas_cust_id and sub.provider_customer_id != asaas_cust_id:
+                raise HTTPException(
+                    409,
+                    "Cliente Asaas da assinatura diverge do cliente já vinculado a este restaurante.",
+                )
+            try:
+                canonical_cust = asaas.find_customer_by_external_reference(f"KOMA-TENANT-{int(restaurant_id)}")
+            except SaasAsaasError:
+                canonical_cust = None
+            if not asaas_ext_ref:
+                expected_cid = str((canonical_cust or {}).get("id") or sub.provider_customer_id or "").strip()
+                if not expected_cid or not asaas_cust_id or expected_cid != asaas_cust_id:
+                    raise HTTPException(
+                        409,
+                        "Assinatura Asaas sem externalReference KÔMA e sem correspondência inequívoca com o cliente do restaurante.",
+                    )
+
+        # 3. Impedir sobrescrita silenciosa de outra recorrência válida já vinculada
+        if (
+            sub.provider_subscription_id
+            and asaas_sub_id
+            and sub.provider_subscription_id != asaas_sub_id
+            and not is_inactive
+        ):
+            raise HTTPException(
+                409,
+                f"Este restaurante já possui outra assinatura Asaas vinculada ({sub.provider_subscription_id}). "
+                "Use 'Recriar assinatura no Asaas' ou cancele a anterior antes de vincular outra.",
+            )
+
+        # 4. Validar valor, periodicidade e condições do contrato aceito
+        raw_cycle = str(asaas_sub.get("cycle") or "").upper()
+        mapped_cycle = "annual" if raw_cycle == "YEARLY" else ("monthly" if raw_cycle == "MONTHLY" else _canonical_cycle(sub.billing_cycle))
+        if not is_inactive:
+            try:
+                resolved_price = resolve_tenant_subscription_price(
+                    db,
+                    restaurant_id,
+                    billing_cycle=mapped_cycle,
+                    subscription=sub,
+                )
+            except (ValueError, FounderPriceConflictError) as exc:
+                raise HTTPException(
+                    409,
+                    f"Não é possível vincular assinatura Asaas sem contrato/benefício válido: {exc}",
+                ) from exc
+            asaas_value_raw = asaas_sub.get("value")
+            if asaas_value_raw is not None:
+                asaas_value = Decimal(str(asaas_value_raw)).quantize(Decimal("0.01"))
+                if asaas_value != resolved_price.amount:
+                    raise HTTPException(
+                        409,
+                        f"Valor da assinatura no Asaas (R$ {asaas_value}) diverge do contrato/benefício vigente (R$ {resolved_price.amount}).",
+                    )
+
         sub.provider = "asaas"
-        sub.provider_customer_id = str(asaas_sub.get("customer") or target_cust_id or sub.provider_customer_id or "").strip() or None
-        if sub_status in {"INACTIVE", "EXPIRED"} or asaas_sub.get("deleted"):
-            sub.provider_subscription_id = None
+        sub.provider_customer_id = asaas_cust_id or target_cust_id or sub.provider_customer_id
+        if is_inactive:
+            if sub.provider_subscription_id == asaas_sub_id:
+                sub.provider_subscription_id = None
         else:
-            sub.provider_subscription_id = str(asaas_sub.get("id") or "").strip() or None
-            raw_cycle = str(asaas_sub.get("cycle") or "").upper()
-            if raw_cycle == "YEARLY":
-                sub.billing_cycle = "annual"
-            elif raw_cycle == "MONTHLY":
-                sub.billing_cycle = "monthly"
+            sub.provider_subscription_id = asaas_sub_id
+            if raw_cycle in {"YEARLY", "MONTHLY"}:
+                sub.billing_cycle = mapped_cycle
     elif target_cust_id:
+        if sub.provider_customer_id and sub.provider_customer_id != target_cust_id:
+            raise HTTPException(
+                409,
+                "Cliente Asaas informado diverge do cliente já vinculado a este restaurante.",
+            )
         sub.provider = "asaas"
         sub.provider_customer_id = target_cust_id
     else:
