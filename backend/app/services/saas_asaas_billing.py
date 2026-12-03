@@ -2030,6 +2030,9 @@ def reconcile_asaas_subscription_event(
             return {"status": "received", "reconciled": False, "reason": "stale_subscription_event"}
 
         if clean_event_type in {"SUBSCRIPTION_DELETED", "SUBSCRIPTION_INACTIVATED"} or asaas_status in {"INACTIVE", "EXPIRED"} or is_deleted:
+            if before_sub_id is None:
+                _finish("ignored", "already_unlinked_or_stale", restaurant_id=restaurant_id)
+                return {"status": "received", "reconciled": False, "reason": "already_unlinked_or_stale"}
             if sub.provider_subscription_id == subscription_id:
                 sub.provider_subscription_id = None
                 sub.updated_at = dt.datetime.now(dt.timezone.utc)
@@ -2047,15 +2050,34 @@ def reconcile_asaas_subscription_event(
             return {"status": "received", "reconciled": True, "event": clean_event_type}
 
         if asaas_status == "ACTIVE" or clean_event_type in {"SUBSCRIPTION_CREATED", "SUBSCRIPTION_UPDATED"}:
+            raw_cycle = str((verified or {}).get("cycle") or "").upper()
+            mapped_cycle = (
+                "annual"
+                if raw_cycle == "YEARLY"
+                else ("monthly" if raw_cycle == "MONTHLY" else str(sub.billing_cycle or "monthly"))
+            )
+            try:
+                resolved_price = resolve_tenant_subscription_price(
+                    db,
+                    restaurant_id,
+                    billing_cycle=mapped_cycle,
+                    subscription=sub,
+                )
+            except (ValueError, FounderPriceConflictError):
+                _finish("disputed", "contract_or_amount_mismatch", restaurant_id=restaurant_id)
+                return {"status": "received", "reconciled": False, "reason": "contract_or_amount_mismatch"}
+
+            verified_val = _money((verified or {}).get("value"))
+            if verified_val is not None and verified_val != resolved_price.amount:
+                _finish("disputed", "contract_or_amount_mismatch", restaurant_id=restaurant_id)
+                return {"status": "received", "reconciled": False, "reason": "contract_or_amount_mismatch"}
+
             sub.provider = "asaas"
             if verified_customer and not sub.provider_customer_id:
                 sub.provider_customer_id = verified_customer
             sub.provider_subscription_id = subscription_id
-            raw_cycle = str((verified or {}).get("cycle") or "").upper()
-            if raw_cycle == "YEARLY":
-                sub.billing_cycle = "annual"
-            elif raw_cycle == "MONTHLY":
-                sub.billing_cycle = "monthly"
+            if raw_cycle in {"YEARLY", "MONTHLY"}:
+                sub.billing_cycle = mapped_cycle
             sub.updated_at = dt.datetime.now(dt.timezone.utc)
             db.add(
                 SuperAdminAuditLog(
