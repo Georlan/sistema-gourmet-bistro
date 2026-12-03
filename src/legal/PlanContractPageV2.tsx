@@ -902,12 +902,12 @@ export default function PlanContractPageV2() {
           {step === 1 ? (
             <>
               <div className="koma-sub-heading"><span className="koma-sub-eyebrow">01 · PLANO E COBRANÇA</span><h1>Escolha o KÔMA certo para sua operação.</h1><p>Os três planos incluem 7 dias grátis completos após a preparação inicial do seu restaurante.</p></div>
-              <div className="koma-sub-locked-note" style={{ marginBottom: '1rem' }}>
+              <div className="koma-sub-fasttrack-banner">
                 <div>
                   <strong>Quer montar seu cardápio grátis antes de assinar o contrato?</strong>
                   <p>Entre direto em modo preparação no celular e contrate somente quando estiver pronto.</p>
                 </div>
-                <a href={`/comecar?plano=${selectedPlanId}`} className="koma-sub-primary-action" style={{ padding: '0.65rem 1rem', fontSize: '0.78rem', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                <a href={`/comecar?plano=${selectedPlanId}`} className="koma-sub-primary-action">
                   Começar sem burocracia <ArrowRight size={15} />
                 </a>
               </div>
@@ -1073,7 +1073,7 @@ export default function PlanContractPageV2() {
                       Você poderá pagar com qualquer banco ou PSP Pix.
                     </div>
                   )}
-                  {visiblePaymentCatalog?.renewalTerms && (
+                  {visiblePaymentCatalog?.renewalTerms && billingMethod !== 'pix' && (
                     <p className="koma-sub-fineprint" style={{ marginTop: '0.6rem' }}>{visiblePaymentCatalog.renewalTerms}</p>
                   )}
                   {pixQuotePending && <p role="status" className="koma-sub-locked-note">{paymentCatalogFailed

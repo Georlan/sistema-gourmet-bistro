@@ -1491,3 +1491,120 @@ def sync_subscription_with_asaas(
         "providerSubscriptionId": asaas_subscription_id,
         "detail": get_restaurant_subscription_detail(db, restaurant_id, now=now),
     }
+
+
+def pull_subscription_from_asaas(
+    db: Session,
+    restaurant_id: int,
+    *,
+    provider_customer_id: str | None = None,
+    provider_subscription_id: str | None = None,
+    actor: str,
+    reason: str,
+    now: dt.datetime | None = None,
+    asaas_service: SaasAsaasService | None = None,
+) -> dict[str, Any]:
+    """Sincroniza estado autoritativo do Asaas -> SuperAdmin sem criar barreiras operacionais."""
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    asaas = asaas_service or default_saas_asaas_service
+    clean_reason = (reason or "").strip()
+    if len(clean_reason) < 5:
+        raise HTTPException(422, "Informe um motivo auditável com pelo menos 5 caracteres.")
+
+    rest = (
+        db.query(Restaurante)
+        .filter(Restaurante.id == restaurant_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if rest is None:
+        raise HTTPException(404, f"Restaurante {restaurant_id} não encontrado.")
+
+    sub = (
+        db.query(SaaSSubscription)
+        .filter(SaaSSubscription.restaurante_id == restaurant_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if sub is None:
+        raise HTTPException(404, "Configure e salve a assinatura antes de puxar dados do Asaas.")
+    _check_no_active_mp_conflict(db, subscription=sub, invoice=None)
+
+    target_sub_id = (provider_subscription_id or sub.provider_subscription_id or "").strip() or None
+    target_cust_id = (provider_customer_id or sub.provider_customer_id or "").strip() or None
+
+    asaas_sub: dict[str, Any] | None = None
+    try:
+        if target_sub_id:
+            asaas_sub = asaas.get_subscription(target_sub_id)
+        else:
+            found_by_ref = asaas.find_subscriptions(external_reference=f"koma-sub-{restaurant_id}", limit=5)
+            if found_by_ref:
+                asaas_sub = found_by_ref[0]
+            else:
+                if not target_cust_id:
+                    cust = asaas.find_customer_by_external_reference(f"KOMA-TENANT-{int(restaurant_id)}")
+                    if cust and cust.get("id"):
+                        target_cust_id = str(cust["id"]).strip()
+                if target_cust_id:
+                    found_by_cust = asaas.find_subscriptions(customer_id=target_cust_id, limit=10)
+                    active_match = [s for s in found_by_cust if str(s.get("status") or "").upper() == "ACTIVE"]
+                    asaas_sub = active_match[0] if active_match else (found_by_cust[0] if found_by_cust else None)
+    except SaasAsaasError as exc:
+        raise HTTPException(502, f"Falha ao consultar assinatura no Asaas: {exc}") from exc
+
+    before_snapshot = {
+        "provider": sub.provider,
+        "providerCustomerId": sub.provider_customer_id,
+        "providerSubscriptionId": sub.provider_subscription_id,
+        "billingCycle": sub.billing_cycle,
+    }
+
+    if asaas_sub is not None:
+        sub_status = str(asaas_sub.get("status") or "").upper()
+        sub.provider = "asaas"
+        sub.provider_customer_id = str(asaas_sub.get("customer") or target_cust_id or sub.provider_customer_id or "").strip() or None
+        if sub_status in {"INACTIVE", "EXPIRED"} or asaas_sub.get("deleted"):
+            sub.provider_subscription_id = None
+        else:
+            sub.provider_subscription_id = str(asaas_sub.get("id") or "").strip() or None
+            raw_cycle = str(asaas_sub.get("cycle") or "").upper()
+            if raw_cycle == "YEARLY":
+                sub.billing_cycle = "annual"
+            elif raw_cycle == "MONTHLY":
+                sub.billing_cycle = "monthly"
+    elif target_cust_id:
+        sub.provider = "asaas"
+        sub.provider_customer_id = target_cust_id
+    else:
+        raise HTTPException(
+            404,
+            "Nenhum cliente ou assinatura correspondente encontrado no Asaas para este restaurante.",
+        )
+
+    sub.updated_at = now
+    db.add(
+        SuperAdminAuditLog(
+            restaurante_id=restaurant_id,
+            actor=actor,
+            action="SUPERADMIN_SUBSCRIPTION_PULL_ASAAS",
+            reason=clean_reason,
+            before_data=before_snapshot,
+            after_data={
+                "provider": sub.provider,
+                "providerCustomerId": sub.provider_customer_id,
+                "providerSubscriptionId": sub.provider_subscription_id,
+                "billingCycle": sub.billing_cycle,
+                "asaasStatus": asaas_sub.get("status") if asaas_sub else None,
+            },
+        )
+    )
+    db.commit()
+    return {
+        "pulled": True,
+        "foundSubscription": asaas_sub is not None,
+        "providerCustomerId": sub.provider_customer_id,
+        "providerSubscriptionId": sub.provider_subscription_id,
+        "asaasStatus": asaas_sub.get("status") if asaas_sub else None,
+        "detail": get_restaurant_subscription_detail(db, restaurant_id, now=now),
+    }

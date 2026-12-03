@@ -574,6 +574,45 @@ export function SuperAdminSubscriptionManagerModal({
     }
   };
 
+  const pullFromAsaas = async () => {
+    const effectiveReason = reason.trim().length >= 5
+      ? reason.trim()
+      : 'Sincronização bidirecional Asaas -> SuperAdmin';
+    setBusy(true);
+    setError('');
+    setFeedback('');
+    try {
+      const res = await superAdminFetch(
+        `/api/super-admin/billing/restaurants/${encodeURIComponent(String(restaurantId))}/subscription/pull-asaas`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            reason: effectiveReason,
+          }),
+        },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.detail || 'Falha ao puxar estado do Asaas.');
+      if (data?.detail) {
+        setDetail(data.detail);
+        hydrateForm(data.detail);
+      } else {
+        await loadDetail();
+      }
+      setFeedback(
+        data?.foundSubscription
+          ? `Assinatura puxada do Asaas (${data?.providerSubscriptionId || 'inativa'}) com sucesso.`
+          : `Cliente puxado do Asaas (${data?.providerCustomerId || 'vinculado'}).`,
+      );
+      onUpdated?.();
+    } catch (err) {
+      setError(superAdminErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const syncAsaas = async (createRecurring: boolean, replaceExisting = false) => {
     const effectiveReason = reason.trim().length >= 5
       ? reason.trim()
@@ -823,6 +862,14 @@ export function SuperAdminSubscriptionManagerModal({
                       Recriar assinatura no Asaas
                     </button>
                   )}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void pullFromAsaas()}
+                    className="sa-btn-secondary min-h-9 px-3 text-xs cursor-pointer"
+                  >
+                    Puxar estado do Asaas
+                  </button>
                 </div>
               )}
             </div>
