@@ -109,11 +109,11 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
         }
         const data = await response.json();
         if (generation !== requestGeneration.current) return;
-        const total = Number(data?.total_unread);
-        if (!Number.isFinite(total) || total < 0) {
+        const total = data?.total_unread;
+        if (!Number.isSafeInteger(total) || total < 0) {
           throw new Error('Unread count returned an invalid payload.');
         }
-        setChatUnreadCount(Math.floor(total));
+        setChatUnreadCount(total);
         setChatUnreadStatus('healthy');
       } catch (error) {
         if (generation !== requestGeneration.current) return;
