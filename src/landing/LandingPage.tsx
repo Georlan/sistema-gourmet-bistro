@@ -24,7 +24,7 @@ function AngleDivider({ variant }: { variant: DividerVariant }) {
   return <div className={`koma-angle-divider koma-angle-divider--${variant}`} aria-hidden="true" />;
 }
 
-export default function LandingPage() {
+export default function LandingPage({ prerendered = false }: { prerendered?: boolean }) {
   useEffect(() => {
     document.title = LANDING_SEO.title;
     trackAnalyticsEvent('landing_viewed', { traffic_source: currentLandingTrafficSource() });
@@ -71,11 +71,24 @@ export default function LandingPage() {
     document.getElementById(structuredData.id)?.remove();
     document.head.appendChild(structuredData);
 
-    if (!window.location.hash) window.scrollTo(0, 0);
-    else requestAnimationFrame(() => document.getElementById(window.location.hash.slice(1))?.scrollIntoView());
+    // The browser already positioned the pre-rendered document. A second
+    // scroll here can move a link while the visitor is clicking it.
+    let anchorFrame: number | undefined;
+    if (!prerendered) {
+      if (window.location.hash) {
+        anchorFrame = requestAnimationFrame(() =>
+          document.getElementById(window.location.hash.slice(1))?.scrollIntoView(),
+        );
+      } else {
+        window.scrollTo(0, 0);
+      }
+    }
 
-    return () => structuredData.remove();
-  }, []);
+    return () => {
+      if (anchorFrame !== undefined) cancelAnimationFrame(anchorFrame);
+      structuredData.remove();
+    };
+  }, [prerendered]);
 
   return (
     <div className="koma-landing">

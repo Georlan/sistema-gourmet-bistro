@@ -3,15 +3,16 @@
  * the pre-rendered landing. Operational hosts still use src/main.tsx.
  */
 import React from 'react';
-import ReactDOM from 'react-dom/client';
-import { AnalyticsProvider, initAnalytics } from '../analytics';
+import { hydrateRoot } from 'react-dom/client';
+import { initAnalytics } from '../analytics/posthog';
 import LandingPage from './LandingPage';
 import './public-base.css';
 
 void initAnalytics();
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
+hydrateRoot(
+  document.getElementById('root')!,
   <React.StrictMode>
-    <AnalyticsProvider><LandingPage /></AnalyticsProvider>
+    <LandingPage prerendered />
   </React.StrictMode>,
 );
