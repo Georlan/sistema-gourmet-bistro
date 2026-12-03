@@ -76,6 +76,17 @@ def parse_asaas_invoice_reference(reference: str | None) -> tuple[int, str] | No
     return int(match.group(1)), match.group(2).lower()
 
 
+_ASAAS_SUB_REF_RE = re.compile(r"^koma-sub-(\d+)$", re.IGNORECASE)
+
+
+def parse_asaas_subscription_reference(reference: str | None) -> int | None:
+    clean = (reference or "").strip()
+    match = _ASAAS_SUB_REF_RE.fullmatch(clean)
+    if not match:
+        return None
+    return int(match.group(1))
+
+
 def _money(value: object) -> Decimal | None:
     if value is None or value == "":
         return None
@@ -1159,11 +1170,15 @@ def reconcile_asaas_payment_event(
     inbox.provider_customer_id = str(verified.get("customer") or inbox.provider_customer_id or "")[:100] or None
 
     parsed_ref = parse_asaas_invoice_reference(external_ref)
-    if parsed_ref is None:
+    recurring_restaurant_id = parse_asaas_subscription_reference(external_ref) if parsed_ref is None else None
+    verified_subscription_id = str(verified.get("subscription") or "").strip()
+
+    if parsed_ref is None and (recurring_restaurant_id is None or not verified_subscription_id):
         _finish_event("ignored", "foreign_external_reference")
         return {"status": "received", "reconciled": False, "reason": "foreign_external_reference"}
 
-    restaurant_id, invoice_id = parsed_ref
+    restaurant_id = parsed_ref[0] if parsed_ref is not None else int(recurring_restaurant_id)
+    invoice_id = parsed_ref[1] if parsed_ref is not None else None
 
     # Switching tenant opens a fresh transaction. Make delivery durable first;
     # a concurrent redelivery can finish a received row left by a stopped worker.
@@ -1187,16 +1202,62 @@ def reconcile_asaas_payment_event(
             .populate_existing()
             .one_or_none()
         )
-        invoice = (
-            db.query(DirectPixFeeInvoice)
-            .filter(
-                DirectPixFeeInvoice.restaurante_id == restaurant_id,
-                DirectPixFeeInvoice.id == invoice_id,
+        invoice = None
+        if invoice_id is not None:
+            invoice = (
+                db.query(DirectPixFeeInvoice)
+                .filter(
+                    DirectPixFeeInvoice.restaurante_id == restaurant_id,
+                    DirectPixFeeInvoice.id == invoice_id,
+                )
+                .with_for_update()
+                .populate_existing()
+                .one_or_none()
             )
-            .with_for_update()
-            .populate_existing()
-            .one_or_none()
-        )
+        elif subscription is not None and subscription.provider == "asaas" and subscription.provider_subscription_id == verified_subscription_id:
+            invoice = (
+                db.query(DirectPixFeeInvoice)
+                .filter(
+                    DirectPixFeeInvoice.restaurante_id == restaurant_id,
+                    DirectPixFeeInvoice.provider_payment_id == payment_id,
+                )
+                .with_for_update()
+                .populate_existing()
+                .one_or_none()
+            )
+            if invoice is None:
+                due_raw = str(verified.get("dueDate") or "").strip()
+                period_str = due_raw[:7] if len(due_raw) >= 7 and due_raw[4] == "-" else dt.datetime.now(dt.timezone.utc).strftime("%Y-%m")
+                due_dt = (
+                    dt.datetime.fromisoformat(f"{due_raw[:10]}T23:59:59+00:00")
+                    if len(due_raw) >= 10
+                    else dt.datetime.now(dt.timezone.utc)
+                )
+                resolved_price = resolve_tenant_subscription_price(
+                    db,
+                    restaurant_id,
+                    billing_cycle=str(subscription.billing_cycle or "monthly"),
+                    subscription=subscription,
+                )
+                invoice = DirectPixFeeInvoice(
+                    id=str(uuid.uuid4()),
+                    restaurante_id=restaurant_id,
+                    period=period_str,
+                    fees=Decimal("0.00"),
+                    subscription_amount=Decimal(str(resolved_price.amount)).quantize(_MONEY_QUANTUM),
+                    status="open",
+                    provider="asaas",
+                    external_reference=external_ref,
+                    provider_payment_id=payment_id,
+                    provider_customer_id=str(verified.get("customer") or subscription.provider_customer_id or "").strip() or None,
+                    provider_status=str(verified.get("status") or "").upper() or None,
+                    hosted_invoice_url=str(verified.get("invoiceUrl") or "").strip() or None,
+                    due_at=due_dt,
+                    subscription_due_at=due_dt,
+                )
+                db.add(invoice)
+                db.flush()
+                inbox.invoice_id = invoice.id
         if invoice is None or subscription is None:
             _finish_event("ignored", "invoice_or_subscription_not_found", restaurant_id=restaurant_id, invoice_id=invoice_id)
             return {"status": "received", "reconciled": False, "reason": "invoice_or_subscription_not_found"}

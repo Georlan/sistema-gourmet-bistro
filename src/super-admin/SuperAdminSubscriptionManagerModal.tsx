@@ -574,11 +574,13 @@ export function SuperAdminSubscriptionManagerModal({
     }
   };
 
-  const syncAsaas = async (createRecurring: boolean) => {
+  const syncAsaas = async (createRecurring: boolean, replaceExisting = false) => {
     const effectiveReason = reason.trim().length >= 5
       ? reason.trim()
       : createRecurring
-        ? 'Criação/sincronização de assinatura recorrente Asaas via Central'
+        ? replaceExisting
+          ? 'Atualização/substituição de assinatura recorrente Asaas via Central'
+          : 'Criação/sincronização de assinatura recorrente Asaas via Central'
         : 'Sincronização de cliente Asaas via Central';
     setBusy(true);
     setError('');
@@ -591,7 +593,7 @@ export function SuperAdminSubscriptionManagerModal({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             create_recurring_subscription: createRecurring,
-            replace_existing_subscription: false,
+            replace_existing_subscription: replaceExisting,
             reason: effectiveReason,
           }),
         },
@@ -806,11 +808,21 @@ export function SuperAdminSubscriptionManagerModal({
                   <button
                     type="button"
                     disabled={busy || !detail.payerReadiness.hasEmail || !detail.payerReadiness.hasTaxId}
-                    onClick={() => void syncAsaas(true)}
+                    onClick={() => void syncAsaas(true, false)}
                     className="sa-btn-primary min-h-9 px-3 text-xs cursor-pointer"
                   >
                     {sub?.providerSubscriptionId ? 'Assinatura recorrente Asaas vinculada' : 'Ativar assinatura recorrente no Asaas'}
                   </button>
+                  {sub?.providerSubscriptionId && (
+                    <button
+                      type="button"
+                      disabled={busy || !detail.payerReadiness.hasEmail || !detail.payerReadiness.hasTaxId}
+                      onClick={() => void syncAsaas(true, true)}
+                      className="sa-btn-secondary min-h-9 px-3 text-xs cursor-pointer"
+                    >
+                      Recriar assinatura no Asaas
+                    </button>
+                  )}
                 </div>
               )}
             </div>
