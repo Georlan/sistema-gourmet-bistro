@@ -95,9 +95,9 @@ jobs:
       - name: Prepare pinned Billing source and disposable PostgreSQL 17
         run: |
           git init -q "$RUNNER_TEMP/koma"
-          git -C "$RUNNER_TEMP/koma" fetch --depth=1 https://github.com/Georlan/sistema-gourmet-bistro.git 2e4e86cc48ae9cc1f1f94caf71a8473e59ea2c02
+          git -C "$RUNNER_TEMP/koma" fetch --depth=1 https://github.com/Georlan/sistema-gourmet-bistro.git 8e5d28e544e6815be93836cdd41adb60da533f19
           git -C "$RUNNER_TEMP/koma" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/koma" rev-parse HEAD)" = 2e4e86cc48ae9cc1f1f94caf71a8473e59ea2c02
+          test "$(git -C "$RUNNER_TEMP/koma" rev-parse HEAD)" = 8e5d28e544e6815be93836cdd41adb60da533f19
           docker run --rm -d --name koma-v55-test-db \
             -e POSTGRES_PASSWORD=disposable-admin -e POSTGRES_DB=koma_v55_test \
             -p 127.0.0.1:55484:5432 postgres:17 >/dev/null
@@ -386,7 +386,7 @@ jobs:
               checkpoint_path = os.path.join(os.environ["RUNNER_TEMP"], "billing-v55-qa-checkpoint.json")
               checkpoint_data = {
                   "run_id": os.environ.get("GITHUB_RUN_ID"),
-                  "pinned_sha": "2e4e86cc48ae9cc1f1f94caf71a8473e59ea2c02",
+                  "pinned_sha": "8e5d28e544e6815be93836cdd41adb60da533f19",
                   "tenant_id": tenant,
                   "invoice_id": invoice_id,
                   "payment_id": payment_id,
@@ -707,28 +707,45 @@ jobs:
                   tunnel_env = {"PATH": os.environ["PATH"], "HOME": root}
                   @contextlib.contextmanager
                   def verified_tunnel():
-                      for attempt in range(1, 4):
-                          path = scratch.joinpath(f"tunnel-{attempt}.log")
-                          with path.open("w+") as log, process(
-                              [os.environ["RUNNER_TEMP"] + "/cloudflared", "--no-autoupdate", "tunnel",
-                               "--protocol", "http2", "--url", origin],
-                              env=tunnel_env, stdout=log, stderr=log,
-                          ) as tunnel:
+                      providers = [
+                          (
+                              "cloudflared",
+                              [os.environ["RUNNER_TEMP"] + "/cloudflared", "--no-autoupdate", "tunnel", "--protocol", "http2", "--url", origin],
+                              r"https://[a-z0-9-]+\.trycloudflare\.com",
+                              35,
+                          ),
+                          (
+                              "localhost.run",
+                              ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", "-R", "80:127.0.0.1:8966", "nokey@localhost.run"],
+                              r"https://[a-z0-9-]+\.lhr\.life",
+                              35,
+                          ),
+                          (
+                              "localhost.run-retry",
+                              ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", "-R", "80:127.0.0.1:8966", "nokey@localhost.run"],
+                              r"https://[a-z0-9-]+\.lhr\.life",
+                              35,
+                          ),
+                      ]
+                      for idx, (label, cmd, pattern, wait_s) in enumerate(providers, start=1):
+                          path = scratch.joinpath(f"tunnel-{idx}-{label}.log")
+                          with path.open("w+") as log, process(cmd, env=tunnel_env, stdout=log, stderr=log) as tunnel:
                               last_code = 0
                               last_host = False
-                              deadline = time.monotonic() + 65
+                              deadline = time.monotonic() + wait_s
                               while time.monotonic() < deadline and tunnel.poll() is None:
-                                  match = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", path.read_text())
+                                  match = re.search(pattern, path.read_text())
                                   if match:
                                       last_host = True
                                       public_origin = match.group()
                                       url = public_origin + SAAS_ASAAS_WEBHOOK_PATH
                                       last_code = status(url, payload=b"{}")
                                       if last_code == 401:
+                                          print(f"Callback tunnel ready via {label}.", flush=True)
                                           yield public_origin, url
                                           return
                                   time.sleep(2)
-                              print(f"Callback tunnel attempt {attempt}: hostname={last_host}, last_http={last_code}, exit={tunnel.poll()}.", flush=True)
+                              print(f"Callback tunnel attempt {idx} ({label}): hostname={last_host}, last_http={last_code}, exit={tunnel.poll()}.", flush=True)
                       raise SystemExit("The public callback did not become reachable before any Sandbox write.")
           
                   with verified_tunnel() as (public_origin, url):
