@@ -33,7 +33,7 @@ for (const scenario of cases) {
       const data = route.request().postDataJSON();
       expect(data.plan).toBe(scenario.plan);
       expect(data.billing_cycle).toBe(scenario.cycle);
-      expect(data.legal_version).toBe('3.7');
+      expect(data.legal_version).toBe('3.8');
       expect(data.email).toBe('ana@example.com');
       acceptanceSeen = true;
       await route.fulfill({ status: 201, json: { receipt: {
@@ -45,7 +45,7 @@ for (const scenario of cases) {
           billingAmount: scenario.amount,
           marketplaceRate: '0.000000',
         },
-        documents: { version: '3.7' },
+        documents: { version: '3.8' },
       } } });
     });
     await page.route(`**/api/contracts/${protocol}/billing/status`, route => route.fulfill({
@@ -130,7 +130,7 @@ test('novo frontend preserva checkout de cartão do backend publicado sem marcad
   await page.route('**/api/contracts/accept', route => route.fulfill({
     status: 201, json: { receipt: { protocol, commercial: {
       plan: 'pocket', billingCycle: 'mensal', fixedMonthlyPrice: '99.90', billingAmount: '99.90', marketplaceRate: '0.000000',
-    }, documents: { version: '3.7' } } },
+    }, documents: { version: '3.8' } } },
   }));
   await page.route('**/api/contracts/*/billing/status', route => route.fulfill({
     json: { billingStatus: 'pending', isActivated: false },
