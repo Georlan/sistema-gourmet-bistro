@@ -710,42 +710,40 @@ jobs:
                       providers = [
                           (
                               "cloudflared",
-                              [os.environ["RUNNER_TEMP"] + "/cloudflared", "--no-autoupdate", "tunnel", "--protocol", "http2", "--url", origin],
+                              [os.environ["RUNNER_TEMP"] + "/cloudflared", "--no-autoupdate", "tunnel", "--protocol", "http2", "--edge-ip-version", "4", "--url", origin],
                               r"https://[a-z0-9-]+\.trycloudflare\.com",
-                              35,
+                              75,
                           ),
                           (
-                              "localhost.run",
-                              ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", "-R", "80:127.0.0.1:8966", "nokey@localhost.run"],
-                              r"https://[a-z0-9-]+\.lhr\.life",
-                              35,
-                          ),
-                          (
-                              "localhost.run-retry",
-                              ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "ServerAliveInterval=15", "-o", "ConnectTimeout=10", "-R", "80:127.0.0.1:8966", "nokey@localhost.run"],
-                              r"https://[a-z0-9-]+\.lhr\.life",
-                              35,
+                              "cloudflared-quic",
+                              [os.environ["RUNNER_TEMP"] + "/cloudflared", "--no-autoupdate", "tunnel", "--edge-ip-version", "4", "--url", origin],
+                              r"https://[a-z0-9-]+\.trycloudflare\.com",
+                              75,
                           ),
                       ]
                       for idx, (label, cmd, pattern, wait_s) in enumerate(providers, start=1):
                           path = scratch.joinpath(f"tunnel-{idx}-{label}.log")
                           with path.open("w+") as log, process(cmd, env=tunnel_env, stdout=log, stderr=log) as tunnel:
                               last_code = 0
-                              last_host = False
+                              public_origin = None
                               deadline = time.monotonic() + wait_s
                               while time.monotonic() < deadline and tunnel.poll() is None:
-                                  match = re.search(pattern, path.read_text())
-                                  if match:
-                                      last_host = True
-                                      public_origin = match.group()
+                                  if public_origin is None:
+                                      match = re.search(pattern, path.read_text())
+                                      if match:
+                                          public_origin = match.group()
+                                          # Avoid negative NXDOMAIN caching before edge DNS propagates
+                                          time.sleep(8)
+                                  if public_origin is not None:
+                                      subprocess.run(["sudo", "-n", "resolvectl", "flush-caches"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                                       url = public_origin + SAAS_ASAAS_WEBHOOK_PATH
                                       last_code = status(url, payload=b"{}")
                                       if last_code == 401:
                                           print(f"Callback tunnel ready via {label}.", flush=True)
                                           yield public_origin, url
                                           return
-                                  time.sleep(2)
-                              print(f"Callback tunnel attempt {idx} ({label}): hostname={last_host}, last_http={last_code}, exit={tunnel.poll()}.", flush=True)
+                                  time.sleep(3)
+                              print(f"Callback tunnel attempt {idx} ({label}): hostname={public_origin is not None}, last_http={last_code}, exit={tunnel.poll()}.", flush=True)
                       raise SystemExit("The public callback did not become reachable before any Sandbox write.")
           
                   with verified_tunnel() as (public_origin, url):
