@@ -98,7 +98,10 @@ function StoreSwitchDialog({ sourceToken, onClose }: { sourceToken: string; onCl
       {busy && <p role="status" className="py-3 text-sm text-koma-secondary">Consultando unidades autorizadas…</p>}
       {!busy && !index && <button type="button" onClick={() => setRetry(value => value + 1)} className="min-h-11 w-full rounded-xl border border-koma-border px-4 py-3 text-sm font-bold">Tentar novamente</button>}
       {index && !candidate && !busy && <div className="space-y-4">
-        <div className="rounded-xl border border-koma-border bg-koma-panel p-3"><span className="text-xs text-koma-secondary">Loja atual</span><p className="mt-1 font-bold">{index.current.nome}</p></div>
+        <div className="rounded-xl border border-koma-border bg-koma-panel p-3">
+          <span className="text-xs text-koma-secondary">Loja atual · ID {index.current.id}</span>
+          <p className="mt-1 font-bold">{index.current.nome}</p>
+        </div>
         {!index.network ? <div>
           <p className="text-sm font-bold">Loja independente</p>
           <p className="mt-2 text-sm text-koma-secondary">Esta loja ainda não está vinculada a uma rede. Para operar outras unidades, solicite ao suporte KÔMA o cadastro da rede e dos seus acessos.</p>
@@ -113,7 +116,7 @@ function StoreSwitchDialog({ sourceToken, onClose }: { sourceToken: string; onCl
       {candidate && !busy && <div className="space-y-4">
         <p className="text-sm font-semibold">Entrar em {destination?.nome || 'outra unidade'}?</p>
         <p className="text-xs text-koma-secondary">O painel será recarregado. Alterações não salvas serão descartadas. O caixa da loja atual continuará como está.</p>
-        <button type="button" data-confirm-store onClick={confirm} className="min-h-11 w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white">Confirmar troca</button>
+        <button type="button" data-confirm-store onClick={confirm} className="min-h-11 w-full rounded-xl bg-[var(--koma-action-bg)] px-4 py-3 text-sm font-bold text-[var(--koma-action-text)] hover:bg-[var(--koma-action-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]">Confirmar troca</button>
         <button type="button" onClick={() => setCandidate(null)} className="min-h-11 w-full rounded-xl border border-koma-border px-4 py-3 text-sm font-bold">Voltar às unidades</button>
       </div>}
     </div>

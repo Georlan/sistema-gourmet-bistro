@@ -69,6 +69,33 @@ for (const theme of ['dark', 'light'] as const) {
   });
 }
 
+test('Sacola mantém o contraste no primeiro quadro do tema claro', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openMenu(page);
+  const colorPair = await page.locator('#koma-artistic-canvas').evaluate(async canvas => {
+    const bag = canvas.querySelector('#mobile-nav-cart')!;
+    const toggle = canvas.querySelector<HTMLButtonElement>('button[aria-label="Mudar para modo claro"]')!;
+    return new Promise<{ text: string; background: string }>(resolve => {
+      const observer = new MutationObserver(() => {
+        if (canvas.getAttribute('data-koma-theme') !== 'light') return;
+        observer.disconnect();
+        const style = getComputedStyle(bag);
+        resolve({ text: style.color, background: style.backgroundColor });
+      });
+      observer.observe(canvas, { attributes: true, attributeFilter: ['data-koma-theme'] });
+      void getComputedStyle(bag).color;
+      toggle.click();
+    });
+  });
+  const settled = await page.locator('#mobile-nav-cart').evaluate(async bag => {
+    await Promise.all(bag.getAnimations().map(animation => animation.finished));
+    const style = getComputedStyle(bag);
+    return { text: style.color, background: style.backgroundColor };
+  });
+  expect(colorPair).toEqual(settled);
+  expect(await contrast(page.locator('#mobile-nav-cart'))).toBeGreaterThanOrEqual(4.5);
+});
+
 for (const theme of ['dark', 'light'] as const) test(`modal contém foco visível em ${theme}; Escape devolve ao acionador`, async ({ page }) => {
   await openMenu(page, theme);
   const trigger = page.locator('#product-card-101').getByRole('button', { name: /ver detalhes/ });

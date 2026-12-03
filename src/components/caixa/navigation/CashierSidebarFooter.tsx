@@ -8,10 +8,7 @@ import './cashierLowHeight.css';
 import './cashierSidebarFooter.css';
 import './cashierCompactLayout.css';
 
-type Props = Pick<
-  CashierSidebarProps,
-  'changeFontSize' | 'fontSize' | 'setTheme' | 'theme' | 'activeWaiterNome' | 'restaurantName' | 'restaurantLogo'
-> & { mobile?: boolean; onRestaurantClick?: () => void };
+type Props = Pick<CashierSidebarProps, 'restaurantName' | 'restaurantLogo'> & { onRestaurantClick: () => void };
 
 /**
  * Rodapé operacional da navegação.

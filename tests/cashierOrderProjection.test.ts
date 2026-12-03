@@ -3,7 +3,6 @@ import test from 'node:test';
 import type { Order, OrderItem, Table } from '../src/types';
 import { deriveFinancialState, deriveProductionState } from '../src/domain/operationalState';
 import {
-  formatCashierOldestAge,
   getLatestCashierCardKey,
   getCashierHumanOrderNumber,
   getCashierOrderSlaData,
@@ -211,9 +210,6 @@ test('SLA usa relógio explícito e preserva limiares, formatos e precedência d
   assert.equal(tableFirst.label, '1h 5m');
   assert.equal(tableFirst.minutes, 65);
   assert.equal(getCashierOrderSlaData({ timestamp: NOW - 3000 * 60_000 }, NOW).label, '2d 2h');
-  assert.equal(formatCashierOldestAge(['invalid', NOW - 61 * 60_000, NOW - 60_000], NOW), '1h 1min');
-  assert.equal(formatCashierOldestAge([Date.UTC(2019, 0, 1)], NOW), '—');
-  assert.equal(formatCashierOldestAge([NOW], NOW), 'Agora');
 });
 
 test('projections não mutam entrada e relógio supre timestamp ausente de forma determinística', () => {
@@ -238,7 +234,6 @@ test('relógio global não é consultado por projections; fallback capturado con
     const card = slices([order]).tableOrdersInProduction[0];
     assert.equal(getCashierOrderSlaData(card, NOW + 60_000).label, '1 MIN');
     assert.equal(projectCashierSalonTables([TABLE], [order], [], NOW)[0].isOccupied, true);
-    assert.equal(formatCashierOldestAge([NOW - 60_000], NOW), '1 min');
   } finally {
     Date.now = originalNow;
   }

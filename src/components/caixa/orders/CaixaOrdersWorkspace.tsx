@@ -12,7 +12,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { AlertTriangle, Bell, Check, CheckCircle2, Clock, MapPin, Search, Smartphone } from 'lucide-react';
 import type { OrderItem } from '../../../types';
-import { OperationalBanner } from '../../shared/OperationalBanner';
 import { trapOverlayTab } from '../../shared/trapOverlayTab';
 import { normalizeOperationalTimestamp } from '../../../domain/operationalTime';
 import {
@@ -22,7 +21,7 @@ import {
   getDigitalOrderActionCapability,
   getLatestCashierCardKey,
 } from '../../../domain/cashierOrderProjection';
-import { formatCompactCurrency, formatCurrency, operationalOriginLabel } from '../cashierPresentation';
+import { formatCurrency, operationalOriginLabel } from '../cashierPresentation';
 import type { CashierTableCard, DeliveryOrderView, OrdersStage, PendingCashPayment, PendingCashPaymentCard } from './cashierWorkspaceTypes';
 import { DigitalReceiptAction } from '../digital-receipt/DigitalReceiptAction';
 import { getDigitalOrderAssociation, getDigitalOrderCustomerLabel, getDigitalOrderFulfillmentLabel, getDigitalOrderPaymentSummary, getDigitalOrderSourceLabel, getDigitalOrderTableBlockLabel, getDigitalOrderVisualKind } from './digitalOrderPresentation';
@@ -37,11 +36,6 @@ export interface CaixaOrdersWorkspaceProps {
   };
   readonly queueNotices?: React.ReactNode;
   readonly pendingCashPayments: readonly PendingCashPaymentCard[];
-  readonly insights: {
-    readonly oldestOrder: string;
-    readonly openValue: number;
-    readonly actionMetric: { readonly label: string; readonly value: number; readonly needsAttention: boolean };
-  };
   readonly search: { readonly query: string; readonly onChange: (query: string) => void };
   readonly acceptance: {
     readonly orders: readonly DeliveryOrderView[];
@@ -295,7 +289,7 @@ export function CaixaOrdersWorkspace(props: CaixaOrdersWorkspaceProps) {
 
 /** Stateless rendering boundary; callbacks remain owned by CaixaPanel. */
 export function CaixaOrdersWorkspaceView({
-  pixConferenceTrigger, columns, pendingCashPayments: pagamentosPendentes, insights: operationalOrderInsights,
+  pixConferenceTrigger, columns, pendingCashPayments: pagamentosPendentes,
   search, acceptance, navigation, couriers, actions, isLoading, now: nowTimestamp,
   queueNotices, hasPrinting = true, hasLocalServiceWork, restaurantConfig, onToast, arrivals = new Set<string>(), orderLanes,
 }: CaixaOrdersWorkspaceProps & { arrivals?: ReadonlySet<string>; orderLanes?: ReturnType<typeof buildOrderLanes> }) {
@@ -905,22 +899,7 @@ export function CaixaOrdersWorkspaceView({
 
   return (
     <div className={"orders-workspace flex flex-col gap-4"}>
-      <OperationalBanner
-        id="orders-heading"
-        eyebrow="OPERAÇÃO"
-        title="Pedidos"
-        accent="por atendimento"
-        description="Clique no card para ver o pedido e escolher a próxima ação."
-        metrics={[
-          { label: 'pedido mais antigo', value: operationalOrderInsights.oldestOrder },
-          { label: 'valor em aberto', value: formatCompactCurrency(operationalOrderInsights.openValue) },
-          {
-            label: operationalOrderInsights.actionMetric.label,
-            value: operationalOrderInsights.actionMetric.value,
-            valueClassName: operationalOrderInsights.actionMetric.needsAttention ? 'text-amber-600 dark:text-amber-300' : 'text-emerald-600 dark:text-emerald-300',
-          },
-        ]}
-      />
+      <h1 id="orders-heading" className="sr-only">Pedidos</h1>
       {/* ALERTA DE PAGAMENTO PENDENTE EM DINHEIRO (GARÇOM) */}
       {pagamentosPendentes.length > 0 && (
         <div className={"orders-cash-pending bg-koma-card p-4 rounded-2xl space-y-3"}>
@@ -942,9 +921,9 @@ export function CaixaOrdersWorkspaceView({
                     <button
                       type="button"
                       onClick={() => actions.confirmCashPayment(pag)}
-                      className={"px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[9px] uppercase tracking-wider transition-all cursor-pointer"}
+                      className="orders-cash-pending__confirm px-3 py-1.5 rounded-lg text-xs font-bold"
                     >
-                      Confirmar Recebimento
+                      Confirmar recebimento
                     </button>
                     <button
                       type="button"
@@ -974,18 +953,33 @@ export function CaixaOrdersWorkspaceView({
           ))}
         </div>
         <div className="orders-mobile-stages orders-lane-filters" style={{ gridTemplateColumns: `repeat(${ordersStages.length}, minmax(0, 1fr))` }} role="tablist" aria-label="Filas de atendimento">
-          {ordersStages.map(stage => (
+          {ordersStages.map((stage, index) => (
             <button
               key={stage.id}
               type="button"
               role="tab"
+              aria-label={`${stage.label} ${stage.count}`}
               aria-selected={effectiveMobileOrdersStage === stage.id}
+              tabIndex={effectiveMobileOrdersStage === stage.id ? 0 : -1}
               onClick={() => setMobileOrdersStage(stage.id)}
+              onKeyDown={(event) => {
+                let next: number;
+                switch (event.key) {
+                  case 'ArrowLeft': next = (index + ordersStages.length - 1) % ordersStages.length; break;
+                  case 'ArrowRight': next = (index + 1) % ordersStages.length; break;
+                  case 'Home': next = 0; break;
+                  case 'End': next = ordersStages.length - 1; break;
+                  default: return;
+                }
+                event.preventDefault();
+                setMobileOrdersStage(ordersStages[next].id);
+                event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+              }}
               className="orders-mobile-stages__button orders-filter-button"
             >
               <span className="orders-mobile-filter-icon" aria-hidden="true"><svg width="20" height="20"><use href={`/brand/cashier/queue-marks.svg?v=2#${orderFilterIcons[stage.id]}`} /></svg></span>
-              <span className="sr-only">{stage.label} </span>
-              <strong>{stage.count}</strong>
+              <span className="orders-mobile-filter-label" aria-hidden="true">{stage.label}</span>
+              <strong aria-hidden="true">{stage.count}</strong>
             </button>
           ))}
         </div>

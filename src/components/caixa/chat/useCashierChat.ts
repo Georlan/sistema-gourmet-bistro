@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_BASE_URL } from '../../../config/api';
+import { snapshotFetch } from '../../../utils/snapshotFetch';
 import './cashierChatAttention.css';
 import {
   consumeCashierChatEvents,
@@ -19,6 +20,7 @@ function reportUnreadFailure(error: unknown) {
 
 export function useCashierChat(apiBaseUrl: string, authorization: string) {
   const requestGeneration = useRef(0);
+  const unreadRetryTimer = useRef<number | null>(null);
   const chatAudioCtxRef = useRef<AudioContext | null>(null);
   const chatAudioUnlockedRef = useRef(false);
   const soundedMessageIdsRef = useRef<Set<string>>(new Set());
@@ -77,7 +79,14 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
     playChatMessageAlert();
   }, [playChatMessageAlert]);
 
+  const clearUnreadRetry = useCallback(() => {
+    if (unreadRetryTimer.current === null) return;
+    window.clearTimeout(unreadRetryTimer.current);
+    unreadRetryTimer.current = null;
+  }, []);
+
   const fetchUnread = useCallback(async () => {
+    clearUnreadRetry();
     const generation = ++requestGeneration.current;
     if (!authorization) {
       setChatUnreadCount(0);
@@ -87,29 +96,41 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
 
     setChatUnreadStatus((current) => current === 'healthy' ? current : 'loading');
     const base = apiBaseUrl || API_BASE_URL;
-    try {
-      const response = await fetch(`${base}/api/caixa/conversas/unread-count`, {
-        headers: { Authorization: authorization },
-        cache: 'no-store',
-      });
-      if (!response.ok) {
-        throw new Error(`Unread count unavailable (${response.status}).`);
+    const read = async (allowRetry: boolean) => {
+      let transient = true;
+      try {
+        const response = await snapshotFetch(`${base}/api/caixa/conversas/unread-count`, {
+          headers: { Authorization: authorization },
+          cache: 'no-store',
+        });
+        transient = response.status === 408 || [502, 503, 504].includes(response.status);
+        if (!response.ok) {
+          throw new Error(`Unread count unavailable (${response.status}).`);
+        }
+        const data = await response.json();
+        if (generation !== requestGeneration.current) return;
+        const total = data?.total_unread;
+        if (!Number.isSafeInteger(total) || total < 0) {
+          throw new Error('Unread count returned an invalid payload.');
+        }
+        setChatUnreadCount(total);
+        setChatUnreadStatus('healthy');
+      } catch (error) {
+        if (generation !== requestGeneration.current) return;
+        // UNKNOWN nunca vira ZERO. Preserve o último total durante a recuperação.
+        setChatUnreadStatus('degraded');
+        if (allowRetry && transient && !document.hidden) {
+          unreadRetryTimer.current = window.setTimeout(() => {
+            unreadRetryTimer.current = null;
+            if (generation === requestGeneration.current && !document.hidden) void read(false);
+          }, 1500);
+        } else {
+          reportUnreadFailure(error);
+        }
       }
-      const data = await response.json();
-      if (generation !== requestGeneration.current) return;
-      const total = Number(data?.total_unread);
-      if (!Number.isFinite(total) || total < 0) {
-        throw new Error('Unread count returned an invalid payload.');
-      }
-      setChatUnreadCount(Math.floor(total));
-      setChatUnreadStatus('healthy');
-    } catch (error) {
-      if (generation !== requestGeneration.current) return;
-      // UNKNOWN nunca vira ZERO: preserva o último snapshot válido.
-      setChatUnreadStatus('degraded');
-      reportUnreadFailure(error);
-    }
-  }, [apiBaseUrl, authorization]);
+    };
+    await read(true);
+  }, [apiBaseUrl, authorization, clearUnreadRetry]);
 
   useEffect(() => {
     const unlockChatAudio = () => {
@@ -235,12 +256,13 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
     return () => {
       stopped = true;
       requestGeneration.current += 1;
+      clearUnreadRetry();
       controller.abort();
       stopFallback();
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [apiBaseUrl, authorization, fetchUnread, maybePlayChatMessageAlert]);
+  }, [apiBaseUrl, authorization, clearUnreadRetry, fetchUnread, maybePlayChatMessageAlert]);
 
   useEffect(() => {
     const cleanTitle = document.title.replace(/^\(\d+\)\s*/, '');

@@ -35,11 +35,6 @@ function createWorkspaceProps(automatic: boolean): CaixaOrdersWorkspaceProps {
       digitalFinalization: [],
     },
     pendingCashPayments: [],
-    insights: {
-      oldestOrder: '—',
-      openValue: 0,
-      actionMetric: { label: 'sem pendências', value: 0, needsAttention: false },
-    },
     search: { query: '', onChange: noop },
     acceptance: {
       orders: [],

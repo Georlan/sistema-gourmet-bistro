@@ -7,10 +7,16 @@ import re
 import unicodedata
 
 
-def restaurant_public_label(restaurant) -> str:
-    label = ' '.join(str(getattr(restaurant, 'nome', '') or '').split())
-    normalized = unicodedata.normalize('NFKD', label).encode('ascii', 'ignore').decode().casefold()
+def restaurant_display_name(restaurant) -> str:
+    label = str(getattr(restaurant, 'nome', '') or '')
+    decomposed = unicodedata.normalize('NFKD', label.strip().casefold())
+    normalized = ''.join(character for character in decomposed if not unicodedata.combining(character))
     slug = str(getattr(restaurant, 'slug', '') or '').strip()
     if normalized in {'', 'koma'} and re.fullmatch(r'[a-zA-Z0-9]+(?:-[a-zA-Z0-9]+)*', slug):
-        label = slug.replace('-', ' ').title()
+        return slug.replace('-', ' ').title()
+    return label
+
+
+def restaurant_public_label(restaurant) -> str:
+    label = ' '.join(restaurant_display_name(restaurant).split())
     return re.sub(r'[*_~`\r\n]', '', label).strip()[:80] or 'Restaurante'

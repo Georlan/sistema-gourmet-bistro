@@ -59,20 +59,13 @@ test('sidebar do Caixa mantém controles persistentes legíveis no tema claro', 
   await expect(emergency).toContainText('Pausar cardápio online');
   expect(await contrastRatio(emergency)).toBeGreaterThanOrEqual(4.5);
 
-  const textLabel = page.getByText('Texto', { exact: true }).last();
-  const themeLabel = page.getByText('Tema', { exact: true }).last();
-  const operatorLabel = page.getByText('Operador', { exact: true }).last();
-  await expect(textLabel).toBeVisible();
-  await expect(themeLabel).toBeVisible();
-  await expect(operatorLabel).toBeVisible();
-
-  const secondary = 'rgb(51, 65, 85)';
-  await expect(textLabel).toHaveCSS('color', secondary);
-  await expect(themeLabel).toHaveCSS('color', secondary);
-  await expect(operatorLabel).toHaveCSS('color', secondary);
-
-  const fontOptions = page.locator('.cashier-font-control__options').first();
-  await expect(fontOptions).toHaveCSS('border-color', 'rgb(148, 163, 184)');
-  const inactiveFont = page.getByRole('button', { name: 'Texto grande' });
-  await expect(inactiveFont).toHaveCSS('color', secondary);
+  const help = page.getByRole('button', { name: 'Abrir ajuda e feedback' });
+  const appearance = page.getByRole('button', { name: /^Aparência de / });
+  for (const control of [help, appearance]) {
+    await expect(control).toBeVisible();
+    expect(await contrastRatio(control)).toBeGreaterThanOrEqual(4.5);
+  }
+  await appearance.click();
+  await expect(page.getByRole('heading', { name: 'Aparência deste caixa' })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Tamanho do texto do caixa' })).toBeVisible();
 });

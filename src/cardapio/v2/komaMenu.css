@@ -1021,7 +1021,6 @@
   cursor: pointer;
   z-index: 1;
   -webkit-tap-highlight-color: transparent;
-  transition: color 0.18s ease;
 }
 
 .km-dock__btn:not(.is-active) {
