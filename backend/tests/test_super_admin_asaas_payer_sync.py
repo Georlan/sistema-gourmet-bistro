@@ -5,9 +5,11 @@ import pytest
 from fastapi import HTTPException
 
 from app.database import SessionLocal, tenant_session_scope
-from app.models import Restaurante
+from app.models import DirectPixFeeInvoice, Restaurante
 from app.saas_billing_models import SaaSSubscription
-from app.services.saas_asaas_billing import _resolve_auto_billing_payer
+from app.services.saas_asaas import SaasAsaasService
+from app.services.saas_asaas_billing import _resolve_auto_billing_payer, reconcile_asaas_payment_event
+from app.super_admin_finance_models import SaaSBillingWebhookEvent
 from app.services.saas_subscription_admin import (
     get_restaurant_subscription_detail,
     sync_subscription_with_asaas,
@@ -16,9 +18,21 @@ from app.services.saas_subscription_admin import (
 
 
 class _FakeAsaasService:
+    provider_name = "asaas"
+
     def __init__(self) -> None:
         self.customers_created = 0
         self.subscriptions_created = 0
+        self.last_subscription_value: float | None = None
+        self.payment_payload: dict | None = None
+
+    def get_payment(self, payment_id: str):
+        if self.payment_payload and self.payment_payload.get("id") == payment_id:
+            return self.payment_payload
+        raise AssertionError(f"Unexpected get_payment({payment_id})")
+
+    def normalize_payment(self, payment: dict):
+        return SaasAsaasService.normalize_payment(self, payment)
 
     def ensure_customer(self, *, external_reference: str, name: str, email: str, cpf_cnpj: str | None = None):
         self.customers_created += 1
@@ -43,6 +57,7 @@ class _FakeAsaasService:
         pix_automatic_authorization_mode: str | None = None,
     ):
         self.subscriptions_created += 1
+        self.last_subscription_value = float(value)
         return {
             "id": "sub_test_001",
             "customer": customer_id,
@@ -56,7 +71,7 @@ class _FakeAsaasService:
 def test_update_payer_and_sync_asaas_subscription():
     fake_asaas = _FakeAsaasService()
     with SessionLocal() as db:
-        rest = Restaurante(nome="Restaurante Asaas Sync QA", plano="pro")
+        rest = Restaurante(nome="Restaurante Asaas Sync QA", plano="pro", billing_mode="legacy")
         db.add(rest)
         db.commit()
         db.refresh(rest)
@@ -133,3 +148,35 @@ def test_update_payer_and_sync_asaas_subscription():
             detail = get_restaurant_subscription_detail(db, rid)
             assert detail["subscription"]["providerCustomerId"] == "cus_test_001"
             assert detail["subscription"]["providerSubscriptionId"] == "sub_test_001"
+
+            # Webhook de pagamento recorrente (koma-sub-{rid}) deve criar/baixar fatura automaticamente
+            fake_asaas.payment_payload = {
+                "id": "pay_sub_cycle_001",
+                "customer": "cus_test_001",
+                "subscription": "sub_test_001",
+                "externalReference": f"koma-sub-{rid}",
+                "value": fake_asaas.last_subscription_value,
+                "status": "RECEIVED",
+                "dueDate": "2026-12-10",
+                "billingType": "PIX",
+                "invoiceUrl": "https://www.asaas.com/i/pay_sub_cycle_001",
+                "clientPaymentDate": "2026-12-02",
+            }
+            SaaSBillingWebhookEvent.__table__.create(bind=db.get_bind(), checkfirst=True)
+            wh_res = reconcile_asaas_payment_event(
+                db,
+                event_id="evt_sub_cycle_001",
+                event_type="PAYMENT_RECEIVED",
+                payment_payload=fake_asaas.payment_payload,
+                asaas_service=fake_asaas,
+            )
+            assert wh_res["reconciled"] is True, wh_res
+            inv = (
+                db.query(DirectPixFeeInvoice)
+                .filter(
+                    DirectPixFeeInvoice.restaurante_id == rid,
+                    DirectPixFeeInvoice.provider_payment_id == "pay_sub_cycle_001",
+                )
+                .one()
+            )
+            assert inv.status == "paid"

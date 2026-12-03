@@ -1384,14 +1384,22 @@ def sync_subscription_with_asaas(
                 f"Assinatura no status '{sub.status}' não permite ativar recorrência no Asaas. "
                 "Defina como trialing ou active antes.",
             )
-        terms = tenant_commercial_terms(db, restaurant_id)
-        grant = tenant_founders_benefit(db, restaurant_id)
-        expected_amount = _compute_expected_price(
-            plan_code=normalize_subscription_plan(rest.plano),
-            cycle=_canonical_cycle(sub.billing_cycle),
-            is_founder=bool(grant and grant.active),
-            terms=terms,
-        )
+        try:
+            expected_amount = resolve_tenant_subscription_price(
+                db,
+                restaurant_id,
+                billing_cycle=_canonical_cycle(sub.billing_cycle),
+                subscription=sub,
+            ).amount
+        except ValueError:
+            terms = tenant_commercial_terms(db, restaurant_id)
+            grant = tenant_founders_benefit(db, restaurant_id)
+            expected_amount = _compute_expected_price(
+                plan_code=normalize_subscription_plan(rest.plano),
+                cycle=_canonical_cycle(sub.billing_cycle),
+                is_founder=bool(grant and grant.active),
+                terms=terms,
+            )
         if expected_amount <= Decimal("0"):
             raise HTTPException(409, "Valor da assinatura inválido para recorrência no Asaas.")
 
