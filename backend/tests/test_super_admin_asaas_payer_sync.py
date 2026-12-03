@@ -338,7 +338,9 @@ def test_bidirectional_pull_and_subscription_webhook():
 
     fake = _BidirectionalAsaas()
     with SessionLocal() as db:
-        rest = Restaurante(nome="Restaurante Bidirecional QA", plano="pro", billing_mode="subscription")
+        from app.subscription import legacy_v25_annual_total
+
+        rest = Restaurante(nome="Restaurante Bidirecional QA", plano="pro", billing_mode="legacy")
         db.add(rest)
         db.commit()
         db.refresh(rest)
@@ -356,14 +358,41 @@ def test_bidirectional_pull_and_subscription_webhook():
             db.add(sub)
             db.commit()
 
+            # 1. Valor divergente do contrato/benefício -> bloqueia (409)
             fake.sub_record = {
                 "id": "sub_direct_asaas_01",
                 "customer": "cus_direct_asaas_01",
                 "externalReference": f"koma-sub-{rid}",
                 "status": "ACTIVE",
                 "cycle": "YEARLY",
-                "value": 1942.92,
+                "value": 99.90,
             }
+            with pytest.raises(HTTPException) as exc_val:
+                pull_subscription_from_asaas(
+                    db,
+                    rid,
+                    actor="superadmin",
+                    reason="Valor divergente",
+                    asaas_service=fake,
+                )
+            assert exc_val.value.status_code == 409
+
+            # 2. Assinatura de outro restaurante -> bloqueia (409)
+            fake.sub_record["externalReference"] = f"koma-sub-{rid + 99}"
+            fake.sub_record["value"] = float(legacy_v25_annual_total("pro"))
+            with pytest.raises(HTTPException) as exc_other:
+                pull_subscription_from_asaas(
+                    db,
+                    rid,
+                    provider_subscription_id="sub_direct_asaas_01",
+                    actor="superadmin",
+                    reason="Assinatura de outro restaurante",
+                    asaas_service=fake,
+                )
+            assert exc_other.value.status_code == 409
+
+            # 3. Puxar assinatura válida correspondente
+            fake.sub_record["externalReference"] = f"koma-sub-{rid}"
             pulled = pull_subscription_from_asaas(
                 db,
                 rid,
@@ -378,9 +407,50 @@ def test_bidirectional_pull_and_subscription_webhook():
             db.refresh(sub)
             assert sub.billing_cycle == "annual"
 
-            # Webhook SUBSCRIPTION_INACTIVATED do Asaas deve limpar provider_subscription_id localmente
+            # 4. Impedir sobrescrever recorrência ativa diferente
+            fake.sub_record = {
+                "id": "sub_other_active_02",
+                "customer": "cus_direct_asaas_01",
+                "externalReference": f"koma-sub-{rid}",
+                "status": "ACTIVE",
+                "cycle": "YEARLY",
+                "value": float(legacy_v25_annual_total("pro")),
+            }
+            with pytest.raises(HTTPException) as exc_overwrite:
+                pull_subscription_from_asaas(
+                    db,
+                    rid,
+                    provider_subscription_id="sub_other_active_02",
+                    actor="superadmin",
+                    reason="Tentar sobrescrever ativa",
+                    asaas_service=fake,
+                )
+            assert exc_overwrite.value.status_code == 409
+
+            # 5. Evento antigo de assinatura recriada deve ser ignorado (stale_subscription_event)
             SaaSBillingWebhookEvent.__table__.create(bind=db.get_bind(), checkfirst=True)
-            fake.sub_record["status"] = "INACTIVE"
+            stale_wh = reconcile_asaas_subscription_event(
+                db,
+                event_id="evt_sub_stale_01",
+                event_type="SUBSCRIPTION_INACTIVATED",
+                subscription_payload={
+                    "id": "sub_other_active_02",
+                    "customer": "cus_direct_asaas_01",
+                    "externalReference": f"koma-sub-{rid}",
+                    "status": "INACTIVE",
+                },
+                asaas_service=fake,
+            )
+            assert stale_wh["reconciled"] is False
+            assert stale_wh["reason"] == "stale_subscription_event"
+
+            # 6. Webhook SUBSCRIPTION_INACTIVATED da assinatura ativa atual limpa provider_subscription_id
+            fake.sub_record = {
+                "id": "sub_direct_asaas_01",
+                "customer": "cus_direct_asaas_01",
+                "externalReference": f"koma-sub-{rid}",
+                "status": "INACTIVE",
+            }
             wh = reconcile_asaas_subscription_event(
                 db,
                 event_id="evt_sub_inact_01",

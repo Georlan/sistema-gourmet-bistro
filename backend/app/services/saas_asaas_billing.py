@@ -2021,6 +2021,14 @@ def reconcile_asaas_subscription_event(
         is_deleted = bool((verified or {}).get("deleted"))
         before_sub_id = sub.provider_subscription_id
 
+        if sub.provider_customer_id and verified_customer and sub.provider_customer_id != verified_customer:
+            _finish("disputed", "customer_mismatch", restaurant_id=restaurant_id)
+            return {"status": "received", "reconciled": False, "reason": "customer_mismatch"}
+
+        if before_sub_id and before_sub_id != subscription_id:
+            _finish("ignored", "stale_subscription_event", restaurant_id=restaurant_id)
+            return {"status": "received", "reconciled": False, "reason": "stale_subscription_event"}
+
         if clean_event_type in {"SUBSCRIPTION_DELETED", "SUBSCRIPTION_INACTIVATED"} or asaas_status in {"INACTIVE", "EXPIRED"} or is_deleted:
             if sub.provider_subscription_id == subscription_id:
                 sub.provider_subscription_id = None
