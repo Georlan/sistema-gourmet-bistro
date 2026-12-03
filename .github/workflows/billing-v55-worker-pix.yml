@@ -95,9 +95,9 @@ jobs:
       - name: Prepare pinned Billing source and disposable PostgreSQL 17
         run: |
           git init -q "$RUNNER_TEMP/koma"
-          git -C "$RUNNER_TEMP/koma" fetch --depth=1 https://github.com/Georlan/sistema-gourmet-bistro.git f39a08f6b6ad9c6de5b06f354577d9786991b493
+          git -C "$RUNNER_TEMP/koma" fetch --depth=1 https://github.com/Georlan/sistema-gourmet-bistro.git 33c4e2b5157deb43801d4fdc8c453d2df4278d3f
           git -C "$RUNNER_TEMP/koma" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNNER_TEMP/koma" rev-parse HEAD)" = f39a08f6b6ad9c6de5b06f354577d9786991b493
+          test "$(git -C "$RUNNER_TEMP/koma" rev-parse HEAD)" = 33c4e2b5157deb43801d4fdc8c453d2df4278d3f
           docker run --rm -d --name koma-v55-test-db \
             -e POSTGRES_PASSWORD=disposable-admin -e POSTGRES_DB=koma_v55_test \
             -p 127.0.0.1:55484:5432 postgres:17 >/dev/null
@@ -386,7 +386,7 @@ jobs:
               checkpoint_path = os.path.join(os.environ["RUNNER_TEMP"], "billing-v55-qa-checkpoint.json")
               checkpoint_data = {
                   "run_id": os.environ.get("GITHUB_RUN_ID"),
-                  "pinned_sha": "f39a08f6b6ad9c6de5b06f354577d9786991b493",
+                  "pinned_sha": "33c4e2b5157deb43801d4fdc8c453d2df4278d3f",
                   "tenant_id": tenant,
                   "invoice_id": invoice_id,
                   "payment_id": payment_id,
