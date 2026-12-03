@@ -804,3 +804,4 @@ jobs:
       - name: Stop disposable database
         if: always()
         run: docker stop --time 5 koma-v55-test-db >/dev/null 2>&1 || true
+# Triggered: 2026-12-03T16:43-03:00
