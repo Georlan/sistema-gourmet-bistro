@@ -33,6 +33,7 @@ type SubscriptionDetailResponse = {
     emailPreview?: string | null;
     name: string;
     hasTaxId: boolean;
+    taxIdMasked?: string | null;
   };
   contract: {
     protocol: string;
@@ -204,6 +205,9 @@ export function SuperAdminSubscriptionManagerModal({
   const [externalPayAmount, setExternalPayAmount] = useState('');
   const [externalPayRef, setExternalPayRef] = useState('');
   const [externalPayDate, setExternalPayDate] = useState('');
+  const [payerName, setPayerName] = useState('');
+  const [payerEmail, setPayerEmail] = useState('');
+  const [payerCpfCnpj, setPayerCpfCnpj] = useState('');
   const [reason, setReason] = useState('');
 
   const hydrateForm = useCallback((data: SubscriptionDetailResponse) => {
@@ -241,6 +245,9 @@ export function SuperAdminSubscriptionManagerModal({
     setDelinquencyBlockAfterDate(sub?.delinquencyBlockAfterAt?.fortalezaDate || '');
     setClearDelinquencyBlockAfter(false);
     setExternalPayAmount(data.resolvedPrice?.amount || '');
+    setPayerName(data.payerReadiness?.name || data.restaurant.name || '');
+    setPayerEmail(data.payerReadiness?.emailPreview || '');
+    setPayerCpfCnpj('');
     setPreview(null);
   }, []);
 
@@ -531,6 +538,85 @@ export function SuperAdminSubscriptionManagerModal({
     }
   };
 
+  const savePayer = async () => {
+    const effectiveReason = reason.trim().length >= 5 ? reason.trim() : 'Atualização de pagador para cobrança Asaas via Central';
+    setBusy(true);
+    setError('');
+    setFeedback('');
+    try {
+      const res = await superAdminFetch(
+        `/api/super-admin/billing/restaurants/${encodeURIComponent(String(restaurantId))}/payer`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            payer_name: payerName.trim(),
+            payer_email: payerEmail.trim(),
+            payer_cpf_cnpj: payerCpfCnpj.trim() ? payerCpfCnpj.trim() : null,
+            reason: effectiveReason,
+          }),
+        },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.detail || 'Não foi possível salvar os dados do pagador.');
+      if (data?.detail) {
+        setDetail(data.detail);
+        hydrateForm(data.detail);
+      } else {
+        await loadDetail();
+      }
+      setFeedback('Dados do pagador atualizados com criptografia e auditoria.');
+      onUpdated?.();
+    } catch (err) {
+      setError(superAdminErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const syncAsaas = async (createRecurring: boolean) => {
+    const effectiveReason = reason.trim().length >= 5
+      ? reason.trim()
+      : createRecurring
+        ? 'Criação/sincronização de assinatura recorrente Asaas via Central'
+        : 'Sincronização de cliente Asaas via Central';
+    setBusy(true);
+    setError('');
+    setFeedback('');
+    try {
+      const res = await superAdminFetch(
+        `/api/super-admin/billing/restaurants/${encodeURIComponent(String(restaurantId))}/subscription/sync-asaas`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            create_recurring_subscription: createRecurring,
+            replace_existing_subscription: false,
+            reason: effectiveReason,
+          }),
+        },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.detail || 'Falha ao sincronizar com o Asaas.');
+      if (data?.detail) {
+        setDetail(data.detail);
+        hydrateForm(data.detail);
+      } else {
+        await loadDetail();
+      }
+      setFeedback(
+        createRecurring
+          ? `Asaas sincronizado: cliente ${data?.providerCustomerId || 'OK'} · assinatura ${data?.providerSubscriptionId || 'OK'}.`
+          : `Cliente Asaas sincronizado (${data?.providerCustomerId || 'OK'}).`,
+      );
+      onUpdated?.();
+    } catch (err) {
+      setError(superAdminErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const sub = detail?.subscription;
 
   return (
@@ -641,6 +727,93 @@ export function SuperAdminSubscriptionManagerModal({
                 </div>
               </div>
             )}
+
+            <div className="rounded-xl border border-koma-border bg-koma-page p-4 space-y-3" data-testid="asaas-payer-readiness">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold">Pagador e Prontidão Asaas</h3>
+                  <p className="text-[11px] text-koma-muted">
+                    O Asaas exige nome, e-mail e CPF/CNPJ para criar o cliente e emitir cobranças ou assinatura recorrente.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
+                  <span className={`rounded-md border px-2 py-0.5 ${detail.payerReadiness.hasEmail ? 'border-koma-success-border bg-koma-success-bg text-koma-success-text' : 'border-koma-warning-border bg-koma-warning-bg text-koma-warning-text'}`}>
+                    {detail.payerReadiness.hasEmail ? 'E-mail OK' : 'Sem e-mail'}
+                  </span>
+                  <span className={`rounded-md border px-2 py-0.5 ${detail.payerReadiness.hasTaxId ? 'border-koma-success-border bg-koma-success-bg text-koma-success-text' : 'border-koma-warning-border bg-koma-warning-bg text-koma-warning-text'}`}>
+                    {detail.payerReadiness.hasTaxId ? `CPF/CNPJ OK (${detail.payerReadiness.taxIdMasked || '***'})` : 'Sem CPF/CNPJ'}
+                  </span>
+                  <span className="rounded-md border border-koma-border bg-koma-card px-2 py-0.5 font-mono text-koma-secondary">
+                    Cliente Asaas: {sub?.providerCustomerId || 'não vinculado'}
+                  </span>
+                  <span className="rounded-md border border-koma-border bg-koma-card px-2 py-0.5 font-mono text-koma-secondary">
+                    Assinatura Asaas: {sub?.providerSubscriptionId || 'por fatura/ciclo'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-4 items-end text-xs">
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Nome / Razão social do pagador</span>
+                  <input
+                    type="text"
+                    value={payerName}
+                    onChange={e => setPayerName(e.target.value)}
+                    placeholder="Nome completo ou empresa"
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">E-mail de cobrança</span>
+                  <input
+                    type="email"
+                    value={payerEmail}
+                    onChange={e => setPayerEmail(e.target.value)}
+                    placeholder="financeiro@restaurante.com"
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">CPF ou CNPJ</span>
+                  <input
+                    type="text"
+                    value={payerCpfCnpj}
+                    onChange={e => setPayerCpfCnpj(e.target.value)}
+                    placeholder={detail.payerReadiness.hasTaxId ? `Salvo (${detail.payerReadiness.taxIdMasked || '***'}) — digite para trocar` : '000.000.000-00 ou CNPJ'}
+                    className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={busy || !payerName.trim() || !payerEmail.trim()}
+                  onClick={() => void savePayer()}
+                  className="sa-btn-secondary min-h-10 px-3 text-xs cursor-pointer"
+                >
+                  Salvar pagador
+                </button>
+              </div>
+
+              {provider === 'asaas' && (
+                <div className="flex flex-wrap items-center gap-2 border-t border-koma-border pt-3 text-xs">
+                  <button
+                    type="button"
+                    disabled={busy || !detail.payerReadiness.hasEmail || !detail.payerReadiness.hasTaxId}
+                    onClick={() => void syncAsaas(false)}
+                    className="sa-btn-secondary min-h-9 px-3 text-xs cursor-pointer"
+                  >
+                    Sincronizar cliente no Asaas
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || !detail.payerReadiness.hasEmail || !detail.payerReadiness.hasTaxId}
+                    onClick={() => void syncAsaas(true)}
+                    className="sa-btn-primary min-h-9 px-3 text-xs cursor-pointer"
+                  >
+                    {sub?.providerSubscriptionId ? 'Assinatura recorrente Asaas vinculada' : 'Ativar assinatura recorrente no Asaas'}
+                  </button>
+                </div>
+              )}
+            </div>
 
             <div className="rounded-xl border border-koma-border bg-koma-page p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">

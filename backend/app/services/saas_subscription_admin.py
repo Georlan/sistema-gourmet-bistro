@@ -267,11 +267,18 @@ def get_restaurant_subscription_detail(
     payer_email = ""
     payer_name = rest.nome or f"Restaurante {restaurant_id}"
     has_payer_tax_id = False
-    if sub is not None:
-        payer_email, payer_name, tax_id = _resolve_auto_billing_payer(
-            db, restaurant_id=restaurant_id, restaurant=rest, subscription=sub
-        )
-        has_payer_tax_id = bool(tax_id)
+    tax_id_masked = None
+    payer_email, payer_name, tax_id = _resolve_auto_billing_payer(
+        db,
+        restaurant_id=restaurant_id,
+        restaurant=rest,
+        subscription=sub or SaaSSubscription(restaurante_id=restaurant_id, provider="asaas", billing_cycle="monthly", status="onboarding"),
+    )
+    has_payer_tax_id = bool(tax_id)
+    if tax_id:
+        digits = "".join(ch for ch in str(tax_id) if ch.isdigit())
+        if len(digits) >= 4:
+            tax_id_masked = f"***{digits[-4:]}"
 
     snapshot = _snapshot_subscription(sub, rest, grant)
     if snapshot["subscription"] is not None:
@@ -287,6 +294,7 @@ def get_restaurant_subscription_detail(
             "emailPreview": payer_email or None,
             "name": payer_name,
             "hasTaxId": has_payer_tax_id,
+            "taxIdMasked": tax_id_masked,
         },
         "contract": (
             {
@@ -1215,5 +1223,226 @@ def confirm_external_manual_payment(
     return {
         "confirmed": True,
         "invoice": _serialize_invoice(invoice),
+        "detail": get_restaurant_subscription_detail(db, restaurant_id, now=now),
+    }
+
+
+def update_subscription_payer(
+    db: Session,
+    restaurant_id: int,
+    *,
+    payer_name: str,
+    payer_email: str,
+    payer_cpf_cnpj: str | None = None,
+    actor: str,
+    reason: str,
+    now: dt.datetime | None = None,
+) -> dict[str, Any]:
+    """Atualiza dados do pagador SaaS (nome, e-mail e CPF/CNPJ criptografado) para cobrança Asaas."""
+    from ..crypt import encrypt_field
+
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    clean_reason = (reason or "").strip()
+    if len(clean_reason) < 5:
+        raise HTTPException(422, "Informe um motivo auditável com pelo menos 5 caracteres.")
+
+    clean_name = (payer_name or "").strip()
+    if len(clean_name) < 2:
+        raise HTTPException(422, "Informe o nome do pagador.")
+
+    clean_email = (payer_email or "").strip().lower()
+    if "@" not in clean_email or "." not in clean_email.split("@", 1)[-1]:
+        raise HTTPException(422, "Informe um e-mail de cobrança válido.")
+
+    tax_digits = "".join(ch for ch in str(payer_cpf_cnpj or "") if ch.isdigit())
+    if payer_cpf_cnpj is not None and payer_cpf_cnpj.strip() != "" and len(tax_digits) not in {11, 14}:
+        raise HTTPException(422, "CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.")
+
+    rest = (
+        db.query(Restaurante)
+        .filter(Restaurante.id == restaurant_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if rest is None:
+        raise HTTPException(404, f"Restaurante {restaurant_id} não encontrado.")
+
+    sub = (
+        db.query(SaaSSubscription)
+        .filter(SaaSSubscription.restaurante_id == restaurant_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if sub is None:
+        sub = SaaSSubscription(
+            restaurante_id=restaurant_id,
+            provider="asaas",
+            billing_cycle="monthly",
+            payment_method_type="pix",
+            status="onboarding",
+        )
+        db.add(sub)
+        db.flush()
+
+    before_masked = None
+    if sub.payer_tax_id_encrypted:
+        before_masked = "configured"
+
+    sub.payer_name = clean_name[:160]
+    sub.payer_email = clean_email[:254]
+    if tax_digits:
+        sub.payer_tax_id_encrypted = encrypt_field(tax_digits)
+
+    db.add(
+        SuperAdminAuditLog(
+            restaurante_id=restaurant_id,
+            actor=actor,
+            action="SUPERADMIN_SUBSCRIPTION_UPDATE_PAYER",
+            reason=clean_reason,
+            before_data={"hasTaxId": bool(before_masked)},
+            after_data={
+                "hasName": True,
+                "hasEmail": True,
+                "hasTaxId": bool(sub.payer_tax_id_encrypted),
+                "taxIdLast4": tax_digits[-4:] if tax_digits else None,
+            },
+        )
+    )
+    db.commit()
+    return {
+        "updated": True,
+        "detail": get_restaurant_subscription_detail(db, restaurant_id, now=now),
+    }
+
+
+def sync_subscription_with_asaas(
+    db: Session,
+    restaurant_id: int,
+    *,
+    create_recurring_subscription: bool = False,
+    replace_existing_subscription: bool = False,
+    actor: str,
+    reason: str,
+    now: dt.datetime | None = None,
+    asaas_service: SaasAsaasService | None = None,
+) -> dict[str, Any]:
+    """Garante o cliente no Asaas e, quando solicitado, cria/atualiza a assinatura recorrente (/subscriptions)."""
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    asaas = asaas_service or default_saas_asaas_service
+    clean_reason = (reason or "").strip()
+    if len(clean_reason) < 5:
+        raise HTTPException(422, "Informe um motivo auditável com pelo menos 5 caracteres.")
+
+    rest = (
+        db.query(Restaurante)
+        .filter(Restaurante.id == restaurant_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if rest is None:
+        raise HTTPException(404, f"Restaurante {restaurant_id} não encontrado.")
+
+    sub = (
+        db.query(SaaSSubscription)
+        .filter(SaaSSubscription.restaurante_id == restaurant_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if sub is None:
+        raise HTTPException(404, "Configure e salve a assinatura antes de sincronizar com o Asaas.")
+    if str(sub.provider or "").lower() != "asaas":
+        raise HTTPException(409, "Sincronização Asaas exige provedor configurado como Asaas.")
+
+    payer_email, payer_name, tax_id = _resolve_auto_billing_payer(
+        db, restaurant_id=restaurant_id, restaurant=rest, subscription=sub
+    )
+    if not payer_email:
+        raise HTTPException(409, "Informe um e-mail de cobrança para sincronizar o cliente no Asaas.")
+    if not tax_id:
+        raise HTTPException(409, "Informe CPF ou CNPJ do pagador para sincronizar o cliente no Asaas.")
+
+    try:
+        customer = asaas.ensure_customer(
+            external_reference=f"koma-tenant-{restaurant_id}",
+            name=payer_name,
+            email=payer_email,
+            cpf_cnpj=tax_id,
+        )
+    except SaasAsaasError as exc:
+        raise HTTPException(502, f"Falha ao sincronizar cliente no Asaas: {exc}") from exc
+
+    customer_id = str(customer.get("id") or "").strip()
+    if not customer_id:
+        raise HTTPException(502, "Asaas não retornou o identificador do cliente.")
+    sub.provider_customer_id = customer_id
+
+    asaas_subscription_id = sub.provider_subscription_id
+    if create_recurring_subscription:
+        if str(sub.status or "").lower() in {"onboarding", "canceled", "suspended"}:
+            raise HTTPException(
+                409,
+                f"Assinatura no status '{sub.status}' não permite ativar recorrência no Asaas. "
+                "Defina como trialing ou active antes.",
+            )
+        terms = tenant_commercial_terms(db, restaurant_id)
+        grant = tenant_founders_benefit(db, restaurant_id)
+        expected_amount = _compute_expected_price(
+            plan_code=normalize_subscription_plan(rest.plano),
+            cycle=_canonical_cycle(sub.billing_cycle),
+            is_founder=bool(grant and grant.active),
+            terms=terms,
+        )
+        if expected_amount <= Decimal("0"):
+            raise HTTPException(409, "Valor da assinatura inválido para recorrência no Asaas.")
+
+        due_dt = utc(sub.current_period_end) or utc(sub.trial_ends_at) or (now + dt.timedelta(days=1))
+        next_due_date = due_dt.astimezone(FORTALEZA_TZ).date()
+        today_fortaleza = now.astimezone(FORTALEZA_TZ).date()
+        if next_due_date < today_fortaleza:
+            next_due_date = today_fortaleza
+
+        if sub.provider_subscription_id and replace_existing_subscription:
+            try:
+                asaas.cancel_subscription(sub.provider_subscription_id)
+            except SaasAsaasError as exc:
+                raise HTTPException(502, f"Falha ao cancelar assinatura anterior no Asaas: {exc}") from exc
+            sub.provider_subscription_id = None
+
+        if not sub.provider_subscription_id:
+            billing_type = _cycle_billing_type(str(sub.payment_method_type or "pix"))
+            try:
+                created_sub = asaas.create_subscription(
+                    customer_id=customer_id,
+                    value=expected_amount,
+                    next_due_date=next_due_date,
+                    cycle=_canonical_cycle(sub.billing_cycle),
+                    description=f"KÔMA {normalize_subscription_plan(rest.plano).upper()} — {rest.nome}",
+                    external_reference=f"koma-sub-{restaurant_id}",
+                    billing_type=billing_type,
+                )
+            except SaasAsaasError as exc:
+                raise HTTPException(502, f"Falha ao criar assinatura recorrente no Asaas: {exc}") from exc
+            asaas_subscription_id = str(created_sub.get("id") or "").strip() or None
+            sub.provider_subscription_id = asaas_subscription_id
+
+    db.add(
+        SuperAdminAuditLog(
+            restaurante_id=restaurant_id,
+            actor=actor,
+            action="SUPERADMIN_SUBSCRIPTION_SYNC_ASAAS",
+            reason=clean_reason,
+            before_data={},
+            after_data={
+                "providerCustomerId": customer_id,
+                "providerSubscriptionId": asaas_subscription_id,
+                "createRecurringSubscription": create_recurring_subscription,
+            },
+        )
+    )
+    db.commit()
+    return {
+        "synced": True,
+        "providerCustomerId": customer_id,
+        "providerSubscriptionId": asaas_subscription_id,
         "detail": get_restaurant_subscription_detail(db, restaurant_id, now=now),
     }

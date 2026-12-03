@@ -114,6 +114,9 @@ class SaaSSubscription(Base):
     provider = Column(String(32), nullable=False, default="mercado_pago")
     provider_customer_id = Column(String(100), nullable=True)
     provider_subscription_id = Column(String(100), nullable=True)
+    payer_name = Column(String(160), nullable=True)
+    payer_email = Column(String(254), nullable=True)
+    payer_tax_id_encrypted = Column(Text, nullable=True)
     payment_method_type = Column(String(32), nullable=True)
     billing_cycle = Column(String(16), nullable=False, default="monthly")
     # onboarding | trialing | active | past_due | canceled | suspended
