@@ -355,7 +355,7 @@ export function SuperAdminAsaasBillingPanel({ tenants = [] }: { tenants?: Tenant
               <span className="text-koma-muted block">Provedor ativo</span>
               <strong className="text-sm">{overview.activeProvider} ({overview.asaas.asaasEnv})</strong>
               <span className="block text-[11px] text-koma-muted mt-0.5">
-                {overview.asaas.enabled ? 'Habilitado' : 'Desabilitado'} · API {overview.asaas.apiKeyConfigured ? 'OK' : 'Pendente'}
+                {overview.asaas.enabled ? 'Habilitado' : 'Desabilitado'} · API {overview.asaas.apiKeyConfigured ? 'OK' : 'Pendente'} · Webhook {overview.asaas.webhookTokenConfigured ? 'OK' : 'Pendente'}
               </span>
             </div>
             <div className="rounded-lg border border-koma-border bg-koma-page p-3">

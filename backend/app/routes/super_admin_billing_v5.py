@@ -34,7 +34,9 @@ from ..services.saas_subscription_admin import (
     emit_restaurant_eligible_invoice,
     get_restaurant_subscription_detail,
     preview_or_apply_subscription_config,
+    sync_subscription_with_asaas,
     transition_subscription_lifecycle,
+    update_subscription_payer,
 )
 from ..services.saas_tariff_revisions import build_tariff_revision, tariff_today
 from ..subscription import FOUNDERS_MONTHLY_PRICE, subscription_annual_total, subscription_monthly_price
@@ -518,6 +520,23 @@ class SuperAdminLifecyclePayload(BaseModel):
     reason: str = Field(min_length=5, max_length=500)
 
 
+class SuperAdminUpdatePayerPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    payer_name: str = Field(min_length=2, max_length=160)
+    payer_email: str = Field(min_length=5, max_length=254)
+    payer_cpf_cnpj: str | None = Field(default=None, max_length=32)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+class SuperAdminSyncAsaasPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    create_recurring_subscription: bool = False
+    replace_existing_subscription: bool = False
+    reason: str = Field(min_length=5, max_length=500)
+
+
 @router.get("/restaurants/{restaurant_id}/subscription")
 def super_admin_get_restaurant_subscription(
     restaurant_id: int,
@@ -636,6 +655,45 @@ def super_admin_confirm_external_payment(
                 amount=payload.amount,
                 payment_reference=payload.payment_reference,
                 paid_date=payload.paid_date,
+                actor=actor,
+                reason=payload.reason,
+            )
+
+
+@router.put("/restaurants/{restaurant_id}/payer")
+def super_admin_update_subscription_payer(
+    restaurant_id: int,
+    payload: SuperAdminUpdatePayerPayload,
+    admin: dict = Depends(require_super_admin_permission("billing:manage")),
+):
+    actor = str(admin.get("user") or admin.get("email") or "superadmin")
+    with SessionLocal() as db:
+        with tenant_session_scope(db, restaurant_id):
+            return update_subscription_payer(
+                db,
+                restaurant_id,
+                payer_name=payload.payer_name,
+                payer_email=payload.payer_email,
+                payer_cpf_cnpj=payload.payer_cpf_cnpj,
+                actor=actor,
+                reason=payload.reason,
+            )
+
+
+@router.post("/restaurants/{restaurant_id}/subscription/sync-asaas")
+def super_admin_sync_subscription_with_asaas(
+    restaurant_id: int,
+    payload: SuperAdminSyncAsaasPayload,
+    admin: dict = Depends(require_super_admin_permission("billing:manage")),
+):
+    actor = str(admin.get("user") or admin.get("email") or "superadmin")
+    with SessionLocal() as db:
+        with tenant_session_scope(db, restaurant_id):
+            return sync_subscription_with_asaas(
+                db,
+                restaurant_id,
+                create_recurring_subscription=payload.create_recurring_subscription,
+                replace_existing_subscription=payload.replace_existing_subscription,
                 actor=actor,
                 reason=payload.reason,
             )

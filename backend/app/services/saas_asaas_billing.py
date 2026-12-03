@@ -229,6 +229,19 @@ def _resolve_customer_tax_id(db: Session, restaurant_id: int, explicit_cpf_cnpj:
         return explicit_cpf_cnpj
     from ..crypt import decrypt_field
 
+    sub = (
+        db.query(SaaSSubscription)
+        .filter(SaaSSubscription.restaurante_id == restaurant_id)
+        .one_or_none()
+    )
+    if sub is not None and getattr(sub, "payer_tax_id_encrypted", None):
+        try:
+            decrypted_sub_tax_id = decrypt_field(sub.payer_tax_id_encrypted)
+            if decrypted_sub_tax_id and re.sub(r"\D", "", str(decrypted_sub_tax_id)):
+                return str(decrypted_sub_tax_id)
+        except Exception:
+            pass
+
     if db.get_bind().dialect.name == "postgresql":
         # The same tenant-scoped receipt used by Meu Plano. Global acceptance
         # tables intentionally remain inaccessible to the application role.
@@ -1413,24 +1426,29 @@ def _resolve_auto_billing_payer(
     subscription: SaaSSubscription,
 ) -> tuple[str, str, str | None]:
     """Obtém e-mail/nome/CPF-CNPJ de cobrança sem expor dados sensíveis fora do adaptador."""
-    email = ""
-    name = (restaurant.nome or f"Restaurante {restaurant_id}").strip()
+    email = str(getattr(subscription, "payer_email", None) or "").strip().lower()
+    name = (
+        str(getattr(subscription, "payer_name", None) or "").strip()
+        or (restaurant.nome or f"Restaurante {restaurant_id}").strip()
+    )
     tax_id = _resolve_customer_tax_id(db, restaurant_id, None)
 
-    admin_user = (
-        db.query(Usuario)
-        .filter(
-            Usuario.restaurante_id == restaurant_id,
-            Usuario.cargo.in_(["admin", "superadmin"]),
-            Usuario.status == "ativo",
+    admin_user = None
+    if not email or not getattr(subscription, "payer_name", None):
+        admin_user = (
+            db.query(Usuario)
+            .filter(
+                Usuario.restaurante_id == restaurant_id,
+                Usuario.cargo.in_(["admin", "superadmin"]),
+                Usuario.status == "ativo",
+            )
+            .order_by(Usuario.id.asc())
+            .first()
         )
-        .order_by(Usuario.id.asc())
-        .first()
-    )
-    if admin_user is not None and admin_user.email:
+    if not email and admin_user is not None and admin_user.email:
         email = str(admin_user.email).strip().lower()
-        if admin_user.nome:
-            name = str(admin_user.nome).strip() or name
+    if not getattr(subscription, "payer_name", None) and admin_user is not None and admin_user.nome:
+        name = str(admin_user.nome).strip() or name
 
     if not email:
         try:
