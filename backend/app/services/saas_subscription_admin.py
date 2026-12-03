@@ -1654,6 +1654,17 @@ def pull_subscription_from_asaas(
                 409,
                 "Cliente Asaas informado diverge do cliente já vinculado a este restaurante.",
             )
+        try:
+            cust_obj = asaas.get_customer(target_cust_id)
+        except SaasAsaasError as exc:
+            raise HTTPException(502, f"Falha ao validar cliente no Asaas: {exc}") from exc
+        cust_ext_ref = str((cust_obj or {}).get("externalReference") or "").strip()
+        expected_cust_ref = f"KOMA-TENANT-{int(restaurant_id)}"
+        if cust_ext_ref and cust_ext_ref != expected_cust_ref:
+            raise HTTPException(
+                409,
+                f"Cliente Asaas informado pertence a outra referência ({cust_ext_ref}).",
+            )
         sub.provider = "asaas"
         sub.provider_customer_id = target_cust_id
     else:

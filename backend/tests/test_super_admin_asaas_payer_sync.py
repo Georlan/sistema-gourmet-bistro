@@ -336,6 +336,11 @@ def test_bidirectional_pull_and_subscription_webhook():
                 return self.sub_record
             raise SaasAsaasError("Not found", status_code=404)
 
+        def get_customer(self, customer_id: str):
+            if customer_id == "cus_foreign_999":
+                return {"id": customer_id, "externalReference": "KOMA-TENANT-999999"}
+            return {"id": customer_id, "externalReference": f"KOMA-TENANT-{rid}"}
+
     fake = _BidirectionalAsaas()
     with SessionLocal() as db:
         from app.subscription import legacy_v25_annual_total
@@ -461,3 +466,60 @@ def test_bidirectional_pull_and_subscription_webhook():
             assert wh["reconciled"] is True
             db.refresh(sub)
             assert sub.provider_subscription_id is None
+
+            # 7. Evento antigo recebido depois da remoção do vínculo local -> ignored (already_unlinked_or_stale)
+            after_unlink = reconcile_asaas_subscription_event(
+                db,
+                event_id="evt_sub_after_unlink_01",
+                event_type="SUBSCRIPTION_INACTIVATED",
+                subscription_payload=fake.sub_record,
+                asaas_service=fake,
+            )
+            assert after_unlink["reconciled"] is False
+            assert after_unlink["reason"] == "already_unlinked_or_stale"
+
+            # 8. Evento SUBSCRIPTION_UPDATED com valor divergente do contrato -> disputed (contract_or_amount_mismatch)
+            fake.sub_record = {
+                "id": "sub_direct_asaas_03",
+                "customer": "cus_direct_asaas_01",
+                "externalReference": f"koma-sub-{rid}",
+                "status": "ACTIVE",
+                "cycle": "YEARLY",
+                "value": 10.00,
+            }
+            bad_val_wh = reconcile_asaas_subscription_event(
+                db,
+                event_id="evt_sub_bad_val_01",
+                event_type="SUBSCRIPTION_UPDATED",
+                subscription_payload=fake.sub_record,
+                asaas_service=fake,
+            )
+            assert bad_val_wh["reconciled"] is False
+            assert bad_val_wh["reason"] == "contract_or_amount_mismatch"
+
+            # 9. Importação apenas por ID do cliente: rejeita cliente de outro tenant (409) e aceita cliente válido
+            fake.sub_record = {}
+            sub.provider_customer_id = None
+            db.commit()
+            with pytest.raises(HTTPException) as exc_foreign_cust:
+                pull_subscription_from_asaas(
+                    db,
+                    rid,
+                    provider_customer_id="cus_foreign_999",
+                    actor="superadmin",
+                    reason="Tentar vincular cliente de outro restaurante",
+                    asaas_service=fake,
+                )
+            assert exc_foreign_cust.value.status_code == 409
+
+            cust_only = pull_subscription_from_asaas(
+                db,
+                rid,
+                provider_customer_id="cus_only_valid_01",
+                actor="superadmin",
+                reason="Vincular cliente válido sem assinatura",
+                asaas_service=fake,
+            )
+            assert cust_only["pulled"] is True
+            assert cust_only["foundSubscription"] is False
+            assert cust_only["providerCustomerId"] == "cus_only_valid_01"

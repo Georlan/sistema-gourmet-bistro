@@ -242,6 +242,12 @@ class SaasAsaasService:
                 return item
         return None
 
+    def get_customer(self, customer_id: str) -> dict[str, Any]:
+        clean_id = (customer_id or "").strip()
+        if not clean_id:
+            raise SaasAsaasError("Identificador do cliente Asaas inválido.", status_code=400)
+        return self._request("GET", f"/customers/{clean_id}")
+
     def ensure_customer(
         self,
         *,
