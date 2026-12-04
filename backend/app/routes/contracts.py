@@ -967,13 +967,23 @@ def accept_contract_invite(
             else:
                 if invite_payment_method and not existing_subscription.payment_method_type:
                     existing_subscription.payment_method_type = invite_payment_method
-                if (
-                    str(existing_subscription.provider or "").lower() == "manual_pix"
-                    and invite_payment_method == "pix"
-                ):
+                can_promote_to_asaas = (
+                    invite_payment_method in {None, "pix"}
+                    and (
+                        str(existing_subscription.provider or "").lower() == "manual_pix"
+                        or (
+                            str(existing_subscription.provider or "").lower() == "mercado_pago"
+                            and not existing_subscription.provider_subscription_id
+                            and existing_subscription.trial_started_at is None
+                        )
+                    )
+                )
+                if can_promote_to_asaas:
                     try:
                         if _new_subscription_provider() == "asaas":
                             existing_subscription.provider = "asaas"
+                            if not existing_subscription.payment_method_type:
+                                existing_subscription.payment_method_type = "pix"
                     except HTTPException:
                         pass
 

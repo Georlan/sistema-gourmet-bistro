@@ -383,7 +383,7 @@ class OrderApplicationService:
             is_provisional_preparation,
             is_superadmin_operational_qa_active,
         )
-        if is_provisional_preparation(db, cmd.restaurant_id):
+        if not bool(cmd.onboarding_test) and is_provisional_preparation(db, cmd.restaurant_id):
             raise OrderValidationError("Restaurante em fase de preparação. Operação comercial não liberada.")
 
         qa_window_active = is_superadmin_operational_qa_active(db, cmd.restaurant_id)
