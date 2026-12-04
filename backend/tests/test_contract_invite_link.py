@@ -10,10 +10,11 @@ from app.legal_config import LEGAL_SOURCE_BLOB_SHA, LEGAL_SOURCE_COMMIT, LEGAL_V
 from app.main import app
 from app.models import Categoria, ConfiguracaoRestaurante, Produto, Restaurante, SuperAdminAuditLog, Usuario
 from app.restaurant_profile_models import RestauranteOperationProfile
-from app.saas_billing_models import SaaSSubscription
+from app.saas_billing_models import SaaSBillingSetup, SaaSSubscription
 from app.security import create_access_token
 from app.services.restaurant_provisioning import is_provisional_preparation
 from app.signup_models import SignupNotification
+from app.services.universal_provisioning import restaurant_trials
 
 TEST_TENANT_ID = 9877
 VALID_CPF = "52998224725"
@@ -40,12 +41,26 @@ def _superadmin_headers() -> dict[str, str]:
 
 def _cleanup(db):
     from app.session_models import UserSessionVersion
+    from app.domain.orders.types import FulfillmentType, OrderChannel
+    from app.models import Comanda, DirectPixFeeInvoice, Item, Lancamento
+    comanda_ids = [c.id for c in db.query(Comanda).filter(Comanda.restaurante_id == TEST_TENANT_ID).all()]
+    if comanda_ids:
+        lanc_ids = [l.id for l in db.query(Lancamento).filter(Lancamento.comanda_id.in_(comanda_ids)).all()]
+        if lanc_ids:
+            db.query(Item).filter(Item.lancamento_id.in_(lanc_ids)).delete(synchronize_session=False)
+        db.query(Lancamento).filter(Lancamento.comanda_id.in_(comanda_ids)).delete(synchronize_session=False)
+        db.query(Comanda).filter(Comanda.restaurante_id == TEST_TENANT_ID).delete(synchronize_session=False)
+    db.query(DirectPixFeeInvoice).filter(DirectPixFeeInvoice.restaurante_id == TEST_TENANT_ID).delete(synchronize_session=False)
+    db.query(Produto).filter(Produto.restaurante_id == TEST_TENANT_ID).delete(synchronize_session=False)
+    db.query(Categoria).filter(Categoria.restaurante_id == TEST_TENANT_ID).delete(synchronize_session=False)
     db.query(SignupNotification).delete()
     db.query(SuperAdminAuditLog).filter(SuperAdminAuditLog.restaurante_id == TEST_TENANT_ID).delete()
     db.query(ContractInvite).filter(ContractInvite.restaurante_id == TEST_TENANT_ID).delete()
     db.query(RestaurantContractAcceptance).filter(RestaurantContractAcceptance.restaurante_id == TEST_TENANT_ID).delete()
     db.query(ContractAcceptance).filter(ContractAcceptance.email == "convite@jelanches.com.br").delete()
+    db.query(SaaSBillingSetup).filter(SaaSBillingSetup.restaurante_id == TEST_TENANT_ID).delete()
     db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == TEST_TENANT_ID).delete()
+    db.execute(restaurant_trials.delete().where(restaurant_trials.c.restaurante_id == TEST_TENANT_ID))
     db.query(RestauranteOperationProfile).filter(RestauranteOperationProfile.restaurante_id == TEST_TENANT_ID).delete()
     db.query(ConfiguracaoRestaurante).filter(ConfiguracaoRestaurante.restaurante_id == TEST_TENANT_ID).delete()
     db.query(UserSessionVersion).filter(UserSessionVersion.restaurante_id == TEST_TENANT_ID).delete()
@@ -66,7 +81,9 @@ def setup_db(monkeypatch):
     ContractAcceptance.__table__.create(bind=engine, checkfirst=True)
     RestaurantContractAcceptance.__table__.create(bind=engine, checkfirst=True)
     ContractInvite.__table__.create(bind=engine, checkfirst=True)
+    SaaSBillingSetup.__table__.create(bind=engine, checkfirst=True)
     SaaSSubscription.__table__.create(bind=engine, checkfirst=True)
+    restaurant_trials.create(bind=engine, checkfirst=True)
     SuperAdminAuditLog.__table__.create(bind=engine, checkfirst=True)
     SignupNotification.__table__.create(bind=engine, checkfirst=True)
 
@@ -307,4 +324,215 @@ def test_contract_invite_accept_then_release_with_post_trial_pix():
     with SessionLocal() as db:
         db.query(Produto).filter(Produto.restaurante_id == TEST_TENANT_ID).delete()
         db.query(Categoria).filter(Categoria.restaurante_id == TEST_TENANT_ID).delete()
+        db.commit()
+
+
+def test_full_onboarding_test_order_asaas_invite_sync_and_post_trial_unblock(monkeypatch):
+    from decimal import Decimal
+    from app.application.orders.commands import CreateOrderCommand, OrderItemInput
+    from app.application.orders.service import OrderApplicationService, OrderValidationError
+    from app.domain.orders.types import FulfillmentType, OrderChannel
+    from app.models import Comanda, DirectPixFeeInvoice, Item, Lancamento
+    from app.services.direct_pix_billing import billing_summary, new_sales_allowed
+    from app.services.saas_asaas import default_saas_asaas_service
+    from app.services.saas_asaas_billing import _apply_asaas_settlement, asaas_invoice_reference
+
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "true")
+    asaas_calls = []
+
+    monkeypatch.setattr(default_saas_asaas_service, "is_configured", lambda: True)
+
+    def _fake_ensure_customer(**kwargs):
+        asaas_calls.append(kwargs)
+        return {"id": "cus_sim_invite_9877"}
+
+    monkeypatch.setattr(default_saas_asaas_service, "ensure_customer", _fake_ensure_customer)
+
+    client = TestClient(app)
+    admin_headers = _superadmin_headers()
+
+    res_provision = client.post(
+        "/api/super-admin/restaurantes/provisionar",
+        headers=admin_headers,
+        json={
+            "restaurant_id": TEST_TENANT_ID,
+            "name": "JE Lanches Simulacao",
+            "subdomain": "je-lanches-sim-9877",
+            "plan": "pocket",
+            "operation_profile": "generic",
+            "admin_name": "Admin Sim",
+            "admin_email": "admin.sim@koma.test",
+            "temporary_password": "SenhaForteConvite123!",
+            "defer_trial": True,
+        },
+    )
+    assert res_provision.status_code == 201, res_provision.text
+
+    with SessionLocal() as db:
+        rest = db.query(Restaurante).filter(Restaurante.id == TEST_TENANT_ID).one()
+        rest.socials = {"whatsapp": "85988887777"}
+        rest.horarios_funcionamento = [{"days": "Seg a Dom", "hours": "18:00 - 23:30"}]
+        config = db.query(ConfiguracaoRestaurante).filter(ConfiguracaoRestaurante.restaurante_id == TEST_TENANT_ID).one()
+        config.tipos_pedido_ativos = ["retirada"]
+        cat = Categoria(id="cat-sim-9877", restaurante_id=TEST_TENANT_ID, nome="Lanches")
+        db.add(cat)
+        db.flush()
+        db.add(Produto(id="prod-sim-9877", restaurante_id=TEST_TENANT_ID, categoria_id="cat-sim-9877", nome="X-Sim", preco=25.0, ativo=True))
+        db.commit()
+
+        # 1) Sem aceite contratual: pedido comercial é bloqueado, mas pedido de teste (onboarding_test=True) funciona
+        with pytest.raises(OrderValidationError, match="preparação"):
+            OrderApplicationService.create_order(
+                db,
+                CreateOrderCommand(
+                    restaurant_id=TEST_TENANT_ID,
+                    channel=OrderChannel.WEB_CARDAPIO,
+                    fulfillment=FulfillmentType.PICKUP,
+                    items=(OrderItemInput(product_id="prod-sim-9877", quantity=Decimal("1")),),
+                    onboarding_test=False,
+                ),
+            )
+
+        test_order = OrderApplicationService.create_order(
+            db,
+            CreateOrderCommand(
+                restaurant_id=TEST_TENANT_ID,
+                channel=OrderChannel.POS,
+                fulfillment=FulfillmentType.PICKUP,
+                items=(OrderItemInput(product_id="prod-sim-9877", quantity=Decimal("1")),),
+                onboarding_test=True,
+            ),
+        )
+        assert test_order.comanda_id is not None
+
+        # Simula assinatura pré-existente manual_pix antes do aceite
+        db.add(
+            SaaSSubscription(
+                restaurante_id=TEST_TENANT_ID,
+                provider="manual_pix",
+                status="onboarding",
+                billing_cycle="mensal",
+            )
+        )
+        db.commit()
+
+    # 2) Aceite contratual com auto_release_on_accept=True sincroniza Asaas e inicia 7 dias
+    res_invite = client.post(
+        "/api/super-admin/contracts/invite",
+        headers=admin_headers,
+        json={
+            "restaurant_id": TEST_TENANT_ID,
+            "billing_cycle": "mensal",
+            "payment_method_type": "pix",
+            "auto_release_on_accept": True,
+            "expires_hours": 24,
+        },
+    )
+    assert res_invite.status_code == 201, res_invite.text
+    token = res_invite.json()["token"]
+
+    res_accept = client.post(
+        "/api/contracts/invite/accept",
+        json={
+            "request_id": str(uuid.uuid4()),
+            "token": token,
+            "contracting_party_name": "Dona Maria Teste",
+            "contracting_party_tax_id": VALID_CPF,
+            "restaurant_name": "JE Lanches Simulacao",
+            "representative_name": "Dona Maria Teste",
+            "representative_tax_id": VALID_CPF,
+            "representative_role": "Proprietário",
+            "email": "convite@jelanches.com.br",
+            "phone": "85988887777",
+            "powers_declared": True,
+            "legal_version": LEGAL_VERSION,
+            "legal_source_commit": LEGAL_SOURCE_COMMIT,
+            "legal_source_blob_sha": LEGAL_SOURCE_BLOB_SHA,
+            "documents": _documents(),
+        },
+        headers={"cf-connecting-ip": "203.0.113.28", "user-agent": "KomaTest/1.0"},
+    )
+    assert res_accept.status_code == 201, res_accept.text
+    accepted = res_accept.json()
+    assert accepted["payerSynced"] is True
+    assert accepted["subscriptionStatus"] == "trialing"
+    assert len(asaas_calls) == 1
+    assert asaas_calls[0]["cpf_cnpj"] == VALID_CPF
+
+    with SessionLocal() as db:
+        sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == TEST_TENANT_ID).one()
+        assert sub.provider == "asaas"
+        assert sub.provider_customer_id == "cus_sim_invite_9877"
+        assert sub.payer_name == "Dona Maria Teste"
+        assert sub.payer_email == "convite@jelanches.com.br"
+        assert sub.payer_tax_id_encrypted is not None
+        assert sub.trial_started_at is not None
+        assert sub.trial_ends_at is not None
+
+        # 3) Após 7 dias + carência, operação é barrada; confirmação Asaas libera e conta 1 mês
+        sub.grace_days = 0
+        sub.trial_ends_at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)
+        sub.current_period_end = sub.trial_ends_at
+        db.commit()
+
+        assert new_sales_allowed(db, TEST_TENANT_ID) is False
+        assert billing_summary(db, TEST_TENANT_ID)["status"] == "restricted"
+
+        inv = DirectPixFeeInvoice(
+            restaurante_id=TEST_TENANT_ID,
+            period="2026-12",
+            subscription_amount=Decimal("79.90"),
+            fees=Decimal("0.00"),
+            status="open",
+            due_at=sub.trial_ends_at,
+            provider="asaas",
+            provider_payment_id="pay_sim_9877",
+        )
+        db.add(inv)
+        db.flush()
+        inv.external_reference = asaas_invoice_reference(TEST_TENANT_ID, inv.id)
+        db.commit()
+
+        paid_date = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+        settled = _apply_asaas_settlement(
+            db,
+            invoice=inv,
+            subscription=sub,
+            payment={
+                "id": "pay_sim_9877",
+                "status": "RECEIVED",
+                "value": 79.90,
+                "billingType": "PIX",
+                "customer": "cus_sim_invite_9877",
+                "externalReference": asaas_invoice_reference(TEST_TENANT_ID, inv.id),
+                "paymentDate": paid_date,
+                "dueDate": sub.trial_ends_at.date().isoformat(),
+            },
+            event_type="PAYMENT_RECEIVED",
+            asaas=default_saas_asaas_service,
+        )
+        assert settled is True
+        db.commit()
+
+        assert sub.status == "active"
+        period_end = (
+            sub.current_period_end.replace(tzinfo=datetime.timezone.utc)
+            if sub.current_period_end.tzinfo is None
+            else sub.current_period_end
+        )
+        assert period_end > datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=25)
+        assert new_sales_allowed(db, TEST_TENANT_ID) is True
+
+        # Cleanup específico do teste de simulação
+        comanda_ids = [c.id for c in db.query(Comanda).filter(Comanda.restaurante_id == TEST_TENANT_ID).all()]
+        if comanda_ids:
+            lanc_ids = [l.id for l in db.query(Lancamento).filter(Lancamento.comanda_id.in_(comanda_ids)).all()]
+            if lanc_ids:
+                db.query(Item).filter(Item.lancamento_id.in_(lanc_ids)).delete(synchronize_session=False)
+            db.query(Lancamento).filter(Lancamento.comanda_id.in_(comanda_ids)).delete(synchronize_session=False)
+            db.query(Comanda).filter(Comanda.restaurante_id == TEST_TENANT_ID).delete(synchronize_session=False)
+        db.query(DirectPixFeeInvoice).filter(DirectPixFeeInvoice.restaurante_id == TEST_TENANT_ID).delete(synchronize_session=False)
+        db.query(Produto).filter(Produto.restaurante_id == TEST_TENANT_ID).delete(synchronize_session=False)
+        db.query(Categoria).filter(Categoria.restaurante_id == TEST_TENANT_ID).delete(synchronize_session=False)
         db.commit()
