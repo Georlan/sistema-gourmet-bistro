@@ -16,7 +16,7 @@ from ..adapters.orders.ifood_event_payload import (
     parse_ifood_event,
 )
 from ..adapters.orders.ifood_webhook import verify_ifood_webhook_signature
-from .ifood_inbox import store_ifood_event
+from .ifood_inbox import store_ifood_events
 
 
 _ACK_BATCH_LIMIT = 2000
@@ -101,13 +101,6 @@ class IfoodEventIngress:
 
     def _persist(self, tenant: int, events: Sequence[IfoodOrderEvent]) -> int:
         with self._session_factory(restaurante_id=tenant) as db:
-            inserted = sum(
-                store_ifood_event(
-                    db, restaurant_id=tenant, merchant_id=event.merchant_id, event_id=event.event_id,
-                    order_id=event.order_id, code=event.code, full_code=event.full_code,
-                    occurred_at=event.created_at,
-                )
-                for event in events
-            )
+            inserted = store_ifood_events(db, restaurant_id=tenant, events=events)
             db.commit()
         return inserted

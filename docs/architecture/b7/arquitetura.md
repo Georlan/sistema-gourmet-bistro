@@ -31,3 +31,5 @@ Base `ed7f512472497c2b2ca9a161487fceca9013437c`. O primeiro recorte é o cliente
 ## Verificação da bancada
 
 Os testes em `backend/tests/test_ifood*.py` usam fixtures sintéticas, relógio injetável e `httpx.MockTransport`. Exercitam protocolo HTTP, renovação e concorrência do token, respostas inválidas, assinatura, identidade, normalização de modificadores e valores comerciais. A simulação de recepção verifica replay depois de um ACK falho e rollback antes do commit. O gate PostgreSQL testa deduplicação concorrente e RLS com role restrita. O [Guia Vivo](../GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md) mantém a pontuação verificada até os gates operacionais.
+
+O [benchmark de recepção](benchmark-ingress.md) mede throughput e latência até o ACK. Os inserts em lote preservam um commit por tenant e reduzem round trips em cargas com mais de um envelope por loja.

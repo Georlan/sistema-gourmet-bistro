@@ -12,9 +12,10 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import sessionmaker
 
+from app.adapters.orders.ifood_event_payload import IfoodOrderEvent
 from app.database import SessionLocal, TenantScopeError, TenantSession
 from app.models import IfoodInboxEvent, Restaurante
-from app.services.ifood_inbox import store_ifood_event
+from app.services.ifood_inbox import store_ifood_events
 from app.services.tenant_deprovisioning import build_deprovision_plan, execute_deprovision
 from app.services.tenant_first_day_reset import build_tenant_first_day_plan
 
@@ -32,6 +33,15 @@ def _event() -> dict:
 
 def _restaurant_id() -> int:
     return 1_000_000_000 + uuid4().int % 1_000_000_000
+
+
+def _parsed(event):
+    payload = dict(event)
+    return IfoodOrderEvent(created_at=payload.pop("occurred_at"), category=None, sales_channel=None, **payload)
+
+
+def store_ifood_event(db, *, restaurant_id, **event):
+    return store_ifood_events(db, restaurant_id=restaurant_id, events=[_parsed(event)]) == 1
 
 
 def _seed(session_factory, *restaurant_ids: int) -> None:
@@ -66,6 +76,21 @@ def test_an_explicit_scope_is_required_to_store_an_event():
     with SessionLocal(restaurante_id=other_restaurant_id) as db:
         with pytest.raises(TenantScopeError):
             store_ifood_event(db, restaurant_id=restaurant_id, **_event())
+
+
+def test_batched_delivery_deduplicates_across_statements_and_commits_as_one_transaction():
+    restaurant_id = _restaurant_id()
+    _seed(SessionLocal, restaurant_id)
+    events = [_parsed(_event()) for _ in range(101)]
+    batch = [*events, events[0], events[-1]]
+    with SessionLocal(restaurante_id=restaurant_id) as db:
+        assert store_ifood_events(db, restaurant_id=restaurant_id, events=batch) == len(events)
+        db.rollback()
+    with SessionLocal(restaurante_id=restaurant_id) as db:
+        assert store_ifood_events(db, restaurant_id=restaurant_id, events=batch) == len(events)
+        db.commit()
+    with SessionLocal(restaurante_id=restaurant_id) as db:
+        assert store_ifood_events(db, restaurant_id=restaurant_id, events=batch) == 0
 
 
 @pytest.fixture
