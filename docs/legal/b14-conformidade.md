@@ -4,7 +4,7 @@ O fundador responde pela decisão de oferta. Engenharia demonstra o comportament
 
 ## Decisão sobre a primeira cobrança
 
-A seção 6 de Planos 3.7 exclui Pix avulso para novas assinaturas e condiciona a oferta à recorrência homologada. A proposta V5 usa Pix convencional por ciclo. Este conflito é verificável comparando o pacote jurídico efetivo com o PR #1584. O Pix voluntário exige oferta e versão compatíveis antes de abrir a contratação nessa modalidade. Uma autorização de Pix Automático deve identificar o pagador, a recorrência e sua revogação.
+A seção 6 de Planos 3.7 excluía Pix avulso para novas assinaturas. A Legal 3.8 ativa formaliza a modalidade de Pix convencional por ciclo do Billing V5. O snapshot vigente e a proveniência frontend/backend estão em #1653 e #1654. A liberação do piloto ainda exige as evidências do Tracker, com os aceites históricos preservados. Uma autorização de Pix Automático deve identificar o pagador, a recorrência e sua revogação.
 
 Um restaurante histórico precisa de evidência própria de preço, início e última data gratuita. Para a condição informada de último dia grátis em 30/11/2026, a primeira cobrança é elegível **a partir de 01/12/2026 às 00h de Fortaleza**, após os demais requisitos da oferta. A ausência de vínculo eletrônico exige localizar a prova histórica ou formalizar legitimamente a condição. O registro de benefício comercial e o aceite pelo representante são atos distintos.
 
@@ -13,7 +13,7 @@ Um restaurante histórico precisa de evidência própria de preço, início e ú
 | Blocos | Risco e estado apurado | Dono | Evidência para encerrar |
 |---|---|---|---|
 | B0, B11, B12 | Dependência de infraestrutura e transferências. Supabase reportou região EUA. Instrumentos aplicáveis e expurgo de backups pendentes de comprovação. | Engenharia + privacidade | Relação serviço, fluxo, região, prazo, contrato assinado e mecanismo aplicável. Restaurar backup isolado e demonstrar reexecução das exclusões devidas. |
-| B1, B13 | A rotina de privacidade da versão auditada seleciona comandas por nome. Defeito confirmado no código. | Engenharia + operação | Validar os dois modos com homônimos, telefone canônico, pedido sem vínculo e dois restaurantes. Registrar solicitação, identidade verificada, resposta, retenção justificada e encerramento. |
+| B1, B13 | O #1597 substituiu a associação de comandas por nome pelo vínculo de cliente no restaurante. Os testes cobrem homônimos, telefone, comanda sem vínculo e isolamento entre restaurantes. | Engenharia + operação | Acompanhar o tratamento de comandas históricas sem vínculo e registrar solicitação, identidade verificada, resposta, retenção justificada e encerramento. |
 | B2, B13 | Acessibilidade do contrato, checkout e exportação. Cobertura humana pendente. | Produto + QA | Percorrer com teclado, leitor de tela, zoom e contraste, incluindo erros e Pix copia e cola. Guardar versão, navegador, tecnologia assistiva e resultado. |
 | B3, B4, B7 | A política do cardápio exclui produtos sujeitos a restrição etária do online. Cobertura por canal ainda pendente. | Produto + engenharia + restaurante | Classificar o produto na origem. Exercitar catálogo, criação de pedido pelo servidor, variações, adicionais, combos, importação e sincronização. Demonstrar venda presencial elegível e histórico preservado. Registrar identidade do vendedor, composição, informação de alergênicos de origem verificável, mínimo, taxas e gorjeta facultativa. |
 | B5, B6 | Fatura duplicada, cobrança no trial, carteira errada e acesso após pagamento. Base #1570/#1574/#1576 integrada. V5 em #1584. | Engenharia + financeiro | Um ciclo, uma referência, um lançamento bruto e um avanço de assinatura. Guardar eventos de confirmação e liquidação, taxa/líquido do extrato, reenvio, timeout, cancelamento e estorno no Sandbox. Reconciliar obrigações MP preexistentes antes da troca. |
@@ -23,9 +23,9 @@ Um restaurante histórico precisa de evidência própria de preço, início e ú
 | B4, B5, B7 | Custódia, SmartPOS/TEF, balanças, jornada e WhatsApp. Riscos a avaliar por integração. | Fundador + jurídico + engenharia | Mapear destino dos valores, contrato do provedor, atestado aplicável a cartão, equipamento e fluxo presencial. Avaliar autorização do canal WhatsApp, alternativa de atendimento e requisitos metrológicos/trabalhistas antes da oferta. |
 | B1, B3, B13 | Marca, dependências, imagens e Komandinha. Titularidade e liberdade de uso pendentes de prova. | Fundador + jurídico | Registro de origem, licença e permissão por ativo. Conferir titular, classes e situação no INPI, com comprovante e data. Documentar licenças transitivas do pacote distribuído. |
 
-## Minuta de alterações da Legal 3.8 para revisão
+## Registro histórico da minuta que antecedeu a Legal 3.8 publicada
 
-Base de comparação: oito documentos efetivos exportados por `src/legal/legalContentV37.ts`, inclusive seções herdadas. Os textos abaixo são propostas para revisão profissional. A publicação requer fechar as condições entre colchetes e aprovar a versão. O pacote 3.7 e a prova individual de quem já contratou continuam preservados.
+A tabela preserva as propostas iniciais comparadas aos oito documentos de `src/legal/legalContentV37.ts`. Consulte `src/legal/legalContentV38.ts` para o texto vigente e a atualização de 03/12 abaixo para a evidência de publicação. O pacote 3.7 e a prova individual de quem já contratou continuam preservados.
 
 | Documento 3.7 | Cláusula proposta ou decisão editorial para a próxima versão |
 |---|---|
