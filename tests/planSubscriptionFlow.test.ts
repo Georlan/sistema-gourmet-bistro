@@ -33,7 +33,7 @@ test('seleção comercial oferece anual com desconto aos três planos', () => {
 });
 
 test('checkout negocia catálogo V5 e limita o cartão MP ao modo legado', () => {
-  assert.match(planContract, /type BillingMethod = 'pix' \| 'credit_card' \| 'boleto' \| 'pix_automatic'/);
+  assert.match(planContract, /type BillingMethod = 'pix' \| 'credit_card' \| 'debit_card' \| 'boleto' \| 'pix_automatic'/);
   assert.match(planContract, /Escolha como pagar/);
   assert.match(planContract, /QR Code \+ Pix Copia e Cola/);
   assert.doesNotMatch(planContract, /Saldo Mercado Pago/);

@@ -11,6 +11,7 @@ from ..models import DirectPixFeeInvoice, DirectPixReceipt, OnlinePaymentIntent,
 from ..saas_billing_models import SaaSSubscription
 from .billing_service import (
     FounderPriceConflictError,
+    asaas_refund_access_is_enforced,
     asaas_refund_restricts_sales,
     asaas_refund_sales_restriction_filter,
     resolve_tenant_subscription_price,
@@ -163,6 +164,8 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
             block_suppressed = True
 
     if block_suppressed:
+        if not asaas_refund_access_is_enforced(restaurant_id):
+            return True
         refund_restricted = db.query(
             db.query(SaaSSubscription.restaurante_id)
             .join(Restaurante, Restaurante.id == SaaSSubscription.restaurante_id)
@@ -198,6 +201,8 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
     ):
         if utc(now) > utc(sub_grace_info[1]):
             return False
+    if sub_grace_info is None or str(sub_grace_info[3] or "").lower() != "subscription":
+        return True
     from sqlalchemy import func
     subscription_overdue = db.query(db.query(SaaSSubscription.restaurante_id).join(
         Restaurante, Restaurante.id == SaaSSubscription.restaurante_id).filter(

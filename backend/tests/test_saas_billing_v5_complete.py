@@ -253,10 +253,13 @@ def test_provider_fee_verification_and_exact_annual_installments():
     from dataclasses import replace
 
     pix = resolve_fee_rule(method="pix_automatic", cycle="monthly", as_of=dt.date(2026, 11, 30))
-    quote = calculate_final_price(net_desired=Decimal("79.90"), rule=pix)
+    assert pix.absorption_policy == "pass_through"
+    with pytest.raises(ValueError, match="Não é permitido repassar tarifa ainda não verificada"):
+        calculate_final_price(net_desired=Decimal("79.90"), rule=pix)
+    quote = calculate_final_price(net_desired=Decimal("79.90"), rule=pix, force_absorb=True)
     assert quote["final_total"] == Decimal("79.90")
     assert quote["estimated_fee"] is None and quote["estimated_net"] is None
-    verified_zero = replace(pix, fixed_fee=Decimal("0"), percent_fee=Decimal("0"))
+    verified_zero = replace(pix, fixed_fee=Decimal("0"), percent_fee=Decimal("0"), absorption_policy="absorb")
     assert calculate_final_price(net_desired=Decimal("79.90"), rule=verified_zero)["estimated_fee"] == 0
 
     for plan in ("pocket", "pro", "premium"):
@@ -299,8 +302,8 @@ def test_public_and_authenticated_payment_options_endpoints_and_no_mp_keys():
     assert pix_annual["available"] is True
     assert pix_annual["surchargeAmount"] == "0.00"
     blocked = [opt for opt in data["options"] if opt["method"] != "pix"]
-    assert len(blocked) == 2
-    assert {opt["method"] for opt in blocked} == {"credit_card", "boleto"}
+    assert len(blocked) == 3
+    assert {opt["method"] for opt in blocked} == {"credit_card", "debit_card", "boleto"}
     assert all(
         not opt["available"]
         and set(opt) == {
