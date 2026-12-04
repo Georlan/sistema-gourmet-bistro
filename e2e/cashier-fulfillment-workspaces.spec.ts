@@ -364,11 +364,19 @@ test('filtros atuam dentro de Pedidos e preservam a busca', async ({ page }) => 
   await expect(actions.locator('.orders-auto-accept + .orders-new-orders')).toBeVisible();
   await expect(toolbar.locator('summary[aria-label="Mais opções de pedidos"]')).toHaveCount(0);
   await expect(toolbar.getByText(/retiradas? prontas?/i)).toHaveCount(0);
-  const filterMarks = toolbar.locator('.orders-filter-button:visible svg use');
   if (await mobileFilters.isVisible()) {
-    await expect(filterMarks).toHaveCount(3);
-    await expect.poll(() => filterMarks.evaluateAll(marks => marks.every(mark => (mark as SVGUseElement).getBBox().width > 0))).toBe(true);
-    const boxes = await mobileFilters.getByRole('tab').evaluateAll(tabs => tabs.map(tab => {
+    const tabs = mobileFilters.getByRole('tab');
+    await expect(tabs).toHaveCount(3);
+    if (await page.evaluate(() => window.innerWidth >= 385)) {
+      for (const label of ['Mesas', 'Retiradas', 'Entregas']) {
+        await expect(tabs.getByText(label, { exact: true })).toBeVisible();
+      }
+    } else {
+      const marks = tabs.locator('svg use');
+      await expect(marks).toHaveCount(3);
+      await expect.poll(() => marks.evaluateAll(icons => icons.every(icon => (icon as SVGUseElement).getBBox().width > 0))).toBe(true);
+    }
+    const boxes = await tabs.evaluateAll(elements => elements.map(tab => {
       const { width, height, top } = tab.getBoundingClientRect();
       return { width, height, top };
     }));
@@ -385,6 +393,7 @@ test('filtros atuam dentro de Pedidos e preservam a busca', async ({ page }) => 
     await search.click();
     await expect(search).toBeFocused();
   } else {
+    const filterMarks = toolbar.locator('.orders-desktop-filters svg use');
     await expect(filterMarks).toHaveCount(4);
     await expect.poll(() => filterMarks.evaluateAll(marks => marks.every(mark =>
       (mark as SVGUseElement).getBBox().width > 0))).toBe(true);
