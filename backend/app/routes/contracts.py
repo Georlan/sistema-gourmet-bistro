@@ -815,10 +815,31 @@ def get_contract_invite(
     try:
         with tenant_session_scope(db, tenant_id):
             invite, restaurant = _load_active_invite(db, tenant_id, token_hash)
+            plan_label = str(invite.plan or "pocket").upper()
+            monthly_amount: str | None = None
+            is_founder = False
+            next_due_at: str | None = None
+            try:
+                from ..services.billing_service import resolve_tenant_subscription_price
+
+                sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == tenant_id).one_or_none()
+                resolved = resolve_tenant_subscription_price(db, tenant_id, subscription=sub)
+                plan_label = resolved.plan_label
+                monthly_amount = f"{resolved.amount:.2f}"
+                is_founder = bool(resolved.is_founder)
+                due_dt = (sub.current_period_end or sub.trial_ends_at) if sub is not None else None
+                if due_dt is not None:
+                    next_due_at = _as_utc(due_dt).isoformat()
+            except Exception:
+                pass
             return {
                 "restaurantId": str(restaurant.id),
                 "restaurantName": restaurant.nome,
                 "plan": invite.plan,
+                "planLabel": plan_label,
+                "monthlyAmount": monthly_amount,
+                "isFounder": is_founder,
+                "nextDueAt": next_due_at,
                 "billingCycle": invite.billing_cycle,
                 "expiresAt": _as_utc(invite.expires_at).isoformat(),
                 "legalVersion": LEGAL_VERSION,
@@ -928,23 +949,69 @@ def accept_contract_invite(
             new_saas_provider = (
                 _new_subscription_provider() if existing_subscription is None else existing_subscription.provider
             )
+            target_subscription = existing_subscription
             if existing_subscription is None:
-                db.add(
-                    SaaSSubscription(
-                        restaurante_id=tenant_id,
-                        provider=new_saas_provider,
-                        provider_customer_id=None,
-                        provider_subscription_id=None,
-                        payment_method_type=invite_payment_method,
-                        status="onboarding",
-                        trial_started_at=None,
-                        trial_ends_at=None,
-                        billing_cycle=invite.billing_cycle,
-                    )
+                target_subscription = SaaSSubscription(
+                    restaurante_id=tenant_id,
+                    provider=new_saas_provider,
+                    provider_customer_id=None,
+                    provider_subscription_id=None,
+                    payment_method_type=invite_payment_method,
+                    status="onboarding",
+                    trial_started_at=None,
+                    trial_ends_at=None,
+                    billing_cycle=invite.billing_cycle,
                 )
+                db.add(target_subscription)
                 created_subscription = True
-            elif invite_payment_method and not existing_subscription.payment_method_type:
-                existing_subscription.payment_method_type = invite_payment_method
+            else:
+                if invite_payment_method and not existing_subscription.payment_method_type:
+                    existing_subscription.payment_method_type = invite_payment_method
+                if (
+                    str(existing_subscription.provider or "").lower() == "manual_pix"
+                    and invite_payment_method == "pix"
+                ):
+                    try:
+                        if _new_subscription_provider() == "asaas":
+                            existing_subscription.provider = "asaas"
+                    except HTTPException:
+                        pass
+
+            # Sincroniza dados do pagador no Super Admin / Asaas automaticamente
+            from ..crypt import encrypt_field
+
+            payer_name_clean = (payload.contracting_party_name or representative_name or "").strip()[:160]
+            payer_tax_digits = "".join(ch for ch in str(payload.contracting_party_tax_id or "") if ch.isdigit())
+            if payer_name_clean:
+                target_subscription.payer_name = payer_name_clean
+            if email:
+                target_subscription.payer_email = email[:254]
+            if len(payer_tax_digits) in {11, 14}:
+                target_subscription.payer_tax_id_encrypted = encrypt_field(payer_tax_digits)
+            target_subscription.updated_at = now
+            db.flush()
+
+            if (
+                str(target_subscription.provider or "").lower() == "asaas"
+                and not target_subscription.provider_customer_id
+                and len(payer_tax_digits) in {11, 14}
+                and email
+            ):
+                try:
+                    from ..services.saas_asaas import SaasAsaasError, default_saas_asaas_service
+
+                    if default_saas_asaas_service.is_configured():
+                        customer = default_saas_asaas_service.ensure_customer(
+                            restaurant_id=tenant_id,
+                            name=payer_name_clean or restaurant_name,
+                            email=email,
+                            cpf_cnpj=payer_tax_digits,
+                            existing_customer_id=None,
+                        )
+                        if isinstance(customer, dict) and customer.get("id"):
+                            target_subscription.provider_customer_id = str(customer["id"])
+                except Exception:
+                    pass
 
             if invite_payment_method == "pix":
                 from ..services.billing_service import (
@@ -1089,6 +1156,8 @@ def accept_contract_invite(
                 "plan": invite.plan,
                 "billingCycle": invite.billing_cycle,
                 "subscriptionStatus": subscription_status,
+                "paymentRequired": str(subscription_status or "").lower() == "past_due",
+                "payerSynced": True,
                 "qaEnded": qa_ended,
                 "autoReleased": auto_released,
                 "trialStarted": trial_started,
