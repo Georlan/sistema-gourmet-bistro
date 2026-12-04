@@ -38,7 +38,8 @@ from app.super_admin_finance_models import FinanceBase
 
 API_KEY = "$aact_hmlg_test_sub_mgr_123456"
 WEBHOOK_TOKEN = "whsec_sub_mgr_test_token_123456"
-TENANT_IDS = (98801, 98802, 98803, 98804, 98805, 98806)
+# Keep this range separate from the B8 and other billing fixtures.
+TENANT_IDS = (98811, 98812, 98813, 98814, 98815, 98816)
 
 
 class FakeAsaasAdminBackend:
@@ -310,7 +311,7 @@ def test_subscription_detail_fortaleza_dates_and_meu_plano_invoice_regression():
                     period="2026-12",
                     provider="asaas",
                     provider_payment_id="pay_detail_01",
-                    external_reference="KOMA-SAAS-98801-202612",
+                    external_reference=f"KOMA-SAAS-{tid}-202612",
                     provider_status="PENDING",
                     payment_payload={"paymentMethodType": "pix"},
                     fees=Decimal("0.00"),
@@ -483,7 +484,7 @@ def test_open_asaas_invoice_due_date_sync_and_fail_closed_rollback():
         "value": 79.90,
         "dueDate": "2026-12-10",
         "status": "PENDING",
-        "externalReference": "KOMA-SAAS-98801-202612",
+        "externalReference": f"KOMA-SAAS-{tid}-202612",
     }
     asaas_svc = fake.service()
 
@@ -523,7 +524,7 @@ def test_open_asaas_invoice_due_date_sync_and_fail_closed_rollback():
                     provider="asaas",
                     provider_customer_id="cus_sync_1",
                     provider_payment_id="pay_open_sync_1",
-                    external_reference="KOMA-SAAS-98801-202612",
+                    external_reference=f"KOMA-SAAS-{tid}-202612",
                     provider_status="PENDING",
                     payment_payload={"paymentMethodType": "pix"},
                     fees=Decimal("0.00"),

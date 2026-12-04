@@ -484,6 +484,11 @@ def test_csv_export_utf8_bom_and_anti_csv_injection(reports_env):
 def test_overview_action_queue_excludes_phantom_agents_and_surfaces_real_actions(reports_env):
     Session, client, _, _ = reports_env
     _seed_canonical_data(Session)
+    now = dt.datetime.now(dt.timezone.utc)
+    with Session() as db:
+        db.get(PrintJob, "pj1").created_at = now - dt.timedelta(hours=1)
+        db.get(IntegrationOutbox, "ob1").created_at = now - dt.timedelta(days=8)
+        db.commit()
 
     res = client.get("/api/super-admin/reports/overview-action-queue")
     assert res.status_code == 200
@@ -493,12 +498,15 @@ def test_overview_action_queue_excludes_phantom_agents_and_surfaces_real_actions
     # Primary offline agent (ag1) IS included; stale non-primary phantom agent (ag2) is NOT an incident
     assert "primary_agent_offline:1:ag1" in ids
     assert not any("ag2" in item_id for item_id in ids)
-    # Overdue billing for tenant 3, onboarding review for tenant 3, pending company costs for current month
+    # Billing and onboarding still require action; company costs live in Finance.
     assert any(item["category"] == "saas_billing" and item["tenantId"] == "3" for item in body["items"])
     assert any(item["category"] == "signup_review" and item["tenantId"] == "3" for item in body["items"])
-    assert any(item["category"] == "pending_company_costs" for item in body["items"])
-    # Critical/high real incidents (print job failed, mp webhook failed, outbox dead_letter)
-    assert any(item["category"] == "critical_incident" for item in body["items"])
+    assert not any(item["category"] == "pending_company_costs" for item in body["items"])
+    assert any(
+        item["id"] == "incident:print_job_failed_pj1" and item["category"] == "critical_incident"
+        for item in body["items"]
+    )
+    assert not any("ob1" in item_id for item_id in ids)
 
     # Alias route /overview/action-queue also works
     alias = client.get("/api/super-admin/reports/overview/action-queue")

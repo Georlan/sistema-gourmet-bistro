@@ -7,6 +7,7 @@ from app.database import (
     _set_postgres_tenant_for_transaction,
     bind_session_to_tenant,
     current_restaurante_id,
+    engine,
     get_tenant_id_str,
 )
 from app.security import create_access_token
@@ -19,6 +20,8 @@ from app.main import app
 # silenciosamente das garantias multi-tenant.
 GLOBAL_MODEL_TABLES = {
     "central_whatsapp_sender_state",  # Shared technical sender clock/circuit; no PII.
+    "device_app_releases",  # Distribution catalog shared by all tenants.
+    "super_admin_operators",  # Platform operators, separate from tenant users.
     "restaurantes",
     "fiscal_official_reference_states",
     "fiscal_official_reference_snapshots",
@@ -144,6 +147,12 @@ def test_canonical_print_enqueue_keeps_explicit_tenant_for_each_job(monkeypatch)
             return False
 
     class FakeDb:
+        def __init__(self):
+            self.info = {}
+
+        def get_bind(self):
+            return engine
+
         def query(self, _model):
             return FakeQuery()
 
@@ -189,6 +198,10 @@ def test_canonical_print_enqueue_keeps_explicit_tenant_for_each_job(monkeypatch)
         assert [job.restaurante_id for job in created_jobs] == [11, 22]
         assert job_11.restaurante_id == 11
         assert job_22.restaurante_id == 22
+        assert db.info["print_monitor_commit_tenants"] == {11, 22}
+        assert [
+            hint["restaurante_id"] for hint in db.info["operational_realtime_after_commit"]
+        ] == [11, 22]
         assert current_restaurante_id.get() == 999
     finally:
         current_restaurante_id.reset(original_context)

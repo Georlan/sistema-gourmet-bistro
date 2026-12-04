@@ -19,7 +19,8 @@ from app.services.delinquency_policy import evaluate_tenant_access_policy
 from app.services.direct_pix_billing import SUBSCRIPTION_GRACE_DAYS
 from app.super_admin_finance_models import FinanceBase, SaaSBillingWebhookEvent
 
-TENANT_ID = 98801
+# Keep this ID separate from the B8 and other billing fixtures.
+TENANT_ID = 98831
 
 
 @pytest.fixture(autouse=True)
