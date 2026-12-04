@@ -33,8 +33,9 @@ from app.models import (
 )
 from app.security import create_access_token, get_password_hash
 
-CHAR_RESTAURANT_ID = 777
-CHAR_RESTAURANT_SLUG = "bistro-characterization-777"
+# The characterization graph can outlive a test module on the same SQLite worker.
+CHAR_RESTAURANT_ID = 74_777
+CHAR_RESTAURANT_SLUG = f"bistro-characterization-{CHAR_RESTAURANT_ID}"
 
 
 @pytest.fixture(scope="module")

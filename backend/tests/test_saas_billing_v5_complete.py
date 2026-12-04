@@ -43,10 +43,11 @@ if str(BACKEND_SCRIPTS_DIR) not in sys.path:
 
 from regularize_commercial_tenant import _parse_due_at, regularize_tenant_commercial_record  # noqa: E402
 
-SYNTHETIC_FOUNDER_ID = 98801
-SYNTHETIC_HISTORICAL_ID = 98802
-SYNTHETIC_CONFLICT_ID = 98803
-SYNTHETIC_OTHER_ID = 98804
+# Keep this range separate from the B8 and other billing fixtures.
+SYNTHETIC_FOUNDER_ID = 98821
+SYNTHETIC_HISTORICAL_ID = 98822
+SYNTHETIC_CONFLICT_ID = 98823
+SYNTHETIC_OTHER_ID = 98824
 
 
 @pytest.fixture(autouse=True)
@@ -381,7 +382,7 @@ def test_asaas_disables_paid_notifications_even_in_production_and_sets_postal_fa
         value=Decimal("79.90"),
         due_date=dt.date(2026, 12, 1),
         description="Assinatura KÔMA",
-        external_reference="KOMA-SAAS-INV-98801-test",
+        external_reference=f"KOMA-SAAS-INV-{SYNTHETIC_FOUNDER_ID}-test",
     )
     assert captured_customers[0]["notificationDisabled"] is True
     assert captured_payments[0]["postalService"] is False
