@@ -214,6 +214,24 @@ def test_universal_route_prints_pickup_even_when_every_item_is_nenhum():
     assert "REIMPRESSÃO" not in job.payload_text
 
 
+def test_extreme_online_print_escapes_nul_before_persisting():
+    with SessionLocal(restaurante_id=TENANT_ID) as db:
+        order = db.get(Comanda, COMMAND_ID)
+        order.identificador = "CLIENTE\x00TESTE"
+        db.commit()
+
+    response = client.post(
+        "/impressao",
+        headers=_headers(),
+        json={"source_type": "pedido", "source_id": LAUNCH_ID, "action": "imprimir"},
+    )
+
+    assert response.status_code == 200, response.text
+    (job,) = _jobs()
+    assert "\x00" not in job.payload_text
+    assert r"CLIENTE\x00TESTE" in job.payload_text
+
+
 def test_legacy_reprint_alias_uses_same_model_and_only_adds_reprint_marker():
     initial = client.post(
         "/impressao",
