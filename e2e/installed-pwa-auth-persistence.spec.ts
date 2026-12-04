@@ -14,6 +14,7 @@ function testJwt(restaurantId: number): string {
 }
 
 async function mockOperationalApi(page: Page, token: string) {
+  let closing = false;
   await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
   await page.route('**/*', async route => {
     const request = route.request();
@@ -21,8 +22,16 @@ async function mockOperationalApi(page: Page, token: string) {
     if (url.origin === APP_ORIGIN) return route.continue();
     // Exercise the deployed host routing without sending any request to production.
     if (url.origin === OPERATIONAL_ORIGIN) {
-      const response = await route.fetch({ url: APP_ORIGIN + url.pathname + url.search, maxRedirects: 0 });
-      return route.fulfill({ response });
+      try {
+        const response = await route.fetch({ url: APP_ORIGIN + url.pathname + url.search, maxRedirects: 0 });
+        await route.fulfill({ response });
+      } catch (error) {
+        // Closing the page also disposes local asset requests still being proxied.
+        if (!closing || !/Target page, context or browser has been closed|Fetch response has been disposed/.test(String(error))) {
+          throw error;
+        }
+      }
+      return;
     }
     if (url.origin !== API_ORIGIN && url.origin !== 'https://sistema-gourmet-bistro-production.up.railway.app') return route.abort();
     if (request.method() === 'POST' && url.pathname === '/auth/login') {
@@ -40,6 +49,10 @@ async function mockOperationalApi(page: Page, token: string) {
     else if (url.pathname === '/caixa/turno-atual/resumo') body = { total_vendas: 0, comandas_abertas_count: 0 };
     return route.fulfill({ json: body });
   });
+  return () => {
+    closing = true;
+    return page.close();
+  };
 }
 
 async function simulateInstalledPwa(page: Page) {
@@ -75,7 +88,7 @@ async function encryptedSnapshot(page: Page): Promise<{ size: number; isPlaintex
 test('PWA retoma restaurante após fechar, navegador comum não herda e logout apaga retomada', async ({ page, context }) => {
   const token = testJwt(7);
   await simulateInstalledPwa(page);
-  await mockOperationalApi(page, token);
+  const closeInstalledPage = await mockOperationalApi(page, token);
   await page.goto(OPERATIONAL_ORIGIN + '/');
 
   await page.getByLabel('E-MAIL').fill('pwa@example.test');
@@ -86,16 +99,16 @@ test('PWA retoma restaurante após fechar, navegador comum não herda e logout a
 
   // Mesmo origin, mas não instalado: mantém o contrato de login isolado por aba.
   const browserTab = await context.newPage();
-  await mockOperationalApi(browserTab, token);
+  const closeBrowserTab = await mockOperationalApi(browserTab, token);
   await browserTab.goto(OPERATIONAL_ORIGIN + '/');
   await expect(browserTab.getByLabel('E-MAIL')).toBeVisible();
-  await browserTab.close();
+  await closeBrowserTab();
 
   // Novo documento/atalho (sem sessionStorage herdado): somente o PWA restaura.
-  await page.close();
+  await closeInstalledPage();
   const reopened = await context.newPage();
   await simulateInstalledPwa(reopened);
-  await mockOperationalApi(reopened, token);
+  const closeReopened = await mockOperationalApi(reopened, token);
   await reopened.goto(OPERATIONAL_ORIGIN + '/ir/online_pagamentos');
   await expect(reopened.getByRole('navigation', { name: 'Telas desta área' })
     .getByRole('button', { name: 'Pagamentos', exact: true })).toHaveAttribute('aria-current', 'page');
@@ -110,11 +123,12 @@ test('PWA retoma restaurante após fechar, navegador comum não herda e logout a
   await expect(reopened.getByLabel('E-MAIL')).toBeVisible();
   await expect.poll(() => encryptedSnapshot(reopened)).toBeNull();
 
-  await reopened.close();
+  await closeReopened();
   const afterLogout = await context.newPage();
   await simulateInstalledPwa(afterLogout);
-  await mockOperationalApi(afterLogout, token);
+  const closeAfterLogout = await mockOperationalApi(afterLogout, token);
   await afterLogout.goto(OPERATIONAL_ORIGIN + '/ir/online_pagamentos');
   await expect(afterLogout).toHaveURL(OPERATIONAL_ORIGIN + '/ir/online_pagamentos');
   await expect(afterLogout.getByLabel('E-MAIL')).toBeVisible();
+  await closeAfterLogout();
 });
