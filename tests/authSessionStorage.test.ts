@@ -12,11 +12,18 @@ function useTab(tab:ReturnType<typeof storage>) { (globalThis as any).sessionSto
 beforeEach(()=>{localStorage.clear();useTab(storage());});
 const user=(id:string,restaurante_id:number,role='caixa')=>({id,nome:id,restaurante_id,role});
 
-test('sessão mínima completa e aliases ficam exclusivamente na aba',()=>{
+test('sessão mínima completa e aliases ficam exclusivamente na aba',({mock})=>{
+  // The expiry can contain the same digits as the private phone number.
+  const expiresAt = 1_798_999_999_768;
+  const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+  mock.method(Date, 'now', () => expiresAt - thirtyDaysMs);
   saveOperatorSession('token-a',{...user('caixa-a',1),email:'private@example.test',telefone:'999999',password_hash:'secret'});
   const raw=sessionStorage.getItem('koma_operator_session_caixa')!;
-  assert.deepEqual(JSON.parse(raw).user,user('caixa-a',1));
-  assert.doesNotMatch(raw,/private|999999|secret/);
+  assert.deepEqual(JSON.parse(raw), {
+    token: 'token-a',
+    user: user('caixa-a', 1),
+    expiresAt,
+  });
   assert.equal(localStorage.getItem('koma_operator_session_caixa'),null);
   assert.equal(localStorage.getItem('koma_caixa_token'),null);
   assert.equal(getPersistedOperationalPortal(),'caixa');
