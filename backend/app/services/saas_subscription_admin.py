@@ -223,6 +223,7 @@ def get_restaurant_subscription_detail(
     terms = tenant_commercial_terms(db, restaurant_id)
 
     resolved_price_info: dict[str, Any] | None = None
+    pricing_breakdown: dict[str, Any] | None = None
     price_conflict: str | None = None
     try:
         resolved = resolve_tenant_subscription_price(db, restaurant_id, subscription=sub)
@@ -236,6 +237,30 @@ def get_restaurant_subscription_detail(
             "isFounder": resolved.is_founder,
             "contractProtocol": resolved.contract_protocol,
         }
+        try:
+            from .saas_pricing_catalog import calculate_final_price, resolve_fee_rule
+
+            method_type = (sub.payment_method_type if sub is not None else "pix") or "pix"
+            cycle_key = "annual" if resolved.billing_cycle in {"annual", "anual"} else "monthly"
+            rule = resolve_fee_rule(method=method_type, cycle=cycle_key, installments=1, standard_reference=True)
+            quote = calculate_final_price(
+                net_desired=resolved.amount,
+                rule=rule,
+                installments=1,
+                force_absorb=bool(resolved.is_founder),
+            )
+            pricing_breakdown = {
+                "method": method_type,
+                "baseAmount": f"{Decimal(str(quote['net_desired'])):.2f}",
+                "grossAmount": f"{Decimal(str(quote['final_total'])):.2f}",
+                "surchargeAmount": f"{Decimal(str(quote['surcharge'])):.2f}",
+                "absorbedFee": f"{Decimal(str(quote['absorbed_fee'])):.2f}" if quote["absorbed_fee"] is not None else None,
+                "effectiveFee": f"{Decimal(str(quote['estimated_fee'])):.2f}" if quote["estimated_fee"] is not None else None,
+                "estimatedNet": f"{Decimal(str(quote['estimated_net'])):.2f}" if quote["estimated_net"] is not None else None,
+                "appliedPolicy": quote["applied_policy"],
+            }
+        except ValueError:
+            pricing_breakdown = None
     except FounderPriceConflictError as exc:
         price_conflict = str(exc)
     except (ValueError, RuntimeError) as exc:
@@ -321,6 +346,8 @@ def get_restaurant_subscription_detail(
             "tenantInHistory": restaurant_id in historical_ids,
         },
         "resolvedPrice": resolved_price_info,
+        "pricingBreakdown": pricing_breakdown,
+        "origin": "landing" if terms is not None else "administrativa",
         "priceConflict": price_conflict,
         "subscription": snapshot["subscription"],
         "billingSummary": summary,

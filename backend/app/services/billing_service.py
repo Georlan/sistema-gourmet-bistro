@@ -398,7 +398,7 @@ def _billing_enforcement_tenant_ids() -> set[str]:
     }
 
 
-def _asaas_refund_access_is_enforced(restaurant_id: int) -> bool:
+def asaas_refund_access_is_enforced(restaurant_id: int) -> bool:
     # Refund bookkeeping does not depend on enforcement. This switch only
     # controls operational restrictions and remains off outside the pilot.
     return (
@@ -408,14 +408,18 @@ def _asaas_refund_access_is_enforced(restaurant_id: int) -> bool:
     )
 
 
+def _asaas_refund_access_is_enforced(restaurant_id: int) -> bool:
+    return asaas_refund_access_is_enforced(restaurant_id)
+
+
 def asaas_refund_restricts_sales(subscription: SaaSSubscription, now: datetime.datetime) -> bool:
     def utc(value: datetime.datetime | None) -> datetime.datetime | None:
         if value is not None and value.tzinfo is None:
             return value.replace(tzinfo=datetime.timezone.utc)
         return value
 
-    start = utc(subscription.asaas_refunded_period_start)
-    end = utc(subscription.asaas_refunded_period_end)
+    start = utc(getattr(subscription, "asaas_refunded_period_start", None))
+    end = utc(getattr(subscription, "asaas_refunded_period_end", None))
     current_start = utc(subscription.current_period_start)
     current_end = utc(subscription.current_period_end)
     return bool(

@@ -63,6 +63,17 @@ type SubscriptionDetailResponse = {
     isFounder: boolean;
     contractProtocol?: string | null;
   } | null;
+  pricingBreakdown?: {
+    method: string;
+    baseAmount: string;
+    grossAmount: string;
+    surchargeAmount: string;
+    absorbedFee: string | null;
+    effectiveFee: string | null;
+    estimatedNet: string | null;
+    appliedPolicy: string;
+  } | null;
+  origin?: 'landing' | 'administrativa';
   priceConflict?: string | null;
   subscription: {
     status: string;
@@ -709,7 +720,7 @@ export function SuperAdminSubscriptionManagerModal({
                     : `${detail.restaurant.plan.toUpperCase()} (sem preço resolvido)`}
                 </strong>
                 <span className="mt-0.5 block text-[11px] text-koma-muted">
-                  Modo: {detail.restaurant.billingMode} · SaaS: {detail.restaurant.saasStatus}
+                  Modo: {detail.restaurant.billingMode} · SaaS: {detail.restaurant.saasStatus} · Origem: {detail.origin === 'landing' ? 'Landing' : 'Administrativa'}
                 </span>
               </div>
               <div className="rounded-xl border border-koma-border bg-koma-page p-3">
@@ -742,6 +753,35 @@ export function SuperAdminSubscriptionManagerModal({
                 </span>
               </div>
             </div>
+
+            {detail.pricingBreakdown && (
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 rounded-xl border border-koma-border bg-koma-page p-3 text-xs">
+                <div>
+                  <span className="block text-[11px] text-koma-muted">Valor-base</span>
+                  <strong className="tabular-nums">{formatCurrency(Number(detail.pricingBreakdown.baseAmount))}</strong>
+                </div>
+                <div>
+                  <span className="block text-[11px] text-koma-muted">Valor bruto</span>
+                  <strong className="tabular-nums">{formatCurrency(Number(detail.pricingBreakdown.grossAmount))}</strong>
+                </div>
+                <div>
+                  <span className="block text-[11px] text-koma-muted">Acréscimo</span>
+                  <strong className="tabular-nums">{formatCurrency(Number(detail.pricingBreakdown.surchargeAmount))}</strong>
+                </div>
+                <div>
+                  <span className="block text-[11px] text-koma-muted">Tarifa absorvida</span>
+                  <strong className="tabular-nums">{detail.pricingBreakdown.absorbedFee !== null ? formatCurrency(Number(detail.pricingBreakdown.absorbedFee)) : '—'}</strong>
+                </div>
+                <div>
+                  <span className="block text-[11px] text-koma-muted">Tarifa efetiva</span>
+                  <strong className="tabular-nums">{detail.pricingBreakdown.effectiveFee !== null ? formatCurrency(Number(detail.pricingBreakdown.effectiveFee)) : '—'}</strong>
+                </div>
+                <div>
+                  <span className="block text-[11px] text-koma-muted">Líquido estimado</span>
+                  <strong className="tabular-nums text-emerald-500">{detail.pricingBreakdown.estimatedNet !== null ? formatCurrency(Number(detail.pricingBreakdown.estimatedNet)) : '—'}</strong>
+                </div>
+              </div>
+            )}
 
             {detail.priceConflict && (
               <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-500">

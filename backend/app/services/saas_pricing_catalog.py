@@ -100,10 +100,30 @@ FEE_SCHEDULE_RULES: tuple[FeeScheduleRule, ...] = (
         effective_from=dt.date(2026, 11, 1),
         effective_until=None,
         settlement_days=None,
-        absorption_policy="absorb",
-        notes="Tarifa e disponibilidade da conta ainda não verificadas.",
-        source="Condição de produção não confirmada",
+        absorption_policy="pass_through",
+        notes="Tarifa e permissão Pix Automático não habilitadas na conta Asaas (HTTP 403 em /v3/pix/automatic/authorizations).",
+        source="Asaas GET /v3/pix/automatic/authorizations -> 403",
         verification="unverified",
+    ),
+    # --- Cartão de Débito (tarifa padrão Asaas confirmada em /v3/myAccount/fees; fluxo em homologação) ---
+    FeeScheduleRule(
+        id="asaas-debit-card-standard",
+        catalog_version=FEE_CATALOG_VERSION,
+        provider="asaas",
+        method="debit_card",
+        cycle="any",
+        installments_min=1,
+        installments_max=1,
+        percent_fee=Decimal("0.0189"),
+        fixed_fee=Decimal("0.35"),
+        fixed_fee_incidence="per_charge",
+        effective_from=dt.date(2026, 11, 1),
+        effective_until=None,
+        settlement_days=1,
+        absorption_policy="pass_through",
+        notes="Tarifa padrão debitCard confirmada na conta Asaas; sujeito a restrição de recorrência sem captura antecipada.",
+        source="Asaas GET /v3/myAccount/fees (debitCard)",
+        verification="verified",
     ),
     # --- Boleto Bancário (promo R$ 0,79 até 28/02/2027; padrão R$ 1,59 depois) ---
     FeeScheduleRule(
@@ -375,6 +395,7 @@ def method_availability_flags() -> dict[str, tuple[bool, AvailabilityStatus, str
     # configuration flags alone cannot publish a payment method.
     boleto_enabled = False
     card_enabled = False
+    debit_enabled = False
     pix_auto_enabled = False
 
     return {
@@ -383,6 +404,11 @@ def method_availability_flags() -> dict[str, tuple[bool, AvailabilityStatus, str
             bool(asaas_live and card_enabled),
             "available" if (asaas_live and card_enabled) else "pending_homologation",
             None if (asaas_live and card_enabled) else "Em homologação sem captura antecipada no Asaas.",
+        ),
+        "debit_card": (
+            bool(asaas_live and debit_enabled),
+            "available" if (asaas_live and debit_enabled) else "pending_homologation",
+            None if (asaas_live and debit_enabled) else "Em homologação no Asaas.",
         ),
         "boleto": (
             bool(asaas_live and boleto_enabled),
@@ -435,19 +461,21 @@ def build_checkout_payment_options(
 
     specs: list[tuple[str, str, int, str]] = (
         [
-            ("pix", "Pix mensal", 1, "Um novo QR Code/Copia e Cola a cada vencimento mensal"),
-            ("credit_card", "Cartão de crédito recorrente", 1, "Em homologação sem captura antecipada"),
+            ("pix", "Pix imediato", 1, "Um novo QR Code/Copia e Cola a cada vencimento mensal"),
             ("boleto", "Boleto mensal", 1, "Emissão mensal após os 7 dias grátis"),
-            ("pix_automatic", "Pix Automático mensal", 1, "Autorização oficial no primeiro Pix elegível"),
+            ("credit_card", "Cartão de crédito", 1, "Em homologação sem captura antecipada"),
+            ("debit_card", "Cartão de débito", 1, "Em homologação no Asaas"),
+            ("pix_automatic", "Pix Automático", 1, "Autorização oficial após liberação da conta"),
         ]
         if clean_cycle == "monthly"
         else [
-            ("pix", "Pix anual à vista", 1, "QR Code/Copia e Cola único para 12 meses"),
-            ("credit_card", "Cartão anual à vista (1x)", 1, "Cobrança única anual após o trial"),
-            ("credit_card", "Cartão anual em 3x", 3, "Parcelamento em 3x com cálculo transparente"),
-            ("credit_card", "Cartão anual em 6x", 6, "Parcelamento em 6x"),
-            ("credit_card", "Cartão anual em 12x", 12, "Parcelamento em 12x"),
+            ("pix", "Pix imediato anual", 1, "QR Code/Copia e Cola único para 12 meses"),
             ("boleto", "Boleto anual à vista", 1, "Boleto único após os 7 dias grátis"),
+            ("credit_card", "Cartão de crédito (1x)", 1, "Cobrança única anual após o trial"),
+            ("credit_card", "Cartão de crédito (3x)", 3, "Parcelamento em 3x"),
+            ("credit_card", "Cartão de crédito (6x)", 6, "Parcelamento em 6x"),
+            ("credit_card", "Cartão de crédito (12x)", 12, "Parcelamento em 12x"),
+            ("debit_card", "Cartão de débito", 1, "Em homologação no Asaas"),
         ]
     )
 
@@ -458,13 +486,45 @@ def build_checkout_payment_options(
             method=method, cycle=clean_cycle, installments=installments,
             as_of=as_of, standard_reference=True,
         )
+        available, status_code, reason = avail_map[method]
+        known_fee = rule.percent_fee is not None and rule.fixed_fee is not None
+        is_recurring = method in {"credit_card", "pix_automatic"}
+        if not known_fee and rule.absorption_policy != "absorb" and not absorb_all:
+            options.append(
+                {
+                    "id": f"{method}-{clean_cycle}-{installments}x",
+                    "method": method,
+                    "label": label,
+                    "description": description,
+                    "cycle": clean_cycle,
+                    "installments": installments,
+                    "installmentAmount": None,
+                    "installmentAmounts": [],
+                    "totalAmount": None,
+                    "surchargeAmount": None,
+                    "differenceVsPix": None,
+                    "appliedPolicy": rule.absorption_policy,
+                    "isRecurring": is_recurring,
+                    "feeVerification": rule.verification,
+                    "feeSource": rule.source,
+                    "feeRuleId": rule.id,
+                    "feeCatalogVersion": rule.catalog_version,
+                    "isPromotionalFee": rule.is_promotional,
+                    "feeEffectiveUntil": rule.effective_until.isoformat() if rule.effective_until else None,
+                    "settlementDays": rule.settlement_days,
+                    "available": False,
+                    "availabilityStatus": status_code,
+                    "availabilityReason": reason,
+                }
+            )
+            continue
+
         quote = calculate_final_price(
             net_desired=base_net,
             rule=rule,
             installments=installments,
             force_absorb=absorb_all,
         )
-        available, status_code, reason = avail_map[method]
         final_total = Decimal(str(quote["final_total"]))
         diff_vs_pix = _quantize_money(final_total - pix_reference_total)
         options.append(
@@ -481,6 +541,7 @@ def build_checkout_payment_options(
                 "surchargeAmount": f"{quote['surcharge']:.2f}",
                 "differenceVsPix": f"{diff_vs_pix:.2f}",
                 "appliedPolicy": quote["applied_policy"],
+                "isRecurring": is_recurring,
                 "feeVerification": rule.verification,
                 "feeSource": rule.source,
                 "feeRuleId": rule.id,

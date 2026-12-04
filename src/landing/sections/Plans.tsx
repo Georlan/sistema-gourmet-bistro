@@ -92,7 +92,7 @@ export function Plans() {
       </div>
 
       <div className="koma-plan-trial-note" role="note" aria-label="Condição do período de teste">
-        <strong>7 DIAS GRÁTIS APÓS A CONFIGURAÇÃO INICIAL</strong>
+        <strong>7 DIAS GRÁTIS APÓS A CONFIGURAÇÃO INICIAL · R$ 0 HOJE</strong>
         <span>O período de teste começa somente depois que você prepara o essencial para operar; você não perde dias enquanto monta o cardápio.</span>
       </div>
 
@@ -128,8 +128,8 @@ export function Plans() {
               </div>
               <p className="koma-plan-billing-note">
                 {isYearly
-                  ? `${formatCurrency(pricing.annualTotal)} por ano · condições exibidas na contratação`
-                  : 'Implantação padrão gratuita · VIP opcional R$ 299,00'}
+                  ? `${formatCurrency(pricing.annualTotal)} por ano · Preço no Pix · Outros meios podem ter acréscimos.`
+                  : 'Preço no Pix · Outros meios podem ter acréscimos.'}
               </p>
               {isYearly && (
                 <p className="koma-plan-savings is-active">
