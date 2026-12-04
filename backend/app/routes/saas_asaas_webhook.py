@@ -15,6 +15,7 @@ from ..services.saas_asaas import (
 )
 from ..services.saas_asaas_billing import (
     ensure_asaas_invoice_charge,
+    grant_temporary_operational_release,
     reconcile_asaas_invoice_status,
     reconcile_asaas_payment_event,
     reconcile_asaas_subscription_event,
@@ -48,7 +49,7 @@ def create_or_get_asaas_subscription_charge(
     payer_email = str(getattr(user, "email", "") or "").strip().lower()
     if not payer_email or "@" not in payer_email:
         raise HTTPException(422, "E-mail do administrador inválido para cobrança.")
-    return ensure_asaas_invoice_charge(
+    result = ensure_asaas_invoice_charge(
         db,
         restaurant_id=int(user.restaurante_id),
         payer_email=payer_email,
@@ -57,6 +58,16 @@ def create_or_get_asaas_subscription_charge(
         billing_type=body.billing_type,
         allow_early=body.allow_early,
     )
+    if result.get("invoiceId") and str(result.get("status") or "").lower() in {"open", "overdue", "pending"}:
+        release = grant_temporary_operational_release(
+            db,
+            restaurant_id=int(user.restaurante_id),
+            invoice_id=str(result["invoiceId"]),
+            billing_type=body.billing_type,
+        )
+        result["temporaryReleaseGranted"] = release["granted"]
+        result["temporaryReleaseUntil"] = release["releaseUntil"]
+    return result
 
 
 @subscription_asaas_router.get("/status")

@@ -190,6 +190,7 @@ export function SuperAdminSubscriptionManagerModal({
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
   const [preview, setPreview] = useState<PreviewResult | null>(null);
+  const [confirmPastDueOpen, setConfirmPastDueOpen] = useState(false);
 
   // Formulário controlado para pré-visualização e aplicação.
   const [plan, setPlan] = useState<'pocket' | 'pro' | 'premium'>('pocket');
@@ -1377,10 +1378,10 @@ export function SuperAdminSubscriptionManagerModal({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void transitionLifecycle('mark_past_due')}
+                  onClick={() => setConfirmPastDueOpen(prev => !prev)}
                   className="min-h-9 inline-flex items-center gap-1 rounded-lg border border-amber-500/40 px-2.5 font-semibold text-amber-600 dark:text-amber-300 cursor-pointer"
                 >
-                  <ShieldAlert className="h-3.5 w-3.5" /> Marcar inadimplente
+                  <ShieldAlert className="h-3.5 w-3.5" /> Marcar como atrasada
                 </button>
                 <button
                   type="button"
@@ -1395,6 +1396,41 @@ export function SuperAdminSubscriptionManagerModal({
                 Auditoria recente: {detail.auditLogs.length} registro(s)
               </span>
             </div>
+
+            {confirmPastDueOpen && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs space-y-2">
+                <strong className="block text-sm">Pré-visualização — Marcar mensalidade como atrasada</strong>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <div><span className="text-koma-muted block">Restaurante</span><strong>{detail.restaurant.name} (#{detail.restaurant.id})</strong></div>
+                  <div><span className="text-koma-muted block">Plano / Benefício</span><strong>{detail.resolvedPrice?.planLabel || detail.restaurant.plan}</strong></div>
+                  <div><span className="text-koma-muted block">Valor devido</span><strong>{detail.resolvedPrice ? formatCurrency(Number(detail.resolvedPrice.amount)) : '—'}</strong></div>
+                  <div><span className="text-koma-muted block">Vencimento / Carência</span><strong>{detail.subscription?.nextDueAt?.fortalezaDate || '—'} · {graceDays} dia(s)</strong></div>
+                  <div><span className="text-koma-muted block">Meio / Fatura anterior</span><strong>{paymentMethod} · {detail.invoices.length ? `${detail.invoices[0].period} (${detail.invoices[0].status})` : 'Nenhuma'}</strong></div>
+                  <div><span className="text-koma-muted block">Impacto operacional</span><strong>{delinquencyBlockEnabled ? 'Exibe aviso e aplica carência' : 'Exibe aviso sem bloqueio'}</strong></div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setConfirmPastDueOpen(false);
+                      void transitionLifecycle('mark_past_due');
+                    }}
+                    className="sa-btn-primary min-h-9 px-3 text-xs cursor-pointer"
+                  >
+                    Confirmar atraso e emitir/vincular cobrança
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmPastDueOpen(false)}
+                    className="sa-btn-secondary min-h-9 px-3 text-xs cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            )}
 
             {detail.auditLogs.length > 0 && (
               <details className="text-xs">

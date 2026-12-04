@@ -518,6 +518,7 @@ class SuperAdminLifecyclePayload(BaseModel):
 
     action: Literal["suspend", "reactivate", "mark_past_due", "cancel"]
     grace_days: int | None = Field(default=None, ge=0, le=60)
+    emit_charge: bool = True
     reason: str = Field(min_length=5, max_length=500)
 
 
@@ -638,6 +639,7 @@ def super_admin_transition_restaurant_subscription(
                 actor=actor,
                 reason=payload.reason,
                 grace_days=payload.grace_days,
+                emit_charge=payload.emit_charge,
             )
 
 

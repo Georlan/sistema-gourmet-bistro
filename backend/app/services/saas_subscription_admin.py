@@ -1025,6 +1025,7 @@ def transition_subscription_lifecycle(
     actor: str,
     reason: str,
     grace_days: int | None = None,
+    emit_charge: bool = True,
     now: dt.datetime | None = None,
     asaas_service: SaasAsaasService | None = None,
 ) -> dict[str, Any]:
@@ -1079,6 +1080,38 @@ def transition_subscription_lifecycle(
                     eff_grace = grace_days if grace_days is not None else int(getattr(sub, "grace_days", 5) or 5)
                     sub.grace_until = max(now, period_end or now) + dt.timedelta(days=max(0, eff_grace))
     elif clean_action == "mark_past_due":
+        trial_end = utc(sub.trial_ends_at)
+        eligible_at = utc(getattr(sub, "first_charge_eligible_at", None))
+        if sub.trial_started_at is None or (trial_end is not None and now < trial_end) or (eligible_at is not None and now < eligible_at):
+            raise HTTPException(
+                409,
+                "Período gratuito ainda vigente; não é permitido marcar mensalidade como atrasada antes do fim do trial.",
+            )
+        period_end = utc(sub.current_period_end)
+        if str(sub.status or "").lower() == "active" and period_end is not None and now <= period_end:
+            paid_cycle_inv = (
+                db.query(DirectPixFeeInvoice)
+                .filter(
+                    DirectPixFeeInvoice.restaurante_id == restaurant_id,
+                    DirectPixFeeInvoice.status == "paid",
+                )
+                .order_by(DirectPixFeeInvoice.paid_at.desc(), DirectPixFeeInvoice.created_at.desc())
+                .first()
+            )
+            open_cycle_inv = (
+                db.query(DirectPixFeeInvoice)
+                .filter(
+                    DirectPixFeeInvoice.restaurante_id == restaurant_id,
+                    DirectPixFeeInvoice.status.in_(["open", "overdue", "pending"]),
+                )
+                .first()
+            )
+            if paid_cycle_inv is not None and open_cycle_inv is None:
+                raise HTTPException(
+                    409,
+                    "O ciclo atual já possui pagamento confirmado; não é permitido marcar como atrasada.",
+                )
+
         eff_grace = grace_days if grace_days is not None else int(getattr(sub, "grace_days", 5) or 5)
         if eff_grace < 0 or eff_grace > 60:
             raise HTTPException(422, "grace_days deve estar entre 0 e 60.")
@@ -1107,7 +1140,49 @@ def transition_subscription_lifecycle(
 
     sub.updated_at = now
     db.flush()
+
+    invoice_result: dict[str, Any] | None = None
+    invoice_emission_status: str | None = None
+    invoice_emission_reason: str | None = None
+    if (
+        clean_action == "mark_past_due"
+        and emit_charge
+        and str(sub.provider or "").lower() == "asaas"
+        and not sub.provider_subscription_id
+    ):
+        email, name, tax_id = _resolve_auto_billing_payer(
+            db, restaurant_id=restaurant_id, restaurant=rest, subscription=sub
+        )
+        if not email:
+            invoice_emission_status = "blocked"
+            invoice_emission_reason = "Restaurante sem e-mail de cobrador configurado."
+        else:
+            try:
+                billing_type = _cycle_billing_type(str(sub.payment_method_type or "pix"))
+                invoice_result = ensure_asaas_invoice_charge(
+                    db,
+                    restaurant_id=restaurant_id,
+                    payer_email=email,
+                    payer_name=name,
+                    payer_cpf_cnpj=tax_id,
+                    billing_type=billing_type,
+                    allow_early=False,
+                    allow_reissue=False,
+                    now=now,
+                    asaas_service=asaas,
+                )
+                invoice_emission_status = "emitted"
+            except (ValueError, HTTPException, SaasAsaasError) as exc:
+                invoice_emission_status = "blocked"
+                invoice_emission_reason = getattr(exc, "detail", None) or str(exc)
+
     after_data = _snapshot_subscription(sub, rest, grant)
+    if invoice_result is not None:
+        after_data["invoice"] = {
+            "invoiceId": invoice_result.get("invoiceId"),
+            "status": invoice_result.get("status"),
+            "providerPaymentId": invoice_result.get("providerPaymentId"),
+        }
     db.add(
         SuperAdminAuditLog(
             restaurante_id=restaurant_id,
@@ -1121,6 +1196,9 @@ def transition_subscription_lifecycle(
     db.commit()
     return {
         "action": clean_action,
+        "invoiceEmissionStatus": invoice_emission_status,
+        "invoiceEmissionReason": invoice_emission_reason,
+        "invoice": invoice_result,
         "detail": get_restaurant_subscription_detail(db, restaurant_id, now=now),
     }
 

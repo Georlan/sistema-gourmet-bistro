@@ -178,11 +178,16 @@ export function KomaBillingNotice({
     const refresh = () => {
       if (!document.hidden) void load();
     };
+    const handleBillingUpdated = () => {
+      void load();
+    };
     const timer = window.setInterval(refresh, 15 * 60 * 1000);
     document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('koma:billing-updated', handleBillingUpdated);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('koma:billing-updated', handleBillingUpdated);
     };
   }, [load]);
 
@@ -220,8 +225,16 @@ export function KomaBillingNotice({
       <div className="flex items-start gap-3 min-w-0 flex-1">
         <Icon className="mt-0.5 h-5 w-5 shrink-0 text-koma-secondary" aria-hidden="true" />
         <div className="min-w-0">
-          <strong className="block">{billingNoticeTitle(billing)}</strong>
-          <p className="mt-1 text-xs text-koma-muted">{billingNoticeDescription(billing)}</p>
+          <strong className="block">
+            {billing.can_manage_billing !== false && (billing.status === 'overdue' || billing.status === 'restricted') && !refundedPaidCycleRestrictsSales(billing)
+              ? `Mensalidade pendente${currencyLabel(billing.open_total || billing.expected_amount) ? ` · ${currencyLabel(billing.open_total || billing.expected_amount)}` : ''}`
+              : billingNoticeTitle(billing)}
+          </strong>
+          <p className="mt-1 text-xs text-koma-muted">
+            {billing.can_manage_billing !== false && (billing.status === 'overdue' || billing.status === 'restricted') && !refundedPaidCycleRestrictsSales(billing)
+              ? `Escolha como pagar. ${billingNoticeDescription(billing)}`
+              : billingNoticeDescription(billing)}
+          </p>
         </div>
       </div>
       {billing.can_manage_billing !== false && (
@@ -241,7 +254,11 @@ export function KomaBillingNotice({
             onClick={() => onOpenBilling(Boolean(billing.invoice_id))}
             className="min-h-11 rounded-lg border border-koma-border bg-koma-raised px-4 text-xs font-bold hover:border-koma-border-strong cursor-pointer"
           >
-            {isConfirmed ? 'Ver Meu Plano' : 'Ir para Meu Plano'}
+            {isConfirmed
+              ? 'Ver Meu Plano'
+              : billing.status === 'overdue' || billing.status === 'restricted'
+                ? 'Regularizar assinatura'
+                : 'Ir para Meu Plano'}
           </button>
         </div>
       )}
