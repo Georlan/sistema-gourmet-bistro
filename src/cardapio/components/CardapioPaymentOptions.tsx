@@ -7,9 +7,10 @@ interface Props {
   available: PaymentMethod[];
   selected: PaymentMethod | null;
   onSelect: (method: PaymentMethod) => void;
+  pixFeePercent?: number | null;
 }
 
-export default function CardapioPaymentOptions({ available, selected, onSelect }: Props) {
+export default function CardapioPaymentOptions({ available, selected, onSelect, pixFeePercent }: Props) {
   if (available.length === 0) {
     return (
       <p
@@ -61,6 +62,11 @@ export default function CardapioPaymentOptions({ available, selected, onSelect }
             <span className="text-xs font-bold leading-snug text-[var(--km-ink)]">
               {PAYMENT_LABELS[method]}
             </span>
+            {method === 'pix' && typeof pixFeePercent === 'number' && pixFeePercent > 0 && (
+              <span className="text-[10px] font-semibold leading-tight text-[var(--km-muted)]">
+                +{pixFeePercent.toFixed(2).replace('.', ',')}% tarifa Pix
+              </span>
+            )}
           </button>
         );
       })}

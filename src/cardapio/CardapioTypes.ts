@@ -149,6 +149,13 @@ export interface BrandConfig {
   onlinePaymentEnabled?: boolean;
   pixPayerDocumentRequired?: boolean;
   pixDirect?: boolean;
+  pixFeeCoverage?: {
+    enabled: boolean;
+    policy_mode: 'absorb' | 'cover';
+    percent_fee: number;
+    fixed_fee: number;
+    estimated?: boolean;
+  } | null;
   benefits?: { coupons: boolean; loyalty: boolean; cashback: boolean };
   customerAccountRequired?: boolean;
   customerWhatsAppStatusEnabled?: boolean;

@@ -74,6 +74,7 @@ import {
 import DeliveryAddressFields from "../../components/shared/DeliveryAddressFields";
 import { getDeliveryMinimumRemaining, getDeliveryQuote } from "../deliveryPresentation";
 import CardapioPaymentOptions from "./CardapioPaymentOptions";
+import { calculatePixFeeCoverage } from "../pixFeeCoverage";
 import { getCheckoutPaymentMethods, getPaymentSelectionError, resolvePaymentSelection, type PaymentMethod } from "../paymentMethods";
 import { getPairingRecommendations, classifyProduct } from "../pairingRecommendations";
 import { resolvePairingDisplay } from "../resolvePairingDisplay";
@@ -449,6 +450,17 @@ export default function CardapioCartDrawer({
   // Total calculation
   const couponDiscount = couponsEnabled ? appliedCoupon?.desconto || 0 : 0;
   const total = Math.max(0, subtotal + deliveryFee - couponDiscount - cashbackDiscount);
+  const pixFeeQuote = calculatePixFeeCoverage(
+    total,
+    paymentDetail === "pix" && brandConfig?.pixDirect !== true ? brandConfig?.pixFeeCoverage : null,
+  );
+  const displayTotal = pixFeeQuote.applied ? pixFeeQuote.grossAmount : total;
+  const pixFeePercentBadge =
+    brandConfig?.pixDirect !== true
+    && brandConfig?.pixFeeCoverage?.enabled
+    && brandConfig.pixFeeCoverage.policy_mode === "cover"
+      ? brandConfig.pixFeeCoverage.percent_fee
+      : null;
 
   // Troco calculation
   const trocoValorNum = parseFloat(trocoPara) || 0;
@@ -1733,7 +1745,7 @@ export default function CardapioCartDrawer({
                 <div id="cart-payment-methods-content" hidden={activeSection !== "cart-payment-methods"}>
                 <p className="mt-1.5 mb-3 text-xs leading-relaxed text-[var(--km-muted)]">{availablePayments.includes("pix") && "Pix libera o pedido após confirmação. "}{availablePayments.some(method => method !== "pix") && <>Presencial: pague {deliveryMethod === "delivery" ? "na entrega" : deliveryMethod === "dine_in" ? "no restaurante" : "na retirada"}.</>}</p>
 
-                <CardapioPaymentOptions available={availablePayments} selected={paymentDetail} onSelect={selectPayment} />
+                <CardapioPaymentOptions available={availablePayments} selected={paymentDetail} onSelect={selectPayment} pixFeePercent={pixFeePercentBadge} />
 
                 {/* Troco Calculator for Dinheiro */}
                 {paymentDetail === "dinheiro" && (
@@ -2002,9 +2014,15 @@ export default function CardapioCartDrawer({
                     <span className="tabular-nums">- {formatPrice(cashbackDiscount)}</span>
                   </div>
                 )}
+                {pixFeeQuote.applied && (
+                  <div className="flex justify-between text-[var(--km-muted)]">
+                    <span>Acréscimo Pix online (tarifa estimada {Number(brandConfig?.pixFeeCoverage?.percent_fee || 0).toFixed(2).replace('.', ',')}%)</span>
+                    <span className="tabular-nums font-semibold text-[var(--km-ink)]">+ {formatPrice(pixFeeQuote.surchargeAmount)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between border-t border-[var(--km-line-subtle)] pt-2 text-sm font-black text-[var(--km-ink)]">
                   <span>Total estimado</span>
-                  <span className="font-display text-lg font-black text-[var(--km-accent-text)] tabular-nums">{formatPrice(total)}</span>
+                  <span className="font-display text-lg font-black text-[var(--km-accent-text)] tabular-nums">{formatPrice(displayTotal)}</span>
                 </div>
               </div>
               {remainingMinimum > 0 && (

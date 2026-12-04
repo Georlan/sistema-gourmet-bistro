@@ -356,6 +356,7 @@ class OnlinePaymentService:
         amount: Decimal,
         idempotency_key: str,
         provider: str = "mercado_pago",
+        fee_coverage_quote: object | None = None,
     ) -> OnlinePaymentIntent:
         restaurant = db.query(Restaurante).filter(
             Restaurante.id == comanda.restaurante_id,
@@ -391,6 +392,31 @@ class OnlinePaymentService:
             amount=float(normalized_amount),
             marketplace_fee=float(fee),
             fee_settlement=settlement,
+            fee_coverage_policy=(
+                getattr(fee_coverage_quote, "policy_mode", None)
+                if fee_coverage_quote is not None
+                else None
+            ),
+            fee_coverage_percent=(
+                float(getattr(fee_coverage_quote, "percent_fee", 0))
+                if fee_coverage_quote is not None
+                else None
+            ),
+            fee_coverage_fixed=(
+                float(getattr(fee_coverage_quote, "fixed_fee", 0))
+                if fee_coverage_quote is not None
+                else None
+            ),
+            net_order_amount=(
+                float(getattr(fee_coverage_quote, "net_order_amount", normalized_amount))
+                if fee_coverage_quote is not None
+                else None
+            ),
+            fee_surcharge_amount=(
+                float(getattr(fee_coverage_quote, "surcharge_amount", 0))
+                if fee_coverage_quote is not None
+                else None
+            ),
             idempotency_key=idempotency_key,
         )
         comanda.online_payment_status = "pending"

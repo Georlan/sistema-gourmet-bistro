@@ -783,13 +783,24 @@ class CardapioWebAdapter:
                     elif online_payment:
                         if comanda is None or payment_shift is None or payment_account is None:
                             raise OnlinePaymentConfigurationError("Não foi possível preparar o pagamento do pedido.")
+                        from ...services.online_payments.fee_coverage import resolve_and_quote_pix_fee_coverage
+
+                        fee_quote = resolve_and_quote_pix_fee_coverage(
+                            db,
+                            rest_id,
+                            net_order_amount=order_dto.total,
+                            provider=payment_account.provider,
+                        )
+                        if fee_quote.applied and fee_quote.surcharge_amount > Decimal("0.00"):
+                            comanda.payment_fee_surcharge = float(fee_quote.surcharge_amount)
                         payment_intent = OnlinePaymentService.create_intent_in_session(
                             db,
                             comanda=comanda,
                             turno=payment_shift,
-                            amount=order_dto.total,
+                            amount=fee_quote.gross_amount,
                             idempotency_key=idempotency_key,
                             provider=payment_account.provider,
+                            fee_coverage_quote=fee_quote,
                         )
                         _queue_public_broadcasts(is_direct_pix=payment_intent.provider == "direct_pix")
                         db.commit()

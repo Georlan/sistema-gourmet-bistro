@@ -458,3 +458,132 @@ async def mercado_pago_webhook(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Pagamento ainda não conciliado.",
             )
+
+
+def _serialize_pix_fee_policy_response(
+    db: Session,
+    *,
+    rest_id: int,
+    sample_amount: float = 14.0,
+) -> dict:
+    from decimal import Decimal
+    from ..services.online_payments.fee_coverage import (
+        INTEGRATED_PIX_PROVIDERS,
+        calculate_pix_fee_coverage,
+        get_pix_fee_policy,
+    )
+
+    policy = get_pix_fee_policy(db, rest_id)
+    active_account = (
+        db.query(RestaurantPaymentAccount)
+        .filter(
+            RestaurantPaymentAccount.restaurante_id == rest_id,
+            RestaurantPaymentAccount.status == "active",
+        )
+        .first()
+    )
+    active_provider = active_account.provider if active_account else None
+    is_integrated_pix = active_provider in INTEGRATED_PIX_PROVIDERS
+    policy_mode = policy.policy_mode if policy else "absorb"
+    enabled = bool(policy.enabled) if policy else False
+    percent_fee = Decimal(str(policy.percent_fee or 0)) if policy else Decimal("0")
+    fixed_fee = Decimal(str(policy.fixed_fee or 0)) if policy else Decimal("0.00")
+    effective_mode = "cover" if (enabled and policy_mode == "cover") else "absorb"
+    preview = calculate_pix_fee_coverage(
+        sample_amount,
+        policy_mode=effective_mode,
+        percent_fee=percent_fee,
+        fixed_fee=fixed_fee,
+    )
+    return {
+        "feature_enabled": bool(settings.PIX_FEE_COVERAGE_ENABLED),
+        "active_provider": active_provider,
+        "is_integrated_pix": is_integrated_pix,
+        "koma_commission_percent": 0.0,
+        "policy": {
+            "payment_method": "pix",
+            "enabled": enabled,
+            "policy_mode": policy_mode,
+            "percent_fee": float(percent_fee),
+            "fixed_fee": float(fixed_fee),
+            "estimated": True,
+            "updated_at": policy.updated_at.isoformat() if policy and policy.updated_at else None,
+        },
+        "preview": {
+            "net_order_amount": float(preview.net_order_amount),
+            "gross_amount": float(preview.gross_amount),
+            "surcharge_amount": float(preview.surcharge_amount),
+            "estimated_provider_fee": float(preview.estimated_provider_fee),
+            "estimated_net_received": float(preview.estimated_net_received),
+        },
+    }
+
+
+@router.get("/pix-fee-policy")
+def get_restaurant_pix_fee_policy(
+    sample_amount: float = 14.0,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    rest_id = require_tenant_id()
+    safe_sample = max(0.0, min(float(sample_amount or 14.0), 100000.0))
+    return _serialize_pix_fee_policy_response(db, rest_id=rest_id, sample_amount=safe_sample)
+
+
+@router.put("/pix-fee-policy")
+async def update_restaurant_pix_fee_policy(
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("configuracoes:administrar")),
+):
+    from decimal import Decimal
+    from ..models import RestaurantPaymentFeePolicy
+    from ..services.online_payments.fee_coverage import (
+        PixFeePolicyValidationError,
+        get_pix_fee_policy,
+        validate_fee_parameters,
+    )
+
+    rest_id = require_tenant_id()
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="Payload inválido.")
+
+    payment_method = str(body.get("payment_method") or "pix")
+    policy_mode = str(body.get("policy_mode") or "absorb")
+    enabled = bool(body.get("enabled", policy_mode == "cover"))
+    if policy_mode == "absorb":
+        enabled = False
+    percent_fee_raw = body.get("percent_fee", 0)
+    fixed_fee_raw = body.get("fixed_fee", 0)
+    sample_amount = float(body.get("sample_amount", 14.0) or 14.0)
+
+    try:
+        method, mode, pct, fix = validate_fee_parameters(
+            payment_method=payment_method,
+            policy_mode=policy_mode,
+            percent_fee=Decimal(str(percent_fee_raw)),
+            fixed_fee=Decimal(str(fixed_fee_raw)),
+        )
+    except PixFeePolicyValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    policy = get_pix_fee_policy(db, rest_id)
+    if policy is None:
+        policy = RestaurantPaymentFeePolicy(
+            restaurante_id=rest_id,
+            payment_method=method,
+        )
+        db.add(policy)
+    policy.enabled = enabled
+    policy.policy_mode = mode
+    policy.percent_fee = float(pct)
+    policy.fixed_fee = float(fix)
+    policy.updated_by = str(current_user.id)
+    policy.updated_at = datetime.datetime.now(datetime.timezone.utc)
+    db.commit()
+    return _serialize_pix_fee_policy_response(
+        db,
+        rest_id=rest_id,
+        sample_amount=max(0.0, min(sample_amount, 100000.0)),
+    )

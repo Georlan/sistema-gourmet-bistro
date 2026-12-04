@@ -609,6 +609,7 @@ class Comanda(Base):
     cupom_id = Column(String, ForeignKey("cupons.id"), nullable=True)
     valor_desconto_cupom = Column(Numeric(14, 2, asdecimal=False), default=0.0)
     valor_desconto_cashback = Column(Numeric(14, 2, asdecimal=False), default=0.0)
+    payment_fee_surcharge = Column(Numeric(14, 2, asdecimal=False), default=0.0, server_default="0", nullable=False)
     delivery_forma_pagamento = Column(String, nullable=True)
     delivery_troco_para = Column(Numeric(14, 2, asdecimal=False), nullable=True)
     delivery_bairro = Column(String, nullable=True)
@@ -1027,6 +1028,11 @@ class OnlinePaymentIntent(Base):
     amount = Column(Numeric(14, 2, asdecimal=False), nullable=False)
     marketplace_fee = Column(Numeric(14, 2, asdecimal=False), nullable=False, default=0)
     fee_settlement = Column(String(16), nullable=True)
+    fee_coverage_policy = Column(String(16), nullable=True)
+    fee_coverage_percent = Column(Numeric(6, 4, asdecimal=False), nullable=True)
+    fee_coverage_fixed = Column(Numeric(14, 2, asdecimal=False), nullable=True)
+    net_order_amount = Column(Numeric(14, 2, asdecimal=False), nullable=True)
+    fee_surcharge_amount = Column(Numeric(14, 2, asdecimal=False), nullable=True)
     idempotency_key = Column(String(128), nullable=False)
     external_payment_id = Column(String(128), nullable=True)
     qr_code = Column(Text, nullable=True)
@@ -2352,6 +2358,61 @@ class RestaurantDirectPixConfig(Base):
     @pix_key.setter
     def pix_key(self, value):
         self._pix_key = encrypt_field(value)
+
+
+class RestaurantPaymentFeePolicy(Base):
+    """Política opcional por restaurante para cobertura de tarifas do meio de pagamento.
+
+    Desativada por padrão (`enabled=False`, `policy_mode='absorb'`).
+    Arquitetura extensível por `payment_method`, inicialmente restrita ao Pix integrado.
+    """
+
+    __tablename__ = "restaurant_payment_fee_policies"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(
+        Integer,
+        ForeignKey("restaurantes.id", ondelete="CASCADE"),
+        default=lambda: current_restaurante_id.get(),
+        nullable=False,
+        index=True,
+    )
+    payment_method = Column(String(32), nullable=False, default="pix")
+    enabled = Column(Boolean, nullable=False, default=False)
+    policy_mode = Column(String(16), nullable=False, default="absorb")
+    percent_fee = Column(Numeric(6, 4, asdecimal=False), nullable=False, default=0.0)
+    fixed_fee = Column(Numeric(14, 2, asdecimal=False), nullable=False, default=0.0)
+    updated_by = Column(String, nullable=True)
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.datetime.now(datetime.timezone.utc),
+        onupdate=lambda: datetime.datetime.now(datetime.timezone.utc),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "payment_method IN ('pix', 'cartao_credito', 'cartao_debito')",
+            name="ck_payment_fee_policies_method",
+        ),
+        CheckConstraint(
+            "policy_mode IN ('absorb', 'cover')",
+            name="ck_payment_fee_policies_mode",
+        ),
+        CheckConstraint(
+            "percent_fee >= 0 AND percent_fee <= 10",
+            name="ck_payment_fee_policies_percent",
+        ),
+        CheckConstraint(
+            "fixed_fee >= 0 AND fixed_fee <= 20",
+            name="ck_payment_fee_policies_fixed",
+        ),
+        UniqueConstraint(
+            "restaurante_id",
+            "payment_method",
+            name="uq_payment_fee_policies_tenant_method",
+        ),
+    )
 
 
 class DirectPixFeeInvoice(Base):

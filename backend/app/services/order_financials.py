@@ -40,6 +40,7 @@ def payable_total(comanda: Comanda) -> Decimal:
     total = (
         active_items_subtotal(comanda)
         + money(getattr(comanda, "delivery_taxa", 0))
+        + money(getattr(comanda, "payment_fee_surcharge", 0))
         - discount_total(comanda)
     )
     return max(Decimal("0.00"), money(total))

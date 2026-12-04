@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Wallet } from 'lucide-react';
 import { PagBankConnectionCard } from '../online-menu/PagBankConnectionCard';
 import { MercadoPagoConnectionCard } from '../online-menu/MercadoPagoConnectionCard';
 import { DirectPixSetup } from './DirectPixSetup';
+import { PixFeeCoverageCard } from './PixFeeCoverageCard';
 import { FinancialPendingCenter } from '../payments/FinancialPendingCenter';
 import { fetchPendingReview, type FinancialPendingSummary } from '../payments/paymentPendingClient';
 import { formatCurrency } from '../cashierPresentation';
@@ -195,6 +196,8 @@ export function KomaPaymentsSettings({ apiBaseUrl, authHeaders }: Props) {
         blockingTotalAmount={pendingSummary?.blocking_total_amount}
         onOpenPendingReview={() => setPendingCenterOpen(true)}
       />
+
+      <PixFeeCoverageCard apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />
 
       <p className="text-xs text-koma-muted">
         O KÔMA não cobra taxa sobre suas vendas. Consulte as tarifas do banco conectado.

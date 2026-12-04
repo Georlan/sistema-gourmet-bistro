@@ -379,6 +379,7 @@ def _public_restaurant_payload(
     qa_token: Optional[str] = None,
     *,
     display_name: Optional[str] = None,
+    pix_fee_coverage: Optional[dict] = None,
 ) -> dict:
     policy = evaluate_online_order_policy(restaurante, configuracao, qa_token=qa_token)
     next_opening = (
@@ -413,6 +414,7 @@ def _public_restaurant_payload(
         "pagamento_online_ativo": pagamento_online_ativo,
         "documento_pix_obrigatorio": documento_pix_obrigatorio,
         "pix_proprio": pix_proprio,
+        "pix_fee_coverage": pix_fee_coverage,
         "beneficios": beneficios or {"coupons": False, "loyalty": False, "cashback": False},
         "conta_cliente_obrigatoria": bool(settings.CUSTOMER_ACCOUNT_REQUIRED_FOR_ORDERS),
         "avisos_whatsapp_disponiveis": customer_notices_enabled(restaurante.id, configuracao),
@@ -497,11 +499,20 @@ def obter_config_cardapio_digital(
                 Cardapio.restaurante_id == rest_id,
                 Cardapio.id == cardapio_ativo_id,
             ).scalar()
+        from ..services.online_payments.fee_coverage import public_pix_fee_coverage_payload
+
+        pix_fee_coverage = public_pix_fee_coverage_payload(
+            db,
+            rest_id,
+            online_payment_enabled=pagamento_online_ativo,
+            is_direct_pix=pix_proprio,
+        )
         return _public_restaurant_payload(
             restaurante, configuracao, pagamento_online_ativo,
             _public_benefit_capabilities(db, rest_id, restaurante.plano),
             documento_pix_obrigatorio=documento_pix_obrigatorio,
             pix_proprio=pix_proprio,
+            pix_fee_coverage=pix_fee_coverage,
             cardapio_ativo_id=cardapio_ativo_id,
             cardapio_ativo_nome=cardapio_ativo_nome,
             qa_token=qa_token,

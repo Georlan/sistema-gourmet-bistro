@@ -496,6 +496,7 @@ export default function CardapioPage() {
         onlinePaymentEnabled: restaurant.pagamento_online_ativo === true,
         pixPayerDocumentRequired: restaurant.documento_pix_obrigatorio === true,
         pixDirect: restaurant.pix_proprio === true,
+        pixFeeCoverage: restaurant.pix_fee_coverage ?? null,
         benefits: {
           coupons: restaurant.beneficios?.coupons === true,
           loyalty: restaurant.beneficios?.loyalty === true,
