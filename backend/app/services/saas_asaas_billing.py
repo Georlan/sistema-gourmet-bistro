@@ -2094,3 +2094,79 @@ def reconcile_asaas_subscription_event(
 
         _finish("ignored", f"unhandled_subscription_status:{asaas_status}", restaurant_id=restaurant_id)
         return {"status": "received", "reconciled": False, "reason": f"unhandled_subscription_status:{asaas_status}"}
+
+
+def grant_temporary_operational_release(
+    db: Session,
+    *,
+    restaurant_id: int,
+    invoice_id: str,
+    billing_type: str,
+    now: dt.datetime | None = None,
+) -> dict[str, Any]:
+    """Concede liberação operacional temporária uma única vez por fatura atrasada."""
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    sub = (
+        db.query(SaaSSubscription)
+        .filter(SaaSSubscription.restaurante_id == restaurant_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if sub is None:
+        return {"granted": False, "releaseUntil": None}
+
+    existing_until = utc(getattr(sub, "delinquency_block_after_at", None))
+    if str(sub.status or "").lower() != "past_due":
+        return {
+            "granted": False,
+            "releaseUntil": existing_until.isoformat() if existing_until else None,
+        }
+    if getattr(sub, "delinquency_block_enabled", True) is False:
+        return {
+            "granted": False,
+            "releaseUntil": existing_until.isoformat() if existing_until else None,
+        }
+
+    prior_logs = (
+        db.query(SuperAdminAuditLog)
+        .filter(
+            SuperAdminAuditLog.restaurante_id == restaurant_id,
+            SuperAdminAuditLog.action == "TENANT_TEMPORARY_RELEASE_GRANTED",
+        )
+        .order_by(SuperAdminAuditLog.created_at.desc(), SuperAdminAuditLog.id.desc())
+        .limit(20)
+        .all()
+    )
+    if any(isinstance(log.after_data, dict) and log.after_data.get("invoice_id") == str(invoice_id) for log in prior_logs):
+        return {
+            "granted": False,
+            "releaseUntil": existing_until.isoformat() if existing_until else None,
+        }
+
+    try:
+        hours = max(1, min(168, int(os.getenv("KOMA_SAAS_TEMPORARY_RELEASE_HOURS", "24") or "24")))
+    except ValueError:
+        hours = 24
+    release_until = now + dt.timedelta(hours=hours)
+    if existing_until is None or existing_until < release_until:
+        sub.delinquency_block_after_at = release_until
+    else:
+        release_until = existing_until
+
+    sub.updated_at = now
+    db.add(
+        SuperAdminAuditLog(
+            restaurante_id=restaurant_id,
+            actor=f"tenant_admin:{restaurant_id}",
+            action="TENANT_TEMPORARY_RELEASE_GRANTED",
+            reason=f"Liberação operacional temporária ({hours}h) ao selecionar {billing_type} para fatura {invoice_id}",
+            before_data={"delinquencyBlockAfterAt": existing_until.isoformat() if existing_until else None},
+            after_data={
+                "invoice_id": str(invoice_id),
+                "billing_type": billing_type,
+                "release_until": release_until.isoformat(),
+            },
+        )
+    )
+    db.commit()
+    return {"granted": True, "releaseUntil": release_until.isoformat()}

@@ -63,6 +63,8 @@ type ChargePayload = {
   planLabel?: string | null;
   isFounder?: boolean;
   message?: string;
+  temporaryReleaseGranted?: boolean;
+  temporaryReleaseUntil?: string | null;
 };
 
 type AccessPolicy = {
@@ -134,6 +136,39 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
     return () => controller.abort();
   }, [loadSubscription]);
 
+  useEffect(() => {
+    if (!token || !charge || charge.status === 'approved' || charge.status === 'not_due') return;
+    if (!charge.qrCode && !charge.invoiceId) return;
+    let active = true;
+    const pollStatus = async () => {
+      if (!active || document.hidden) return;
+      try {
+        const invoiceParam = charge.invoiceId || subscription?.currentInvoice?.id;
+        const query = invoiceParam ? `?invoice_id=${encodeURIComponent(invoiceParam)}` : '';
+        const response = await fetch(`${API_BASE_URL}/api/subscription/asaas/status${query}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!response.ok || !active) return;
+        const data = await response.json().catch(() => null);
+        if (data?.status === 'approved' && active) {
+          setCharge(prev => (prev ? { ...prev, ...data, status: 'approved' } : data));
+          setNotice('Pagamento confirmado! As permissões e o novo ciclo já estão ativos.');
+          await loadSubscription();
+          window.dispatchEvent(new Event('koma:billing-updated'));
+        }
+      } catch {
+        /* ignore transient polling errors */
+      }
+    };
+    const timer = window.setInterval(() => {
+      void pollStatus();
+    }, 10000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [token, charge?.invoiceId, charge?.qrCode, charge?.status, subscription?.currentInvoice?.id, loadSubscription]);
+
   const requestCharge = async (allowEarly = true) => {
     if (!token) return;
     setChargeBusy(true);
@@ -169,6 +204,9 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
       if (data?.status === 'approved') {
         setNotice('Pagamento confirmado pelo provedor. Seu período contratado já foi atualizado.');
         await loadSubscription();
+        window.dispatchEvent(new Event('koma:billing-updated'));
+      } else if (data?.temporaryReleaseUntil) {
+        window.dispatchEvent(new Event('koma:billing-updated'));
       }
     } catch (error) {
       setErrorMsg(error instanceof Error ? error.message : 'Não foi possível obter a cobrança.');
@@ -195,6 +233,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         setCharge(prev => (prev ? { ...prev, ...data, status: 'approved' } : data));
         setNotice('Pagamento confirmado! As permissões e o novo ciclo já estão ativos.');
         await loadSubscription();
+        window.dispatchEvent(new Event('koma:billing-updated'));
       } else {
         setNotice('Pagamento ainda não compensado no provedor. Assim que o webhook ou a consulta confirmar, o acesso será atualizado.');
       }
@@ -449,6 +488,11 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
                   </a>
                 )}
               </div>
+              {charge.temporaryReleaseUntil && (
+                <div role="status" className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+                  Liberação operacional temporária ativa até {brtDate(charge.temporaryReleaseUntil)}. A cobrança permanece pendente até a confirmação do Asaas.
+                </div>
+              )}
               {charge.qrCodeBase64 && (
                 <img
                   src={`data:image/png;base64,${charge.qrCodeBase64}`}
