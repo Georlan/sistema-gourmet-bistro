@@ -1318,7 +1318,7 @@ export function SuperAdminRestaurant360({
               onUpdated={refreshAll}
             />
           )}
-          {!linkedContract && release?.onboarding?.mode === "administrative" && (
+          {!linkedContract && (
             <SuperAdminContractInviteCard
               tenantId={tenant.id}
               tenantName={tenant.name}
