@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
+import { API_ORIGIN, openOperationalScenario } from './fixtures/operational';
 
 test('KDS avança pedido aceito quando o último item fica pronto', async ({ page }) => {
   await mockCashierBackend(page);
@@ -24,4 +25,35 @@ test('KDS avança pedido aceito quando o último item fica pronto', async ({ pag
   await page.getByRole('button', { name: 'Prontos 1' }).click();
   await expect(page.locator('[data-stage="pronto"]')).toContainText('Para expedição');
   await expect(page.getByRole('button', { name: /marcar como entregue/i })).toHaveCount(0);
+});
+
+
+test('Salão confirma um lançamento inteiro no KDS antes de mover o card', async ({ page }) => {
+  const state = await openOperationalScenario(page, {
+    subtab: 'pedidos', sameLaunch: true, statuses: ['preparando', 'preparando'],
+  });
+  const ready = page.getByRole('button', { name: 'Pronto', exact: true });
+  let started = false;
+  let releaseResponse!: () => void;
+  const responseGate = new Promise<void>(resolve => { releaseResponse = resolve; });
+  const batches: { item_ids: string[] }[] = [];
+  await page.route(`${API_ORIGIN}/comandas/kds/itens/prontos`, async route => {
+    const batch = route.request().postDataJSON();
+    batches.push(batch);
+    started = true;
+    await responseGate;
+    await route.fulfill({ json: { confirmed_ids: batch.item_ids, already_ready_ids: [], delivery_status: null } });
+  });
+
+  await ready.click();
+  try {
+    await expect.poll(() => started).toBe(true);
+    await expect(ready).toBeDisabled();
+    await expect(ready).toBeVisible();
+  } finally {
+    releaseResponse();
+  }
+  await expect(ready).toBeHidden();
+  expect(batches).toEqual([{ item_ids: ['item-phase7-1', 'item-phase7-2'] }]);
+  expect(state.writes).toEqual([]);
 });

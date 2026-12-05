@@ -75,7 +75,7 @@ router = APIRouter(
 
 from ..services.shifts import require_open_cash_shift
 from ..services.order_numbers import gerar_novo_numero_pedido_atomico as gerar_novo_numero_pedido
-from ..domain.orders.types import OrderStatus, normalize_to_order_status
+from ..domain.orders.types import OrderStatus, normalize_to_order_status, uses_table_order_family
 
 
 def _agendar_notificacao_whatsapp_status(
@@ -952,8 +952,7 @@ def update_item_details(
     return item
 
 class KdsBatchReadyRequest(BaseModel):
-    # A single launch cannot contain more than forty separately persisted items
-    # in one operator action. No cross-order or cross-tenant bulk mutations.
+    # Bound each write. Larger launches can be confirmed in successive batches.
     item_ids: List[str] = Field(min_length=1, max_length=40)
 
 
@@ -963,8 +962,27 @@ class KdsBatchReadyResponse(BaseModel):
     delivery_status: Optional[str] = None
 
 
-def _advance_kds_check_if_all_ready(db: Session, comanda: Comanda, rest_id: int, operator_id: str) -> bool:
-    """A shared canonical projection for single-item and batch KDS confirmation."""
+def _advance_kds_check_if_all_ready(
+    db: Session, comanda: Comanda, launch_id: str, rest_id: int, operator_id: str,
+) -> bool:
+    """Reconcile table launches independently and digital checks as a whole."""
+    if uses_table_order_family(comanda.tipo, comanda.mesa_id):
+        still_preparing = db.query(Item.id).filter(
+            Item.restaurante_id == rest_id, Item.comanda_id == comanda.id,
+            Item.lancamento_id == launch_id,
+            or_(Item.status.is_(None), Item.status == "preparando"),
+        ).first()
+        if still_preparing:
+            return False
+        launch = db.query(Lancamento).filter(
+            Lancamento.restaurante_id == rest_id, Lancamento.comanda_id == comanda.id,
+            Lancamento.id == launch_id, Lancamento.status.in_(("aceito", "producao")),
+        ).first()
+        if launch is None:
+            return False
+        launch.status = "pronto"
+        return True
+
     if normalize_to_order_status(comanda.delivery_status) not in {OrderStatus.ACCEPTED, OrderStatus.PREPARING}:
         return False
     active_items = db.query(Item).filter(
@@ -1027,15 +1045,19 @@ def update_kds_items_ready(
             changed = True
     if changed:
         db.flush()
-    # Reconcile a legacy all-ready check even when this is an idempotent replay.
-    lifecycle_changed = _advance_kds_check_if_all_ready(db, comanda, rest_id, current_user.id)
+    # Reconcile an all-ready launch or digital check even on an idempotent replay.
+    lifecycle_changed = _advance_kds_check_if_all_ready(db, comanda, items[0].lancamento_id, rest_id, current_user.id)
     final_delivery_status = comanda.delivery_status
     if changed or lifecycle_changed:
         manager.queue_committed_broadcast(
             db,
             {
                 "event": "tables_updated",
-                "detail": {"type": "kds_items_ready", "comanda_id": comanda.id},
+                "detail": {
+                    "type": "kds_items_ready",
+                    "comanda_id": comanda.id,
+                    "resource": "salon" if uses_table_order_family(comanda.tipo, comanda.mesa_id) else "digital",
+                },
             },
             rest_id,
         )
@@ -1183,7 +1205,7 @@ def update_item_status(
     item.status = status
     db.flush()
     if avancar_pedido and status == "pronto":
-        _advance_kds_check_if_all_ready(db, locked_check, rest_id, current_garcom.id)
+        _advance_kds_check_if_all_ready(db, locked_check, item.lancamento_id, rest_id, current_garcom.id)
     response_item = ItemResponse.model_validate(item)
     # The opt-in KDS transition above shares the canonical order transaction.
     # Item readiness is a production signal only. Customer-facing "ready" status

@@ -923,6 +923,10 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
                 // Compatibilidade defensiva com produtores antigos sem comanda_id.
                 scheduleRealtimeRefresh({ orders: true, tables: true, summary: true, salonOnly: isSalonLaunch }, 0);
               }
+            } else if (detailType === 'kds_items_ready' && isSalonLaunch) {
+              // Confirmar preparo no salão muda o pedido, sem movimentar o Caixa,
+              // ocupar a mesa ou alterar as filas digitais.
+              scheduleRealtimeRefresh({ orders: true, salonOnly: true });
             } else {
               // Compatibilidade com eventos legados e demais mutações de mesa.
               scheduleRealtimeRefresh({

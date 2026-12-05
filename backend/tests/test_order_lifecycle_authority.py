@@ -9,7 +9,7 @@ from app.application.orders.lifecycle import OrderLifecycleCoordinator
 from app.application.orders.service import OrderApplicationService
 from app.database import SessionLocal
 from app.domain.orders.types import FulfillmentType, OrderChannel, OrderStatus
-from app.models import Comanda, IntegrationOutbox, Item, Lancamento, Insumo
+from app.models import Comanda, IntegrationOutbox, Item, Lancamento, Insumo, Mesa
 from tests.characterization.orders.fixtures import (
     CHAR_RESTAURANT_ID,
     char_client,
@@ -739,6 +739,65 @@ def test_kds_batch_ready_is_atomic_fast_and_advances_canonical_cycle(char_client
         assert statuses == {"pronto"}
     finally:
         db.close()
+
+
+def test_kds_advances_only_the_ready_table_launch(char_client, char_setup):
+    headers = char_setup["headers"]
+    with SessionLocal(restaurante_id=CHAR_RESTAURANT_ID) as db:
+        db.add(Mesa(id=451, restaurante_id=CHAR_RESTAURANT_ID, nome="Mesa KDS", capacidade=4))
+        db.commit()
+    opened = char_client.post("/comandas/", headers=headers, json={
+        "mesa_id": 451, "garcom_id": "usr-char-admin", "tipo": "Consumo no Local",
+    })
+    assert opened.status_code == 201, opened.text
+    check_id = opened.json()["id"]
+
+    def launch(count):
+        response = char_client.post(f"/comandas/{check_id}/lancamentos", headers=headers, json={
+            "garcom_id": "usr-char-admin",
+            "itens": [{"produto_id": "prod-char-simples"}] * count,
+        })
+        assert response.status_code == 201, response.text
+        data = response.json()
+        return data["id"], [item["id"] for item in data["itens"]]
+
+    first_launch, (first, second, cancelled) = launch(3)
+    next_launch, (next_item,) = launch(1)
+    with SessionLocal(restaurante_id=CHAR_RESTAURANT_ID) as db:
+        db.get(Item, cancelled).status = "cancelado"
+        db.get(Item, second).status = None
+        db.commit()
+
+    def persisted():
+        with SessionLocal(restaurante_id=CHAR_RESTAURANT_ID) as db:
+            return (
+                db.get(Lancamento, first_launch).status,
+                db.get(Lancamento, next_launch).status,
+                db.get(Comanda, check_id).delivery_status,
+                db.get(Item, cancelled).status,
+            )
+
+    single = char_client.put(f"/comandas/itens/{first}/status", headers=headers,
+                             params={"status": "pronto", "avancar_pedido": True})
+    assert single.status_code == 200, single.text
+    assert persisted() == ("producao", "producao", None, "cancelado")
+
+    def batch(ids):
+        return char_client.put("/comandas/kds/itens/prontos", headers=headers, json={"item_ids": ids})
+
+    assert batch([second, next_item]).status_code == 409
+    assert persisted() == ("producao", "producao", None, "cancelado")
+    confirmed = batch([first, second])
+    assert confirmed.status_code == 200, confirmed.text
+    assert set(confirmed.json()["confirmed_ids"]) == {first, second}
+    assert persisted() == ("pronto", "producao", None, "cancelado")
+    assert set(batch([first, second]).json()["already_ready_ids"]) == {first, second}
+    assert persisted() == ("pronto", "producao", None, "cancelado")
+
+    last = char_client.put(f"/comandas/itens/{next_item}/status", headers=headers,
+                           params={"status": "pronto", "avancar_pedido": True})
+    assert last.status_code == 200, last.text
+    assert persisted() == ("pronto", "pronto", None, "cancelado")
 
 
 @patch("app.routes.cardapio._enforce_public_order_rate_limits", lambda *args, **kwargs: None)
