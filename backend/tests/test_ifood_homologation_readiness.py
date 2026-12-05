@@ -317,21 +317,31 @@ def test_full_ifood_mock_cycle_poll_ack_translate_kanban_and_outbound_sync(sim_e
     assert client.post(f"/comandas/{cid_m}/delivery/despachar", json={"motoboy_id": sim_env["motoboy_id"]}, headers=headers).status_code == 200
     assert client.put(f"/comandas/{cid_i}/delivery/status?status_novo=transito", headers=headers).status_code == 200
 
-    # Despacha eventos da outbox para iFood
+    # Exercise a replay and a dispatch received before ready in the outbox.
     with SessionLocal() as db:
-        outbox_rows = db.query(IntegrationOutbox).filter(IntegrationOutbox.restaurante_id == rid).all()
-        for row in outbox_rows:
-            IfoodOutboundSyncService.dispatch_snapshot(
-                db,
-                snapshot={
-                    "id": row.id,
-                    "restaurante_id": rid,
-                    "event_name": row.event_name,
-                    "aggregate_id": row.aggregate_id,
-                    "payload": row.payload,
-                },
-                api=api,
-            )
+        rows = db.query(IntegrationOutbox).filter_by(restaurante_id=rid).order_by(
+            IntegrationOutbox.created_at
+        ).all()
+        snapshots = [{
+            "id": row.id,
+            "restaurante_id": row.restaurante_id,
+            "event_name": row.event_name,
+            "aggregate_id": row.aggregate_id,
+            "payload": row.payload,
+        } for row in rows]
+        first_dispatch = next(
+            snapshot for snapshot in snapshots
+            if snapshot["event_name"] == "koma.order.dispatched"
+            and snapshot["payload"]["check_id"] == cid_m
+        )
+        with pytest.raises(IfoodAPIError, match="ready_to_pickup_pending"):
+            IfoodOutboundSyncService.dispatch_snapshot(db, snapshot=first_dispatch, api=api)
+        db.rollback()
+        for snapshot in snapshots:
+            IfoodOutboundSyncService.dispatch_snapshot(db, snapshot=snapshot, api=api)
+        assert IfoodOutboundSyncService.dispatch_snapshot(
+            db, snapshot=first_dispatch, api=api,
+        )["reason"] == "already_submitted"
 
     sent_paths = [p for _, p, _ in outbound_calls]
     assert f"/order/v1.0/orders/{order_merchant_id}/confirm" in sent_paths
@@ -519,3 +529,60 @@ def test_failure_simulations_429_timeout_unmapped_restart_and_cancel_after_accep
     with SessionLocal() as db:
         assert db.get(Comanda, check_id).delivery_status == "recusado"
         assert db.get(Insumo, sim_env["ing_id"]).estoque_atual == ing_before
+        cancel_event = db.query(IntegrationOutbox).filter_by(
+            restaurante_id=rid, event_name="koma.order.cancelled",
+        ).one()
+        assert cancel_event.payload["external_origin"] == "ifood"
+
+
+def test_outbound_requires_authorized_cancellation_code_and_holds_ambiguous_post(sim_env):
+    rid = sim_env["rid"]
+    external_id = uuid.uuid4()
+    order_id = str(uuid.uuid4())
+    api_calls = []
+
+    def handle(request):
+        if request.url.path.endswith("/oauth/token"):
+            return httpx.Response(200, json={"accessToken": "mock-token", "expiresIn": 3600, "type": "bearer"})
+        api_calls.append(request.url.path)
+        if request.url.path.endswith("/cancellationReasons"):
+            return httpx.Response(200, json={"reasons": [{"code": "501"}, {"code": "503"}]})
+        assert request.url.path.endswith("/requestCancellation")
+        assert json.loads(request.content) == {"reason": "503"}
+        raise httpx.ReadTimeout("resposta perdida", request=request)
+
+    with SessionLocal(restaurante_id=rid) as db, httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        db.add(ExternalOrderReference(
+            restaurante_id=rid, provider="ifood", internal_order_id=order_id,
+            external_order_id=str(external_id), raw_payload={"delivered_by": "merchant"},
+        ))
+        db.commit()
+        api = IfoodAPI(client, IfoodApplicationCredentials("test-client", "fixture-secret"))
+        snapshot = {
+            "restaurante_id": rid,
+            "event_name": "koma.order.cancelled",
+            "aggregate_id": order_id,
+            "payload": {"external_origin": "ifood"},
+        }
+
+        def submit():
+            return IfoodOutboundSyncService.dispatch_snapshot(db, snapshot=snapshot, api=api)
+
+        assert submit()["reason"] == "external_origin"
+        snapshot["payload"] = {}
+        assert submit()["reason"] == "cancellation_code_required"
+        assert not api_calls
+
+        snapshot["payload"] = {"ifood_cancellation_code": "999"}
+        with pytest.raises(IfoodAPIError, match="invalid_cancellation_code"):
+            submit()
+        assert [path.rsplit("/", 1)[-1] for path in api_calls] == ["cancellationReasons"]
+
+        snapshot["payload"] = {"ifood_cancellation_code": "503"}
+        with pytest.raises(IfoodAPIError, match="timeout"):
+            submit()
+        with pytest.raises(IfoodAPIError, match="reconciliation_required"):
+            submit()
+        assert [path.rsplit("/", 1)[-1] for path in api_calls] == [
+            "cancellationReasons", "cancellationReasons", "requestCancellation",
+        ]

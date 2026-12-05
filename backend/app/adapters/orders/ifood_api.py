@@ -114,7 +114,7 @@ class IfoodAPI:
             "/events/v1.0/events/acknowledgment",
             "acknowledgment",
             json=[{"id": event_id} for event_id in ids],
-            expected_status=202,
+            expected_status=(200, 202),
         )
 
     def confirm_order(self, order_id: UUID) -> None:
@@ -154,20 +154,22 @@ class IfoodAPI:
             self._get_response(f"/order/v1.0/orders/{order_id}/cancellationReasons", "cancellation_reasons"),
             "cancellation_reasons",
         )
+        if isinstance(payload, dict):
+            payload = payload.get("reasons")
         if not isinstance(payload, list):
             raise IfoodAPIError("cancellation_reasons", "invalid_response")
         return [entry for entry in payload if isinstance(entry, dict)]
 
-    def request_cancellation(self, order_id: UUID, *, reason: str, cancellation_code: str) -> None:
+    def request_cancellation(self, order_id: UUID, *, cancellation_code: str) -> None:
         """Solicita cancelamento no iFood (POST /order/v1.0/orders/{id}/requestCancellation -> 202)."""
         if not isinstance(order_id, UUID):
             raise ValueError("Identificador de pedido iFood inválido.")
-        if not reason.strip() or not cancellation_code.strip():
-            raise ValueError("Motivo e código de cancelamento iFood são obrigatórios.")
+        if not cancellation_code.strip():
+            raise ValueError("O código de cancelamento iFood é obrigatório.")
         self._post(
             f"/order/v1.0/orders/{order_id}/requestCancellation",
             "request_cancellation",
-            json={"reason": reason.strip(), "cancellationCode": cancellation_code.strip()},
+            json={"reason": cancellation_code.strip()},
             expected_status=202,
         )
 
@@ -202,7 +204,7 @@ class IfoodAPI:
         return response
 
     def _post(
-        self, path: str, operation: str, *, json: Any = None, expected_status: int = 202,
+        self, path: str, operation: str, *, json: Any = None, expected_status: int | tuple[int, ...] = 202,
     ) -> httpx.Response:
         token = self._access_token()
         kwargs: dict[str, Any] = {"headers": self._bearer(token)}
@@ -263,9 +265,9 @@ class IfoodAPI:
         raise IfoodAPIError(operation, reason)
 
     @staticmethod
-    def _require_status(response: httpx.Response, operation: str, *, expected: int) -> None:
+    def _require_status(response: httpx.Response, operation: str, *, expected: int | tuple[int, ...]) -> None:
         status = response.status_code
-        if status != expected:
+        if status not in (expected if isinstance(expected, tuple) else (expected,)):
             reason = {
                 401: "unauthorized", 403: "forbidden", 404: "not_found", 429: "rate_limited",
             }.get(status, "upstream_error")
