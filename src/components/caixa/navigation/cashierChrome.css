@@ -428,7 +428,7 @@
 }
 
 /* Readable operation palette, scoped to Caixa rather than changing other apps. */
-.cashier-shell {
+:is(.cashier-shell, .cashier-checkout) {
   --koma-topbar-bg: var(--koma-surface-panel);
   /* Rebind legacy Tailwind aliases at the same scope as the operation palette. */
   --color-koma-canvas: var(--koma-surface-canvas);
@@ -444,7 +444,7 @@
   --color-koma-border: var(--koma-border-default);
   --color-koma-border-strong: var(--koma-border-strong);
 }
-[data-koma-theme="dark"] .cashier-shell {
+[data-koma-theme="dark"] :is(.cashier-shell, .cashier-checkout) {
   --koma-main-bg: var(--koma-surface-canvas);
   --koma-surface-page: #13231b;
   --koma-surface-canvas: #15271e;
@@ -534,7 +534,7 @@
 }
 
 /* Soft light surfaces: retain contrast without filling the workspace with white. */
-[data-koma-theme="light"] .cashier-shell {
+[data-koma-theme="light"] :is(.cashier-shell, .cashier-checkout) {
   --koma-surface-page: #dce2dc;
   --koma-surface-canvas: #dfe6df;
   --koma-surface-shell: #e8ede6;
@@ -554,7 +554,7 @@
 .cashier-shell #btn-caixa-theme { display: inline-grid; place-items: center; min-width: 2.75rem; min-height: 2.75rem; color: var(--koma-text-primary); background: var(--koma-surface-raised); border: 1px solid var(--koma-border-default); border-radius: .8rem; cursor: pointer; }
 .cashier-shell #btn-caixa-theme:disabled { opacity: .7; cursor: wait; }
 @media (max-width: 767px) { .cashier-shell .cashier-topbar__art { display: none; } }
-[data-koma-theme="dark"] .cashier-shell { --koma-surface-canvas: #14251c; --koma-surface-card: #2c493b; --koma-surface-raised: #385746; --koma-border-default: #5c7c68; }
+[data-koma-theme="dark"] :is(.cashier-shell, .cashier-checkout) { --koma-surface-canvas: #14251c; --koma-surface-card: #2c493b; --koma-surface-raised: #385746; --koma-border-default: #5c7c68; }
 
 .cashier-shell .cashier-subnav__arrow.is-unneeded { display: none; }
 .cashier-shell .cashier-subnav__button:hover:not(.is-active) { background: var(--koma-surface-raised); color: var(--koma-text-primary); }
