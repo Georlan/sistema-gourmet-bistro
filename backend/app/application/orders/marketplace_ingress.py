@@ -14,9 +14,8 @@ enquanto este serviço garante:
 from __future__ import annotations
 
 from contextlib import nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal
-import logging
 from typing import Any, Optional, Tuple
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -31,7 +30,7 @@ from ...domain.orders.types import (
     normalize_to_fulfillment,
     normalize_to_order_status,
 )
-from ...models import Comanda, ExternalOrderReference, Lancamento
+from ...models import ExternalOrderReference
 from ...adapters.orders.provider_adapter import (
     record_external_reference,
     resolve_external_reference,
@@ -48,8 +47,6 @@ from .commands import (
 from .dto import OrderDTO
 from .lifecycle import OrderLifecycleCoordinator
 from .service import OrderApplicationService
-
-logger = logging.getLogger(__name__)
 
 _PROVIDER_TO_CHANNEL: dict[str, OrderChannel] = {
     "ifood": OrderChannel.IFOOD,
@@ -166,6 +163,12 @@ def _normalize_slug(value: str) -> str:
     return str(value or "").strip().lower()
 
 
+def _require_reference_merchant(ref: ExternalOrderReference, merchant_id: str) -> None:
+    metadata = ref.raw_payload if isinstance(ref.raw_payload, dict) else {}
+    if metadata.get("merchant_id") != str(merchant_id).strip():
+        raise UnauthorizedMarketplaceMerchantError("A referência externa não tem vínculo verificado com este merchant.")
+
+
 def _resolve_order_channel(provider: str) -> OrderChannel:
     return _PROVIDER_TO_CHANNEL.get(_normalize_slug(provider), OrderChannel.API)
 
@@ -244,6 +247,7 @@ class MarketplaceIngressService:
             external_order_id=external_order_id_clean,
         )
         if existing_ref is not None:
+            _require_reference_merchant(existing_ref, verified_binding.merchant_id)
             existing_order = OrderApplicationService.get_order(
                 db=db,
                 restaurant_id=verified_binding.restaurant_id,
@@ -343,6 +347,9 @@ class MarketplaceIngressService:
                     internal_order_id=str(order_dto.order_id),
                     raw_payload=_compact_external_metadata(intake),
                 )
+                if broadcast and not intake.onboarding_test:
+                    from ...websocket_manager import manager
+                    manager.queue_committed_broadcast(db, {"event": "tables_updated"}, verified_binding.restaurant_id)
         except IntegrityError:
             if not commit:
                 raise
@@ -354,6 +361,7 @@ class MarketplaceIngressService:
                 external_order_id=external_order_id_clean,
             )
             if existing_ref is not None:
+                _require_reference_merchant(existing_ref, verified_binding.merchant_id)
                 existing_order = OrderApplicationService.get_order(
                     db=db,
                     restaurant_id=verified_binding.restaurant_id,
@@ -372,13 +380,6 @@ class MarketplaceIngressService:
 
         if commit:
             db.commit()
-            if broadcast and not intake.onboarding_test:
-                from ...websocket_manager import manager
-                manager.queue_committed_broadcast(
-                    db,
-                    verified_binding.restaurant_id,
-                    {"event": "tables_updated"},
-                )
 
         return MarketplaceIngressResult(
             order=order_dto,
@@ -388,32 +389,6 @@ class MarketplaceIngressService:
             external_order_id=external_order_id_clean,
             delivered_by=intake.logistics.delivered_by,
         )
-
-    @classmethod
-    def resolve_delivered_by(
-        cls,
-        db: Session,
-        restaurant_id: int,
-        comanda_id: str,
-    ) -> Optional[str]:
-        """Consulta quem opera a logística de um pedido externo associado à comanda."""
-        launch_ids = db.query(Lancamento.id).filter(
-            Lancamento.restaurante_id == restaurant_id,
-            Lancamento.comanda_id == str(comanda_id),
-        )
-        refs = (
-            db.query(ExternalOrderReference)
-            .filter(
-                ExternalOrderReference.restaurante_id == restaurant_id,
-                (ExternalOrderReference.internal_order_id == str(comanda_id))
-                | (ExternalOrderReference.internal_order_id.in_(launch_ids)),
-            )
-            .all()
-        )
-        for ref in refs:
-            if isinstance(ref.raw_payload, dict) and ref.raw_payload.get("delivered_by"):
-                return str(ref.raw_payload["delivered_by"])
-        return None
 
     @classmethod
     def apply_external_status(
@@ -442,6 +417,7 @@ class MarketplaceIngressService:
         )
         if ref is None:
             return {"applied": False, "reason": "reference_not_found"}
+        _require_reference_merchant(ref, merchant_id)
 
         lancamento, comanda = OrderApplicationService._resolve_lancamento_and_comanda(
             db, binding.restaurant_id, ref.internal_order_id
