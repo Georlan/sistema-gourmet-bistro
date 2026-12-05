@@ -14,10 +14,10 @@ test('cardápio fecha o WebSocket ocioso após 60s com a aba oculta', () => {
   assert.match(wsBlock, /if \(stopped \|\| !document\.hidden\) return;/);
 });
 
-test('ao voltar visível cancela o timer, recarrega o catálogo e reconecta', () => {
+test('ao voltar visível cancela o timer, usa o TTL com socket ativo e reconecta', () => {
   const visible = wsBlock.slice(wsBlock.indexOf('clearTimeout(hiddenDisconnectTimer);\n        hiddenDisconnectTimer = undefined;\n      }\n      pausedByHidden = false'));
   assert.match(visible, /pausedByHidden = false/);
-  assert.match(visible, /loadRestaurantData\(true\)/);
+  assert.match(visible, /loadRestaurantData\(true, ws\?\.readyState !== WebSocket\.OPEN\)/);
   assert.match(visible, /connect\(\)/);
 });
 
