@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import hmac
 import json
 import logging
 import math
@@ -26,6 +27,7 @@ from sqlalchemy import (
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..database import Base, tenant_session_scope
 from ..models import (
     Categoria,
@@ -223,6 +225,7 @@ class UniversalProvisioningInput:
     menu_items: list[dict[str, Any]] = field(default_factory=list)
     structured_text: str | None = None
     blueprint: ProvisioningBlueprint | None = None
+    temporary_access: bool = False
     requested_restaurant_id: int | None = None
     defer_trial: bool = True
     qa_lab: bool = False
@@ -286,6 +289,9 @@ def _prepare_provisioning_spec(
 
     admin_name = (payload.admin_name or str(parsed_fields.get("admin_name") or "")).strip()
     admin_email = (payload.admin_email or str(parsed_fields.get("admin_email") or "")).strip().lower()
+    if payload.temporary_access:
+        admin_email = f"qa+{hashlib.sha256(slug.encode()).hexdigest()[:32]}@koma.invalid"
+        admin_name = admin_name or "Operador QA"
     phone = payload.phone or parsed_fields.get("phone")
     address = payload.address or parsed_fields.get("address")
 
@@ -538,6 +544,8 @@ def _find_idempotent_replay(
                         "activation": {
                             "mode": "password_set" if (admin_user and admin_user.status == "ativo") else "invite_pending",
                             "token": None,
+                            **({"temporaryAccessExpiresAt": admin_user.qa_access_expires_at.isoformat()}
+                               if admin_user and admin_user.qa_access_expires_at else {}),
                             **({"inviteQueued": bool(data.get("invite_queued"))} if blueprint_fingerprint else {}),
                         },
                         "bootstrap": {
@@ -635,6 +643,11 @@ def provision_restaurant(
         )
 
     blueprint = payload.blueprint
+    if payload.temporary_access:
+        if not blueprint or not payload.qa_lab or blueprint.send_owner_invite or payload.admin_email:
+            raise HTTPException(422, "O acesso provisório exige blueprint QA, sem e-mail informado ou convite inicial.")
+        if not dry_run and (not payload.admin_password or len(payload.admin_password) < 24 or len(payload.admin_password.encode("utf-8")) > 72):
+            raise HTTPException(422, "Forneça uma senha aleatória de pelo menos 24 caracteres pelo canal seguro.")
     clean_idempotency = str(idempotency_key or "").strip() or None
     if blueprint:
         if origin != "express_api" or not payload.defer_trial or payload.requested_restaurant_id is not None:
@@ -643,7 +656,7 @@ def provision_restaurant(
             raise HTTPException(422, "Informe um subdomínio explícito e válido para o briefing.")
         if payload.structured_text or payload.menu_text or payload.menu_items or payload.apply_segment_preset:
             raise HTTPException(422, "Envie catálogo e categorias somente no blueprint e desative o preset.")
-        if payload.admin_password:
+        if payload.admin_password and not payload.temporary_access:
             raise HTTPException(422, "Use o convite do proprietário no provisionamento por blueprint.")
         if not dry_run and (not clean_idempotency or len(clean_idempotency) > 120):
             raise HTTPException(422, "Informe uma chave de idempotência de até 120 caracteres para executar o briefing.")
@@ -655,6 +668,9 @@ def provision_restaurant(
             "blueprint": blueprint.model_dump(),
             "qa_lab": payload.qa_lab,
             "qa_hours": payload.qa_hours,
+            **({"temporary_password_binding": hmac.new(
+                settings.SECRET_KEY.encode(), payload.admin_password.encode(), hashlib.sha256,
+            ).hexdigest()} if payload.temporary_access and payload.admin_password else {}),
         }, sort_keys=True, ensure_ascii=False).encode()).hexdigest() if blueprint else None
     )
 
@@ -675,7 +691,11 @@ def provision_restaurant(
             )
             result["bootstrap"]["modifierGroupsCount"] = len(blueprint.modifier_groups)
             result["operations"]["fixedDeliveryFee"] = blueprint.taxa_entrega_fixa
-            result["activation"] = {"sendOwnerInvite": blueprint.send_owner_invite}
+            result["blueprintVersion"] = 1
+            result["activation"] = {
+                "sendOwnerInvite": blueprint.send_owner_invite,
+                "temporaryAccess": payload.temporary_access,
+            }
         return result
 
     if payload.requested_restaurant_id is not None and not allow_id_reuse:
@@ -813,15 +833,17 @@ def provision_restaurant(
                     db.add(config)
 
                     now = utc_now()
+                    temporary_until = now + datetime.timedelta(hours=payload.qa_hours) if payload.temporary_access else None
                     if payload.admin_password:
                         invite_token: str | None = None
                         initial_admin = Usuario(
                             restaurante_id=tenant_id,
                             nome=spec["admin_name"],
                             email=spec["admin_email"],
-                            telefone=spec["phone"],
+                            telefone=None if payload.temporary_access else spec["phone"],
                             cargo="admin",
                             status="ativo",
+                            qa_access_expires_at=temporary_until,
                             senha_hash=password_hasher(payload.admin_password),
                         )
                     else:
@@ -949,6 +971,7 @@ def provision_restaurant(
                             "blueprint_fingerprint": fingerprint,
                             "modifier_groups_created": len(blueprint.modifier_groups),
                             "invite_queued": invite_queued,
+                            "temporary_access": payload.temporary_access,
                         } if blueprint else {}),
                     }
 
@@ -1024,6 +1047,7 @@ def provision_restaurant(
                         "activation": {
                             "mode": "password_set" if payload.admin_password else "invite_pending",
                             "token": None if invite_queued else invite_token,
+                            **({"temporaryAccessExpiresAt": temporary_until.isoformat()} if temporary_until else {}),
                             **({"inviteQueued": invite_queued} if blueprint else {}),
                         },
                         "bootstrap": {

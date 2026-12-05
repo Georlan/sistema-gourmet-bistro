@@ -15,6 +15,7 @@ from ..security import (
     create_access_token,
     get_password_hash,
     get_user_token_version,
+    qa_staff_access_remaining,
     require_permission,
     revoke_user_sessions,
     verify_password,
@@ -283,8 +284,11 @@ def login(
     bind_session_to_tenant(db, restaurante_id)
     tenant_context = current_restaurante_id.set(restaurante_id)
     try:
-        usuario = db.query(Usuario).filter(Usuario.id == identity["id"]).first()
-        if not usuario:
+        user_query = db.query(Usuario).filter(Usuario.id == identity["id"])
+        if username_val.endswith("@koma.invalid"):
+            user_query = user_query.with_for_update()
+        usuario = user_query.first()
+        if not usuario or usuario.senha_hash != identity["senha_hash"]:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Usuário ou senha incorretos"
@@ -296,6 +300,10 @@ def login(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Conta de usuário pendente, inativa ou bloqueada.",
             )
+
+        qa_remaining = qa_staff_access_remaining(usuario)
+        if qa_remaining is not None and qa_remaining <= datetime.timedelta():
+            raise HTTPException(status_code=401, detail="Acesso provisório expirado.")
 
         _require_waiter_app_for_user(db, usuario)
 
@@ -311,6 +319,7 @@ def login(
             subject=usuario.id,
             restaurante_id=usuario.restaurante_id,
             token_version=token_version,
+            expires_delta=qa_remaining,
         )
         user_data = _login_user_payload(usuario)
     finally:
@@ -366,8 +375,8 @@ def ativar_conta(
     bind_session_to_tenant(db, restaurante_id)
     tenant_context = current_restaurante_id.set(restaurante_id)
     try:
-        usuario = db.query(Usuario).filter(Usuario.id == identity["id"]).first()
-        if not usuario:
+        usuario = db.query(Usuario).filter(Usuario.id == identity["id"]).with_for_update().first()
+        if not usuario or usuario.token_convite != token_str:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Link de ativação inválido ou expirado"

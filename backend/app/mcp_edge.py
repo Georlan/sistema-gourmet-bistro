@@ -206,6 +206,7 @@ def _product_server(resource: str):
         segment_preset: str | None = None,
         menu_text: str | None = None,
         blueprint: ProvisioningBlueprint | None = None,
+        temporary_access: bool = False,
     ) -> dict[str, Any]:
         """Pré-visualiza provisionamento (dry-run sem escrita nem PII) em transação READ ONLY."""
         logger.info('{"event":"tool_call","tool":"ops_preview_restaurant_provisioning"}')
@@ -231,6 +232,7 @@ def _product_server(resource: str):
                     segment_preset=segment_preset,
                     menu_text=menu_text,
                     blueprint=blueprint,
+                    temporary_access=temporary_access,
                 ),
                 ttl_seconds=0.0,
             )

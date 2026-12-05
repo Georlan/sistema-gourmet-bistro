@@ -725,6 +725,7 @@ def preview_restaurant_provisioning_readonly(
     segment_preset: str | None = None,
     menu_text: str | None = None,
     blueprint: ProvisioningBlueprint | None = None,
+    temporary_access: bool = False,
     statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
 ) -> dict[str, Any]:
     """Executa dry-run seguro (somente leitura, sem PII) para pré-visualizar provisionamento."""
@@ -739,6 +740,8 @@ def preview_restaurant_provisioning_readonly(
         menu_text=menu_text,
         structured_text=structured_text,
         blueprint=blueprint,
+        temporary_access=temporary_access,
+        qa_lab=temporary_access,
     )
     preview = provision_restaurant(
         db,
@@ -751,6 +754,7 @@ def preview_restaurant_provisioning_readonly(
     # Remove campos potenciais de contato/PII se presentes na saída de dry-run
     return {
         "dryRun": True,
+        **({"blueprintVersion": preview["blueprintVersion"]} if blueprint else {}),
         "readyToProvision": bool(preview.get("readyToProvision")),
         "restaurant": {
             "name": preview.get("name"),

@@ -25,6 +25,7 @@ from ..services.agent_auth import (
 )
 from ..services.express_provisioning_parser import parse_express_provisioning_input
 from ..services.provisioning_blueprint import ProvisioningBlueprint
+from ..services.qa_owner_handoff import handoff_qa_owner
 from ..services.tenant_deprovisioning import (
     DeprovisionMode,
     build_deprovision_plan,
@@ -32,7 +33,7 @@ from ..services.tenant_deprovisioning import (
     verify_tenant_deprovisioned,
 )
 from ..services.tenant_id_reuse import MAX_TENANT_ID
-from ..services.universal_presets import SUPPORTED_OPERATION_PROFILES
+from ..services.universal_presets import EMAIL_RE, SUPPORTED_OPERATION_PROFILES
 from ..services.universal_provisioning import (
     UniversalProvisioningInput,
     provision_restaurant,
@@ -96,6 +97,7 @@ class PublicProvisioningStartRequest(PublicProvisioningPreviewRequest):
 
 class ExpressProvisioningRequest(PublicProvisioningStartRequest):
     blueprint: ProvisioningBlueprint | None = None
+    temporary_access: bool = False
     dry_run: bool = False
     defer_trial: bool = True
     qa_lab: bool = False
@@ -148,6 +150,7 @@ def _to_engine_input(
         menu_items=raw_items,
         structured_text=payload.structured_text,
         blueprint=blueprint,
+        temporary_access=getattr(payload, "temporary_access", False),
         requested_restaurant_id=getattr(payload, "restaurant_id", None) if allow_qa else None,
         defer_trial=bool(getattr(payload, "defer_trial", True)),
         qa_lab=bool(getattr(payload, "qa_lab", False)) if allow_qa else False,
@@ -369,6 +372,39 @@ def get_tenant_readiness_route(
         return get_restaurant_readiness_summary(db, tenant_id)
     finally:
         db.close()
+
+
+class QAOwnerHandoffRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    owner_name: str = Field(min_length=2, max_length=100)
+    owner_email: str = Field(min_length=3, max_length=100)
+
+    @field_validator("owner_email")
+    @classmethod
+    def owner_email_must_be_deliverable(cls, value: str) -> str:
+        email = value.lower()
+        if not EMAIL_RE.fullmatch(email) or email.endswith((".invalid", ".test", ".example", ".localhost")):
+            raise ValueError("Informe um e-mail válido e controlado pelo proprietário.")
+        return email
+
+
+@router.post("/tenants/{tenant_id}/owner-handoff")
+def handoff_qa_owner_route(
+    tenant_id: int,
+    payload: QAOwnerHandoffRequest,
+    response: Response,
+    principal: dict[str, Any] = Depends(get_express_provisioning_principal),
+):
+    """Enfileira o convite e revoga a credencial QA na mesma transação."""
+    require_agent_scope(principal, AGENT_SCOPE_PROVISION)
+    response.headers["Cache-Control"] = "no-store"
+    if not 1 <= tenant_id <= MAX_TENANT_ID:
+        raise HTTPException(404, "Implantação não encontrada.")
+    with SessionLocal() as db:
+        return handoff_qa_owner(
+            db, tenant_id, principal=principal,
+            owner_name=payload.owner_name, owner_email=payload.owner_email,
+        )
 
 
 @router.post("/tenants/{tenant_id}/deprovision")
