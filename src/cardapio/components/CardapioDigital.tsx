@@ -789,7 +789,7 @@ export default function CardapioDigital({
   const pixFailed = isOnlinePix && ["error", "rejected", "cancelled", "expired"].includes(paymentStatus || "");
   const pixPending = isOnlinePix && !pixApproved && !pixFailed;
 
-  return createPortal(
+  const dialog = (
     <div
       className="fixed inset-0 z-[70] flex items-end justify-center overflow-hidden p-0 sm:items-center sm:p-4 animate-fade-in"
       style={{ backgroundColor: "var(--km-overlay)" }}
@@ -1175,7 +1175,8 @@ export default function CardapioDigital({
           </footer>
         )}
       </div>
-    </div>,
-    document.body,
+    </div>
   );
+
+  return typeof document === "undefined" ? dialog : createPortal(dialog, document.body);
 }
