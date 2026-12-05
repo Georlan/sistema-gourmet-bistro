@@ -110,11 +110,66 @@ class IfoodAPI:
         ids = dict.fromkeys(event.event_id for event in persisted_events)
         if len(ids) > 2000:
             raise ValueError("O acknowledgment iFood aceita até 2.000 eventos por lote.")
-        response = self._request(
-            "POST", "/events/v1.0/events/acknowledgment", "acknowledgment",
-            headers=self._bearer(self._access_token()), json=[{"id": event_id} for event_id in ids],
+        self._post(
+            "/events/v1.0/events/acknowledgment",
+            "acknowledgment",
+            json=[{"id": event_id} for event_id in ids],
+            expected_status=202,
         )
-        self._require_status(response, "acknowledgment", expected=202)
+
+    def confirm_order(self, order_id: UUID) -> None:
+        """Confirma pedido no iFood (POST /order/v1.0/orders/{id}/confirm -> 202)."""
+        if not isinstance(order_id, UUID):
+            raise ValueError("Identificador de pedido iFood inválido.")
+        self._post(f"/order/v1.0/orders/{order_id}/confirm", "confirm", expected_status=202)
+
+    def start_preparation(self, order_id: UUID) -> None:
+        """Sinaliza início de preparo no iFood (POST /order/v1.0/orders/{id}/startPreparation -> 202)."""
+        if not isinstance(order_id, UUID):
+            raise ValueError("Identificador de pedido iFood inválido.")
+        self._post(f"/order/v1.0/orders/{order_id}/startPreparation", "start_preparation", expected_status=202)
+
+    def ready_to_pickup(self, order_id: UUID) -> None:
+        """Sinaliza pedido pronto para retirada/coleta (POST /order/v1.0/orders/{id}/readyToPickup -> 202)."""
+        if not isinstance(order_id, UUID):
+            raise ValueError("Identificador de pedido iFood inválido.")
+        self._post(f"/order/v1.0/orders/{order_id}/readyToPickup", "ready_to_pickup", expected_status=202)
+
+    def dispatch_order(self, order_id: UUID) -> None:
+        """Sinaliza saída para entrega própria (POST /order/v1.0/orders/{id}/dispatch -> 202)."""
+        if not isinstance(order_id, UUID):
+            raise ValueError("Identificador de pedido iFood inválido.")
+        self._post(
+            f"/order/v1.0/orders/{order_id}/dispatch",
+            "dispatch",
+            json={"deliveredBy": "MERCHANT"},
+            expected_status=202,
+        )
+
+    def get_cancellation_reasons(self, order_id: UUID) -> list[dict[str, Any]]:
+        """Consulta códigos de cancelamento autorizados pelo iFood para o pedido."""
+        if not isinstance(order_id, UUID):
+            raise ValueError("Identificador de pedido iFood inválido.")
+        payload = self._json(
+            self._get_response(f"/order/v1.0/orders/{order_id}/cancellationReasons", "cancellation_reasons"),
+            "cancellation_reasons",
+        )
+        if not isinstance(payload, list):
+            raise IfoodAPIError("cancellation_reasons", "invalid_response")
+        return [entry for entry in payload if isinstance(entry, dict)]
+
+    def request_cancellation(self, order_id: UUID, *, reason: str, cancellation_code: str) -> None:
+        """Solicita cancelamento no iFood (POST /order/v1.0/orders/{id}/requestCancellation -> 202)."""
+        if not isinstance(order_id, UUID):
+            raise ValueError("Identificador de pedido iFood inválido.")
+        if not reason.strip() or not cancellation_code.strip():
+            raise ValueError("Motivo e código de cancelamento iFood são obrigatórios.")
+        self._post(
+            f"/order/v1.0/orders/{order_id}/requestCancellation",
+            "request_cancellation",
+            json={"reason": reason.strip(), "cancellationCode": cancellation_code.strip()},
+            expected_status=202,
+        )
 
     @staticmethod
     def _response_id(value: object, operation: str) -> UUID:
@@ -144,6 +199,23 @@ class IfoodAPI:
                 "GET", path, operation,
                 headers={**request_headers, **self._bearer(self._access_token())}, **kwargs,
             )
+        return response
+
+    def _post(
+        self, path: str, operation: str, *, json: Any = None, expected_status: int = 202,
+    ) -> httpx.Response:
+        token = self._access_token()
+        kwargs: dict[str, Any] = {"headers": self._bearer(token)}
+        if json is not None:
+            kwargs["json"] = json
+        response = self._request("POST", path, operation, **kwargs)
+        if response.status_code == 401:
+            with self._token_lock:
+                if self._token is token:
+                    self._token = None
+            kwargs["headers"] = self._bearer(self._access_token())
+            response = self._request("POST", path, operation, **kwargs)
+        self._require_status(response, operation, expected=expected_status)
         return response
 
     @staticmethod

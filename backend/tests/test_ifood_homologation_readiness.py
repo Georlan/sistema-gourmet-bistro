@@ -1,0 +1,521 @@
+"""Simulação ponta a ponta do ciclo oficial iFood e cenários de falha pré-sandbox."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+import json
+import uuid
+
+from fastapi.testclient import TestClient
+import httpx
+import pytest
+
+from app.adapters.orders.ifood_api import IfoodAPI, IfoodAPIError, IfoodApplicationCredentials
+from app.adapters.orders.ifood_catalog_mapping import (
+    IfoodCatalogLink,
+    IfoodCatalogMapping,
+    IfoodCatalogMappingError,
+)
+from app.adapters.orders.ifood_order_translator import IfoodOrderTranslator
+from app.application.orders.commands import AcceptOrderCommand, CreateOrderCommand, OrderItemInput
+from app.application.orders.marketplace_ingress import UnmappedMarketplaceItemError
+from app.application.orders.service import OrderApplicationService
+from app.database import SessionLocal
+from app.domain.orders.types import FulfillmentType, OrderChannel
+from app.main import app
+from app.models import (
+    CaixaTurno,
+    Categoria,
+    Comanda,
+    ExternalOrderReference,
+    IfoodInboxEvent,
+    Insumo,
+    IntegrationOutbox,
+    MarketplaceMerchantBinding,
+    Motoboy,
+    OpcaoModificador,
+    GrupoModificador,
+    ProdutoGrupoModificador,
+    PrintJob,
+    Produto,
+    ProdutoInsumo,
+    Restaurante,
+    Usuario,
+)
+from app.security import create_access_token
+from app.services.ifood_event_ingress import IfoodEventIngress
+from app.services.marketplace_inbox_consumer import (
+    claim_due_events,
+    process_claimed_event,
+    reprocess_inbox_event,
+    run_inbox_cycle,
+)
+from app.services.marketplace_outbound_sync import IfoodOutboundSyncService
+
+
+MERCHANT_UUID = UUID_MERCHANT = uuid.UUID("11111111-1111-4111-8111-111111111111")
+PROD_EXT_UUID = uuid.UUID("22222222-2222-4222-8222-222222222222")
+OPT_EXT_UUID = uuid.UUID("33333333-3333-4333-8333-333333333333")
+
+
+def _build_ifood_order_payload(
+    *,
+    order_id: uuid.UUID,
+    merchant_uuid: uuid.UUID = MERCHANT_UUID,
+    order_type: str = "DELIVERY",
+    delivered_by: str = "MERCHANT",
+    prepaid: bool = True,
+) -> dict:
+    payload: dict = {
+        "id": str(order_id),
+        "displayId": "4242",
+        "orderType": order_type,
+        "orderTiming": "IMMEDIATE",
+        "createdAt": "2026-12-05T14:00:00Z",
+        "isTest": True,
+        "category": "FOOD",
+        "salesChannel": "IFOOD",
+        "merchant": {"id": str(merchant_uuid), "name": "Loja Teste iFood"},
+        "customer": {"name": "Cliente iFood Teste", "phone": {"number": "11999998888"}},
+        "items": [
+            {
+                "index": 1,
+                "id": str(PROD_EXT_UUID),
+                "uniqueId": str(uuid.uuid4()),
+                "name": "Burger iFood",
+                "quantity": 1,
+                "unit": "UN",
+                "unitPrice": 32.00,
+                "price": 32.00,
+                "optionsPrice": 5.00,
+                "totalPrice": 37.00,
+                "options": [
+                    {
+                        "index": 1,
+                        "id": str(OPT_EXT_UUID),
+                        "name": "Bacon Extra",
+                        "quantity": 1,
+                        "unit": "UN",
+                        "unitPrice": 5.00,
+                        "price": 5.00,
+                    }
+                ],
+            }
+        ],
+        "total": {
+            "subTotal": 37.00,
+            "deliveryFee": 8.00 if order_type == "DELIVERY" else 0.00,
+            "benefits": 0.00,
+            "additionalFees": 0.00,
+            "orderAmount": 45.00 if order_type == "DELIVERY" else 37.00,
+        },
+        "payments": {
+            "prepaid": 45.00 if prepaid and order_type == "DELIVERY" else (37.00 if prepaid else 0.00),
+            "pending": 0.00 if prepaid else (45.00 if order_type == "DELIVERY" else 37.00),
+            "methods": [
+                {
+                    "value": 45.00 if order_type == "DELIVERY" else 37.00,
+                    "currency": "BRL",
+                    "type": "ONLINE" if prepaid else "OFFLINE",
+                    "method": "CREDIT" if prepaid else "CASH",
+                    **({} if prepaid else {"cash": {"changeFor": 50.00}}),
+                }
+            ],
+        },
+    }
+    if order_type == "DELIVERY":
+        payload["delivery"] = {
+            "mode": "DEFAULT",
+            "deliveredBy": delivered_by,
+            "deliveryDateTime": "2026-12-05T14:40:00Z",
+            "deliveryAddress": {
+                "streetName": "Av. Brasil",
+                "streetNumber": "100",
+                "formattedAddress": "Av. Brasil, 100",
+                "neighborhood": "Centro",
+                "city": "São Paulo",
+                "state": "SP",
+                "postalCode": "01000000",
+            },
+        }
+    elif order_type == "TAKEOUT":
+        payload["takeout"] = {"mode": "DEFAULT", "takeoutDateTime": "2026-12-05T14:25:00Z"}
+    return payload
+
+
+@pytest.fixture()
+def sim_env():
+    suffix = uuid.uuid4().hex[:6]
+    merchant_uuid = uuid.uuid4()
+    with SessionLocal() as db:
+        rest = Restaurante(nome=f"Sim iFood {suffix}", plano="premium")
+        db.add(rest)
+        db.flush()
+
+        user = Usuario(
+            restaurante_id=rest.id,
+            nome="Caixa Sim",
+            email=f"sim-{suffix}@koma.local",
+            senha_hash="x",
+            role="admin",
+            cargo="admin",
+            status="ativo",
+        )
+        db.add(user)
+        db.flush()
+
+        db.add(CaixaTurno(restaurante_id=rest.id, aberto_por_id=user.id, status="aberto", saldo_inicial=100.0))
+
+        cat = Categoria(id=f"cat-{suffix}", restaurante_id=rest.id, nome="Lanches")
+        db.add(cat)
+        db.flush()
+
+        prod = Produto(id=f"prod-{suffix}", restaurante_id=rest.id, categoria_id=cat.id, nome="Burger", preco=30.0, ativo=True)
+        db.add(prod)
+        db.flush()
+
+        grp = GrupoModificador(id=f"grp-{suffix}", restaurante_id=rest.id, nome="Extras", tipo="opcional")
+        db.add(grp)
+        db.flush()
+        opt = OpcaoModificador(id=f"opt-{suffix}", restaurante_id=rest.id, grupo_id=grp.id, nome="Bacon", preco_adicional=4.0, ativo=True)
+        db.add(opt)
+        db.flush()
+        db.add(ProdutoGrupoModificador(restaurante_id=rest.id, produto_id=prod.id, grupo_id=grp.id))
+
+        ing = Insumo(id=f"ins-{suffix}", restaurante_id=rest.id, nome=f"Pão {suffix}", unidade_medida="un", estoque_atual=10.0, estoque_minimo=1.0)
+        db.add(ing)
+        db.flush()
+        db.add(ProdutoInsumo(restaurante_id=rest.id, produto_id=prod.id, insumo_id=ing.id, quantidade=1.0))
+
+        motoboy = Motoboy(restaurante_id=rest.id, nome="Motoboy Sim", telefone="11911112222", ativo=True)
+        db.add(motoboy)
+
+        db.add(
+            MarketplaceMerchantBinding(
+                id=f"bind-{suffix}",
+                restaurante_id=rest.id,
+                provider="ifood",
+                merchant_id=str(merchant_uuid),
+                active=True,
+                auto_accept=False,
+            )
+        )
+        db.commit()
+
+        token = create_access_token(subject=user.id, restaurante_id=rest.id, role="admin")
+        mapping = IfoodCatalogMapping(
+            restaurant_id=rest.id,
+            merchant_id=merchant_uuid,
+            links=(
+                IfoodCatalogLink(path=(PROD_EXT_UUID,), local_id=prod.id),
+                IfoodCatalogLink(path=(PROD_EXT_UUID, OPT_EXT_UUID), local_id=opt.id),
+            ),
+        )
+        return {
+            "rid": rest.id,
+            "merchant_uuid": merchant_uuid,
+            "prod_id": prod.id,
+            "opt_id": opt.id,
+            "ing_id": ing.id,
+            "motoboy_id": motoboy.id,
+            "mapping": mapping,
+            "headers": {"Authorization": f"Bearer {token}"},
+            "client": TestClient(app),
+        }
+
+
+def test_full_ifood_mock_cycle_poll_ack_translate_kanban_and_outbound_sync(sim_env):
+    rid = sim_env["rid"]
+    merchant_uuid = sim_env["merchant_uuid"]
+    client = sim_env["client"]
+    headers = sim_env["headers"]
+
+    order_merchant_id = uuid.uuid4()
+    order_ifood_id = uuid.uuid4()
+    event_1 = uuid.uuid4()
+    event_2 = uuid.uuid4()
+
+    orders_db = {
+        str(order_merchant_id): _build_ifood_order_payload(order_id=order_merchant_id, merchant_uuid=merchant_uuid, order_type="DELIVERY", delivered_by="MERCHANT", prepaid=True),
+        str(order_ifood_id): _build_ifood_order_payload(order_id=order_ifood_id, merchant_uuid=merchant_uuid, order_type="DELIVERY", delivered_by="IFOOD", prepaid=True),
+    }
+    outbound_calls: list[tuple[str, str, dict | None]] = []
+
+    def _transport(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/authentication/v1.0/oauth/token":
+            return httpx.Response(200, json={"accessToken": "tok-sim", "type": "Bearer", "expiresIn": 3600})
+        if path == "/events/v1.0/events:polling":
+            return httpx.Response(
+                200,
+                json=[
+                    {"id": str(event_1), "code": "PLC", "fullCode": "PLACED", "orderId": str(order_merchant_id), "merchantId": str(merchant_uuid), "createdAt": "2026-12-05T14:00:00Z"},
+                    {"id": str(event_2), "code": "PLC", "fullCode": "PLACED", "orderId": str(order_ifood_id), "merchantId": str(merchant_uuid), "createdAt": "2026-12-05T14:00:01Z"},
+                ],
+            )
+        if path == "/events/v1.0/events/acknowledgment":
+            outbound_calls.append(("POST", path, json.loads(request.content.decode())))
+            return httpx.Response(202)
+        if path.startswith("/order/v1.0/orders/") and request.method == "GET":
+            oid = path.split("/")[-1]
+            return httpx.Response(200, json=orders_db[oid])
+        if request.method == "POST" and path.startswith("/order/v1.0/orders/"):
+            body = json.loads(request.content.decode()) if request.content else None
+            outbound_calls.append(("POST", path, body))
+            return httpx.Response(202)
+        return httpx.Response(404)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(_transport))
+    api = IfoodAPI(http_client, IfoodApplicationCredentials("cid", "csec"))
+    ingress = IfoodEventIngress(SessionLocal, {merchant_uuid: rid})
+
+    # 1. Poll + Persist + ACK em lote
+    poll_res = ingress.poll(api)
+    assert poll_res.inserted == 2
+    assert any(c[1] == "/events/v1.0/events/acknowledgment" for c in outbound_calls)
+
+    # 2. Consumidor durável busca detalhes fora da transação e traduz com IfoodOrderTranslator
+    def _fetch(provider: str, merchant_id: str, external_order_id: str):
+        raw = api.get_order(uuid.UUID(external_order_id), merchant_id=uuid.UUID(merchant_id))
+        return IfoodOrderTranslator.translate(
+            raw,
+            mapping=sim_env["mapping"],
+            restaurant_id=rid,
+            expected_merchant_id=uuid.UUID(merchant_id),
+            expected_order_id=uuid.UUID(external_order_id),
+        )
+
+    cycle = run_inbox_cycle(SessionLocal, details_fetcher=_fetch, worker_id="w-sim")
+    assert len(cycle[rid]) == 2, cycle[rid]
+    assert all(r.created for r in cycle[rid]), [r.error for r in cycle[rid]]
+
+    # 3. Kanban pendentes lista os dois pedidos
+    pendentes = client.get("/comandas/delivery/pendentes", headers=headers).json()
+    by_ext = {}
+    with SessionLocal() as db:
+        for ref in db.query(ExternalOrderReference).filter(ExternalOrderReference.restaurante_id == rid).all():
+            by_ext[ref.external_order_id] = db.query(Comanda).filter(Comanda.restaurante_id == rid).all()
+        refs = {r.external_order_id: r.internal_order_id for r in db.query(ExternalOrderReference).filter(ExternalOrderReference.restaurante_id == rid).all()}
+        c_merchant = db.query(Comanda).join(Comanda.lancamentos).filter(Comanda.restaurante_id == rid, Comanda.lancamentos.any(id=refs[str(order_merchant_id)])).one()
+        c_ifood = db.query(Comanda).join(Comanda.lancamentos).filter(Comanda.restaurante_id == rid, Comanda.lancamentos.any(id=refs[str(order_ifood_id)])).one()
+        cid_m, cid_i = c_merchant.id, c_ifood.id
+
+    assert {o["id"] for o in pendentes} >= {cid_m, cid_i}
+
+    # 4. PR #1699: fechar antes de pronto/trânsito retorna 409
+    early_close = client.put(f"/comandas/{cid_m}/fechar", headers=headers)
+    assert early_close.status_code == 409
+
+    # 5. Aceite -> Pronto -> Despacho (MERCHANT envia /dispatch; IFOOD pula /dispatch) -> Fechar
+    assert client.put(f"/comandas/{cid_m}/delivery/status?status_novo=aceito", headers=headers).status_code == 200
+    assert client.put(f"/comandas/{cid_i}/delivery/status?status_novo=aceito", headers=headers).status_code == 200
+
+    assert client.put(f"/comandas/{cid_m}/delivery/status?status_novo=pronto", headers=headers).status_code == 200
+    assert client.put(f"/comandas/{cid_i}/delivery/status?status_novo=pronto", headers=headers).status_code == 200
+
+    assert client.post(f"/comandas/{cid_m}/delivery/despachar", json={"motoboy_id": sim_env["motoboy_id"]}, headers=headers).status_code == 200
+    assert client.put(f"/comandas/{cid_i}/delivery/status?status_novo=transito", headers=headers).status_code == 200
+
+    # Despacha eventos da outbox para iFood
+    with SessionLocal() as db:
+        outbox_rows = db.query(IntegrationOutbox).filter(IntegrationOutbox.restaurante_id == rid).all()
+        for row in outbox_rows:
+            IfoodOutboundSyncService.dispatch_snapshot(
+                db,
+                snapshot={
+                    "id": row.id,
+                    "restaurante_id": rid,
+                    "event_name": row.event_name,
+                    "aggregate_id": row.aggregate_id,
+                    "payload": row.payload,
+                },
+                api=api,
+            )
+
+    sent_paths = [p for _, p, _ in outbound_calls]
+    assert f"/order/v1.0/orders/{order_merchant_id}/confirm" in sent_paths
+    assert f"/order/v1.0/orders/{order_merchant_id}/readyToPickup" in sent_paths
+    assert f"/order/v1.0/orders/{order_merchant_id}/dispatch" in sent_paths
+    assert f"/order/v1.0/orders/{order_ifood_id}/confirm" in sent_paths
+    assert f"/order/v1.0/orders/{order_ifood_id}/readyToPickup" in sent_paths
+    assert f"/order/v1.0/orders/{order_ifood_id}/dispatch" not in sent_paths
+
+    # Fechamento após trânsito funciona para ambos pré-pagos
+    assert client.put(f"/comandas/{cid_m}/fechar", headers=headers).status_code == 200
+    assert client.put(f"/comandas/{cid_i}/fechar", headers=headers).status_code == 200
+
+
+def test_failure_simulations_429_timeout_unmapped_restart_and_cancel_after_accept(sim_env):
+    rid = sim_env["rid"]
+    merchant_uuid = sim_env["merchant_uuid"]
+    client = sim_env["client"]
+    headers = sim_env["headers"]
+    now = datetime(2026, 12, 5, 14, 10, tzinfo=timezone.utc)
+
+    # 1. 429 / 503 transitório na consulta de detalhes -> backoff exponencial sem afetar canal próprio
+    oid_429 = uuid.uuid4()
+    ev_429 = uuid.uuid4()
+    with SessionLocal() as db:
+        db.add(
+            IfoodInboxEvent(
+                restaurante_id=rid,
+                merchant_id=str(merchant_uuid),
+                event_id=str(ev_429),
+                order_id=str(oid_429),
+                code="PLC",
+                full_code="PLACED",
+                occurred_at=now,
+            )
+        )
+        db.commit()
+
+    def _fetch_429(_p: str, _m: str, _o: str):
+        raise IfoodAPIError("order", "rate_limited", status=429, retry_after="30")
+
+    res_429 = run_inbox_cycle(SessionLocal, details_fetcher=_fetch_429, worker_id="w-1", now=now)
+    assert res_429[rid][0].status == "retry_scheduled"
+
+    with SessionLocal() as db:
+        row = db.get(IfoodInboxEvent, (rid, str(merchant_uuid), str(ev_429)))
+        assert row.processing_status == "pending"
+        next_at = row.next_attempt_at if row.next_attempt_at.tzinfo else row.next_attempt_at.replace(tzinfo=timezone.utc)
+        assert next_at > now
+        # Canal próprio segue normal durante indisponibilidade
+        own = OrderApplicationService.create_order(
+            db,
+            CreateOrderCommand(
+                restaurant_id=rid,
+                channel=OrderChannel.WEB_CARDAPIO,
+                fulfillment=FulfillmentType.PICKUP,
+                items=(OrderItemInput(product_id=sim_env["prod_id"], quantity=Decimal("1")),),
+                payment_method="dinheiro",
+            ),
+            commit=True,
+        )
+        assert own.check_id is not None
+
+    # 2. Produto sem mapeamento -> needs_review -> corrigir -> reprocess_inbox_event
+    oid_unmapped = uuid.uuid4()
+    ev_unmapped = uuid.uuid4()
+    raw_unmapped = _build_ifood_order_payload(order_id=oid_unmapped, merchant_uuid=merchant_uuid, order_type="TAKEOUT", prepaid=True)
+    with SessionLocal() as db:
+        db.add(
+            IfoodInboxEvent(
+                restaurante_id=rid,
+                merchant_id=str(merchant_uuid),
+                event_id=str(ev_unmapped),
+                order_id=str(oid_unmapped),
+                code="PLC",
+                full_code="PLACED",
+                occurred_at=now,
+            )
+        )
+        db.commit()
+
+    empty_mapping = IfoodCatalogMapping(restaurant_id=rid, merchant_id=merchant_uuid, links=())
+
+    def _fetch_unmapped(_p: str, m: str, o: str):
+        try:
+            return IfoodOrderTranslator.translate(
+                raw_unmapped, mapping=empty_mapping, restaurant_id=rid,
+                expected_merchant_id=uuid.UUID(m), expected_order_id=uuid.UUID(o),
+            )
+        except IfoodCatalogMappingError as exc:
+            raise UnmappedMarketplaceItemError(str(exc)) from exc
+
+    res_unm = run_inbox_cycle(SessionLocal, details_fetcher=_fetch_unmapped, worker_id="w-1", now=now)
+    assert res_unm[rid][0].status == "needs_review"
+
+    from app.database import tenant_session_scope
+    with SessionLocal() as db:
+        with tenant_session_scope(db, rid):
+            assert reprocess_inbox_event(db, restaurant_id=rid, merchant_id=str(merchant_uuid), event_id=str(ev_unmapped)) is True
+
+    res_fixed = run_inbox_cycle(
+        SessionLocal,
+        details_fetcher=lambda _p, m, o: IfoodOrderTranslator.translate(
+            raw_unmapped, mapping=sim_env["mapping"], restaurant_id=rid,
+            expected_merchant_id=uuid.UUID(m), expected_order_id=uuid.UUID(o),
+        ),
+        worker_id="w-2",
+        now=now + timedelta(seconds=5),
+    )
+    assert res_fixed[rid][0].created is True
+
+    # 3. Reinício no meio do processamento (lease expirada) -> outro worker recupera e não duplica
+    oid_crash = uuid.uuid4()
+    ev_crash = uuid.uuid4()
+    raw_crash = _build_ifood_order_payload(order_id=oid_crash, merchant_uuid=merchant_uuid, order_type="TAKEOUT", prepaid=True)
+    with SessionLocal() as db:
+        db.add(
+            IfoodInboxEvent(
+                restaurante_id=rid,
+                merchant_id=str(merchant_uuid),
+                event_id=str(ev_crash),
+                order_id=str(oid_crash),
+                code="PLC",
+                full_code="PLACED",
+                occurred_at=now,
+                processing_status="processing",
+                locked_by="crashed-worker",
+                locked_at=now - timedelta(seconds=120),
+                attempts=1,
+            )
+        )
+        db.commit()
+
+    res_crash = run_inbox_cycle(
+        SessionLocal,
+        details_fetcher=lambda _p, m, o: IfoodOrderTranslator.translate(
+            raw_crash, mapping=sim_env["mapping"], restaurant_id=rid,
+            expected_merchant_id=uuid.UUID(m), expected_order_id=uuid.UUID(o),
+        ),
+        worker_id="recovered-worker",
+        now=now,
+        lease_seconds=60,
+    )
+    assert any(r.event_id == str(ev_crash) and r.created for r in res_crash[rid])
+
+    # 4. Cancelamento após aceite -> estorna estoque e marca recusado mesmo se pré-pago
+    with SessionLocal() as db:
+        ref_unm = db.query(ExternalOrderReference).filter(
+            ExternalOrderReference.restaurante_id == rid,
+            ExternalOrderReference.external_order_id == str(oid_unmapped),
+        ).one()
+        check_id = db.query(Comanda).filter(
+            Comanda.restaurante_id == rid,
+            Comanda.lancamentos.any(id=ref_unm.internal_order_id),
+        ).one().id
+        ing_before = db.get(Insumo, sim_env["ing_id"]).estoque_atual
+    assert client.put(f"/comandas/{check_id}/delivery/status?status_novo=aceito", headers=headers).status_code == 200
+    with SessionLocal() as db:
+        ing_after_accept = db.get(Insumo, sim_env["ing_id"]).estoque_atual
+        assert ing_after_accept == ing_before - 1.0
+
+    # Evento CANCELLED chega na inbox após aceite
+    ev_cancel = uuid.uuid4()
+    with SessionLocal() as db:
+        db.add(
+            IfoodInboxEvent(
+                restaurante_id=rid,
+                merchant_id=str(merchant_uuid),
+                event_id=str(ev_cancel),
+                order_id=str(oid_unmapped),
+                code="CAN",
+                full_code="CANCELLED",
+                occurred_at=now + timedelta(seconds=30),
+            )
+        )
+        db.commit()
+
+    res_cancel = run_inbox_cycle(
+        SessionLocal,
+        details_fetcher=lambda *_a: None,
+        worker_id="w-cancel",
+        now=now + timedelta(seconds=31),
+    )
+    assert any(r.event_id == str(ev_cancel) and r.status == "completed" for r in res_cancel[rid])
+    with SessionLocal() as db:
+        assert db.get(Comanda, check_id).delivery_status == "recusado"
+        assert db.get(Insumo, sim_env["ing_id"]).estoque_atual == ing_before
