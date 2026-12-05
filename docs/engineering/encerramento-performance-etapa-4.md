@@ -52,6 +52,7 @@ Um próximo PR pode enviar uma revisão versionada da seleção, validada no mes
 | Inspeção e liberação antes dos callbacks, 0 ms, pool 4 | 180/180 | 3,53 | 19,28 s | 0 |
 | Mesma correção, 25 ms, pool 4 | 114/180 | 2,41 | 34,19 s | 71 |
 | Mesma correção, 25 ms, pool 8 | 180/180 | 6,55 | 12,37 s | 0 |
+| Repetição da correção, 25 ms, pool 8 | 179/180 | 5,78 | 15,07 s | 1 |
 
 A série adicional com atraso de 5 ms e pool 4 executou primeiro 1/10/100 e depois 25/50, sem reiniciar entre os estágios. Os resultados de 100 se mantiveram abaixo da meta mesmo com atraso baixo. Escalas de 25 e 50 foram observadas com concorrências diferentes, conforme a matriz.
 
@@ -65,7 +66,7 @@ A série adicional com atraso de 5 ms e pool 4 executou primeiro 1/10/100 e depo
 
 Na série estendida, a base ocupou cerca de 24 MB. O processo que executa API e harness usou 37,58 segundos de CPU no agregado. A métrica de pico RSS também captura dependências e variações do host. Não equivale ao consumo de RAM no Railway.
 
-A 25 ms com pool 4, 1 e 10 tenants passaram com 24/24 e 60/60 depois da correção. Com 100, a saturação persistiu. O teste com pool 8 eliminou as falhas observadas nesse ensaio, mas manteve p95 elevado. As contagens de espera do pool podem superar o número de requisições que falharam. A métrica histórica de 5xx no harness também agrupava falha do cliente. A nova saída separa HTTP 500, outros 5xx e chamadas sem resposta, além de tempo de CPU total do processo da API e do harness. RSS não é memória cobrável em produção.
+A 25 ms com pool 4, 1 e 10 tenants passaram com 24/24 e 60/60 depois da correção. Com 100, a saturação persistiu. Pool 8 reduziu as falhas para zero numa execução e uma na repetição. A repetição registrou um HTTP 500 e p95 de 15,07 s. As contagens de espera do pool podem superar o número de requisições que falharam. A métrica histórica de 5xx no harness também agrupava falha do cliente. A nova saída separa HTTP 500, outros 5xx e chamadas sem resposta, além de tempo de CPU total do processo da API e do harness. RSS não é memória cobrável em produção.
 
 ## Advisors e FinOps
 
