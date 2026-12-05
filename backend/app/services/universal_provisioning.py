@@ -226,6 +226,7 @@ class UniversalProvisioningInput:
     structured_text: str | None = None
     blueprint: ProvisioningBlueprint | None = None
     temporary_access: bool = False
+    recover_qa_link: bool = False
     requested_restaurant_id: int | None = None
     defer_trial: bool = True
     qa_lab: bool = False
@@ -454,6 +455,7 @@ def _find_idempotent_replay(
     slug_hint: str | None = None,
     blueprint_fingerprint: str | None = None,
     actor: str | None = None,
+    recover_qa_link: bool = False,
 ) -> dict[str, Any] | None:
     clean_key = idempotency_key.strip()
     if not clean_key:
@@ -498,7 +500,10 @@ def _find_idempotent_replay(
                             status_code=status.HTTP_409_CONFLICT,
                             detail="Chave de idempotência já utilizada por outra inscrição.",
                         )
-                    restaurante = db.query(Restaurante).filter(Restaurante.id == tid).one()
+                    restaurant_query = db.query(Restaurante).filter(Restaurante.id == tid)
+                    if recover_qa_link:
+                        restaurant_query = restaurant_query.with_for_update()
+                    restaurante = restaurant_query.one()
                     profile = (
                         db.query(RestauranteOperationProfile)
                         .filter(RestauranteOperationProfile.restaurante_id == tid)
@@ -510,6 +515,19 @@ def _find_idempotent_replay(
                         .order_by(Usuario.created_at.asc())
                         .first()
                     )
+                    qa = None
+                    if data.get("temporary_access") and admin_user and admin_user.id == data.get("admin_user_id"):
+                        from .restaurant_provisioning import get_active_operational_qa_record, reissue_operational_qa_link
+
+                        expires_at = admin_user.qa_access_expires_at
+                        if expires_at and admin_user.status == "ativo" and (
+                            expires_at.replace(tzinfo=expires_at.tzinfo or datetime.timezone.utc) > utc_now()
+                        ):
+                            record = get_active_operational_qa_record(db, tid)
+                            if record:
+                                qa = {"active": True, "expiresAt": record["expires_at"]}
+                                if recover_qa_link and restaurante.account_type == "test":
+                                    qa = reissue_operational_qa_link(db, restaurante, record=record, actor=str(actor))
                     trial_status = str(data.get("trial_status") or "pending_setup")
                     trial_started_at = data.get("trial_started_at")
                     trial_ends_at = data.get("trial_ends_at")
@@ -527,6 +545,7 @@ def _find_idempotent_replay(
                         "onlinePaymentStatus": "disconnected",
                         "commercialTermsStatus": str(data.get("commercial_terms_status") or "not_contracted"),
                         "qaLab": bool(data.get("qa_lab")),
+                        **({"qa": qa} if qa else {}),
                         "idempotentReplay": True,
                         "trial": {
                             "status": trial_status,
@@ -719,6 +738,7 @@ def provision_restaurant(
             slug_hint=spec["slug"],
             blueprint_fingerprint=fingerprint,
             actor=actor,
+            recover_qa_link=payload.temporary_access and payload.recover_qa_link,
         )
         if replay is not None:
             return replay
@@ -733,6 +753,7 @@ def provision_restaurant(
                 slug_hint=spec["slug"],
                 blueprint_fingerprint=fingerprint,
                 actor=actor,
+                recover_qa_link=payload.temporary_access and payload.recover_qa_link,
             )
             if replay is not None:
                 return replay
@@ -1081,6 +1102,7 @@ def provision_restaurant(
                         db, origin=origin, idempotency_key=clean_idempotency,
                         admin_email=spec["admin_email"], slug_hint=spec["slug"],
                         blueprint_fingerprint=fingerprint, actor=actor,
+                        recover_qa_link=payload.temporary_access and payload.recover_qa_link,
                     )
                     if replay is not None:
                         return replay

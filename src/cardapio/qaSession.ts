@@ -38,12 +38,18 @@ export function captureQaTokenFromUrl(): string | null {
   if (typeof window === 'undefined') return null;
   try {
     const url = new URL(window.location.href);
-    const param = url.searchParams.get('qa_token');
+    const fragment = new URLSearchParams(url.hash.slice(1));
+    const fragmentToken = fragment.get('qa_token');
+    const param = fragmentToken ?? url.searchParams.get('qa_token');
     if (param === null) return getQaToken();
 
     const trimmed = param.trim();
     url.searchParams.delete('qa_token');
-    const cleanUrl = `${url.pathname}${url.searchParams.toString() ? `?${url.searchParams.toString()}` : ''}${url.hash}`;
+    if (fragmentToken !== null) {
+      fragment.delete('qa_token');
+      url.hash = fragment.toString();
+    }
+    const cleanUrl = url.pathname + url.search + url.hash;
     try {
       window.history.replaceState(window.history.state, '', cleanUrl);
     } catch {
