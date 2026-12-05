@@ -967,6 +967,7 @@ def update_item_details(
 class KdsBatchReadyRequest(BaseModel):
     # Bound each write. Larger launches can be confirmed in successive batches.
     item_ids: List[str] = Field(min_length=1, max_length=40)
+    client_request_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
 
 
 class KdsBatchReadyResponse(BaseModel):
@@ -1069,6 +1070,7 @@ def update_kds_items_ready(
                 "detail": {
                     "type": "kds_items_ready",
                     "comanda_id": comanda.id,
+                    "client_request_id": payload.client_request_id,
                     "resource": "salon" if uses_table_order_family(comanda.tipo, comanda.mesa_id) else "digital",
                 },
             },
