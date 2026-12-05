@@ -1558,6 +1558,7 @@ export default function CardapioPage() {
           <CardapioCartDrawer
             key={activeBrand.id}
             cart={cart}
+            isOpen={isCartOpen}
             restaurantId={activeBrand.id}
             restaurantAddress={activeBrand.address}
             brandConfig={activeBrand}

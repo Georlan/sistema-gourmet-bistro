@@ -9,7 +9,7 @@ import { QRCodeSVG } from 'qrcode.react';
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { containModalFocus } from "../../utils/modalFocus";
 import {
@@ -773,7 +773,7 @@ export default function CardapioDigital({
     else returnToCart();
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!modalActive || !dialog) return;
     return containModalFocus(dialog, () => closeDialogRef.current());

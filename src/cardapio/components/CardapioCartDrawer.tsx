@@ -116,6 +116,7 @@ export interface CardapioCheckoutRequest {
 
 interface CardapioCartDrawerProps {
   cart: CartItem[];
+  isOpen?: boolean;
   restaurantId: string | number;
   restaurantAddress?: string;
   brandConfig?: BrandConfig;
@@ -151,6 +152,7 @@ const emptyAddress = (): DeliveryAddressDraft => ({ ...EMPTY_DELIVERY_ADDRESS })
 
 export default function CardapioCartDrawer({
   cart,
+  isOpen = true,
   restaurantId,
   restaurantAddress,
   brandConfig,
@@ -227,8 +229,15 @@ export default function CardapioCartDrawer({
   const cartTitleRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    cartTitleRef.current?.focus({ preventScroll: true });
-  }, []);
+    if (!isOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      const title = cartTitleRef.current;
+      if (title && !title.closest('#cart-drawer-container')?.contains(document.activeElement)) {
+        title.focus({ preventScroll: true });
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isOpen]);
 
   const clearValidation = (fieldId?: string) => {
     if (!fieldId || invalidField === fieldId) setInvalidField("");
