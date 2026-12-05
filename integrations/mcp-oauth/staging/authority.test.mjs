@@ -17,6 +17,7 @@ async function assertUnavailable(response) {
 
 test('a Durable binding alone or alongside KV never switches the issuer', async () => {
   let accessed = 0;
+  let legacyCalled = 0;
   const forbidden = { idFromName() { accessed++; throw new Error('unexpected access in fixture'); } };
   for (const env of [
     { OAUTH_STATE: forbidden },
@@ -25,9 +26,14 @@ test('a Durable binding alone or alongside KV never switches the issuer', async 
     { OAUTH_AUTHORITY: 'isolated-durable', OAUTH_KV: {} },
     { OAUTH_AUTHORITY: 'durable-production', OAUTH_STATE: forbidden },
   ]) {
-    await assertUnavailable(await call(request(), { ...env, ISSUER }));
+    const result = await dispatchOAuthAuthority(request(), { ...env, ISSUER }, async () => {
+      legacyCalled++;
+      return new Response(null, { status: 204 });
+    });
+    await assertUnavailable(result.response);
   }
   assert.equal(accessed, 0);
+  assert.equal(legacyCalled, 0);
 });
 
 test('an explicitly isolated issuer serves requests through the stable Durable authority', async () => {
@@ -52,6 +58,7 @@ test('an explicitly isolated issuer serves requests through the stable Durable a
 
 test('transient unavailability does not signal revoked authorization and recovers without fallback', async () => {
   let available = false;
+  let legacyCalled = 0;
   const OAUTH_STATE = {
     idFromName: name => name,
     get: () => ({ async fetch() {
@@ -60,9 +67,14 @@ test('transient unavailability does not signal revoked authorization and recover
     } }),
   };
   const env = { ISSUER, OAUTH_AUTHORITY: 'isolated-durable', OAUTH_STATE };
-  await assertUnavailable(await call(request(), env));
+  const dispatch = () => dispatchOAuthAuthority(request(), env, async () => {
+    legacyCalled++;
+    return new Response(null, { status: 204 });
+  });
+  await assertUnavailable((await dispatch()).response);
   available = true;
-  assert.equal((await call(request(), env)).status, 204);
+  assert.equal((await dispatch()).response.status, 204);
+  assert.equal(legacyCalled, 0);
 });
 
 
