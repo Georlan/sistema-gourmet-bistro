@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
+import json
 import logging
 import math
 import uuid
@@ -36,7 +38,9 @@ from ..models import (
 from ..restaurant_profile_models import RestauranteOperationProfile
 from ..security import get_password_hash
 from ..subscription import VALID_SUBSCRIPTION_PLANS
+from .delivery_fee_policy import validate_delivery_fee
 from .express_provisioning_parser import parse_express_provisioning_input
+from .provisioning_blueprint import ProvisioningBlueprint, stage_blueprint_groups
 from .tenant_id_reuse import (
     assert_tenant_id_eligible_in_locked_tx,
     provisioning_concurrency_guard,
@@ -218,6 +222,7 @@ class UniversalProvisioningInput:
     menu_text: str | None = None
     menu_items: list[dict[str, Any]] = field(default_factory=list)
     structured_text: str | None = None
+    blueprint: ProvisioningBlueprint | None = None
     requested_restaurant_id: int | None = None
     defer_trial: bool = True
     qa_lab: bool = False
@@ -346,6 +351,14 @@ def _prepare_provisioning_spec(
             seen_cat_ids.add(cid)
             categories_preview.append({"id": cid, "nome": cname, "destino_impressao": dest})
 
+    if payload.blueprint:
+        categories_preview = [category.model_dump() for category in payload.blueprint.categories]
+        menu_items = [
+            {"id": item.id, "name": item.nome, "price": item.preco,
+             "category_id": item.categoria_id, "description": item.descricao}
+            for item in payload.blueprint.products
+        ]
+
     missing_fields: list[str] = []
     if len(name) < 2:
         missing_fields.append("name")
@@ -433,6 +446,8 @@ def _find_idempotent_replay(
     idempotency_key: str,
     admin_email: str,
     slug_hint: str | None = None,
+    blueprint_fingerprint: str | None = None,
+    actor: str | None = None,
 ) -> dict[str, Any] | None:
     clean_key = idempotency_key.strip()
     if not clean_key:
@@ -442,9 +457,10 @@ def _find_idempotent_replay(
         direct_tid = slug_owner_id(db, slug_hint)
         if direct_tid is not None:
             candidates.append(direct_tid)
-    for tid in _discover_candidate_restaurant_ids(db, limit=25):
-        if tid not in candidates:
-            candidates.append(tid)
+    if blueprint_fingerprint is None:
+        for tid in _discover_candidate_restaurant_ids(db, limit=25):
+            if tid not in candidates:
+                candidates.append(tid)
     for tid in candidates:
         with tenant_session_scope(db, tid):
             rows = (
@@ -464,6 +480,13 @@ def _find_idempotent_replay(
                     data.get("idempotency_key") == clean_key
                     and data.get("origin") == origin
                 ):
+                    if blueprint_fingerprint is None and data.get("blueprint_fingerprint"):
+                        continue
+                    if blueprint_fingerprint is not None and (
+                        blueprint_fingerprint != data.get("blueprint_fingerprint")
+                        or actor != data.get("verified_actor")
+                    ):
+                        raise HTTPException(409, "Chave já usada com outro briefing ou credencial.")
                     if origin == "public_self_service" and admin_email and data.get("admin_email") != admin_email:
                         raise HTTPException(
                             status_code=status.HTTP_409_CONFLICT,
@@ -515,10 +538,12 @@ def _find_idempotent_replay(
                         "activation": {
                             "mode": "password_set" if (admin_user and admin_user.status == "ativo") else "invite_pending",
                             "token": None,
+                            **({"inviteQueued": bool(data.get("invite_queued"))} if blueprint_fingerprint else {}),
                         },
                         "bootstrap": {
                             "categoriesCreated": int(data.get("categories_created") or 0),
                             "productsCreated": int(data.get("products_created") or 0),
+                            **({"modifierGroupsCreated": data["modifier_groups_created"]} if blueprint_fingerprint else {}),
                         },
                         "paths": {
                             "cashier": "/?view=caixa",
@@ -609,10 +634,32 @@ def provision_restaurant(
             detail="Laboratório QA exige manter o trial comercial adiado.",
         )
 
+    blueprint = payload.blueprint
+    clean_idempotency = str(idempotency_key or "").strip() or None
+    if blueprint:
+        if origin != "express_api" or not payload.defer_trial or payload.requested_restaurant_id is not None:
+            raise HTTPException(422, "Briefing completo exige modo expresso, ID automático e trial adiado.")
+        if not payload.subdomain or not SLUG_RE.fullmatch(payload.subdomain):
+            raise HTTPException(422, "Informe um subdomínio explícito e válido para o briefing.")
+        if payload.structured_text or payload.menu_text or payload.menu_items or payload.apply_segment_preset:
+            raise HTTPException(422, "Envie catálogo e categorias somente no blueprint e desative o preset.")
+        if payload.admin_password:
+            raise HTTPException(422, "Use o convite do proprietário no provisionamento por blueprint.")
+        if not dry_run and (not clean_idempotency or len(clean_idempotency) > 120):
+            raise HTTPException(422, "Informe uma chave de idempotência de até 120 caracteres para executar o briefing.")
+
     spec = _prepare_provisioning_spec(payload, dry_run=dry_run)
+    fingerprint = (
+        hashlib.sha256(json.dumps({
+            "spec": spec,
+            "blueprint": blueprint.model_dump(),
+            "qa_lab": payload.qa_lab,
+            "qa_hours": payload.qa_hours,
+        }, sort_keys=True, ensure_ascii=False).encode()).hexdigest() if blueprint else None
+    )
 
     if dry_run:
-        return _build_dry_run_response(
+        result = _build_dry_run_response(
             db,
             spec=spec,
             origin=origin,
@@ -621,6 +668,15 @@ def provision_restaurant(
             defer_trial=payload.defer_trial,
             qa_lab=payload.qa_lab,
         )
+        if blueprint:
+            result["readyToProvision"] = (
+                result["readyToProvision"] and result["slugAvailable"]
+                and spec["plan"] in VALID_SUBSCRIPTION_PLANS
+            )
+            result["bootstrap"]["modifierGroupsCount"] = len(blueprint.modifier_groups)
+            result["operations"]["fixedDeliveryFee"] = blueprint.taxa_entrega_fixa
+            result["activation"] = {"sendOwnerInvite": blueprint.send_owner_invite}
+        return result
 
     if payload.requested_restaurant_id is not None and not allow_id_reuse:
         raise HTTPException(
@@ -634,7 +690,6 @@ def provision_restaurant(
             detail="Importe até 250 itens na criação inicial; itens adicionais podem ser importados no painel.",
         )
 
-    clean_idempotency = str(idempotency_key or "").strip() or None
     if clean_idempotency:
         replay = _find_idempotent_replay(
             db,
@@ -642,6 +697,8 @@ def provision_restaurant(
             idempotency_key=clean_idempotency,
             admin_email=spec["admin_email"],
             slug_hint=spec["slug"],
+            blueprint_fingerprint=fingerprint,
+            actor=actor,
         )
         if replay is not None:
             return replay
@@ -654,6 +711,8 @@ def provision_restaurant(
                 idempotency_key=clean_idempotency,
                 admin_email=spec["admin_email"],
                 slug_hint=spec["slug"],
+                blueprint_fingerprint=fingerprint,
+                actor=actor,
             )
             if replay is not None:
                 return replay
@@ -748,6 +807,9 @@ def provision_restaurant(
                         tipos_pedido_ativos=spec["order_types"] or None,
                         delivery_ativo=delivery_enabled,
                     )
+                    if blueprint and blueprint.taxa_entrega_fixa is not None:
+                        config.tipo_taxa_entrega = "fixa"
+                        config.taxa_entrega_fixa = float(validate_delivery_fee(blueprint.taxa_entrega_fixa))
                     db.add(config)
 
                     now = utc_now()
@@ -822,7 +884,7 @@ def provision_restaurant(
                             categories_created += 1
                             db.flush()
 
-                        pid = build_deterministic_import_product_id(item["name"], cid)
+                        pid = item.get("id") or build_deterministic_import_product_id(item["name"], cid)
                         if pid in seen_prod_ids:
                             pid = f"{pid}-{idx}"
                         seen_prod_ids.add(pid)
@@ -839,6 +901,24 @@ def provision_restaurant(
                             )
                         )
                         products_created += 1
+
+                    if blueprint and blueprint.modifier_groups:
+                        db.flush()
+                        stage_blueprint_groups(db, tenant_id, blueprint.modifier_groups)
+
+                    invite_queued = bool(blueprint and blueprint.send_owner_invite)
+                    if invite_queued:
+                        from .signup_notifications import enqueue_activation
+
+                        enqueue_activation(
+                            db,
+                            protocol=f"provision-{tenant_id}-{initial_admin.id}",
+                            restaurant_name=spec["name"],
+                            representative_name=initial_admin.nome,
+                            email=initial_admin.email,
+                            phone=None,
+                            token=invite_token,
+                        )
 
                     after_data = {
                         "restaurante_id": tenant_id,
@@ -865,6 +945,11 @@ def provision_restaurant(
                         "account_type": restaurante.account_type,
                         "categories_created": categories_created,
                         "products_created": products_created,
+                        **({
+                            "blueprint_fingerprint": fingerprint,
+                            "modifier_groups_created": len(blueprint.modifier_groups),
+                            "invite_queued": invite_queued,
+                        } if blueprint else {}),
                     }
 
                     db.add(
@@ -877,20 +962,20 @@ def provision_restaurant(
                             after_data=after_data,
                         )
                     )
-                    db.commit()
-
                     qa_session: dict[str, Any] | None = None
                     if payload.qa_lab:
+                        db.flush()
                         from .restaurant_provisioning import start_operational_qa_session
 
-                        with tenant_session_scope(db, tenant_id):
-                            qa_session = start_operational_qa_session(
-                                db,
-                                restaurante_id=tenant_id,
-                                actor=str(actor or origin),
-                                reason="Janela automática para laboratório de homologação QA",
-                                hours=max(1, min(int(payload.qa_hours or 24), 72)),
-                            )
+                        qa_session = start_operational_qa_session(
+                            db,
+                            restaurante_id=tenant_id,
+                            actor=str(actor or origin),
+                            reason="Janela automática para laboratório de homologação QA",
+                            hours=max(1, min(int(payload.qa_hours or 24), 72)),
+                        )
+                    else:
+                        db.commit()
 
                     logger.info(
                         "UNIVERSAL PROVISIONED tenant=%s origin=%s mode=%s actor=%s profile=%s trial_status=%s cats=%s prods=%s qa=%s",
@@ -938,11 +1023,13 @@ def provision_restaurant(
                         },
                         "activation": {
                             "mode": "password_set" if payload.admin_password else "invite_pending",
-                            "token": invite_token,
+                            "token": None if invite_queued else invite_token,
+                            **({"inviteQueued": invite_queued} if blueprint else {}),
                         },
                         "bootstrap": {
                             "categoriesCreated": categories_created,
                             "productsCreated": products_created,
+                            **({"modifierGroupsCreated": len(blueprint.modifier_groups)} if blueprint else {}),
                             "orderTypes": spec["order_types"],
                             "operatingHours": spec["operating_hours"],
                         },
@@ -965,6 +1052,14 @@ def provision_restaurant(
                         }
                     return response
             except HTTPException as exc:
+                if fingerprint and exc.status_code == 409 and "slug/subdomínio" in str(exc.detail):
+                    replay = _find_idempotent_replay(
+                        db, origin=origin, idempotency_key=clean_idempotency,
+                        admin_email=spec["admin_email"], slug_hint=spec["slug"],
+                        blueprint_fingerprint=fingerprint, actor=actor,
+                    )
+                    if replay is not None:
+                        return replay
                 if (
                     payload.requested_restaurant_id is None
                     and exc.status_code == status.HTTP_409_CONFLICT

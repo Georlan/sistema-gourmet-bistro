@@ -16,6 +16,8 @@ Use dados de contato sob controle autorizado. Um catálogo inicial aceita itens 
 
 Laboratórios novos devem usar o fluxo autenticado `qa_lab=true` com `defer_trial=true`. A janela privada exige o link QA e permite testar operações com Dinheiro. Trate a janela como temporária e confira a classificação da conta antes de usar dados agregados da Central. Mantenha contrato, cobrança e pagamento online real fora do experimento.
 
+O cadastro manual rápido e a [implantação por IA a partir de um briefing](./agent-operations-guide.md#implantação-por-ia-a-partir-de-um-briefing-completo) são entradas do mesmo provisionamento. O briefing completo pode incluir catálogo, grupos, horários, modalidades, taxa fixa e convite do proprietário na criação.
+
 ## Aceite e liberação comercial
 
 1. Na sessão do restaurante já preparado, siga para `/contratar/:plan?vincular=1`. `POST /api/contracts/self-accept` vincula o aceite ao mesmo tenant e preserva a configuração e o catálogo.

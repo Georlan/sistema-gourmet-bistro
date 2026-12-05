@@ -46,7 +46,7 @@ function usage() {
       `  KOMA_API_URL                URL do backend (padrão: ${DEFAULT_API_URL})`,
       "",
       "Opções:",
-      "  --input <arquivo>         Lê texto estruturado (.txt/.md) ou JSON (.json)",
+      "  --input <arquivo>         Lê texto estruturado ou JSON com briefing/catálogo (blueprint)",
       "  --stdin                   Lê texto/JSON estruturado da entrada padrão",
       "  --dry-run                 Valida e pré-visualiza sem criar registros no banco",
       "  --qa-lab                  Marca como laboratório QA e abre janela privada de QA",
@@ -157,12 +157,16 @@ async function main() {
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
+    const detail = data?.detail;
+    const safeDetail = Array.isArray(detail)
+      ? detail.map(({ loc, msg, type }) => ({ loc, msg, type }))
+      : typeof detail === "string" ? detail : "Resposta inválida da API KÔMA.";
     console.error(
       JSON.stringify(
         {
           ok: false,
           status: response.status,
-          detail: data?.detail || data,
+          detail: safeDetail,
         },
         null,
         2,
@@ -182,8 +186,18 @@ async function main() {
   if (output.activation && typeof output.activation === "object") {
     output.activation = {
       mode: output.activation.mode,
-      invitePending: Boolean(output.activation.token),
+      invitePending: output.activation.mode === "invite_pending",
+      ...(typeof output.activation.inviteQueued === "boolean"
+        ? { inviteQueued: output.activation.inviteQueued }
+        : {}),
+      ...(typeof output.activation.sendOwnerInvite === "boolean"
+        ? { sendOwnerInvite: output.activation.sendOwnerInvite }
+        : {}),
     };
+  }
+  if (body.blueprint && output.qa?.qaMenuPath) {
+    const { qaMenuPath, ...qaStatus } = output.qa;
+    output.qa = { ...qaStatus, hasPrivatePreview: Boolean(qaMenuPath) };
   }
   console.log(JSON.stringify(output, null, 2));
 }

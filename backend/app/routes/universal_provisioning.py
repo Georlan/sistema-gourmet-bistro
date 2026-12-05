@@ -24,6 +24,7 @@ from ..services.agent_auth import (
     require_agent_scope,
 )
 from ..services.express_provisioning_parser import parse_express_provisioning_input
+from ..services.provisioning_blueprint import ProvisioningBlueprint
 from ..services.tenant_deprovisioning import (
     DeprovisionMode,
     build_deprovision_plan,
@@ -94,6 +95,7 @@ class PublicProvisioningStartRequest(PublicProvisioningPreviewRequest):
 
 
 class ExpressProvisioningRequest(PublicProvisioningStartRequest):
+    blueprint: ProvisioningBlueprint | None = None
     dry_run: bool = False
     defer_trial: bool = True
     qa_lab: bool = False
@@ -126,6 +128,7 @@ def _to_engine_input(
     if operation_profile is not None and operation_profile not in SUPPORTED_OPERATION_PROFILES:
         operation_profile = "generic"
 
+    blueprint = getattr(payload, "blueprint", None)
     return UniversalProvisioningInput(
         name=payload.name or "",
         subdomain=payload.subdomain,
@@ -140,10 +143,11 @@ def _to_engine_input(
         address=payload.address,
         order_types=list(payload.order_types or []),
         operating_hours=raw_hours,
-        apply_segment_preset=payload.apply_segment_preset,
+        apply_segment_preset=payload.apply_segment_preset if not blueprint or "apply_segment_preset" in payload.model_fields_set else False,
         menu_text=payload.menu_text,
         menu_items=raw_items,
         structured_text=payload.structured_text,
+        blueprint=blueprint,
         requested_restaurant_id=getattr(payload, "restaurant_id", None) if allow_qa else None,
         defer_trial=bool(getattr(payload, "defer_trial", True)),
         qa_lab=bool(getattr(payload, "qa_lab", False)) if allow_qa else False,
