@@ -1,0 +1,196 @@
+from concurrent.futures import ThreadPoolExecutor
+import json
+from urllib.parse import parse_qs
+from uuid import UUID
+
+import httpx
+import pytest
+
+from app.adapters.orders.ifood_api import IfoodAPI, IfoodAPIError, IfoodApplicationCredentials
+from app.adapters.orders.ifood_event_payload import parse_ifood_event
+
+
+MERCHANT_ID = UUID("00000000-0000-4000-8000-000000000001")
+ORDER_ID = UUID("00000000-0000-4000-8000-000000000002")
+AUTH_PATH = "/authentication/v1.0/oauth/token"
+CREDENTIALS = IfoodApplicationCredentials("test-client", "test-secret")
+
+
+def token_response(value="synthetic-token", ttl=21600):
+    return httpx.Response(200, json={"accessToken": value, "expiresIn": ttl, "type": "bearer"})
+
+
+def test_centralized_token_and_reads_follow_documented_wire_contract():
+    calls = []
+    clock = [100.0]
+
+    def handle(request):
+        calls.append((request.method, request.url.path))
+        assert request.url.host == "merchant-api.ifood.com.br"
+        assert request.url.scheme == "https"
+        if request.url.path == AUTH_PATH:
+            assert request.headers["Content-Type"] == "application/x-www-form-urlencoded"
+            assert parse_qs(request.content.decode()) == {
+                "grantType": ["client_credentials"],
+                "clientId": ["test-client"],
+                "clientSecret": ["test-secret"],
+            }
+            return token_response(ttl=60)
+        assert request.headers["Authorization"] == "Bearer synthetic-token"
+        payload = {"id": request.url.path.rsplit("/", 1)[-1]}
+        if request.url.path.startswith("/order/"):
+            payload["merchant"] = {"id": str(MERCHANT_ID)}
+        return httpx.Response(200, json=payload)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        api = IfoodAPI(client, CREDENTIALS, clock=lambda: clock[0])
+        assert api.get_merchant(MERCHANT_ID) == MERCHANT_ID
+        clock[0] = 159
+        assert api.get_order(ORDER_ID, merchant_id=MERCHANT_ID) == {
+            "id": str(ORDER_ID), "merchant": {"id": str(MERCHANT_ID)},
+        }
+        clock[0] = 160
+        api.get_merchant(MERCHANT_ID)
+
+    assert calls == [
+        ("POST", AUTH_PATH),
+        ("GET", f"/merchant/v1.0/merchants/{MERCHANT_ID}"),
+        ("GET", f"/order/v1.0/orders/{ORDER_ID}"),
+        ("POST", AUTH_PATH),
+        ("GET", f"/merchant/v1.0/merchants/{MERCHANT_ID}"),
+    ]
+
+
+def test_concurrent_reads_share_application_token():
+    auth_calls = []
+
+    def handle(request):
+        if request.url.path == AUTH_PATH:
+            auth_calls.append(request)
+            return token_response()
+        return httpx.Response(200, json={"id": str(MERCHANT_ID)})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        api = IfoodAPI(client, CREDENTIALS)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            assert list(pool.map(api.get_merchant, [MERCHANT_ID] * 16)) == [MERCHANT_ID] * 16
+
+    assert len(auth_calls) == 1
+
+
+def test_unauthorized_read_attempts_token_renewal_once():
+    auth_calls = []
+    reads = []
+
+    def handle(request):
+        if request.url.path == AUTH_PATH:
+            auth_calls.append(request)
+            return token_response(f"token-{len(auth_calls)}")
+        reads.append(request.headers["Authorization"])
+        return httpx.Response(401)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        with pytest.raises(IfoodAPIError, match="merchant: unauthorized") as error:
+            IfoodAPI(client, CREDENTIALS).get_merchant(MERCHANT_ID)
+
+    assert error.value.status == 401
+    assert len(auth_calls) == 2
+    assert reads == ["Bearer token-1", "Bearer token-2"]
+
+
+@pytest.mark.parametrize(("status", "reason"), [(302, "upstream_error"), (403, "forbidden"), (429, "rate_limited")])
+def test_denied_limited_and_redirected_reads_are_not_retried(status, reason):
+    calls = []
+
+    def handle(request):
+        calls.append(request)
+        if request.url.path == AUTH_PATH:
+            return token_response()
+        return httpx.Response(status, headers={"Retry-After": "30", "Location": "https://example.com/"})
+
+    with httpx.Client(transport=httpx.MockTransport(handle), follow_redirects=True) as client:
+        with pytest.raises(IfoodAPIError) as error:
+            IfoodAPI(client, CREDENTIALS).get_merchant(MERCHANT_ID)
+
+    assert error.value.reason == reason
+    assert error.value.status == status
+    assert error.value.retry_after == "30"
+    assert len(calls) == 2
+
+
+def test_error_does_not_include_credentials_or_provider_body():
+    def handle(request):
+        return httpx.Response(401, text="test-secret synthetic-token")
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        with pytest.raises(IfoodAPIError, match="authentication: unauthorized") as error:
+            IfoodAPI(client, CREDENTIALS).get_merchant(MERCHANT_ID)
+
+    assert "test-secret" not in str(error.value)
+    assert "synthetic-token" not in str(error.value)
+    assert "test-secret" not in repr(CREDENTIALS)
+
+
+def test_merchant_response_must_match_requested_identity():
+    def handle(request):
+        if request.url.path == AUTH_PATH:
+            return token_response()
+        return httpx.Response(200, json={"id": str(ORDER_ID)})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        with pytest.raises(IfoodAPIError, match="merchant_mismatch"):
+            IfoodAPI(client, CREDENTIALS).get_merchant(MERCHANT_ID)
+
+
+def test_transport_error_does_not_preserve_http_request_in_exception_chain():
+    def handle(request):
+        raise httpx.ReadTimeout("timeout with test-secret", request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        with pytest.raises(IfoodAPIError, match="authentication: timeout") as error:
+            IfoodAPI(client, CREDENTIALS).get_merchant(MERCHANT_ID)
+
+    assert error.value.__context__ is None
+
+
+def test_polling_and_acknowledgment_use_events_module_contract():
+    event = {
+        "id": "test-event", "code": "PLC", "fullCode": "PLACED",
+        "merchantId": str(MERCHANT_ID), "orderId": str(ORDER_ID),
+        "createdAt": "2026-12-04T00:00:00Z",
+    }
+    responses = iter([httpx.Response(200, json=[event]), httpx.Response(204)])
+    ack_calls = []
+
+    def handle(request):
+        if request.url.path == AUTH_PATH:
+            return token_response()
+        assert request.headers["Authorization"] == "Bearer synthetic-token"
+        if request.method == "GET":
+            assert request.url.path == "/events/v1.0/events:polling"
+            assert request.url.params["excludeHeartbeat"] == "true"
+            assert request.headers["x-polling-merchants"] == str(MERCHANT_ID)
+            return next(responses)
+        assert request.url.path == "/events/v1.0/events/acknowledgment"
+        ack_calls.append(json.loads(request.content))
+        return httpx.Response(202)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        api = IfoodAPI(client, CREDENTIALS)
+        assert api.poll_events([MERCHANT_ID]) == [event]
+        api.acknowledge_events([parse_ifood_event(event)])
+        assert api.poll_events([MERCHANT_ID]) == []
+
+    assert ack_calls == [[{"id": "test-event"}]]
+
+
+def test_order_response_cannot_cross_merchant_boundary():
+    def handle(request):
+        if request.url.path == AUTH_PATH:
+            return token_response()
+        return httpx.Response(200, json={"id": str(ORDER_ID), "merchant": {"id": str(ORDER_ID)}})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        api = IfoodAPI(client, CREDENTIALS)
+        with pytest.raises(IfoodAPIError, match="order: merchant_mismatch"):
+            api.get_order(ORDER_ID, merchant_id=MERCHANT_ID)

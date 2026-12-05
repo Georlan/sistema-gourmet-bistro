@@ -15,19 +15,72 @@ _PROVIDER_LABELS = {'ifood': 'iFood', '99food': '99Food', 'keeta': 'Keeta', 'wha
 _LOCAL_PROVIDERS = {'whatsapp', 'api'}
 
 
-def load_courier_references(db, restaurant_id, check_ids):
+def _query_external_references(db, restaurant_id, check_ids, *, launch_ids=None, with_delivered_by=False):
     if not check_ids:
-        return {}
-    launch_ids = db.query(Lancamento.id).filter(Lancamento.restaurante_id == restaurant_id, Lancamento.comanda_id.in_(check_ids))
-    rows = db.query(ExternalOrderReference.provider, ExternalOrderReference.external_order_id,
-                    ExternalOrderReference.internal_order_id, Lancamento.comanda_id).outerjoin(
-        Lancamento, and_(Lancamento.id == ExternalOrderReference.internal_order_id, Lancamento.restaurante_id == restaurant_id)
-    ).filter(ExternalOrderReference.restaurante_id == restaurant_id,
-             or_(ExternalOrderReference.internal_order_id.in_(check_ids), ExternalOrderReference.internal_order_id.in_(launch_ids))).all()
+        return []
+    resolved_launch_ids = (
+        launch_ids
+        if launch_ids is not None
+        else db.query(Lancamento.id).filter(
+            Lancamento.restaurante_id == restaurant_id,
+            Lancamento.comanda_id.in_(check_ids),
+        )
+    )
+    columns = [
+        ExternalOrderReference.provider,
+        ExternalOrderReference.external_order_id,
+        ExternalOrderReference.internal_order_id,
+        Lancamento.comanda_id,
+    ]
+    if with_delivered_by:
+        columns.append(ExternalOrderReference.raw_payload['delivered_by'].as_string().label('delivered_by'))
+    return (
+        db.query(*columns)
+        .outerjoin(
+            Lancamento,
+            and_(
+                Lancamento.id == ExternalOrderReference.internal_order_id,
+                Lancamento.restaurante_id == restaurant_id,
+            ),
+        )
+        .filter(
+            ExternalOrderReference.restaurante_id == restaurant_id,
+            or_(
+                ExternalOrderReference.internal_order_id.in_(check_ids),
+                ExternalOrderReference.internal_order_id.in_(resolved_launch_ids),
+            ),
+        )
+        .all()
+    )
+
+
+def load_courier_references(db, restaurant_id, check_ids):
+    rows = _query_external_references(db, restaurant_id, check_ids, with_delivered_by=False)
     result = defaultdict(list)
     for row in rows:
         result[row.comanda_id or row.internal_order_id].append({'provider': row.provider, 'reference': row.external_order_id})
     return dict(result)
+
+
+def load_external_order_sources(db, restaurant_id, check_ids, *, launch_ids=None):
+    """Projeta canal e responsabilidade logística a partir de ExternalOrderReference."""
+    rows = _query_external_references(db, restaurant_id, check_ids, launch_ids=launch_ids, with_delivered_by=True)
+    grouped = defaultdict(list)
+    for row in rows:
+        target_id = row.comanda_id or row.internal_order_id
+        grouped[target_id].append({
+            'provider': row.provider,
+            'delivered_by': row.delivered_by,
+        })
+    result = {}
+    for cid, entries in grouped.items():
+        channels = {e['provider'] for e in entries if e.get('provider')}
+        delivery_owners = {e['delivered_by'] for e in entries if e['delivered_by'] in ('merchant', 'marketplace', 'pickup')}
+        result[cid] = {
+            'channel': next(iter(channels)) if len(channels) == 1 else 'external',
+            'delivered_by': next(iter(delivery_owners)) if len(delivery_owners) == 1 else None,
+        }
+    return result
 
 
 def courier_confirmation(order, references):

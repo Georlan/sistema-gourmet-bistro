@@ -25,17 +25,22 @@ def resolve_external_reference(
     restaurant_id: int,
     provider: str,
     external_order_id: str,
+    *,
+    merchant_id: Optional[str] = None,
 ) -> Optional[ExternalOrderReference]:
     """Busca se uma referência externa já foi processada anteriormente."""
-    return (
-        db.query(ExternalOrderReference)
-        .filter(
-            ExternalOrderReference.restaurante_id == restaurant_id,
-            ExternalOrderReference.provider == provider.lower().strip(),
-            ExternalOrderReference.external_order_id == str(external_order_id).strip(),
-        )
-        .first()
+    query = db.query(ExternalOrderReference).filter(
+        ExternalOrderReference.restaurante_id == restaurant_id,
+        ExternalOrderReference.provider == provider.lower().strip(),
+        ExternalOrderReference.external_order_id == str(external_order_id).strip(),
     )
+    if merchant_id is not None:
+        clean_merchant = str(merchant_id).strip()
+        query = query.filter(
+            (ExternalOrderReference.merchant_id == clean_merchant)
+            | (ExternalOrderReference.merchant_id.is_(None))
+        )
+    return query.first()
 
 
 def record_external_reference(
@@ -45,12 +50,16 @@ def record_external_reference(
     external_order_id: str,
     internal_order_id: str,
     raw_payload: Optional[dict[str, Any]] = None,
+    *,
+    merchant_id: Optional[str] = None,
 ) -> ExternalOrderReference:
     """Registra o vínculo unívoco entre o pedido do marketplace e o ID interno do KÔMA."""
+    clean_merchant = str(merchant_id).strip() if merchant_id is not None and str(merchant_id).strip() else None
     ref = ExternalOrderReference(
         id=str(uuid.uuid4()),
         restaurante_id=restaurant_id,
         provider=provider.lower().strip(),
+        merchant_id=clean_merchant,
         external_order_id=str(external_order_id).strip(),
         internal_order_id=str(internal_order_id),
         raw_payload=raw_payload,
@@ -84,6 +93,8 @@ class MarketplaceProviderAdapter(abc.ABC):
         db: Session,
         restaurant_id: int,
         raw_payload: dict[str, Any],
+        *,
+        commit: bool = True,
     ) -> OrderDTO:
         """Processa a chegada de um pedido externo com garantia de idempotência estrita."""
         external_order_id, cmd = self.translate_to_command(restaurant_id, raw_payload)
@@ -109,22 +120,25 @@ class MarketplaceProviderAdapter(abc.ABC):
 
         # 2. Executa a criação pelo OrderApplicationService do KÔMA
         try:
-            order_dto = OrderApplicationService.create_order(db=db, cmd=cmd, commit=False)
-            
-            # 3. Registra a referência externa na mesma transação
-            record_external_reference(
-                db=db,
-                restaurant_id=restaurant_id,
-                provider=provider_clean,
-                external_order_id=external_order_id_clean,
-                internal_order_id=str(order_dto.order_id),
-                raw_payload=raw_payload,
-            )
-            db.commit()
+            with db.begin_nested():
+                order_dto = OrderApplicationService.create_order(db=db, cmd=cmd, commit=False)
+
+                # 3. Registra a referência externa na mesma transação
+                record_external_reference(
+                    db=db,
+                    restaurant_id=restaurant_id,
+                    provider=provider_clean,
+                    external_order_id=external_order_id_clean,
+                    internal_order_id=str(order_dto.order_id),
+                    raw_payload=raw_payload,
+                )
+            if commit:
+                db.commit()
             return order_dto
 
         except IntegrityError:
-            db.rollback()
+            if commit:
+                db.rollback()
             # Em caso de corrida concorrente de webhook: busca a referência recém-gravada
             existing_ref = resolve_external_reference(
                 db=db,

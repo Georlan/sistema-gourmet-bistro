@@ -105,6 +105,30 @@ def _validated_configured_delivery_fee(value: object) -> Decimal:
     except ValueError as exc:
         raise OrderValidationError(str(exc)) from exc
 
+
+def _apply_external_pricing_to_validated(
+    validated_input: Any,
+    cmd_items: Sequence[Any],
+) -> Any:
+    """Sobrescreve preços de itens/modificadores com o snapshot fechado do marketplace."""
+    updated_items = []
+    for v_item, cmd_item in zip(validated_input.items, cmd_items):
+        if cmd_item.quantity != cmd_item.quantity.to_integral_value():
+            raise OrderValidationError("Quantidade fracionária ainda não é suportada em pedidos externos.")
+        if cmd_item.external_unit_price is None:
+            raise OrderValidationError("O preço unitário do canal externo é obrigatório.")
+        modifier_prices = cmd_item.external_modifier_prices or ()
+        if len(modifier_prices) != len(v_item.modifiers):
+            raise OrderValidationError("Cada modificador exige um preço explícito do canal externo.")
+        new_modifiers = tuple(
+            replace(mod, price=to_money_decimal(ext_price), group_type="opcional")
+            for mod, ext_price in zip(v_item.modifiers, modifier_prices)
+        )
+        updated_items.append(
+            replace(v_item, base_price=to_money_decimal(cmd_item.external_unit_price), modifiers=new_modifiers)
+        )
+    return replace(validated_input, items=tuple(updated_items))
+
 _CHANNEL_TO_ORIGEM = {
     OrderChannel.WEB_CARDAPIO: "cardapio",
     OrderChannel.WAITER: "garcom",
@@ -466,8 +490,10 @@ class OrderApplicationService:
         # menor que a soma avulsa. Validar componentes agora e o mínimo depois.
         validated_input = OrderValidationService.validate(
             replace(val_context, minimum_delivery_subtotal=Decimal("0.00"))
-            if cmd.promotion_id else val_context
+            if (cmd.promotion_id or cmd.external_pricing is not None) else val_context
         )
+        if cmd.external_pricing is not None:
+            validated_input = _apply_external_pricing_to_validated(validated_input, cmd.items)
         # O servidor impede venda avulsa mesmo via payload manual ou outro canal.
         exclusive_ids = {
             str(pid)
@@ -529,17 +555,20 @@ class OrderApplicationService:
             )
             if applies and subtotal_base < minimum:
                 raise OrderValidationError("O valor promocional ficou abaixo do pedido mínimo.")
-        authoritative_delivery_fee = cls.resolve_server_delivery_fee(
-            db=db,
-            restaurante_id=cmd.restaurant_id,
-            fulfillment=cmd.fulfillment,
-            items_subtotal=subtotal_base,
-            neighborhood=delivery_neighborhood,
-            # O cálculo por distância depende das coordenadas do snapshot.
-            # ``delivery_addr`` é apenas a representação textual legada e não
-            # pode substituir o value object estruturado nesta fronteira.
-            delivery_address=delivery_address_snapshot,
-        )
+        if cmd.external_pricing is not None:
+            authoritative_delivery_fee = to_money_decimal(cmd.external_pricing.delivery_fee)
+        else:
+            authoritative_delivery_fee = cls.resolve_server_delivery_fee(
+                db=db,
+                restaurante_id=cmd.restaurant_id,
+                fulfillment=cmd.fulfillment,
+                items_subtotal=subtotal_base,
+                neighborhood=delivery_neighborhood,
+                # O cálculo por distância depende das coordenadas do snapshot.
+                # ``delivery_addr`` é apenas a representação textual legada e não
+                # pode substituir o value object estruturado nesta fronteira.
+                delivery_address=delivery_address_snapshot,
+            )
 
         pricing_context = validated_input.to_pricing_context(
             delivery_fee=authoritative_delivery_fee,
@@ -741,6 +770,34 @@ class OrderApplicationService:
                 total=new_total,
             )
 
+        external_discount_applied = Decimal("0.00")
+        if cmd.external_pricing is not None:
+            if cmd.external_pricing.service_fee:
+                raise OrderValidationError("A taxa de serviço do canal externo ainda não tem representação no Caixa.")
+            external_discount_applied = (
+                to_money_decimal(cmd.external_pricing.merchant_discount)
+                + to_money_decimal(cmd.external_pricing.marketplace_discount)
+            )
+            if external_discount_applied > Decimal("0.00"):
+                new_discount_total = external_discount_applied + quote.coupon_discount + quote.cashback_discount
+                new_total = max(
+                    Decimal("0.00"),
+                    quote.subtotal + quote.delivery_fee + quote.service_fee - new_discount_total,
+                )
+                quote = OrderQuote(
+                    items=quote.items,
+                    subtotal=quote.subtotal,
+                    modifiers_total=quote.modifiers_total,
+                    coupon_discount=quote.coupon_discount,
+                    cashback_discount=quote.cashback_discount,
+                    discount_total=new_discount_total,
+                    delivery_fee=quote.delivery_fee,
+                    service_fee=quote.service_fee,
+                    total=new_total,
+                )
+            if cmd.external_pricing.customer_total is None or quote.total != cmd.external_pricing.customer_total:
+                raise OrderValidationError("O total calculado diverge do total informado pelo canal externo.")
+
         if cmd.expected_total_cents is not None:
             current_total_cents = int(quote.total * 100)
             if current_total_cents != cmd.expected_total_cents:
@@ -760,7 +817,10 @@ class OrderApplicationService:
                         and str(cmd.payment_method or "").strip().lower() == "pix"
                     )
                 )
-                initial_online_payment_status = "pending" if is_online_pix else None
+                if cmd.external_pricing is not None and cmd.external_pricing.prepaid:
+                    initial_online_payment_status = "approved"
+                else:
+                    initial_online_payment_status = "pending" if is_online_pix else None
 
                 comanda = Comanda(
                     id=comanda_id,
@@ -783,7 +843,7 @@ class OrderApplicationService:
                     delivery_bairro=delivery_neighborhood,
                     delivery_taxa=float(quote.delivery_fee),
                     cupom_id=cupom_db_id,
-                    valor_desconto_cupom=float(coupon_discount_applied),
+                    valor_desconto_cupom=float(coupon_discount_applied + external_discount_applied),
                     valor_desconto_cashback=float(quote.cashback_discount),
                     delivery_forma_pagamento=cmd.payment_method,
                     delivery_troco_para=parsed_troco,
@@ -940,6 +1000,9 @@ class OrderApplicationService:
                 db.refresh(novo_lancamento)
 
         except IntegrityError:
+            if not commit and cmd.external_pricing is not None:
+                # The marketplace ingress owns this transaction or savepoint.
+                raise
             db.rollback()
             if cmd.idempotency_key:
                 # Corrida concorrente detectada: buscar vencedor
@@ -1172,6 +1235,25 @@ class OrderApplicationService:
         has_paid_item = any(bool(item.pago) for item in target_items)
         paid_amount = money(comanda.valor_pago)
         has_approved_online = str(comanda.online_payment_status or "").strip().lower() == "approved"
+        if has_approved_online and not payments and not has_paid_item and paid_amount <= 0:
+            # Pedido pré-pago diretamente no marketplace não possui Pagamento local no Caixa;
+            # o estorno ao consumidor é responsabilidade do parceiro externo.
+            from ...models import ExternalOrderReference, Lancamento
+            launch_ids = db.query(Lancamento.id).filter(
+                Lancamento.restaurante_id == int(comanda.restaurante_id),
+                Lancamento.comanda_id == comanda.id,
+            )
+            ext_ref = (
+                db.query(ExternalOrderReference)
+                .filter(
+                    ExternalOrderReference.restaurante_id == int(comanda.restaurante_id),
+                    (ExternalOrderReference.internal_order_id == comanda.id)
+                    | (ExternalOrderReference.internal_order_id.in_(launch_ids)),
+                )
+                .first()
+            )
+            if ext_ref is not None and isinstance(ext_ref.raw_payload, dict) and ext_ref.raw_payload.get("payment_status") == "prepaid":
+                has_approved_online = False
         historical_payment_unresolved = (
             (has_paid_item or paid_amount > 0 or has_approved_online)
             and (refunded <= 0 or refunded < paid_amount)

@@ -1,0 +1,796 @@
+"""Consumidor durável, econômico e tenant-scoped para inbox de marketplaces.
+
+Orquestra descoberta de tenants com trabalho vencido, claim concorrente com
+``FOR UPDATE SKIP LOCKED`` (PostgreSQL) e fallback atômico em SQLite, busca
+externa fora de transação e commit único atômico para pedido + referência +
+outbox + conclusão do envelope.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Optional
+
+import httpx
+from sqlalchemy import and_, case, func, or_, select, text, update
+from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.orm import Session
+
+from ..adapters.orders.ifood_api import IfoodAPIError
+from ..adapters.orders.provider_adapter import resolve_external_reference
+from ..application.orders.marketplace_ingress import (
+    MarketplaceIngressService,
+    MarketplaceMerchantBinding as IngressMerchantBinding,
+    MarketplaceOrderIntake,
+    UnauthorizedMarketplaceMerchantError,
+    UnmappedMarketplaceItemError,
+)
+from ..database import TenantScopeError, _effective_tenant_id
+from ..domain.orders.errors import OrderValidationError
+from ..domain.orders.types import OrderStatus
+from ..models import (
+    IfoodInboxEvent,
+    MarketplaceMerchantBinding as MarketplaceMerchantBindingModel,
+)
+
+
+class MarketplaceTransientError(RuntimeError):
+    """Falha transitória de rede/provedor elegível a backoff exponencial."""
+
+
+DetailsFetcher = Callable[[str, str, str], Optional[MarketplaceOrderIntake]]
+
+_STATUS_EVENT_MAP: dict[str, OrderStatus] = {
+    "CONFIRMED": OrderStatus.ACCEPTED,
+    "SEPARATION_STARTED": OrderStatus.PREPARING,
+    "READY_TO_PICKUP": OrderStatus.READY,
+    "DISPATCHED": OrderStatus.DISPATCHED,
+    "CONCLUDED": OrderStatus.COMPLETED,
+    "CANCELLED": OrderStatus.CANCELLED,
+}
+
+_PLACED_CODES = frozenset({"PLACED", "PLC"})
+
+
+@dataclass(frozen=True)
+class ClaimedInboxEvent:
+    """Snapshot imutável de um evento reservado por um worker."""
+
+    restaurante_id: int
+    merchant_id: str
+    event_id: str
+    order_id: str
+    code: str
+    full_code: str
+    occurred_at: datetime
+    processing_status: str
+    attempts: int
+    locked_by: Optional[str]
+    locked_at: Optional[datetime]
+
+
+@dataclass(frozen=True)
+class InboxEventProcessResult:
+    """Resultado determinístico do processamento de um evento da inbox."""
+
+    restaurante_id: int
+    merchant_id: str
+    event_id: str
+    order_id: str
+    status: str  # "completed" | "retry_scheduled" | "dead_letter" | "needs_review" | "lease_lost"
+    created: bool = False
+    deduplicated: bool = False
+    applied_status: Optional[str] = None
+    error: Optional[str] = None
+
+
+def _utc_now(now: Optional[datetime] = None) -> datetime:
+    if now is None:
+        return datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        return now.replace(tzinfo=timezone.utc)
+    return now.astimezone(timezone.utc)
+
+
+def _due_filter(now_utc: datetime, lease_cutoff: datetime):
+    return or_(
+        and_(
+            IfoodInboxEvent.processing_status == "pending",
+            or_(
+                IfoodInboxEvent.next_attempt_at.is_(None),
+                IfoodInboxEvent.next_attempt_at <= now_utc,
+            ),
+        ),
+        and_(
+            IfoodInboxEvent.processing_status == "processing",
+            IfoodInboxEvent.locked_at.is_not(None),
+            IfoodInboxEvent.locked_at <= lease_cutoff,
+        ),
+    )
+
+
+def _require_tenant_scope(db: Session, restaurant_id: int) -> int:
+    tenant_id = _effective_tenant_id(db)
+    if tenant_id is None or int(tenant_id) != int(restaurant_id):
+        raise TenantScopeError("Operação na inbox de marketplace fora do tenant da sessão.")
+    return int(tenant_id)
+
+
+def _format_error(exc: Exception) -> str:
+    msg = str(exc).strip() or type(exc).__name__
+    return f"{type(exc).__name__}: {msg}"[:1000]
+
+
+def _is_transient_error(exc: Exception) -> bool:
+    if isinstance(exc, (UnmappedMarketplaceItemError, UnauthorizedMarketplaceMerchantError, OrderValidationError, ValueError)):
+        return False
+    if isinstance(exc, IfoodAPIError):
+        return exc.status is None or exc.status == 429 or exc.status >= 500
+    if isinstance(
+        exc,
+        (
+            MarketplaceTransientError,
+            TimeoutError,
+            ConnectionError,
+            httpx.TimeoutException,
+            httpx.NetworkError,
+            OperationalError,
+        ),
+    ):
+        return True
+    return True
+
+
+def _to_claimed(row: Any) -> ClaimedInboxEvent:
+    if isinstance(row, IfoodInboxEvent):
+        return ClaimedInboxEvent(
+            restaurante_id=int(row.restaurante_id),
+            merchant_id=str(row.merchant_id),
+            event_id=str(row.event_id),
+            order_id=str(row.order_id),
+            code=str(row.code),
+            full_code=str(row.full_code),
+            occurred_at=row.occurred_at,
+            processing_status=str(row.processing_status),
+            attempts=int(row.attempts),
+            locked_by=row.locked_by,
+            locked_at=row.locked_at,
+        )
+    return ClaimedInboxEvent(
+        restaurante_id=int(row.restaurante_id),
+        merchant_id=str(row.merchant_id),
+        event_id=str(row.event_id),
+        order_id=str(row.order_id),
+        code=str(row.code),
+        full_code=str(row.full_code),
+        occurred_at=row.occurred_at,
+        processing_status=str(row.processing_status),
+        attempts=int(row.attempts),
+        locked_by=row.locked_by,
+        locked_at=row.locked_at,
+    )
+
+
+def discover_due_tenants(
+    db: Session,
+    *,
+    now: Optional[datetime] = None,
+    lease_seconds: int = 60,
+    limit: int = 100,
+) -> list[int]:
+    """Descobre tenants com eventos pendentes vencidos ou com lease expirado.
+
+    Quando não há trabalho vencido, retorna ``[]`` sem disparar chamadas HTTP.
+    """
+    if limit <= 0:
+        return []
+    now_utc = _utc_now(now)
+    lease_cutoff = now_utc - timedelta(seconds=max(1, int(lease_seconds)))
+    if db.get_bind().dialect.name == "postgresql":
+        return list(db.scalars(
+            text("SELECT id FROM koma_internal.marketplace_inbox_due_restaurants(:due, :stale, :limit)"),
+            {"due": now_utc, "stale": lease_cutoff, "limit": limit},
+        ))
+    stmt = (
+        select(IfoodInboxEvent.restaurante_id)
+        .where(_due_filter(now_utc, lease_cutoff))
+        .group_by(IfoodInboxEvent.restaurante_id)
+        .order_by(func.min(IfoodInboxEvent.occurred_at).asc(), IfoodInboxEvent.restaurante_id.asc())
+        .limit(limit)
+    )
+    return [int(rid) for rid in db.scalars(stmt).all()]
+
+
+def claim_due_events(
+    db: Session,
+    *,
+    restaurant_id: int,
+    worker_id: str,
+    batch_size: int = 10,
+    lease_seconds: int = 60,
+    now: Optional[datetime] = None,
+) -> list[ClaimedInboxEvent]:
+    """Reserva lote de eventos vencidos para um worker e faz commit imediato.
+
+    Usa ``FOR UPDATE SKIP LOCKED`` no PostgreSQL e atualização condicional
+    atômica no SQLite, liberando os locks de linha antes de qualquer chamada HTTP.
+    """
+    _require_tenant_scope(db, restaurant_id)
+    clean_worker = str(worker_id).strip()
+    if not clean_worker:
+        raise ValueError("worker_id é obrigatório para reservar eventos.")
+    if batch_size <= 0:
+        return []
+
+    now_utc = _utc_now(now)
+    lease_cutoff = now_utc - timedelta(seconds=max(1, int(lease_seconds)))
+    dialect = db.get_bind().dialect.name
+
+    claimed: list[ClaimedInboxEvent] = []
+    if dialect == "postgresql":
+        rows = db.execute(
+            text(
+                """
+                WITH due AS (
+                    SELECT restaurante_id, merchant_id, event_id
+                    FROM ifood_inbox_events
+                    WHERE restaurante_id = :rid
+                      AND (
+                          (processing_status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= :now))
+                          OR (processing_status = 'processing' AND locked_at IS NOT NULL AND locked_at <= :lease_cutoff)
+                      )
+                    ORDER BY occurred_at ASC, received_at ASC, event_id ASC
+                    LIMIT :batch_size
+                    FOR UPDATE SKIP LOCKED
+                )
+                UPDATE ifood_inbox_events AS e
+                SET processing_status = 'processing',
+                    locked_by = :worker_id,
+                    locked_at = :now,
+                    attempts = e.attempts + 1
+                FROM due
+                WHERE e.restaurante_id = due.restaurante_id
+                  AND e.merchant_id = due.merchant_id
+                  AND e.event_id = due.event_id
+                RETURNING e.restaurante_id, e.merchant_id, e.event_id, e.order_id,
+                          e.code, e.full_code, e.occurred_at, e.processing_status,
+                          e.attempts, e.locked_by, e.locked_at
+                """
+            ),
+            {
+                "rid": int(restaurant_id),
+                "now": now_utc,
+                "lease_cutoff": lease_cutoff,
+                "batch_size": int(batch_size),
+                "worker_id": clean_worker,
+            },
+        ).all()
+        if rows:
+            db.commit()
+            claimed = [_to_claimed(row) for row in rows]
+        else:
+            db.rollback()
+        return claimed
+
+    # Fallback SQLite: seleção de candidatos + UPDATE condicional atômico por chave primária
+    candidates = db.scalars(
+        select(IfoodInboxEvent)
+        .where(
+            IfoodInboxEvent.restaurante_id == int(restaurant_id),
+            _due_filter(now_utc, lease_cutoff),
+        )
+        .order_by(
+            IfoodInboxEvent.occurred_at.asc(),
+            IfoodInboxEvent.received_at.asc(),
+            IfoodInboxEvent.event_id.asc(),
+        )
+        .limit(int(batch_size))
+    ).all()
+
+    if not candidates:
+        db.rollback()
+        return []
+
+    for cand in candidates:
+        orig_attempts = int(cand.attempts)
+        res = db.execute(
+            update(IfoodInboxEvent)
+            .where(
+                IfoodInboxEvent.restaurante_id == cand.restaurante_id,
+                IfoodInboxEvent.merchant_id == cand.merchant_id,
+                IfoodInboxEvent.event_id == cand.event_id,
+                _due_filter(now_utc, lease_cutoff),
+            )
+            .values(
+                processing_status="processing",
+                locked_by=clean_worker,
+                locked_at=now_utc,
+                attempts=IfoodInboxEvent.attempts + 1,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if res.rowcount == 1:
+            claimed.append(
+                ClaimedInboxEvent(
+                    restaurante_id=int(cand.restaurante_id),
+                    merchant_id=str(cand.merchant_id),
+                    event_id=str(cand.event_id),
+                    order_id=str(cand.order_id),
+                    code=str(cand.code),
+                    full_code=str(cand.full_code),
+                    occurred_at=cand.occurred_at,
+                    processing_status="processing",
+                    attempts=orig_attempts + 1,
+                    locked_by=clean_worker,
+                    locked_at=now_utc,
+                )
+            )
+    if claimed:
+        db.commit()
+    else:
+        db.rollback()
+    return claimed
+
+
+def _resolve_active_binding(
+    db: Session,
+    *,
+    restaurant_id: int,
+    provider: str,
+    merchant_id: str,
+) -> Optional[IngressMerchantBinding]:
+    row = (
+        db.query(MarketplaceMerchantBindingModel)
+        .filter(
+            MarketplaceMerchantBindingModel.restaurante_id == int(restaurant_id),
+            MarketplaceMerchantBindingModel.provider == provider.strip().lower(),
+            MarketplaceMerchantBindingModel.merchant_id == str(merchant_id).strip(),
+            MarketplaceMerchantBindingModel.active.is_(True),
+        )
+        .first()
+    )
+    if row is None:
+        return None
+    return IngressMerchantBinding(
+        provider=row.provider,
+        merchant_id=row.merchant_id,
+        restaurant_id=int(row.restaurante_id),
+        active=bool(row.active),
+        auto_accept=bool(row.auto_accept),
+    )
+
+
+def _finalize_inbox_event(
+    db: Session,
+    event: ClaimedInboxEvent,
+    *,
+    processing_status: str,
+    next_attempt_at: Optional[datetime] = None,
+    last_error: Optional[str] = None,
+    completed_at: Optional[datetime] = None,
+) -> bool:
+    res = db.execute(
+        update(IfoodInboxEvent)
+        .where(
+            IfoodInboxEvent.restaurante_id == event.restaurante_id,
+            IfoodInboxEvent.merchant_id == event.merchant_id,
+            IfoodInboxEvent.event_id == event.event_id,
+            IfoodInboxEvent.processing_status == "processing",
+            IfoodInboxEvent.locked_by == event.locked_by,
+        )
+        .values(
+            processing_status=processing_status,
+            next_attempt_at=next_attempt_at,
+            locked_by=None,
+            locked_at=None,
+            last_error=last_error,
+            completed_at=completed_at,
+        )
+    )
+    return res.rowcount == 1
+
+
+def _handle_failure(
+    db: Session,
+    event: ClaimedInboxEvent,
+    exc: Exception,
+    *,
+    max_attempts: int,
+    base_backoff_seconds: int,
+    max_backoff_seconds: int,
+    now_utc: datetime,
+) -> InboxEventProcessResult:
+    if db.in_transaction():
+        db.rollback()
+
+    err_msg = _format_error(exc)
+    if _is_transient_error(exc):
+        if event.attempts >= max_attempts:
+            updated = _finalize_inbox_event(
+                db,
+                event,
+                processing_status="dead_letter",
+                next_attempt_at=None,
+                last_error=err_msg,
+                completed_at=None,
+            )
+            if not updated:
+                db.rollback()
+                return InboxEventProcessResult(
+                    restaurante_id=event.restaurante_id,
+                    merchant_id=event.merchant_id,
+                    event_id=event.event_id,
+                    order_id=event.order_id,
+                    status="lease_lost",
+                    error=err_msg,
+                )
+            db.commit()
+            return InboxEventProcessResult(
+                restaurante_id=event.restaurante_id,
+                merchant_id=event.merchant_id,
+                event_id=event.event_id,
+                order_id=event.order_id,
+                status="dead_letter",
+                error=err_msg,
+            )
+
+        backoff = min(
+            max(1, int(max_backoff_seconds)),
+            max(1, int(base_backoff_seconds)) * (2 ** max(0, event.attempts - 1)),
+        )
+        next_attempt = now_utc + timedelta(seconds=backoff)
+        updated = _finalize_inbox_event(
+            db,
+            event,
+            processing_status="pending",
+            next_attempt_at=next_attempt,
+            last_error=err_msg,
+            completed_at=None,
+        )
+        if not updated:
+            db.rollback()
+            return InboxEventProcessResult(
+                restaurante_id=event.restaurante_id,
+                merchant_id=event.merchant_id,
+                event_id=event.event_id,
+                order_id=event.order_id,
+                status="lease_lost",
+                error=err_msg,
+            )
+        db.commit()
+        return InboxEventProcessResult(
+            restaurante_id=event.restaurante_id,
+            merchant_id=event.merchant_id,
+            event_id=event.event_id,
+            order_id=event.order_id,
+            status="retry_scheduled",
+            error=err_msg,
+        )
+
+    updated = _finalize_inbox_event(
+        db,
+        event,
+        processing_status="needs_review",
+        next_attempt_at=None,
+        last_error=err_msg,
+        completed_at=None,
+    )
+    if not updated:
+        db.rollback()
+        return InboxEventProcessResult(
+            restaurante_id=event.restaurante_id,
+            merchant_id=event.merchant_id,
+            event_id=event.event_id,
+            order_id=event.order_id,
+            status="lease_lost",
+            error=err_msg,
+        )
+    db.commit()
+    return InboxEventProcessResult(
+        restaurante_id=event.restaurante_id,
+        merchant_id=event.merchant_id,
+        event_id=event.event_id,
+        order_id=event.order_id,
+        status="needs_review",
+        error=err_msg,
+    )
+
+
+def process_claimed_event(
+    db: Session,
+    event: ClaimedInboxEvent,
+    *,
+    details_fetcher: DetailsFetcher,
+    provider: str = "ifood",
+    max_attempts: int = 5,
+    base_backoff_seconds: int = 10,
+    max_backoff_seconds: int = 300,
+    now: Optional[datetime] = None,
+) -> InboxEventProcessResult:
+    """Processa um evento já reservado: busca externa fora da transação e commit único."""
+    _require_tenant_scope(db, event.restaurante_id)
+    now_utc = _utc_now(now)
+    provider_clean = provider.strip().lower()
+    full_code_upper = event.full_code.strip().upper()
+    code_upper = event.code.strip().upper()
+
+    is_placed = full_code_upper in _PLACED_CODES or code_upper in _PLACED_CODES
+    target_status = _STATUS_EVENT_MAP.get(full_code_upper)
+
+    # 1. Busca externa estritamente FORA de transação aberta
+    intake: Optional[MarketplaceOrderIntake] = None
+    if is_placed:
+        if db.in_transaction():
+            db.rollback()
+        try:
+            intake = details_fetcher(provider_clean, event.merchant_id, event.order_id)
+        except Exception as exc:
+            return _handle_failure(
+                db,
+                event,
+                exc,
+                max_attempts=max_attempts,
+                base_backoff_seconds=base_backoff_seconds,
+                max_backoff_seconds=max_backoff_seconds,
+                now_utc=now_utc,
+            )
+        if intake is None:
+            return _handle_failure(
+                db,
+                event,
+                OrderValidationError(
+                    f"Detalhes do pedido {event.order_id} não retornados pelo provedor {provider_clean}."
+                ),
+                max_attempts=max_attempts,
+                base_backoff_seconds=base_backoff_seconds,
+                max_backoff_seconds=max_backoff_seconds,
+                now_utc=now_utc,
+            )
+
+    # 2. Transação única atômica: binding + ingestão/status + conclusão da inbox
+    try:
+        binding = _resolve_active_binding(
+            db,
+            restaurant_id=event.restaurante_id,
+            provider=provider_clean,
+            merchant_id=event.merchant_id,
+        )
+        if binding is None:
+            raise UnauthorizedMarketplaceMerchantError(
+                f"Vínculo inativo, ausente ou de outro tenant para {provider_clean}:{event.merchant_id}."
+            )
+
+        created = False
+        deduplicated = False
+        applied_status: Optional[str] = None
+
+        if is_placed and intake is not None:
+            if intake.external_order_id.strip() != event.order_id.strip():
+                raise OrderValidationError("Detalhes externos não correspondem ao pedido do evento.")
+            result = MarketplaceIngressService.ingest_order(
+                db,
+                intake,
+                binding=binding,
+                commit=False,
+                broadcast=True,
+            )
+            created = result.created
+            deduplicated = result.deduplicated
+        elif target_status is not None:
+            status_res = MarketplaceIngressService.apply_external_status(
+                db,
+                provider=provider_clean,
+                merchant_id=event.merchant_id,
+                external_order_id=event.order_id,
+                target_status=target_status,
+                binding=binding,
+                reason=f"Evento externo {full_code_upper}",
+                commit=False,
+            )
+            if status_res.get("reason") == "reference_not_found":
+                raise MarketplaceTransientError("O pedido do evento de status ainda não foi importado.")
+            applied_status = str(status_res.get("current_status") or status_res.get("reason") or "")
+
+        updated = _finalize_inbox_event(
+            db,
+            event,
+            processing_status="completed",
+            next_attempt_at=None,
+            last_error=None,
+            completed_at=now_utc,
+        )
+        if not updated:
+            db.rollback()
+            return InboxEventProcessResult(
+                restaurante_id=event.restaurante_id,
+                merchant_id=event.merchant_id,
+                event_id=event.event_id,
+                order_id=event.order_id,
+                status="lease_lost",
+            )
+
+        db.commit()
+        return InboxEventProcessResult(
+            restaurante_id=event.restaurante_id,
+            merchant_id=event.merchant_id,
+            event_id=event.event_id,
+            order_id=event.order_id,
+            status="completed",
+            created=created,
+            deduplicated=deduplicated,
+            applied_status=applied_status,
+        )
+    except IntegrityError as exc:
+        db.rollback()
+        existing_ref = resolve_external_reference(
+            db=db,
+            restaurant_id=event.restaurante_id,
+            provider=provider_clean,
+            external_order_id=event.order_id,
+            merchant_id=event.merchant_id,
+        ) if is_placed else None
+        if existing_ref is not None:
+            updated = _finalize_inbox_event(
+                db,
+                event,
+                processing_status="completed",
+                next_attempt_at=None,
+                last_error=None,
+                completed_at=now_utc,
+            )
+            if updated:
+                db.commit()
+                return InboxEventProcessResult(
+                    restaurante_id=event.restaurante_id,
+                    merchant_id=event.merchant_id,
+                    event_id=event.event_id,
+                    order_id=event.order_id,
+                    status="completed",
+                    created=False,
+                    deduplicated=True,
+                )
+            db.rollback()
+            return InboxEventProcessResult(
+                restaurante_id=event.restaurante_id,
+                merchant_id=event.merchant_id,
+                event_id=event.event_id,
+                order_id=event.order_id,
+                status="lease_lost",
+            )
+        return _handle_failure(
+            db,
+            event,
+            exc,
+            max_attempts=max_attempts,
+            base_backoff_seconds=base_backoff_seconds,
+            max_backoff_seconds=max_backoff_seconds,
+            now_utc=now_utc,
+        )
+    except Exception as exc:
+        return _handle_failure(
+            db,
+            event,
+            exc,
+            max_attempts=max_attempts,
+            base_backoff_seconds=base_backoff_seconds,
+            max_backoff_seconds=max_backoff_seconds,
+            now_utc=now_utc,
+        )
+
+
+def consume_tenant_inbox(
+    db: Session,
+    *,
+    restaurant_id: int,
+    worker_id: str,
+    details_fetcher: DetailsFetcher,
+    provider: str = "ifood",
+    batch_size: int = 10,
+    lease_seconds: int = 60,
+    max_attempts: int = 5,
+    base_backoff_seconds: int = 10,
+    max_backoff_seconds: int = 300,
+    now: Optional[datetime] = None,
+) -> list[InboxEventProcessResult]:
+    """Reserva e processa até ``batch_size`` eventos vencidos de um tenant."""
+    claimed = claim_due_events(
+        db,
+        restaurant_id=restaurant_id,
+        worker_id=worker_id,
+        batch_size=batch_size,
+        lease_seconds=lease_seconds,
+        now=now,
+    )
+    if not claimed:
+        return []
+    return [
+        process_claimed_event(
+            db,
+            event,
+            details_fetcher=details_fetcher,
+            provider=provider,
+            max_attempts=max_attempts,
+            base_backoff_seconds=base_backoff_seconds,
+            max_backoff_seconds=max_backoff_seconds,
+            now=now,
+        )
+        for event in claimed
+    ]
+
+
+def run_inbox_cycle(
+    session_factory: Callable[..., Session],
+    *,
+    worker_id: str,
+    details_fetcher: DetailsFetcher,
+    provider: str = "ifood",
+    tenant_limit: int = 100,
+    batch_size: int = 10,
+    lease_seconds: int = 60,
+    max_attempts: int = 5,
+    base_backoff_seconds: int = 10,
+    max_backoff_seconds: int = 300,
+    now: Optional[datetime] = None,
+) -> dict[int, list[InboxEventProcessResult]]:
+    """Executa um ciclo completo: descobre tenants vencidos e consome em escopo isolado."""
+    with session_factory() as discovery_db:
+        due_tenants = discover_due_tenants(
+            discovery_db,
+            now=now,
+            lease_seconds=lease_seconds,
+            limit=tenant_limit,
+        )
+    if not due_tenants:
+        return {}
+
+    outcomes: dict[int, list[InboxEventProcessResult]] = {}
+    for rid in due_tenants:
+        with session_factory(restaurante_id=rid) as tenant_db:
+            outcomes[rid] = consume_tenant_inbox(
+                tenant_db,
+                restaurant_id=rid,
+                worker_id=worker_id,
+                details_fetcher=details_fetcher,
+                provider=provider,
+                batch_size=batch_size,
+                lease_seconds=lease_seconds,
+                max_attempts=max_attempts,
+                base_backoff_seconds=base_backoff_seconds,
+                max_backoff_seconds=max_backoff_seconds,
+                now=now,
+            )
+    return outcomes
+
+
+def reprocess_inbox_event(
+    db: Session,
+    *,
+    restaurant_id: int,
+    merchant_id: str,
+    event_id: str,
+    commit: bool = True,
+) -> bool:
+    """Reabilita um evento em ``needs_review`` ou ``dead_letter`` para novo processamento."""
+    _require_tenant_scope(db, restaurant_id)
+    res = db.execute(
+        update(IfoodInboxEvent)
+        .where(
+            IfoodInboxEvent.restaurante_id == int(restaurant_id),
+            IfoodInboxEvent.merchant_id == str(merchant_id).strip(),
+            IfoodInboxEvent.event_id == str(event_id).strip(),
+            IfoodInboxEvent.processing_status.in_(("needs_review", "dead_letter")),
+        )
+        .values(
+            processing_status="pending",
+            next_attempt_at=None,
+            locked_by=None,
+            locked_at=None,
+            last_error=None,
+            completed_at=None,
+            attempts=0,
+        )
+    )
+    if commit:
+        db.commit()
+    return res.rowcount == 1

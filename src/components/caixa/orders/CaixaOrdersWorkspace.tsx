@@ -310,6 +310,7 @@ export function CaixaOrdersWorkspaceView({
 
   const renderCourierControl = (order: DeliveryOrderView, orderNumber: string) => {
     if (order.modalidade !== 'delivery' || order.status !== 'pronto') return null;
+    if (order.deliveredBy === 'marketplace') return null;
     const selectedCourierId = courierSelection(order);
 
     return (

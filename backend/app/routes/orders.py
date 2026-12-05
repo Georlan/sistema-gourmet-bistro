@@ -34,8 +34,9 @@ from ..domain.orders.types import (
     to_legacy_order_status,
 )
 from ..models import Comanda, DeliveryCourierReassignmentAudit, Lancamento, Motoboy, Restaurante, Usuario
-from ..schemas import ComandaResponse
+from ..schemas import ComandaResponse, ExternalOrderSource
 from ..security import motoboy_rate_limiter, require_permission, verify_motoboy_token
+from ..services.courier_order_projection import load_external_order_sources
 from ..services.inventory import alertas_estoque_dos_itens
 from ..services.plan_entitlements import (
     ENTITLEMENT_COURIER_APP,
@@ -205,6 +206,8 @@ class OrderStatusReasonPayload(BaseModel):
 class DigitalOrderStatusResponse(ComandaResponse):
     # O pedido pode ter avançado mesmo se o Core não enfileirou a via.
     impressao_primeira_via_falhou: bool = False
+    source: ExternalOrderSource | None = None
+    delivered_by: str | None = None
 
 
 def _try_first_accept_print(db: Session, intent: PrintIntent) -> bool:
@@ -260,10 +263,13 @@ def atualizar_status_delivery(
     target = _normalize_legacy_progress_target(comanda, target)
     current_status = normalize_to_order_status(comanda.delivery_status)
     target_status = normalize_to_order_status(target)
-    # Trânsito de delivery deve sempre possuir entregador. A rota dedicada de
-    # despacho faz vínculo + transição atomicamente; o Core repete essa proteção
-    # para qualquer futuro consumidor que não passe por esta rota.
-    if target_status == OrderStatus.DISPATCHED and _is_delivery(comanda) and not comanda.motoboy_id:
+    ext_sources = load_external_order_sources(db, rid, [comanda.id])
+    ext_info = ext_sources.get(comanda.id)
+    is_marketplace_delivery = bool(ext_info and ext_info.get("delivered_by") == "marketplace")
+
+    # Trânsito de delivery deve sempre possuir entregador próprio, exceto quando
+    # a entrega é operada pelo próprio marketplace parceiro.
+    if target_status == OrderStatus.DISPATCHED and _is_delivery(comanda) and not comanda.motoboy_id and not is_marketplace_delivery:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Vincule um motoboy usando a ação de despacho antes de iniciar a entrega.",
@@ -277,6 +283,7 @@ def atualizar_status_delivery(
         db,
         restaurant_id=rid,
         comanda_id=comanda.id,
+        locked_comanda=comanda,
         target_status=target,
         operator_user_id=getattr(current_user, "id", None),
         courier_id=(
@@ -330,6 +337,9 @@ def atualizar_status_delivery(
     response_payload = ComandaResponse.model_validate(comanda).model_dump()
     response_payload["estoque_alertas"] = estoque_alertas
     response_payload["impressao_primeira_via_falhou"] = printing_failed
+    if ext_info:
+        response_payload["source"] = {"channel": ext_info["channel"]}
+        response_payload["delivered_by"] = ext_info.get("delivered_by")
     return response_payload
 
 
