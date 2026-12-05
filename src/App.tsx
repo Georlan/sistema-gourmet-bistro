@@ -1,3 +1,4 @@
+import { isLocalKdsReadyEvent } from './components/caixa/kitchen/confirmKdsBatch';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -926,7 +927,9 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
             } else if (detailType === 'kds_items_ready' && isSalonLaunch) {
               // Confirmar preparo no salão muda o pedido, sem movimentar o Caixa,
               // ocupar a mesa ou alterar as filas digitais.
-              scheduleRealtimeRefresh({ orders: true, salonOnly: true });
+              if (!isLocalKdsReadyEvent(data.detail?.client_request_id)) {
+                scheduleRealtimeRefresh({ orders: true, salonOnly: true });
+              }
             } else {
               // Compatibilidade com eventos legados e demais mutações de mesa.
               scheduleRealtimeRefresh({
