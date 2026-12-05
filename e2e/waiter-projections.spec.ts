@@ -394,8 +394,8 @@ test('consumo sem identidade humana não mostra sufixo técnico e valores usam r
   await page.locator('#mesa-card-7').click();
   const lots = page.locator('[id^="placed-order-"]');
   await expect(lots).toHaveCount(2);
-  await expect(lots.first()).toContainText('Pedido sem número');
-  await expect(lots.last()).toContainText('Pedido sem número');
+  await expect(lots.first()).toContainText('Lançamento');
+  await expect(lots.last()).toContainText('Lançamento');
   await expect(lots.first()).toContainText('R$ 112,00');
   await expect(page.locator('.kw-consumption-total')).toContainText('R$ 160,00');
   await expect(lots.first()).not.toContainText(LAUNCH_A.slice(-4));

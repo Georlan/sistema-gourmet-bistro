@@ -217,3 +217,20 @@ def sequence_to_letters(sequence: int) -> str:
 def format_order_family_id(numero_conta: int | str, sequence: int = 1) -> str:
     """Formata o identificador operacional canônico por família de comanda (ex: '24-A', '24-B')."""
     return f"{numero_conta}-{sequence_to_letters(sequence)}"
+
+def uses_table_order_family(check_type: str | None, table_id: int | None) -> bool:
+    return check_type == "Consumo no Local" and bool(table_id)
+
+
+def read_order_display_number(
+    check_type: str | None,
+    table_id: int | None,
+    check_number: int | None,
+    account_number: int | None,
+    sequence: int | None,
+) -> str | None:
+    if uses_table_order_family(check_type, table_id):
+        if account_number is not None and sequence is not None:
+            return format_order_family_id(account_number, sequence)
+        return None
+    return str(check_number) if check_number else None

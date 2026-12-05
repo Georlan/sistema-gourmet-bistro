@@ -7,7 +7,7 @@ launches originally created in this check. Missing identity remains null.
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
 
-from ..domain.orders.types import format_order_family_id
+from ..domain.orders.types import read_order_display_number
 from ..models import Comanda, Lancamento, Pagamento, Usuario
 from ..operational_models import AtendimentoMesa, LancamentoIdentidade
 from ..schemas import ComandaDetail, ItemModifierResponse
@@ -85,7 +85,11 @@ def project_check_details(
             Lancamento.id, Lancamento.timestamp, Lancamento.origem, Lancamento.idempotency_key,
             Usuario.nome.label("responsavel_nome"),
             LancamentoIdentidade.sequencia, AtendimentoMesa.numero_conta,
-        ).outerjoin(Usuario, and_(
+            Comanda.tipo, Comanda.mesa_id, Comanda.numero_pedido,
+        ).select_from(Lancamento).join(Comanda, and_(
+            Comanda.id == Lancamento.comanda_id,
+            Comanda.restaurante_id == Lancamento.restaurante_id,
+        )).outerjoin(Usuario, and_(
             Usuario.id == Lancamento.garcom_id,
             Usuario.restaurante_id == Lancamento.restaurante_id,
         )).outerjoin(LancamentoIdentidade, and_(
@@ -100,9 +104,10 @@ def project_check_details(
         ).all()
     }
     labels = {
-        launch_id: format_order_family_id(context.numero_conta, context.sequencia)
+        launch_id: read_order_display_number(
+            context.tipo, context.mesa_id, context.numero_pedido, context.numero_conta, context.sequencia,
+        )
         for launch_id, context in launch_context.items()
-        if context.numero_conta is not None and context.sequencia is not None
     }
     for detail in details:
         for launch in detail.lancamentos:

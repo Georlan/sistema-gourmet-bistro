@@ -45,6 +45,7 @@ from ...domain.orders.types import (
     to_legacy_delivery_status,
     to_legacy_fulfillment,
     to_legacy_order_status,
+    uses_table_order_family,
 )
 from ...domain.orders.validation import OrderValidationService
 from ...models import (
@@ -1529,7 +1530,7 @@ class OrderApplicationService:
     @staticmethod
     def _uses_table_order_family(comanda: Comanda) -> bool:
         """Sufixos A/B/C existem apenas para subpedidos de uma conta de mesa."""
-        return bool(comanda.tipo == "Consumo no Local" and comanda.mesa_id)
+        return uses_table_order_family(comanda.tipo, comanda.mesa_id)
 
     @classmethod
     def _resolve_order_identity(
