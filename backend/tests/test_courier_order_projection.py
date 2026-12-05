@@ -61,7 +61,38 @@ def handoff():
     auth={'Authorization':'Bearer '+create_access_token(subject=uid,restaurante_id=rid,role='admin')}
     link=client.post(f'/comandas/motoboys/{mid}/gerar-link',headers=auth)
     assert link.status_code==200,link.text
-    return SimpleNamespace(rid=rid,uid=uid,pid=pid,first=first,add_order=add_order,client=client,headers={'X-Koma-Delivery-Token':link.json()['token']})
+    return SimpleNamespace(rid=rid,uid=uid,pid=pid,first=first,add_order=add_order,client=client,auth=auth,headers={'X-Koma-Delivery-Token':link.json()['token']})
+
+
+def test_cashier_digital_orders_show_persisted_channel_for_delivery_and_pickup(handoff):
+    with SessionLocal() as db:
+        delivery_id = handoff.add_order(db, 1, 'ifood')
+        pickup_id = handoff.add_order(db, 2, 'future-delivery')
+        pickup = db.get(Comanda, pickup_id)
+        pickup.tipo = 'Retirada'
+        pickup.delivery_status = 'pendente'
+        other_restaurant_id = handoff.rid + 1_000_000
+        db.add(Restaurante(id=other_restaurant_id, nome='Outro tenant QA', plano='premium'))
+        db.flush()
+        db.add(ExternalOrderReference(
+            restaurante_id=other_restaurant_id, provider='other-channel',
+            external_order_id='other-tenant-reference', internal_order_id=pickup_id,
+        ))
+        db.commit()
+
+    response = handoff.client.get('/comandas/delivery/ativos', headers=handoff.auth)
+    assert response.status_code == 200, response.text
+    orders = {order['id']: order for order in response.json()}
+    assert orders[handoff.first]['source'] is None
+    assert orders[delivery_id]['source'] == {'channel': 'ifood'}
+    assert orders[pickup_id]['source'] == {'channel': 'future-delivery'}
+    assert orders[pickup_id]['delivery_status'] == 'pendente'
+    assert 'not-for-the-courier' not in response.text
+    assert 'partner-2' not in response.text
+
+    pending = handoff.client.get('/comandas/delivery/pendentes', headers=handoff.auth)
+    assert pending.status_code == 200, pending.text
+    assert [order['source'] for order in pending.json()] == [{'channel': 'future-delivery'}]
 
 
 def test_real_panel_handoff_has_items_latest_address_and_no_partner_side_effects(handoff):

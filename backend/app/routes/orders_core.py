@@ -24,7 +24,7 @@ from ..models import (
     Restaurante,
 )
 from ..schemas import (
-    ComandaResponse, ComandaDetail, ComandaCreate,
+    ComandaResponse, ComandaDetail, ComandaCreate, ExternalOrderSource,
     LancamentoCreate, ItemResponse, ItemUpdate,
     MotoboyCreate, MotoboyResponse, VendaDiretaCreate
 )
@@ -38,6 +38,7 @@ from ..security import (
 )
 from ..websocket_manager import manager
 from ..services.order_read_projection import project_check_details
+from ..services.courier_order_projection import load_courier_references
 from ..services.order_financials import payable_total
 from ..services.inventory import consumir_estoque_dos_itens, estornar_estoque_dos_itens
 from ..services.atendimentos import (
@@ -1138,7 +1139,13 @@ def _listar_delivery_operacional(db: Session, *, pending_only: bool) -> List[Com
         .order_by(Comanda.criado_em.asc(), Comanda.id.asc())
         .all()
     )
-    return project_check_details(db, checks, rest_id)
+    details = project_check_details(db, checks, rest_id)
+    references = load_courier_references(db, rest_id, [detail.id for detail in details])
+    for detail in details:
+        channels = {ref["provider"] for ref in references.get(detail.id, ())}
+        if channels:
+            detail.source = ExternalOrderSource(channel=next(iter(channels)) if len(channels) == 1 else "external")
+    return details
 
 
 @router.get("/{comanda_id}/modalidade/opcoes")
