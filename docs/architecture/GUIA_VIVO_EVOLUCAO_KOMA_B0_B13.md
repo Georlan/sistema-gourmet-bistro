@@ -838,3 +838,17 @@ A linha de base usou a main `e03de9bd`, com API e interface reais, restaurante s
 | Hydrogen OPT-08, D14, C12, C13 | Preparo em lote e serviço em lote exercitam operações já separadas. A leitura expandida do turno e os acessos por item na transferência em lote seguem para medir no PostgreSQL representativo. Comparação de turnos e ergonomia de salão seguem na homologação. |
 
 O smoke sem mutações verificou frontend e API da revisão `c106846f`. A Etapa 4 pode começar pelo perfil de snapshots, turno, transferência e capacidade com PostgreSQL representativo. A homologação de campo continua acumulada para o Galaxy A17 5G em USB, rede real do salão e impressão física. Inclui virada de turno e retomada após perda de rede.
+
+## Encerramento operacional de 05/12/2026 — Etapa 4 Performance e Escalabilidade Residual
+
+A [matriz da Etapa 4](../engineering/encerramento-performance-etapa-4.md) reexecuta o B11 com PostgreSQL 17, role de runtime com RLS, base descartável e os cenários históricos de carga. A referência desta etapa é `7e6c5a2f`.
+
+| Origem | Resultado |
+| --- | --- |
+| Argon P1-3, Hydrogen OPT-07, C09, D16, L04 | O terminal do Caixa passou de dois GETs de pedidos para um após confirmar o preparo. Eventos de outros terminais, fallback e última leitura válida continuam. O carregamento do Caixa passou no orçamento vigente. [#1701](https://github.com/Georlan/sistema-gourmet-bistro/pull/1701) |
+| Argon P1-4, Hydrogen OPT-08, C03, E16 | A transferência parcial em lote retornava 500 no PostgreSQL por tentar bloquear o lado anulável de uma junção. A correção passou em 1–40 itens, com 24 SELECTs, um commit e replay sem novas escritas na amostra. A leitura do turno ainda merece perfil com dados históricos volumosos. [#1702](https://github.com/Georlan/sistema-gourmet-bistro/pull/1702) |
+| Argon P0-2/P1-6, Hydrogen OPT-05/10, E01/E03, F13 | O heartbeat deixou de pedir a segunda conexão durante a inspeção de esquema e passou a devolver a conexão antes das notificações. A carga de 100 tenants a 25 ms chegou a 114/180 com pool 4 e a 180/180 com pool 8 na bancada, com latência ainda elevada. O pool produtivo segue sujeito ao orçamento de sessões e overlap de deploy. [#1703](https://github.com/Georlan/sistema-gourmet-bistro/pull/1703) |
+| Argon P1-7, E22–E24 | A busca de referências deixou de decodificar caractere a caractere as URLs sem escapes. Foram mantidas as proteções de RLS, galeria e referências legadas entre tenants. Advisors atuais e os quatro pares de índices estão registrados para decisão separada. [#1704](https://github.com/Georlan/sistema-gourmet-bistro/pull/1704) |
+| Argon P0-4/P2-3, Hydrogen OPT-02–04, B09, E04–E10 | O PostgreSQL reproduziu a troca de preços por linha com o total constante entre GET e POST. O GET continua e a matriz delimita o contrato de revisão transacional por linha. O teste de conciliação percorreu 12 tenants elegíveis com limite de oito por rodada, sem gateway real. |
+
+A Etapa 5 pode avançar na homologação física e deve medir a operação controlada em rede representativa. A ampliação para 100 restaurantes simultâneos depende de um objetivo de latência acordado, RTT observado e orçamento de conexões com reserva de deploy. Nenhuma mudança na topologia produtiva decorre automaticamente da bancada.
