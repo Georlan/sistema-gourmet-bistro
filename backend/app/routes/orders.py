@@ -283,6 +283,7 @@ def atualizar_status_delivery(
         db,
         restaurant_id=rid,
         comanda_id=comanda.id,
+        locked_comanda=comanda,
         target_status=target,
         operator_user_id=getattr(current_user, "id", None),
         courier_id=(

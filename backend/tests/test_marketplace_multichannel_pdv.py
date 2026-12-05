@@ -11,7 +11,6 @@ Cobre:
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from decimal import Decimal
 import uuid
@@ -63,9 +62,10 @@ from app.services.order_financials import open_balance, payable_total
 @pytest.fixture()
 def pdv_env():
     suffix = uuid.uuid4().hex[:6]
+    first_id = 10_000 + 2 * int(suffix, 16)
     with SessionLocal() as db:
-        rest = Restaurante(nome=f"PDV Multicanal {suffix}", plano="premium")
-        other_rest = Restaurante(nome=f"Outro Tenant {suffix}", plano="premium")
+        rest = Restaurante(id=first_id, nome=f"PDV Multicanal {suffix}", plano="premium")
+        other_rest = Restaurante(id=first_id + 1, nome=f"Outro Tenant {suffix}", plano="premium")
         db.add_all([rest, other_rest])
         db.flush()
 
@@ -612,4 +612,96 @@ def test_concurrent_redelivery_and_own_channel_continuity(pdv_env, monkeypatch):
         )
         assert own_order.check_id is not None
         assert own_order.total == Decimal("30.00")
+
+
+def test_same_id_from_different_channels_stays_separate_at_the_cashier(pdv_env):
+    rid, prod_id = pdv_env["rid"], pdv_env["prod_id"]
+    shared_id = "receipt-42"
+    deliveries = (
+        _ifood_pickup_intake(prod_id, shared_id),
+        replace(_komi_marketplace_delivery_intake(prod_id, shared_id), provider="delivery-novo"),
+        _merchant_delivery_intake(prod_id, shared_id),
+    )
+    expected = {}
+    with SessionLocal() as db:
+        for intake in deliveries:
+            binding = MarketplaceMerchantBinding(intake.provider, intake.merchant_id, rid)
+            result = MarketplaceIngressService.ingest_order(db, intake, binding=binding, commit=True)
+            assert result.created
+            expected[result.order.check_id] = (intake.provider, intake.logistics.delivered_by)
+    assert len(expected) == 3
+    response = pdv_env["client"].get("/comandas/delivery/pendentes", headers=pdv_env["headers"])
+    assert response.status_code == 200
+    assert {row["id"]: (row["source"]["channel"], row["delivered_by"]) for row in response.json()} == expected
+
+
+def test_store_collision_is_not_replayed_or_updated_as_the_original_order(pdv_env):
+    rid = pdv_env["rid"]
+    first = _ifood_pickup_intake(pdv_env["prod_id"], "short-order-id")
+    second = replace(first, merchant_id="second-authorized-store")
+    first_binding = MarketplaceMerchantBinding(first.provider, first.merchant_id, rid)
+    second_binding = MarketplaceMerchantBinding(second.provider, second.merchant_id, rid)
+    with SessionLocal() as db:
+        result = MarketplaceIngressService.ingest_order(db, first, binding=first_binding, commit=True)
+        with pytest.raises(UnauthorizedMarketplaceMerchantError, match="referência externa"):
+            MarketplaceIngressService.ingest_order(db, second, binding=second_binding, commit=False)
+        with pytest.raises(UnauthorizedMarketplaceMerchantError, match="referência externa"):
+            MarketplaceIngressService.apply_external_status(
+                db,
+                provider=second.provider,
+                merchant_id=second.merchant_id,
+                external_order_id=second.external_order_id,
+                target_status=OrderStatus.CANCELLED,
+                binding=second_binding,
+                commit=True,
+            )
+        assert db.get(Comanda, result.order.check_id).delivery_status == "pendente"
+
+
+def test_conflicting_logistics_does_not_release_partner_dispatch(pdv_env):
+    rid = pdv_env["rid"]
+    intake = _komi_marketplace_delivery_intake(pdv_env["prod_id"], "mixed-fulfillment")
+    binding = MarketplaceMerchantBinding(intake.provider, intake.merchant_id, rid)
+    with SessionLocal() as db:
+        result = MarketplaceIngressService.ingest_order(db, intake, binding=binding, commit=True)
+        db.add(ExternalOrderReference(
+            restaurante_id=rid, provider="another-channel", external_order_id="related-order",
+            internal_order_id=result.order.order_id, raw_payload={"delivered_by": "merchant"},
+        ))
+        db.commit()
+    client = pdv_env["client"]
+    headers = pdv_env["headers"]
+    endpoint = f"/comandas/{result.order.check_id}/delivery/status"
+    assert client.put(endpoint, params={"status_novo": "aceito"}, headers=headers).status_code == 200
+    ready = client.put(endpoint, params={"status_novo": "pronto"}, headers=headers)
+    assert ready.status_code == 200
+    assert ready.json()["delivered_by"] is None
+    assert client.put(endpoint, params={"status_novo": "transito"}, headers=headers).status_code == 409
+
+
+@pytest.mark.parametrize("commit", [False, True])
+def test_new_external_order_broadcast_waits_for_commit_and_skips_replay(pdv_env, monkeypatch, commit):
+    from app.websocket_manager import manager
+
+    rid = pdv_env["rid"]
+    intake = _merchant_delivery_intake(pdv_env["prod_id"], "realtime-marketplace")
+    binding = MarketplaceMerchantBinding(intake.provider, intake.merchant_id, rid)
+    notifications = []
+    monkeypatch.setattr(manager, "bus", None)
+    monkeypatch.setattr(manager, "broadcast_sync", lambda message, tenant, **_: notifications.append((message, tenant)))
+
+    with SessionLocal() as db:
+        assert MarketplaceIngressService.ingest_order(db, intake, binding=binding, broadcast=True).created
+        assert notifications == []
+        db.rollback()
+        assert notifications == []
+
+        assert MarketplaceIngressService.ingest_order(db, intake, binding=binding, broadcast=True, commit=commit).created
+        if not commit:
+            assert notifications == []
+            db.commit()
+        assert MarketplaceIngressService.ingest_order(db, intake, binding=binding, broadcast=True).deduplicated
+        db.commit()
+
+    assert notifications == [({"event": "tables_updated"}, rid)]
 

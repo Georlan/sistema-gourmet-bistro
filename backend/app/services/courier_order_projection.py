@@ -42,7 +42,7 @@ def load_external_order_sources(db, restaurant_id, check_ids):
         db.query(
             ExternalOrderReference.provider,
             ExternalOrderReference.internal_order_id,
-            ExternalOrderReference.raw_payload,
+            ExternalOrderReference.raw_payload['delivered_by'].as_string().label('delivered_by'),
             Lancamento.comanda_id,
         )
         .outerjoin(
@@ -64,18 +64,17 @@ def load_external_order_sources(db, restaurant_id, check_ids):
     grouped = defaultdict(list)
     for row in rows:
         target_id = row.comanda_id or row.internal_order_id
-        meta = row.raw_payload if isinstance(row.raw_payload, dict) else {}
         grouped[target_id].append({
             'provider': row.provider,
-            'delivered_by': meta.get('delivered_by'),
+            'delivered_by': row.delivered_by,
         })
     result = {}
     for cid, entries in grouped.items():
         channels = {e['provider'] for e in entries if e.get('provider')}
-        delivered_by = next((str(e['delivered_by']) for e in entries if e.get('delivered_by')), None)
+        delivery_owners = {e['delivered_by'] for e in entries if e['delivered_by'] in ('merchant', 'marketplace', 'pickup')}
         result[cid] = {
             'channel': next(iter(channels)) if len(channels) == 1 else 'external',
-            'delivered_by': delivered_by,
+            'delivered_by': next(iter(delivery_owners)) if len(delivery_owners) == 1 else None,
         }
     return result
 
