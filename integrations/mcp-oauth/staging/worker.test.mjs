@@ -44,7 +44,8 @@ for (const mode of ['legacy', 'durable-public', 'durable-jwt']) test(`OAuth life
           modules: { 'worker.mjs': { type: 'esm', contents: script.outputFiles[0].text } },
         },
         env: {
-          ...(durable ? { OAUTH_STATE: { type: 'durable-object', worker: 'issuer', exportName: 'OAuthState' } }
+          ...(durable ? { OAUTH_AUTHORITY: { type: 'text', value: 'isolated-durable' },
+              OAUTH_STATE: { type: 'durable-object', worker: 'issuer', exportName: 'OAuthState' } }
             : { OAUTH_KV: { type: 'kv', id: 'OAUTH_KV' } }),
           ISSUER: { type: 'text', value: issuer },
           RESOURCE: { type: 'text', value: resource },

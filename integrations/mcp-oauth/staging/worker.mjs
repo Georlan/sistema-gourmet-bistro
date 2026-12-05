@@ -1,6 +1,7 @@
 import { grantProperties, renewalLifetime } from './lifetime.mjs';
 import { clientAllowed } from './clients.mjs';
 import { DurableStore } from './durable-store.mjs';
+import { dispatchOAuthAuthority } from './authority.mjs';
 import { AuthorizationError, OAuthError, OAuthAuthorizationServer, KOMA_AUTHENTICATED_REFRESH_PATCH } from '@cloudflare/workers-oauth-provider';
 import { introspect } from '../introspect.mjs';
 import { githubAccount, startGitHub } from './github.mjs';
@@ -206,12 +207,11 @@ export default {
         flow = ['authorization_code', 'refresh_token'].includes(requested) ? requested : (form.has('token') ? 'revocation' : 'unknown');
       }
     }
-    const response = env.OAUTH_STATE
-      ? await env.OAUTH_STATE.get(env.OAUTH_STATE.idFromName('issuer-v1')).fetch(request)
-      : await issuer.fetch(request, env, ctx);
+    const { response, storage, fault } = await dispatchOAuthAuthority(request, env, () => issuer.fetch(request, env, ctx));
+    if (fault) console.info(JSON.stringify({ event: 'oauth_unavailable', reason: fault }));
     console.info(JSON.stringify({ event: 'oauth_request', endpoint: path, status: response.status,
       flow, request_id: /^[a-f0-9]{32}$/.test(request.headers.get('X-MCP-Request-ID') || '') ? request.headers.get('X-MCP-Request-ID') : undefined,
-      duration_ms: Math.round((performance.now() - started) * 100) / 100, storage: env.OAUTH_STATE ? 'durable' : 'legacy_kv' }));
+      duration_ms: Math.round((performance.now() - started) * 100) / 100, storage }));
     return response;
   },
 };

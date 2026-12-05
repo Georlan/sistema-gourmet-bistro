@@ -54,7 +54,10 @@ de homologação, ainda sem aplicação na nuvem.
 | `GITHUB_CLIENT_SECRET`, `INTROSPECTION_SECRET` | Secrets fora do Git |
 | `GRANT_IDLE_TTL_SECONDS` | Inatividade finita para novos vínculos; padrão 3.600 s |
 | `GRANT_MAX_TTL_SECONDS` | Prazo absoluto finito para novos vínculos; padrão 3.600 s, máximo 30 dias; nunca menor que idle |
+| `OAUTH_AUTHORITY` | `legacy-kv` (padrão compatível, apenas `OAUTH_KV`) ou `isolated-durable` (apenas `OAUTH_STATE`, em homologação) |
 | `OAUTH_STATE` | Namespace DO estável; não incluir release/SHA no nome do objeto |
+
+A mera presença de `OAUTH_STATE` não ativa o DO. Configuração ambígua ou falha de transporte volta como 503 temporário, sem desafio de login ou fallback entre autoridades. O modo explicitamente isolado não autoriza usá-lo no emissor ativo.
 
 Sem configuração de política, os prazos continuam acesso 600 s / vínculo 3.600 s.
 Aumentar TTL não corrige a corrida de rotação nem prova suporte do cliente. Os

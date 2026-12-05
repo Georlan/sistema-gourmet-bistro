@@ -19,7 +19,7 @@ const script = await build({ stdin: { resolveDir: process.cwd(), contents: `
     return {contents:(await readFile(args.path,'utf8')).replace('accessTokenTTL: 600','accessTokenTTL: 60').replace('Math.min(600, ttl)','Math.min(60, ttl)'),loader:'js'};
   });
 }}], bundle: true, external: ['cloudflare:*'], format: 'esm', write: false });
-const values = { ISSUER: issuer, RESOURCE: resource, MCP_CLIENT_ID: client, MCP_REDIRECT_URI: callback,
+const values = { OAUTH_AUTHORITY: 'isolated-durable', ISSUER: issuer, RESOURCE: resource, MCP_CLIENT_ID: client, MCP_REDIRECT_URI: callback,
   GITHUB_OPERATOR_ID: '73123', GITHUB_CLIENT_ID: 'fixture', GITHUB_CLIENT_SECRET: 'fixture', INTROSPECTION_SECRET: 'fixture-service-secret' };
 const mf = new Miniflare({ workers: [{ config: { name: 'issuer', compatibilityDate: '2026-07-01',
   compatibilityFlags: ['global_fetch_strictly_public'], exports: { OAuthState: {type:'durable-object',storage:'sqlite'} },

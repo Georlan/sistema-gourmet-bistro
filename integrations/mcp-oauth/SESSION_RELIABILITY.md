@@ -292,3 +292,36 @@ promete conexão permanente nem autoriza alteração em produção.
 
 Os checks remotos e o SHA final são consultáveis no PR. Aprovação/CI não substituem
 as pendências de homologação hospedada, Dot e migração preservando vínculos.
+
+## Checkpoint de continuidade: seleção explícita da autoridade
+
+Em 05/12/2026, a leitura de deployments na Cloudflare voltou a mostrar a versão
+`b5876077-b9c5-43fc-8cb9-0dd68185710c` em 100%; o backend saudável chamado
+pelo próprio Dot já reportava `328ba13e481e`. Essas versões pertencem a
+superfícies diferentes. Não inferir a troca do emissor pelo SHA do backend.
+O Dot conseguiu usar a saúde em memória e o agregado READ ONLY sem reconectar
+nessa leitura; a ferramenta `ops_read_journey`, presente no código, não
+estava anunciada no catálogo de ferramentas desse Dot. Isso não equivale a
+rejeição da sessão. A consulta per-tenant das outras duas jornadas não foi
+executada em produção.
+
+Nesta revisão, configurar um binding DO por engano não muda o armazenamento.
+Modo ausente mantém a configuração instalada se houver somente KV. A
+homologação isolada declara `isolated-durable` e tem somente DO; modo
+desconhecido, modo incompatível ou dois bindings não são aceitos. Um erro de
+transporte retorna 503 temporário, com `Retry-After` e sem desafio OAuth, e
+não aciona outro armazenamento. Isso protege a seleção de autoridade; não é
+implementação de transferência de vínculos, prova de isolamento de um deploy
+ou confirmação de refresh no celular.
+
+**Condição de corte:** além de homologar o novo bundle isoladamente, demonstrar
+que todas as mutações e revogações do KV foram drenadas e reconciliadas, que
+o snapshot é consistente e que prazos absolutos e revogações sobreviveram.
+O KV tem visibilidade eventual; esperar um intervalo fixo ou ver duas listagens
+idênticas não prova consistência. Não executar exportação de dados ativos,
+alteração de bindings ou troca de rota enquanto isso não estiver demonstrado.
+Também não confundir serialização no DO com transação única de todo o provider:
+validar interrupção entre gravações antes de qualquer corte. Rollback depois
+do corte precisa usar o mesmo estado atual do DO; nunca restaurar KV obsoleto.
+
+Fonte da limitação: [consistência no Cloudflare KV](https://developers.cloudflare.com/kv/concepts/how-kv-works/).
