@@ -4,6 +4,7 @@
 .cashier-checkout__dialog h3 { font-size: 1.35rem; }
 .cashier-checkout__dialog h4 { font-size: 1rem; }
 .cashier-checkout__dialog [role='checkbox']:focus-visible, .cashier-checkout__dialog button:focus-visible { outline: 2px solid #78dfc2; outline-offset: 2px; }
+.cashier-checkout__close { min-width: 44px; min-height: 44px; }
 .cashier-checkout__method { min-height: 68px; flex-direction: column; gap: 6px; box-shadow: 0 3px 0 #092c22; }
 .cashier-checkout__method[aria-pressed='true'] { background: #9ce4cd; color: #103a2d; border-color: #c1f3e1; box-shadow: 0 3px 0 #3b9478; }
 .cashier-checkout__submit { background: #05c49d; color: #062c24; box-shadow: 0 4px 0 #08735f; text-transform: none; letter-spacing: 0; font-size: .875rem; }
