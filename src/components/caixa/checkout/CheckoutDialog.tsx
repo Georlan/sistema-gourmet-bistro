@@ -1,6 +1,9 @@
 import clsx from 'clsx';
+import { useLayoutEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, RefreshCw, Smartphone, User, X } from 'lucide-react';
 import { isCashierTableOrder as isTableCheckoutOrder } from '../../../domain/cashierOrderProjection';
+import { containModalFocus } from '../../../utils/modalFocus';
 import { aplicarMascaraTelefoneInput } from '../../../utils/phonePresentation';
 import MoneyInput from '../../MoneyInput';
 import { CheckoutPaymentArt } from './CheckoutPaymentArt';
@@ -86,6 +89,17 @@ export function CheckoutDialog({
     setSmartPosRecoveryError,
     refreshSmartPosCashProjection,
   } = smartPos;
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(() => {});
+  const isOpen = Boolean(selectedOrder && showCheckoutModal);
+  closeRef.current = () => {
+    if (!isProcessingPayment) setShowCheckoutModal(false);
+  };
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (isOpen && dialog) return containModalFocus(dialog, () => closeRef.current());
+  }, [isOpen]);
+
   const selectedCheckoutSmartPosState = selectedOrder ? getSmartPosCardState(selectedOrder) : null;
 
   const currentBalance = selectedOrder ? getCheckoutBalance(selectedOrder) : 0;
@@ -120,15 +134,16 @@ export function CheckoutDialog({
     return 'Receber pagamento';
   })();
 
-  return (
-    selectedOrder &&
-    showCheckoutModal && (
+  if (!selectedOrder || !showCheckoutModal) return null;
+
+  const content = (
       <div
         className="cashier-checkout fixed inset-0 bg-black/85 backdrop-blur-xs z-[80] flex items-center justify-center p-2 sm:p-4"
-        onClick={() => { if (!isProcessingPayment) setShowCheckoutModal(false); }}
+        onClick={() => closeRef.current()}
       >
         <div
-          role="dialog" aria-modal="true" aria-label="Receber pagamento"
+          ref={dialogRef}
+          role="dialog" aria-modal="true" aria-label="Receber pagamento" tabIndex={-1}
           className="cashier-checkout__dialog bg-koma-input/95 backdrop-blur-xl rounded-2xl sm:rounded-3xl border border-koma-accent/15 shadow-2xl w-full max-w-3xl overflow-hidden max-h-[92vh] sm:max-h-[90vh] flex flex-col"
           onClick={(e) => e.stopPropagation()}
         >
@@ -162,8 +177,9 @@ export function CheckoutDialog({
             </div>
             <button
               type="button"
-              onClick={() => { if (!isProcessingPayment) setShowCheckoutModal(false); }}
-              className={"p-1.5 hover:bg-koma-raised rounded-full text-koma-subtle hover:text-koma-foreground transition-colors cursor-pointer border border-transparent"}
+              onClick={() => closeRef.current()}
+              disabled={isProcessingPayment}
+              className="grid min-h-11 min-w-11 place-items-center rounded-full border border-transparent text-koma-subtle transition-colors hover:bg-koma-raised hover:text-koma-foreground disabled:opacity-50"
               title="Fechar (o pedido permanece na fila)"
             >
               <X size={18} />
@@ -751,6 +767,6 @@ export function CheckoutDialog({
           </div>
         </div>
       </div>
-    )
   );
+  return typeof document === 'undefined' ? content : createPortal(content, document.body);
 }
