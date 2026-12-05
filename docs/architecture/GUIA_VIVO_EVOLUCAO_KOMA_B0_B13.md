@@ -860,3 +860,18 @@ A [matriz de RT01](../engineering/encerramento-checkout-etapa-4-1.md) registra a
 RT01 cobre a janela GET/POST para clientes v1 no recorte B09, Argon P0-4/P1-2 e Hydrogen OPT-04. O GET pré-envio e as garantias dos consumidores antigos continuam. O Pix simulado concorrente no PostgreSQL confirmou um pedido, uma cobrança, um pagamento e nenhuma chamada de provedor após 409. A API foi integrada separadamente para permitir a publicação antes da interface. [PR de API #1713](https://github.com/Georlan/sistema-gourmet-bistro/pull/1713)
 
 Continuam RT02 (escala e conexões), RT03 (SQL, autenticação e turno), RT04 (índices e RLS) e RT05 (FinOps). A [preparação da Etapa 5](../engineering/homologacao-fisica-etapa-4-1.md) acrescenta o teste de RT01 ao Galaxy A17, à rede de campo e aos equipamentos, com validação física pendente.
+
+
+## Homologação física instrumentada de 05/12/2026 — Etapa 5, sessão parcial
+
+O [relatório da sessão](../engineering/homologacao-fisica-etapa-5/RELATORIO-ETAPA-5.md) e a [matriz HF01–HF28](../engineering/homologacao-fisica-etapa-5/MATRIZ-HF01-HF28.md) registram o Galaxy A17 5G (Android 16, Chrome 158) autorizado por USB, com código 4029320e e PostgreSQL 17 local isolado sob RLS. Produção foi consultada somente para versões: frontend 4029320e676e e API 14b8504085b2.
+
+HF28 passou no critério funcional em bancada com Android físico: corrida R$35+40→R$37+38 retorna 409 sem novos efeitos comerciais; revisão explícita, preservação de contato, pedido único no Caixa e retry após descarte da resposta 201 recuperam a mesma comanda, sem duplicação. O POST foi interceptado pelo executor para injeção controlada; não representa perda de rede móvel. O GET pré-envio permanece e as garantias de clientes legados não foram ampliadas por inferência.
+
+No piloto HF18, dois itens ficaram prontos com um PUT, um evento e um GET da projeção, corroborados no banco. KDS/Garçom/outros terminais permanecem pendentes. HF21 reprovou no alvo de fechar de 44×40 CSS px, inferior ao critério de 44×44; foco, Escape e retorno passaram. Há proposta focal no relatório, sem alteração de produto nesta sessão.
+
+Um teste direto de impressão 58 mm na KA-1445 produziu uma única via, visualmente correta segundo confirmação do fundador. Foi usado app QA separado, sem vínculo e com automático pausado; isso não fecha HF08 nem prova fila/ACK/reconexão. O pacote operacional instalado 1.1.0 foi preservado; o manifesto oficial 1.4.2 foi verificado separadamente.
+
+Foram 30/30 navegações com cache aquecido e 29/30 com cache desabilitado no alvo CDP, medianas 892 e 905 ms; a falha coincidiu com interrupção da bancada. [Estatísticas locais](../engineering/homologacao-fisica-etapa-5/RESUMO-METRICAS.csv) expõem n, falhas, IQR e p95 exploratório. USB reverse, seis produtos sintéticos e observação limitada de LCP/CLS não equivalem a rede representativa, INP de campo ou capacidade comercial.
+
+Estado vigente: **HF28 aprovado em bancada funcional, HF21 reprovado e 26 IDs pendentes**. A saída direta em papel possui seu recorte próprio de aprovação. Etapa 5 continua aberta; Etapa 6 não liberada. RT02–RT05 e todas as pontuações anteriores permanecem inalterados. Evidências brutas sanitizadas, capturas e registro acumulativo ficam sob custódia local do fundador; os arquivos históricos não foram substituídos.
