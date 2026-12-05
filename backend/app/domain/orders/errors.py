@@ -35,6 +35,13 @@ class OrderValidationError(OrderDomainError):
     """Falha de validação de dados de entrada do pedido."""
 
 
+class CheckoutTotalChangedError(OrderValidationError):
+    def __init__(self, expected_cents: int, current_cents: int) -> None:
+        self.expected_cents = expected_cents
+        self.current_cents = current_cents
+        super().__init__("O total do pedido mudou. Revise a sacola.")
+
+
 class EmptyOrderItemsError(OrderValidationError):
     """Pedido não pode ser criado sem ao menos um item válido."""
 

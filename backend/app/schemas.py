@@ -1333,6 +1333,7 @@ class CardapioPedidoCreate(BaseModel):
     usar_cashback: bool = Field(default=False)
     tipo_pedido: Literal["delivery", "retirada", "consumo_local"] = "delivery"
     idempotency_key: Optional[str] = Field(default=None, max_length=128)
+    total_esperado_centavos: Optional[int] = Field(default=None, strict=True, ge=0)
 
     @field_validator("cliente_nome")
     @classmethod

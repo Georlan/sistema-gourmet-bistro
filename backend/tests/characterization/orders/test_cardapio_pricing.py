@@ -329,3 +329,59 @@ class TestLegacyCardapioPricing:
         data = res.json()
         # 25.00 - 6.00 = 19.00
         assert data["total"] == 19.0
+
+
+@pytest.mark.parametrize(
+    ("fulfillment", "extras", "expected", "canonical"),
+    [
+        ("retirada", {}, 2400, 2500),
+        ("delivery", {"endereco_entrega": "Av. Central, 456", "taxa_entrega": 6}, 3100, 3200),
+        ("retirada", {"cupom_codigo": "CHAR10"}, 2500, 2250),
+    ],
+)
+def test_checkout_requires_review_of_changed_total(
+    char_client, char_setup, monkeypatch, fulfillment, extras, expected, canonical
+):
+    from app.database import SessionLocal
+    from app.models import Comanda, Cupom, Lancamento, MovimentacaoEstoque, OnlinePaymentIntent, PrintJob
+
+    monkeypatch.setattr("app.routes.cardapio._enforce_public_order_rate_limits", lambda *args, **kwargs: None)
+    key = str(uuid.uuid4())
+    payload = {
+        "restaurante_id": CHAR_RESTAURANT_ID,
+        "cliente_nome": "Cliente revisão total",
+        "cliente_telefone": "11999999959",
+        "tipo_pedido": fulfillment,
+        "itens": [{"produto_id": "prod-char-simples", "quantidade": 1}],
+        "idempotency_key": key,
+        "total_esperado_centavos": expected,
+        **extras,
+    }
+
+    def snapshot():
+        with SessionLocal(restaurante_id=CHAR_RESTAURANT_ID) as db:
+            counts = tuple(
+                db.query(model).filter_by(restaurante_id=CHAR_RESTAURANT_ID).count()
+                for model in (Comanda, Lancamento, MovimentacaoEstoque, OnlinePaymentIntent, PrintJob)
+            )
+            coupon_uses = db.query(Cupom).filter_by(restaurante_id=CHAR_RESTAURANT_ID, codigo="CHAR10").one().usos_atuais
+            return counts, coupon_uses
+
+    before = snapshot()
+    rejected = char_client.post("/cardapio/pedidos", json=payload)
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["detail"] == {
+        "codigo": "checkout_total_alterado",
+        "total_esperado_centavos": expected,
+        "total_atual_centavos": canonical,
+    }
+    assert snapshot() == before
+
+    created = char_client.post("/cardapio/pedidos", json={**payload, "total_esperado_centavos": canonical})
+    assert created.status_code == 201, created.text
+    assert created.json()["total"] == canonical / 100
+
+    replay = char_client.post("/cardapio/pedidos", json=payload)
+    assert replay.status_code == 201, replay.text
+    assert replay.json()["comanda_id"] == created.json()["comanda_id"]
+    assert snapshot()[0][0] == before[0][0] + 1
