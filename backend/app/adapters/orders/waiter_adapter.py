@@ -105,7 +105,7 @@ class WaiterAdapter:
             )
 
         if comanda.fechada:
-            if comanda.mesa_id:
+            if comanda.mesa_id and comanda.tipo == "Consumo no Local":
                 # Comanda de mesa fechada: abre uma nova comanda para a mesma mesa
                 nova_comanda = Comanda(
                     id=f"c-{uuid.uuid4().hex[:8]}",

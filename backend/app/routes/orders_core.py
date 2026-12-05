@@ -1,8 +1,10 @@
 import uuid
 import datetime
+from hashlib import sha256
 import json
 import re
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Request
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import and_, func, or_
 from typing import List, Optional
@@ -169,6 +171,13 @@ def get_comanda(comanda_id: str, db: Session = Depends(get_db), current_user: Us
 
 # ----------------- WRITE/ACTION ENDPOINTS -----------------
 
+def _find_pickup_open_replay(db: Session, tenant_id: int, key: str, fingerprint: str) -> Comanda | None:
+    existing = db.query(Comanda).filter_by(restaurante_id=tenant_id, idempotency_key=key).first()
+    if existing and existing.idempotency_fingerprint != fingerprint:
+        raise HTTPException(status_code=409, detail="A chave já foi usada para abrir outra retirada.")
+    return existing
+
+
 @router.post("/", response_model=ComandaResponse, status_code=status.HTTP_201_CREATED)
 def abrir_comanda(comanda_in: ComandaCreate, background_tasks: BackgroundTasks, db: Session = Depends(get_db), current_user: Usuario = Depends(get_current_user)):
     """
@@ -186,6 +195,18 @@ def abrir_comanda(comanda_in: ComandaCreate, background_tasks: BackgroundTasks, 
         require_salon_order_operator(current_user, "abrir comandas de mesa")
 
     rid = require_tenant_id()
+    pickup_key = None
+    fingerprint = None
+    if comanda_in.idempotency_key:
+        if comanda_in.tipo != "Retirada" or comanda_in.mesa_id is None:
+            raise HTTPException(status_code=422, detail="A chave de abertura exige uma retirada vinculada a uma mesa.")
+        pickup_key = f"abrir-retirada:{comanda_in.idempotency_key}"
+        intent = comanda_in.model_dump_json(exclude={"idempotency_key"})
+        fingerprint = sha256(f"{current_user.id}:{intent}".encode()).hexdigest()
+        existing = _find_pickup_open_replay(db, rid, pickup_key, fingerprint)
+        if existing is not None:
+            return existing
+
     require_open_cash_shift(db, rid)
 
     # 1. Validar se a mesa existe (se mesa_id for informado)
@@ -204,6 +225,11 @@ def abrir_comanda(comanda_in: ComandaCreate, background_tasks: BackgroundTasks, 
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Mesa {comanda_in.mesa_id} não encontrada"
             )
+
+        if pickup_key is not None and fingerprint is not None:
+            existing = _find_pickup_open_replay(db, rid, pickup_key, fingerprint)
+            if existing is not None:
+                return existing
 
         # 2. A mesma mesa pode ter comandas separadas por cliente (apenas Consumo no Local).
         if comanda_in.tipo == "Consumo no Local":
@@ -287,13 +313,24 @@ def abrir_comanda(comanda_in: ComandaCreate, background_tasks: BackgroundTasks, 
             delivery_telefone=comanda_in.delivery_telefone,
             delivery_endereco=comanda_in.delivery_endereco,
             delivery_taxa=comanda_in.delivery_taxa,
-            motoboy_id=comanda_in.motoboy_id
+            motoboy_id=comanda_in.motoboy_id,
+            idempotency_key=pickup_key,
+            idempotency_fingerprint=fingerprint,
+            idempotency_fingerprint_version=1 if pickup_key else None,
         )
         db.add(nova_comanda)
         db.flush()
         if nova_comanda.tipo == "Consumo no Local" and nova_comanda.mesa_id is not None:
             ensure_atendimento_for_comanda(db, nova_comanda, actor_id=current_user.id)
         db.commit()
+    except IntegrityError:
+        db.rollback()
+        if pickup_key is not None and fingerprint is not None:
+            existing = _find_pickup_open_replay(db, rid, pickup_key, fingerprint)
+            if existing is not None:
+                return existing
+        logger.exception("Conflito ao abrir comanda")
+        raise HTTPException(status_code=409, detail="Não foi possível abrir a comanda. Atualize e tente novamente.")
     except HTTPException:
         raise
     except Exception:
