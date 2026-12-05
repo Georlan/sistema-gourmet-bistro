@@ -44,3 +44,8 @@ Tempos de ação e navegação medem comandosCDP/Playwright e relógio do execut
 `MATRIZ-HF01-HF28.md`, `METRICAS-BRUTAS.csv`, `RESUMO-METRICAS.csv`, `PENDENCIAS-E-RETESTES.md`, `REGISTRO-HF-ATUALIZADO.md`, imagens e JSONs sanitizados. Arquivos originais e contratos fixados em `fontes/`. Índices dos cincoZIPs históricos verificados; conteúdo integral não examinado, conforme `inventario-fontes.json`.
 
 RT02–RT05 seguem abertos. GET pré-envio preservado e clientes legados não recebem garantia v1 por inferência. Nenhuma alteração de infraestrutura, cobrança, estorno, fiscal ou carga em produção. Nenhuma pontuação do Guia Vivo alterada.
+
+
+## Encerramento da bancada
+
+As abas QA, encaminhamentos USB e serviços locais foram encerrados. O contêiner descartável foi removido após exportação privada para retomada. O app QA isolado foi desinstalado; o pacote operacional permaneceu instalado em 1.1.0, sem reconfiguração. Nenhum serviço de teste foi criado na nuvem.
