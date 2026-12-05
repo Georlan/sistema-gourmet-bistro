@@ -397,7 +397,7 @@ test('consumo local não exige mesa ou endereço e envia uma única vez',async({
   await cart.locator('#input-guest-phone').fill('85999999999');
   await cart.locator('#btn-confirm-order').click();
   await page.locator('#btn-place-order-final').click();
-  await expect(page.locator('#checkout-card')).toContainText('Pedido confirmado');
+  await expect(page.locator('#checkout-card')).toContainText('Pedido recebido');
   expect(state.orders).toHaveLength(1);
   expect(state.orders[0]).toMatchObject({tipo_pedido:'consumo_local',taxa_entrega:0});
   expect(state.orders[0].mesa_id).toBeUndefined();
@@ -442,7 +442,7 @@ for (const firstField of ['phone','name'] as const) {
     await cart.getByRole('button',{name:'Contato',exact:true}).click();
     await cart.locator('#btn-confirm-order').click();
     await page.locator('#btn-place-order-final').click();
-    await expect(page.locator('#checkout-card')).toContainText('Pedido confirmado');
+    await expect(page.locator('#checkout-card')).toContainText('Pedido recebido');
     expect(state.orders).toHaveLength(1);
     expect(state.orders[0]).toMatchObject({cliente_nome:'Cliente local',cliente_telefone:'85999999999'});
   });
