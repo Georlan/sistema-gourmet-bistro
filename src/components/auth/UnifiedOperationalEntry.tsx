@@ -23,7 +23,6 @@ import {
 } from '../../utils/authSession';
 import { identifyOperator, resetAnalytics } from '../../analytics';
 import { KomaLoading } from '../app/KomaLoading';
-import { OnboardingOperationalBoundary } from '../onboarding/OnboardingOperationalBoundary';
 import { OperationalLogin, type LoginRestaurantOption } from './OperationalLogin';
 import { clearPendingDeepLink, hasRequestedDeepLink, readRequestedDeepLink, stripGoParamFromUrl } from '../../utils/deepLinkStorage';
 
@@ -245,14 +244,14 @@ export default function UnifiedOperationalEntry() {
 
   if (activePortal) {
     return (
-      <OnboardingOperationalBoundary portal={activePortal}>
+      <>
         {unavailableSupportLink && (
           <p role="status" className="bg-koma-panel px-4 py-2 text-sm text-koma-foreground">
             Este link abre uma área do Caixa que não está disponível para o seu perfil.
           </p>
         )}
         <OperationalAppBridge key={activePortal} portal={activePortal} />
-      </OnboardingOperationalBoundary>
+      </>
     );
   }
 
