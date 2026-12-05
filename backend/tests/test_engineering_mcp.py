@@ -182,6 +182,7 @@ def test_catalog_and_health_need_no_db(enabled, issuer):
             "ops_preview_restaurant_provisioning",
             "ops_verify_tenant_deprovision",
             "ops_get_catalog_modifier_anomalies",
+            "ops_read_journey",
         ]
         assert all(t["annotations"]["readOnlyHint"] for t in tools)
         result = rpc(enabled, "tools/call", name=TOOL, arguments={}).json()["result"]
@@ -307,8 +308,8 @@ def test_in_memory_health_states_and_tenant_redaction(monkeypatch):
         ({"client_id": "other"}, 401),
         ({"sub": "other"}, 401),
         ({"exp": int(time.time()) - 1}, 401),
-        ({"exp": True}, 401),
-        ({"active": "true"}, 401),
+        ({"exp": True}, 503),
+        ({"active": "true"}, 503),
         ({"scope": "mcp:ops:read-more"}, 403),
     ],
 )
@@ -1002,3 +1003,130 @@ def test_catalog_modifier_anomaly_exhausted_budget_is_inconclusive(tmp_path, mon
             assert partial["bounds"]["deadline_reached"] is True
     finally:
         local_engine.dispose()
+
+
+def test_read_journey_health_and_bounded_triage(enabled, issuer, monkeypatch):
+    from app import mcp_edge
+
+    health = rpc(enabled, "tools/call", name="ops_read_journey", arguments={"journey": "health"}).json()["result"]["structuredContent"]
+    assert health["coverage"]["db_queries_executed"] == 0
+    assert health["observed_at"] and health["next_verification"]
+    assert health["coverage"]["not_verified"] == ["physical_operation", "client_token_refresh", "end_to_end_qa"]
+    calls = []
+
+    async def read(key, query):
+        calls.append(key)
+        return {"exists": True, "observed_at": "2026-12-05T00:00:00Z", "missingEssentialSteps": ["hours"],
+                "catalog": {"activeProductsCount": 2}, "slug": "private-fixture", "name": "Fixture"}
+
+    monkeypatch.setattr(mcp_edge, "run_protected_db_read", read)
+    for journey in ("triage", "qa"):
+        result = rpc(enabled, "tools/call", name="ops_read_journey", arguments={"journey": journey, "tenant_id": 101}).json()["result"]["structuredContent"]
+        assert result["state"] == "needs_attention"
+        assert "hours" in result["next_verification"]
+        assert "private-fixture" not in str(result)
+        assert "name" not in result["evidence"]
+    assert calls == ["restaurant_readiness:101", "restaurant_readiness:101"]
+    calls.clear()
+    result = rpc(enabled, "tools/call", name="ops_read_journey", arguments={"journey": "qa"}).json()["result"]["structuredContent"]
+    assert result["state"] == "not_verified"
+    assert calls == []
+
+
+def test_journey_absence_is_not_readiness():
+    from app.mcp_journeys import build_journey
+
+    assert build_journey("qa", {})["state"] == "not_verified"
+    assert build_journey("triage", {"exists": False})["state"] == "no_data"
+    assert build_journey("triage", {"error": {"code": "BUSY"}})["state"] == "not_verified"
+
+
+def test_transient_auth_failure_has_no_login_challenge(enabled, monkeypatch):
+    async def unavailable(*args, **kwargs):
+        return httpx.Response(503)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", unavailable)
+    reply = rpc(enabled, "tools/call", name=HEALTH_TOOL)
+    assert reply.status_code == 503
+    assert reply.headers["Retry-After"] == "2"
+    assert "WWW-Authenticate" not in reply.headers
+
+
+@pytest.mark.anyio
+async def test_introspection_decisions_are_sanitized_and_not_cached(caplog):
+    import json
+    import logging
+    from app.mcp_auth import OperatorAccess
+
+    claims = {"active": True, "iss": ISSUER, "aud": RESOURCE, "client_id": "client",
+              "sub": "operator", "scope": READ_SCOPE, "exp": int(time.time()) + 100}
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        return httpx.Response(200, json=claims)
+
+    access = OperatorAccess(ISSUER, RESOURCE, "client", "operator", "secret-never-log")
+    caplog.set_level(logging.INFO, logger="koma.mcp.auth")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        assert await access.check("token-never-log", client) == 200
+        claims["active"] = False
+        assert await access.check("token-never-log", client) == 401
+        claims["active"] = True
+        claims["scope"] = "other"
+        assert await access.check("token-never-log", client) == 403
+    assert len(requests) == 3
+    events = [json.loads(r.message) for r in caplog.records if r.name == "koma.mcp.auth"]
+    assert [e["reason"] for e in events] == ["active", "inactive", "insufficient_scope"]
+    assert all(e["duration_ms"] >= 0 for e in events)
+    assert "token-never-log" not in caplog.text
+    assert "secret-never-log" not in caplog.text
+
+
+@pytest.mark.anyio
+async def test_explicit_clients_do_not_authorize_an_unlisted_client():
+    from app.mcp_auth import OperatorAccess
+    claims = {"active": True, "iss": ISSUER, "aud": RESOURCE, "client_id": "second",
+              "sub": "operator", "scope": READ_SCOPE, "exp": int(time.time()) + 100}
+    access = OperatorAccess(ISSUER, RESOURCE, "client", "operator", "secret", ("client", "second"))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=claims))) as client:
+        assert await access.check("fixture", client) == 200
+        claims["client_id"] = "unlisted"
+        assert await access.check("fixture", client) == 401
+        claims["client_id"] = "second"
+        claims["sub"] = "another-operator"
+        assert await access.check("fixture", client) == 401
+
+
+@pytest.mark.anyio
+async def test_db_guard_coalesces_a_queued_identical_read():
+    import anyio
+    import time as wall_time
+
+    clear_mcp_cache()
+    executions = []
+    results = []
+
+    class Session:
+        def get_bind(self):
+            return None
+
+        def in_transaction(self):
+            return False
+
+        def close(self):
+            pass
+
+    def query(db):
+        executions.append(True)
+        wall_time.sleep(0.03)
+        return {"fixture": "same"}
+
+    async def read():
+        results.append(await run_protected_db_read("same-read", query, session_factory=Session))
+
+    async with anyio.create_task_group() as group:
+        group.start_soon(read)
+        group.start_soon(read)
+    assert results == [{"fixture": "same"}, {"fixture": "same"}]
+    assert executions == [True]
