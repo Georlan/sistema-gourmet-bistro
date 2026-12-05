@@ -65,6 +65,15 @@ jobs:
           fi
           echo "/tmp/koma-ci-venv/bin" >> "$GITHUB_PATH"
 
+      - name: Setup synthetic MCP issuer runtime
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Install synthetic MCP issuer dependencies
+        working-directory: integrations/mcp-oauth/staging
+        run: npm ci --no-audit --no-fund
+
       - name: Run complete backend suite
         env:
           ENVIRONMENT: test

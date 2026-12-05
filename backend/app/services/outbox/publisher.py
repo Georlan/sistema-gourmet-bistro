@@ -95,6 +95,9 @@ def enqueue_outbox_event_in_session(
     - ``aggregate_id`` e ``payload.order_id`` apontam para a mesma entidade (o Pedido / Lançamento).
     """
     payload = domain_event_to_payload(event)
+    external_origin = db.info.get("order_outbox_external_origin")
+    if isinstance(event, OrderDomainEvent) and external_origin is not None:
+        payload["external_origin"] = external_origin
     ev_name = event_name or resolve_event_name(event)
     raw_event_id = getattr(event, "event_id", None)
     generated_fresh_uuid = not raw_event_id

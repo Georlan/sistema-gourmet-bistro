@@ -153,7 +153,8 @@ def test_transport_error_does_not_preserve_http_request_in_exception_chain():
     assert error.value.__context__ is None
 
 
-def test_polling_and_acknowledgment_use_events_module_contract():
+@pytest.mark.parametrize("ack_status", [200, 202])
+def test_polling_and_acknowledgment_use_events_module_contract(ack_status):
     event = {
         "id": "test-event", "code": "PLC", "fullCode": "PLACED",
         "merchantId": str(MERCHANT_ID), "orderId": str(ORDER_ID),
@@ -173,7 +174,7 @@ def test_polling_and_acknowledgment_use_events_module_contract():
             return next(responses)
         assert request.url.path == "/events/v1.0/events/acknowledgment"
         ack_calls.append(json.loads(request.content))
-        return httpx.Response(202)
+        return httpx.Response(ack_status)
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         api = IfoodAPI(client, CREDENTIALS)

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections import OrderedDict
-from collections.abc import Callable
 import threading
 import time
+from collections import OrderedDict
+from collections.abc import Callable
 from typing import Any, TypeVar
 from weakref import WeakKeyDictionary
 
@@ -101,7 +101,7 @@ def configure_readonly_tx(db: Session, *, statement_timeout_ms: int = DEFAULT_ST
 
 
 async def run_protected_db_read(
-    cache_key: str,
+    cache_key: str | None,
     query_fn: Callable[[Session], T],
     *,
     ttl_seconds: float = DEFAULT_CACHE_TTL_SECONDS,
@@ -111,7 +111,7 @@ async def run_protected_db_read(
     session_factory: Callable[[], Session] = SessionLocal,
 ) -> T:
     """Execute a bounded, fail-fast, read-only DB query preserving the main operational pool."""
-    cached = _get_cached_result(cache_key)
+    cached = _get_cached_result(cache_key) if cache_key is not None else None
     if cached is not None:
         return cached
 
@@ -135,6 +135,10 @@ async def run_protected_db_read(
                 db.close()
 
     try:
+        # Another caller may have populated the result while this one waited.
+        cached = _get_cached_result(cache_key) if cache_key is not None else None
+        if cached is not None:
+            return cached
         started_at = time.monotonic()
         with anyio.move_on_after(total_timeout_seconds) as timeout_scope:
             # abandon_on_cancel=False keeps the semaphore held until the worker thread
@@ -148,5 +152,6 @@ async def run_protected_db_read(
     finally:
         sem.release()
 
-    _store_cached_result(cache_key, result, ttl_seconds)
+    if cache_key is not None:
+        _store_cached_result(cache_key, result, ttl_seconds)
     return result

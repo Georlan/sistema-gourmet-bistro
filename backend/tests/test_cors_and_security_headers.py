@@ -147,6 +147,24 @@ def test_cors_malicious_preflight_rejected():
     assert "access-control-allow-origin" not in response.headers
 
 
+def test_private_menu_qa_preflight_requires_an_official_origin():
+    for method, path in (
+        ("GET", "/api/cardapio-digital/public"),
+        ("POST", "/cardapio/pedidos"),
+    ):
+        headers = {
+            "Access-Control-Request-Method": method,
+            "Access-Control-Request-Headers": "Content-Type, X-Koma-QA-Token",
+        }
+        allowed = client.options(path, headers={**headers, "Origin": "https://app.komafood.com.br"})
+        assert allowed.status_code == 200
+        assert allowed.headers["access-control-allow-origin"] == "https://app.komafood.com.br"
+        assert "x-koma-qa-token" in allowed.headers["access-control-allow-headers"].lower()
+        denied = client.options(path, headers={**headers, "Origin": MALICIOUS_ORIGIN})
+        assert denied.status_code == 400
+        assert "access-control-allow-origin" not in denied.headers
+
+
 def test_auth_401_invalid_jwt_with_official_origin():
     """Resposta 401 de JWT inválido para origem oficial recebe CORS e headers de segurança."""
     response = client.get(

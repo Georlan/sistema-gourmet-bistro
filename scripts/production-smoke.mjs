@@ -230,13 +230,14 @@ async function checkContractPages(frontendUrl) {
 
 async function checkCheckoutCors(apiUrl, frontendUrl, corsPath) {
   const origin = originOf(frontendUrl);
+  const checkoutHeaders = ['content-type', 'x-idempotency-key', 'x-koma-qa-token'];
   const url = `${apiUrl}${corsPath.startsWith('/') ? corsPath : `/${corsPath}`}`;
   const response = await request(url, {
     method: 'OPTIONS',
     headers: {
       Origin: origin,
       'Access-Control-Request-Method': 'POST',
-      'Access-Control-Request-Headers': 'content-type,x-idempotency-key',
+      'Access-Control-Request-Headers': checkoutHeaders.join(','),
     },
   });
 
@@ -252,13 +253,13 @@ async function checkCheckoutCors(apiUrl, frontendUrl, corsPath) {
   if (!hasCorsValue(allowMethods, 'post')) {
     throw new Error(`Checkout CORS preflight: POST ausente em access-control-allow-methods (${allowMethods || 'ausente'})`);
   }
-  for (const header of ['content-type', 'x-idempotency-key']) {
+  for (const header of checkoutHeaders) {
     if (!hasCorsValue(allowHeaders, header)) {
       throw new Error(`Checkout CORS preflight: ${header} ausente em access-control-allow-headers (${allowHeaders || 'ausente'})`);
     }
   }
 
-  console.log(`✓ Checkout CORS preflight ${response.status} — origin=${origin} — headers content-type + x-idempotency-key`);
+  console.log(`✓ Checkout CORS preflight ${response.status} — origin=${origin} — headers ${checkoutHeaders.join(" + ")}`);
 }
 
 async function main() {

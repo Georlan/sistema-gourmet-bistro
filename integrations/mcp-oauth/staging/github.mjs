@@ -18,7 +18,7 @@ export async function startGitHub(env, oauth, approval) {
 
 export async function githubAccount(env, code, verifier, request = fetch) {
   const exchange = await request('https://github.com/login/oauth/access_token', {
-    method: 'POST', redirect: 'manual', headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(5000), method: 'POST', redirect: 'manual', headers: { Accept: 'application/json' },
     body: new URLSearchParams({
       client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET,
       redirect_uri: callback(env), code, code_verifier: verifier,
@@ -28,7 +28,7 @@ export async function githubAccount(env, code, verifier, request = fetch) {
   const data = await exchange.json();
   if (data.error || !data.access_token) return null;
   const user = await request('https://api.github.com/user', {
-    redirect: 'manual', headers: { Authorization: 'Bearer ' + data.access_token,
+    signal: AbortSignal.timeout(5000), redirect: 'manual', headers: { Authorization: 'Bearer ' + data.access_token,
       Accept: 'application/vnd.github+json', 'User-Agent': 'koma-mcp-staging' },
   });
   if (user.status === 401) return null;

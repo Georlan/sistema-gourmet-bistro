@@ -90,7 +90,7 @@ jobs:
           fi
           echo "changed_tests=${changed_tests% }" >> "$GITHUB_OUTPUT"
 
-          if grep -Eq '^(integrations/mcp-oauth/staging/|\.github/workflows/quality-gate\.yml$)' /tmp/koma-changed-files; then
+          if grep -Eq '^(integrations/mcp-oauth/|backend/app/mcp[^/]*\.py$|backend/tests/test_mcp_oauth_lifecycle\.py$|\.github/workflows/quality-gate\.yml$)' /tmp/koma-changed-files; then
             echo 'oauth_worker=true' >> "$GITHUB_OUTPUT"
           else
             echo 'oauth_worker=false' >> "$GITHUB_OUTPUT"

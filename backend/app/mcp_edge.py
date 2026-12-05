@@ -4,7 +4,7 @@ import json
 import logging
 import os
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
@@ -312,6 +312,23 @@ def _product_server(resource: str):
                 "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True},
             }
 
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def ops_read_journey(
+        journey: Literal["health", "triage", "qa"], tenant_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Leitura recomendada: health sem banco; triage/qa exigem restaurante. Evidência parcial não comprova operação física."""
+        from .mcp_journeys import build_journey
+
+        logger.info(json.dumps({"event": "tool_call", "tool": "ops_read_journey", "journey": journey}))
+        if journey == "health":
+            return build_journey(journey, build_in_memory_system_health())
+        if type(tenant_id) is not int or tenant_id <= 0:
+            return build_journey(journey, {"error": {"code": "VALIDATION_ERROR"}})
+        # Reuse the existing bounded reader/cache, tenant context and READ ONLY
+        # transaction. No global scan or second query for the QA view.
+        readiness = await ops_get_restaurant_readiness(tenant_id)
+        return build_journey(journey, readiness)
+
     host = urlsplit(resource).netloc
     return server.streamable_http_app(
         stateless_http=True,
@@ -367,6 +384,8 @@ class RootASGIDispatcher:
                 await scope["state"]["mcp_app"](scope, receive, send)
                 return
             headers = {"Cache-Control": "no-store"}
+            if status == 503:
+                headers["Retry-After"] = "2"
             if status in (401, 403):
                 metadata = access.resource.removesuffix(MCP_PATH) + METADATA_PATH
                 error = "invalid_token" if status == 401 else "insufficient_scope"
@@ -375,6 +394,17 @@ class RootASGIDispatcher:
                 )
             response = Response(status_code=status, headers=headers)
         await response(scope, receive, send)
+
+
+def _authorized_client_ids() -> tuple[str, ...]:
+    raw = os.getenv("KOMA_MCP_CLIENT_IDS")
+    if raw is None:
+        return ()
+    clients = json.loads(raw)
+    if (not isinstance(clients, list) or not 1 <= len(clients) <= 16
+            or any(not isinstance(value, str) or not value.strip() for value in clients)):
+        raise ValueError("Invalid KOMA_MCP_CLIENT_IDS")
+    return tuple(clients)
 
 
 def install_engineering_mcp(app: FastAPI):
@@ -386,6 +416,7 @@ def install_engineering_mcp(app: FastAPI):
             client_id=os.environ["KOMA_MCP_CLIENT_ID"],
             subject=os.environ["KOMA_MCP_OPERATOR_SUB"],
             secret=os.environ["KOMA_MCP_INTROSPECTION_SECRET"],
+            client_ids=_authorized_client_ids(),
         )
         if not all(
             (access.client_id.strip(), access.subject.strip(), access.secret.strip())

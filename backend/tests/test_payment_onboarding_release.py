@@ -2,7 +2,7 @@
 import pytest
 
 from app.database import SessionLocal
-from app.models import RestaurantPaymentAccount, OnlinePaymentIntent, CaixaTurno, Comanda
+from app.models import RestaurantPaymentAccount, OnlinePaymentIntent, CaixaTurno, Comanda, Restaurante, Usuario
 from app.services.online_payments.pagbank import oauth
 from app.services.online_payments import reconciliation_worker as worker
 from app.services.online_payments.service import OnlinePaymentService
@@ -139,3 +139,28 @@ def test_general_worker_keeps_sweep_bounded_and_rotates_tenants(onboarding_db, m
     assert len(calls) == 2 and {rid for rid, _ in calls} == {A}
     worker.reconcile_pending_intents(max_per_tenant=2, max_tenants_per_sweep=1)
     assert len(calls) == 4 and {rid for rid, _ in calls[2:]} == {B}
+
+def test_general_worker_reaches_more_than_eight_tenants_with_default_budget(onboarding_db, monkeypatch):
+    db = onboarding_db
+    tenants = tuple(range(818001, 818014))
+    allowed, excluded = tenants[:-1], tenants[-1]
+    monkeypatch.setenv('PAGBANK_PRODUCTION_ONBOARDING_ENABLED', 'true')
+    monkeypatch.setenv('ONLINE_PAYMENT_RECONCILIATION_TENANT_IDS', ','.join(map(str, allowed)))
+    for rid in tenants:
+        db.add(Restaurante(id=rid, nome=f'Isolated receiver {rid}', plano='pro'))
+        db.flush()
+        db.add(Usuario(id=f'onboarding-admin-{rid}', restaurante_id=rid, nome='Admin',
+                      email=f'reconcile-{rid}@example.test', senha_hash='unused',
+                      role='admin', cargo='admin', status='ativo'))
+        db.flush()
+        account = _account(db, rid=rid)
+        account.provider_environment = 'production'
+        _seed_intents(db, rid)
+    calls = _worker_calls(db, monkeypatch, discovered=tenants)
+
+    worker.reconcile_pending_intents()
+    assert [rid for rid, _ in calls] == list(allowed[:8])
+    worker.reconcile_pending_intents()
+    assert [rid for rid, _ in calls[8:12]] == list(allowed[8:])
+    assert {rid for rid, _ in calls} == set(allowed)
+    assert excluded not in {rid for rid, _ in calls}

@@ -1,0 +1,181 @@
+"""Consumidor de saída da Outbox para sincronizar status locais com marketplaces."""
+
+from __future__ import annotations
+
+import datetime
+from typing import Any, Optional
+from uuid import UUID
+from sqlalchemy.orm import Session
+
+from ..adapters.orders.ifood_api import IfoodAPI, IfoodAPIError
+from ..models import ExternalOrderReference, Lancamento
+
+
+_EVENT_TO_OUTBOUND_COMMAND: dict[str, str] = {
+    "koma.order.accepted": "confirm",
+    "koma.order.preparing": "start_preparation",
+    "koma.order.ready": "ready_to_pickup",
+    "koma.order.dispatched": "dispatch",
+    "koma.order.rejected": "request_cancellation",
+    "koma.order.cancelled": "request_cancellation",
+}
+
+
+class IfoodOutboundSyncService:
+    """Envia transições locais (aceite, preparo, pronto, despacho, cancelamento) ao iFood."""
+
+    @classmethod
+    def find_external_reference(
+        cls,
+        db: Session,
+        *,
+        restaurant_id: int,
+        snapshot: dict[str, Any],
+    ) -> Optional[ExternalOrderReference]:
+        payload = snapshot.get("payload") if isinstance(snapshot.get("payload"), dict) else {}
+        candidates = [
+            str(snapshot.get("aggregate_id") or "").strip(),
+            str(payload.get("order_id") or "").strip(),
+            str(payload.get("check_id") or "").strip(),
+        ]
+        lookup_ids = [cid for cid in dict.fromkeys(candidates) if cid]
+        if not lookup_ids:
+            return None
+
+        launch_ids = [
+            row[0]
+            for row in db.query(Lancamento.id)
+            .filter(
+                Lancamento.restaurante_id == restaurant_id,
+                Lancamento.comanda_id.in_(lookup_ids),
+            )
+            .all()
+        ]
+        all_ids = list(dict.fromkeys(lookup_ids + launch_ids))
+        return (
+            db.query(ExternalOrderReference)
+            .filter(
+                ExternalOrderReference.restaurante_id == restaurant_id,
+                ExternalOrderReference.provider == "ifood",
+                ExternalOrderReference.internal_order_id.in_(all_ids),
+            )
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
+
+    @classmethod
+    def dispatch_snapshot(
+        cls,
+        db: Session,
+        *,
+        snapshot: dict[str, Any],
+        api: IfoodAPI,
+    ) -> dict[str, Any]:
+        """Executa o comando iFood correspondente ao evento da outbox.
+
+        A reserva persiste antes do POST. Uma resposta ambígua exige reconciliação
+        antes de reenviar o mesmo comando.
+        """
+        event_name = str(snapshot.get("event_name") or "")
+        command = _EVENT_TO_OUTBOUND_COMMAND.get(event_name)
+        if not command:
+            return {"handled": False, "reason": "unsupported_event"}
+
+        payload = snapshot.get("payload")
+        payload = payload if isinstance(payload, dict) else {}
+        if payload.get("external_origin") == "ifood":
+            return {"handled": True, "skipped": True, "reason": "external_origin"}
+
+        rid = int(snapshot["restaurante_id"])
+        ref = cls.find_external_reference(db, restaurant_id=rid, snapshot=snapshot)
+        if ref is None:
+            return {"handled": False, "reason": "not_ifood_order"}
+
+        meta = dict(ref.raw_payload) if isinstance(ref.raw_payload, dict) else {}
+        delivered_by = meta.get("delivered_by")
+        if command == "dispatch" and delivered_by != "merchant":
+            return {"handled": True, "skipped": True, "reason": "not_merchant_delivery"}
+
+        sync = meta.get("external_sync") or {}
+        commands = sync.get("commands") or {}
+        state = (commands.get(command) or {}).get("status")
+        if state in {"pending_external_confirm", "confirmed"}:
+            return {"handled": True, "skipped": True, "reason": "already_submitted"}
+        if state in {"sending", "needs_reconciliation"}:
+            raise IfoodAPIError(command, "reconciliation_required", status=409)
+        if command == "dispatch" and (commands.get("ready_to_pickup") or {}).get("status") not in {
+            "pending_external_confirm", "confirmed",
+        }:
+            raise IfoodAPIError(command, "ready_to_pickup_pending")
+
+        cancellation_code = str(payload.get("ifood_cancellation_code") or "").strip()
+        if command == "request_cancellation" and not cancellation_code:
+            return {"handled": False, "reason": "cancellation_code_required"}
+
+        order_uuid = UUID(str(ref.external_order_id))
+        cls._record_sync_state(db, ref, outbound_command=command, outbound_status="sending")
+        db.commit()
+
+        try:
+            if command == "confirm":
+                api.confirm_order(order_uuid)
+            elif command == "start_preparation":
+                api.start_preparation(order_uuid)
+            elif command == "ready_to_pickup":
+                api.ready_to_pickup(order_uuid)
+            elif command == "dispatch":
+                api.dispatch_order(order_uuid)
+            elif command == "request_cancellation":
+                reasons = api.get_cancellation_reasons(order_uuid)
+                allowed_codes = {str(entry.get("code") or entry.get("cancelCodeId") or "") for entry in reasons}
+                if cancellation_code not in allowed_codes:
+                    raise IfoodAPIError("cancellation_reasons", "invalid_cancellation_code", status=422)
+                api.request_cancellation(order_uuid, cancellation_code=cancellation_code)
+        except IfoodAPIError as exc:
+            db.refresh(ref, with_for_update=True)
+            ambiguous = exc.operation not in {"authentication", "cancellation_reasons"} and (
+                exc.status is None or exc.status >= 500 or exc.status == 409
+            )
+            cls._record_sync_state(
+                db,
+                ref,
+                outbound_command=command,
+                outbound_status="needs_reconciliation" if ambiguous else "failed",
+                last_error=str(exc),
+            )
+            db.commit()
+            raise
+
+        db.refresh(ref, with_for_update=True)
+        cls._record_sync_state(
+            db,
+            ref,
+            outbound_command=command,
+            outbound_status="pending_external_confirm",
+            last_error=None,
+        )
+        db.commit()
+        return {"handled": True, "command": command, "external_order_id": str(order_uuid)}
+
+    @staticmethod
+    def _record_sync_state(
+        db: Session,
+        ref: ExternalOrderReference,
+        *,
+        outbound_command: str,
+        outbound_status: str,
+        last_error: Optional[str] = None,
+    ) -> None:
+        meta = dict(ref.raw_payload) if isinstance(ref.raw_payload, dict) else {}
+        sync = dict(meta.get("external_sync") or {})
+        sync["outbound_command"] = outbound_command
+        sync["outbound_status"] = outbound_status
+        sync["last_error"] = last_error
+        sync["updated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        commands = dict(sync.get("commands") or {})
+        commands[outbound_command] = {"status": outbound_status}
+        sync["commands"] = commands
+        meta["external_sync"] = sync
+        ref.raw_payload = meta
+        db.add(ref)

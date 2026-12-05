@@ -462,15 +462,24 @@ class MarketplaceIngressService:
         if target_status not in allowed and target_status != OrderStatus.CANCELLED:
             return {"applied": False, "reason": "stale_or_invalid_transition", "current_status": current.value}
 
-        result = OrderLifecycleCoordinator.transition_check_status(
-            db,
-            restaurant_id=binding.restaurant_id,
-            comanda_id=comanda.id,
-            locked_comanda=comanda,
-            target_status=target_status,
-            reason=reason or f"Atualização externa ({provider})",
-            commit=False,
-        )
+        origin_key = "order_outbox_external_origin"
+        previous_origin = db.info.get(origin_key)
+        db.info[origin_key] = _normalize_slug(provider)
+        try:
+            result = OrderLifecycleCoordinator.transition_check_status(
+                db,
+                restaurant_id=binding.restaurant_id,
+                comanda_id=comanda.id,
+                locked_comanda=comanda,
+                target_status=target_status,
+                reason=reason or f"Atualização externa ({provider})",
+                commit=False,
+            )
+        finally:
+            if previous_origin is None:
+                db.info.pop(origin_key, None)
+            else:
+                db.info[origin_key] = previous_origin
         if commit:
             db.commit()
         return {"applied": result.changed, "current_status": result.target_status.value}

@@ -16,6 +16,7 @@ import { invalidateCardapioDigitalConfigCache } from './components/caixa/online-
 import { invalidateOnlineOrdersControlCache } from './components/caixa/online-menu/onlineOrdersControlClient';
 import { SlidersHorizontal } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { capturePendingDeepLink, readRequestedDeepLink } from './utils/deepLinkStorage';
 import { useOperationalCatalog } from './components/app/data/useOperationalCatalog';
 import {
   cancelOperationalItem,
@@ -303,6 +304,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   const pairingInProgress = useDesktopPrintPairing(isAuthenticated && portal === 'caixa', operationalScopeKey,
     activeRestaurantId, hasInternalSupportSessionContext);
 
+  const entryDeepLink = useRef(readRequestedDeepLink(window.location.search, window.location.pathname));
+
   const fetchPagamentosPendentes = async () => {
     const requestScopeKey = operationalScopeKey;
     if (!requestScopeKey) return;
@@ -317,7 +320,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       if (requestScopeKey !== operationalScopeKeyRef.current
         || token !== sessionStorage.getItem(tokenKey)) return;
       if (res.status === 401) {
-        handleLogout();
+        handleRejectedSession();
         return;
       }
       if (res.ok) {
@@ -349,7 +352,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       const requestRestaurantId = activeRestaurantId;
       const res = await fetchCaixaConfiguracoes(API_BASE_URL, getAuthHeaders(), { force });
       if (requestScopeKey !== operationalScopeKeyRef.current || sessionStorage.getItem(tokenKey) !== token) return;
-      if (res.status === 401) { handleLogout(); return; }
+      if (res.status === 401) { handleRejectedSession(); return; }
       if (!res.ok || !res.data) throw new Error(`HTTP ${res.status}`);
       const data = res.data;
       const responseRestaurantId = Number(data?.restaurante_id || 0);
@@ -357,6 +360,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       if (requestRestaurantId > 0 && responseRestaurantId > 0 && responseRestaurantId !== requestRestaurantId) {
         throw new Error('Restaurante divergente');
       }
+      entryDeepLink.current = null;
       setRestauranteConfig(data);
       setIsConfigLoaded(true);
       setFetchError(current => current?.startsWith('Erro de configuração:') ? null : current);
@@ -509,6 +513,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
 
   // Logout handler
   const handleLogout = useCallback(() => {
+    entryDeepLink.current = null;
     clearOperatorSession(portal);
     resetAnalytics();
 
@@ -518,6 +523,15 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     setActiveRole(portal === 'caixa' ? "caixa" : "garcom");
     setIsSidebarOpen(false);
   }, [portal]);
+
+  const handleRejectedSession = useCallback(() => {
+    // Reapply the explicit destination only if the initial credential was rejected.
+    const destination = portal === 'caixa' ? entryDeepLink.current : null;
+    handleLogout();
+    if (destination) {
+      capturePendingDeepLink('?' + new URLSearchParams({ go: destination }));
+    }
+  }, [handleLogout, portal]);
 
   // Sidebar Open State
   const [isSidebarOpen, setIsSidebarOpen] = useState<boolean>(false);
@@ -569,7 +583,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   } = useOperationalTables({
     setFetchError,
     getAuthHeaders,
-    handleLogout,
+    handleLogout: handleRejectedSession,
     showToast,
     scopeKey: operationalScopeKey,
   });
@@ -607,7 +621,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     cardapio_ativo_nome,
     cardapios,
     fetchLiveCatalog,
-  } = useOperationalCatalog({ portal, handleLogout, isAuthenticated, isWsConnected });
+  } = useOperationalCatalog({ portal, handleLogout: handleRejectedSession, isAuthenticated, isWsConnected });
 
 
 
@@ -629,7 +643,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   } = useOperationalOrders({
     liveProdutos,
     getAuthHeaders,
-    handleLogout,
+    handleLogout: handleRejectedSession,
     setFetchError,
     scopeKey: operationalScopeKey,
   });

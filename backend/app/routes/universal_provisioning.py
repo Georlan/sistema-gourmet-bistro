@@ -98,6 +98,7 @@ class PublicProvisioningStartRequest(PublicProvisioningPreviewRequest):
 class ExpressProvisioningRequest(PublicProvisioningStartRequest):
     blueprint: ProvisioningBlueprint | None = None
     temporary_access: bool = False
+    recover_qa_link: bool = False
     dry_run: bool = False
     defer_trial: bool = True
     qa_lab: bool = False
@@ -151,6 +152,7 @@ def _to_engine_input(
         structured_text=payload.structured_text,
         blueprint=blueprint,
         temporary_access=getattr(payload, "temporary_access", False),
+        recover_qa_link=getattr(payload, "recover_qa_link", False),
         requested_restaurant_id=getattr(payload, "restaurant_id", None) if allow_qa else None,
         defer_trial=bool(getattr(payload, "defer_trial", True)),
         qa_lab=bool(getattr(payload, "qa_lab", False)) if allow_qa else False,

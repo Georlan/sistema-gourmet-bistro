@@ -59,7 +59,8 @@ async function installLoginAndCashierRoutes(
     }
 
     let body: unknown = {};
-    if (key === 'GET /caixa/pagamentos/pendentes' && options.rejectSavedSession &&
+    if (['GET /caixa/configuracoes', 'GET /caixa/pagamentos/pendentes'].includes(key) &&
+        options.rejectSavedSession &&
         request.headers().authorization !== 'Bearer e2e-deep-link-token') {
       return route.fulfill({ status: 401, json: { detail: 'Sessão expirada' } });
     }

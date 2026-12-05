@@ -677,6 +677,35 @@ def start_operational_qa_session(
     }
 
 
+def reissue_operational_qa_link(
+    db: Session,
+    restaurant: Restaurante,
+    *,
+    record: dict[str, Any],
+    actor: str,
+) -> dict[str, Any]:
+    """Rotaciona o link dentro da janela atual, com a linha do tenant já bloqueada."""
+    tid = restaurant.id
+    if not is_provisional_preparation(db, tid, allow_qa=False):
+        raise HTTPException(409, "A loja já saiu da preparação provisória.")
+    token = f"{tid}.{secrets.token_urlsafe(24)}"
+    menu_path = f"/c/{restaurant.slug}?qa_token={token}"
+    db.add(SuperAdminAuditLog(
+        restaurante_id=tid,
+        actor=actor,
+        action=QA_OPERATION_START,
+        reason="Link privado de homologação reemitido pelo provisionamento.",
+        after_data={**record, "qa_token_hash": hashlib.sha256(token.encode()).hexdigest()},
+    ))
+    db.commit()
+    clear_operational_qa_cache(db, tid)
+    return {
+        "active": True,
+        "expiresAt": record["expires_at"],
+        "qaMenuPath": menu_path,
+    }
+
+
 def _load_provisioning_audit_snapshot(
     db: Session,
     rid: int,

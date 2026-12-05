@@ -6,7 +6,7 @@ function digest(value) {
   return crypto.subtle.digest('SHA-256', encoder.encode(value));
 }
 
-export async function introspect(request, env, server) {
+export async function introspect(request, env, server, isAuthorized = () => true) {
   if (request.method !== 'POST') {
     return new Response(null, { status: 405, headers: { ...noStore, Allow: 'POST' } });
   }
@@ -20,7 +20,7 @@ export async function introspect(request, env, server) {
 
   const token = (await request.formData()).get('token');
   const grant = typeof token === 'string' && await server.validateToken(env.RESOURCE, token, env);
-  if (!grant) return Response.json({ active: false }, { headers: noStore });
+  if (!grant || !isAuthorized(grant)) return Response.json({ active: false }, { headers: noStore });
 
   return Response.json({
     active: true,

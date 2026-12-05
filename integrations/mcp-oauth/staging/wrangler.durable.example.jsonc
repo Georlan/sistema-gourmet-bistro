@@ -1,0 +1,23 @@
+{
+  // NEW isolated staging only. Never apply to the currently connected issuer.
+  "name": "koma-mcp-oauth-durable-staging",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-07-01",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {"enabled": true, "redact_query_string": true, "logs": {"enabled": true, "invocation_logs": false}, "traces": {"enabled": false}},
+  "durable_objects": {"bindings": [{"name": "OAUTH_STATE", "class_name": "OAuthState"}]},
+  "migrations": [{"tag": "oauth-state-v1", "new_sqlite_classes": ["OAuthState"]}],
+  "vars": {
+    "ISSUER": "https://koma-mcp-oauth-durable-staging.EXAMPLE.workers.dev",
+    "RESOURCE": "https://RESOURCE.example.invalid/mcp",
+    "GITHUB_OPERATOR_ID": "REPLACE_WITH_STAGING_OPERATOR_ID",
+    "GITHUB_CLIENT_ID": "REPLACE_WITH_STAGING_GITHUB_CLIENT_ID",
+    "MCP_CLIENT_ID": "REPLACE_WITH_EXACT_CHATGPT_CIMD_URL",
+    "MCP_REDIRECT_URI": "REPLACE_WITH_EXACT_CHATGPT_REDIRECT_URI",
+    // Proposed profile for NEW isolated staging grants; never changes existing grants.
+    "GRANT_IDLE_TTL_SECONDS": "604800",
+    "GRANT_MAX_TTL_SECONDS": "2592000"
+  }
+}

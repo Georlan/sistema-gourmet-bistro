@@ -57,7 +57,10 @@ def _summarize_latencies(latencies_ms: list[float], statuses: list[int]) -> dict
         "ok_2xx": ok_2xx,
         "not_modified_304": s_304,
         "err_4xx": s_4xx,
-        "err_5xx": s_5xx,
+        "err_5xx": s_5xx,  # Legacy comparison includes client failures.
+        "http_500": statuses.count(500),
+        "http_5xx": sum(1 for code in statuses if code >= 500),
+        "client_failures": statuses.count(0),
         "p50_ms": _pct(latencies_ms, 50),
         "p95_ms": _pct(latencies_ms, 95),
         "p99_ms": _pct(latencies_ms, 99),
@@ -756,6 +759,8 @@ async def _async_main(args: argparse.Namespace) -> dict[str, Any]:
         )
     )
     server_task = asyncio.create_task(server.serve())
+    usage_before = resource.getrusage(resource.RUSAGE_SELF)
+    intermediate = {}
     try:
         async with httpx.AsyncClient(timeout=35.0) as client:
             for _ in range(100):
@@ -781,17 +786,29 @@ async def _async_main(args: argparse.Namespace) -> dict[str, Any]:
             stage_c = await _run_scale_stage(
                 client, base_url, "stage_c_100_tenants", tenant_list[:100], 180, 50, sql_rec, get_pool_snap
             )
+            # Preserve the historical stages first. Optional intermediate
+            # observations use the same operation mix and keep tenant fixtures.
+            if args.extra_stages:
+                for count, concurrency in ((25, 24), (50, 50)):
+                    key = f"stage_{count}_tenants"
+                    intermediate[key] = await _run_scale_stage(
+                        client, base_url, key, tenant_list[:count], count * 2, concurrency, sql_rec, get_pool_snap,
+                    )
             health_resp = (await client.get(f"{base_url}/health")).json()
     finally:
         server.should_exit = True
         await asyncio.wait_for(server_task, timeout=10.0)
 
-    rss_mb = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 2)
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    rss_mb = round(usage.ru_maxrss / 1024.0, 2)
     return {
         "label": args.label,
         "sim_rtt_ms": args.sim_rtt_ms,
         "pool_config": {"pool_size": args.pool_size, "max_overflow": args.max_overflow, "timeout": args.pool_timeout},
         "peak_rss_mb": rss_mb,
+        "app_and_harness_cpu_seconds": round(
+            usage.ru_utime + usage.ru_stime - usage_before.ru_utime - usage_before.ru_stime, 2,
+        ),
         "idle_window": idle_window,
         "isolated_endpoints": isolated,
         "kds_concurrent_burst_16": kds_burst,
@@ -799,6 +816,7 @@ async def _async_main(args: argparse.Namespace) -> dict[str, Any]:
             "stage_a": stage_a,
             "stage_b": stage_b,
             "stage_c": stage_c,
+            **intermediate,
         },
         "final_health_db_pool": health_resp.get("db_pool"),
         "final_health_websocket": health_resp.get("websocket"),
@@ -815,6 +833,7 @@ def main() -> int:
     parser.add_argument("--pool-size", type=int, default=4)
     parser.add_argument("--max-overflow", type=int, default=0)
     parser.add_argument("--pool-timeout", type=int, default=15)
+    parser.add_argument("--extra-stages", action="store_true", help="Inclui 25/50 tenants após as etapas históricas.")
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
 
