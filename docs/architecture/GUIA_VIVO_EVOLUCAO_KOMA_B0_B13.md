@@ -875,3 +875,16 @@ Um teste direto de impressão 58 mm na KA-1445 produziu uma única via, visualme
 Foram 30/30 navegações com cache aquecido e 29/30 com cache desabilitado no alvo CDP, medianas 892 e 905 ms; a falha coincidiu com interrupção da bancada. [Estatísticas locais](../engineering/homologacao-fisica-etapa-5/RESUMO-METRICAS.csv) expõem n, falhas, IQR e p95 exploratório. USB reverse, seis produtos sintéticos e observação limitada de LCP/CLS não equivalem a rede representativa, INP de campo ou capacidade comercial.
 
 Estado vigente: **HF28 aprovado em bancada funcional, HF21 reprovado e 26 IDs pendentes**. A saída direta em papel possui seu recorte próprio de aprovação. Etapa 5 continua aberta; Etapa 6 não liberada. RT02–RT05 e todas as pontuações anteriores permanecem inalterados. Evidências brutas sanitizadas, capturas e registro acumulativo ficam sob custódia local do fundador; os arquivos históricos não foram substituídos.
+
+
+### Continuação física: HF21 corrigido e achado de recuperação Bluetooth
+
+A [continuação da sessão](../engineering/homologacao-fisica-etapa-5/RELATORIO-CONTINUACAO-HF21.md) sucede os estados da seção anterior, preservados como histórico. HF21 foi corrigido no [PR #1719](https://github.com/Georlan/sistema-gourmet-bistro/pull/1719): o botão passou de 44×40 para 44×44 CSS px no Galaxy, nos dois temas; foco, Escape, retorno e toque inferior passaram sem baixa financeira. Regressão red/green, TypeScript, 1.577 testes unitários, build, 46 E2E aprovados e checks GitHub corroboram a alteração. Frontend 83219dee foi publicado e o smoke somente GET/OPTIONS passou.
+
+No ambiente isolado, passaram lançamento no Garçom, transferência parcial/total/mesclagem com identidade preservada, 30/30 cancelamentos e serviço em lote/individual. Recebimento por item, parcial/misto, taxa e troco reconciliaram com o ledger local; Pix somente selecionado não baixou saldo. Retirada/Delivery pagos retornaram 409 antes do estágio operacional permitido; Retirada pronta concluiu. A retomada curta da aba não fez GET extra e a falha offline do alvo preservou sacola, sem equivaler a Wi-Fi ou rede móvel representativos.
+
+A primeira via automática, reimpressão marcada e impressão com bloqueio manual por mais de 128 s foram confirmadas no papel pelo fundador, usando app QA separado e KA-1445 de 58 mm. O pacote operacional foi preservado. O artefato oficial, Windows, SmartPOS e 80 mm mantêm condições próprias.
+
+**N01/HF09 permanece reprovado no recorte de recuperação automática prolongada:** um dos dois jobs atingiu três falhas enquanto a impressora estava desligada. Após religar, somente o segundo imprimiu. O reenvio oficial do job original recuperou o primeiro, confirmado uma vez e sem repetir o segundo. A recuperação assistida passou; a automática não. [Issue #1720](https://github.com/Georlan/sistema-gourmet-bistro/issues/1720). Não aumentar retries indiscriminadamente nem presumir que falha de transporte exclui entrega incerta.
+
+Estado acumulado atual: **6 IDs aprovados funcionalmente em bancada física (HF01/HF02/HF03/HF06/HF21/HF28), HF09 reprovado e 21 pendentes**. Aprovação funcional no aparelho não homologa rede, produção ou o APK oficial por inferência. O relatório explicita os recortes já testados de outros IDs. RT02–RT05 e pontuações anteriores permanecem inalterados; Etapa 5 aberta e Etapa 6 não liberada.
