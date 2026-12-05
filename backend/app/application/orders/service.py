@@ -104,6 +104,30 @@ def _validated_configured_delivery_fee(value: object) -> Decimal:
     except ValueError as exc:
         raise OrderValidationError(str(exc)) from exc
 
+
+def _apply_external_pricing_to_validated(
+    validated_input: Any,
+    cmd_items: Sequence[Any],
+) -> Any:
+    """Sobrescreve preços de itens/modificadores com o snapshot fechado do marketplace."""
+    updated_items = []
+    for v_item, cmd_item in zip(validated_input.items, cmd_items):
+        new_base_price = (
+            to_money_decimal(cmd_item.external_unit_price)
+            if cmd_item.external_unit_price is not None
+            else v_item.base_price
+        )
+        new_modifiers = v_item.modifiers
+        if cmd_item.external_modifier_prices is not None and len(cmd_item.external_modifier_prices) == len(v_item.modifiers):
+            new_modifiers = tuple(
+                replace(mod, price=to_money_decimal(ext_price))
+                for mod, ext_price in zip(v_item.modifiers, cmd_item.external_modifier_prices)
+            )
+        updated_items.append(
+            replace(v_item, base_price=new_base_price, modifiers=new_modifiers)
+        )
+    return replace(validated_input, items=tuple(updated_items))
+
 _CHANNEL_TO_ORIGEM = {
     OrderChannel.WEB_CARDAPIO: "cardapio",
     OrderChannel.WAITER: "garcom",
@@ -465,8 +489,10 @@ class OrderApplicationService:
         # menor que a soma avulsa. Validar componentes agora e o mínimo depois.
         validated_input = OrderValidationService.validate(
             replace(val_context, minimum_delivery_subtotal=Decimal("0.00"))
-            if cmd.promotion_id else val_context
+            if (cmd.promotion_id or cmd.external_pricing is not None) else val_context
         )
+        if cmd.external_pricing is not None:
+            validated_input = _apply_external_pricing_to_validated(validated_input, cmd.items)
         # O servidor impede venda avulsa mesmo via payload manual ou outro canal.
         exclusive_ids = {
             str(pid)
@@ -528,17 +554,20 @@ class OrderApplicationService:
             )
             if applies and subtotal_base < minimum:
                 raise OrderValidationError("O valor promocional ficou abaixo do pedido mínimo.")
-        authoritative_delivery_fee = cls.resolve_server_delivery_fee(
-            db=db,
-            restaurante_id=cmd.restaurant_id,
-            fulfillment=cmd.fulfillment,
-            items_subtotal=subtotal_base,
-            neighborhood=delivery_neighborhood,
-            # O cálculo por distância depende das coordenadas do snapshot.
-            # ``delivery_addr`` é apenas a representação textual legada e não
-            # pode substituir o value object estruturado nesta fronteira.
-            delivery_address=delivery_address_snapshot,
-        )
+        if cmd.external_pricing is not None:
+            authoritative_delivery_fee = to_money_decimal(cmd.external_pricing.delivery_fee)
+        else:
+            authoritative_delivery_fee = cls.resolve_server_delivery_fee(
+                db=db,
+                restaurante_id=cmd.restaurant_id,
+                fulfillment=cmd.fulfillment,
+                items_subtotal=subtotal_base,
+                neighborhood=delivery_neighborhood,
+                # O cálculo por distância depende das coordenadas do snapshot.
+                # ``delivery_addr`` é apenas a representação textual legada e não
+                # pode substituir o value object estruturado nesta fronteira.
+                delivery_address=delivery_address_snapshot,
+            )
 
         pricing_context = validated_input.to_pricing_context(
             delivery_fee=authoritative_delivery_fee,
@@ -740,6 +769,30 @@ class OrderApplicationService:
                 total=new_total,
             )
 
+        external_discount_applied = Decimal("0.00")
+        if cmd.external_pricing is not None:
+            external_discount_applied = (
+                to_money_decimal(cmd.external_pricing.merchant_discount)
+                + to_money_decimal(cmd.external_pricing.marketplace_discount)
+            )
+            if external_discount_applied > Decimal("0.00"):
+                new_discount_total = external_discount_applied + quote.coupon_discount + quote.cashback_discount
+                new_total = max(
+                    Decimal("0.00"),
+                    quote.subtotal + quote.delivery_fee + quote.service_fee - new_discount_total,
+                )
+                quote = OrderQuote(
+                    items=quote.items,
+                    subtotal=quote.subtotal,
+                    modifiers_total=quote.modifiers_total,
+                    coupon_discount=quote.coupon_discount,
+                    cashback_discount=quote.cashback_discount,
+                    discount_total=new_discount_total,
+                    delivery_fee=quote.delivery_fee,
+                    service_fee=quote.service_fee,
+                    total=new_total,
+                )
+
         parsed_troco = _parse_troco_para_float(cmd.change_for)
 
         try:
@@ -754,7 +807,10 @@ class OrderApplicationService:
                         and str(cmd.payment_method or "").strip().lower() == "pix"
                     )
                 )
-                initial_online_payment_status = "pending" if is_online_pix else None
+                if cmd.external_pricing is not None and cmd.external_pricing.prepaid:
+                    initial_online_payment_status = "approved"
+                else:
+                    initial_online_payment_status = "pending" if is_online_pix else None
 
                 comanda = Comanda(
                     id=comanda_id,
@@ -777,7 +833,7 @@ class OrderApplicationService:
                     delivery_bairro=delivery_neighborhood,
                     delivery_taxa=float(quote.delivery_fee),
                     cupom_id=cupom_db_id,
-                    valor_desconto_cupom=float(coupon_discount_applied),
+                    valor_desconto_cupom=float(coupon_discount_applied + external_discount_applied),
                     valor_desconto_cashback=float(quote.cashback_discount),
                     delivery_forma_pagamento=cmd.payment_method,
                     delivery_troco_para=parsed_troco,

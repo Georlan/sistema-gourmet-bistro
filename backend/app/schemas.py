@@ -533,10 +533,16 @@ class LancamentoResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+class ExternalOrderSource(BaseModel):
+    channel: str
+
+
 class ComandaDetail(ComandaResponse):
     online_payment_status: Optional[str] = None
     confirmed_payment_method: Optional[str] = None
     scheduled_for: Optional[datetime] = None
+    source: ExternalOrderSource | None = None
+    delivered_by: Optional[str] = None
     itens: List[ItemResponse] = []
     lancamentos: List[LancamentoResponse] = []
     # Nested: garcom name (populated via SQLAlchemy relationship)

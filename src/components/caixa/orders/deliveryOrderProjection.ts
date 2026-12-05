@@ -137,6 +137,8 @@ export function projectApiComandaToDeliveryView(c: any): DeliveryOrderView | nul
     amountDue,
     canal,
     ...(['ifood', '99food', 'keeta'].includes(c?.source?.channel) ? { partner: c.source.channel } : {}),
+    ...(c?.source?.channel ? { sourceChannel: String(c.source.channel) } : {}),
+    ...(['marketplace', 'merchant', 'pickup'].includes(c?.delivered_by) ? { deliveredBy: c.delivered_by } : {}),
     origemOperacional,
     isQuickSale,
     quantidadeItens: activeItems.length,
@@ -197,6 +199,9 @@ export function reconcileDeliveryOrderAfterStatus(
   const identityAwareIncoming = {
     ...incoming,
     scheduledFor: incoming.scheduledFor ?? previous.scheduledFor,
+    partner: incoming.partner ?? previous.partner,
+    sourceChannel: incoming.sourceChannel ?? previous.sourceChannel,
+    deliveredBy: incoming.deliveredBy ?? previous.deliveredBy,
     cliente: isPlaceholderCustomerName(incoming.cliente) && !isPlaceholderCustomerName(previous.cliente)
       ? previous.cliente : incoming.cliente,
   };

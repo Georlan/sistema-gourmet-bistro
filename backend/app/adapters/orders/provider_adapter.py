@@ -84,6 +84,8 @@ class MarketplaceProviderAdapter(abc.ABC):
         db: Session,
         restaurant_id: int,
         raw_payload: dict[str, Any],
+        *,
+        commit: bool = True,
     ) -> OrderDTO:
         """Processa a chegada de um pedido externo com garantia de idempotência estrita."""
         external_order_id, cmd = self.translate_to_command(restaurant_id, raw_payload)
@@ -109,22 +111,25 @@ class MarketplaceProviderAdapter(abc.ABC):
 
         # 2. Executa a criação pelo OrderApplicationService do KÔMA
         try:
-            order_dto = OrderApplicationService.create_order(db=db, cmd=cmd, commit=False)
-            
-            # 3. Registra a referência externa na mesma transação
-            record_external_reference(
-                db=db,
-                restaurant_id=restaurant_id,
-                provider=provider_clean,
-                external_order_id=external_order_id_clean,
-                internal_order_id=str(order_dto.order_id),
-                raw_payload=raw_payload,
-            )
-            db.commit()
+            with db.begin_nested():
+                order_dto = OrderApplicationService.create_order(db=db, cmd=cmd, commit=False)
+
+                # 3. Registra a referência externa na mesma transação
+                record_external_reference(
+                    db=db,
+                    restaurant_id=restaurant_id,
+                    provider=provider_clean,
+                    external_order_id=external_order_id_clean,
+                    internal_order_id=str(order_dto.order_id),
+                    raw_payload=raw_payload,
+                )
+            if commit:
+                db.commit()
             return order_dto
 
         except IntegrityError:
-            db.rollback()
+            if commit:
+                db.rollback()
             # Em caso de corrida concorrente de webhook: busca a referência recém-gravada
             existing_ref = resolve_external_reference(
                 db=db,
