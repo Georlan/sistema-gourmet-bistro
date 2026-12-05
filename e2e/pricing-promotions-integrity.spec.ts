@@ -182,7 +182,7 @@ test('cardapio visitante e autenticado: Quentinha G com preco_promocional 10,00 
   await expect(checkout).not.toContainText('16,00');
 
   await page.locator('#btn-place-order-final').click();
-  await expect(checkout).toContainText('Pedido confirmado');
+  await expect(checkout).toContainText('Pedido recebido');
   expect(submittedOrders).toHaveLength(1);
 
   const analyticsEvents = await page.evaluate(() => (window as any).__KOMA_ANALYTICS_EVENTS__ || []);

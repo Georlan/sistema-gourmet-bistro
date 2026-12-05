@@ -9,7 +9,9 @@ import { QRCodeSVG } from 'qrcode.react';
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { containModalFocus } from "../../utils/modalFocus";
 import {
   AlertCircle,
   ArrowLeft,
@@ -52,7 +54,7 @@ import {
   KomaOrderStatusAsset,
   KomaPickupAsset,
 } from "../v2/KomaVisualAssets";
-import { getCheckoutPaymentMethods, getPaymentSelectionError, PAYMENT_LABELS } from "../paymentMethods";
+import { getCheckoutPaymentMethods, getPaymentSelectionError } from "../paymentMethods";
 import { isLocalOrderSimulation } from "../devSimulation";
 import {
   buildOrderSubmissionFingerprint,
@@ -117,7 +119,8 @@ interface CardapioDigitalProps {
   usarCashback?: boolean;
   descontoCashback?: number;
   onClose: () => void;
-  onEditCart?: () => void;
+  onEditCart?: (refreshCatalog?: boolean) => void;
+  modalActive?: boolean;
   onOrderCreated?: (order: CreatedOrder) => void;
   onOrderSuccess: (order: CreatedOrder, openOrdersDrawer?: boolean) => void;
   onCreateAccount?: () => void;
@@ -196,6 +199,7 @@ export default function CardapioDigital({
   descontoCashback = 0,
   onClose,
   onEditCart,
+  modalActive = true,
   onOrderCreated,
   onOrderSuccess,
   onSessionExpired,
@@ -207,7 +211,7 @@ export default function CardapioDigital({
   const [supportCode, setSupportCode] = useState("");
   const [supportCopied, setSupportCopied] = useState(false);
   const [requiresCartReview, setRequiresCartReview] = useState(false);
-  const [canCorrectSubmission, setCanCorrectSubmission] = useState(true);
+  const [canCorrectSubmission, setCanCorrectSubmission] = useState(false);
   const [orderingBlocked, setOrderingBlocked] = useState(false);
   const [createdOrder, setCreatedOrder] = useState<CreatedOrder | null>(null);
   const customerWhatsAppStatusEnabled = activeBrand.customerWhatsAppStatusEnabled === true;
@@ -551,6 +555,7 @@ export default function CardapioDigital({
         body: JSON.stringify({
           ...orderRequest,
           idempotency_key: idempotencyKey,
+          total_esperado_centavos: Math.round(estimatedTotal * 100),
         }),
       });
 
@@ -566,6 +571,14 @@ export default function CardapioDigital({
         diagnosticOutcome = 'session_expired';
         onSessionExpired?.();
         throw new Error("Sua identificação expirou. Você pode tentar novamente sem perder a sacola.");
+      }
+      if (response.status === 409 && data?.detail?.codigo === "checkout_total_alterado") {
+        const currentCents = data.detail.total_atual_centavos;
+        const newTotal = Number.isSafeInteger(currentCents) ? ` O novo total é ${formatPrice(currentCents / 100)}.` : "";
+        diagnostic.finish('catalog_changed');
+        setRequiresCartReview(true);
+        setErrorMessage(`O valor mudou desde a revisão.${newTotal} Confira a sacola para continuar.`);
+        return;
       }
       if (isOrderingBlockConflict(response.status, data?.detail)) {
         clearPendingSubmission(idempotencyKey);
@@ -748,8 +761,35 @@ export default function CardapioDigital({
   const FulfillmentIcon = deliveryMethod === "delivery" ? Bike : deliveryMethod === "dine_in" ? Store : ShoppingBag;
   const PaymentIcon = paymentMethodDetail === "pix" ? QrCode : paymentMethodDetail === "dinheiro" ? Banknote : CreditCard;
   const totalItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const closeDialogRef = useRef<() => void>(() => {});
+  const showConfirmation = Boolean(createdOrder);
+  const returnToCart = () => onEditCart ? onEditCart(requiresCartReview || canCorrectSubmission) : onClose();
+  closeDialogRef.current = () => {
+    if (isSubmittingRef.current) return;
+    if (createdOrder) handleFinish();
+    else if (orderingBlocked) onClose();
+    else returnToCart();
+  };
 
-  return (
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!modalActive || !dialog) return;
+    return containModalFocus(dialog, () => closeDialogRef.current());
+  }, [modalActive]);
+
+  useEffect(() => {
+    if (modalActive && showConfirmation) titleRef.current?.focus({ preventScroll: true });
+  }, [modalActive, showConfirmation]);
+
+  const paymentStatus = createdOrder?.pagamento?.status;
+  const isOnlinePix = createdOrder?.pagamento?.cobranca_online === true;
+  const pixApproved = isOnlinePix && paymentStatus === "approved";
+  const pixFailed = isOnlinePix && ["error", "rejected", "cancelled", "expired"].includes(paymentStatus || "");
+  const pixPending = isOnlinePix && !pixApproved && !pixFailed;
+
+  const dialog = (
     <div
       className="fixed inset-0 z-[70] flex items-end justify-center overflow-hidden p-0 sm:items-center sm:p-4 animate-fade-in"
       style={{ backgroundColor: "var(--km-overlay)" }}
@@ -758,6 +798,11 @@ export default function CardapioDigital({
       <div
         className={`relative flex ${createdOrder ? "h-auto max-h-[94dvh]" : "h-[calc(100dvh-16px)] max-h-[calc(100dvh-16px)]"} sm:h-auto sm:max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-[28px] border border-[var(--km-line)] bg-[var(--km-dialog)] text-[var(--km-ink)] shadow-2xl sm:rounded-[28px] animate-scale-up`}
         id="checkout-card"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal={modalActive || undefined}
+        aria-labelledby="checkout-title"
+        tabIndex={-1}
       >
         {!createdOrder && (
           <header className="shrink-0 border-b border-[var(--km-line-subtle)] px-5 pt-4 pb-3.5 sm:px-6 sm:pt-5">
@@ -778,14 +823,12 @@ export default function CardapioDigital({
                   <KomaBagAsset className="h-10 w-10 shrink-0" />
                 )}
                 <div className="min-w-0">
-                  <h2 className="font-display text-base sm:text-lg font-black tracking-tight leading-tight text-[var(--km-ink)]">
+                  <h2 id="checkout-title" className="font-display text-base sm:text-lg font-black tracking-tight leading-tight text-[var(--km-ink)]">
                     {orderingBlocked ? "Novos pedidos bloqueados" : "Confira seu pedido"}
                   </h2>
-                  <p className="text-[11px] text-[var(--km-muted)] truncate">
-                    {orderingBlocked
-                      ? "O restaurante não está aceitando pedidos para este contato agora."
-                      : "Tudo certo? É só tocar em enviar."}
-                  </p>
+                  {orderingBlocked && (
+                    <p className="text-xs text-[var(--km-muted)]">O restaurante não está aceitando pedidos para este contato agora.</p>
+                  )}
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -793,7 +836,7 @@ export default function CardapioDigital({
                   <button
                     type="button"
                     disabled={isSubmitting}
-                    onClick={onEditCart || onClose}
+                    onClick={returnToCart}
                     className="inline-flex h-10 items-center gap-1 rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] px-3 text-xs font-bold text-[var(--km-ink-2)] transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)] disabled:opacity-40 cursor-pointer"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -819,27 +862,23 @@ export default function CardapioDigital({
           {createdOrder ? (
             <div className="flex flex-col items-center justify-center py-2 text-center sm:py-5 animate-scale-up">
               <KomaOrderStatusAsset className="h-12 w-12" />
-              <span className="mt-2.5 rounded-full border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] px-3 py-1 text-[10px] font-black uppercase tracking-[0.14em] text-[var(--km-accent-text)]">
-                {createdOrder.pagamento?.cobranca_online && createdOrder.pagamento.status !== "approved"
-                  ? "Aguardando pagamento"
-                  : isCreatedOrderScheduled
-                    ? "Pedido agendado"
-                    : "Pedido confirmado"}
+              <span role="status" className="mt-2.5 rounded-full border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] px-3 py-1 text-xs font-bold text-[var(--km-accent-text)]">
+                {pixFailed ? "Pagamento não confirmado"
+                  : pixPending ? "Aguardando pagamento"
+                  : pixApproved ? "Pagamento confirmado"
+                  : isCreatedOrderScheduled ? "Pedido agendado" : "Pedido recebido"}
               </span>
-              <h3 className="mt-1.5 font-display text-2xl font-black tracking-tight text-[var(--km-ink)]">
+              <h2 id="checkout-title" ref={titleRef} tabIndex={-1} className="mt-1.5 font-display text-2xl font-black tracking-tight text-[var(--km-ink)]">
                 Pedido #{createdOrder.numero_pedido}
-              </h3>
-              <p className="mt-1 max-w-sm text-xs leading-relaxed text-[var(--km-muted)]">
-                {createdOrder.pagamento?.cobranca_online && createdOrder.pagamento.status !== "approved"
-                  ? (createdOrder.pagamento.confirmacao_manual
-                    ? "Pague o Pix abaixo. O restaurante conferirá o recebimento antes de liberar seu pedido."
-                    : "Pague o Pix abaixo. O pedido entra no preparo assim que o pagamento confirmar.")
-                  : isCreatedOrderScheduled
-                    ? `Reservado para ${createdScheduleLabel}. Ele entra na operação no horário escolhido.`
-                    : "Já enviamos para o restaurante. Acompanhe cada etapa ao vivo em Pedidos."}
+              </h2>
+              <p className="mt-1 max-w-sm text-sm leading-relaxed text-[var(--km-muted)]">
+                {pixFailed ? "Consulte o status em Pedidos antes de tentar outro pagamento."
+                  : pixPending ? "Use o QR Code ou o código Pix para pagar."
+                  : isCreatedOrderScheduled ? `Reservado para ${createdScheduleLabel}. Ele entra na operação no horário escolhido.`
+                  : "Enviado ao restaurante. Acompanhe o aceite e o preparo em Pedidos."}
               </p>
 
-              {createdOrder.pagamento?.cobranca_online && createdOrder.pagamento.status !== "approved" && (
+              {pixPending && createdOrder.pagamento && (
                 <div className="mt-5 w-full max-w-md rounded-2xl border border-[var(--km-accent-border)] bg-[var(--km-card)] p-4">
                   {!createdOrder.pagamento.qr_code_base64 && createdOrder.pagamento.qr_code && <QRCodeSVG value={createdOrder.pagamento.qr_code} size={208} level="M" marginSize={4} className="mx-auto rounded-xl bg-white p-2" />}
                   {createdOrder.pagamento.qr_code_base64 && <img className="mx-auto h-52 w-52 rounded-xl bg-white p-2" src={`data:image/png;base64,${createdOrder.pagamento.qr_code_base64}`} alt="QR Code Pix do pedido" />}
@@ -1023,13 +1062,6 @@ export default function CardapioDigital({
                     <p role="alert" className="text-sm font-semibold leading-relaxed" style={{ color: "var(--km-alert-text)" }}>{paymentError} Volte à sacola para conferir.</p>
                   )}
                 </div>
-                {availablePayments.length > 0 ? (
-                  <p className="mt-2.5 border-t border-[var(--km-line-subtle)] pt-2 text-[11px] text-[var(--km-muted)]">
-                    Formas disponíveis neste pedido: {availablePayments.map((method) => PAYMENT_LABELS[method]).join(" · ")}
-                  </p>
-                ) : (
-                  <p className="mt-2.5 text-xs font-semibold leading-relaxed" style={{ color: "var(--km-alert-text)" }}>O restaurante ainda não informou as formas aceitas no cardápio.</p>
-                )}
               </section>
 
               {customerWhatsAppStatusEnabled && deliveryMethod !== "dine_in" && (
@@ -1078,39 +1110,34 @@ export default function CardapioDigital({
                 </section>
               )}
 
-              {/* Total em destaque */}
-              <section className="rounded-2xl border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] p-4 space-y-1.5 text-xs">
-                <div className="flex justify-between text-[var(--km-muted)]">
-                  <span>Subtotal</span>
-                  <span className="tabular-nums font-semibold text-[var(--km-ink-2)]">{formatPrice(subtotal)}</span>
-                </div>
-                {deliveryMethod === "delivery" && (
+              {(deliveryMethod === "delivery" || descontoCupom > 0 || descontoCashback > 0) && (
+                <section aria-label="Composição do total" className="rounded-2xl border border-[var(--km-line)] bg-[var(--km-card)] p-4 space-y-1.5 text-xs">
                   <div className="flex justify-between text-[var(--km-muted)]">
-                    <span>Entrega</span>
-                    <span className={`tabular-nums font-semibold ${deliveryFee === 0 ? "text-emerald-600 dark:text-emerald-400 font-bold" : "text-[var(--km-ink-2)]"}`}>
-                      {deliveryFee === 0 ? "Grátis" : formatPrice(deliveryFee)}
-                    </span>
+                    <span>Subtotal</span>
+                    <span className="tabular-nums font-semibold text-[var(--km-ink-2)]">{formatPrice(subtotal)}</span>
                   </div>
-                )}
-                {descontoCupom > 0 && (
-                  <div className="flex justify-between font-bold text-[var(--km-accent-text)]">
-                    <span>Cupom{cupomCodigo ? ` (${cupomCodigo.trim().toUpperCase()})` : ""}</span>
-                    <span className="tabular-nums">- {formatPrice(descontoCupom)}</span>
-                  </div>
-                )}
-                {descontoCashback > 0 && (
-                  <div className="flex justify-between font-bold text-[var(--km-accent-text)]">
-                    <span>Cashback</span>
-                    <span className="tabular-nums">- {formatPrice(descontoCashback)}</span>
-                  </div>
-                )}
-                <div className="flex items-baseline justify-between border-t border-[var(--km-accent-border)] pt-2.5">
-                  <span className="text-sm font-black text-[var(--km-ink)]">Total</span>
-                  <span className="font-display text-2xl font-black text-[var(--km-accent-text)] tabular-nums">
-                    {formatPrice(estimatedTotal)}
-                  </span>
-                </div>
-              </section>
+                  {deliveryMethod === "delivery" && (
+                    <div className="flex justify-between text-[var(--km-muted)]">
+                      <span>Entrega</span>
+                      <span className={`tabular-nums font-semibold ${deliveryFee === 0 ? "text-emerald-600 dark:text-emerald-400 font-bold" : "text-[var(--km-ink-2)]"}`}>
+                        {deliveryFee === 0 ? "Grátis" : formatPrice(deliveryFee)}
+                      </span>
+                    </div>
+                  )}
+                  {descontoCupom > 0 && (
+                    <div className="flex justify-between font-bold text-[var(--km-accent-text)]">
+                      <span>Cupom{cupomCodigo ? ` (${cupomCodigo.trim().toUpperCase()})` : ""}</span>
+                      <span className="tabular-nums">- {formatPrice(descontoCupom)}</span>
+                    </div>
+                  )}
+                  {descontoCashback > 0 && (
+                    <div className="flex justify-between font-bold text-[var(--km-accent-text)]">
+                      <span>Cashback</span>
+                      <span className="tabular-nums">- {formatPrice(descontoCashback)}</span>
+                    </div>
+                  )}
+                </section>
+              )}
             </div>
           )}
         </div>
@@ -1125,11 +1152,19 @@ export default function CardapioDigital({
                   try { await navigator.clipboard.writeText(supportCode); setSupportCopied(true); } catch { setSupportCopied(false); }
                 }} aria-label={`Copiar código de suporte ${supportCode}`}>{supportCopied ? `Copiado: ${supportCode}` : `Suporte: ${supportCode}`}</button>}
               </div></div>
-              {canCorrectSubmission && !requiresCartReview && <button type="button" onClick={onEditCart || onClose} className="mt-2 min-h-11 w-full rounded-full border border-rose-500/30 px-3 font-bold cursor-pointer">Voltar à sacola e corrigir</button>}
+              {canCorrectSubmission && !requiresCartReview && <button type="button" onClick={returnToCart} className="mt-2 min-h-11 w-full rounded-full border border-rose-500/30 px-3 font-bold cursor-pointer">Voltar à sacola e corrigir</button>}
             </div>}
+            {!requiresCartReview && (
+              <div className="mb-2 flex items-baseline justify-between">
+                <span className="text-sm font-bold text-[var(--km-ink)]">Total</span>
+                <span className="font-display text-xl font-black text-[var(--km-accent-text)] tabular-nums">
+                  {formatPrice(estimatedTotal)}
+                </span>
+              </div>
+            )}
             <button
               type="button"
-              onClick={requiresCartReview ? (onEditCart || onClose) : handlePlaceOrder}
+              onClick={requiresCartReview ? returnToCart : handlePlaceOrder}
               disabled={isSubmitting || cart.length === 0 || (!requiresCartReview && Boolean(paymentError || schedulePaymentError))}
               className="flex h-13 w-full items-center justify-center gap-2 rounded-full bg-[var(--km-accent)] px-5 text-xs font-black uppercase tracking-wider text-[var(--km-on-accent)] shadow-md transition hover:bg-[var(--km-accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[var(--km-raised)] disabled:text-[var(--km-muted)] cursor-pointer"
               id="btn-place-order-final"
@@ -1142,4 +1177,6 @@ export default function CardapioDigital({
       </div>
     </div>
   );
+
+  return typeof document === "undefined" ? dialog : createPortal(dialog, document.body);
 }

@@ -308,6 +308,17 @@ jobs:
           --project=desktop-1366
           --workers=4
 
+      - name: Run public checkout review at 390×844
+        if: steps.route.outputs.mode == 'full' || contains(steps.route.outputs.dev_specs, 'e2e/cardapio-checkout-rejection.spec.ts')
+        env:
+          KOMA_E2E_PORT: '4285'
+          KOMA_E2E_TALL_MOBILE: 'true'
+        run: >-
+          npm run test:e2e --
+          e2e/cardapio-checkout-rejection.spec.ts
+          --project=mobile-390-tall
+          --workers=4
+
       - name: Run checkout 360px + desktop smoke
         if: steps.route.outputs.checkout_360 == 'true'
         env:

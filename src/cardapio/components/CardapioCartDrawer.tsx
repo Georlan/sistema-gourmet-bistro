@@ -116,6 +116,7 @@ export interface CardapioCheckoutRequest {
 
 interface CardapioCartDrawerProps {
   cart: CartItem[];
+  isOpen?: boolean;
   restaurantId: string | number;
   restaurantAddress?: string;
   brandConfig?: BrandConfig;
@@ -151,6 +152,7 @@ const emptyAddress = (): DeliveryAddressDraft => ({ ...EMPTY_DELIVERY_ADDRESS })
 
 export default function CardapioCartDrawer({
   cart,
+  isOpen = true,
   restaurantId,
   restaurantAddress,
   brandConfig,
@@ -224,6 +226,18 @@ export default function CardapioCartDrawer({
   const [errorMessage, setErrorMessage] = useState("");
   const [invalidField, setInvalidField] = useState("");
   const [activeSection, setActiveSection] = useState("cart-items");
+  const cartTitleRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      const title = cartTitleRef.current;
+      if (title && !title.closest('#cart-drawer-container')?.contains(document.activeElement)) {
+        title.focus({ preventScroll: true });
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isOpen]);
 
   const clearValidation = (fieldId?: string) => {
     if (!fieldId || invalidField === fieldId) setInvalidField("");
@@ -602,7 +616,10 @@ export default function CardapioCartDrawer({
   }, [showDiscounts]);
 
   const currentStepIndex = visibleSteps.findIndex((s) => s.sectionId === activeSection);
-  const nextStep = currentStepIndex >= 0 && currentStepIndex < visibleSteps.length - 1 ? visibleSteps[currentStepIndex + 1] : null;
+  const hasDiscountToReview = Boolean(couponCode.trim()) || userCashbackBalance > 0;
+  const nextStep = currentStepIndex >= 0
+    ? visibleSteps.slice(currentStepIndex + 1).find(step => step.id !== "discounts" || hasDiscountToReview)
+    : null;
   const nextSection = nextStep ? nextStep.sectionId : null;
 
   const stepStatusMap = useMemo<Record<string, "done" | "pending" | "optional">>(() => {
@@ -907,7 +924,7 @@ export default function CardapioCartDrawer({
             <KomaBagAsset className="h-10 w-10 shrink-0" active={itemCount > 0} />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="font-display text-lg font-black tracking-tight text-[var(--km-ink)]">Sua sacola</h2>
+                <h2 ref={cartTitleRef} tabIndex={-1} className="font-display text-lg font-black tracking-tight text-[var(--km-ink)]">Sua sacola</h2>
                 {itemCount > 0 && (
                   <span className="rounded-full bg-[var(--km-accent-soft)] border border-[var(--km-accent-border)] px-2 py-0.5 text-[11px] font-black text-[var(--km-accent-text)] tabular-nums">
                     {itemCount}
@@ -951,7 +968,7 @@ export default function CardapioCartDrawer({
                       aria-expanded={isActive}
                       aria-controls={`${step.sectionId}-content`}
                       onClick={() => navigateToStep(step.sectionId)}
-                      className="group relative flex flex-col items-center gap-1.5 min-w-[52px] cursor-pointer focus:outline-none"
+                      className="group relative flex min-h-11 min-w-[52px] cursor-pointer flex-col items-center gap-1.5 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--km-focus)]"
                     >
                       <span
                         className={`relative grid h-9 w-9 place-items-center rounded-full border transition-all ${
@@ -1731,9 +1748,19 @@ export default function CardapioCartDrawer({
                   </button>
                 </h3>
                 <div id="cart-payment-methods-content" hidden={activeSection !== "cart-payment-methods"}>
-                <p className="mt-1.5 mb-3 text-xs leading-relaxed text-[var(--km-muted)]">{availablePayments.includes("pix") && "Pix libera o pedido após confirmação. "}{availablePayments.some(method => method !== "pix") && <>Presencial: pague {deliveryMethod === "delivery" ? "na entrega" : deliveryMethod === "dine_in" ? "no restaurante" : "na retirada"}.</>}</p>
-
-                <CardapioPaymentOptions available={availablePayments} selected={paymentDetail} onSelect={selectPayment} />
+                <CardapioPaymentOptions
+                  available={availablePayments}
+                  selected={paymentDetail}
+                  onSelect={selectPayment}
+                  fulfillment={deliveryMethod}
+                />
+                {paymentDetail === "pix" && (
+                  <p className="mt-2 text-xs leading-relaxed text-[var(--km-muted)]">
+                    {brandConfig?.pixDirect
+                      ? "O restaurante confere o Pix recebido."
+                      : "O pagamento é confirmado automaticamente após o Pix."}
+                  </p>
+                )}
 
                 {/* Troco Calculator for Dinheiro */}
                 {paymentDetail === "dinheiro" && (
@@ -1981,7 +2008,9 @@ export default function CardapioCartDrawer({
             {/* Footer Summary & Action */}
             <div className="shrink-0 border-t border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-4 pt-3 pb-3 sm:px-5 sm:pt-5 md:pb-5">
               <div className="space-y-1 text-xs">
-                <div className="flex justify-between text-[var(--km-muted)]"><span>Subtotal</span><span className="tabular-nums">{formatPrice(subtotal)}</span></div>
+                {(deliveryMethod === "delivery" || couponDiscount > 0 || cashbackDiscount > 0) && (
+                  <div className="flex justify-between text-[var(--km-muted)]"><span>Subtotal</span><span className="tabular-nums">{formatPrice(subtotal)}</span></div>
+                )}
                 {deliveryMethod === "delivery" && (
                   <div className="flex justify-between text-[var(--km-muted)]">
                     <span>Taxa de entrega</span>
