@@ -273,14 +273,15 @@ Após criar a loja via `/express`:
 
 No KÔMA, uma pizzaria completa com **múltiplos tamanhos**, **sabores com preços por tamanho**, **meio a meio (até 2 ou 3 sabores)**, **bordas recheadas** e **adicionais pagos** é montada sem hacks usando **Produtos por Tamanho** + **Grupos de Sabores (`meio_a_meio`) específicos por tamanho** + **Grupos de Borda/Adicionais**:
 
-> **Por quê?** Como o preço de um sabor costuma mudar conforme o tamanho (ex.: *Frango com Catupiry* custa R\$ 38 na Broto, R\$ 52 na Média, R\$ 64 na Grande), **cada tamanho é um `Produto` real** (`pizza-media`, `pizza-grande`, ou variantes via `/produto-familias`), ligado ao **seu próprio grupo `meio_a_meio`** com o preço daquele tamanho em cada sabor! Assim o cálculo `maior_preco` / `media` funciona exatamente como esperado tanto no Cardápio Público quanto no Caixa/PDV e na impressão.
+> **Por quê?** Como o preço de um sabor costuma mudar conforme o tamanho (ex.: *Frango com Catupiry* custa R\$ 38 na Broto, R\$ 52 na Média, R\$ 64 na Grande), **cada tamanho é um `Produto` real** (`pizza-media`, `pizza-grande`, ou variantes via `/produto-familias`), ligado ao **seu próprio grupo `meio_a_meio`** com o acréscimo de cada sabor em relação ao preço base do tamanho.
 
 ### Sequência exata de chamadas (após provisionar com `operation_profile: "pizzaria"`):
 
 **Passo 1 — Autenticar como admin da loja** → obter `admin_jwt` em `POST /auth/login`.
 
 **Passo 2 — Garantir categorias (`POST /produtos/importar` com `mode: "merge"`):**
-Importe os produtos-tamanho (`preco: 0.0` quando o valor vem 100% do sabor escolhido no grupo `meio_a_meio`, **ou** preço base + adicional dos sabores especiais) e as bebidas/sobremesas:
+Importe os produtos por tamanho e as bebidas/sobremesas. O pedido rejeita produto com base zero. Se a tabela do cliente traz **preços finais**, use o menor preço daquele tamanho como base e grave em cada sabor apenas `preco_final - preco_base`. Assim a regra `maior_preco` mantém o preço final, inclusive para o sabor mais barato com acréscimo zero. Aplique bordas e adicionais como acréscimos separados.
+
 ```json
 {
   "mode": "merge",
@@ -292,7 +293,7 @@ Importe os produtos-tamanho (`preco: 0.0` quando o valor vem 100% do sabor escol
     {
       "id": "pizza-media-6",
       "nome": "Pizza Média (6 fatias)",
-      "preco": 0.0,
+      "preco": 42.0,
       "categoria_id": "cat-pizzas",
       "descricao": "Até 2 sabores — prevalece o sabor de maior valor",
       "ativo": true
@@ -300,7 +301,7 @@ Importe os produtos-tamanho (`preco: 0.0` quando o valor vem 100% do sabor escol
     {
       "id": "pizza-grande-8",
       "nome": "Pizza Grande (8 fatias)",
-      "preco": 0.0,
+      "preco": 52.0,
       "categoria_id": "cat-pizzas",
       "descricao": "Até 2 sabores — prevalece o sabor de maior valor",
       "ativo": true
@@ -308,7 +309,7 @@ Importe os produtos-tamanho (`preco: 0.0` quando o valor vem 100% do sabor escol
     {
       "id": "pizza-familia-12",
       "nome": "Pizza Família (12 fatias)",
-      "preco": 0.0,
+      "preco": 62.0,
       "categoria_id": "cat-pizzas",
       "descricao": "Até 3 sabores — prevalece o sabor de maior valor",
       "ativo": true
@@ -335,15 +336,15 @@ Importe os produtos-tamanho (`preco: 0.0` quando o valor vem 100% do sabor escol
   "max_selecoes": 2,
   "produto_ids": ["pizza-media-6"],
   "opcoes": [
-    { "nome": "Calabresa", "preco_adicional": 44.0, "ativo": true },
-    { "nome": "Marguerita", "preco_adicional": 42.0, "ativo": true },
-    { "nome": "Frango com Catupiry", "preco_adicional": 48.0, "ativo": true },
-    { "nome": "Camarão com Cream Cheese", "preco_adicional": 58.0, "ativo": true }
+    { "nome": "Calabresa", "preco_adicional": 2.0, "ativo": true },
+    { "nome": "Marguerita", "preco_adicional": 0.0, "ativo": true },
+    { "nome": "Frango com Catupiry", "preco_adicional": 6.0, "ativo": true },
+    { "nome": "Camarão com Cream Cheese", "preco_adicional": 16.0, "ativo": true }
   ]
 }
 ```
 **Passo 4 — Criar grupo de sabores `meio_a_meio` da Pizza Grande (`POST /cardapio/modificadores/grupos`):**
-Mesmo formato, apontando `"produto_ids": ["pizza-grande-8"]`, `"min_selecoes": 1`, `"max_selecoes": 2` (ou `3` na Família) e com a tabela de preços da Grande/Família.
+Mesmo formato, apontando `"produto_ids": ["pizza-grande-8"]`, `"min_selecoes": 1`, `"max_selecoes": 2` (ou `3` na Família) e com os acréscimos calculados para a base daquele tamanho.
 
 **Passo 5 — Criar Borda Recheada e Adicionais Pagos aplicados à categoria inteira (`POST /cardapio/modificadores/grupos`):**
 ```json
@@ -362,6 +363,8 @@ Mesmo formato, apontando `"produto_ids": ["pizza-grande-8"]`, `"min_selecoes": 1
 }
 ```
 E outro grupo `"Adicionais na Pizza"` com `"tipo": "opcional"`, `"min_selecoes": 0`, `"max_selecoes": 5`, `"categoria_ids": ["cat-pizzas"]`.
+
+> Confira os limites com um pedido de homologação no backend. A mera presença de `min_selecoes` e `max_selecoes` no grupo retornado pela API não comprova a validação no pedido. Na Forno 27, vínculos genéricos de sabores, bordas e adicionais aceitaram seleções acima do máximo, embora a resposta do catálogo contivesse os limites configurados.
 
 **Passo 6 — Configurar horários, pagamento na entrega/presencial, modalidades e taxa de entrega:**
 1. `PUT /api/onboarding/operations` → `{ "order_types": ["consumo_local", "retirada", "delivery"] }`

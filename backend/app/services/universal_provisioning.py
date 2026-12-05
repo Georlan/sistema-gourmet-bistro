@@ -603,6 +603,12 @@ def provision_restaurant(
     password_hasher: Callable[[str], str] = get_password_hash,
 ) -> dict[str, Any]:
     """Provisiona atomicamente um tenant e seus artefatos iniciais em um único núcleo."""
+    if payload.qa_lab and not payload.defer_trial:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Laboratório QA exige manter o trial comercial adiado.",
+        )
+
     spec = _prepare_provisioning_spec(payload, dry_run=dry_run)
 
     if dry_run:
@@ -704,6 +710,7 @@ def provision_restaurant(
                         slug=resolved_slug,
                         plano=spec["plan"],
                         saas_status="active",
+                        account_type="test" if payload.qa_lab else "real",
                         endereco=spec["address"],
                         socials=format_socials_with_phone(spec["phone"]),
                         horarios_funcionamento=spec["operating_hours"] or None,
@@ -855,6 +862,7 @@ def provision_restaurant(
                         "mercado_pago": "disconnected",
                         "commercial_terms_status": payload.commercial_terms_status,
                         "qa_lab": bool(payload.qa_lab),
+                        "account_type": restaurante.account_type,
                         "categories_created": categories_created,
                         "products_created": products_created,
                     }
