@@ -53,6 +53,7 @@ from ..application.printing import (
     UniversalPrintingError,
 )
 from ..waiter_permissions import (
+    is_waiter,
     require_order_reader,
     require_salon_order_operator,
     require_waiter_permission,
@@ -1016,6 +1017,57 @@ def update_kds_items_ready(
     # Numeric metrics only: never put customer names, tokens or item IDs in logs.
     logger.info("kds_batch_ready count=%d changed=%s duration_ms=%.1f", len(ids), changed, (perf_counter() - started_at) * 1000)
     return KdsBatchReadyResponse(confirmed_ids=ids, already_ready_ids=already_ready, delivery_status=final_delivery_status)
+
+
+class ServeLaunchItemsRequest(BaseModel):
+    comanda_id: str = Field(min_length=1, max_length=128)
+    mesa_id: int = Field(gt=0)
+    item_ids: List[str] = Field(min_length=1, max_length=40)
+
+
+@router.put("/lancamentos/{launch_id}/servir")
+def serve_launch_items(
+    launch_id: str,
+    payload: ServeLaunchItemsRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    require_salon_order_operator(current_user, "servir itens do salão")
+    if not is_waiter(current_user):
+        ensure_permission(current_user, "pedidos:alterar_status")
+
+    rid = require_tenant_id()
+    ids = [item_id.strip() for item_id in payload.item_ids]
+    if any(not item_id for item_id in ids) or len(set(ids)) != len(ids):
+        raise HTTPException(status_code=422, detail="IDs de itens inválidos ou repetidos.")
+
+    check = db.query(Comanda).filter(
+        Comanda.restaurante_id == rid, Comanda.id == payload.comanda_id,
+    ).with_for_update().first()
+    if check is None:
+        raise HTTPException(status_code=404, detail="Comanda não encontrada.")
+    if (check.fechada or check.tipo != "Consumo no Local" or check.mesa_id != payload.mesa_id
+        or check.delivery_status in {"recusado", "finalizado"}):
+        raise HTTPException(status_code=409, detail="O atendimento mudou. Confira a mesa antes de servir.")
+
+    items = db.query(Item).filter(
+        Item.restaurante_id == rid, Item.comanda_id == check.id,
+        Item.lancamento_id == launch_id, Item.id.in_(ids),
+    ).order_by(Item.id).with_for_update().all()
+    if len(items) != len(ids) or any(item.status not in {"pronto", "entregue"} for item in items):
+        raise HTTPException(status_code=409, detail="O pedido mudou. Confira os itens prontos antes de servir.")
+
+    ready = [item for item in items if item.status == "pronto"]
+    for item in ready:
+        item.status = "entregue"
+    if ready:
+        manager.queue_committed_broadcast(
+            db,
+            {"event": "tables_updated", "detail": {"type": "item_status_updated", "comanda_id": check.id}},
+            rid,
+        )
+        db.commit()
+    return {"served_ids": ids}
 
 
 @router.put("/itens/{item_id}/status", response_model=ItemResponse)

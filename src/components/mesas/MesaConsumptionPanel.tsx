@@ -51,6 +51,8 @@ interface MesaConsumptionPanelProps {
   onMergeTables?: (sourceTableId: number, targetTableId: number) => void;
   onUnmergeTable?: (checkId: string) => void;
   onDeliverItem?: (checkId: string, itemId: string) => void;
+  servingLaunches?: ReadonlySet<string>;
+  onServeLaunch?: (launchId: string, checkId: string, tableId: number, itemIds: string[]) => Promise<void>;
   onCancelItem: (itemId: string) => void;
   onRepeatItem?: (item: OrderItem) => void;
   repeatProducts?: Product[];
@@ -79,7 +81,7 @@ export function MesaConsumptionPanel({
   table, orders, currentTime, activeRole, restauranteConfig, totalValue, customerSubtotals,
   canTransferTables, canTransferItems, isPrintingDirect, directPrintToast, confirmClear,
   setActiveTab, setTransferType, setSelectedOrderToPrint, setEditingItem,
-  onPrintPreview, onPrintValues, onCloseTable, onMergeTables, onUnmergeTable, onDeliverItem, onCancelItem,
+  onPrintPreview, onPrintValues, onCloseTable, onMergeTables, onUnmergeTable, onDeliverItem, onServeLaunch, servingLaunches, onCancelItem,
   onRepeatItem, repeatProducts = [], repeatCatalogReady = false,
   cardapio_ativo_id, cardapios_ativos_ids, isSubmitting = false,
 }: MesaConsumptionPanelProps) {
@@ -321,6 +323,12 @@ export function MesaConsumptionPanel({
                 const launchKey = orderState.lancamentoId || orderState.checkId;
                 const unpaidItems = order.itens.filter((item: any) => !item.pago && (!readyOnly || item.status === 'pronto'));
                 if (unpaidItems.length === 0) return null;
+                const readyIds = unpaidItems.filter(item => item.status === 'pronto').map(item => item.id);
+                const launchId = orderState.lancamentoId;
+                const servingKey = `${orderState.checkId}:${launchKey}`;
+                const serving = servingLaunches?.has(servingKey);
+                const canServeLaunch = onServeLaunch && activeRole === 'garcom'
+                  && order.tipo === 'Consumo no Local' && launchId && readyIds.length > 1 && readyIds.length <= 40;
 
                 return (
                 <div
@@ -359,6 +367,17 @@ export function MesaConsumptionPanel({
                       <span className="text-[10px] text-koma-subtle font-mono font-bold">
                         {formatBackendTime(order.itens.find(item => item.timestamp != null)?.timestamp ?? order.timestamp)}
                       </span>
+
+                      {canServeLaunch && (
+                        <button
+                          type="button"
+                          disabled={serving}
+                          className="min-h-11 rounded-xl bg-koma-raised border border-koma-border px-3 text-xs font-semibold text-koma-foreground disabled:opacity-60"
+                          onClick={() => void onServeLaunch(launchId, orderState.checkId, table.id, readyIds)}
+                        >
+                          {serving ? 'Servindo…' : `Servir ${readyIds.length} itens prontos`}
+                        </button>
+                      )}
 
                       {order.mesaOrigemId && onUnmergeTable && (
                         <button
@@ -477,6 +496,7 @@ export function MesaConsumptionPanel({
                               </span>
                               <button
                                 id={`deliver-item-btn-${item.id}`}
+                                disabled={serving}
                                 onClick={() => onDeliverItem?.(order.id, item.id)}
                                 className="min-h-[32px] px-3 py-1 bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-zinc-950 rounded-lg text-xs font-black uppercase tracking-wider transition-all shadow-xs cursor-pointer flex items-center justify-center"
                                 title="Marcar como entregue à mesa"

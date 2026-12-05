@@ -1502,6 +1502,35 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     }
   };
 
+  const handleServeLaunch = async (launchId: string, checkId: string, tableId: number, itemIds: string[]) => {
+    if (itemIds.some(id => inflightItemIdsRef.current.has(id))) return;
+    const requestScopeKey = operationalScopeKey;
+    itemIds.forEach(id => inflightItemIdsRef.current.add(id));
+    try {
+      const response = await operationalFetch(`${API_BASE_URL}/comandas/lancamentos/${encodeURIComponent(launchId)}/servir`, {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ comanda_id: checkId, mesa_id: tableId, item_ids: itemIds }),
+      });
+      if (requestScopeKey !== operationalScopeKeyRef.current) return;
+      if (!response.ok) {
+        const error = await response.json().catch(() => null);
+        showToast(error?.detail || 'Não foi possível servir os itens. Confira o pedido.', 'error');
+      } else {
+        handleOptimisticUpdateItemStatus(itemIds, 'entregue');
+      }
+      void fetchOrdersFromAPI();
+    } catch {
+      if (requestScopeKey !== operationalScopeKeyRef.current) return;
+      showToast('Falha de conexão ao servir os itens. Confira o pedido.', 'error');
+      void fetchOrdersFromAPI();
+    } finally {
+      if (requestScopeKey === operationalScopeKeyRef.current) {
+        itemIds.forEach(id => inflightItemIdsRef.current.delete(id));
+      }
+    }
+  };
+
   const handlePrintReceipt = async (mesaId: number, apenasValores: boolean = false) => {
     const url = `${API_BASE_URL}/mesas/${mesaId}/imprimir-recibo?apenas_valores=${apenasValores}`;
     const response = await fetch(url, {
@@ -2070,6 +2099,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
             onCloseTable={() => handleCloseTable(selectedTable.id)}
             onSettleCustomer={(customerName) => handleSettleCustomer(selectedTable.id, customerName)}
             onDeliverItem={handleDeliverItem}
+            onServeLaunch={handleServeLaunch}
             historicClients={selectedTableActiveClients}
             restaurantName={restaurantName}
             onClearTableOrders={() => handleClearTableOrders(selectedTable.id)}
