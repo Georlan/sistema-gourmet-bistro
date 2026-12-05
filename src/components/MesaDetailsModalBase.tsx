@@ -53,6 +53,7 @@ interface MesaDetailsModalProps {
   onCloseTable: () => void;
   onSettleCustomer?: (customerName: string) => void;
   onDeliverItem?: (orderId: string, itemId: string) => void;
+  onServeLaunch?: (launchId: string, checkId: string, tableId: number, itemIds: string[]) => Promise<void>;
   historicClients?: string[];
   restaurantName?: string;
   onClearTableOrders?: () => void;
@@ -107,6 +108,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
   onCloseTable,
   onSettleCustomer,
   onDeliverItem,
+  onServeLaunch,
   historicClients = [],
   restaurantName = RESTAURANT_CONFIG.nomePadrao,
   onClearTableOrders,
@@ -129,6 +131,20 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
   );
   const [readyOnly, setReadyOnly] = useState(initialReadyOnly);
   const showReadyOnly = readyOnly && activeRole === 'garcom' && restauranteConfig?.perm_garcom_status !== false;
+  const [servingLaunches, setServingLaunches] = useState<Set<string>>(() => new Set());
+  const serveLaunch: MesaDetailsModalProps['onServeLaunch'] = onServeLaunch && (async (launchId, checkId, tableId, itemIds) => {
+    const key = `${checkId}:${launchId}`;
+    setServingLaunches(current => new Set(current).add(key));
+    try {
+      await onServeLaunch(launchId, checkId, tableId, itemIds);
+    } finally {
+      setServingLaunches(current => {
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      });
+    }
+  });
   const [repeatConfiguration, setRepeatConfiguration] = useState<RepeatConfiguration | null>(null);
   const [showPrintPreview, setShowPrintPreview] = useState<boolean>(false);
   const [selectedOrderToPrint, setSelectedOrderToPrint] = useState<Order | null>(null);
@@ -417,6 +433,8 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
               onMergeTables={onMergeTables}
               onUnmergeTable={onUnmergeTable}
               onDeliverItem={onDeliverItem}
+              onServeLaunch={serveLaunch}
+              servingLaunches={servingLaunches}
               onCancelItem={onCancelItem}
               onRepeatItem={canRepeatItems ? handleRepeatItem : undefined}
               repeatProducts={liveProdutos}
