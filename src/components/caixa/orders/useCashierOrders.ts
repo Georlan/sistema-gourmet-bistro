@@ -1,6 +1,6 @@
 import { createPrintActionRequests, postOrderReprint } from '../../../utils/printActionRequest';
 import { createCoalescedRefresh } from '../../../utils/coalescedRefresh';
-import { confirmKdsBatch } from '../kitchen/confirmKdsBatch';
+import { confirmKdsBatch, KDS_READY_BATCH_LIMIT } from '../kitchen/confirmKdsBatch';
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 import { orderUpdateAffects } from '../../../utils/orderUpdate';
 import React, { useEffect, useRef, useState } from 'react';
@@ -57,6 +57,7 @@ export function useCashierOrders({
   // An ACK from a previous operator/tenant must not mutate the new snapshot.
   const kitchenAuthScopeRef = useRef(authHeaders.Authorization);
   kitchenAuthScopeRef.current = authHeaders.Authorization;
+  const tableReadyPendingRef = useRef(false);
 
   const [cancelConsumptionTarget, setCancelConsumptionTarget] = useState<{
     scope: 'order' | 'table' | 'digital';
@@ -1230,7 +1231,7 @@ export function useCashierOrders({
       return true;
     } catch (error) {
       console.error('KDS ticket confirmation failed', error);
-      showToast('Pedido não confirmado. Os itens permanecem em preparo.', 'error');
+      showToast('Não foi possível confirmar o preparo. Confira o lançamento antes de tentar de novo.', 'error');
       void onRefreshOrders();
       return false;
     }
@@ -1248,20 +1249,18 @@ export function useCashierOrders({
   };
 
   const handleMarkTableItemsReady = async (order: CashierTableCard['order']) => {
-    if (isLoading) return;
+    if (isLoading || tableReadyPendingRef.current) return;
     const ids = deriveProductionState(order.itens).preparingItems.map((item) => item.id);
-    if (onOptimisticUpdateItemStatus && ids.length > 0) onOptimisticUpdateItemStatus(ids, 'pronto');
+    if (!ids.length) return;
+    tableReadyPendingRef.current = true;
     setIsLoading(true);
     try {
-      await Promise.all(ids.map(async (id) => {
-        const response = await fetch(`${apiBaseUrl}/comandas/itens/${id}/status?status=pronto`, { method: 'PUT', headers: authHeaders });
-        if (!response.ok) throw new Error(`Falha ao atualizar item (${response.status})`);
-      }));
-    } catch (err) {
-      console.error(err);
-      showToast('Não foi possível atualizar todos os itens. Confira o pedido e tente novamente.', 'error');
-      void onRefreshOrders();
+      for (let offset = 0; offset < ids.length; offset += KDS_READY_BATCH_LIMIT) {
+        const confirmed = await handleConfirmTicketReady(ids.slice(offset, offset + KDS_READY_BATCH_LIMIT));
+        if (!confirmed) break;
+      }
     } finally {
+      tableReadyPendingRef.current = false;
       setIsLoading(false);
     }
   };

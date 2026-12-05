@@ -1,3 +1,5 @@
+export const KDS_READY_BATCH_LIMIT = 40;
+
 export interface ConfirmKdsBatchArgs {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
@@ -8,7 +10,7 @@ export interface ConfirmKdsBatchArgs {
  * The backend enforces same-tenant, same-check, same-launch and atomic status.
  */
 export async function confirmKdsBatch({ apiBaseUrl, authHeaders, itemIds }: ConfirmKdsBatchArgs): Promise<string[]> {
-  if (!itemIds.length || itemIds.length > 40 || new Set(itemIds).size !== itemIds.length) {
+  if (!itemIds.length || itemIds.length > KDS_READY_BATCH_LIMIT || new Set(itemIds).size !== itemIds.length) {
     throw new Error('Seleção de itens inválida.');
   }
   const response = await fetch(`${apiBaseUrl}/comandas/kds/itens/prontos`, {
