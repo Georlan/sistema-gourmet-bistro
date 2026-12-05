@@ -3,6 +3,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from typing import Any, List, Literal, Optional, Union
 from datetime import datetime
 import uuid
+from .application.orders.checkout_review import CheckoutReview
 from .services.operational_modes import normalize_active_order_types
 
 # ----------------- AUTHENTICATION -----------------
@@ -1122,6 +1123,7 @@ class CardapioPublicProductResponse(BaseModel):
     familia_imagem: Optional[str] = None
     variacao_rotulo: Optional[str] = None
     marmitaria: bool = False
+    revisao_checkout: str | None = None
     id: str
     nome: str
     descricao: str = ""
@@ -1143,6 +1145,7 @@ class CardapioPublicResponse(BaseModel):
     produtos_promocionais: List[CardapioPublicProductResponse] = Field(default_factory=list)
     promocoes: List[dict] = Field(default_factory=list)
     promocao_composicao_explicita: bool = False
+    revisao_checkout_versao: Literal[1] | None = None
     modo_homologacao_qa: bool = False
 
 
@@ -1340,6 +1343,7 @@ class CardapioPedidoCreate(BaseModel):
     tipo_pedido: Literal["delivery", "retirada", "consumo_local"] = "delivery"
     idempotency_key: Optional[str] = Field(default=None, max_length=128)
     total_esperado_centavos: Optional[int] = Field(default=None, strict=True, ge=0)
+    revisao_checkout: CheckoutReview | None = None
 
     @field_validator("cliente_nome")
     @classmethod

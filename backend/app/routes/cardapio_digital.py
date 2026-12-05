@@ -27,6 +27,8 @@ from ..promotions import (
     normalize_promotion_type,
     promotion_status,
 )
+from ..application.orders.checkout_review import modifier_group_terms, product_review, promotion_review
+from ..application.orders.pricing_loader import effective_product_price
 from ..catalog_addons import effective_modifier_payloads_by_product
 from ..services.catalog_family_metadata import family_metadata_for_products
 from ..marmitaria_catalog import enabled as marmitaria_enabled, size_category
@@ -448,6 +450,13 @@ def _public_product_payload(
     *, marmitaria: bool = False, family_metadata: dict | None = None,
 ) -> dict:
     promo_price = getattr(product, "preco_promocional", None)
+    group_terms = [
+        modifier_group_terms(
+            group["id"], group["tipo"], group["min_selecoes"], group["max_selecoes"],
+            group.get("modo_selecao"), group.get("regra_preco_meio_a_meio"),
+        )
+        for group in modifier_groups or ()
+    ]
     return {
         "id": product.id,
         "nome": product.nome,
@@ -461,6 +470,9 @@ def _public_product_payload(
         "categoria_id": product.categoria_id,
         "cardapio_id": product.cardapio_id,
         "grupos_modificadores": modifier_groups or [],
+        "revisao_checkout": product_review(
+            product.restaurante_id, product.id, effective_product_price(product), group_terms,
+        ),
         "marmitaria": marmitaria,
         "ordem_exibicao": product.ordem_exibicao,
         "familia_id": product.familia_id,
@@ -689,7 +701,10 @@ def obter_cardapio_publico(
                     family_metadata=family_metadata.get(str(product.id)),
                 ) for product in exclusive_parts
             ],
-            "promocoes": active_offers,
+            "promocoes": [
+                {**offer, "revisao_checkout": promotion_review(rest_id, offer)} for offer in active_offers
+            ],
+            "revisao_checkout_versao": 1,
             "promocao_composicao_explicita": True,
             "modo_homologacao_qa": qa_mode_active,
         }

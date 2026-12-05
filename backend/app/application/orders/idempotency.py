@@ -124,6 +124,7 @@ def build_order_intent_canonical_dict(
     promocao_id: Optional[str] = None,
     promocao_preco_esperado: Optional[object] = None,
     promocao_item_indices: Optional[Sequence[int]] = None,
+    checkout_review: Optional[dict] = None,
 ) -> dict[str, Any]:
     """Monta a representação canônica da intenção do pedido público."""
     normalized_modalidade = str(tipo_pedido or "").strip().lower()
@@ -200,6 +201,8 @@ def build_order_intent_canonical_dict(
         canonical["promocao_preco_esperado"] = _normalize_monetary_amount(promocao_preco_esperado)
     if promocao_item_indices is not None:
         canonical["promocao_item_indices"] = list(promocao_item_indices)
+    if checkout_review is not None:
+        canonical["revisao_checkout"] = checkout_review
     return canonical
 
 
@@ -223,6 +226,7 @@ def compute_order_intent_fingerprint(
     promocao_id: Optional[str] = None,
     promocao_preco_esperado: Optional[object] = None,
     promocao_item_indices: Optional[Sequence[int]] = None,
+    checkout_review: Optional[dict] = None,
     version: int = CURRENT_FINGERPRINT_VERSION,
 ) -> OrderIntentFingerprint:
     """Calcula o fingerprint SHA-256 determinístico para uma intenção de pedido."""
@@ -245,6 +249,7 @@ def compute_order_intent_fingerprint(
         promocao_id=promocao_id,
         promocao_preco_esperado=promocao_preco_esperado,
         promocao_item_indices=promocao_item_indices,
+        checkout_review=checkout_review,
     )
     canonical_json = json.dumps(
         canonical_dict,
@@ -265,6 +270,7 @@ def compute_fingerprint_for_public_payload(
     *,
     scheduled_for: Optional[datetime.datetime | str] = None,
     version: int = CURRENT_FINGERPRINT_VERSION,
+    checkout_customer_id: str | None = None,
 ) -> OrderIntentFingerprint:
     """Calcula fingerprint a partir do schema de entrada CardapioPedidoCreate / Agendavel."""
     target_schedule = (
@@ -272,6 +278,7 @@ def compute_fingerprint_for_public_payload(
         if scheduled_for is not None
         else getattr(payload, "scheduled_for", None)
     )
+    review = getattr(payload, "revisao_checkout", None)
     return compute_order_intent_fingerprint(
         restaurante_id=payload.restaurante_id,
         tipo_pedido=payload.tipo_pedido,
@@ -291,5 +298,6 @@ def compute_fingerprint_for_public_payload(
         promocao_id=getattr(payload, "promocao_id", None),
         promocao_preco_esperado=getattr(payload, "promocao_preco_esperado", None),
         promocao_item_indices=getattr(payload, "promocao_item_indices", None),
+        checkout_review=(review.canonical() | {"customer_id": checkout_customer_id}) if review is not None else None,
         version=version,
     )

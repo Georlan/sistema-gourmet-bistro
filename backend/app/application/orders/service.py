@@ -83,6 +83,9 @@ from ...services.delivery_fee_policy import (
     resolve_distance_delivery_fee,
     validate_delivery_fee,
 )
+from .checkout_review import (
+    CheckoutReviewChanged, assert_review_amounts, check_review_lines, promotion_review,
+)
 from .commands import (
     AcceptOrderCommand,
     CancelOrderCommand,
@@ -484,6 +487,7 @@ class OrderApplicationService:
             cliente_telefone=None if is_qa_order else clean_phone,
             cliente_id=None if is_qa_order else (str(cmd.customer.customer_id) if cmd.customer and cmd.customer.customer_id else None),
             usar_cashback=False if is_qa_order else (cmd.usar_cashback or cmd.cashback_discount > Decimal("0.00")),
+            include_checkout_revision=cmd.checkout_review is not None,
         )
 
         # O mínimo depende do preço efetivo da oferta, que pode ser maior ou
@@ -492,6 +496,17 @@ class OrderApplicationService:
             replace(val_context, minimum_delivery_subtotal=Decimal("0.00"))
             if (cmd.promotion_id or cmd.external_pricing is not None) else val_context
         )
+        review = cmd.checkout_review
+        affected = []
+        if review is not None:
+            if len(review.linhas) != len(validated_input.items) or bool(review.promocao) != bool(cmd.promotion_id):
+                raise CheckoutReviewChanged("composicao")
+            affected = check_review_lines(review, validated_input, val_context)
+            if not is_qa_order and cmd.coupon_code and (
+                validated_input.coupon is None or not validated_input.coupon.is_eligible
+            ):
+                raise CheckoutReviewChanged("cupom")
+
         if cmd.external_pricing is not None:
             validated_input = _apply_external_pricing_to_validated(validated_input, cmd.items)
         # O servidor impede venda avulsa mesmo via payload manual ou outro canal.
@@ -501,6 +516,8 @@ class OrderApplicationService:
             if vp.is_promotion_exclusive
         }
         if exclusive_ids and not cmd.promotion_id:
+            if review is not None:
+                raise CheckoutReviewChanged("promocao")
             raise OrderValidationError("Este item está disponível somente dentro de uma promoção.")
         if cmd.promotion_item_indices is not None and not cmd.promotion_id:
             raise OrderValidationError("Composição de promoção sem promoção selecionada.")
@@ -514,17 +531,26 @@ class OrderApplicationService:
             promotion = next((entry for entry in (promotion_config.promocoes or [])
                               if entry.get("id") == cmd.promotion_id), None) if promotion_config else None
             if promotion is None:
+                if review is not None:
+                    raise CheckoutReviewChanged("promocao")
                 raise OrderValidationError("Promoção inexistente neste restaurante.")
             if cmd.coupon_code or cmd.usar_cashback or cmd.cashback_discount > Decimal("0.00"):
                 raise OrderValidationError("Não é possível combinar promoção com cupom ou cashback.")
-            validate_exclusive_promotion_parts(
-                exclusive_ids, promotion, validated_input, item_indices=cmd.promotion_item_indices,
-            )
-            validated_input = apply_promotion_to_validated(
-                validated_input, promotion, exclusive_ids=exclusive_ids,
-                expected_price=cmd.expected_promotion_price,
-                item_indices=cmd.promotion_item_indices,
-            )
+            try:
+                if review is not None and review.promocao != promotion_review(cmd.restaurant_id, promotion):
+                    raise CheckoutReviewChanged("promocao")
+                validate_exclusive_promotion_parts(
+                    exclusive_ids, promotion, validated_input, item_indices=cmd.promotion_item_indices,
+                )
+                validated_input = apply_promotion_to_validated(
+                    validated_input, promotion, exclusive_ids=exclusive_ids,
+                    expected_price=cmd.expected_promotion_price,
+                    item_indices=cmd.promotion_item_indices,
+                )
+            except (OrderValidationError, KeyError, TypeError, ValueError) as err:
+                if review is not None:
+                    raise CheckoutReviewChanged("promocao") from err
+                raise
 
         # 3. Cotação Financeira Pura
         from ...domain.orders.pricing import ModifierPricingInput as _ModifierPricingInput, resolve_modifiers_pricing
@@ -575,6 +601,10 @@ class OrderApplicationService:
             service_tax_rate=Decimal("0.00"),
         )
         quote = OrderPricingService.calculate_quote(pricing_context)
+        if review is not None:
+            # Persist the same materialized quote that passed review. No price
+            # reload is permitted after this point (including during a catalog edit).
+            assert_review_amounts(review, quote, affected)
 
         # 4. Operador / Garçom para FKs
         garcom_id = cmd.operator_user_id
@@ -797,6 +827,10 @@ class OrderApplicationService:
                 )
             if cmd.external_pricing.customer_total is None or quote.total != cmd.external_pricing.customer_total:
                 raise OrderValidationError("O total calculado diverge do total informado pelo canal externo.")
+
+        if review is not None:
+            # Coupon consumption can recompose the quote after the first check.
+            assert_review_amounts(review, quote)
 
         if cmd.expected_total_cents is not None:
             current_total_cents = int(quote.total * 100)
