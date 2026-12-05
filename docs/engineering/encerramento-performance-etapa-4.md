@@ -53,6 +53,18 @@ Um próximo PR pode enviar uma revisão versionada da seleção, validada no mes
 | Mesma correção, 25 ms, pool 4 | 114/180 | 2,41 | 34,19 s | 71 |
 | Mesma correção, 25 ms, pool 8 | 180/180 | 6,55 | 12,37 s | 0 |
 
+A série adicional com atraso de 5 ms e pool 4 executou primeiro 1/10/100 e depois 25/50, sem reiniciar entre os estágios. Os resultados de 100 se mantiveram abaixo da meta mesmo com atraso baixo. Escalas de 25 e 50 foram observadas com concorrências diferentes, conforme a matriz.
+
+| Tenants | Concorrência | Sucesso | HTTP 500 | Sem resposta | RPS | p95 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 8 | 24/24 | 0 | 0 | 10,64 | 1,22 s |
+| 10 | 24 | 60/60 | 0 | 0 | 12,03 | 3,03 s |
+| 25 | 24 | 50/50 | 0 | 0 | 7,51 | 4,71 s |
+| 50 | 50 | 81/100 | 19 | 0 | 4,31 | 18,51 s |
+| 100 | 50 | 128/180 | 51 | 1 | 3,29 | 30,08 s |
+
+Na série estendida, a base ocupou cerca de 24 MB. O processo que executa API e harness usou 37,58 segundos de CPU no agregado. A métrica de pico RSS também captura dependências e variações do host. Não equivale ao consumo de RAM no Railway.
+
 A 25 ms com pool 4, 1 e 10 tenants passaram com 24/24 e 60/60 depois da correção. Com 100, a saturação persistiu. O teste com pool 8 eliminou as falhas observadas nesse ensaio, mas manteve p95 elevado. As contagens de espera do pool podem superar o número de requisições que falharam. A métrica histórica de 5xx no harness também agrupava falha do cliente. A nova saída separa HTTP 500, outros 5xx e chamadas sem resposta, além de tempo de CPU total do processo da API e do harness. RSS não é memória cobrável em produção.
 
 ## Advisors e FinOps
