@@ -110,7 +110,8 @@ test('cardápio online usa um painel, preserva rascunho e repete publicação ap
   await expect(page.getByText('Publicação indisponível no teste', { exact: true })).toBeVisible();
   await expect(name).toHaveValue('Nome atualizado');
   await page.getByRole('button', { name: 'Salvar e publicar', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Tudo salvo', exact: true })).toBeDisabled();
+  await expect(page.getByText('Cardápio atualizado e publicado.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Salvar e publicar', exact: true })).toHaveCount(0);
   expect(writes).toHaveLength(2);
   expect(writes[1]).toEqual(writes[0]);
   expect(writes[0].nome).toBe('Nome atualizado');
@@ -120,18 +121,17 @@ test('cardápio online usa um painel, preserva rascunho e repete publicação ap
 
 test('cardápio online não permite sobrescrever configuração quando a leitura falha', async ({ page }) => {
   await setup(page);
-  let failuresRemaining = mountReads;
+  let canRead = false;
+  const writes: string[] = [];
   await page.route('**/api/cardapio-digital/config', async route => {
-    if (route.request().method() !== 'GET') {
-      await route.fulfill({ status: 500, json: { detail: 'gravação não deveria ocorrer' } });
-      return;
+    const method = route.request().method();
+    if (method !== 'GET') {
+      writes.push(method);
+      return route.fulfill({ status: 500, json: { detail: 'gravação não deveria ocorrer' } });
     }
-    if (failuresRemaining > 0) {
-      failuresRemaining -= 1;
-      await route.fulfill({ status: 503, json: { detail: 'Failed to fetch' } });
-      return;
-    }
-    await route.fulfill({ json: profile });
+    return route.fulfill(canRead
+      ? { json: profile }
+      : { status: 503, json: { detail: 'Failed to fetch' } });
   });
 
   await open(page);
@@ -141,34 +141,37 @@ test('cardápio online não permite sobrescrever configuração quando a leitura
   await expect(page.getByPlaceholder('Ex.: Pizzeria Bella Italia')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Salvar e publicar', exact: true })).toHaveCount(0);
 
+  canRead = true;
   await page.getByRole('button', { name: 'Tentar novamente', exact: true }).click();
-  await expect(page.getByPlaceholder('Ex.: Pizzeria Bella Italia')).toHaveValue(profile.nome);
-  await expect(page.getByRole('button', { name: 'Tudo salvo', exact: true })).toBeDisabled();
-  await expect(page.getByText('Cardápio pronto para receber pedidos', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Loja e aparência', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Nome público do restaurante')).toHaveValue(profile.nome);
+  await expect(page.getByRole('button', { name: 'Salvar e publicar', exact: true })).toHaveCount(0);
+  expect(writes).toEqual([]);
 });
 
 test('upload único valida arquivo e mantém logo e banner independentes', async ({ page }) => {
   await setup(page);
   await page.route('**/api/cardapio-digital/config', route => route.fulfill({ json: profile }));
   const writes: { path: string; method: string; contentType: string }[] = [];
+  const testPng = 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFUlEQVR4nGOUrM38z4AEmBjQAGEBAIKCAga4/KRfAAAAAElFTkSuQmCC';
   await page.route('**/api/cardapio-digital/assets/*', async route => {
     const path = new URL(route.request().url()).pathname;
     writes.push({ path, method: route.request().method(), contentType: route.request().headers()['content-type'] || '' });
-    const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aObkAAAAASUVORK5CYII=';
-    await route.fulfill({ json: { logo_url: image, banner_url: image } });
+    const field = path.endsWith('/logo') ? 'logo_url' : 'banner_url';
+    await route.fulfill({ json: { [field]: `data:image/png;base64,${testPng}` } });
   });
   await open(page);
   await navigate(page, 'Cardápio online');
-  await page.getByRole('button', { name: /^Marca/ }).click();
+  await expect(page.getByRole('heading', { name: 'Marca e aparência', exact: true })).toBeVisible();
   const inputs = page.locator('input[type=file]');
   await expect(inputs).toHaveCount(2);
   await inputs.nth(0).setInputFiles({ name: 'invalido.txt', mimeType: 'text/plain', buffer: Buffer.from('teste') });
   await expect(page.getByText('Use PNG, JPG ou WEBP.', { exact: true })).toBeVisible();
-  await inputs.nth(0).setInputFiles({ name: 'grande.png', mimeType: 'image/png', buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
-  await expect(page.getByText('A imagem deve ter no máximo 5 MB.', { exact: true })).toBeVisible();
+  await inputs.nth(0).setInputFiles({ name: 'grande.png', mimeType: 'image/png', buffer: Buffer.alloc(20 * 1024 * 1024 + 1) });
+  await expect(page.getByText('A imagem deve ter no máximo 20 MB.', { exact: true })).toBeVisible();
   expect(writes).toHaveLength(0);
   for (const index of [0, 1]) {
-    await inputs.nth(index).setInputFiles({ name: 'imagem.png', mimeType: 'image/png', buffer: Buffer.from('fixture-upload') });
+    await inputs.nth(index).setInputFiles({ name: 'imagem.png', mimeType: 'image/png', buffer: Buffer.from(testPng, 'base64') });
     await expect(page.getByText('Imagem atualizada e publicada.', { exact: true })).toHaveCount(index + 1);
   }
   expect(writes.map(write => write.path)).toEqual(['/api/cardapio-digital/assets/logo', '/api/cardapio-digital/assets/banner']);
@@ -200,27 +203,38 @@ test('catálogo administrativo e venda usam o mesmo snapshot sem GET ao trocar d
   expect(reads).toBe(before + 1);
 });
 
-test('resposta antiga do catálogo não substitui refresh mais recente', async ({ page }) => {
+test('catálogo aplica a atualização enfileirada depois da leitura em andamento', async ({ page }) => {
   await setup(page);
   await open(page);
   await navigate(page, 'Cardápio');
-  await expect(page.getByText('Risoto da casa', { exact: true })).toBeVisible();
+  const initialProduct = page.getByText('Risoto da casa', { exact: true });
+  await expect(initialProduct).toBeVisible();
+
   let reads = 0;
-  let release!: () => void;
-  const pending = new Promise<void>(resolve => { release = resolve; });
+  let releaseFirstRead!: () => void;
+  const pending = new Promise<void>(resolve => { releaseFirstRead = resolve; });
   await page.route('**/produtos/catalogo', async route => {
     const index = ++reads;
     if (index === 1) await pending;
     await route.fulfill({ json: catalog(index === 1 ? 'Resposta antiga' : 'Resposta atual') });
   });
-  await page.evaluate(() => window.dispatchEvent(new Event('koma-sync-all')));
-  await expect.poll(() => reads).toBe(1);
-  await page.evaluate(() => window.dispatchEvent(new Event('koma-sync-all')));
-  await expect(page.getByText('Resposta atual', { exact: true })).toBeVisible();
-  release();
-  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event('koma-sync-all')));
+    await expect.poll(() => reads).toBe(1);
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event('koma-sync-all'));
+      window.dispatchEvent(new Event('koma-sync-all'));
+    });
+    await expect(initialProduct).toBeVisible();
+    expect(reads).toBe(1);
+  } finally {
+    releaseFirstRead();
+  }
+
   await expect(page.getByText('Resposta atual', { exact: true })).toBeVisible();
   await expect(page.getByText('Resposta antiga', { exact: true })).toHaveCount(0);
+  expect(reads).toBe(2);
 });
 
 test('401 antigo não encerra nova sessão, mas 401 da sessão atual retorna ao login', async ({ page }) => {
@@ -279,7 +293,7 @@ test('estoque lê somente recursos da aba e mantém histórico completo', async 
   await expect(page.getByText('Distribuidora E2E', { exact: true }).first()).toBeVisible();
   expect(reads.sort()).toEqual(['/estoque/distribuidores', '/estoque/insumos']);
   reads.length = 0;
-  await cashierSubnavButton(page, 'Histórico').click();
+  await cashierSubnavButton(page, 'Compras').click();
   await expect(page.getByText('Distribuidora E2E · NF-900', { exact: true })).toBeVisible();
   expect(reads.sort()).toEqual(['/estoque/distribuidores', '/estoque/entradas', '/estoque/insumos', '/estoque/movimentacoes', '/estoque/notas']);
 });
@@ -294,20 +308,28 @@ test('permissões compartilham definição sem habilitar integrações pendentes
   });
   await open(page);
   await navigate(page, 'Configurações');
-  await page.getByRole('button', { name: 'App do Garçom', exact: true }).click();
-  await expect(page.getByRole('checkbox')).toHaveCount(7);
-  await expect(page.getByRole('checkbox').and(page.locator(':disabled'))).toHaveCount(2);
-  const delivery = page.getByRole('checkbox', { name: 'Permitir que garçom faça lançamentos de pedidos de delivery', exact: true });
+  await cashierSubnavButton(page, 'Atendimento').click();
+  await page.locator('summary').filter({ hasText: 'App do Garçom — permissões' }).click();
+  const permissions = page.getByRole('region', { name: 'Permissões da equipe' });
+  const stages = permissions.getByRole('navigation');
+  const future = permissions.getByRole('region', { name: 'Ainda não disponível' });
+  await expect(permissions.getByRole('checkbox')).toHaveCount(5);
+  await expect(future.getByText('Abrir mesa sem lançar itens', { exact: true })).toBeVisible();
+  await expect(future.getByRole('checkbox')).toHaveCount(0);
+
+  const delivery = permissions.getByRole('checkbox', { name: 'Criar pedidos de delivery', exact: true });
   await expect(delivery).toBeChecked();
-  // The accessible input is visually hidden; its visible label is the actual pointer target.
-  await delivery.locator('..').click();
+  await delivery.press('Space');
   await expect(page.getByText('Permissão não salva no teste', { exact: true })).toBeVisible();
   await expect(delivery).toBeChecked();
   expect(writes).toEqual([{ perm_garcom_delivery: false }]);
-  await page.getByRole('button', { name: '2. Fechamento de Conta', exact: true }).click();
-  await expect(page.getByRole('checkbox')).toHaveCount(3);
-  await expect(page.getByRole('checkbox').and(page.locator(':disabled'))).toHaveCount(2);
-  await page.getByRole('button', { name: '3. Atendimento', exact: true }).click();
-  await expect(page.getByRole('checkbox')).toHaveCount(5);
-  await expect(page.getByRole('checkbox').and(page.locator(':disabled'))).toHaveCount(3);
+
+  await stages.getByRole('button', { name: /^Fechamento/ }).click();
+  await expect(permissions.getByRole('checkbox')).toHaveCount(1);
+  await expect(future.getByText('Aplicar desconto', { exact: true })).toBeVisible();
+  await expect(future.getByRole('checkbox')).toHaveCount(0);
+  await stages.getByRole('button', { name: /^Atendimento/ }).click();
+  await expect(permissions.getByRole('checkbox')).toHaveCount(2);
+  await expect(future.getByText('Receber chamado do cliente', { exact: true })).toBeVisible();
+  await expect(future.getByRole('checkbox')).toHaveCount(0);
 });

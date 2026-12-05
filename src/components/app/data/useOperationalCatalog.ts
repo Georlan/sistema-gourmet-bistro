@@ -19,21 +19,20 @@ export const createCatalogRefreshCoalescer = (
   let pendingFollowUpTask: (() => Promise<boolean>) | null = null;
   let lastCompletedAt = 0;
 
-  const startExecution = (scope: string, task: () => Promise<boolean>): Promise<void> => {
-    const execution = (async () => {
+  const startExecution = (task: () => Promise<boolean>): Promise<void> => {
+    const execution: Promise<void> = (async () => {
       const succeeded = await task();
-      if (succeeded && activeScope === scope) {
+      if (succeeded && inFlight === execution) {
         lastCompletedAt = now();
       }
     })().finally(() => {
-      if (inFlight === execution) {
-        inFlight = null;
-      }
+      // A leitura pode terminar depois de uma troca de sessão ou de um reset.
+      if (inFlight !== execution) return;
+      inFlight = null;
       const nextTask = pendingFollowUpTask;
       pendingFollowUpTask = null;
-      if (nextTask && activeScope === scope) {
-        void startExecution(scope, nextTask);
-      }
+      // Quem aguarda a atualização também espera pela leitura enfileirada.
+      if (nextTask) return startExecution(nextTask);
     });
 
     inFlight = execution;
@@ -65,7 +64,7 @@ export const createCatalogRefreshCoalescer = (
         return Promise.resolve();
       }
 
-      return startExecution(scope, task);
+      return startExecution(task);
     },
     reset() {
       activeScope = null;

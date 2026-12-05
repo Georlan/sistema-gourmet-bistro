@@ -272,6 +272,66 @@ test('useOperationalCatalog coalesces rapid WS/background refreshes within 500ms
   assert.equal(fetchCount, 6);
 });
 
+test('catalog refresh callers wait for the single queued follow-up', async () => {
+  const coalescer = createCatalogRefreshCoalescer();
+  let finishFirst!: (result: boolean) => void;
+  const firstResponse = new Promise<boolean>(resolve => { finishFirst = resolve; });
+  let finishFollowUp!: (result: boolean) => void;
+  const followUpResponse = new Promise<boolean>(resolve => { finishFollowUp = resolve; });
+  const reads: string[] = [];
+
+  const first = coalescer.run('caixa:current', () => {
+    reads.push('first');
+    return firstResponse;
+  });
+  const queued = coalescer.run('caixa:current', async () => {
+    reads.push('intermediate');
+    return true;
+  });
+  const latest = coalescer.run('caixa:current', () => {
+    reads.push('latest');
+    return followUpResponse;
+  });
+  let completed = false;
+  const all = Promise.all([first, queued, latest]).then(() => { completed = true; });
+
+  assert.deepEqual(reads, ['first']);
+  finishFirst(true);
+  try {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(reads, ['first', 'latest']);
+    assert.equal(completed, false, 'the pending read must finish before refresh callers are released');
+  } finally {
+    finishFollowUp(true);
+  }
+
+  await all;
+  assert.equal(completed, true);
+});
+
+test('an old catalog request cannot discard a new session’s queued refresh', async () => {
+  const coalescer = createCatalogRefreshCoalescer();
+  let finishOld!: (result: boolean) => void;
+  const oldResponse = new Promise<boolean>(resolve => { finishOld = resolve; });
+  let finishNew!: (result: boolean) => void;
+  const newResponse = new Promise<boolean>(resolve => { finishNew = resolve; });
+
+  const old = coalescer.run('caixa:old', () => oldResponse);
+  const current = coalescer.run('caixa:current', () => newResponse);
+  let followUpReads = 0;
+  const queued = coalescer.run('caixa:current', async () => {
+    followUpReads += 1;
+    return true;
+  });
+
+  finishOld(true);
+  await old;
+  assert.equal(followUpReads, 0);
+  finishNew(true);
+  await Promise.all([current, queued]);
+  assert.equal(followUpReads, 1);
+});
+
 test('OnlineMenuDeliverySettings uses shared caixaConfigClient and removes micro-typography', () => {
   const source = readFileSync(
     new URL('../src/components/caixa/online-menu/OnlineMenuDeliverySettings.tsx', import.meta.url),
