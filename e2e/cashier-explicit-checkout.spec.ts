@@ -110,6 +110,9 @@ test('recebimento da mesa contém o foco e permite voltar com Escape', async ({ 
   const close = dialog.getByRole('button', { name: /Fechar/ });
   const submit = dialog.getByRole('button', { name: /Receber saldo total/ });
   await expect(dialog).toBeFocused();
+  const closeBounds = await close.boundingBox();
+  expect(closeBounds?.width).toBeGreaterThanOrEqual(44);
+  expect(closeBounds?.height).toBeGreaterThanOrEqual(44);
   const palette = await dialog.evaluate((element) => {
     const cashier = document.querySelector('.cashier-shell')!;
     return [element, cashier].map(node => getComputedStyle(node).getPropertyValue('--koma-surface-dialog'));

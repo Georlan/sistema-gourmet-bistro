@@ -179,7 +179,7 @@ export function CheckoutDialog({
               type="button"
               onClick={() => closeRef.current()}
               disabled={isProcessingPayment}
-              className="grid min-h-11 min-w-11 place-items-center rounded-full border border-transparent text-koma-subtle transition-colors hover:bg-koma-raised hover:text-koma-foreground disabled:opacity-50"
+              className="cashier-checkout__close grid place-items-center rounded-full border border-transparent text-koma-subtle transition-colors hover:bg-koma-raised hover:text-koma-foreground disabled:opacity-50"
               title="Fechar (o pedido permanece na fila)"
             >
               <X size={18} />
