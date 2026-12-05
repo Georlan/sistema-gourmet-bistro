@@ -994,6 +994,9 @@ class OrderApplicationService:
                 db.refresh(novo_lancamento)
 
         except IntegrityError:
+            if not commit and cmd.external_pricing is not None:
+                # The marketplace ingress owns this transaction or savepoint.
+                raise
             db.rollback()
             if cmd.idempotency_key:
                 # Corrida concorrente detectada: buscar vencedor

@@ -18,7 +18,9 @@ import uuid
 
 from fastapi.testclient import TestClient
 import pytest
+from sqlalchemy.exc import IntegrityError
 
+from app.application.orders import marketplace_ingress, service as order_service
 from app.application.orders.commands import CustomerInput, DeliveryAddressInput
 from app.application.orders.marketplace_ingress import (
     MarketplaceIngressService,
@@ -43,6 +45,7 @@ from app.models import (
     ExternalOrderReference,
     GrupoModificador,
     Insumo,
+    IntegrationOutbox,
     Motoboy,
     OpcaoModificador,
     PrintJob,
@@ -502,6 +505,41 @@ def test_idempotency_rollback_isolation_and_unmapped_item(pdv_env):
         )
         assert late["applied"] is False
         assert late["reason"] == "already_terminal"
+
+
+@pytest.mark.parametrize("stage", ["outbox", "reference"])
+def test_external_write_failure_leaves_transaction_to_caller(pdv_env, monkeypatch, stage):
+    rid = pdv_env["rid"]
+    intake = _ifood_pickup_intake(pdv_env["prod_id"], "caller-owned-order")
+    binding = MarketplaceMerchantBinding(provider=intake.provider, merchant_id=intake.merchant_id, restaurant_id=rid)
+    with SessionLocal() as db:
+        db.add(ExternalOrderReference(
+            restaurante_id=rid, provider="ifood", external_order_id="existing-reference", internal_order_id="known-order",
+        ))
+        db.commit()
+
+    def duplicate_write(db, *args, **kwargs):
+        db.add(ExternalOrderReference(
+            restaurante_id=rid, provider="ifood", external_order_id="existing-reference", internal_order_id="new-order",
+        ))
+        db.flush()
+
+    if stage == "outbox":
+        monkeypatch.setattr(order_service, "enqueue_outbox_event_in_session", duplicate_write)
+    else:
+        monkeypatch.setattr(marketplace_ingress, "record_external_reference", duplicate_write)
+
+    with SessionLocal() as db:
+        transaction = db.begin()
+        with pytest.raises(IntegrityError):
+            MarketplaceIngressService.ingest_order(db, intake, binding=binding, commit=False)
+        assert db.get_transaction() is transaction
+        transaction.rollback()
+
+    with SessionLocal() as db:
+        assert db.query(Comanda).filter_by(restaurante_id=rid).count() == 0
+        assert db.query(IntegrationOutbox).filter_by(restaurante_id=rid).count() == 0
+        assert db.query(ExternalOrderReference).filter_by(restaurante_id=rid).count() == 1
 
 
 def test_concurrent_redelivery_and_own_channel_continuity(pdv_env, monkeypatch):

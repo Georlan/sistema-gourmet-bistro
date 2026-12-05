@@ -13,6 +13,7 @@ enquanto este serviço garante:
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from decimal import Decimal
 import logging
@@ -226,8 +227,8 @@ class MarketplaceIngressService:
     ) -> MarketplaceIngressResult:
         """Ingere um pedido externo no núcleo operacional com idempotência estrita.
 
-        Quando ``commit=False`` (padrão para consumidores de inbox), todas as
-        mutações ocorrem em savepoint dentro da transação do chamador.
+        Com ``commit=False``, o chamador delimita a transação. Se uma gravação
+        falhar, ele deve encerrar essa transação antes de tentar novamente.
         """
         verified_binding = cls.validate_binding(intake, binding)
         provider_clean = _normalize_slug(intake.provider)
@@ -332,18 +333,7 @@ class MarketplaceIngressService:
 
         # 4. Executa criação + referência externa na mesma transação
         try:
-            if commit:
-                with db.begin_nested():
-                    order_dto = OrderApplicationService.create_order(db=db, cmd=cmd, commit=False)
-                    record_external_reference(
-                        db=db,
-                        restaurant_id=verified_binding.restaurant_id,
-                        provider=provider_clean,
-                        external_order_id=external_order_id_clean,
-                        internal_order_id=str(order_dto.order_id),
-                        raw_payload=_compact_external_metadata(intake),
-                    )
-            else:
+            with db.begin_nested() if commit else nullcontext():
                 order_dto = OrderApplicationService.create_order(db=db, cmd=cmd, commit=False)
                 record_external_reference(
                     db=db,
@@ -354,8 +344,9 @@ class MarketplaceIngressService:
                     raw_payload=_compact_external_metadata(intake),
                 )
         except IntegrityError:
-            if commit:
-                db.rollback()
+            if not commit:
+                raise
+            db.rollback()
             existing_ref = resolve_external_reference(
                 db=db,
                 restaurant_id=verified_binding.restaurant_id,
