@@ -1,3 +1,4 @@
+import type { CheckoutBenefitReview } from '../checkoutReview';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -132,6 +133,7 @@ interface CardapioCartDrawerProps {
   onAddToCart?: (product: Product, quantity: number, options?: Record<string, ProductOption[]>, notes?: string) => void;
   onSelectProduct?: (product: Product) => void;
   initialCouponCode?: string;
+  checkoutBenefitReview?: CheckoutBenefitReview;
   onPlaceOrder: (orderData: CardapioCheckoutRequest) => void;
   user: any;
   customerToken?: string | null;
@@ -168,6 +170,7 @@ export default function CardapioCartDrawer({
   onAddToCart,
   onSelectProduct,
   initialCouponCode = "",
+  checkoutBenefitReview,
   onPlaceOrder,
   user,
   customerToken = null,
@@ -312,6 +315,15 @@ export default function CardapioCartDrawer({
 
   // Cashback state
   const [useCashback, setUseCashback] = useState(false);
+
+  useEffect(() => {
+    if (checkoutBenefitReview?.coupon) {
+      setAppliedCoupon(null);
+      appliedCouponFingerprintRef.current = null;
+      setCouponError("Confira o cupom e aplique novamente para revisar o pedido.");
+    }
+    if (checkoutBenefitReview?.cashback) setUseCashback(false);
+  }, [checkoutBenefitReview]);
 
   useEffect(() => {
     setAppliedCoupon(null);
@@ -701,6 +713,15 @@ export default function CardapioCartDrawer({
       target.focus({ preventScroll: true });
     });
   };
+
+  const handledCheckoutReview = useRef<CheckoutBenefitReview | undefined>(undefined);
+  useEffect(() => {
+    if (!isOpen || !checkoutBenefitReview || handledCheckoutReview.current === checkoutBenefitReview) return;
+    handledCheckoutReview.current = checkoutBenefitReview;
+    if (checkoutBenefitReview.items) jumpToSection("cart-items");
+    else if (checkoutBenefitReview.coupon || checkoutBenefitReview.cashback) jumpToSection("cart-discounts");
+    else if (checkoutBenefitReview.delivery) jumpToSection("cart-receive-methods");
+  }, [checkoutBenefitReview, isOpen]);
 
   const validateSection = (sectionId: string) => {
     if (sectionId === "cart-items" && cart.length === 0) {
@@ -1247,7 +1268,7 @@ export default function CardapioCartDrawer({
                               <span>{itemDrift.message}</span>
                             </div>
                           )}
-                          {onEditItem && hasEditableComposition && (!itemDrift || itemDrift.canEdit) && (
+                          {onEditItem && (hasEditableComposition || itemDrift?.canEdit) && (!itemDrift || itemDrift.canEdit) && (
                             <button type="button" onClick={() => onEditItem(item)} className="mt-1.5 inline-flex min-h-9 items-center text-xs font-bold text-[var(--km-accent-text)] hover:underline cursor-pointer" aria-label={`Editar montagem de ${item.product.name}`}>
                               Editar montagem
                             </button>

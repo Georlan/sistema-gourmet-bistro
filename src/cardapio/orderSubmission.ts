@@ -1,7 +1,15 @@
+import type { CheckoutReview } from './checkoutReview';
+
+export interface SubmittedOrderQuote {
+  revisao_checkout: CheckoutReview | null;
+  total_esperado_centavos: number;
+}
+
 export interface PendingOrderSubmission {
   key: string;
   fingerprint: string;
   createdAt: number;
+  quote?: SubmittedOrderQuote;
 }
 
 export interface PendingOrderSubmissionStore {
@@ -58,6 +66,7 @@ export function normalizePendingOrderSubmissions(
         key: candidate.key,
         fingerprint: candidate.fingerprint,
         createdAt,
+        ...(Number.isSafeInteger(candidate.quote?.total_esperado_centavos) ? { quote: candidate.quote } : {}),
       });
     }
   }

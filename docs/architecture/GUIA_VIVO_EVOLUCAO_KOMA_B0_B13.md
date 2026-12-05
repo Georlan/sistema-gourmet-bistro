@@ -852,3 +852,11 @@ A [matriz da Etapa 4](../engineering/encerramento-performance-etapa-4.md) reexec
 | Argon P0-4/P2-3, Hydrogen OPT-02–04, B09, E04–E10 | O PostgreSQL reproduziu a troca de preços por linha com o total constante entre GET e POST. O GET continua e a matriz delimita o contrato de revisão transacional por linha. O teste de conciliação percorreu 12 tenants elegíveis com limite de oito por rodada, sem gateway real. |
 
 A Etapa 5 pode avançar na homologação física e deve medir a operação controlada em rede representativa. A ampliação para 100 restaurantes simultâneos depende de um objetivo de latência acordado, RTT observado e orçamento de conexões com reserva de deploy. Nenhuma mudança na topologia produtiva decorre automaticamente da bancada.
+
+## Encerramento operacional de 05/12/2026 — Etapa 4.1 Consistência do checkout
+
+A [matriz de RT01](../engineering/encerramento-checkout-etapa-4-1.md) registra a reprodução em PostgreSQL 17 com RLS. O checkout antigo aceitou R$ 37 e R$ 38 após uma revisão de R$ 35 e R$ 40, com total de R$ 75 nas duas versões. O contrato v1 compara SKU, opções, composição e valores independentes com os dados usados na gravação. A tentativa divergente recebe 409 antes dos efeitos comerciais. A interface conserva a revisão, pede nova confirmação e reaproveita a chave e a cotação originais para recuperar uma submissão anterior.
+
+RT01 cobre a janela GET/POST para clientes v1 no recorte B09, Argon P0-4/P1-2 e Hydrogen OPT-04. O GET pré-envio e as garantias dos consumidores antigos continuam. O Pix simulado concorrente no PostgreSQL confirmou um pedido, uma cobrança, um pagamento e nenhuma chamada de provedor após 409. A API foi integrada separadamente para permitir a publicação antes da interface. [PR de API #1713](https://github.com/Georlan/sistema-gourmet-bistro/pull/1713)
+
+Continuam RT02 (escala e conexões), RT03 (SQL, autenticação e turno), RT04 (índices e RLS) e RT05 (FinOps). A [preparação da Etapa 5](../engineering/homologacao-fisica-etapa-4-1.md) acrescenta o teste de RT01 ao Galaxy A17, à rede de campo e aos equipamentos, com validação física pendente.
