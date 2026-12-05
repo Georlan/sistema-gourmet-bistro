@@ -104,13 +104,17 @@ for (const scenario of [
 test('recebimento da mesa contém o foco e permite voltar com Escape', async ({ page }) => {
   const state = await openOperationalScenario(page, { subtab: 'pedidos', statuses: ['preparando'] });
   const opener = page.getByRole('button', { name: 'Receber mesa', exact: true });
-  await expect(opener).toBeEnabled();
-  await opener.press('Enter');
+  await opener.click();
 
   const dialog = page.getByRole('dialog', { name: 'Receber pagamento' });
   const close = dialog.getByRole('button', { name: /Fechar/ });
   const submit = dialog.getByRole('button', { name: /Receber saldo total/ });
   await expect(dialog).toBeFocused();
+  const palette = await dialog.evaluate((element) => {
+    const cashier = document.querySelector('.cashier-shell')!;
+    return [element, cashier].map(node => getComputedStyle(node).getPropertyValue('--koma-surface-dialog'));
+  });
+  expect(palette[0]).toBe(palette[1]);
   await page.keyboard.press('Shift+Tab');
   await expect(submit).toBeFocused();
   await page.keyboard.press('Tab');
