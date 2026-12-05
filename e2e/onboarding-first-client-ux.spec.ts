@@ -59,7 +59,7 @@ const baseSnapshot = (overrides: SnapshotOverrides = {}) => {
   };
 };
 
-async function activate(page: Page) {
+async function openOptionalSetupAfterActivation(page: Page) {
   await page.route('**/auth/ativar', route => route.fulfill({
     json: {
       access_token: `test.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, role: 'admin', restaurante_id: 5 })).toString('base64url')}.test`,
@@ -71,14 +71,15 @@ async function activate(page: Page) {
   await page.getByLabel('Nova Senha', { exact: true }).fill('test-only-password');
   await page.getByLabel('Confirme a Senha', { exact: true }).fill('test-only-password');
   await page.locator('button[type=submit]').click();
-  await expect(page).toHaveURL(/\?view=ativar$/);
+  await expect(page).toHaveURL(/\?view=caixa$/);
+  await page.goto('/ativar?resume=1');
 }
 
 test('prévia da identidade acompanha a edição desde a primeira etapa, sem produtos ou preços fictícios', async ({ page }) => {
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
   await page.route('**/api/onboarding/status', route => route.fulfill({ json: baseSnapshot({ mode: 'commercial' }) }));
   await page.route('**/api/cardapio-digital/config', route => route.fulfill({ json: { nome: 'Minha marmitaria', socials: {}, horarios_funcionamento: [] } }));
-  await activate(page);
+  await openOptionalSetupAfterActivation(page);
   const publicMenu = page.getByRole('link', { name: 'Ver meu cardápio (abre em outra aba)', exact: true });
   await expect(publicMenu).toHaveAttribute('href', '/c/primeiro-cliente');
   await expect(publicMenu).toHaveAttribute('target', '_blank');
@@ -106,7 +107,7 @@ for (const profile of ['generic', 'marmitaria', 'pizzaria', 'acai', 'churrasco']
       writes.push({ url: route.request().url(), payload: route.request().postDataJSON() });
       return route.fulfill({ json: { ...snapshot, restaurant: { ...snapshot.restaurant, operationProfile: profile } } });
     });
-    await activate(page);
+    await openOptionalSetupAfterActivation(page);
     await page.getByText('Ajustes adicionais · opcionais nesta inscrição', { exact: true }).click();
     const select = page.getByLabel('Perfil do restaurante', { exact: true });
     await expect(select).toHaveCount(1);
@@ -132,7 +133,7 @@ test('consulta lenta da liberação não acumula outra requisição no próximo 
     await route.fulfill({ json: snapshot }).catch(() => {});
   });
   await page.clock.install();
-  await activate(page);
+  await openOptionalSetupAfterActivation(page);
   await expect(page.getByText('Sua parte está concluída ✓', { exact: true })).toBeVisible();
   const initialReads = reads;
   delayStatus = true;
@@ -161,7 +162,7 @@ test('resposta antiga do acompanhamento não desfaz o perfil confirmado', async 
     ...snapshot, restaurant: { ...snapshot.restaurant, operationProfile: 'acai' },
   } }));
   await page.clock.install();
-  await activate(page);
+  await openOptionalSetupAfterActivation(page);
   await expect(page.getByRole('region', { name: 'Cardápio do cadastro' })).toBeVisible();
   delayStatus = true;
   await page.clock.fastForward(30000);
@@ -187,7 +188,7 @@ test('modalidades mostram confirmação persistida e KÔMA Pagamentos fica clara
     await route.fulfill({ json: snapshot });
   });
 
-  await activate(page);
+  await openOptionalSetupAfterActivation(page);
 
   await page.getByRole('button', { name: 'Retirada', exact: false }).click();
   await page.getByRole('button', { name: 'Salvar modalidades' }).click();
@@ -223,7 +224,7 @@ test('onboarding comercial concluído deixa claro que a equipe KÔMA está liber
   }));
   await page.route('**/api/onboarding/status', route => route.fulfill({ json: snapshot }));
 
-  await activate(page);
+  await openOptionalSetupAfterActivation(page);
 
   await expect(page.getByText('Sua parte está concluída ✓')).toBeVisible();
   await expect(page.getByText(/você não precisa fazer mais nada agora/i)).toBeVisible();
@@ -242,7 +243,7 @@ test('Pizzaria prioriza pendentes e recolhe preparação salva sem falsificar re
   await page.route('**/api/subscription', route => route.fulfill({ json: { subscription: null } }));
   await page.route('**/api/onboarding/status', route => route.fulfill({ json: snapshot }));
   await page.route('**/api/cardapio-digital/config', route => route.fulfill({ json: { nome: 'Pizzaria', socials: {}, horarios_funcionamento: [] } }));
-  await activate(page);
+  await openOptionalSetupAfterActivation(page);
   await expect(page.getByRole('heading', { name: 'Faltam 3 essenciais para revisão' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Etapa atual do cadastro' })).toBeVisible();
   await expect(page.getByText('Falta pouco — 1 de 4 concluídos').first()).toBeVisible();
@@ -274,7 +275,7 @@ test('modalidades como último essencial confirmam a revisão pelo GET canônico
     Object.assign(snapshot, baseSnapshot({ mode: 'commercial', releaseState: 'awaiting_koma', progress: 4, operationsReady: true, orderTypes: ['retirada'] }));
     return route.fulfill({ json: snapshot });
   });
-  await activate(page);
+  await openOptionalSetupAfterActivation(page);
   await expect(page.getByRole('heading', { name: 'Falta 1 essencial para revisão' })).toBeVisible();
   await expect(page.getByRole('button', { name: /3. Modalidades de pedido/ })).toHaveAttribute('aria-current', 'step');
   await page.getByRole('button', { name: 'Retirada', exact: false }).click();
@@ -314,7 +315,7 @@ test('cadastro comercial salva dados e horários na própria tela e só avança 
     snapshot.steps.hours = config.horarios_funcionamento.length > 0;
     return route.fulfill({ json: config });
   });
-  await activate(page);
+  await openOptionalSetupAfterActivation(page);
   const guided = page.getByRole('region', { name: 'Etapa atual do cadastro' });
   await guided.getByLabel('Nome público do restaurante', { exact: true }).fill('Restaurante simulado');
   const initialStatusReads = statusReads;
@@ -381,7 +382,7 @@ test('cardápio assistido acompanha publicação sem consultar enquanto há edi�
   await page.route('**/api/onboarding/status', route => { reads++; return route.fulfill({ json: snapshot }); });
   await page.route('**/api/cardapio-digital/config', route => route.fulfill({ json: { ...config, ...(route.request().method() === 'PUT' ? route.request().postDataJSON() : {}) } }));
   await page.clock.install();
-  await activate(page);
+  await openOptionalSetupAfterActivation(page);
   await expect(page.getByRole('region', { name: 'Cardápio do cadastro' })).toBeVisible();
   await expect(page.getByText('Falta pouco — 3 de 4 concluídos').first()).toBeVisible();
   await page.getByRole('button', { name: /1. Dados do restaurante/ }).click();
@@ -437,7 +438,7 @@ for (const theme of ['light', 'dark'] as const) {
       return route.fulfill({ json: snapshot });
     });
     await page.clock.install();
-    await activate(page);
+    await openOptionalSetupAfterActivation(page);
     const profile = page.getByRole('button', { name: /1. Dados do restaurante/ });
     const hours = page.getByRole('button', { name: /2. Horários de funcionamento/ });
     const modes = page.getByRole('button', { name: /3. Modalidades de pedido/ });

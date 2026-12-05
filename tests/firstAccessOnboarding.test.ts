@@ -6,9 +6,6 @@ const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'u
 
 const activation = source('../src/components/CaixaAtivarPage.tsx');
 const onboarding = source('../src/components/onboarding/FirstAccessOnboarding.tsx');
-const boundary = source('../src/components/onboarding/OnboardingOperationalBoundary.tsx');
-const hostedEntry = source('../src/components/onboarding/OnboardingAwareOperationalEntry.tsx');
-const gateHook = source('../src/components/onboarding/useOnboardingAccessGate.ts');
 const main = source('../src/main.tsx');
 const unifiedEntry = source('../src/components/auth/UnifiedOperationalEntry.tsx');
 const navigation = source('../src/components/caixa/navigation/useCashierNavigation.ts');
@@ -22,10 +19,9 @@ const cashierSettings = source('../src/components/caixa/settings/CashierSettings
 const integrationsSettings = source('../src/components/caixa/settings/CashierIntegrationsSettings.tsx');
 const releaseModal = source('../src/super-admin/SuperAdminReleaseModal.tsx');
 
-test('new admin activation enters guided onboarding instead of raw cashier', () => {
-  assert.match(activation, /userRole === 'admin'/);
-  assert.match(activation, /<FirstAccessOnboarding/);
+test('invited administrators enter the cashier immediately after saving their credentials', () => {
   assert.match(activation, /saveOperatorSession\(accessToken, sessionUser\)/);
+  assert.match(activation, /window\.location\.replace\(userRole === 'garcom' \? '\/\?view=garcom' : '\/\?view=caixa'\)/);
 });
 
 test('configured restaurants prioritize function search and can resume setup from settings', () => {
@@ -54,9 +50,6 @@ test('required onboarding persists and waits for explicit KÔMA release', () => 
   assert.doesNotMatch(onboarding, /\/api\/onboarding\/start-trial/);
   assert.match(onboarding, /sessionStorage\.setItem\(ONBOARDING_SETUP_MODE_KEY, '1'\)/);
   assert.match(onboarding, /sessionStorage\.removeItem\(ONBOARDING_SETUP_MODE_KEY\)/);
-  assert.match(boundary, /!gate\.requiredComplete/);
-  assert.match(boundary, /<FirstAccessOnboarding/);
-  assert.match(gateHook, /\/api\/onboarding\/status/);
 });
 
 test('setup mode exposes practical configuration without exposing normal operation', () => {
@@ -88,11 +81,12 @@ test('initial setup reuses cashier screens and sends provider setup to KÔMA Pag
   assert.match(onlineMenu, /setActiveSubTab\('integracoes'\)/);
 });
 
-test('hosted management routes and canonical app both use the onboarding boundary', () => {
-  assert.match(main, /isHostedManagementEntryRoute/);
-  assert.match(main, /OnboardingAwareOperationalEntry/);
-  assert.match(hostedEntry, /OnboardingOperationalBoundary/);
-  assert.match(unifiedEntry, /OnboardingOperationalBoundary/);
+test('both cashier entries mount the operational app independently of readiness', () => {
+  assert.match(main, /<App initialPortal="caixa"/);
+  assert.match(unifiedEntry, /<OperationalAppBridge key={activePortal} portal={activePortal}/);
+  for (const entry of [main, unifiedEntry]) {
+    assert.doesNotMatch(entry, /FirstAccessOnboarding|OnboardingOperationalBoundary|onboarding\/status/);
+  }
 });
 
 test('resume route fails safely when the browser no longer has an admin session', () => {
@@ -108,10 +102,6 @@ test('onboarding status request cannot trap first access in infinite loading', (
   assert.match(onboarding, /signal: controller\.signal/);
   assert.match(onboarding, /A implantação demorou para responder/);
   assert.match(onboarding, /clearTimeout\(timeoutId\)/);
-  assert.match(gateHook, /ONBOARDING_GATE_TIMEOUT_MS = 10_000/);
-  assert.match(gateHook, /setTimeout\(\(\) => controller\.abort\(\), ONBOARDING_GATE_TIMEOUT_MS\)/);
-  assert.match(gateHook, /state: 'error', requiredComplete: false/);
-  assert.match(gateHook, /clearTimeout\(timeoutId\)/);
 });
 
 test('first access confirms the tenant operation profile without mutating catalog automatically', () => {
@@ -189,16 +179,6 @@ test('onboarding route is composed once into the existing root router', () => {
   assert.match(routeComposition, /_root_router\.router\.include_router\(_onboarding_router\)/);
 });
 
-
-test('audited support mode bypasses customer onboarding without mutating tenant setup', () => {
-  assert.match(boundary, /SUPPORT_SESSION_STORAGE_KEY/);
-  assert.match(boundary, /readInternalSupportMode/);
-  assert.match(boundary, /enabled: isManagementSetupOwner && !internalSupportMode/);
-  assert.match(boundary, /internalSupportMode && setupMode/);
-  assert.match(boundary, /sessionStorage\.removeItem\(ONBOARDING_SETUP_MODE_KEY\)/);
-  assert.match(boundary, /if \(internalSupportMode\) return <>\{children\}<\/>/);
-  assert.match(boundary, /if \(setupMode\) return <>\{children\}<\/>/);
-});
 
 test('progressive onboarding answers the 3 core questions and allows safe cart simulation in preparation mode', () => {
   const cardapioPage = source('../src/cardapio/CardapioPage.tsx');

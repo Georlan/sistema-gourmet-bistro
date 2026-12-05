@@ -228,17 +228,17 @@ const isPlanContractRoute = pathname.startsWith("/contratar");
 const isCearaTechQrRoute = ["/siaratech/qr", "/cearatech/qr"].includes(pathname.replace(/\/+$/, ""));
 const isCearaTechRoute = (pathname.startsWith("/siaratech") || pathname.startsWith("/cearatech"));
 const isUnifiedOperationalRoute = isCanonicalOperationalEntryRoute() || isLegacyOperationalRedirect;
-const isOnboardingAwareManagementRoute = isHostedManagementEntryRoute();
+const isHostedManagementRoute = isHostedManagementEntryRoute();
 const isInternalSupportOperationalRoute =
   isCentralSupportOperationalBridge() && hasInternalSupportSessionContext();
 const isEmbeddedOperationalPreview = pathname === '/' && ['garcom', 'caixa'].includes(new URLSearchParams(window.location.search).get('view') || '');
 const hasCustomerSupportSurface =
   !pathname.startsWith("/super-admin")
   && !isInternalSupportOperationalRoute
-  && (isUnifiedOperationalRoute || isOnboardingAwareManagementRoute || isSmartPosRoute || isEmbeddedOperationalPreview);
+  && (isUnifiedOperationalRoute || isHostedManagementRoute || isSmartPosRoute || isEmbeddedOperationalPreview);
 
 if (
-  (isUnifiedOperationalRoute || isOnboardingAwareManagementRoute || isEmbeddedOperationalPreview)
+  (isUnifiedOperationalRoute || isHostedManagementRoute || isEmbeddedOperationalPreview)
   && !isInternalSupportOperationalRoute
 ) {
   capturePendingDeepLink(window.location.search, window.location.pathname);
@@ -322,8 +322,8 @@ const RootApp = React.lazy(
             ? () => Promise.all([import("./landing/siara-event.css"), import("./landing/CearaTechLeadPage")]).then(([, mod]) => mod)
             : isUnifiedOperationalRoute
             ? () => import("./components/auth/UnifiedOperationalEntry")
-            : isOnboardingAwareManagementRoute
-              ? () => import("./components/onboarding/OnboardingAwareOperationalEntry")
+            : isHostedManagementRoute
+              ? () => import("./App").then(({ default: App }) => ({ default: () => <App initialPortal="caixa" /> }))
               : isPublicMenuEntry
                 ? () => import("./cardapio/CardapioPage")
                 : () => import("./App"),
@@ -338,7 +338,7 @@ const RouteLoading = () => (pathname === "/recuperar-senha" || pathname === "/co
   : <KomaLoading label="Preparando Kôma…" />;
 
 async function mountApplication() {
-  if (isUnifiedOperationalRoute || isOnboardingAwareManagementRoute || isEmbeddedOperationalPreview || pathname.startsWith("/entregador")) {
+  if (isUnifiedOperationalRoute || isHostedManagementRoute || isEmbeddedOperationalPreview || pathname.startsWith("/entregador")) {
     await initializeTabSessionOwnership();
   }
 

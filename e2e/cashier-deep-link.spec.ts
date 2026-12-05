@@ -133,7 +133,7 @@ test('invalid or unentitled deep link fails closed without leaving pending state
   await expect(page.getByPlaceholder('Buscar item, descrição ou código')).toHaveCount(0);
 });
 
-test('pending onboarding allows setup deep link like online_entrega directly in setup mode', async ({ page }) => {
+test('pending onboarding allows the normal online_entrega deep link', async ({ page }) => {
   await installLoginAndCashierRoutes(page, { role: 'admin', onboardingReleaseState: 'configuring' });
 
   await page.goto('/?view=operacional&go=online_entrega');
@@ -146,38 +146,7 @@ test('pending onboarding allows setup deep link like online_entrega directly in 
   await expect(page).not.toHaveURL(/[?&]go=/);
 });
 
-test('verificação inicial do Caixa tenta outra leitura quando a primeira fica sem resposta', async ({ page }) => {
-  await installLoginAndCashierRoutes(page);
-  await page.clock.install();
-  let stalledReads = 0;
-  let recoveryReads = 0;
-  let allowRecovery = false;
-  let releaseStalledReads!: () => void;
-  const stalled = new Promise<void>(resolve => { releaseStalledReads = resolve; });
-  await page.route(`${API_ORIGIN}/api/onboarding/status`, async route => {
-    if (allowRecovery) {
-      recoveryReads += 1;
-      return route.fallback();
-    }
-    stalledReads += 1;
-    await stalled;
-    return route.abort().catch(() => {});
-  });
-  await page.goto('/?view=operacional');
-  await loginQa(page);
-  try {
-    await expect.poll(() => stalledReads).toBeGreaterThan(0);
-    await page.clock.runFor(500);
-    await expect(page.getByText('Verificando implantação…', { exact: true })).toBeVisible();
-    await expect(page.locator('.orders-board')).toHaveCount(0);
-    allowRecovery = true;
-    await page.clock.runFor(4_400);
-    await expect(page.locator('.orders-board')).toBeVisible({ timeout: 3_000 });
-    expect(recoveryReads).toBe(1);
-  } finally {
-    releaseStalledReads();
-  }
-});
+
 
 test('canonical support link survives server-rejected session and opens Pagamentos after login', async ({ page }) => {
   await installLoginAndCashierRoutes(page, { rejectSavedSession: true });
@@ -280,11 +249,14 @@ test('unavailable plan keeps the default area and explains the failed link', asy
   await expect(page).not.toHaveURL(/[?&]go=/);
 });
 
-test('operational link stays blocked in setup and explains the decision', async ({ page }) => {
+test('operational link opens the current shift during preparation', async ({ page }) => {
   await installLoginAndCashierRoutes(page, { onboardingReleaseState: 'configuring' });
   await page.goto(OPERATIONAL_ORIGIN + '/?go=caixa_turno_atual');
   await loginQa(page);
-  await expect(page.getByText('Esta área será liberada após concluir a implantação inicial.')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => [
+    sessionStorage.getItem('koma_active_tab'),
+    sessionStorage.getItem('koma_active_subtab'),
+  ])).toEqual(['financeiro', 'turno_atual']);
   await expect(page).not.toHaveURL(/[?&]go=/);
 });
 
