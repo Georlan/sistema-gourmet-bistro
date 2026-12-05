@@ -7,7 +7,8 @@ import datetime
 from types import SimpleNamespace
 from fastapi.testclient import TestClient
 from fastapi import BackgroundTasks, HTTPException
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.pool import QueuePool
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base, get_db, current_restaurante_id
@@ -3079,3 +3080,28 @@ def test_legacy_agent_endpoints_cannot_claim_explicit_route_even_on_same_install
         assert client.post("/api/print-agents/jobs/job-2001/claim", headers=auth).status_code == 409
     finally:
         current_restaurante_id.reset(tenant_context)
+
+
+def test_central_table_check_reuses_agent_transaction_with_single_pool_slot():
+    engine = create_engine("sqlite://", poolclass=QueuePool, pool_size=1, max_overflow=0, pool_timeout=0.01)
+    Session = sessionmaker(bind=engine)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("CREATE TABLE managed_devices (id INTEGER PRIMARY KEY)"))
+
+        with Session() as db:
+            # The authenticated agent has already borrowed the sole connection.
+            db.execute(text("SELECT 1"))
+            probes = []
+            def record_probe(conn, cursor, statement, parameters, context, executemany):
+                if statement.upper().startswith("PRAGMA"):
+                    probes.append(statement)
+            event.listen(engine, "before_cursor_execute", record_probe)
+            assert print_agents_route._central_table_exists(db, "managed_devices") is True
+            count = len(probes)
+            assert count > 0
+            assert print_agents_route._central_table_exists(db, "managed_devices") is True
+            assert len(probes) == count
+            assert print_agents_route._central_table_exists(db, "remote_device_commands") is False
+    finally:
+        engine.dispose()
