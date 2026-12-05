@@ -441,6 +441,47 @@ def test_sqlite_late_status_event_and_cancellation():
         assert db.get(Comanda, comanda_id).delivery_status == "recusado"
 
 
+def test_sqlite_cancellation_before_placement_is_retried_after_import():
+    rid, merchant_id, order_id = _new_rid(), str(uuid.uuid4()), str(uuid.uuid4())
+    env = _seed_tenant(SessionLocal, rid=rid, merchant_id=merchant_id)
+    now = datetime(2026, 12, 5, 12, 5, tzinfo=timezone.utc)
+    cancel = _make_event(merchant_id=merchant_id, order_id=order_id, code="CAN", full_code="CANCELLED")
+    placed = _make_event(merchant_id=merchant_id, order_id=order_id)
+
+    def fetcher(provider, mid, oid):
+        return _make_intake(merchant_id=mid, external_order_id=oid, product_id=env["prod_id"])
+
+    with SessionLocal(restaurante_id=rid) as db:
+        store_ifood_events(db, restaurant_id=rid, events=[cancel])
+        db.commit()
+        result = consume_tenant_inbox(db, restaurant_id=rid, worker_id="w1", details_fetcher=fetcher, now=now)
+        assert result[0].status == "retry_scheduled"
+        store_ifood_events(db, restaurant_id=rid, events=[placed])
+        db.commit()
+        result = consume_tenant_inbox(db, restaurant_id=rid, worker_id="w1", details_fetcher=fetcher, now=now)
+        assert result[0].created
+        result = consume_tenant_inbox(db, restaurant_id=rid, worker_id="w1", details_fetcher=fetcher, now=now + timedelta(seconds=11))
+        assert result[0].event_id == cancel.event_id
+        assert result[0].status == "completed"
+        assert db.scalars(select(Comanda).where(Comanda.restaurante_id == rid)).one().delivery_status == "recusado"
+
+
+def test_sqlite_mismatched_order_details_require_review_without_creating_order():
+    rid, merchant_id = _new_rid(), str(uuid.uuid4())
+    env = _seed_tenant(SessionLocal, rid=rid, merchant_id=merchant_id)
+    event = _make_event(merchant_id=merchant_id)
+
+    def fetcher(provider, mid, oid):
+        return _make_intake(merchant_id=mid, external_order_id="different-order", product_id=env["prod_id"])
+
+    with SessionLocal(restaurante_id=rid) as db:
+        store_ifood_events(db, restaurant_id=rid, events=[event])
+        db.commit()
+        result = consume_tenant_inbox(db, restaurant_id=rid, worker_id="w1", details_fetcher=fetcher)
+        assert result[0].status == "needs_review"
+        assert db.scalars(select(Comanda).where(Comanda.restaurante_id == rid)).first() is None
+
+
 def test_sqlite_transient_outage_backoff_dead_letter_and_own_channel_continuity():
     rid = _new_rid()
     merchant_id = str(uuid.uuid4())

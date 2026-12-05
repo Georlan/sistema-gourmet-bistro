@@ -561,11 +561,14 @@ def process_claimed_event(
         applied_status: Optional[str] = None
 
         if is_placed and intake is not None:
+            if intake.external_order_id.strip() != event.order_id.strip():
+                raise OrderValidationError("Detalhes externos não correspondem ao pedido do evento.")
             result = MarketplaceIngressService.ingest_order(
                 db,
                 intake,
                 binding=binding,
                 commit=False,
+                broadcast=True,
             )
             created = result.created
             deduplicated = result.deduplicated
@@ -580,6 +583,8 @@ def process_claimed_event(
                 reason=f"Evento externo {full_code_upper}",
                 commit=False,
             )
+            if status_res.get("reason") == "reference_not_found":
+                raise MarketplaceTransientError("O pedido do evento de status ainda não foi importado.")
             applied_status = str(status_res.get("current_status") or status_res.get("reason") or "")
 
         updated = _finalize_inbox_event(
@@ -619,7 +624,7 @@ def process_claimed_event(
             provider=provider_clean,
             external_order_id=event.order_id,
             merchant_id=event.merchant_id,
-        )
+        ) if is_placed else None
         if existing_ref is not None:
             updated = _finalize_inbox_event(
                 db,
