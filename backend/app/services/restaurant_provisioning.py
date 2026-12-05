@@ -602,6 +602,7 @@ def provision_restaurant_for_contract(
 
 QA_OPERATION_START = "SUPERADMIN_QA_OPERATION_START"
 QA_OPERATION_END = "SUPERADMIN_QA_OPERATION_END"
+QA_OWNER_HANDOFF = "QA_OWNER_HANDOFF"
 
 
 def clear_operational_qa_cache(db: Session, restaurante_id: int) -> None:
@@ -815,7 +816,7 @@ def get_or_start_preparation_qa(
         db.query(SuperAdminAuditLog.action)
         .filter(
             SuperAdminAuditLog.restaurante_id == tid,
-            SuperAdminAuditLog.action.in_((QA_OPERATION_START, QA_OPERATION_END)),
+            SuperAdminAuditLog.action.in_((QA_OPERATION_START, QA_OPERATION_END, QA_OWNER_HANDOFF)),
         )
         .order_by(SuperAdminAuditLog.id.desc())
         .limit(1)

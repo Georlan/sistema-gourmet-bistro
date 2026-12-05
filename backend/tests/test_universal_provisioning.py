@@ -1051,3 +1051,10 @@ def test_temporary_qa_access_expires_and_owner_handoff_keeps_the_store(monkeypat
     assert client.get("/caixa/configuracoes", headers=owner_headers).status_code == 200
     assert client.get("/caixa/configuracoes", headers=staff).status_code == 401
     assert client.post("/auth/login", json=login_payload).status_code == 401
+    assert client.post("/api/onboarding/qa-menu", headers=staff).status_code == 401
+    owner_link = client.post("/api/onboarding/qa-menu", headers=owner_headers)
+    assert owner_link.status_code == 200
+    owner_token = owner_link.json()["path"].split("#qa_token=", 1)[1]
+    with SessionLocal() as db, tenant_session_scope(db, tid):
+        assert validate_operational_qa_token(db, tid, owner_token)
+        assert not validate_operational_qa_token(db, tid, qa_menu_token)
