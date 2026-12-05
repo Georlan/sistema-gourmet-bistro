@@ -472,21 +472,19 @@ with SessionLocal() as db:
     await pickupCard.getByRole('button', { name: 'Pronto para retirada', exact: true }).click();
     const pickupFinishBtn = pickupLane.locator('.orders-card', { hasText: 'Ana Retirada iFood' }).getByRole('button', { name: /Entregar|Finalizar|Concluir|Fechar/i });
     await expect(pickupFinishBtn).toBeVisible();
-    const pickupActionText = (await pickupFinishBtn.innerText()).trim();
     const pickupClosePromise = page.waitForResponse(
-      res => res.url().includes(`/comandas/${seed.pickup_check_id}/`),
+      res => res.request().method() === 'PUT' && res.url().includes(`/comandas/${seed.pickup_check_id}/fechar`),
     );
+    await expect(pickupFinishBtn).toHaveText('Finalizar pedido');
     await pickupFinishBtn.click();
-    if (pickupActionText === 'Fechar e pagar') {
-      await page.getByRole('dialog', { name: 'Receber pagamento' }).getByRole('button', { name: 'Dinheiro', exact: true }).click();
-      await page.getByRole('button', { name: /Receber saldo total/i }).click();
-    } else {
-      const closeRes = await pickupClosePromise;
-      expect(closeRes.status()).toBe(200);
-    }
+    const pickupCloseRes = await pickupClosePromise;
+    expect(pickupCloseRes.status(), await pickupCloseRes.text()).toBe(200);
     await expect(pickupLane.locator('.orders-card', { hasText: 'Ana Retirada iFood' })).toHaveCount(0, { timeout: 10_000 });
 
     // 3b. Delivery Keeta (merchant, collect_on_delivery): Marcar como pronto -> select motoboy -> Despachar -> Fechar e pagar
+    if (testInfo.project.use.isMobile) {
+      await page.getByRole('tab', { name: /^Entregas/ }).click();
+    }
     const keetaCard = deliveryLane.locator('.orders-card', { hasText: 'Bruno Entrega Keeta' });
     await keetaCard.getByRole('button', { name: 'Marcar como pronto', exact: true }).click();
     const keetaClosingCard = deliveryLane.locator('.orders-card--closing', { hasText: 'Bruno Entrega Keeta' });
@@ -503,20 +501,7 @@ with SessionLocal() as db:
     );
     await payDialog.getByRole('button', { name: /Receber saldo total/i }).click();
     const keetaPayRes = await keetaPayPromise;
-    if (keetaPayRes.status() >= 500) {
-      const detail = await keetaPayRes.text();
-      console.log(`[FINDING] Keeta collect_on_delivery /caixa/comandas/${seed.keeta_check_id}/pagar -> ${keetaPayRes.status()}: ${detail}`);
-      testInfo.annotations.push({
-        type: 'finding',
-        description: `Keeta collect_on_delivery POST /pagar -> ${keetaPayRes.status()}: ${detail}`,
-      });
-      await page.keyboard.press('Escape');
-      const fallbackFin = await page.request.put(`${BACKEND_ORIGIN}/comandas/${seed.keeta_check_id}/delivery/status?status_novo=finalizado`, {
-        headers: { Authorization: `Bearer ${seed.token}` },
-      });
-      console.log('[FALLBACK keeta finalizar]', fallbackFin.status(), await fallbackFin.text());
-      await page.reload();
-    }
+    expect(keetaPayRes.status(), await keetaPayRes.text()).toBe(201);
     await expect(deliveryLane.locator('.orders-card', { hasText: 'Bruno Entrega Keeta' })).toHaveCount(0, { timeout: 10_000 });
 
     // 3c. Delivery iFood Loja B (marketplace, prepaid): Marcar como pronto -> Entregar ao parceiro -> Finalizar
