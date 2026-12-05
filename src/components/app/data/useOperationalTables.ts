@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { API_BASE_URL } from '../../../config/api';
 import { Table } from '../../../types';
+import { snapshotFetch } from '../../../utils/snapshotFetch';
 
 import type {
   OperationalRequestContext,
@@ -59,10 +60,10 @@ export function useOperationalTables({
 
     try {
       setFetchError(null);
-      const res = await fetch(`${API_BASE_URL}/mesas/`, {
+      const res = await snapshotFetch(`${API_BASE_URL}/mesas/`, {
         headers: requestHeaders,
         signal: controller.signal,
-      });
+      }, { retryConnectionError: loadedScopeKey !== requestScopeKey });
       if (requestScopeKey !== scopeKeyRef.current
         || requestHeaders.Authorization !== getAuthHeaders().Authorization) return;
       if (res.status === 401) {

@@ -151,7 +151,7 @@ export function useOperationalOrders({
       const response = await fetch(`${API_BASE_URL}/comandas/detalhes/todos?fechada=false`, {
         headers: requestHeaders,
         signal: controller.signal,
-      });
+      }, { retryConnectionError: loadedScopeKey !== requestScopeKey });
       if (requestScopeKey !== scopeKeyRef.current
         || requestHeaders.Authorization !== getAuthHeaders().Authorization) return;
       if (response.status === 401) {

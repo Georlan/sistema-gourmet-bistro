@@ -103,3 +103,24 @@ test('PostHog operational initialization provides bootstrap.distinctID when disa
   assert.match(analyticsSource, /bootstrap:\s*\{\s*distinctID:\s*getOrCreateTabDistinctId\(\)\s*\}/);
   assert.match(analyticsSource, /sessionStorage\.getItem\(storageKey\)/);
 });
+
+test('uma conexão interrompida no catálogo recebe uma retentativa compartilhada', async () => {
+  clearOperationalCatalogCache();
+  let calls = 0;
+  const fetcher: typeof fetch = async () => {
+    if (++calls === 1) throw new TypeError('Failed to fetch');
+    return new Response(JSON.stringify({ produtos: [{ id: 1 }], categorias: [] }));
+  };
+  const options = { apiBaseUrl: 'https://api.test', token: 'catalog-reset-token', fetcher };
+
+  try {
+    const results = await Promise.all([fetchOperationalCatalog(options), fetchOperationalCatalog(options)]);
+    assert.equal(calls, 2);
+    assert.deepEqual(results.map(result => result.payload), [
+      { produtos: [{ id: 1 }], categorias: [] },
+      { produtos: [{ id: 1 }], categorias: [] },
+    ]);
+  } finally {
+    clearOperationalCatalogCache();
+  }
+});

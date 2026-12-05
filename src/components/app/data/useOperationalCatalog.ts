@@ -6,6 +6,8 @@ import { getOperationalAccessToken } from '../../../utils/authSession';
 
 import type { OperationalRequestContext } from '../operationalContracts';
 const EMPTY_CATALOG: CatalogSnapshot = { produtos: [], categorias: [] };
+const INITIAL_CATALOG_RETRY_MS = 8_000;
+const DISCONNECTED_CATALOG_REFRESH_MS = 40_000;
 export const CATALOG_REFRESH_COALESCE_WINDOW_MS = 500;
 
 export const createCatalogRefreshCoalescer = (
@@ -90,6 +92,8 @@ export function useOperationalCatalog({
   const token = isAuthenticated ? getOperationalAccessToken(portal) : '';
   const scope = token ? `${portal}:${token}` : null;
   const [snapshot, setSnapshot] = useState<{ scope: string; data: CatalogSnapshot } | null>(null);
+  const catalog = snapshot?.scope === scope ? snapshot.data : null;
+  const isProductsLoaded = catalog !== null;
   const catalogAbortRef = useRef<AbortController | null>(null);
 
   const catalogRequestRef = useRef(0);
@@ -149,25 +153,27 @@ export function useOperationalCatalog({
   }, [isAuthenticated, fetchLiveCatalog]);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
-    if (isWsConnected) return;
+    if (!isAuthenticated || (isWsConnected && isProductsLoaded)) return;
 
     const refreshIfVisible = () => {
-      if (document.hidden) return;
+      if (document.hidden || !navigator.onLine) return;
       fetchLiveCatalog({ coalesce: true });
     };
     const handleVisibilityChange = () => {
-      if (!document.hidden) fetchLiveCatalog({ coalesce: true });
+      if (!isWsConnected) refreshIfVisible();
     };
 
-    const interval = setInterval(refreshIfVisible, 40000); // fallback only while the app is visible
+    const interval = setInterval(
+      refreshIfVisible,
+      isProductsLoaded ? DISCONNECTED_CATALOG_REFRESH_MS : INITIAL_CATALOG_RETRY_MS,
+    );
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [isAuthenticated, isWsConnected, fetchLiveCatalog]);
+  }, [isAuthenticated, isProductsLoaded, isWsConnected, fetchLiveCatalog]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -188,10 +194,9 @@ export function useOperationalCatalog({
       window.removeEventListener('offline', handleOffline);
     };
   }, [fetchLiveCatalog]);
-  const catalog = snapshot?.scope === scope ? snapshot.data : null;
   const data = catalog ?? EMPTY_CATALOG;
   return {
-    isProductsLoaded: catalog !== null,
+    isProductsLoaded,
     liveProdutos: data.produtos,
     liveCategorias: data.categorias,
     cardapio_ativo_id: data.cardapio_ativo_id,

@@ -1,3 +1,5 @@
+import { retrySnapshotConnection } from '../utils/snapshotFetch';
+
 export interface OperationalCatalogResult {
   status: number;
   ok: boolean;
@@ -11,6 +13,7 @@ type CacheEntry = {
 };
 
 const OPERATIONAL_CATALOG_TTL_MS = 5_000;
+const CATALOG_REQUEST_TIMEOUT_MS = 8_000;
 const inFlightRequests = new Map<string, Promise<OperationalCatalogResult>>();
 const recentResults = new Map<string, CacheEntry>();
 
@@ -55,10 +58,12 @@ export function fetchOperationalCatalog({
   if (!flight) {
     const headers: Record<string, string> = { Authorization: `Bearer ${cleanToken}` };
     flight = (async (): Promise<OperationalCatalogResult> => {
-      const catalogResponse = await fetcher(`${apiBaseUrl}/produtos/catalogo`, {
-        headers,
-        cache: 'no-store',
-      });
+      const signal = AbortSignal.timeout(CATALOG_REQUEST_TIMEOUT_MS);
+      const read = (path: string) => retrySnapshotConnection(
+        attemptSignal => fetcher(`${apiBaseUrl}${path}`, { headers, cache: 'no-store', signal: attemptSignal }),
+        signal,
+      );
+      const catalogResponse = await read('/produtos/catalogo');
 
       if (catalogResponse.ok) {
         const payload = await catalogResponse.json();
@@ -78,8 +83,8 @@ export function fetchOperationalCatalog({
         // Compatibilidade durante deploy gradual: o endpoint atômico pode
         // chegar alguns segundos depois do frontend novo.
         const [productsResponse, categoriesResponse] = await Promise.all([
-          fetcher(`${apiBaseUrl}/produtos/`, { headers, cache: 'no-store' }),
-          fetcher(`${apiBaseUrl}/produtos/categorias`, { headers, cache: 'no-store' }),
+          read('/produtos/'),
+          read('/produtos/categorias'),
         ]);
 
         if (productsResponse.status === 401 || categoriesResponse.status === 401) {
