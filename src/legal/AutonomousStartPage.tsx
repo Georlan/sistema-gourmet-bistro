@@ -2,10 +2,8 @@ import React, { FormEvent, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
-  CheckCircle2,
   ClipboardPaste,
   Clock,
-  ExternalLink,
   Layers,
   Lock,
   Mail,
@@ -24,12 +22,19 @@ import {
   type ExpressOperationProfile,
   type ExpressOrderType,
 } from '../domain/expressOnboardingParser';
-import { getTenantPublicMenuUrl } from '../domain/komaHost';
+import { KOMA_OPERATIONAL_APP_URL, resolveKomaHost } from '../domain/komaHost';
 import { getOperatorSession, saveOperatorSession } from '../utils/authSession';
 import './legal.css';
 import './planSubscriptionFlow.css';
 
 type StartMode = 'guided' | 'express';
+
+if (typeof window !== 'undefined' && resolveKomaHost().surface === 'landing') {
+  const destination = new URL(KOMA_OPERATIONAL_APP_URL);
+  destination.pathname = window.location.pathname;
+  destination.search = window.location.search;
+  window.location.replace(destination.toString());
+}
 
 const SEGMENT_CHOICES: ReadonlyArray<{
   id: string;
@@ -63,26 +68,6 @@ Pizzas Tradicionais:
 Calabresa - R$ 49,90
 Marguerita - R$ 47,90
 Portuguesa - R$ 52,90`;
-
-type ProvisionedSuccess = {
-  id: string;
-  name: string;
-  subdomain: string;
-  plan: string;
-  operationProfile: string;
-  preparationMode: boolean;
-  bootstrap: {
-    categoriesCreated: number;
-    productsCreated: number;
-    orderTypes: string[];
-    operatingHours: Array<{ days: string; hours: string }>;
-  };
-  paths: {
-    cashier: string;
-    publicMenu: string;
-  };
-  message?: string;
-};
 
 function readInitialPlan(): SubscriptionPlanId {
   if (typeof window === 'undefined') return 'pro';
@@ -122,7 +107,6 @@ export function AutonomousStartPage() {
   const [idempotencyKey] = useState<string>(generateIdempotencyKey);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [created, setCreated] = useState<ProvisionedSuccess | null>(null);
 
   const activeSegment = useMemo(
     () => SEGMENT_CHOICES.find((item) => item.id === segmentChoice) || SEGMENT_CHOICES[0],
@@ -231,10 +215,11 @@ export function AutonomousStartPage() {
         throw new Error(typeof detail === 'string' ? detail : 'Não foi possível criar seu restaurante agora.');
       }
 
-      if (payload?.access_token && payload?.user) {
-        saveOperatorSession(payload.access_token, payload.user, 'caixa');
+      if (!payload?.access_token || !payload?.user) {
+        throw new Error('O cadastro não retornou o acesso. Tente novamente para entrar no Caixa.');
       }
-      setCreated(payload as ProvisionedSuccess);
+      saveOperatorSession(payload.access_token, payload.user, 'caixa');
+      window.location.replace('/?view=caixa');
     } catch (failure) {
       const msg = failure instanceof Error ? failure.message : '';
       if (!msg || /failed to fetch|networkerror|load failed/i.test(msg)) {
@@ -246,78 +231,6 @@ export function AutonomousStartPage() {
       setIsSubmitting(false);
     }
   };
-
-  if (created) {
-    const publicMenuHref =
-      typeof window !== 'undefined' && (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')
-        ? `/c/${created.subdomain}`
-        : getTenantPublicMenuUrl(created.subdomain);
-    return (
-      <div className="koma-sub-wrapper">
-        <header className="koma-sub-header">
-          <a href="/" className="koma-sub-brand" aria-label="Voltar para o KÔMA">
-            <img src={KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" />
-          </a>
-          <span className="koma-sub-secure">
-            <ShieldCheck size={14} /> Preparação ativa
-          </span>
-        </header>
-
-        <main className="mx-auto w-full max-w-2xl px-4 py-10 sm:py-14">
-          <section className="rounded-2xl border border-emerald-500/35 bg-[#0b0f0d] p-6 sm:p-8 shadow-2xl">
-            <div className="flex items-start gap-4">
-              <div className="grid h-12 w-12 shrink-0 place-items-center rounded-full border border-emerald-500/40 bg-emerald-950/50 text-[#0bd6ad]">
-                <CheckCircle2 size={24} />
-              </div>
-              <div>
-                <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#0bd6ad]">
-                  MODO PREPARAÇÃO · TENANT #{created.id}
-                </span>
-                <h1 className="mt-1 text-2xl font-bold text-white" style={{ fontFamily: 'var(--koma-font-display, "Space Grotesk", sans-serif)' }}>
-                  {created.name} está pronto para configurar.
-                </h1>
-                <p className="mt-2 text-sm leading-relaxed text-[#9aa7a1]">
-                  Sua conta já está autenticada. Seus <strong className="text-white">7 dias grátis ainda não começaram</strong>: prepare cardápio, horários e atendimento no ritmo da sua equipe antes da ativação comercial.
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-6 grid gap-3 sm:grid-cols-3 text-xs">
-              <div className="rounded-xl border border-white/10 bg-[#070908] p-3.5">
-                <span className="text-[#9aa7a1]">Endereço público</span>
-                <p className="mt-1 font-mono font-semibold text-white break-words">{created.subdomain}.komafood.com.br</p>
-              </div>
-              <div className="rounded-xl border border-white/10 bg-[#070908] p-3.5">
-                <span className="text-[#9aa7a1]">Categorias prontas</span>
-                <p className="mt-1 text-lg font-bold text-[#0bd6ad]">{created.bootstrap?.categoriesCreated ?? 0}</p>
-              </div>
-              <div className="rounded-xl border border-white/10 bg-[#070908] p-3.5">
-                <span className="text-[#9aa7a1]">Itens importados</span>
-                <p className="mt-1 text-lg font-bold text-[#0bd6ad]">{created.bootstrap?.productsCreated ?? 0}</p>
-              </div>
-            </div>
-
-            <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-              <a
-                href="/?view=caixa"
-                className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#0bd6ad] px-5 py-3.5 text-sm font-bold text-[#041410] transition hover:bg-[#17e8bd]"
-              >
-                Abrir meu painel agora <ArrowRight size={18} />
-              </a>
-              <a
-                href={publicMenuHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#0f1512] px-4 py-3.5 text-sm font-semibold text-white hover:border-[#0bd6ad]/50"
-              >
-                Ver prévia do cardápio <ExternalLink size={16} />
-              </a>
-            </div>
-          </section>
-        </main>
-      </div>
-    );
-  }
 
   return (
     <div className="koma-sub-wrapper">

@@ -339,7 +339,7 @@ def _build_onboarding_status(
     )
     from ..services.restaurant_provisioning import is_provisional_preparation
 
-    provisional_preparation = is_provisional_preparation(db, tenant_id)
+    provisional_preparation = is_provisional_preparation(db, tenant_id, allow_qa=False)
     subscription = (
         db.query(SaaSSubscription)
         .filter(SaaSSubscription.restaurante_id == tenant_id)
