@@ -12,6 +12,7 @@ Cobre:
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from decimal import Decimal
 import uuid
 
@@ -40,10 +41,13 @@ from app.models import (
     Comanda,
     ConfiguracaoRestaurante,
     ExternalOrderReference,
+    GrupoModificador,
     Insumo,
     Motoboy,
+    OpcaoModificador,
     PrintJob,
     Produto,
+    ProdutoGrupoModificador,
     ProdutoInsumo,
     Restaurante,
     Usuario,
@@ -333,6 +337,57 @@ def test_multichannel_e2e_pickup_and_marketplace_delivery_flow(pdv_env):
     fin_d = client.put(f"/comandas/{res_delivery.order.check_id}/delivery/status?status_novo=finalizado", headers=headers)
     assert fin_d.status_code == 200, fin_d.text
     assert fin_d.json()["delivery_status"] == "finalizado"
+
+
+@pytest.mark.parametrize("scenario", ["total_divergente", "taxa_de_servico", "quantidade_fracionaria"])
+def test_pdv_rejects_external_amounts_it_cannot_preserve(pdv_env, scenario):
+    rid = pdv_env["rid"]
+    intake = _ifood_pickup_intake(pdv_env["prod_id"], "external-pricing-guard")
+    binding = MarketplaceMerchantBinding(provider=intake.provider, merchant_id=intake.merchant_id, restaurant_id=rid)
+    if scenario == "total_divergente":
+        intake = replace(intake, payment=replace(intake.payment, customer_total=Decimal("66.00")))
+        message = "total calculado diverge"
+    elif scenario == "taxa_de_servico":
+        intake = replace(intake, payment=replace(intake.payment, service_fee=Decimal("1.00")))
+        message = "taxa de serviço"
+    else:
+        intake = replace(intake, items=(replace(intake.items[0], quantity=Decimal("1.5")),))
+        message = "Quantidade fracionária"
+
+    with SessionLocal() as db:
+        with pytest.raises(OrderValidationError, match=message):
+            MarketplaceIngressService.ingest_order(db, intake, binding=binding)
+        assert db.query(Comanda).filter_by(restaurante_id=rid).count() == 0
+        assert db.query(ExternalOrderReference).filter_by(restaurante_id=rid).count() == 0
+        assert db.get(Insumo, pdv_env["ing_id"]).estoque_atual == 10.0
+
+
+def test_external_modifier_prices_replace_the_local_pricing_rule(pdv_env):
+    rid = pdv_env["rid"]
+    prod_id = pdv_env["prod_id"]
+    group_id = f"external-halves-{rid}"
+    option_ids = (f"{group_id}-1", f"{group_id}-2")
+    with SessionLocal() as db:
+        db.add(GrupoModificador(id=group_id, restaurante_id=rid, nome="Sabores", tipo="meio_a_meio", max_selecoes=2))
+        db.flush()
+        db.add(ProdutoGrupoModificador(restaurante_id=rid, produto_id=prod_id, grupo_id=group_id))
+        db.add_all([
+            OpcaoModificador(id=option, restaurante_id=rid, grupo_id=group_id, nome=option, preco_adicional=9)
+            for option in option_ids
+        ])
+        db.commit()
+
+    intake = _ifood_pickup_intake(prod_id, "external-halves")
+    binding = MarketplaceMerchantBinding(provider=intake.provider, merchant_id=intake.merchant_id, restaurant_id=rid)
+    item = replace(intake.items[0], modifier_ids=option_ids)
+    intake = replace(intake, items=(item,), payment=replace(intake.payment, customer_total=Decimal("71.00")))
+    with SessionLocal() as db:
+        with pytest.raises(OrderValidationError, match="modificador exige um preço explícito"):
+            MarketplaceIngressService.ingest_order(db, intake, binding=binding)
+
+        priced_item = replace(item, modifier_prices=(Decimal("1.00"), Decimal("2.00")))
+        order = MarketplaceIngressService.ingest_order(db, replace(intake, items=(priced_item,)), binding=binding, commit=True)
+        assert payable_total(db.get(Comanda, order.order.check_id)) == Decimal("71.00")
 
 
 def test_merchant_delivery_still_requires_own_courier_and_collects_cash(pdv_env):
