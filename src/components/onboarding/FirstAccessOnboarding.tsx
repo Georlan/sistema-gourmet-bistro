@@ -1324,7 +1324,7 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
 
             </details>
 
-            {configurationComplete && operationReleased && (
+            {(configurationComplete || snapshot.steps.catalog) && (
               <section className="mt-4 rounded-2xl border border-koma-border bg-koma-raised/20 p-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-start gap-3">
