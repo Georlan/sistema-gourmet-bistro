@@ -34,6 +34,10 @@ PROTECTED_TENANT_IDS = frozenset({1, 6})
 
 PRESERVED_AUDIT_TABLES = frozenset({"super_admin_audit_logs"})
 
+# A inbox é somente leitura/inserção para o runtime. O FK da conta faz a
+# exclusão em cascata quando uma purga de QA remove o restaurante.
+QA_PURGE_CASCADE_TABLES = frozenset({"ifood_inbox_events"})
+
 GLOBAL_SHARED_TABLES = frozenset(
     {
         "alembic_version",
@@ -664,7 +668,7 @@ def build_deprovision_plan(
                 if privileges is None
                 else privileges.get(table.name, {}).get("delete", True)
             )
-            if mode == "qa_purge" and not can_delete:
+            if mode == "qa_purge" and not can_delete and table.name not in QA_PURGE_CASCADE_TABLES:
                 preserved_counts[table.name] = row_count
                 continue
             if mode == "qa_purge":
@@ -776,6 +780,7 @@ def verify_tenant_deprovisioned(db: Session, tenant_id: int) -> dict[str, Any]:
             "print_jobs": _table_count("print_jobs"),
             "push_subscriptions": _table_count("order_push_subscriptions") + _table_count("staff_push_subscriptions"),
             "integration_outbox": _table_count("integration_outbox"),
+            "ifood_inbox_events": _table_count("ifood_inbox_events"),
         }
 
         residual_tables: dict[str, int] = {}
@@ -1040,9 +1045,24 @@ def execute_deprovision(
 
             rest_table = metadata.tables.get("restaurantes")
             if rest_table is not None:
+                cascaded_tables = [
+                    metadata.tables[table_name]
+                    for table_name in QA_PURGE_CASCADE_TABLES
+                    if table_name in metadata.tables
+                    and not (privileges or {}).get(table_name, {}).get("delete", True)
+                ]
+                cascade_counts = {}
+                if cascaded_tables:
+                    # Bloqueia novas referências ao restaurante entre a contagem e a cascata.
+                    db.execute(select(rest_table.c.id).where(rest_table.c.id == tenant_id).with_for_update())
+                    for table in cascaded_tables:
+                        count = _count_rows(db, table, table.c.restaurante_id == tenant_id)
+                        if count:
+                            cascade_counts[table.name] = count
                 res = db.execute(delete(rest_table).where(rest_table.c.id == tenant_id))
                 if res.rowcount:
                     deleted_counts["restaurantes"] = int(res.rowcount)
+                    deleted_counts.update(cascade_counts)
 
         db.add(
             SuperAdminAuditLog(

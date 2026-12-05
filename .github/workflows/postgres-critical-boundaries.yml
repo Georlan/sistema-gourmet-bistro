@@ -61,7 +61,7 @@ jobs:
           if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$BASE_SHA"
           fi
-          if git diff --name-only "$BASE_SHA" HEAD | grep -Eq '^(backend/alembic/|backend/app/.*models.*\.py$|backend/app/mcp[^/]*\.py$|backend/app/(database|main|security|permissions|websocket_manager|marmitaria_catalog|catalog_addons)\.py$|backend/app/(application/orders|services|routes)/|backend/requirements.*\.txt$|backend/requirements\.lock$|backend/tests/.*postgres.*\.py$|backend/tests/test_(workers_multiprocess|operational_realtime_multiprocess|direct_pix|marmitaria_sizes|marmitaria_size_migration|crm_operational_evolution)\.py$|\.github/workflows/postgres-critical-boundaries\.yml$)'; then
+          if git diff --name-only "$BASE_SHA" HEAD | grep -Eq '^(backend/alembic/|backend/app/.*models.*\.py$|backend/app/mcp[^/]*\.py$|backend/app/(database|main|security|permissions|websocket_manager|marmitaria_catalog|catalog_addons)\.py$|backend/app/(application/orders|services|routes)/|backend/requirements.*\.txt$|backend/requirements\.lock$|backend/tests/.*postgres.*\.py$|backend/tests/test_(workers_multiprocess|operational_realtime_multiprocess|direct_pix|marmitaria_sizes|marmitaria_size_migration|crm_operational_evolution|ifood_inbox)\.py$|\.github/workflows/postgres-critical-boundaries\.yml$)'; then
             echo "run_pg=true" >> "$GITHUB_OUTPUT"
           else
             echo "No PostgreSQL-critical backend files changed; skipping suite cleanly."
@@ -159,7 +159,7 @@ jobs:
               "catalog": r'(marmitaria|modificadores|products|catalog_addons|linked_complements|product_image|storage_paths|cardapio_digital)',
               "mcp": r"(backend/app/mcp[^/]*\.py$|backend/tests/test_engineering_mcp.*\.py$)",
               "mcp_catalog": r"(backend/app/(mcp[^/]*|catalog_addons)\.py$|backend/tests/test_(engineering_mcp|mcp_catalog_anomalies_postgres)\.py$)",
-              "workers": r'(outbox|scheduled_orders|signup_notifications|routes/cardapio\.py|test_worker)',
+              "workers": r'(outbox|scheduled_orders|signup_notifications|routes/cardapio\.py|test_worker|ifood_inbox|tenant_deprovisioning|tenant_first_day_reset)',
               "staff_push": r'(staff_push)',
               "operator_browser": r'(operator.browser|operatorBrowser|komaHost)',
               "realtime": r'(websocket_manager|operational_realtime_bus|test_operational_realtime_multiprocess)',
@@ -385,16 +385,18 @@ jobs:
           python -m pytest -q -ra -x backend/tests/test_mcp_catalog_anomalies_postgres.py | tee /tmp/koma-mcp-catalog-pg-qa.log
           grep -Eq '^[[:space:]]*1 passed(, [0-9]+ warnings?)? in [0-9]+([.][0-9]+)?s[[:space:]]*$' /tmp/koma-mcp-catalog-pg-qa.log
 
-      - name: Verify outbox worker due discovery RLS and multiprocess claims
+      - name: Verify integration queues, tenant RLS and multiprocess claims
         if: steps.pg_domains.outputs.workers == 'true'
         env:
           DATABASE_URL: postgresql://worker_test:pg-ci-test-only-password@127.0.0.1:5432/koma_outbox_test
           KOMA_PYTEST_USE_EXTERNAL_DATABASE: 'true'
           KOMA_WORKER_TEST_DATABASE_URL: postgresql+psycopg2://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_workers_mp_test
+          KOMA_IFOOD_PG_TEST_URL: postgresql://worker_test:pg-ci-test-only-password@127.0.0.1:5432/koma_outbox_test
         run: |
           python -m pytest -q -ra -x \
             backend/tests/test_b14_operational_smoke_postgres.py::test_outbox_multi_tenant_worker_rls_postgres_smoke \
-            backend/tests/test_worker_due_discovery_postgres.py
+            backend/tests/test_worker_due_discovery_postgres.py \
+            backend/tests/test_ifood_inbox.py
           DATABASE_URL="$KOMA_WORKER_TEST_DATABASE_URL" MIGRATION_DATABASE_URL="$KOMA_WORKER_TEST_DATABASE_URL" \
             python -m pytest -q -ra -x backend/tests/test_workers_multiprocess.py
 

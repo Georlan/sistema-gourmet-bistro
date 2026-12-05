@@ -2314,6 +2314,28 @@ class IntegrationOutbox(Base):
     )
 
 
+class IfoodInboxEvent(Base):
+    """Envelope durável de pedido iFood sem payload ou dados de consumidor."""
+
+    __tablename__ = "ifood_inbox_events"
+
+    restaurante_id = Column(
+        Integer, ForeignKey("restaurantes.id", ondelete="CASCADE"), primary_key=True,
+        default=lambda: current_restaurante_id.get(),
+    )
+    merchant_id = Column(String(128), primary_key=True)
+    event_id = Column(String(128), primary_key=True)
+    order_id = Column(String(128), nullable=False)
+    code = Column(String(128), nullable=False)
+    full_code = Column(String(128), nullable=False)
+    occurred_at = Column(DateTime(timezone=True), nullable=False)
+    received_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_ifood_inbox_events_order", "restaurante_id", "merchant_id", "order_id", "occurred_at"),
+    )
+
+
 class ExternalOrderReference(Base):
     """Mapeamento canônico de referências e IDs de pedidos de marketplaces externos."""
     __tablename__ = "external_order_references"

@@ -24,6 +24,7 @@ OPERATIONAL_TABLES = frozenset(
         "print_jobs",
         "integration_outbox",
         "external_order_references",
+        "ifood_inbox_events",
         "notificacoes_whatsapp",
         "order_push_subscriptions",
         "order_conversation_events",
