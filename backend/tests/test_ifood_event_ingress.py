@@ -100,6 +100,43 @@ def test_lost_transaction_does_not_send_ack_and_replay_recovers(binding):
     assert stored_ids(tenant) == [event["id"]]
 
 
+def test_ack_groups_committed_tenants_and_replays_after_partial_failure(binding):
+    merchant, tenant = binding
+    other_merchant, other_tenant = uuid4(), tenant + 1
+    with SessionLocal(restaurante_id=other_tenant) as db:
+        db.add(Restaurante(id=other_tenant, nome="Segunda loja Events", plano="pocket"))
+        db.commit()
+
+    first = placed(merchant, event_id="first")
+    second = placed(other_merchant, event_id="second")
+    calls = []
+
+    class Transport:
+        def poll_events(self, merchant_ids):
+            return [first, second]
+
+        def acknowledge_events(self, events):
+            calls.append([event.event_id for event in events])
+            durable_ids = set(stored_ids(tenant) + stored_ids(other_tenant))
+            assert set(calls[-1]) <= durable_ids
+
+    def fail_second_tenant(*, restaurante_id):
+        if restaurante_id == other_tenant:
+            raise RuntimeError("second tenant unavailable")
+        return SessionLocal(restaurante_id=restaurante_id)
+
+    bindings = {merchant: tenant, other_merchant: other_tenant}
+    with pytest.raises(RuntimeError, match="second tenant unavailable"):
+        IfoodEventIngress(fail_second_tenant, bindings).poll(Transport())
+    assert calls == []
+    assert stored_ids(tenant) == ["first"]
+    assert stored_ids(other_tenant) == []
+
+    result = IfoodEventIngress(SessionLocal, bindings).poll(Transport())
+    assert result == IfoodPollingResult(received=2, inserted=1, duplicates=1)
+    assert calls == [["first", "second"]]
+
+
 def test_webhook_ingresses_only_authenticated_bound_merchants(binding):
     merchant, tenant = binding
     ingress = IfoodEventIngress(SessionLocal, {merchant: tenant})
