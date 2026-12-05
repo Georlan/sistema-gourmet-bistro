@@ -66,6 +66,7 @@ class OpcaoModificadorSnapshot(BaseModel):
 
 
 class GrupoModificadorCreateV2(GrupoModificadorCreate):
+    validar_limites_no_pedido: StrictBool | None = None
     opcoes_originais: Optional[List[OpcaoModificadorSnapshot]] = None
     categoria_ids: List[str] = Field(default_factory=list)
     incluir_subcategorias: bool = True
@@ -75,6 +76,7 @@ class GrupoModificadorCreateV2(GrupoModificadorCreate):
 
 
 class GrupoModificadorResponseV2(GrupoModificadorResponse):
+    validar_limites_no_pedido: bool = False
     categoria_ids: List[str] = Field(default_factory=list)
     incluir_subcategorias: bool = True
     grupo_origem_id: Optional[str] = None
@@ -145,6 +147,7 @@ def _serialize_grupo(
         max_selecoes=grupo.max_selecoes,
         tipo=grupo.tipo,
         regra_preco_meio_a_meio=getattr(grupo, "regra_preco_meio_a_meio", None) or "maior_preco",
+        validar_limites_no_pedido=bool(grupo.validar_limites_no_pedido),
         opcoes=[
             OpcaoModificadorResponse(
                 id=op.id,
@@ -221,6 +224,7 @@ def _serialize_grupos(
                 max_selecoes=grupo.max_selecoes,
                 tipo=grupo.tipo,
                 regra_preco_meio_a_meio=getattr(grupo, "regra_preco_meio_a_meio", None) or "maior_preco",
+                validar_limites_no_pedido=bool(grupo.validar_limites_no_pedido),
                 opcoes=[
                     OpcaoModificadorResponse(
                         id=op.id,
@@ -425,6 +429,8 @@ def criar_grupo(
     rest_id = require_tenant_id()
     _lock_catalog(db, rest_id)
     _validate_product_ids(db, rest_id, payload.produto_ids or [])
+    if payload.validar_limites_no_pedido and payload.max_selecoes < payload.min_selecoes:
+        raise HTTPException(422, "O máximo de escolhas deve ser maior ou igual ao mínimo.")
     grupo_id = f"gmod-{uuid.uuid4().hex[:8]}"
     novo_grupo = GrupoModificador(
         id=grupo_id,
@@ -433,6 +439,7 @@ def criar_grupo(
         min_selecoes=payload.min_selecoes,
         max_selecoes=payload.max_selecoes,
         tipo=payload.tipo,
+        validar_limites_no_pedido=bool(payload.validar_limites_no_pedido),
         regra_preco_meio_a_meio=(
             payload.regra_preco_meio_a_meio if payload.tipo == "meio_a_meio" else "maior_preco"
         ),
@@ -604,6 +611,13 @@ def atualizar_grupo(
     if not grupo:
         raise HTTPException(status_code=404, detail="Grupo não encontrado.")
     _validate_product_ids(db, rest_id, payload.produto_ids or [])
+    strict_limits = (
+        grupo.validar_limites_no_pedido
+        if payload.validar_limites_no_pedido is None
+        else payload.validar_limites_no_pedido
+    )
+    if strict_limits and payload.max_selecoes < payload.min_selecoes:
+        raise HTTPException(422, "O máximo de escolhas deve ser maior ou igual ao mínimo.")
     affected_groups = affected_modifier_group_ids(db, rest_id, {grupo.id})
     before = snapshot_required_modifier_feasibility(db, rest_id, group_ids=affected_groups)
     if payload.opcoes is not None:
@@ -619,6 +633,7 @@ def atualizar_grupo(
     grupo.min_selecoes = payload.min_selecoes
     grupo.max_selecoes = payload.max_selecoes
     grupo.tipo = payload.tipo
+    grupo.validar_limites_no_pedido = strict_limits
     grupo.regra_preco_meio_a_meio = (
         payload.regra_preco_meio_a_meio if payload.tipo == "meio_a_meio" else "maior_preco"
     )

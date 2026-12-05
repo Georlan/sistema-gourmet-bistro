@@ -332,6 +332,7 @@ Importe os produtos por tamanho e as bebidas/sobremesas. O pedido rejeita produt
   "nome": "Sabores — Pizza Média (até 2)",
   "tipo": "meio_a_meio",
   "regra_preco_meio_a_meio": "maior_preco",
+  "validar_limites_no_pedido": true,
   "min_selecoes": 1,
   "max_selecoes": 2,
   "produto_ids": ["pizza-media-6"],
@@ -364,7 +365,7 @@ Mesmo formato, apontando `"produto_ids": ["pizza-grande-8"]`, `"min_selecoes": 1
 ```
 E outro grupo `"Adicionais na Pizza"` com `"tipo": "opcional"`, `"min_selecoes": 0`, `"max_selecoes": 5`, `"categoria_ids": ["cat-pizzas"]`.
 
-> Confira os limites com um pedido de homologação no backend. A mera presença de `min_selecoes` e `max_selecoes` no grupo retornado pela API não comprova a validação no pedido. Na Forno 27, vínculos genéricos de sabores, bordas e adicionais aceitaram seleções acima do máximo, embora a resposta do catálogo contivesse os limites configurados.
+> Envie `validar_limites_no_pedido: true` nos grupos em que a composição é regra de venda, incluindo sabores, bordas e adicionais da Forno 27. O pedido valida o mínimo e o máximo de opções distintas. Regras explícitas por produto ou categoria prevalecem. Confirme a validação com uma seleção acima do máximo e com um pedido válido em homologação.
 
 **Passo 6 — Configurar horários, pagamento na entrega/presencial, modalidades e taxa de entrega:**
 1. `PUT /api/onboarding/operations` → `{ "order_types": ["consumo_local", "retirada", "delivery"] }`
