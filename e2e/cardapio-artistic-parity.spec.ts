@@ -1,4 +1,4 @@
-import {expect, test, type Page} from '@playwright/test';
+import {expect, test, type Page, type WebSocketRoute} from '@playwright/test';
 import {publicMenuPayload} from './fixtures/menu-parity';
 
 async function menu(page:Page, mutate?:(payload:any)=>void, rankingGate?:Promise<void>) {
@@ -8,7 +8,10 @@ async function menu(page:Page, mutate?:(payload:any)=>void, rankingGate?:Promise
   mutate?.(payload);
   let rankingRequests=0;
   const orders:any[]=[];
-  await page.routeWebSocket('**/ws/**',()=>{});
+  let catalogSocket: WebSocketRoute | undefined;
+  await page.routeWebSocket('**/ws/**', socket => {
+    if (new URL(socket.url()).pathname === '/ws/cliente') catalogSocket = socket;
+  });
   await page.route('http://127.0.0.1:8000/**',async route=>{
     const path=new URL(route.request().url()).pathname;
     if(path === '/cardapio/pedidos' && route.request().method() === 'POST') { orders.push(route.request().postDataJSON()); return route.fulfill({status:201,json:{comanda_id:'local-order',numero_pedido:123,total:24}}); }
@@ -18,7 +21,13 @@ async function menu(page:Page, mutate?:(payload:any)=>void, rankingGate?:Promise
   });
   await page.goto('/cardapio?restaurante_id=2&vitrine=artistic-total');
   await expect(page.locator('#koma-artistic-canvas')).toBeVisible();
-  return {payload,orders,rankingRequests:()=>rankingRequests};
+  return {
+    payload, orders, rankingRequests: () => rankingRequests,
+    async notifyConfigUpdated() {
+      await expect.poll(() => Boolean(catalogSocket)).toBe(true);
+      catalogSocket?.send(JSON.stringify({ event: 'config_updated' }));
+    },
+  };
 }
 
 test('destaque escolhido pelo restaurante substitui ranking sem alegar ser o mais vendido', async ({ page }) => {
@@ -360,14 +369,16 @@ test('recomendação manual da sacola usa SKU escolhido em vez do motor automát
   if(!await page.locator('#cart-drawer-container').isVisible())await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
   state.payload.restaurante.aceitando_pedidos=false;
   state.payload.restaurante.motivo_indisponibilidade='Pausa de teste';
-  // Retomar a aba usa o mesmo refresh do evento real e conserva a sacola.
-  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  // A alteração de configuração invalida o cache pelo canal do Cardápio.
+  await state.notifyConfigUpdated();
   await expect(page.locator('#btn-confirm-order')).toBeDisabled();
   await expect(page.locator('#btn-confirm-order')).toHaveAccessibleName('Pedidos pausados');
   state.payload.restaurante.aceitando_pedidos=true;
   state.payload.restaurante.formas_pagamento_aceitas=[];
-  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await state.notifyConfigUpdated();
   await expect(page.locator('#btn-confirm-order')).toHaveAccessibleName('Pagamento indisponível');
+  await expect(page.locator('#cart-items')).toContainText('Vinho Tinto');
+  expect(state.orders).toHaveLength(0);
  });
 
 test('busca canônica ignora acentos e informa ausência de resultados',async({page})=>{
