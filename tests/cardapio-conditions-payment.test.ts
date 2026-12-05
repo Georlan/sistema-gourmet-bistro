@@ -153,7 +153,7 @@ test('checkout solicita e valida documento somente para Pix PagBank', () => {
 
 test('controles de pagamento configurados mantêm seleção e troco acessíveis', () => {
   const cart = readFileSync(new URL('../src/cardapio/components/CardapioCartDrawer.tsx', import.meta.url), 'utf8');
-  assert.match(cart, /<CardapioPaymentOptions available=\{availablePayments\} selected=\{paymentDetail\} onSelect=\{selectPayment\}/);
+  assert.match(cart, /<CardapioPaymentOptions\s+available=\{availablePayments\}\s+selected=\{paymentDetail\}\s+onSelect=\{selectPayment\}\s+fulfillment=\{deliveryMethod\}/);
   assert.match(cart, /htmlFor="payment-change-for"/);
   assert.match(cart, /id="payment-change-for"/);
   assert.match(cart, /if \(method !== 'dinheiro'\) \{\s*setPrecisaTroco\(false\);\s*setTrocoPara\(""\)/);

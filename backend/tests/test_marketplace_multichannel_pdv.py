@@ -723,4 +723,3 @@ def test_new_external_order_broadcast_waits_for_commit_and_skips_replay(pdv_env,
         db.commit()
 
     assert notifications == [({"event": "tables_updated"}, rid)]
-

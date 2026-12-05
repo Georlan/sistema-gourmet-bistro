@@ -419,3 +419,56 @@ KOMA_AGENT_READ_TOKEN="<READ_TOKEN>" \
 | `409 Conflict` | E-mail já existente no `/public/start` anônimo, fingerprint alterado, trava `Founders`/`Fiscal`/`Pago`/IDs `1,6`, contrato já vinculado, `opcoes_originais` desatualizado | Autenticar dono para 2ª loja, refazer `--dry-run`, ou usar `client_offboarding`. |
 | `422 Unprocessable` | Campo obrigatório ausente, `extra="forbid"` violado, `reason < 8` chars, confirmação literal divergente | Corrigir exatamente conforme `detail` retornado pela API. |
 | `429 Too Many Requests` | Rate limit público em `/api/provisioning/public/{preview,start}` (`20/min` preview; `3/min` e `6/hora` start) | Agentes internos devem usar `/api/provisioning/express` + token escopado, nunca `/public/start`. |
+
+## Implantação por IA a partir de um briefing completo
+
+O lojista pode continuar pelo cadastro manual em `/comecar` e completar a operação pelo painel. Uma IA com acesso seguro ao KÔMA pode preparar a mesma loja usando `POST /api/provisioning/express` com um `blueprint`. O GitHub fornece o contrato e a CLI. Um conector HTTP ou terminal executa a API do produto. O MCP também aceita o catálogo na prévia `ops_preview_restaurant_provisioning`, sem dados de contato. Supabase pode apoiar consultas que o operador autorizar, enquanto o provisionamento passa pelo backend KÔMA para aplicar isolamento, auditoria e validação.
+
+1. Transforme a descrição do lojista, planilha ou PDF em JSON. Peça esclarecimento para preço, contato controlado ou composição ambígua.
+2. Envie o mesmo briefing com `dry_run: true` e `agent:read`. Revise os IDs, preços, taxa, modalidades e grupos. A prévia pode apresentar um ID sugerido. O ID definitivo é o retornado na criação.
+3. Execute com `agent:provision` e `Idempotency-Key` estável para o briefing aprovado. Preserve o mesmo subdomínio, JSON, chave e credencial nos retries de uma execução cujo resultado é desconhecido. A execução grava a loja, o catálogo, os grupos e as configurações iniciais em uma transação. Uma conta existente deve ser retomada pelos fluxos do tenant.
+4. Confira `id`, `preparationMode`, `bootstrap` e `GET /api/provisioning/tenants/{id}/readiness`. O proprietário pode receber um convite pelo canal já operado pelo KÔMA. A flag `send_owner_invite` só deve ser ligada com destinatário autorizado. O retorno `inviteQueued` confirma o enfileiramento.
+5. O proprietário conclui os dados da operação e testa pela interface. O aceite comercial e o início do trial seguem a jornada canônica. Links de QA e tokens de convite presentes na resposta HTTP são dados privados. Guarde-os em armazenamento seguro e mantenha-os fora das respostas da IA e dos logs.
+
+Exemplo de corpo para prévia:
+
+```json
+{
+  "name": "Pizzaria Exemplo",
+  "subdomain": "pizzaria-exemplo",
+  "plan": "pocket",
+  "operation_profile": "pizzaria",
+  "admin_name": "Proprietário",
+  "admin_email": "teste@example.test",
+  "apply_segment_preset": false,
+  "defer_trial": true,
+  "dry_run": true,
+  "order_types": ["retirada", "delivery"],
+  "operating_hours": [{"days": "Terça a domingo", "hours": "18:00 - 23:00"}],
+  "blueprint": {
+    "categories": [{"id": "pizzas", "nome": "Pizzas", "destino_impressao": "COZINHA"}],
+    "products": [{"id": "grande", "nome": "Pizza Grande", "categoria_id": "pizzas", "preco": 45}],
+    "modifier_groups": [{
+      "nome": "Sabores da Grande", "tipo": "meio_a_meio", "min_selecoes": 1, "max_selecoes": 2,
+      "produto_ids": ["grande"],
+      "opcoes": [{"nome": "Calabresa", "preco_adicional": 2}, {"nome": "Camarão", "preco_adicional": 17}]
+    }],
+    "taxa_entrega_fixa": 5,
+    "send_owner_invite": false
+  }
+}
+```
+
+O JSON da prévia pode ser usado em `node scripts/koma-provision.mjs --input briefing.json --dry-run --json`. Para aplicar, retire `dry_run` do arquivo e passe `--idempotency-key <chave-estável>` com a credencial escopada. Os identificadores de produto e categoria valem dentro da própria loja. Cada adicional precisa referenciar um produto ou categoria do mesmo briefing. A aplicação por briefing usa ID automático, convite e trial adiado. Famílias, combos com sabor fixo e conexão com serviços de pagamento ainda seguem suas rotinas próprias.
+
+### Acesso provisório QA e entrega ao proprietário
+
+Use `--temporary-access` quando o e-mail definitivo ainda não estiver disponível. A API gera um alias `@koma.invalid` para login, com validade igual à janela QA. A CLI gera a senha aleatória uma vez e a guarda em arquivo de acesso privado (0600). Em caso de timeout depois de aplicar, repita usando o mesmo briefing, subdomínio, arquivo, chave de idempotência e credencial. Mantenha a senha fora do chat, do briefing e do GitHub. O modo de prévia informa `blueprintVersion: 1` e preserva os IDs do catálogo. Se essa confirmação não aparecer, verifique se a CLI está consultando o backend publicado. Para a mesma prévia no MCP, passe `temporary_access: true` e o `blueprint`.
+
+```bash
+node scripts/koma-provision.mjs --input briefing.json --temporary-access --dry-run --json
+node scripts/koma-provision.mjs --input briefing.json --temporary-access --apply \
+  --idempotency-key loja-qa-implantacao --credentials-file /diretorio-privado/koma-qa.json --json
+```
+
+Para entregar, obtenha o nome e o e-mail controlado do dono e autorize o envio do convite. Use `node scripts/koma-provision.mjs --handoff ID --input proprietario.json --json` com um JSON que contenha `owner_name` e `owner_email`. A mesma credencial que criou a implantação ou um Super Admin pode executar a entrega. O KÔMA revoga a senha e as sessões provisórias, encerra o link privado de QA e enfileira o convite ao dono. O dono escolhe a própria senha pelo fluxo de ativação. A loja, o catálogo e o ID são preservados. Liberação comercial e trial seguem o fluxo de onboarding. Guarde o arquivo provisório só durante o teste.

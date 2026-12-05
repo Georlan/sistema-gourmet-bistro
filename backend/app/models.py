@@ -99,6 +99,7 @@ class Usuario(Base):
     removed_at = Column(DateTime(timezone=True), nullable=True)
     token_convite = Column(String, nullable=True)
     token_expira_em = Column(DateTime(timezone=True), nullable=True)
+    qa_access_expires_at = Column(DateTime(timezone=True), nullable=True)
     status = Column(String(20), default="pendente_ativacao")  # 'pendente_ativacao' | 'ativo' | 'inativo'
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc))
 

@@ -644,6 +644,29 @@ def test_mcp_operational_restaurant_tools_and_pii_redaction(enabled, issuer, mon
         assert preview["restaurant"]["slug"] == "nova-pizzaria"
         assert preview["bootstrap"]["productsCount"] == 1
 
+        from app.services.provisioning_blueprint import ProvisioningBlueprint
+
+        blueprint = ProvisioningBlueprint(
+            categories=[{"id": "bebidas", "nome": "Bebidas"}],
+            products=[{"id": "agua", "categoria_id": "bebidas", "nome": "Água", "preco": 4}],
+            taxa_entrega_fixa=5,
+        )
+        preview = preview_restaurant_provisioning_readonly(
+            db, name="Nova Loja", subdomain="nova-loja", blueprint=blueprint,
+        )
+        assert preview["bootstrap"]["productsCount"] == 1
+        assert preview["operations"]["fixedDeliveryFee"] == 5
+        assert preview["readyToProvision"] is False
+        assert "admin_email" in preview["missingFields"]
+
+        qa_preview = preview_restaurant_provisioning_readonly(
+            db, name="Nova Loja QA", subdomain="nova-loja-qa",
+            blueprint=blueprint, temporary_access=True,
+        )
+        assert qa_preview["readyToProvision"] and qa_preview["missingFields"] == []
+        assert qa_preview["blueprintVersion"] == 1
+        assert "koma.invalid" not in str(qa_preview)
+
         verified = verify_tenant_deprovision_readonly(db, 999)
         assert verified["tenantId"] == 999
         assert verified["clean"] is True

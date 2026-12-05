@@ -5,9 +5,11 @@ import sqlalchemy as sa
 
 
 revision = "20261205b7lineage1"
-down_revision = ("20261204b7ifood1", "20261205group_limits")
+down_revision = ("20261204b7ifood1", "20261205qa_staff_access")
 branch_labels = None
 depends_on = None
+
+_INBOX_WORKER_FIELDS = "processing_status, attempts, next_attempt_at, locked_by, locked_at, last_error, completed_at"
 
 
 def upgrade() -> None:
@@ -123,19 +125,43 @@ def upgrade() -> None:
         """
     )
 
-    op.execute("GRANT UPDATE ON TABLE public.ifood_inbox_events TO koma_app")
+    op.execute(f"GRANT UPDATE ({_INBOX_WORKER_FIELDS}) ON TABLE public.ifood_inbox_events TO koma_app")
     op.execute(
         f"""
         CREATE POLICY ifood_inbox_events_tenant_update ON public.ifood_inbox_events
             FOR UPDATE TO koma_app USING ({tenant_expression}) WITH CHECK ({tenant_expression})
         """
     )
+    op.execute("""
+        CREATE FUNCTION koma_internal.marketplace_inbox_due_restaurants(
+            due_at timestamptz, stale_before timestamptz, tenant_limit integer
+        ) RETURNS TABLE (id integer)
+        LANGUAGE sql SECURITY DEFINER STABLE
+        SET search_path = pg_catalog
+        SET row_security = off
+        AS $$
+            SELECT restaurante_id
+            FROM public.ifood_inbox_events
+            WHERE pg_has_role(session_user, 'koma_app', 'member')
+              AND (
+                  (processing_status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= due_at))
+                  OR (processing_status = 'processing' AND locked_at <= stale_before)
+              )
+            GROUP BY restaurante_id
+            ORDER BY min(occurred_at), restaurante_id
+            LIMIT greatest(tenant_limit, 0)
+        $$
+    """)
+    signature = "koma_internal.marketplace_inbox_due_restaurants(timestamptz, timestamptz, integer)"
+    op.execute(f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {signature} TO koma_app")
 
 
 def downgrade() -> None:
     if op.get_bind().dialect.name == "postgresql":
+        op.execute("DROP FUNCTION koma_internal.marketplace_inbox_due_restaurants(timestamptz, timestamptz, integer)")
         op.execute("DROP POLICY IF EXISTS ifood_inbox_events_tenant_update ON public.ifood_inbox_events")
-        op.execute("REVOKE UPDATE ON TABLE public.ifood_inbox_events FROM koma_app")
+        op.execute(f"REVOKE UPDATE ({_INBOX_WORKER_FIELDS}) ON TABLE public.ifood_inbox_events FROM koma_app")
 
     op.drop_index("ix_ifood_inbox_events_due", table_name="ifood_inbox_events")
     with op.batch_alter_table("ifood_inbox_events") as batch_op:

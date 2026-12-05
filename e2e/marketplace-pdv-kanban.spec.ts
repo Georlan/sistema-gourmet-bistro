@@ -1,22 +1,17 @@
 import { expect, test } from '@playwright/test';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { seedCashierSession } from './fixtures/cashier';
 
 const BACKEND_DIR = path.resolve(process.cwd(), 'backend');
-const PYTHON_BIN = '/tmp/koma-venv/bin/python';
-const UVICORN_BIN = '/tmp/koma-venv/bin/uvicorn';
-const BACKEND_PORT = 18765;
-const BACKEND_ORIGIN = `http://127.0.0.1:${BACKEND_PORT}`;
-const DB_PATH = '/tmp/koma-e2e-marketplace.db';
+const PYTHON_BIN = process.env.KOMA_PYTHON_BIN || 'python3';
 
 const TEST_ENV: NodeJS.ProcessEnv = {
   ...process.env,
-  PYTHONPATH: BACKEND_DIR,
+  PYTHONPATH: [BACKEND_DIR, path.resolve(process.cwd(), 'e2e/fixtures')].join(path.delimiter),
   ENVIRONMENT: 'test',
-  DATABASE_URL: `sqlite:////${DB_PATH.replace(/^\/+/, '')}`,
   SECRET_KEY: 'koma-e2e-marketplace-secret-key-0123456789abcdef',
   ENCRYPTION_KEY: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=',
 };
@@ -61,23 +56,37 @@ function percentile(sorted: number[], p: number): number {
   return sorted[idx];
 }
 
+function reserveTestPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const port = (server.address() as net.AddressInfo).port;
+      server.close(error => error ? reject(error) : resolve(port));
+    });
+  });
+}
+
 test.describe.serial('Marketplace PDV Kanban E2E (Real FastAPI + SQLite)', () => {
   test.setTimeout(120_000);
   let backendProc: ChildProcess | null = null;
   let backendLogs = '';
+  let backendPort: number;
+  let BACKEND_ORIGIN: string;
+  let dbDir: string | undefined;
   let seed: SeedInfo;
 
   test.beforeAll(async ({}, testInfo) => {
     testInfo.setTimeout(120_000);
-    for (const suffix of ['', '-wal', '-shm']) {
-      const target = `${DB_PATH}${suffix}`;
-      if (fs.existsSync(target)) fs.rmSync(target, { force: true });
-    }
-
+    dbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'koma-e2e-marketplace-'));
+    TEST_ENV.DATABASE_URL = `sqlite:///${path.join(dbDir, 'orders.db')}`;
+    TEST_ENV.CORS_ALLOWED_ORIGINS = new URL(testInfo.project.use.baseURL!).origin;
     backendLogs = '';
+    backendPort = await reserveTestPort();
+    BACKEND_ORIGIN = `http://127.0.0.1:${backendPort}`;
     backendProc = spawn(
-      UVICORN_BIN,
-      ['app.main:app', '--host', '127.0.0.1', '--port', String(BACKEND_PORT), '--log-level', 'warning'],
+      PYTHON_BIN,
+      ['-m', 'uvicorn', 'marketplace_inbox_backend:app', '--host', '127.0.0.1', '--port', String(backendPort), '--log-level', 'warning'],
       {
         cwd: BACKEND_DIR,
         env: TEST_ENV,
@@ -328,14 +337,14 @@ with SessionLocal() as db:
   });
 
   test.afterAll(async () => {
-    if (backendProc && !backendProc.killed) {
-      backendProc.kill('SIGTERM');
-      await new Promise(resolve => setTimeout(resolve, 400));
+    if (backendProc && backendProc.exitCode === null && backendProc.signalCode === null) {
+      const process = backendProc;
+      await new Promise<void>(resolve => {
+        process.once('exit', () => resolve());
+        process.kill('SIGTERM');
+      });
     }
-    for (const suffix of ['', '-wal', '-shm']) {
-      const target = `${DB_PATH}${suffix}`;
-      if (fs.existsSync(target)) fs.rmSync(target, { force: true });
-    }
+    if (dbDir) fs.rmSync(dbDir, { recursive: true, force: true });
   });
 
   test('ingests iFood/Keeta orders, accepts, advances Kanban lifecycle, blocks replay, and measures latency', async ({ page }, testInfo) => {
@@ -361,15 +370,36 @@ with SessionLocal() as db:
       }
     });
 
-    await seedCashierSession(page);
+    await page.addInitScript(({ port }) => {
+      const BrowserWebSocket = window.WebSocket;
+      window.WebSocket = class extends BrowserWebSocket {
+        constructor(url: string | URL, protocols?: string | string[]) {
+          const endpoint = new URL(url, window.location.href);
+          if (endpoint.hostname === '127.0.0.1' && endpoint.port === '8000') {
+            endpoint.port = String(port);
+          }
+          super(endpoint, protocols);
+        }
+      };
+    }, { port: backendPort });
     await page.addInitScript((info: { token: string; userId: string; userName: string }) => {
       sessionStorage.setItem('koma_caixa_token', info.token);
       sessionStorage.setItem('token', info.token);
       sessionStorage.setItem('koma_caixa_id', info.userId);
       sessionStorage.setItem('koma_caixa_name', info.userName);
       sessionStorage.setItem('koma_caixa_role', 'caixa');
+      sessionStorage.setItem('koma_active_operational_portal', 'caixa');
+      sessionStorage.setItem('koma_active_tab', 'operacao');
+      sessionStorage.setItem('koma_active_subtab', 'pedidos');
     }, { token: seed.token, userId: seed.user_id, userName: seed.user_name });
 
+    let realtimeUpdates = 0;
+    page.on('websocket', socket => {
+      if (new URL(socket.url()).port !== String(backendPort)) return;
+      socket.on('framereceived', ({ payload }) => {
+        if (String(payload).includes('"tables_updated"')) realtimeUpdates += 1;
+      });
+    });
     await page.goto('/?view=caixa');
 
     // 1. Pending drawer ("Novos pedidos") shows all 3 external orders with iFood and Keeta origins
@@ -589,63 +619,27 @@ with SessionLocal() as db:
     await expect(page.getByRole('button', { name: /Novos pedidos/ })).toBeVisible({ timeout: 15_000 });
     await expect(deliveryLane.locator('.orders-card', { hasText: 'Bruno Entrega Keeta' })).toHaveCount(0);
 
-    // 5. Measure event -> Kanban render latency across 6 samples
+    // Feed the durable inbox while the same Kanban page is open.
     const samplesMs: number[] = [];
-    for (let i = 1; i <= 6; i += 1) {
-      const extId = `ord-latency-${i}`;
-      const customerName = `Cliente Latencia ${i}`;
+    for (const kind of ['retirada', 'entrega']) {
       const t0 = performance.now();
-      runPython(`
-from decimal import Decimal
-from app.database import SessionLocal
-from app.domain.orders.types import FulfillmentType
-from app.application.orders.commands import CustomerInput
-from app.application.orders.marketplace_ingress import (
-    MarketplaceIngressService,
-    MarketplaceMerchantBinding,
-    MarketplaceOrderIntake,
-    MarketplaceOrderItem,
-    MarketplaceOrderLogistics,
-    MarketplaceOrderPayment,
-)
+      const before = realtimeUpdates;
+      const arrival = await page.request.post(`${BACKEND_ORIGIN}/_e2e/marketplace-inbox/${kind}`);
+      expect(arrival.status(), await arrival.text()).toBe(200);
+      expect(await arrival.json()).toEqual({ inserted: 1, created: 1 });
+      await expect.poll(() => realtimeUpdates).toBeGreaterThan(before);
 
-with SessionLocal() as db:
-    MarketplaceIngressService.ingest_order(
-        db,
-        MarketplaceOrderIntake(
-            provider="ifood",
-            merchant_id="merchant_A",
-            external_order_id="${extId}",
-            external_display_id="LAT-${i}",
-            customer=CustomerInput(name="${customerName}", phone="1195555000${i}"),
-            logistics=MarketplaceOrderLogistics(
-                fulfillment=FulfillmentType.PICKUP,
-                delivered_by="pickup",
-            ),
-            items=(
-                MarketplaceOrderItem(
-                    external_item_id="ext-burger-1",
-                    product_id="prod-e2e-burger",
-                    quantity=Decimal("1"),
-                    unit_price=Decimal("35.00"),
-                ),
-            ),
-            payment=MarketplaceOrderPayment(
-                status="prepaid",
-                method="online",
-                customer_total=Decimal("35.00"),
-            ),
-        ),
-        binding=MarketplaceMerchantBinding(provider="ifood", merchant_id="merchant_A", restaurant_id=1),
-        commit=True,
-    )
-`);
-      await page.reload();
-      await page.getByRole('button', { name: /Novos pedidos/ }).click();
-      await expect(page.getByRole('dialog', { name: 'Novos pedidos' })).toContainText(customerName, { timeout: 15_000 });
-      const elapsed = Math.round((performance.now() - t0) * 100) / 100;
-      samplesMs.push(elapsed);
-      await page.getByRole('dialog', { name: 'Novos pedidos' }).getByRole('button', { name: 'Fechar novos pedidos' }).click();
+      const button = page.getByRole('button', { name: /Novos pedidos/ });
+      await button.click();
+      const drawer = page.getByRole('dialog', { name: 'Novos pedidos' });
+      const order = drawer.locator('.orders-pending-card', { hasText: `Inbox ao vivo ${kind}` });
+      await expect(order).toHaveCount(1, { timeout: 15_000 });
+      samplesMs.push(Math.round((performance.now() - t0) * 100) / 100);
+
+      const replay = await page.request.post(`${BACKEND_ORIGIN}/_e2e/marketplace-inbox/${kind}`);
+      expect(await replay.json()).toEqual({ inserted: 0, created: 0 });
+      await expect(order).toHaveCount(1);
+      await drawer.getByRole('button', { name: 'Fechar novos pedidos' }).click();
     }
 
     const sorted = [...samplesMs].sort((a, b) => a - b);
@@ -661,7 +655,7 @@ with SessionLocal() as db:
         node: process.version,
         os: `${os.platform()} ${os.release()}`,
         cpus: os.cpus().length,
-        backend: 'FastAPI/uvicorn + SQLite (/tmp/koma-e2e-marketplace.db)',
+        backend: 'FastAPI/uvicorn + SQLite descartável, worker acionado pela bancada',
       },
     }, null, 2));
 

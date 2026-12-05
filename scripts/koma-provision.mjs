@@ -7,6 +7,7 @@
  * Nunca imprime tokens nem senhas no stdout/stderr.
  */
 
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -46,9 +47,13 @@ function usage() {
       `  KOMA_API_URL                URL do backend (padrão: ${DEFAULT_API_URL})`,
       "",
       "Opções:",
-      "  --input <arquivo>         Lê texto estruturado (.txt/.md) ou JSON (.json)",
+      "  --input <arquivo>         Lê texto estruturado ou JSON com briefing/catálogo (blueprint)",
       "  --stdin                   Lê texto/JSON estruturado da entrada padrão",
+      "  --apply                   Executa o briefing mesmo se o arquivo estiver em modo de prévia",
       "  --dry-run                 Valida e pré-visualiza sem criar registros no banco",
+      "  --temporary-access        Gera login provisório para o briefing QA",
+      "  --credentials-file <path> Guarda a senha em arquivo privado, reutilizado no retry",
+      "  --handoff <id>            Envia convite ao dono. JSON de entrada: owner_name e owner_email",
       "  --qa-lab                  Marca como laboratório QA e abre janela privada de QA",
       "  --restaurant-id <id>      Sugere ID elegível específico (sem forçar histórico)",
       "  --idempotency-key <key>   Chave idempotente explícita para evitar duplicação",
@@ -66,33 +71,51 @@ async function readStdin() {
   return Buffer.concat(chunks).toString("utf-8");
 }
 
+function privatePassword(file, scope) {
+  const noFollow = fs.constants.O_NOFOLLOW || 0;
+  try {
+    const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | noFollow, 0o600);
+    try {
+      const password = randomBytes(32).toString("base64url");
+      fs.writeFileSync(fd, JSON.stringify({ ...scope, password }) + "\n");
+      return password;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+  }
+
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | noFollow);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || (stat.mode & 0o077) || stat.size > 4096) {
+      throw new Error("Use um arquivo de credenciais privado (0600), de sua propriedade.");
+    }
+    if (process.getuid && stat.uid !== process.getuid()) {
+      throw new Error("O arquivo de credenciais pertence a outro usuário.");
+    }
+    let saved;
+    try {
+      saved = JSON.parse(fs.readFileSync(fd, "utf8"));
+    } catch {
+      throw new Error("Arquivo de credenciais inválido.");
+    }
+    if (!saved || saved.slug !== scope.slug || saved.apiUrl !== scope.apiUrl
+        || saved.key !== scope.key || typeof saved.password !== "string" || saved.password.length < 24) {
+      throw new Error("O arquivo de credenciais não corresponde a esta execução.");
+    }
+    return saved.password;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 async function main() {
   const { flags } = parseArgs(process.argv.slice(2));
   if (flags.help || flags.h) {
     usage();
     process.exit(0);
-  }
-
-  const isDryRun = Boolean(flags["dry-run"]);
-  const token = String(
-    isDryRun
-      ? process.env.KOMA_AGENT_READ_TOKEN ||
-          process.env.KOMA_PROVISIONING_API_TOKEN ||
-          process.env.KOMA_PROVISIONING_TOKEN ||
-          process.env.KOMA_SUPERADMIN_TOKEN ||
-          ""
-      : process.env.KOMA_PROVISIONING_API_TOKEN ||
-          process.env.KOMA_PROVISIONING_TOKEN ||
-          process.env.KOMA_SUPERADMIN_TOKEN ||
-          "",
-  ).trim();
-  if (!token) {
-    console.error(
-      isDryRun
-        ? "Erro: defina KOMA_AGENT_READ_TOKEN, KOMA_PROVISIONING_API_TOKEN ou KOMA_SUPERADMIN_TOKEN antes de executar."
-        : "Erro: defina KOMA_PROVISIONING_API_TOKEN, KOMA_PROVISIONING_TOKEN ou KOMA_SUPERADMIN_TOKEN antes de executar.",
-    );
-    process.exit(1);
   }
 
   let rawContent = "";
@@ -116,15 +139,17 @@ async function main() {
   if (trimmed.startsWith("{")) {
     try {
       body = JSON.parse(trimmed);
-    } catch (error) {
-      console.error(`Erro: JSON inválido (${error instanceof Error ? error.message : String(error)}).`);
+    } catch {
+      console.error("Erro: JSON inválido.");
       process.exit(1);
     }
   } else {
     body = { structured_text: trimmed };
   }
 
+  if (flags["dry-run"] && flags.apply) throw new Error("Escolha --dry-run ou --apply.");
   if (flags["dry-run"]) body.dry_run = true;
+  if (flags.apply) body.dry_run = false;
   if (flags["qa-lab"]) body.qa_lab = true;
   if (typeof flags["restaurant-id"] === "string") {
     const parsedId = Number.parseInt(flags["restaurant-id"], 10);
@@ -135,9 +160,51 @@ async function main() {
     body.restaurant_id = parsedId;
   }
 
+  const handoff = flags.handoff;
+  if (handoff && (body.temporary_access || typeof handoff !== "string" || !/^[1-9][0-9]*$/.test(handoff)
+      || body.dry_run || flags["temporary-access"] || flags["qa-lab"])) {
+    throw new Error("Use --handoff com um ID válido e envie apenas os dados do proprietário.");
+  }
+  if (flags["temporary-access"]) {
+    body.temporary_access = true;
+    body.qa_lab = true;
+  }
+  if (body.temporary_access && !body.blueprint) {
+    throw new Error("O acesso provisório exige o JSON com blueprint completo.");
+  }
+
+  const isDryRun = body.dry_run === true;
+  const token = String(
+    isDryRun
+      ? process.env.KOMA_AGENT_READ_TOKEN ||
+          process.env.KOMA_PROVISIONING_API_TOKEN ||
+          process.env.KOMA_PROVISIONING_TOKEN ||
+          process.env.KOMA_SUPERADMIN_TOKEN ||
+          ""
+      : process.env.KOMA_PROVISIONING_API_TOKEN ||
+          process.env.KOMA_PROVISIONING_TOKEN ||
+          process.env.KOMA_SUPERADMIN_TOKEN ||
+          "",
+  ).trim();
+  if (!token) {
+    console.error(
+      isDryRun
+        ? "Erro: defina KOMA_AGENT_READ_TOKEN, KOMA_PROVISIONING_API_TOKEN ou KOMA_SUPERADMIN_TOKEN antes de executar."
+        : "Erro: defina KOMA_PROVISIONING_API_TOKEN, KOMA_PROVISIONING_TOKEN ou KOMA_SUPERADMIN_TOKEN antes de executar.",
+    );
+    process.exit(1);
+  }
+
   const apiUrl = String(flags["api-url"] || process.env.KOMA_API_URL || DEFAULT_API_URL)
     .trim()
     .replace(/\/$/, "");
+  if (body.temporary_access || handoff) {
+    const url = new URL(apiUrl);
+    const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+      throw new Error("Use HTTPS para credenciais provisórias e entrega ao proprietário.");
+    }
+  }
   const headers = {
     Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",
@@ -149,26 +216,45 @@ async function main() {
     headers["X-Provisioning-Actor"] = flags.actor.trim();
   }
 
-  const response = await fetch(`${apiUrl}/api/provisioning/express`, {
+  if (body.temporary_access && !isDryRun) {
+    const key = headers["Idempotency-Key"] || body.idempotency_key;
+    if (typeof flags["credentials-file"] !== "string" || !body.subdomain || !key) {
+      throw new Error("Informe o subdomínio, a chave de idempotência e --credentials-file para aplicar.");
+    }
+    body.admin_password = privatePassword(flags["credentials-file"], { slug: body.subdomain, key, apiUrl });
+  }
+
+  const endpoint = handoff ? `/api/provisioning/tenants/${handoff}/owner-handoff` : "/api/provisioning/express";
+  const response = await fetch(`${apiUrl}${endpoint}`, {
     method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(60_000),
     headers,
     body: JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
+    const detail = data?.detail;
+    const safeDetail = Array.isArray(detail)
+      ? detail.map(({ loc, msg, type }) => ({ loc, msg, type }))
+      : typeof detail === "string" ? detail : "Resposta inválida da API KÔMA.";
     console.error(
       JSON.stringify(
         {
           ok: false,
           status: response.status,
-          detail: data?.detail || data,
+          detail: safeDetail,
         },
         null,
         2,
       ),
     );
     process.exit(1);
+  }
+
+  if (body.temporary_access && isDryRun && (data.blueprintVersion !== 1 || data.activation?.temporaryAccess !== true)) {
+    throw new Error("A API consultada não confirmou o briefing e o acesso provisório. Confira KOMA_API_URL e a revisão do serviço.");
   }
 
   if (data.dryRun && Array.isArray(data.missingFields) && data.missingFields.length > 0 && !flags.json) {
@@ -182,8 +268,22 @@ async function main() {
   if (output.activation && typeof output.activation === "object") {
     output.activation = {
       mode: output.activation.mode,
-      invitePending: Boolean(output.activation.token),
+      invitePending: output.activation.mode === "invite_pending",
+      ...(output.activation.temporaryAccess ? { temporaryAccess: true } : {}),
+      ...(output.activation.temporaryAccessExpiresAt
+        ? { temporaryAccessExpiresAt: output.activation.temporaryAccessExpiresAt }
+        : {}),
+      ...(typeof output.activation.inviteQueued === "boolean"
+        ? { inviteQueued: output.activation.inviteQueued }
+        : {}),
+      ...(typeof output.activation.sendOwnerInvite === "boolean"
+        ? { sendOwnerInvite: output.activation.sendOwnerInvite }
+        : {}),
     };
+  }
+  if (body.blueprint && output.qa?.qaMenuPath) {
+    const { qaMenuPath, ...qaStatus } = output.qa;
+    output.qa = { ...qaStatus, hasPrivatePreview: Boolean(qaMenuPath) };
   }
   console.log(JSON.stringify(output, null, 2));
 }

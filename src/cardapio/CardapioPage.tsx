@@ -292,7 +292,7 @@ export default function CardapioPage() {
     );
   }, []);
 
-  const loadRestaurantData = useCallback(async (background = false) => {
+  const loadRestaurantData = useCallback(async (background = false, force = background) => {
     const loadStartedAt = performance.now();
     if (!background) {
       setIsLoading(true);
@@ -313,13 +313,13 @@ export default function CardapioPage() {
         apiBaseUrl: API_BASE_URL,
         slug: isNumericIdentifier ? null : identifier,
         restaurantId: isNumericIdentifier ? identifier : null,
-        force: background,
+        force,
       }).catch(() => []);
       captureQaTokenFromUrl();
       const payload = await fetchPublicMenu({
         apiBaseUrl: API_BASE_URL,
         identifier,
-        force: background,
+        force,
       });
       const qaActive = payload.modo_homologacao_qa === true;
       setIsQaMode(qaActive);
@@ -1058,7 +1058,7 @@ export default function CardapioPage() {
         hiddenDisconnectTimer = undefined;
       }
       pausedByHidden = false;
-      void loadRestaurantData(true);
+      void loadRestaurantData(true, ws?.readyState !== WebSocket.OPEN);
       if (!ws || ws.readyState === WebSocket.CLOSED) connect();
     };
 
@@ -1558,6 +1558,7 @@ export default function CardapioPage() {
           <CardapioCartDrawer
             key={activeBrand.id}
             cart={cart}
+            isOpen={isCartOpen}
             restaurantId={activeBrand.id}
             restaurantAddress={activeBrand.address}
             brandConfig={activeBrand}
@@ -1706,13 +1707,16 @@ export default function CardapioPage() {
             setIsCheckoutOpen(false);
             setCheckoutRequest(null);
           }}
-          onEditCart={() => {
+          modalActive={!isAuthOpen}
+          onEditCart={(refreshCatalog = true) => {
             checkoutOrderCreatedRef.current = false;
             setIsCheckoutOpen(false);
             setCheckoutRequest(null);
-            // Reopening the bag must use current products, not the old draft
-            // snapshot that may contain a now-disabled daily-menu option.
-            void loadRestaurantData(true).finally(() => setIsCartOpen(true));
+            if (refreshCatalog) {
+              void loadRestaurantData(true).finally(() => setIsCartOpen(true));
+            } else {
+              setIsCartOpen(true);
+            }
           }}
           onOrderCreated={() => {
             checkoutOrderCreatedRef.current = true;

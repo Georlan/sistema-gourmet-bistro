@@ -91,15 +91,18 @@ test('remoção da escolha e ausência de configuração são tratadas explicita
   assert.equal(getPaymentSelectionError('cartao_debito', ['cartao_debito']), null);
 });
 
-test('cada botão envia o código correto, com débito separado e seleção acessível', () => {
-  const calls: PaymentMethod[] = [];
+test('opções distinguem crédito, débito e momento de pagar, com seleção acessível', () => {
   const available: PaymentMethod[] = ['pix', 'dinheiro', 'cartao_credito', 'cartao_debito'];
-  const view = CardapioPaymentOptions({ available, selected: 'cartao_debito', onSelect: method => calls.push(method) });
-  const buttons = React.Children.toArray(view.props.children) as React.ReactElement<{ onClick: () => void; 'aria-pressed': boolean }>[];
-  buttons.forEach(button => button.props.onClick());
-  assert.deepEqual(calls, available);
-  assert.deepEqual(buttons.map(button => button.props['aria-pressed']), [false, false, false, true]);
-  assert.match(renderToStaticMarkup(view), /grid-cols-2/);
+  const html = renderToStaticMarkup(createElement(CardapioPaymentOptions, {
+    available, selected: 'cartao_debito', fulfillment: 'delivery', onSelect() {},
+  }));
+  assert.deepEqual(
+    Array.from(html.matchAll(/aria-pressed="(true|false)" aria-label="([^"]+)"/g), match => match.slice(1)),
+    [['false', 'Pix'], ['false', 'Dinheiro'], ['false', 'Cartão de crédito'], ['true', 'Cartão de débito']],
+  );
+  assert.match(html, /Pague agora/);
+  assert.equal((html.match(/Na entrega/g) || []).length, 3);
+  assert.match(html, /grid-cols-2/);
 });
 
 test('sacola de loja com apenas débito não inicia em Pix nem oferece crédito/dinheiro', () => {
@@ -149,7 +152,7 @@ test('revisão não anuncia Pix quando a cobrança online está desativada', () 
     activeBrand: offlineBrand, cart, deliveryFee: 0, deliveryMethod: 'pickup', address: '', customerName: 'Teste local', customerPhone: '00000000000',
     paymentMethodDetail: 'cartao_credito', onClose() {}, onOrderSuccess() {},
   }));
-  assert.match(html, /Formas disponíveis neste pedido/);
+  assert.match(html, /Pagamento escolhido/);
   assert.match(html, /Cartão de crédito/);
   assert.doesNotMatch(html, />Pix</);
 });

@@ -38,7 +38,10 @@ export default defineConfig({
       hasTouch: touch,
       isMobile: touch,
     },
-  })), ...(process.env.KOMA_E2E_FIREFOX === 'true' ? [{
+  })), ...(process.env.KOMA_E2E_TALL_MOBILE === 'true' ? [{
+    name: 'mobile-390-tall',
+    use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
+  }] : []), ...(process.env.KOMA_E2E_FIREFOX === 'true' ? [{
     name: 'firefox-390',
     use: { browserName: 'firefox' as const, viewport: { width: 390, height: 720 } },
   }] : [])],

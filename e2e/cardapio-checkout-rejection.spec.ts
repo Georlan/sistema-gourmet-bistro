@@ -84,14 +84,14 @@ for (const rejection of [400, 404, 503, 'network', 'invalid'] as const) {
       await cart.getByRole('button', { name: '4. Seu contato', exact: true }).click();
       await cart.locator('#btn-confirm-order').click();
       await submit.click();
-      await expect(page.locator('#checkout-card')).toContainText('Pedido confirmado');
+      await expect(page.locator('#checkout-card')).toContainText('Pedido recebido');
       expect(quantities).toEqual([1, 2]);
       expect(keys[1]).not.toBe(keys[0]);
     } else {
       await expect(error.getByRole('button', { name: 'Voltar à sacola e corrigir' })).toHaveCount(0);
       await expect(page.getByText('Código de suporte:', { exact: false })).toHaveCount(0);
       await submit.click();
-      await expect(page.locator('#checkout-card')).toContainText('Pedido confirmado');
+      await expect(page.locator('#checkout-card')).toContainText('Pedido recebido');
       expect(keys).toHaveLength(2);
       expect(keys[1]).toBe(keys[0]);
       expect(requestIds[1]).not.toBe(requestIds[0]);
@@ -103,3 +103,74 @@ for (const rejection of [400, 404, 503, 'network', 'invalid'] as const) {
 
 });
 }
+
+test('revisão acessível e conflito de total preservam a sacola', async ({ page }) => {
+  let submissions = 0;
+  let price = 10;
+  await page.route('http://127.0.0.1:8000/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/cardapio-digital/public') {
+      return route.fulfill({ json: {
+        restaurante: {
+          id: 901, nome: 'Fixture local', aceitando_pedidos: true, status_override: 'Forçado Aberto',
+          retirada_ativa: true, cupons_ativo: true, formas_pagamento_aceitas: ['Dinheiro'],
+          beneficios: { coupons: true },
+        },
+        categorias: [{ id: 1, nome: 'Lanches' }],
+        produtos: [{ id: 101, nome: 'Lanche local', preco: price, categoria_id: 1, grupos_modificadores: [] }],
+      } });
+    }
+    if (path === '/cardapio/pedidos' && route.request().method() === 'POST') {
+      submissions++;
+      expect(route.request().postDataJSON()).toMatchObject({ total_esperado_centavos: 1000 });
+      price = 11;
+      return route.fulfill({ status: 409, json: {
+        detail: { codigo: 'checkout_total_alterado', total_esperado_centavos: 1000, total_atual_centavos: 1100 },
+      } });
+    }
+    return route.fulfill({ json: path.includes('populares') ? { produtos: [] } : {} });
+  });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/cardapio?restaurante_id=901');
+  await page.locator('#btn-fast-add-101').click();
+  const cart = page.locator('#cart-drawer-container');
+  if (!await cart.isVisible()) await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
+  const next = cart.locator('#btn-confirm-order');
+  await next.click();
+  await cart.getByRole('button', { name: /^Retirada/ }).click();
+  await expect(cart.getByRole('button', { name: 'Descontos', exact: true })).toBeVisible();
+  await expect(next).toHaveAccessibleName('Continuar para pagamento');
+  await next.click();
+  const cash = cart.getByRole('button', { name: 'Dinheiro', exact: true });
+  await expect(cash).toHaveAccessibleDescription('Na retirada');
+  await cash.click();
+  await next.click();
+  await cart.locator('#input-guest-name').fill('Cliente sintético');
+  await cart.locator('#input-guest-phone').fill('85999999999');
+  await next.click();
+
+  const review = page.getByRole('dialog', { name: 'Confira seu pedido' });
+  await expect(review).toBeFocused();
+  const submit = review.getByRole('button', { name: 'Enviar pedido' });
+  await page.keyboard.press('Shift+Tab');
+  await expect(submit).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(review.getByRole('button', { name: 'Editar' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(review).toHaveCount(0);
+  await expect(cart.getByRole('heading', { name: 'Sua sacola' })).toBeFocused();
+  await expect(cart).toContainText('Lanche local');
+  expect(submissions).toBe(0);
+
+  await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
+  await cash.click();
+  await next.click();
+  await expect(cart.locator('#input-guest-name')).toHaveValue('Cliente sintético');
+  await next.click();
+  await submit.click();
+  await expect(review.getByRole('alert')).toContainText(/O novo total é R\$\s*11,00/);
+  await review.getByRole('button', { name: 'Revisar sacola' }).click();
+  await expect(cart).toContainText('Lanche local');
+  await expect(cart).toContainText(/R\$\s*11,00/);
+  expect(submissions).toBe(1);
+});

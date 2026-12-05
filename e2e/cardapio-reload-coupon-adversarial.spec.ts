@@ -205,7 +205,7 @@ test.describe('B3 — retomada de contato, fluxo sequencial de cupom e resiliên
     const cart = await openCartDrawer(page);
     await cart.locator('#btn-confirm-order').click(); // -> Receber
     await cart.getByRole('button', { name: /Retirada/i }).first().click();
-    await cart.locator('#btn-confirm-order').click(); // -> Descontos
+    await cart.getByRole('button', { name: 'Descontos', exact: true }).click();
 
     // Tenta aplicar cupom antes de informar celular em Contato
     await cart.getByLabel('Código do cupom').fill('PROMO10');

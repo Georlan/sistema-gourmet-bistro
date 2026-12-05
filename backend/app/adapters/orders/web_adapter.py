@@ -34,6 +34,7 @@ from ...application.orders.service import OrderApplicationService
 from ...config import settings
 from ...database import current_restaurante_id
 from ...domain.orders.errors import (
+    CheckoutTotalChangedError,
     EmptyOrderItemsError,
     IdempotencyConflictError,
     InvalidFulfillmentDetailsError,
@@ -658,6 +659,7 @@ class CardapioWebAdapter:
                         promotion_id=payload.promocao_id,
                         promotion_item_indices=tuple(payload.promocao_item_indices) if payload.promocao_item_indices is not None else None,
                         expected_promotion_price=payload.promocao_preco_esperado,
+                        expected_total_cents=payload.total_esperado_centavos,
                         usar_cashback=bool(payload.usar_cashback),
                         payment_method=payload.forma_pagamento_detalhe,
                         change_for=str(payload.troco_para) if payload.troco_para is not None else None,
@@ -831,6 +833,16 @@ class CardapioWebAdapter:
                     raise HTTPException(
                         status_code=status.HTTP_409_CONFLICT,
                         detail=str(err),
+                    )
+                except CheckoutTotalChangedError as err:
+                    db.rollback()
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={
+                            "codigo": "checkout_total_alterado",
+                            "total_esperado_centavos": err.expected_cents,
+                            "total_atual_centavos": err.current_cents,
+                        },
                     )
                 except (InvalidFulfillmentDetailsError, OrderValidationError) as err:
                     db.rollback()

@@ -187,7 +187,13 @@ def pg17_envs():
     assert "test" in (url.database or "").lower()
 
     owner_engine = create_engine(url)
-    runtime_engine = create_engine(url, connect_args={"options": "-c role=koma_app"})
+    runtime_url = os.getenv("KOMA_IFOOD_PG_RUNTIME_TEST_URL")
+    if runtime_url:
+        scoped_url = make_url(runtime_url)
+        assert (scoped_url.host, scoped_url.port, scoped_url.database) == (url.host, url.port, url.database)
+        runtime_engine = create_engine(scoped_url)
+    else:
+        runtime_engine = create_engine(url, connect_args={"options": "-c role=koma_app"})
     try:
         with runtime_engine.connect() as conn:
             role = conn.execute(
@@ -608,9 +614,10 @@ def test_pg17_concurrent_skip_locked_disjoint_batches_and_rls(pg17_envs):
         assert store_ifood_events(db, restaurant_id=rid_b, events=events_b) == 2
         db.commit()
 
-    # Role restrita koma_app sem tenant não enxerga nada via RLS
+    # A descoberta devolve IDs, enquanto a leitura da inbox continua tenant-scoped.
     with runtime_sessions() as db:
-        assert discover_due_tenants(db) == []
+        assert db.scalars(select(IfoodInboxEvent.event_id)).first() is None
+        assert {rid_a, rid_b}.issubset(discover_due_tenants(db))
 
     # Role restrita koma_app com tenant A não pode reservar tenant B
     with runtime_sessions(restaurante_id=rid_a) as db:
@@ -637,6 +644,38 @@ def test_pg17_concurrent_skip_locked_disjoint_batches_and_rls(pg17_envs):
     assert len(b2) == 5
     assert set(b1).isdisjoint(set(b2))
     assert set(b1) | set(b2) == {e.event_id for e in events_a}
+
+
+def test_pg17_runtime_can_discover_due_tenants_without_reading_unscoped_inbox(pg17_envs):
+    owner_sessions = pg17_envs["owner_sessions"]
+    runtime_sessions = pg17_envs["runtime_sessions"]
+    rid, merchant_id = _new_rid(), str(uuid.uuid4())
+    env = _seed_tenant(owner_sessions, rid=rid, merchant_id=merchant_id)
+    event = _make_event(merchant_id=merchant_id)
+    now = datetime(2026, 12, 5, 14, 0, tzinfo=timezone.utc)
+
+    with runtime_sessions(restaurante_id=rid) as db:
+        assert store_ifood_events(db, restaurant_id=rid, events=[event]) == 1
+        db.commit()
+
+    with runtime_sessions() as db:
+        assert db.scalars(select(IfoodInboxEvent.event_id)).first() is None
+        assert rid in discover_due_tenants(db, now=now)
+        assert db.execute(text("""
+            SELECT has_column_privilege('public.ifood_inbox_events', 'processing_status', 'UPDATE'),
+                   has_column_privilege('public.ifood_inbox_events', 'order_id', 'UPDATE')
+        """)).one() == (True, False)
+
+    def fetcher(provider, mid, oid):
+        return _make_intake(merchant_id=mid, external_order_id=oid, product_id=env["prod_id"])
+
+    results = run_inbox_cycle(runtime_sessions, worker_id="scoped-cycle", details_fetcher=fetcher, now=now)
+    assert results[rid][0].created
+    with runtime_sessions(restaurante_id=rid) as db:
+        assert store_ifood_events(db, restaurant_id=rid, events=[event]) == 0
+        assert db.scalars(select(Comanda)).one().delivery_status == "pendente"
+    with runtime_sessions() as db:
+        assert rid not in discover_due_tenants(db, now=now)
 
 
 def test_pg17_koma_app_e2e_query_counts_and_reprocess(pg17_envs):

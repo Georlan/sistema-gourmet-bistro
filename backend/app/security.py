@@ -133,6 +133,13 @@ def revoke_user_sessions(db: Session, *, user_id: str, restaurante_id: int) -> i
     return int(session_version.token_version)
 
 
+def qa_staff_access_remaining(user: Usuario) -> timedelta | None:
+    expires_at = getattr(user, "qa_access_expires_at", None)
+    if expires_at is None:
+        return None
+    return expires_at.replace(tzinfo=expires_at.tzinfo or timezone.utc) - datetime.now(timezone.utc)
+
+
 def create_access_token(
     subject: Union[str, Any],
     restaurante_id: int,
@@ -332,6 +339,12 @@ def _authenticated_user_from_token(token: str, db: Session) -> Usuario:
             detail="Conta de usuário pendente, inativa ou bloqueada.",
         )
 
+    qa_remaining = qa_staff_access_remaining(user)
+    if qa_remaining is not None and qa_remaining <= timedelta():
+        if db.in_transaction():
+            db.rollback()
+        raise credentials_exception
+
     # Check SaaS tenant status
     if restaurante_id and restaurante_id > 0 and tenant_saas_status == "suspended":
         if db.in_transaction():
@@ -428,6 +441,11 @@ def ensure_permission(current_user: Optional[Usuario], permission: str) -> Usuar
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Conta de usuário pendente, inativa ou bloqueada."
         )
+
+    if getattr(current_user, "qa_access_expires_at", None) is not None and permission in {
+        "equipe:administrar", "financeiro:administrar", "privacidade:administrar",
+    }:
+        raise HTTPException(403, "Permissão reservada ao proprietário definitivo.")
 
     user_role = (current_user.role or current_user.cargo or "garcom").lower().strip()
     if user_role in ("admin", "superadmin"):

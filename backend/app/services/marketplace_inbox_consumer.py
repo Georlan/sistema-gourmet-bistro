@@ -187,6 +187,11 @@ def discover_due_tenants(
         return []
     now_utc = _utc_now(now)
     lease_cutoff = now_utc - timedelta(seconds=max(1, int(lease_seconds)))
+    if db.get_bind().dialect.name == "postgresql":
+        return list(db.scalars(
+            text("SELECT id FROM koma_internal.marketplace_inbox_due_restaurants(:due, :stale, :limit)"),
+            {"due": now_utc, "stale": lease_cutoff, "limit": limit},
+        ))
     stmt = (
         select(IfoodInboxEvent.restaurante_id)
         .where(_due_filter(now_utc, lease_cutoff))

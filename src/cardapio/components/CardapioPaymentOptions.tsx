@@ -1,15 +1,18 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { PAYMENT_LABELS, PAYMENT_UNAVAILABLE_MESSAGE, type PaymentMethod } from '../paymentMethods';
+import type { CardapioFulfillment } from '../fulfillment';
 import { KomaCardAsset, KomaCashAsset, KomaPixAsset } from '../v2/KomaVisualAssets';
 
 interface Props {
   available: PaymentMethod[];
   selected: PaymentMethod | null;
   onSelect: (method: PaymentMethod) => void;
+  fulfillment: CardapioFulfillment | null;
 }
 
-export default function CardapioPaymentOptions({ available, selected, onSelect }: Props) {
+export default function CardapioPaymentOptions({ available, selected, onSelect, fulfillment }: Props) {
+  const optionId = useId();
   if (available.length === 0) {
     return (
       <p
@@ -21,6 +24,8 @@ export default function CardapioPaymentOptions({ available, selected, onSelect }
     );
   }
 
+  const inPersonTiming = fulfillment === 'delivery' ? 'Na entrega' : fulfillment === 'dine_in' ? 'No local' : fulfillment === 'pickup' ? 'Na retirada' : 'Presencial';
+
   return (
     <div
       role="group"
@@ -30,12 +35,14 @@ export default function CardapioPaymentOptions({ available, selected, onSelect }
       {available.map((method) => {
         const PaymentAsset = method === 'pix' ? KomaPixAsset : method === 'dinheiro' ? KomaCashAsset : KomaCardAsset;
         const isSelected = selected === method;
+        const timingId = `${optionId}-${method}`;
         return (
           <button
             key={method}
             type="button"
             aria-pressed={isSelected}
             aria-label={PAYMENT_LABELS[method]}
+            aria-describedby={timingId}
             onClick={() => onSelect(method)}
             className={`relative flex flex-col items-center justify-center gap-2 min-h-[82px] rounded-2xl border px-3 py-3 text-center transition active:scale-[0.98] cursor-pointer ${
               isSelected
@@ -43,15 +50,7 @@ export default function CardapioPaymentOptions({ available, selected, onSelect }
                 : 'border-[var(--km-line)] bg-[var(--km-card)] text-[var(--km-ink-2)] hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)]'
             }`}
           >
-            {method === 'pix' && (
-              <span
-                className="absolute right-2 top-2 rounded-full bg-[var(--km-accent)] px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide text-[var(--km-on-accent)] leading-none"
-                aria-hidden="true"
-              >
-                Imediato
-              </span>
-            )}
-            {isSelected && method !== 'pix' && (
+            {isSelected && (
               <CheckCircle2
                 className="absolute right-2.5 top-2.5 h-4 w-4 text-[var(--km-accent-text)]"
                 aria-hidden="true"
@@ -60,6 +59,9 @@ export default function CardapioPaymentOptions({ available, selected, onSelect }
             <PaymentAsset className="h-9 w-9 shrink-0" />
             <span className="text-xs font-bold leading-snug text-[var(--km-ink)]">
               {PAYMENT_LABELS[method]}
+              <span id={timingId} className="mt-1 block font-medium text-[var(--km-muted)]">
+                {method === 'pix' ? 'Pague agora' : inPersonTiming}
+              </span>
             </span>
           </button>
         );

@@ -589,7 +589,7 @@ test('visitante conclui retirada sem depender do WhatsApp em todos os tamanhos d
 
   await page.getByRole('button', { name: 'Enviar pedido', exact: true }).click();
 
-  await expect(page.getByText('Pedido confirmado', { exact: true })).toBeVisible();
+  await expect(page.getByText('Pedido recebido', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Pedido #4321', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Acompanhar pedido ao vivo', exact: true }).click();
   await expect(page.locator('#orders-drawer-panel').getByText('Aguardando aceite', { exact: true })).toBeVisible();
@@ -634,7 +634,7 @@ test('visitante consegue revisar delivery com endereço sem OTP', async ({ page 
   await expect(page.locator('#checkout-card').getByText(canonicalAddress, { exact: true })).toBeVisible();
   await expect(page.locator('#checkout-card').getByRole('heading', { name: 'Entrega', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Enviar pedido', exact: true }).click();
-  await expect(page.getByText('Pedido confirmado', { exact: true })).toBeVisible();
+  await expect(page.getByText('Pedido recebido', { exact: true })).toBeVisible();
 
   expect(capturedOrders).toHaveLength(1);
   expect(capturedOrders[0]).toMatchObject({
@@ -673,7 +673,7 @@ test('consulta de CEP alimenta o snapshot universal e permite correção manual'
   await page.locator('#cart-drawer-container').getByRole('button', { name: 'Contato', exact: true }).click();
   await page.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
   await page.getByRole('button', { name: 'Enviar pedido', exact: true }).click();
-  await expect(page.getByText('Pedido confirmado', { exact: true })).toBeVisible();
+  await expect(page.getByText('Pedido recebido', { exact: true })).toBeVisible();
 
   expect(capturedOrders).toHaveLength(1);
   expect(capturedOrders[0].address_snapshot).toMatchObject({
@@ -748,7 +748,7 @@ test('delivery pausado mantém retirada abaixo do mínimo e cartão presencial',
   await expect(page.locator('#checkout-card').getByText(/^Cartão de crédito\s*· na retirada$/)).toBeVisible();
   await page.getByRole('button', { name: 'Enviar pedido', exact: true }).click();
 
-  await expect(page.getByText('Pedido confirmado', { exact: true })).toBeVisible();
+  await expect(page.getByText('Pedido recebido', { exact: true })).toBeVisible();
   expect(capturedOrders).toHaveLength(1);
   expect(capturedOrders[0]).toMatchObject({
     tipo_pedido: 'retirada',
@@ -1091,7 +1091,7 @@ for (const optedIn of [false, true]) {
     await expect(checkbox).not.toBeChecked();
     if (optedIn) await checkbox.check();
     await page.getByRole('button', { name: 'Enviar pedido', exact: true }).click();
-    await expect(page.getByText('Pedido confirmado', { exact: true })).toBeVisible();
+    await expect(page.getByText('Pedido recebido', { exact: true })).toBeVisible();
     expect(captured).toHaveLength(1);
     expect(captured[0].whatsapp_status_opt_in).toBe(optedIn);
     expect(backend.getOtpRequests()).toBe(0);

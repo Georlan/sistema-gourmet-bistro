@@ -1199,6 +1199,8 @@ def accept_contract_self_service_for_preparation_tenant(
 ):
     """Vincula o aceite contratual ao restaurante já preparado em /comecar sem duplicar tenant."""
     _accept_contract_rate_limiter.check(request)
+    if getattr(current_user, "qa_access_expires_at", None) is not None:
+        raise HTTPException(403, "Somente o proprietário definitivo pode aceitar o contrato.")
     if str(current_user.cargo or "").strip().lower() != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

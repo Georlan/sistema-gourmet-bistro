@@ -270,6 +270,7 @@ class CreateOrderCommand:
     await_manual_acceptance: bool = False
     # Optional self-declared permission snapshot set only by the web checkout.
     whatsapp_status_opt_in: bool = False
+    expected_total_cents: Optional[int] = None
 
     def __post_init__(self) -> None:
         if self.restaurant_id <= 0:

@@ -31,7 +31,7 @@ from ...domain.orders.events import (
     OrderRejected,
 )
 from ...services.outbox import enqueue_outbox_event_in_session
-from ...domain.orders.errors import IdempotencyConflictError, OrderValidationError
+from ...domain.orders.errors import CheckoutTotalChangedError, IdempotencyConflictError, OrderValidationError
 from ...domain.orders.pricing import OrderPricingService, OrderQuote, to_money_decimal
 from ...domain.orders.state_machine import OrderStateMachine
 from ...domain.orders.types import (
@@ -797,6 +797,11 @@ class OrderApplicationService:
                 )
             if cmd.external_pricing.customer_total is None or quote.total != cmd.external_pricing.customer_total:
                 raise OrderValidationError("O total calculado diverge do total informado pelo canal externo.")
+
+        if cmd.expected_total_cents is not None:
+            current_total_cents = int(quote.total * 100)
+            if current_total_cents != cmd.expected_total_cents:
+                raise CheckoutTotalChangedError(cmd.expected_total_cents, current_total_cents)
 
         parsed_troco = _parse_troco_para_float(cmd.change_for)
 
