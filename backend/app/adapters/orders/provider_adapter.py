@@ -25,17 +25,22 @@ def resolve_external_reference(
     restaurant_id: int,
     provider: str,
     external_order_id: str,
+    *,
+    merchant_id: Optional[str] = None,
 ) -> Optional[ExternalOrderReference]:
     """Busca se uma referência externa já foi processada anteriormente."""
-    return (
-        db.query(ExternalOrderReference)
-        .filter(
-            ExternalOrderReference.restaurante_id == restaurant_id,
-            ExternalOrderReference.provider == provider.lower().strip(),
-            ExternalOrderReference.external_order_id == str(external_order_id).strip(),
-        )
-        .first()
+    query = db.query(ExternalOrderReference).filter(
+        ExternalOrderReference.restaurante_id == restaurant_id,
+        ExternalOrderReference.provider == provider.lower().strip(),
+        ExternalOrderReference.external_order_id == str(external_order_id).strip(),
     )
+    if merchant_id is not None:
+        clean_merchant = str(merchant_id).strip()
+        query = query.filter(
+            (ExternalOrderReference.merchant_id == clean_merchant)
+            | (ExternalOrderReference.merchant_id.is_(None))
+        )
+    return query.first()
 
 
 def record_external_reference(
@@ -45,12 +50,16 @@ def record_external_reference(
     external_order_id: str,
     internal_order_id: str,
     raw_payload: Optional[dict[str, Any]] = None,
+    *,
+    merchant_id: Optional[str] = None,
 ) -> ExternalOrderReference:
     """Registra o vínculo unívoco entre o pedido do marketplace e o ID interno do KÔMA."""
+    clean_merchant = str(merchant_id).strip() if merchant_id is not None and str(merchant_id).strip() else None
     ref = ExternalOrderReference(
         id=str(uuid.uuid4()),
         restaurante_id=restaurant_id,
         provider=provider.lower().strip(),
+        merchant_id=clean_merchant,
         external_order_id=str(external_order_id).strip(),
         internal_order_id=str(internal_order_id),
         raw_payload=raw_payload,

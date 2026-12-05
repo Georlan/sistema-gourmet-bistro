@@ -1230,6 +1230,25 @@ class OrderApplicationService:
         has_paid_item = any(bool(item.pago) for item in target_items)
         paid_amount = money(comanda.valor_pago)
         has_approved_online = str(comanda.online_payment_status or "").strip().lower() == "approved"
+        if has_approved_online and not payments and not has_paid_item and paid_amount <= 0:
+            # Pedido pré-pago diretamente no marketplace não possui Pagamento local no Caixa;
+            # o estorno ao consumidor é responsabilidade do parceiro externo.
+            from ...models import ExternalOrderReference, Lancamento
+            launch_ids = db.query(Lancamento.id).filter(
+                Lancamento.restaurante_id == int(comanda.restaurante_id),
+                Lancamento.comanda_id == comanda.id,
+            )
+            ext_ref = (
+                db.query(ExternalOrderReference)
+                .filter(
+                    ExternalOrderReference.restaurante_id == int(comanda.restaurante_id),
+                    (ExternalOrderReference.internal_order_id == comanda.id)
+                    | (ExternalOrderReference.internal_order_id.in_(launch_ids)),
+                )
+                .first()
+            )
+            if ext_ref is not None and isinstance(ext_ref.raw_payload, dict) and ext_ref.raw_payload.get("payment_status") == "prepaid":
+                has_approved_online = False
         historical_payment_unresolved = (
             (has_paid_item or paid_amount > 0 or has_approved_online)
             and (refunded <= 0 or refunded < paid_amount)

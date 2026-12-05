@@ -643,19 +643,38 @@ def test_store_collision_is_not_replayed_or_updated_as_the_original_order(pdv_en
     second_binding = MarketplaceMerchantBinding(second.provider, second.merchant_id, rid)
     with SessionLocal() as db:
         result = MarketplaceIngressService.ingest_order(db, first, binding=first_binding, commit=True)
-        with pytest.raises(UnauthorizedMarketplaceMerchantError, match="referência externa"):
-            MarketplaceIngressService.ingest_order(db, second, binding=second_binding, commit=False)
-        with pytest.raises(UnauthorizedMarketplaceMerchantError, match="referência externa"):
-            MarketplaceIngressService.apply_external_status(
-                db,
-                provider=second.provider,
-                merchant_id=second.merchant_id,
-                external_order_id=second.external_order_id,
-                target_status=OrderStatus.CANCELLED,
-                binding=second_binding,
-                commit=True,
-            )
+        second_result = MarketplaceIngressService.ingest_order(db, second, binding=second_binding, commit=True)
+        assert second_result.created is True
+        assert second_result.order.check_id != result.order.check_id
+
+        # Cancelar na segunda loja não afeta o pedido da primeira loja
+        MarketplaceIngressService.apply_external_status(
+            db,
+            provider=second.provider,
+            merchant_id=second.merchant_id,
+            external_order_id=second.external_order_id,
+            target_status=OrderStatus.CANCELLED,
+            binding=second_binding,
+            commit=True,
+        )
         assert db.get(Comanda, result.order.check_id).delivery_status == "pendente"
+        assert db.get(Comanda, second_result.order.check_id).delivery_status == "recusado"
+
+        # Referência legada sem merchant_id continua bloqueando colisão com outro merchant
+        legacy_ref = ExternalOrderReference(
+            restaurante_id=rid,
+            provider="99food",
+            merchant_id=None,
+            external_order_id="legacy-shared-id",
+            internal_order_id=result.order.check_id,
+            raw_payload={"merchant_id": "legacy-store-1"},
+        )
+        db.add(legacy_ref)
+        db.commit()
+        legacy_other_binding = MarketplaceMerchantBinding("99food", "legacy-store-2", rid)
+        legacy_other_intake = replace(first, provider="99food", merchant_id="legacy-store-2", external_order_id="legacy-shared-id")
+        with pytest.raises(UnauthorizedMarketplaceMerchantError, match="referência externa"):
+            MarketplaceIngressService.ingest_order(db, legacy_other_intake, binding=legacy_other_binding, commit=False)
 
 
 def test_conflicting_logistics_does_not_release_partner_dispatch(pdv_env):

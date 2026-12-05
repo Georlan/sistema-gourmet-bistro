@@ -101,10 +101,16 @@ class MarketplaceOrderPayment:
     marketplace_discount: Decimal = Decimal("0.00")
     merchant_payout_expected: Optional[Decimal] = None
     change_for: Optional[str] = None
+    is_split_payment: bool = False
+    payments_count: int = 1
 
     def __post_init__(self) -> None:
         if self.status not in {"prepaid", "collect_on_delivery"}:
             raise OrderValidationError(f"Situação de pagamento inválida: {self.status!r}")
+        if self.is_split_payment or self.payments_count > 1:
+            raise OrderValidationError(
+                "split_or_mixed_payment_not_supported: pagamento misto/dividido de marketplace ainda não tem representação no Caixa."
+            )
 
 
 @dataclass(frozen=True)
@@ -143,6 +149,7 @@ class MarketplaceOrderIntake:
     customer: Optional[CustomerInput] = None
     external_display_id: Optional[str] = None
     event_id: Optional[str] = None
+    scheduled_for: Optional[Any] = None
     await_manual_acceptance: bool = True
     onboarding_test: bool = False
 
@@ -190,6 +197,12 @@ def _compact_external_metadata(intake: MarketplaceOrderIntake) -> dict[str, Any]
             if intake.payment.merchant_payout_expected is not None
             else None
         ),
+        "external_sync": {
+            "local_status": "pendente",
+            "outbound_command": None,
+            "external_status": "placed",
+            "external_confirmed_at": None,
+        },
     }
 
 
@@ -234,17 +247,26 @@ class MarketplaceIngressService:
         falhar, ele deve encerrar essa transação antes de tentar novamente.
         """
         verified_binding = cls.validate_binding(intake, binding)
+        if verified_binding.auto_accept:
+            raise OrderValidationError(
+                "marketplace_auto_accept_not_supported: mantenha aceite manual até a unificação de estoque, impressão e notificação."
+            )
+        if intake.scheduled_for is not None:
+            raise OrderValidationError(
+                "scheduled_orders_not_supported_for_marketplace: pedidos agendados de marketplace ainda não são suportados no PDV."
+            )
         provider_clean = _normalize_slug(intake.provider)
         external_order_id_clean = str(intake.external_order_id).strip()
         if not provider_clean or not external_order_id_clean:
             raise OrderValidationError("Identidade externa (provider e external_order_id) é obrigatória.")
 
-        # 1. Idempotência prévia por (restaurante_id, provider, external_order_id)
+        # 1. Idempotência prévia por (restaurante_id, provider, merchant_id, external_order_id)
         existing_ref = resolve_external_reference(
             db=db,
             restaurant_id=verified_binding.restaurant_id,
             provider=provider_clean,
             external_order_id=external_order_id_clean,
+            merchant_id=verified_binding.merchant_id,
         )
         if existing_ref is not None:
             _require_reference_merchant(existing_ref, verified_binding.merchant_id)
@@ -331,7 +353,7 @@ class MarketplaceIngressService:
                 external_order_id=external_order_id_clean,
             ),
             external_pricing=external_pricing,
-            await_manual_acceptance=(intake.await_manual_acceptance and not verified_binding.auto_accept),
+            await_manual_acceptance=True,
             onboarding_test=intake.onboarding_test,
         )
 
@@ -343,6 +365,7 @@ class MarketplaceIngressService:
                     db=db,
                     restaurant_id=verified_binding.restaurant_id,
                     provider=provider_clean,
+                    merchant_id=verified_binding.merchant_id,
                     external_order_id=external_order_id_clean,
                     internal_order_id=str(order_dto.order_id),
                     raw_payload=_compact_external_metadata(intake),
@@ -359,6 +382,7 @@ class MarketplaceIngressService:
                 restaurant_id=verified_binding.restaurant_id,
                 provider=provider_clean,
                 external_order_id=external_order_id_clean,
+                merchant_id=verified_binding.merchant_id,
             )
             if existing_ref is not None:
                 _require_reference_merchant(existing_ref, verified_binding.merchant_id)
@@ -414,12 +438,13 @@ class MarketplaceIngressService:
             restaurant_id=binding.restaurant_id,
             provider=_normalize_slug(provider),
             external_order_id=str(external_order_id).strip(),
+            merchant_id=merchant_id,
         )
         if ref is None:
             return {"applied": False, "reason": "reference_not_found"}
         _require_reference_merchant(ref, merchant_id)
 
-        lancamento, comanda = OrderApplicationService._resolve_lancamento_and_comanda(
+        _, comanda = OrderApplicationService._resolve_lancamento_and_comanda(
             db, binding.restaurant_id, ref.internal_order_id
         )
         if comanda is None:
@@ -441,6 +466,7 @@ class MarketplaceIngressService:
             db,
             restaurant_id=binding.restaurant_id,
             comanda_id=comanda.id,
+            locked_comanda=comanda,
             target_status=target_status,
             reason=reason or f"Atualização externa ({provider})",
             commit=False,

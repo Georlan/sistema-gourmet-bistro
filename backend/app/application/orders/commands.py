@@ -95,6 +95,10 @@ class OrderItemInput:
             raise InvalidItemQuantityError(self.product_id, self.quantity)
         if self.external_unit_price is not None and self.external_unit_price < Decimal("0.00"):
             raise InvalidItemQuantityError(self.product_id, self.quantity)
+        if self.external_modifier_prices is not None:
+            for mod_price in self.external_modifier_prices:
+                if mod_price < Decimal("0.00"):
+                    raise InvalidFulfillmentDetailsError("O preço de modificador externo não pode ser negativo.")
 
 
 @dataclass(frozen=True)

@@ -2315,6 +2315,38 @@ class IntegrationOutbox(Base):
     )
 
 
+class MarketplaceMerchantBinding(Base):
+    """Vínculo autorizado entre um merchant externo e um restaurante KÔMA."""
+
+    __tablename__ = "marketplace_merchant_bindings"
+
+    id = Column(String(64), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(
+        Integer,
+        ForeignKey("restaurantes.id", ondelete="CASCADE"),
+        default=lambda: current_restaurante_id.get(),
+        nullable=False,
+    )
+    provider = Column(String(32), nullable=False)
+    merchant_id = Column(String(128), nullable=False)
+    active = Column(Boolean, nullable=False, default=True)
+    auto_accept = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index("ix_marketplace_bindings_tenant_provider", "restaurante_id", "provider", "active"),
+        Index(
+            "uq_marketplace_bindings_active_merchant",
+            "provider",
+            "merchant_id",
+            unique=True,
+            sqlite_where=text("active = 1"),
+            postgresql_where=text("active IS TRUE"),
+        ),
+    )
+
+
 class IfoodInboxEvent(Base):
     """Envelope durável de pedido iFood sem payload ou dados de consumidor."""
 
@@ -2331,9 +2363,17 @@ class IfoodInboxEvent(Base):
     full_code = Column(String(128), nullable=False)
     occurred_at = Column(DateTime(timezone=True), nullable=False)
     received_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    processing_status = Column(String(24), nullable=False, default="pending", server_default="pending")
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    next_attempt_at = Column(DateTime(timezone=True), nullable=True)
+    locked_by = Column(String(128), nullable=True)
+    locked_at = Column(DateTime(timezone=True), nullable=True)
+    last_error = Column(Text, nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index("ix_ifood_inbox_events_order", "restaurante_id", "merchant_id", "order_id", "occurred_at"),
+        Index("ix_ifood_inbox_events_due", "restaurante_id", "processing_status", "next_attempt_at", "occurred_at"),
     )
 
 
@@ -2344,13 +2384,32 @@ class ExternalOrderReference(Base):
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     restaurante_id = Column(Integer, ForeignKey("restaurantes.id", ondelete="CASCADE"), default=lambda: current_restaurante_id.get(), nullable=False, index=True)
     provider = Column(String(32), nullable=False)  # "ifood", "99food", "keeta", "whatsapp", "api"
+    merchant_id = Column(String(128), nullable=True)
     external_order_id = Column(String(128), nullable=False)
     internal_order_id = Column(String(64), nullable=False)
     raw_payload = Column(JSON, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
 
     __table_args__ = (
-        UniqueConstraint("restaurante_id", "provider", "external_order_id", name="uq_external_order_ref_provider_order"),
+        Index(
+            "uq_external_order_ref_scoped",
+            "restaurante_id",
+            "provider",
+            "merchant_id",
+            "external_order_id",
+            unique=True,
+            sqlite_where=text("merchant_id IS NOT NULL"),
+            postgresql_where=text("merchant_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_external_order_ref_legacy",
+            "restaurante_id",
+            "provider",
+            "external_order_id",
+            unique=True,
+            sqlite_where=text("merchant_id IS NULL"),
+            postgresql_where=text("merchant_id IS NULL"),
+        ),
         Index("ix_external_order_ref_internal_lookup", "restaurante_id", "internal_order_id"),
     )
 
