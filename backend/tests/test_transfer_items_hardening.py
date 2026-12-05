@@ -22,7 +22,7 @@ def test_batch_transfer_rolls_back_database_conflicts(monkeypatch, sqlstate):
     monkeypatch.setattr(routes, "require_waiter_permission", lambda *args: None)
     monkeypatch.setattr(routes, "require_tenant_id", lambda: 99001)
     monkeypatch.setattr(routes, "materialize_table_accounts_for_write", lambda *args, **kwargs: None)
-    monkeypatch.setattr(routes, "_item_already_at_table", lambda *args: None)
+    monkeypatch.setattr(routes, "_items_already_at_table", lambda *args: {})
     monkeypatch.setattr(routes, "transfer_items_batch", Mock(side_effect=error))
 
     tasks = BackgroundTasks()
@@ -54,7 +54,7 @@ def test_batch_transfer_idempotent_when_already_at_target_table(monkeypatch):
     fake_item_1 = SimpleNamespace(id="item-1", comanda_id="cmd-tgt")
     fake_item_2 = SimpleNamespace(id="item-2", comanda_id="cmd-tgt")
     items_map = {"item-1": fake_item_1, "item-2": fake_item_2}
-    monkeypatch.setattr(routes, "_item_already_at_table", lambda _db, _rid, iid, _tid: items_map.get(iid))
+    monkeypatch.setattr(routes, "_items_already_at_table", lambda _db, _rid, ids, _tid: items_map)
 
     mock_transfer = Mock()
     monkeypatch.setattr(routes, "transfer_items_batch", mock_transfer)
@@ -79,8 +79,8 @@ def test_batch_transfer_mixed_batch_conflict_returns_409(monkeypatch):
     fake_item_1 = SimpleNamespace(id="item-1", comanda_id="cmd-tgt")
     monkeypatch.setattr(
         routes,
-        "_item_already_at_table",
-        lambda _db, _rid, iid, _tid: fake_item_1 if iid == "item-1" else None,
+        "_items_already_at_table",
+        lambda _db, _rid, ids, _tid: {"item-1": fake_item_1},
     )
 
     tasks = BackgroundTasks()
