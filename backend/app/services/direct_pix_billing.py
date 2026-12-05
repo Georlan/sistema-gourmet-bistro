@@ -156,6 +156,12 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
         .filter(SaaSSubscription.restaurante_id == restaurant_id)
         .one_or_none()
     )
+    if sub_grace_info is not None and str(sub_grace_info[2] or "").lower() == "onboarding":
+        from .restaurant_provisioning import is_prepared_tenant_awaiting_commercial_release
+
+        if is_prepared_tenant_awaiting_commercial_release(db, restaurant_id):
+            return False
+
     block_suppressed = False
     if sub_grace_info is not None:
         if sub_grace_info[4] is False:

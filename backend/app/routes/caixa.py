@@ -252,12 +252,12 @@ def abrir_turno(
     
     rest_id = require_tenant_id()
 
-    from ..services.restaurant_provisioning import is_provisional_preparation
+    from ..services.restaurant_provisioning import get_or_start_preparation_qa, is_provisional_preparation
     if is_provisional_preparation(db, rest_id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Restaurante em fase de preparação. Operação comercial não liberada.",
-        )
+        if getattr(current_user, "is_support_mode", False):
+            raise HTTPException(403, "Inicie a homologação com uma conta do restaurante.")
+        restaurant = db.query(Restaurante).filter_by(id=rest_id).with_for_update().one()
+        get_or_start_preparation_qa(db, restaurant, actor=str(current_user.id))
 
     # A restrição parcial no banco também protege contra duas aberturas simultâneas.
     turno_ativo = db.query(CaixaTurno).filter(
@@ -1831,7 +1831,14 @@ def obter_configuracoes(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Configurações do restaurante ainda não foram provisionadas.",
         )
-    return _serializar_configuracoes(db, config)
+    payload = _serializar_configuracoes(db, config)
+    role = (current_user.cargo or current_user.role or "").strip().lower()
+    if role in {"admin", "gerente"} and not getattr(current_user, "is_support_mode", False):
+        from ..services.restaurant_provisioning import is_provisional_preparation
+        payload["cardapio_teste_disponivel"] = is_provisional_preparation(
+            db, current_user.restaurante_id, allow_qa=False,
+        )
+    return payload
 
 
 @router.get("/configuracoes/delivery-suggestion")

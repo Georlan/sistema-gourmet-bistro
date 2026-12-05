@@ -311,3 +311,33 @@ test('stable path works without a query, survives login and cannot choose a rest
   await expect(payments).toHaveAttribute('aria-current', 'page');
   await expect(page.getByLabel('E-MAIL')).toHaveCount(0);
 });
+
+test('the cashier opens and copies the private preparation menu without exposing it in the panel', async ({ page, context }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.route('**/caixa/configuracoes', route => route.fulfill({
+    json: { plano: 'pocket', plano_efetivo: 'pocket', cardapio_teste_disponivel: true },
+  }));
+  const path = '/c/forno-e2e#qa_token=99001.' + 'a'.repeat(64);
+  await page.route('**/api/onboarding/qa-menu', route => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().headers().authorization).toBe('Bearer playwright-e2e-token');
+    return route.fulfill({ json: { path, expiresAt: '2099-01-01T00:00:00Z' } });
+  });
+  await context.route(OPERATIONAL_ORIGIN + '/c/forno-e2e', route => route.fulfill({ body: 'Cardápio privado' }));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (value: string) => sessionStorage.setItem('test-copied-link', value) },
+    });
+  });
+  await page.goto('/?view=caixa');
+  const [menu] = await Promise.all([
+    page.waitForEvent('popup'),
+    page.getByRole('button', { name: 'Cardápio de teste', exact: true }).click(),
+  ]);
+  await expect(menu).toHaveURL(OPERATIONAL_ORIGIN + path);
+  await menu.close();
+  await page.getByRole('button', { name: 'Copiar link privado de teste' }).click();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('test-copied-link'))).toBe(OPERATIONAL_ORIGIN + path);
+  await expect(page.locator('body')).not.toContainText('qa_token');
+});

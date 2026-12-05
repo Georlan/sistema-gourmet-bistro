@@ -708,6 +708,19 @@ def obter_cardapio_publico(
             "promocao_composicao_explicita": True,
             "modo_homologacao_qa": qa_mode_active,
         }
+        if qa_mode_active:
+            payload["restaurante"].update({
+                "conta_cliente_obrigatoria": False,
+                "pagamento_online_ativo": False,
+                "pix_proprio": False,
+                "avisos_whatsapp_disponiveis": False,
+            })
+        elif qa_token and qa_token.partition(".")[0] == str(rest_id):
+            payload["restaurante"].update({
+                "aceitando_pedidos": False,
+                "origem_disponibilidade": "qa_expired",
+                "motivo_indisponibilidade": "Este link de teste expirou. Abra um novo link no Caixa.",
+            })
         canonical_bytes = json.dumps(
             payload,
             sort_keys=True,

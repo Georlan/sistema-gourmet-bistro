@@ -12,6 +12,7 @@ from ..models import Restaurante, SuperAdminAuditLog, Usuario
 from ..security import revoke_user_sessions
 from .restaurant_provisioning import (
     QA_OPERATION_END,
+    QA_OWNER_HANDOFF,
     get_active_operational_qa_record,
     is_provisional_preparation,
 )
@@ -61,7 +62,7 @@ def handoff_qa_owner(
             raise HTTPException(409, "Administrador inicial indisponível.")
         if owner.qa_access_expires_at is None:
             delivered = db.query(SuperAdminAuditLog.id).filter_by(
-                restaurante_id=tenant_id, action="QA_OWNER_HANDOFF",
+                restaurante_id=tenant_id, action=QA_OWNER_HANDOFF,
             ).first()
             if delivered and owner.email == owner_email and owner.nome == owner_name:
                 return {"id": str(tenant_id), "inviteQueued": True, "idempotentReplay": True}
@@ -92,7 +93,7 @@ def handoff_qa_owner(
             email=owner_email, phone=None, token=owner.token_convite,
         )
         db.add(SuperAdminAuditLog(
-            restaurante_id=tenant_id, actor=actor, action="QA_OWNER_HANDOFF",
+            restaurante_id=tenant_id, actor=actor, action=QA_OWNER_HANDOFF,
             reason="Credencial provisória revogada e convite do proprietário enfileirado.",
             after_data={"user_id": owner.id, "invite_queued": True},
         ))

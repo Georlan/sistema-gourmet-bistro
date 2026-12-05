@@ -17,6 +17,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..contract_models import ContractAcceptance, RestaurantContractAcceptance
 from ..crypt import decrypt_field
 from ..database import tenant_session_scope
@@ -601,6 +602,7 @@ def provision_restaurant_for_contract(
 
 QA_OPERATION_START = "SUPERADMIN_QA_OPERATION_START"
 QA_OPERATION_END = "SUPERADMIN_QA_OPERATION_END"
+QA_OWNER_HANDOFF = "QA_OWNER_HANDOFF"
 
 
 def clear_operational_qa_cache(db: Session, restaurante_id: int) -> None:
@@ -627,6 +629,7 @@ def start_operational_qa_session(
     actor: str,
     reason: str,
     hours: int = 24,
+    commit: bool = True,
 ) -> dict[str, Any]:
     """Abre uma janela temporária de homologação operacional QA em tenant provisório."""
     tid = int(restaurante_id)
@@ -664,7 +667,8 @@ def start_operational_qa_session(
             after_data=after,
         )
     )
-    db.commit()
+    if commit:
+        db.commit()
     clear_operational_qa_cache(db, tid)
     return {
         "restaurantId": str(tid),
@@ -794,8 +798,57 @@ def get_active_operational_qa_record(
     return active_data
 
 
+def get_or_start_preparation_qa(
+    db: Session,
+    restaurant: Restaurante,
+    *,
+    actor: str,
+) -> dict[str, Any]:
+    """Reaproveita a janela do tenant já bloqueado ou abre uma janela vencida/de primeiro acesso."""
+    tid = restaurant.id
+    clear_operational_qa_cache(db, tid)
+    if not is_provisional_preparation(db, tid, allow_qa=False):
+        raise HTTPException(409, "O cardápio de teste é reservado a lojas em preparação.")
+    record = get_active_operational_qa_record(db, tid)
+    if record is not None:
+        return record
+    last_action = (
+        db.query(SuperAdminAuditLog.action)
+        .filter(
+            SuperAdminAuditLog.restaurante_id == tid,
+            SuperAdminAuditLog.action.in_((QA_OPERATION_START, QA_OPERATION_END, QA_OWNER_HANDOFF)),
+        )
+        .order_by(SuperAdminAuditLog.id.desc())
+        .limit(1)
+        .scalar()
+    )
+    if last_action == QA_OPERATION_END:
+        raise HTTPException(409, "A homologação deste restaurante foi encerrada.")
+    start_operational_qa_session(
+        db, restaurante_id=tid, actor=actor, reason="Homologação acessada pelo operador da loja.",
+        commit=False,
+    )
+    db.flush()
+    return get_active_operational_qa_record(db, tid)
+
+
+def _staff_qa_token(tenant_id: int, window_hash: str) -> str:
+    """Deriva a credencial compartilhável sem armazená-la nem substituir o link original."""
+    digest = hmac.new(
+        settings.SECRET_KEY.encode(),
+        f"koma:qa-menu:v1:{tenant_id}:{window_hash}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{tenant_id}.{digest}"
+
+
+def preparation_qa_menu_path(restaurant: Restaurante, record: dict[str, Any]) -> str:
+    token = _staff_qa_token(restaurant.id, record["qa_token_hash"])
+    return f"/c/{restaurant.slug}#qa_token={token}"
+
+
 def is_superadmin_operational_qa_active(db: Session, restaurante_id: int) -> bool:
-    """Janela temporária autorizada pelo Super Admin para testes operacionais.
+    """Janela temporária de testes operacionais isolados.
 
     Esta janela é independente de contrato, assinatura, cobrança e trial SaaS.
     É revogável, possui validade curta e nunca concede acesso entre tenants.
@@ -816,13 +869,15 @@ def validate_operational_qa_token(
     if not tid_part.isdigit() or int(tid_part) != int(restaurante_id) or len(secret_part) < 16:
         return False
     record = get_active_operational_qa_record(db, int(restaurante_id))
-    if not record:
+    if not record or not _is_base_provisional_preparation(db, restaurante_id):
         return False
     expected_hash = str(record.get("qa_token_hash") or "").strip().lower()
     if len(expected_hash) != 64:
         return False
     actual_hash = hashlib.sha256(token.encode("utf-8")).hexdigest().lower()
-    return hmac.compare_digest(actual_hash, expected_hash)
+    return hmac.compare_digest(actual_hash, expected_hash) or hmac.compare_digest(
+        token, _staff_qa_token(int(restaurante_id), expected_hash),
+    )
 
 
 def _is_base_provisional_preparation(db: Session, restaurante_id: int) -> bool:
@@ -878,6 +933,18 @@ def _is_base_provisional_preparation(db: Session, restaurante_id: int) -> bool:
             return False
 
     return True
+
+
+def is_prepared_tenant_awaiting_commercial_release(db: Session, restaurante_id: int) -> bool:
+    """Mantém pedidos públicos fechados se o aceite já encerrou o QA, mas o trial aguarda liberação."""
+    _, provision = _load_provisioning_audit_snapshot(db, restaurante_id)
+    if not provision or provision.get("trial_status") != "pending_setup":
+        return False
+    return db.query(SaaSSubscription.restaurante_id).filter(
+        SaaSSubscription.restaurante_id == restaurante_id,
+        SaaSSubscription.status == ONBOARDING_SUBSCRIPTION_STATUS,
+        SaaSSubscription.trial_started_at.is_(None),
+    ).first() is not None
 
 
 def is_provisional_preparation(
