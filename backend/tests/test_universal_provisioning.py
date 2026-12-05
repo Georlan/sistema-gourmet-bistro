@@ -109,7 +109,7 @@ def test_deterministic_express_parser_no_invention():
     assert parsed["missing_required_fields"] == ["admin_name", "admin_email"]
 
 
-def test_public_autonomous_start_provisions_preparation_tenant_without_superadmin():
+def test_public_autonomous_start_provisions_preparation_tenant_without_superadmin(monkeypatch):
     _reset_public_rate_limiters()
     suffix = uuid.uuid4().hex[:8]
     email = f"dono-{suffix}@exemplo.test"
@@ -161,10 +161,23 @@ def test_public_autonomous_start_provisions_preparation_tenant_without_superadmi
     assert replay.json()["id"] == str(tenant_id)
     assert replay.json()["idempotentReplay"] is True
 
+    rejected_replay = client.post(
+        "/api/provisioning/public/start",
+        headers={"Idempotency-Key": idem_key},
+        json={
+            "name": f"Hamburgueria Autônoma {suffix}",
+            "admin_name": "Maria Clara",
+            "admin_email": email,
+            "admin_password": "SenhaIncorreta123!",
+        },
+    )
+    assert rejected_replay.status_code == 401
+    assert "access_token" not in rejected_replay.json()
+
     # Verifica isolamento, modo preparação e bloqueio de canal público comercial
     db = SessionLocal()
     try:
-        assert is_provisional_preparation(db, tenant_id, allow_qa=True) is True
+        assert is_provisional_preparation(db, tenant_id, allow_qa=True) is False
         assert is_provisional_preparation(db, tenant_id, allow_qa=False) is True
         with tenant_session_scope(db, tenant_id):
             rest = db.query(Restaurante).filter(Restaurante.id == tenant_id).one()
@@ -175,7 +188,8 @@ def test_public_autonomous_start_provisions_preparation_tenant_without_superadmi
             assert {p.nome for p in prods} == {"Smash Clássico", "Suco Natural"}
             audit = (
                 db.query(SuperAdminAuditLog)
-                .filter(SuperAdminAuditLog.restaurante_id == tenant_id)
+                .filter(SuperAdminAuditLog.restaurante_id == tenant_id,
+                        SuperAdminAuditLog.action == "UNIVERSAL_TENANT_PROVISION")
                 .one()
             )
             assert audit.action == "UNIVERSAL_TENANT_PROVISION"
@@ -210,6 +224,43 @@ def test_public_autonomous_start_provisions_preparation_tenant_without_superadmi
     )
     assert blocked_order.status_code == 403, blocked_order.text
     assert "preparação" in blocked_order.json()["detail"].lower()
+
+
+    # O administrador encontra o atalho no Caixa e obtém o mesmo link sem token administrativo.
+    from app.config import settings
+    from app.models import Comanda
+
+    staff = {"Authorization": f"Bearer {body['access_token']}"}
+    assert client.get("/caixa/configuracoes", headers=staff).json()["cardapio_teste_disponivel"]
+    assert client.post("/api/onboarding/qa-menu").status_code == 401
+    menu_link = client.post("/api/onboarding/qa-menu", headers=staff)
+    assert menu_link.status_code == 200 and "no-store" in menu_link.headers["cache-control"]
+    assert client.post("/api/onboarding/qa-menu", headers=staff).json() == menu_link.json()
+    assert client.post("/caixa/turno/abrir", headers=staff, json={"saldo_inicial": 0}).status_code == 201
+    qa_headers = {"X-Koma-QA-Token": menu_link.json()["path"].split("#qa_token=", 1)[1]}
+    menu_url = f"/api/cardapio-digital/public?slug={body['subdomain']}"
+    assert not client.get(menu_url).json()["restaurante"]["aceitando_pedidos"]
+    monkeypatch.setattr(settings, "CUSTOMER_ACCOUNT_REQUIRED_FOR_ORDERS", True)
+    private_menu = client.get(menu_url, headers=qa_headers).json()
+    assert private_menu["modo_homologacao_qa"]
+    assert private_menu["restaurante"]["aceitando_pedidos"]
+    assert not private_menu["restaurante"]["conta_cliente_obrigatoria"]
+    payload = {
+        "restaurante_id": tenant_id,
+        "cliente_nome": "Pedido de teste",
+        "cliente_telefone": "85999990000",
+        "tipo_pedido": "retirada",
+        "forma_pagamento": "na_entrega",
+        "forma_pagamento_detalhe": "dinheiro",
+        "itens": [{"produto_id": private_menu["produtos"][0]["id"], "quantidade": 1}],
+    }
+    assert client.post("/cardapio/pedidos", json=payload).status_code == 403
+    order = client.post("/cardapio/pedidos", headers=qa_headers, json=payload)
+    assert order.status_code == 201, order.text
+    with SessionLocal() as db, tenant_session_scope(db, tenant_id):
+        check = db.query(Comanda).filter_by(id=order.json()["comanda_id"]).one()
+        assert check.onboarding_test and check.cliente_id is None
+    assert not client.get("/api/onboarding/status", headers=staff).json()["readiness"]["trialStarted"]
 
 
 def test_express_provisioning_scoped_token_dry_run_idempotency_and_qa_lab(monkeypatch):
@@ -449,6 +500,9 @@ def test_self_accept_links_contract_to_prepared_tenant_preserves_menu_and_unlock
     )
     assert blocked.status_code == 403
 
+    menu_link_before_contract = client.post(
+        "/api/onboarding/qa-menu", headers={"Authorization": f"Bearer {admin_token}"}
+    ).json()["path"]
     # Conclui aceite contratual vinculado ao MESMO tenant via /api/contracts/self-accept
     accept_res = client.post(
         "/api/contracts/self-accept",
@@ -479,6 +533,12 @@ def test_self_accept_links_contract_to_prepared_tenant_preserves_menu_and_unlock
     assert accept_data["slug"] == slug
     assert accept_data["trialStarted"] is True
     assert accept_data["status"] == "ready"
+
+    expired_access = {"X-Koma-QA-Token": menu_link_before_contract.split("#qa_token=", 1)[1]}
+    expired_menu = client.get(f"/api/cardapio-digital/public?slug={slug}", headers=expired_access).json()
+    assert not expired_menu["restaurante"]["aceitando_pedidos"]
+    assert expired_menu["restaurante"]["origem_disponibilidade"] == "qa_expired"
+    assert client.post("/api/onboarding/qa-menu", headers={"Authorization": f"Bearer {admin_token}"}).status_code == 409
 
     # Segundo aceite no mesmo tenant deve ser bloqueado com 409
     duplicate_accept = client.post(
@@ -803,7 +863,7 @@ def test_agent_blueprint_provisions_catalog_configuration_and_replays_atomically
     payload = {
         "name": f"Forno Expresso {suffix}", "subdomain": slug, "plan": "pocket",
         "operation_profile": "pizzaria", "admin_name": "Proprietário QA",
-        "admin_email": f"{slug}@example.test", "apply_segment_preset": False, "qa_lab": True,
+        "admin_email": f"{slug}@example.test", "apply_segment_preset": False,
         "order_types": ["retirada", "delivery"],
         "operating_hours": [{"days": "Terça a domingo", "hours": "18:00 - 23:00"}],
         "blueprint": {
@@ -845,7 +905,11 @@ def test_agent_blueprint_provisions_catalog_configuration_and_replays_atomically
     created = client.post(path, json=payload, headers=headers)
     assert created.status_code == 201, created.text
     body = created.json()
-    assert body["preparationMode"] and body["qa"]["active"]
+    assert body["preparationMode"] and "qa" not in body
+    from app.services.restaurant_provisioning import get_active_operational_qa_record
+    with SessionLocal() as db, tenant_session_scope(db, int(body["id"])):
+        assert get_active_operational_qa_record(db, int(body["id"])) is not None
+        assert db.query(Restaurante).filter_by(id=int(body["id"])).one().account_type == "real"
     assert body["bootstrap"]["modifierGroupsCreated"] == 1
     assert body["activation"]["inviteQueued"] and body["activation"]["token"] is None
     replay = client.post(path, json=payload, headers=headers)

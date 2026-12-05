@@ -7,7 +7,7 @@ import math
 import uuid
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -603,6 +603,29 @@ def _enqueue_release_ready_owner_notification(
             plan=restaurant.get("plan"),
         )
     )
+
+
+@router.post("/qa-menu")
+def open_preparation_qa_menu(
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Entrega o link efêmero no próprio painel, sob a sessão operacional do restaurante."""
+    _require_onboarding_role(current_user)
+    if getattr(current_user, "is_support_mode", False):
+        raise HTTPException(403, "Abra o cardápio de teste com uma conta do restaurante.")
+
+    from ..services.restaurant_provisioning import get_or_start_preparation_qa, preparation_qa_menu_path
+
+    restaurant = db.query(Restaurante).filter_by(id=require_tenant_id()).with_for_update().one_or_none()
+    if restaurant is None:
+        raise HTTPException(404, "Restaurante não encontrado.")
+    record = get_or_start_preparation_qa(db, restaurant, actor=str(current_user.id))
+    path = preparation_qa_menu_path(restaurant, record)
+    db.commit()
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"path": path, "expiresAt": record["expires_at"]}
 
 
 @router.get("/status")

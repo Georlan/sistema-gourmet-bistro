@@ -32,6 +32,7 @@ import { useCashierChat } from './caixa/chat/useCashierChat';
 import { CashierDesktopSidebar } from './caixa/navigation/CashierDesktopSidebar';
 import { CashierMobileBottomBar } from './caixa/navigation/CashierMobileBottomBar';
 import { bucketCourierDeliveryOrders } from './caixa/orders/deliveryOrderProjection';
+import { CashierQaMenuActions } from './caixa/online-menu/CashierQaMenuActions';
 import { CashierSubNavigation } from './caixa/navigation/CashierSubNavigation';
 import { shouldShowSalon } from '../domain/cashierSalonVisibility';
 import { useCashierNavigation } from './caixa/navigation/useCashierNavigation';
@@ -870,6 +871,10 @@ export function CaixaPanel({
               <KomaBillingNotice apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onOpenBilling={()=>{setActiveTab('assinatura_pix');setActiveSubTab('meu_plano');}} />
             </React.Suspense>
           </FeatureErrorBoundary>
+
+          {restauranteConfig?.cardapio_teste_disponivel === true && (
+            <CashierQaMenuActions apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} showToast={showToast} />
+          )}
 
           <CashierSubNavigation
             activeTab={activeTab}

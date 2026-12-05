@@ -9,12 +9,16 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
-from ..database import SessionLocal
+from ..database import SessionLocal, tenant_session_scope
+from ..models import Usuario
 from ..mcp_ops_queries import (
     get_restaurant_readiness_summary,
     list_restaurants_operational_summary,
 )
-from ..security import IPRateLimiter, _authenticated_user_from_token, create_access_token
+from ..security import (
+    IPRateLimiter, _authenticated_user_from_token, create_access_token,
+    get_user_token_version, verify_password,
+)
 from ..services.agent_auth import (
     AGENT_SCOPE_DEPROVISION_OFFBOARD,
     AGENT_SCOPE_DEPROVISION_QA_PURGE,
@@ -258,11 +262,22 @@ def start_public_preparation(
         )
         tenant_id = int(result["id"])
         admin_info = result["admin"]
+        token_version = 1
+        if result["idempotentReplay"]:
+            # O replay retorna uma sessão. A chave de idempotência não autentica o dono.
+            with tenant_session_scope(db, tenant_id):
+                admin = db.query(Usuario).filter_by(id=admin_info["id"], restaurante_id=tenant_id).one_or_none()
+                if (
+                    admin is None or admin.status != "ativo" or admin.cargo != "admin"
+                    or not verify_password(payload.admin_password, admin.senha_hash or "")
+                ):
+                    raise HTTPException(401, "Entre com a senha atual do restaurante.")
+                token_version = get_user_token_version(db, user_id=admin.id, restaurante_id=tenant_id)
         access_token = create_access_token(
             subject=admin_info["id"],
             restaurante_id=tenant_id,
             role="admin",
-            token_version=1,
+            token_version=token_version,
         )
         return {
             **result,

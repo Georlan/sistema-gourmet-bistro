@@ -1007,7 +1007,7 @@ def provision_restaurant(
                         )
                     )
                     qa_session: dict[str, Any] | None = None
-                    if payload.qa_lab:
+                    if trial["status"] == "pending_setup":
                         db.flush()
                         from .restaurant_provisioning import start_operational_qa_session
 
@@ -1015,7 +1015,7 @@ def provision_restaurant(
                             db,
                             restaurante_id=tenant_id,
                             actor=str(actor or origin),
-                            reason="Janela automática para laboratório de homologação QA",
+                            reason="Homologação inicial do restaurante em preparação.",
                             hours=max(1, min(int(payload.qa_hours or 24), 72)),
                         )
                     else:
@@ -1089,7 +1089,7 @@ def provision_restaurant(
                             else "Restaurante provisionado com 7 dias grátis."
                         ),
                     }
-                    if qa_session is not None:
+                    if qa_session is not None and payload.qa_lab:
                         response["qa"] = {
                             "active": True,
                             "expiresAt": qa_session["expiresAt"],

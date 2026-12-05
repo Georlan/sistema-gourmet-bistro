@@ -711,7 +711,7 @@ def list_trials(admin: dict[str, Any] = Depends(require_super_admin_permission("
                     .filter(SaaSSubscription.restaurante_id == tenant_id)
                     .one_or_none()
                 )
-                provisional_prep = is_provisional_preparation(db, tenant_id)
+                provisional_prep = is_provisional_preparation(db, tenant_id, allow_qa=False)
                 result.append(
                     {
                         "restaurantId": str(tenant_id),

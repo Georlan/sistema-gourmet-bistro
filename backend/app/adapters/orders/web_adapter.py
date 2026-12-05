@@ -461,8 +461,12 @@ class CardapioWebAdapter:
                     from ...services.restaurant_provisioning import (
                         is_provisional_preparation,
                         is_superadmin_operational_qa_active,
+                        validate_operational_qa_token,
                     )
-                    if is_provisional_preparation(db, rest_id, allow_qa=False, qa_token=qa_token):
+                    qa_access = bool(qa_token and validate_operational_qa_token(db, rest_id, qa_token))
+                    if qa_token and not qa_access:
+                        raise HTTPException(403, "Link de teste inválido ou expirado.")
+                    if not qa_access and is_provisional_preparation(db, rest_id, allow_qa=False):
                         raise HTTPException(
                             status_code=status.HTTP_403_FORBIDDEN,
                             detail="Restaurante em fase de preparação. Operação comercial não liberada.",
@@ -476,7 +480,7 @@ class CardapioWebAdapter:
                     if isinstance(getattr(db, "info", None), dict):
                         db.info.setdefault("_koma_provisional_by_rid", {})[rest_id] = False
 
-                    if settings.CUSTOMER_ACCOUNT_REQUIRED_FOR_ORDERS and not customer_token:
+                    if settings.CUSTOMER_ACCOUNT_REQUIRED_FOR_ORDERS and not customer_token and not qa_window_active:
                         raise HTTPException(
                             status_code=status.HTTP_401_UNAUTHORIZED,
                             detail="Entre ou crie sua conta e confirme o e-mail antes de fazer o pedido.",
@@ -489,7 +493,7 @@ class CardapioWebAdapter:
                             scheduled_for=scheduled_for,
                         )
 
-                    if review is not None and customer_token:
+                    if review is not None and customer_token and not qa_window_active:
                         cliente = _checkout_customer(db, customer_token, rest_id)
 
                     fingerprint_intent = compute_fingerprint_for_public_payload(
@@ -500,6 +504,8 @@ class CardapioWebAdapter:
 
                     existing_comanda = _load_existing_idempotent_order(db, rest_id, idempotency_key)
                     if existing_comanda:
+                        if bool(existing_comanda.onboarding_test) != qa_window_active:
+                            raise HTTPException(409, "Este pedido pertence a outro ambiente de operação.")
                         _ensure_idempotent_replay_matches(
                             existing_comanda,
                             payload,
@@ -542,7 +548,7 @@ class CardapioWebAdapter:
                             db, restaurante_id=rest_id, scheduled_for=scheduled_for,
                         )
 
-                    if customer_token:
+                    if customer_token and not qa_window_active:
                         if review is None:
                             cliente = _checkout_customer(db, customer_token, rest_id)
                         telefone_clean = cliente.telefone
@@ -952,6 +958,8 @@ class CardapioWebAdapter:
                     db.rollback()
                     concurrent_order = _load_existing_idempotent_order(db, rest_id, idempotency_key)
                     if concurrent_order is not None:
+                        if bool(concurrent_order.onboarding_test) != qa_window_active:
+                            raise HTTPException(409, "Este pedido pertence a outro ambiente de operação.")
                         _ensure_idempotent_replay_matches(
                             concurrent_order,
                             payload,

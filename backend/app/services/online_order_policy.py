@@ -350,19 +350,23 @@ def evaluate_online_order_policy(
     """
 
     resolved_provisional = is_provisional
-    if resolved_provisional is None:
-        db = _restaurant_session(restaurante)
-        if db is not None:
-            from .restaurant_provisioning import is_provisional_preparation
+    db = _restaurant_session(restaurante)
+    rest_id = getattr(restaurante, "id", None)
+    if db is not None and rest_id is not None:
+        from .restaurant_provisioning import (
+            is_prepared_tenant_awaiting_commercial_release,
+            is_provisional_preparation,
+        )
 
-            rest_id = getattr(restaurante, "id", None)
-            if rest_id is not None:
-                resolved_provisional = is_provisional_preparation(
-                    db,
-                    rest_id,
-                    allow_qa=False,
-                    qa_token=qa_token,
-                )
+        if resolved_provisional is None:
+            resolved_provisional = is_provisional_preparation(
+                db,
+                rest_id,
+                allow_qa=False,
+                qa_token=qa_token,
+            )
+        if not resolved_provisional:
+            resolved_provisional = is_prepared_tenant_awaiting_commercial_release(db, rest_id)
 
     if resolved_provisional is True:
         return OnlineOrderPolicy(

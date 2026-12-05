@@ -244,13 +244,20 @@ def test_qa_token_isolates_public_traffic_shields_side_effects_and_transitions_c
         )
         db.commit()
 
-    # Antes de iniciar QA, preview de release deve reportar operationalQa.active=False
+    # O provisionamento já abre a janela inicial. Encerre antes do reinício administrativo.
     res_rel_before = client.get(
         f"/api/super-admin/onboarding/restaurantes/{TENANT_QA}/release",
         headers=sa_headers,
     )
     assert res_rel_before.status_code == 200, res_rel_before.text
-    assert res_rel_before.json()["operationalQa"]["active"] is False
+    assert res_rel_before.json()["operationalQa"]["active"] is True
+    initial_close = client.post(
+        f"/api/super-admin/onboarding/restaurantes/{TENANT_QA}/operational-qa",
+        headers=sa_headers,
+        json={"action": "end", "reason": "Encerrar a janela inicial antes de validar a reabertura administrativa."},
+    )
+    assert initial_close.status_code == 200
+    assert client.post("/api/onboarding/qa-menu", headers=admin_headers).status_code == 409
 
     # Inicia QA operacional — deve retornar qaAccessToken uma vez e salvar somente hash no audit log
     res_qa = client.post(
@@ -513,6 +520,24 @@ def test_qa_token_isolates_public_traffic_shields_side_effects_and_transitions_c
     assert res_rel_final.status_code == 200, res_rel_final.text
     assert res_rel_final.json()["operationalQa"]["active"] is False
     assert res_rel_final.json()["trialStarted"] is True
+
+    # Um turno que nasceu em QA não autoriza venda enquanto a liberação comercial estiver pendente.
+    with SessionLocal() as db:
+        subscription = db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_QA).one()
+        original_trial_started_at = subscription.trial_started_at
+        subscription.status = "onboarding"
+        subscription.trial_started_at = None
+        db.commit()
+    awaiting = client.get(f"/api/cardapio-digital/public?restaurante_id={TENANT_QA}")
+    assert not awaiting.json()["restaurante"]["aceitando_pedidos"]
+    with SessionLocal() as db:
+        from app.services.direct_pix_billing import new_sales_allowed
+
+        assert not new_sales_allowed(db, TENANT_QA)
+        subscription = db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_QA).one()
+        subscription.status = "trialing"
+        subscription.trial_started_at = original_trial_started_at
+        db.commit()
 
     # Pedido anônimo público SEM qa_token passa a funcionar imediatamente após o aceite
     res_live_order = client.post(

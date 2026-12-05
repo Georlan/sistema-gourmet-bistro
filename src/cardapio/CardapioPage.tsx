@@ -324,7 +324,8 @@ export default function CardapioPage() {
         identifier,
         force,
       });
-      const qaActive = payload.modo_homologacao_qa === true;
+      const qaActive = payload.modo_homologacao_qa === true
+        || payload.restaurante?.origem_disponibilidade === 'qa_expired';
       setIsQaMode(qaActive);
       if (!qaActive) {
         clearQaToken();
@@ -1462,7 +1463,7 @@ export default function CardapioPage() {
         >
           <span className="inline-flex items-center gap-2 font-semibold">
             <FlaskConical className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Modo Homologação (QA) — Pedidos de teste isolados (sem cobrança real)</span>
+            <span>Pedido de teste · sem cobrança</span>
           </span>
           <button
             type="button"
