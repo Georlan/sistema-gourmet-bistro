@@ -19,6 +19,7 @@ const orders: Order[] = ['124-A', '124-AA'].map((displayNumber, index) => ({
   numeroPedido: 124,
   mesaId: 7,
   garcomId: 'waiter-modal',
+  tipo: 'Consumo no Local',
   garcomNome: 'Garçom Modal',
   timestamp: NOW - 12 * 60_000,
   statusComanda: null,
@@ -60,7 +61,8 @@ const movementProps = (
   canTransferTables: true, canTransferItems: true, transferType: 'parcial',
   selectedItemsForTransfer: [], confirmTransferTo: null,
   setTransferType: () => {}, setSelectedItemsForTransfer: () => {}, setConfirmTransferTo: () => {},
-  onTransferTable: () => {}, onTransferItems: () => {}, onMergeTables: () => {},
+  setIsMoving: () => {},
+  onTransferTable: async () => {}, onTransferItems: () => {}, onMergeTables: async () => {},
   ...overrides,
 });
 
@@ -128,7 +130,7 @@ test('consumo preserva permissões e só encaminha a confirmação de encerramen
   assert.equal(confirmations, 1);
 });
 
-test('transferência parcial exige seleção e deixa confirmação/mutação com IDs técnicos no owner', () => {
+test('transferência parcial exige seleção e deixa confirmação/mutação com IDs técnicos no owner', async () => {
   const calls: unknown[] = [];
   const props = movementProps({
     setConfirmTransferTo: destination => calls.push(['confirm', destination]),
@@ -144,7 +146,7 @@ test('transferência parcial exige seleção e deixa confirmação/mutação com
   const selection = { selectedItemsForTransfer: ['technical-item-1'] };
   target(selection).props.onClick!();
   assert.deepEqual(calls, [['confirm', 8]]);
-  target({ ...selection, confirmTransferTo: 8 }).props.onClick!();
+  await target({ ...selection, confirmTransferTo: 8 }).props.onClick!();
   assert.deepEqual(calls, [
     ['confirm', 8], ['transfer', ['technical-item-1'], 8], ['selection', []], ['confirm', null],
   ]);
@@ -156,7 +158,7 @@ test('transferência parcial assíncrona preserva seleção durante processament
   const baseProps = movementProps({
     selectedItemsForTransfer: ['technical-item-0', 'technical-item-1'],
     confirmTransferTo: 8,
-    setIsTransferringItems: value => events.push(['transferring', value]),
+    setIsMoving: value => events.push(['transferring', value]),
     setSelectedItemsForTransfer: selection => events.push(['selection', selection]),
     setConfirmTransferTo: destination => events.push(['confirm', destination]),
     onTransferItems: (ids, destination) => {
@@ -170,17 +172,17 @@ test('transferência parcial assíncrona preserva seleção durante processament
     .find(node => node.props.id === 'transfer-target-mesa-8')!;
   targetBtn.props.onClick!();
   assert.deepEqual(events, [
-    ['transfer', ['technical-item-0', 'technical-item-1'], 8],
     ['transferring', true],
+    ['transfer', ['technical-item-0', 'technical-item-1'], 8],
   ]);
 
-  // Enquanto isTransferringItems=true, o botão de destino mostra estado de processamento e fica desabilitado contra duplo clique
+  // Enquanto isMoving=true, o botão de destino mostra estado de processamento e fica desabilitado contra duplo clique
   const pendingHtml = renderToStaticMarkup(createElement(MesaTransferMergePanel, {
     ...baseProps,
-    isTransferringItems: true,
+    isMoving: true,
   }));
   assert.match(pendingHtml, /Transferindo\.\.\./);
-  const pendingTarget = elements(MesaTransferMergePanel({ ...baseProps, isTransferringItems: true }))
+  const pendingTarget = elements(MesaTransferMergePanel({ ...baseProps, isMoving: true }))
     .find(node => node.props.id === 'transfer-target-mesa-8')!;
   assert.equal(pendingTarget.props.disabled, true);
   pendingTarget.props.onClick!();
@@ -190,8 +192,8 @@ test('transferência parcial assíncrona preserva seleção durante processament
   resolveTransfer(false);
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(events, [
-    ['transfer', ['technical-item-0', 'technical-item-1'], 8],
     ['transferring', true],
+    ['transfer', ['technical-item-0', 'technical-item-1'], 8],
     ['transferring', false],
     ['confirm', null],
   ]);
@@ -202,8 +204,8 @@ test('transferência parcial assíncrona preserva seleção durante processament
   resolveTransfer(true);
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(events, [
-    ['transfer', ['technical-item-0', 'technical-item-1'], 8],
     ['transferring', true],
+    ['transfer', ['technical-item-0', 'technical-item-1'], 8],
     ['selection', []],
     ['transferring', false],
     ['confirm', null],
@@ -214,7 +216,7 @@ test('mesclagem preserva origem/destino e bloqueia mesa já mesclada', () => {
   const calls: unknown[] = [];
   const props = movementProps({
     activeTab: 'mesclar', confirmTransferTo: 8,
-    onMergeTables: (source, destination) => calls.push([source, destination]),
+    onMergeTables: async (source, destination) => { calls.push([source, destination]); },
   });
   elements(MesaTransferMergePanel(props)).find(node => node.props.id === 'merge-target-mesa-free-8')!.props.onClick!();
   assert.deepEqual(calls, [[7, 8]]);

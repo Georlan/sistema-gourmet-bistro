@@ -488,13 +488,13 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   }, [portal, initialPortal]);
 
   // Toast notification system
-  interface Toast { id: number; message: string; type: 'success' | 'error' | 'info'; }
+  interface Toast { id: number; message: string; type: 'success' | 'error' | 'info'; group?: string; }
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastIdRef = useRef(0);
 
-  const showToast = useCallback((message: string, type: Toast['type'] = 'success', duration = 3000) => {
+  const showToast = useCallback((message: string, type: Toast['type'] = 'success', duration = 3000, group?: string) => {
     const id = ++toastIdRef.current;
-    setToasts(prev => [...prev, { id, message, type }]);
+    setToasts(prev => [...(group ? prev.filter(toast => toast.group !== group) : prev), { id, message, type, group }]);
     setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), duration);
   }, []);
 
@@ -1276,18 +1276,22 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   const handleTransferTable = async (sourceTableId: number, targetTableId: number) => {
     const opKey = `transfer-${sourceTableId}`;
     if (inflightTableOpsRef.current.has(opKey)) return;
+    const primaryComanda = orders.find(o => o.mesaId === sourceTableId && o.tipo === 'Consumo no Local');
+    if (!primaryComanda) {
+      showToast('Nenhum atendimento de mesa para transferir.', 'error');
+      return;
+    }
+    const requestScopeKey = operationalScopeKey;
     inflightTableOpsRef.current.add(opKey);
-    const sourceComandas = orders.filter(o => o.mesaId === sourceTableId);
-    if (sourceComandas.length === 0) { inflightTableOpsRef.current.delete(opKey); return; }
 
     try {
       // O endpoint atual transfere toda a família da mesa. Uma única chamada
       // evita repetir a mesma mutação quando existem comandas irmãs.
-      const primaryComanda = sourceComandas[0];
       const res = await operationalFetch(`${API_BASE_URL}/comandas/${primaryComanda.id}/transferir/${targetTableId}`, {
         method: "POST",
         headers: getAuthHeaders()
       });
+      if (requestScopeKey !== operationalScopeKeyRef.current) return;
       if (!res.ok) {
         const errData = await res.json().catch(() => null);
         showToast(errData?.detail || 'Não foi possível transferir a mesa.', 'error');
@@ -1297,8 +1301,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
 
       handleTransferTableOptimistic(sourceTableId, targetTableId);
       setSelectedTableId(null);
-      await fetchOrdersFromAPI();
       showToast(`Mesa ${sourceTableId} transferida para a Mesa ${targetTableId}.`, 'success');
+      void fetchOrdersFromAPI();
     } catch (err) {
       console.error(err);
       showToast("Erro de conexão ao transferir mesas.", 'error');
@@ -1321,8 +1325,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       if (res.ok) {
         handleTransferTableOptimistic(sourceMesaId, targetMesaId);
         setSelectedTableId(null);
-        await fetchOrdersFromAPI();
         showToast(`Mesa ${sourceMesaId} mesclada na Mesa ${targetMesaId} com sucesso!`);
+        void fetchOrdersFromAPI();
       } else {
         const errData = await res.json().catch(() => null);
         showToast(`Erro ao mesclar mesas: ${errData?.detail || 'Operação não permitida.'}`, 'error');
@@ -1585,8 +1589,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         await fetchOrdersFromAPI();
         return false;
       }
-      await fetchOrdersFromAPI();
       showToast(`Item transferido para a Mesa ${targetTableId}.`, 'success');
+      void fetchOrdersFromAPI();
       return true;
     } catch (err) {
       if (requestScopeKey !== operationalScopeKeyRef.current) return false;
@@ -1612,8 +1616,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         await fetchOrdersFromAPI();
         return false;
       }
-      await fetchOrdersFromAPI();
       showToast(`${cleanIds.length} ${cleanIds.length === 1 ? 'item transferido' : 'itens transferidos'} para a Mesa ${targetTableId}.`, 'success');
+      await fetchOrdersFromAPI();
       return true;
     } catch (err) {
       if (requestScopeKey !== operationalScopeKeyRef.current) return false;
@@ -1641,8 +1645,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         await fetchOrdersFromAPI();
         return;
       }
-      await fetchOrdersFromAPI();
       showToast('Item cancelado.', 'success');
+      await fetchOrdersFromAPI();
     } catch (err) {
       if (requestScopeKey !== operationalScopeKeyRef.current) return;
       console.error(err);

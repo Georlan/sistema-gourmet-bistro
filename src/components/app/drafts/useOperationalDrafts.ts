@@ -237,7 +237,8 @@ export function useOperationalDrafts({
       return copy;
     });
     setSelectedTableId(null);
-    showToast('Enviando pedido para a cozinha...', 'info');
+    const noticeGroup = `launch-${storageKey}-${mesaId}`;
+    showToast('Enviando pedido para a cozinha...', 'info', undefined, noticeGroup);
 
     const restoreDraftAndNotify = (errorMessage?: string) => {
       setDrafts((prev) => ({ ...prev, [mesaId]: items }));
@@ -248,6 +249,8 @@ export function useOperationalDrafts({
           ? `${errorMessage}. Pedido preservado na mesa.`
           : 'Falha de conexão. Pedido preservado na mesa para reenviar.',
         'error',
+        undefined,
+        noticeGroup,
       );
     };
 
@@ -311,9 +314,9 @@ export function useOperationalDrafts({
       const launchData = await launchRes.json();
       clearPersistedOperationKey(launchStorageKey, launchIdempotencyKey);
       if (launchData.dispensado_impressao) {
-        showToast('Pedido registrado (sem impressão física).', 'info');
+        showToast('Pedido registrado (sem impressão física).', 'info', undefined, noticeGroup);
       } else {
-        showToast('Pedido lançado para a cozinha com sucesso.', 'success');
+        showToast('Pedido lançado para a cozinha com sucesso.', 'success', undefined, noticeGroup);
       }
       fetchOrdersFromAPI();
     } catch (err) {

@@ -6,7 +6,12 @@
 import React from 'react';
 import { Move, GitMerge, AlertTriangle } from 'lucide-react';
 import type { Order, Table } from '../../types';
+import { getTableTotal } from '../../domain/tableConsumption';
+import { isActiveOperationalOrder } from '../../domain/operationalState';
 import { projectWaiterSalonTables } from '../../domain/waiterSalonProjection';
+
+const transferCurrency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const destinationName = (table: Table) => table.nome?.trim() || `Mesa ${table.id}`;
 
 interface MesaTransferMergePanelProps {
   compact?: boolean;
@@ -21,32 +26,61 @@ interface MesaTransferMergePanelProps {
   transferType: 'total' | 'parcial' | 'mesclar';
   selectedItemsForTransfer: string[];
   confirmTransferTo: number | null;
-  isTransferringItems?: boolean;
+  isMoving?: boolean;
   setTransferType: React.Dispatch<React.SetStateAction<'total' | 'parcial' | 'mesclar'>>;
   setSelectedItemsForTransfer: React.Dispatch<React.SetStateAction<string[]>>;
   setConfirmTransferTo: React.Dispatch<React.SetStateAction<number | null>>;
-  setIsTransferringItems?: React.Dispatch<React.SetStateAction<boolean>>;
-  onTransferTable: (targetTableId: number) => void;
+  setIsMoving: React.Dispatch<React.SetStateAction<boolean>>;
+  onTransferTable: (targetTableId: number) => Promise<void>;
   onTransferItems: (itemIds: string[], targetTableId: number) => boolean | void | Promise<boolean | void>;
-  onMergeTables?: (sourceTableId: number, targetTableId: number) => void;
+  onMergeTables?: (sourceTableId: number, targetTableId: number) => Promise<void>;
 }
 
 /** Both movement tabs share selection and confirmation state held by the modal. */
 export function MesaTransferMergePanel({
   compact = false, activeTab, table, orders, allOrders, salonTables, originIds, canTransferTables, canTransferItems,
-  transferType, selectedItemsForTransfer, confirmTransferTo, isTransferringItems = false,
-  setTransferType, setSelectedItemsForTransfer, setConfirmTransferTo, setIsTransferringItems,
+  transferType, selectedItemsForTransfer, confirmTransferTo, isMoving = false,
+  setTransferType, setSelectedItemsForTransfer, setConfirmTransferTo, setIsMoving,
   onTransferTable, onTransferItems, onMergeTables,
 }: MesaTransferMergePanelProps) {
   const tablesList = salonTables || [];
   const availableTablesForTransfer = tablesList.filter(t => t.id !== table.id);
-  const occupiedTableIds = new Set(
-    projectWaiterSalonTables(tablesList, allOrders, [], Date.now())
-      .filter(row => row.operationalState.occupancy === 'IN_SERVICE')
-      .map(row => row.table.id),
+  const consumptionOrders = allOrders.filter(order =>
+    order.tipo === 'Consumo no Local' && isActiveOperationalOrder(order),
   );
-  const tablesWithOrders = availableTablesForTransfer.filter(t => occupiedTableIds.has(t.id));
-  const tablesWithoutOrders = availableTablesForTransfer.filter(t => !occupiedTableIds.has(t.id));
+  const destinations = new Map(projectWaiterSalonTables(tablesList, consumptionOrders, [], Date.now())
+    .map(row => [row.table.id, row]));
+  const isOccupied = (id: number) => destinations.get(id)?.operationalState.occupancy === 'IN_SERVICE';
+  const tablesWithOrders = availableTablesForTransfer.filter(t => isOccupied(t.id));
+  const tablesWithoutOrders = availableTablesForTransfer.filter(t => !isOccupied(t.id));
+
+  const destinationDetails = (id: number) => {
+    const destination = destinations.get(id);
+    if (!destination || !isOccupied(id)) return null;
+    const count = destination.operationalState.production.activeItemCount;
+    const total = getTableTotal(destination.tableOrders);
+    return (
+      <span className="text-xs text-koma-muted">
+        {count === 0 ? 'Sem itens' : `${count} ${count === 1 ? 'item' : 'itens'}`}
+        {total > 0 && <span className="block whitespace-nowrap">{transferCurrency.format(total)} em itens</span>}
+      </span>
+    );
+  };
+
+  const move = async (targetId: number, action: () => boolean | void | Promise<boolean | void>, clearItems = false) => {
+    if (isMoving) return;
+    if (confirmTransferTo !== targetId) {
+      setConfirmTransferTo(targetId);
+      return;
+    }
+    setIsMoving(true);
+    try {
+      if (await action() !== false && clearItems) setSelectedItemsForTransfer([]);
+    } finally {
+      setIsMoving(false);
+      setConfirmTransferTo(null);
+    }
+  };
 
   return (
     <>
@@ -70,9 +104,9 @@ export function MesaTransferMergePanel({
             {canTransferTables && (
             <button
               type="button"
-              disabled={isTransferringItems}
+              disabled={isMoving}
               onClick={() => {
-                if (isTransferringItems) return;
+                if (isMoving) return;
                 setTransferType('total');
                 setSelectedItemsForTransfer([]);
               }}
@@ -86,9 +120,9 @@ export function MesaTransferMergePanel({
             {canTransferItems && (
             <button
               type="button"
-              disabled={isTransferringItems}
+              disabled={isMoving}
               onClick={() => {
-                if (isTransferringItems) return;
+                if (isMoving) return;
                 setTransferType('parcial');
               }}
               className={`flex-1 py-2 rounded-lg font-bold transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
@@ -113,16 +147,17 @@ export function MesaTransferMergePanel({
                     <label
                       key={item.id}
                       className={`flex items-center justify-between p-2 rounded-lg border border-koma-border hover:bg-koma-raised/50 transition-all text-xs ${
-                        isTransferringItems ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                        isMoving ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
                       }`}
                     >
                       <div className="flex items-center gap-2.5 text-koma-foreground">
                         <input
                           type="checkbox"
-                          disabled={isTransferringItems}
+                          disabled={isMoving}
                           checked={isChecked}
                           onChange={() => {
-                            if (isTransferringItems) return;
+                            if (isMoving) return;
+                            setConfirmTransferTo(null);
                             if (isChecked) {
                               setSelectedItemsForTransfer(prev => prev.filter(id => id !== item.id));
                             } else {
@@ -153,58 +188,22 @@ export function MesaTransferMergePanel({
               ) : (
                 availableTablesForTransfer.map((t) => {
                   const isConfirming = confirmTransferTo === t.id;
-                  const isTransferringToThis = isTransferringItems && isConfirming;
-                  const isOccupied = occupiedTableIds.has(t.id);
+                  const isTransferringToThis = isMoving && isConfirming;
+                  const occupied = isOccupied(t.id);
                   const hasSelected = transferType === 'total' || selectedItemsForTransfer.length > 0;
-                  const isDisabled = !hasSelected || isTransferringItems;
+                  const isDisabled = !hasSelected || isMoving;
                   return (
                     <button
                       key={t.id}
                       type="button"
                       disabled={isDisabled}
                       id={`transfer-target-mesa-${t.id}`}
-                      aria-label={`${compact ? t.nome?.trim() || `Mesa ${t.id}` : `Mesa ${t.id}`} · ${isOccupied ? 'Ocupada' : 'Livre'}${isTransferringToThis ? ' · Transferindo...' : isConfirming ? ' · Confirmar?' : ''}`}
-                      data-table-status={isOccupied ? 'occupied' : 'free'}
-                      onClick={() => {
-                        if (isDisabled) return;
-                        if (isConfirming) {
-                          if (transferType === 'total') {
-                            onTransferTable(t.id);
-                            setConfirmTransferTo(null);
-                          } else {
-                            let result: boolean | void | Promise<boolean | void>;
-                            try {
-                              result = onTransferItems(selectedItemsForTransfer, t.id);
-                            } catch {
-                              setConfirmTransferTo(null);
-                              return;
-                            }
-                            if (result && typeof (result as Promise<boolean | void>).then === 'function') {
-                              setIsTransferringItems?.(true);
-                              void (result as Promise<boolean | void>)
-                                .then((ok) => {
-                                  if (ok !== false) {
-                                    setSelectedItemsForTransfer([]);
-                                  }
-                                })
-                                .catch(() => {})
-                                .finally(() => {
-                                  setIsTransferringItems?.(false);
-                                  setConfirmTransferTo(null);
-                                });
-                            } else {
-                              if (result !== false) {
-                                setSelectedItemsForTransfer([]);
-                              }
-                              setConfirmTransferTo(null);
-                            }
-                          }
-                        } else {
-                          setConfirmTransferTo(t.id);
-                        }
-                      }}
+                      data-table-status={occupied ? 'occupied' : 'free'}
+                      onClick={() => !isDisabled && move(t.id, () => transferType === 'total'
+                        ? onTransferTable(t.id)
+                        : onTransferItems(selectedItemsForTransfer, t.id), transferType === 'parcial')}
                       onMouseLeave={() => {
-                        if (isConfirming && !isTransferringItems) setConfirmTransferTo(null);
+                        if (isConfirming && !isMoving) setConfirmTransferTo(null);
                       }}
                       className={`p-4 border rounded-2xl text-center transition-all flex flex-col items-center justify-center gap-1 group ${
                         isDisabled
@@ -215,12 +214,13 @@ export function MesaTransferMergePanel({
                       }`}
                     >
                       <span className={`text-base font-bold ${!isDisabled ? 'text-koma-foreground group-hover:text-emerald-700 dark:text-emerald-400' : 'text-gray-600'}`}>
-                        {compact ? t.nome?.trim() || `Mesa ${t.id}` : `Mesa ${t.id}`}
+                        {destinationName(t)}
                         {isTransferringToThis ? ' · Transferindo...' : isConfirming ? ' · Confirmar?' : ''}
                       </span>
-                      <span className={`text-[10px] font-bold ${isOccupied ? 'text-rose-700 dark:text-rose-300' : 'text-emerald-700 dark:text-emerald-300'}`}>
-                        {isOccupied ? '● Ocupada' : '○ Livre'}
+                      <span className={`text-[10px] font-bold ${occupied ? 'text-rose-700 dark:text-rose-300' : 'text-emerald-700 dark:text-emerald-300'}`}>
+                        {occupied ? '● Ocupada' : '○ Livre'}
                       </span>
+                      {destinationDetails(t.id)}
                       {isConfirming && (
                         !compact && (
                           <span className="text-[9px] text-koma-muted font-sans">
@@ -282,23 +282,16 @@ export function MesaTransferMergePanel({
                   <div className={`${compact ? 'kw-movement-grid ' : ''}grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pt-1`}>
                     {tablesWithOrders.map((t) => {
                       const isConfirming = confirmTransferTo === t.id;
-                      const isTargetAlreadyMerged = allOrders?.some(o => o.mesaId === t.id && o.mesaOrigemId !== null && o.mesaOrigemId !== t.id);
+                      const isTargetAlreadyMerged = consumptionOrders.some(o => o.mesaId === t.id && o.mesaOrigemId != null && o.mesaOrigemId !== t.id);
 
                       return (
                         <button
                           key={t.id}
                           type="button"
                           id={`merge-target-mesa-${t.id}`}
-                          disabled={isTargetAlreadyMerged}
-                          onClick={() => {
-                            if (isConfirming) {
-                              if (onMergeTables) onMergeTables(table.id, t.id);
-                              setConfirmTransferTo(null);
-                            } else {
-                              setConfirmTransferTo(t.id);
-                            }
-                          }}
-                          onMouseLeave={() => { if (isConfirming) setConfirmTransferTo(null); }}
+                          disabled={isMoving || isTargetAlreadyMerged}
+                          onClick={() => !isTargetAlreadyMerged && move(t.id, () => onMergeTables?.(table.id, t.id))}
+                          onMouseLeave={() => { if (isConfirming && !isMoving) setConfirmTransferTo(null); }}
                           className={`p-4 border rounded-2xl text-center transition-all flex flex-col items-center justify-center gap-1 group ${
                             isTargetAlreadyMerged
                               ? 'bg-koma-panel border-koma-border text-koma-muted cursor-not-allowed opacity-40'
@@ -308,9 +301,10 @@ export function MesaTransferMergePanel({
                           }`}
                         >
                           <span className={`text-base font-bold text-koma-foreground ${!isTargetAlreadyMerged && 'group-hover:text-emerald-400'}`}>
-                            {compact ? t.nome?.trim() || `Mesa ${t.id}` : `Mesa ${t.id}`}{isConfirming && ' · Confirmar?'}
+                            {destinationName(t)}{isConfirming && (isMoving ? ' · Mesclando...' : ' · Confirmar?')}
                           </span>
                           <span className="text-[10px] font-bold text-rose-700 dark:text-rose-300">● Ocupada</span>
+                          {destinationDetails(t.id)}
                           {isTargetAlreadyMerged ? (
                             <span className="text-[8px] text-koma-muted font-bold uppercase tracking-wider">Limite Atingido</span>
                           ) : isConfirming ? (
@@ -330,23 +324,16 @@ export function MesaTransferMergePanel({
                   <div className={`${compact ? 'kw-movement-grid ' : ''}grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pt-1`}>
                     {tablesWithoutOrders.map((t) => {
                       const isConfirming = confirmTransferTo === t.id;
-                      const isTargetAlreadyMerged = allOrders?.some(o => o.mesaId === t.id && o.mesaOrigemId !== null && o.mesaOrigemId !== t.id);
+                      const isTargetAlreadyMerged = consumptionOrders.some(o => o.mesaId === t.id && o.mesaOrigemId != null && o.mesaOrigemId !== t.id);
 
                       return (
                         <button
                           key={t.id}
                           type="button"
                           id={`merge-target-mesa-free-${t.id}`}
-                          disabled={isTargetAlreadyMerged}
-                          onClick={() => {
-                            if (isConfirming) {
-                              if (onMergeTables) onMergeTables(table.id, t.id);
-                              setConfirmTransferTo(null);
-                            } else {
-                              setConfirmTransferTo(t.id);
-                            }
-                          }}
-                          onMouseLeave={() => { if (isConfirming) setConfirmTransferTo(null); }}
+                          disabled={isMoving || isTargetAlreadyMerged}
+                          onClick={() => !isTargetAlreadyMerged && move(t.id, () => onMergeTables?.(table.id, t.id))}
+                          onMouseLeave={() => { if (isConfirming && !isMoving) setConfirmTransferTo(null); }}
                           className={`p-4 border rounded-2xl text-center transition-all flex flex-col items-center justify-center gap-1 group opacity-60 ${
                             isTargetAlreadyMerged
                               ? 'bg-koma-panel border-koma-border text-koma-muted cursor-not-allowed opacity-40'
@@ -356,7 +343,7 @@ export function MesaTransferMergePanel({
                           }`}
                         >
                           <span className="text-base font-bold text-koma-foreground group-hover:text-emerald-400">
-                            {compact ? t.nome?.trim() || `Mesa ${t.id}` : `Mesa ${t.id}`}{isConfirming && ' · Confirmar?'}
+                            {destinationName(t)}{isConfirming && (isMoving ? ' · Mesclando...' : ' · Confirmar?')}
                           </span>
                           <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">○ Livre</span>
                           {isTargetAlreadyMerged ? (

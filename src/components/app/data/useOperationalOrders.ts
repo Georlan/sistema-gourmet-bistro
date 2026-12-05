@@ -311,7 +311,7 @@ export function useOperationalOrders({
   };
 
   const handleTransferTableOptimistic = (sourceTableId: number, targetTableId: number) => {
-    setOrders((prev) => prev.map((o) => (o.mesaId === sourceTableId ? { ...o, mesaId: targetTableId } : o)));
+    setOrders((prev) => prev.map((o) => (o.mesaId === sourceTableId && o.tipo === 'Consumo no Local' ? { ...o, mesaId: targetTableId } : o)));
   };
 
   const isOrdersLoaded = Boolean(scopeKey) && loadedScopeKey === scopeKey;
