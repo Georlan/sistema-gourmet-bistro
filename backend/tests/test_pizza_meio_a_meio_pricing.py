@@ -319,6 +319,10 @@ def test_group_opt_in_enforces_required_and_maximum_selections_on_checkout():
     ids = [option["id"] for option in group["opcoes"]]
 
     with SessionLocal() as db, tenant_session_scope(db, TENANT_PIZZA):
+        product = db.query(Produto).filter_by(id="pizza-limites").one()
+        public_groups = effective_modifier_payloads_by_product(db, TENANT_PIZZA, [product])
+        assert public_groups[product.id][0]["modo_selecao"] == "tipos"
+
         def validate(modifier_ids):
             return OrderValidationService.validate(ValidationDataLoader.build_validation_context(
                 db,
