@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Iterable, Optional
 
 from sqlalchemy import func, or_, text
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..models import Comanda, Item, Lancamento, Mesa
 from ..operational_models import (
@@ -1238,8 +1238,11 @@ def transfer_items_batch(
 
     items = (
         db.query(Item)
-        .options(joinedload(Item.comanda))
+        # PostgreSQL cannot lock the nullable side of an outer join. Each
+        # Item has a required Comanda; keep both rows locked for payment races.
+        .options(joinedload(Item.comanda, innerjoin=True), selectinload(Item.produto))
         .filter(Item.restaurante_id == restaurante_id, Item.id.in_(normalized))
+        .order_by(Item.comanda_id, Item.id)
         .with_for_update()
         .all()
     )
@@ -1286,14 +1289,32 @@ def transfer_items_batch(
         if destination_command is None:
             raise AtendimentoError("Família destino sem comanda aberta", status_code=409)
 
+    launch_ids = {item.lancamento_id for item in items}
+    launch_labels = {
+        launch_id: format_order_family_id(account_number, sequence)
+        for launch_id, account_number, sequence in db.query(
+            LancamentoIdentidade.lancamento_id, AtendimentoMesa.numero_conta, LancamentoIdentidade.sequencia,
+        ).join(
+            AtendimentoMesa,
+            (AtendimentoMesa.id == LancamentoIdentidade.atendimento_id)
+            & (AtendimentoMesa.restaurante_id == LancamentoIdentidade.restaurante_id),
+        ).filter(
+            LancamentoIdentidade.restaurante_id == restaurante_id,
+            LancamentoIdentidade.lancamento_id.in_(launch_ids),
+        ).all()
+    }
+    missing_launch_ids = launch_ids - launch_labels.keys()
+    if missing_launch_ids:
+        legacy_launches = db.query(Lancamento).filter(
+            Lancamento.restaurante_id == restaurante_id, Lancamento.id.in_(missing_launch_ids),
+        ).all()
+        for launch in legacy_launches:
+            launch_labels[launch.id] = ensure_launch_identity(db, launch).label
+
     origin_by_item = {item.id: item.comanda.mesa_id for item in items}
     for item in items:
         source_account = source_accounts[item.comanda_id]
-        launch = db.query(Lancamento).filter(
-            Lancamento.restaurante_id == restaurante_id,
-            Lancamento.id == item.lancamento_id,
-        ).first()
-        original_order = ensure_launch_identity(db, launch).label if launch is not None else None
+        original_order = launch_labels.get(item.lancamento_id)
         old_command_id = item.comanda_id
         # Atualiza FK e relacionamento no mesmo instante; evita objeto ORM stale
         # após uma transferência parcial dentro da mesma transação.
@@ -1339,7 +1360,8 @@ def transfer_items_batch(
             )
     reconcile_table_principal(db, restaurante_id, target_table, actor_id=actor_id)
     db.flush()
-    return items
+    by_id = {item.id: item for item in items}
+    return [by_id[item_id] for item_id in normalized]
 
 
 def reopen_command_guarded(
