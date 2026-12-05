@@ -392,6 +392,7 @@ export function getDigitalOrderActionCapability(
     id: string | number;
     status?: string;
     modalidade?: string;
+    deliveredBy?: string;
     pago?: boolean;
     itens?: unknown;
   },
@@ -432,6 +433,15 @@ export function getDigitalOrderActionCapability(
 
   if (status === 'pronto') {
     if (isDelivery) {
+      if (order.deliveredBy === 'marketplace') {
+        return {
+          action: 'dispatch',
+          targetStatus: 'transito',
+          label: isPending ? 'Despachando…' : 'Entregar ao parceiro',
+          isAllowed: !isPending,
+          disabledReason: isPending ? 'Despachando pedido…' : undefined,
+        };
+      }
       const hasCourier = Boolean(options?.selectedCourierId);
       const isLoaded = options?.couriersLoaded !== false;
       const canDispatch = hasCourier && isLoaded && !isPending;

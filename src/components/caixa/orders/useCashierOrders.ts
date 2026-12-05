@@ -1033,6 +1033,11 @@ export function useCashierOrders({
   };
 
   const handleDespacharKanban = async (orderId: string, selectedMotoboyId: string) => {
+    const targetOrder = deliveryOrders.find((o) => String(o.id) === String(orderId));
+    if (!selectedMotoboyId && targetOrder?.deliveredBy === 'marketplace') {
+      await handleUpdateDeliveryStatus(orderId, 'transito');
+      return;
+    }
     if (!selectedMotoboyId) {
       showToast('Selecione um entregador para despachar o pedido!', 'info');
       return;
@@ -1277,6 +1282,12 @@ export function useCashierOrders({
 
     if (isDelivery && currentStatus === 'pronto') {
       const orderId = String(selectedKanbanOrder.id);
+      const targetOrder = deliveryOrders.find((o) => String(o.id) === orderId);
+      if (targetOrder?.deliveredBy === 'marketplace') {
+        const updated = await handleUpdateDeliveryStatus(orderId, 'transito');
+        if (updated) setSelectedKanbanOrder(null);
+        return;
+      }
       const courierId = selectedMotoboyId
         || selectedMotoboysRef.current[orderId]
         || (selectedKanbanOrder.courierAssignment?.value ? String(selectedKanbanOrder.courierAssignment.value) : '');

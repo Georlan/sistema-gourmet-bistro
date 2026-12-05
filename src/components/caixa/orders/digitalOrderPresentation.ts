@@ -10,7 +10,23 @@ export function getDigitalOrderVisualKind(order: Pick<DeliveryOrderView, 'origem
   return 'unknown';
 }
 
-export function getDigitalOrderSourceLabel(order: Pick<DeliveryOrderView, 'origemOperacional'>): string {
+export function getDigitalOrderSourceLabel(
+  order: Pick<DeliveryOrderView, 'origemOperacional' | 'sourceChannel'>,
+): string {
+  const channel = String(order.sourceChannel || '').trim().toLowerCase();
+  if (channel) {
+    if (channel === 'ifood') return 'iFood';
+    if (channel === '99food') return '99Food';
+    if (channel === 'keeta') return 'Keeta';
+    if (channel === 'komi') return 'Komi';
+    if (channel === 'whatsapp') return 'WhatsApp';
+    if (channel === 'external') return 'Marketplace';
+    return channel
+      .split(/[-_]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+  }
   const kind = getDigitalOrderVisualKind(order);
   if (kind === 'online') return 'Online';
   if (kind === 'waiter') return 'Garçom';

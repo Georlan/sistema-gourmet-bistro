@@ -30,6 +30,56 @@ def load_courier_references(db, restaurant_id, check_ids):
     return dict(result)
 
 
+def load_external_order_sources(db, restaurant_id, check_ids):
+    """Projeta canal e responsabilidade logística a partir de ExternalOrderReference."""
+    if not check_ids:
+        return {}
+    launch_ids = db.query(Lancamento.id).filter(
+        Lancamento.restaurante_id == restaurant_id,
+        Lancamento.comanda_id.in_(check_ids),
+    )
+    rows = (
+        db.query(
+            ExternalOrderReference.provider,
+            ExternalOrderReference.internal_order_id,
+            ExternalOrderReference.raw_payload,
+            Lancamento.comanda_id,
+        )
+        .outerjoin(
+            Lancamento,
+            and_(
+                Lancamento.id == ExternalOrderReference.internal_order_id,
+                Lancamento.restaurante_id == restaurant_id,
+            ),
+        )
+        .filter(
+            ExternalOrderReference.restaurante_id == restaurant_id,
+            or_(
+                ExternalOrderReference.internal_order_id.in_(check_ids),
+                ExternalOrderReference.internal_order_id.in_(launch_ids),
+            ),
+        )
+        .all()
+    )
+    grouped = defaultdict(list)
+    for row in rows:
+        target_id = row.comanda_id or row.internal_order_id
+        meta = row.raw_payload if isinstance(row.raw_payload, dict) else {}
+        grouped[target_id].append({
+            'provider': row.provider,
+            'delivered_by': meta.get('delivered_by'),
+        })
+    result = {}
+    for cid, entries in grouped.items():
+        channels = {e['provider'] for e in entries if e.get('provider')}
+        delivered_by = next((str(e['delivered_by']) for e in entries if e.get('delivered_by')), None)
+        result[cid] = {
+            'channel': next(iter(channels)) if len(channels) == 1 else 'external',
+            'delivered_by': delivered_by,
+        }
+    return result
+
+
 def courier_confirmation(order, references):
     # Local completion is independent from any acknowledgement by a marketplace.
     from .delivery_receipts import customer_delivery_receipt
