@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from sqlalchemy.exc import DBAPIError
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse, Response
@@ -27,6 +27,7 @@ from .mcp_ops_queries import (
     verify_tenant_deprovision_readonly,
 )
 from .product_catalog import load_product_catalog
+from .services.provisioning_blueprint import ProvisioningBlueprint
 
 MCP_PATH = "/mcp"
 METADATA_PATH = "/.well-known/oauth-protected-resource/mcp"
@@ -204,6 +205,7 @@ def _product_server(resource: str):
         operation_profile: str | None = None,
         segment_preset: str | None = None,
         menu_text: str | None = None,
+        blueprint: ProvisioningBlueprint | None = None,
     ) -> dict[str, Any]:
         """Pré-visualiza provisionamento (dry-run sem escrita nem PII) em transação READ ONLY."""
         logger.info('{"event":"tool_call","tool":"ops_preview_restaurant_provisioning"}')
@@ -228,9 +230,17 @@ def _product_server(resource: str):
                     operation_profile=operation_profile,
                     segment_preset=segment_preset,
                     menu_text=menu_text,
+                    blueprint=blueprint,
                 ),
                 ttl_seconds=0.0,
             )
+        except HTTPException as exc:
+            if exc.status_code != 422:
+                raise
+            return {
+                "status": "unknown",
+                "error": {"code": "VALIDATION_ERROR", "message": str(exc.detail), "retryable": False},
+            }
         except MCPBusyError:
             return {
                 "status": "unknown",

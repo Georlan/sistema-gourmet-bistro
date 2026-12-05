@@ -5,6 +5,7 @@ import sys
 import uuid
 from pathlib import Path
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 os.environ.setdefault("ENVIRONMENT", "test")
@@ -37,7 +38,7 @@ from app.services.restaurant_provisioning import (  # noqa: E402
     get_active_operational_qa_record,
     is_provisional_preparation,
 )
-from app.signup_models import SignupBase  # noqa: E402
+from app.signup_models import SignupBase, SignupNotification  # noqa: E402
 
 Base.metadata.create_all(bind=engine)
 ContractEvidenceBase.metadata.create_all(bind=engine)
@@ -790,3 +791,83 @@ def test_scoped_agent_least_privilege_rotation_revocation_and_authenticated_mult
         assert res.status_code == 200, res.text
         assert res.json()["verification"]["clean"] is True
     _reset_public_rate_limiters()
+
+
+def test_agent_blueprint_provisions_catalog_configuration_and_replays_atomically(monkeypatch):
+    monkeypatch.setenv("KOMA_PROVISIONING_API_TOKEN", "briefing-test-token")
+    monkeypatch.setenv("KOMA_AGENT_READ_TOKEN", "briefing-read-only")
+    admin = {"Authorization": "Bearer briefing-test-token"}
+    observer = {"Authorization": "Bearer briefing-read-only"}
+    suffix = uuid.uuid4().hex[:8]
+    slug = f"briefing-{suffix}"
+    payload = {
+        "name": f"Forno Expresso {suffix}", "subdomain": slug, "plan": "pocket",
+        "operation_profile": "pizzaria", "admin_name": "Proprietário QA",
+        "admin_email": f"{slug}@example.test", "apply_segment_preset": False, "qa_lab": True,
+        "order_types": ["retirada", "delivery"],
+        "operating_hours": [{"days": "Terça a domingo", "hours": "18:00 - 23:00"}],
+        "blueprint": {
+            "categories": [{"id": "pizzas", "nome": "Pizzas"}],
+            "products": [{"id": "grande", "nome": "Pizza Grande", "categoria_id": "pizzas", "preco": 45}],
+            "modifier_groups": [{
+                "nome": "Sabores", "tipo": "meio_a_meio", "produto_ids": ["grande"],
+                "min_selecoes": 1, "max_selecoes": 2,
+                "opcoes": [{"nome": "Calabresa", "preco_adicional": 2}, {"nome": "Camarão", "preco_adicional": 17}],
+            }],
+            "taxa_entrega_fixa": 5, "send_owner_invite": True,
+        },
+    }
+    path = "/api/provisioning/express"
+    preview = client.post(path, json={**payload, "dry_run": True}, headers=observer)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["readyToProvision"] is True
+    assert preview.json()["bootstrap"]["modifierGroupsCount"] == 1
+    with SessionLocal() as db:
+        assert not db.query(Restaurante.id).filter_by(slug=slug).first()
+
+    assert client.post(path, json=payload, headers=observer).status_code == 403
+    assert client.post(path, json=payload, headers=admin).status_code == 422
+    headers = {**admin, "Idempotency-Key": slug}
+    invalid = {**payload, "blueprint": {**payload["blueprint"], "categories": [{"id": "wrong", "nome": "Errada"}]}}
+    assert client.post(path, json=invalid, headers=headers).status_code == 422
+
+    from app.services import universal_provisioning as engine_module
+
+    def fail_before_commit(*args, **kwargs):
+        raise HTTPException(422, "Falha simulada na montagem do catálogo.")
+
+    with monkeypatch.context() as rollback:
+        rollback.setattr(engine_module, "stage_blueprint_groups", fail_before_commit)
+        assert client.post(path, json=payload, headers=headers).status_code == 422
+    with SessionLocal() as db:
+        assert not db.query(Restaurante.id).filter_by(slug=slug).first()
+
+    created = client.post(path, json=payload, headers=headers)
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["preparationMode"] and body["qa"]["active"]
+    assert body["bootstrap"]["modifierGroupsCreated"] == 1
+    assert body["activation"]["inviteQueued"] and body["activation"]["token"] is None
+    replay = client.post(path, json=payload, headers=headers)
+    assert replay.status_code == 201, replay.text
+    assert replay.json()["id"] == body["id"]
+    assert replay.json()["idempotentReplay"] is True
+    assert replay.json()["bootstrap"]["modifierGroupsCreated"] == 1
+    assert replay.json()["activation"]["inviteQueued"] is True
+    with SessionLocal() as db:
+        prefix = f"provision-{body['id']}-{body['admin']['id']}:"
+        notices = db.query(SignupNotification).filter(SignupNotification.id.startswith(prefix)).all()
+        assert len(notices) == 1 and notices[0].status == "pending"
+    with monkeypatch.context() as rotated:
+        rotated.setenv("KOMA_PROVISIONING_API_TOKEN", "other-briefing-token")
+        other = {**headers, "Authorization": "Bearer other-briefing-token"}
+        assert client.post(path, json=payload, headers=other).status_code == 409
+    assert client.post(path, json={**payload, "plan": "pro"}, headers=headers).status_code == 409
+
+    menu = client.get(f"/api/cardapio-digital/public?slug={slug}").json()
+    product = next(item for item in menu["produtos"] if item["id"] == "grande")
+    assert product["grupos_modificadores"][0]["modo_selecao"] == "tipos"
+    readiness = client.get(f"/api/provisioning/tenants/{body['id']}/readiness", headers=observer)
+    assert readiness.status_code == 200, readiness.text
+    assert readiness.json()["operations"]["deliveryFixedFee"] == 5
+    assert body["trial"]["startedAt"] is None

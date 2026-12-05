@@ -32,6 +32,7 @@ from .models import (
 from .restaurant_profile_models import RestauranteOperationProfile
 from .services.operational_modes import explicit_order_types
 from .services.tenant_deprovisioning import verify_tenant_deprovisioned
+from .services.provisioning_blueprint import ProvisioningBlueprint
 from .services.universal_provisioning import (
     DEFAULT_TRIAL_DAYS,
     UniversalProvisioningInput,
@@ -723,6 +724,7 @@ def preview_restaurant_provisioning_readonly(
     operation_profile: str | None = None,
     segment_preset: str | None = None,
     menu_text: str | None = None,
+    blueprint: ProvisioningBlueprint | None = None,
     statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
 ) -> dict[str, Any]:
     """Executa dry-run seguro (somente leitura, sem PII) para pré-visualizar provisionamento."""
@@ -736,6 +738,7 @@ def preview_restaurant_provisioning_readonly(
         segment_preset=segment_preset,
         menu_text=menu_text,
         structured_text=structured_text,
+        blueprint=blueprint,
     )
     preview = provision_restaurant(
         db,
