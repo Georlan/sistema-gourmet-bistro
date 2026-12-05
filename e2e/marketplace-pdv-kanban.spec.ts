@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -12,8 +13,8 @@ const TEST_ENV: NodeJS.ProcessEnv = {
   ...process.env,
   PYTHONPATH: [BACKEND_DIR, path.resolve(process.cwd(), 'e2e/fixtures')].join(path.delimiter),
   ENVIRONMENT: 'test',
-  SECRET_KEY: 'koma-e2e-marketplace-secret-key-0123456789abcdef',
-  ENCRYPTION_KEY: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=',
+  SECRET_KEY: randomBytes(32).toString('hex'),
+  ENCRYPTION_KEY: randomBytes(32).toString('base64url').padEnd(44, '='),
 };
 
 interface SeedInfo {

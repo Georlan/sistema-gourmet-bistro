@@ -30,7 +30,7 @@ from app.application.orders.marketplace_ingress import (
     MarketplaceOrderPayment,
 )
 from app.application.orders.service import OrderApplicationService
-from app.database import SessionLocal, TenantScopeError, TenantSession
+from app.database import Base, SessionLocal, TenantScopeError, TenantSession
 from app.domain.orders.types import FulfillmentType, OrderChannel
 from app.models import (
     CaixaTurno,
@@ -226,14 +226,24 @@ def pg17_envs():
 # ── Testes SQLite ─────────────────────────────────────────────────────────────
 
 
-def test_sqlite_zero_work_budget_avoids_fetcher_and_uses_single_query():
+@pytest.fixture
+def isolated_sqlite_sessions(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'marketplace-inbox.db'}")
+    try:
+        Base.metadata.create_all(engine)
+        yield sessionmaker(bind=engine, class_=TenantSession)
+    finally:
+        engine.dispose()
+
+
+def test_sqlite_zero_work_budget_avoids_fetcher_and_uses_single_query(isolated_sqlite_sessions):
     rid = _new_rid()
     merchant_id = str(uuid.uuid4())
-    _seed_tenant(SessionLocal, rid=rid, merchant_id=merchant_id)
+    _seed_tenant(isolated_sqlite_sessions, rid=rid, merchant_id=merchant_id)
     now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
 
     # Sem eventos ou apenas eventos futuros/concluídos/em review/lease ativo
-    with SessionLocal(restaurante_id=rid) as db:
+    with isolated_sqlite_sessions(restaurante_id=rid) as db:
         future_evt = _make_event(merchant_id=merchant_id)
         done_evt = _make_event(merchant_id=merchant_id)
         review_evt = _make_event(merchant_id=merchant_id)
@@ -256,7 +266,7 @@ def test_sqlite_zero_work_budget_avoids_fetcher_and_uses_single_query():
         fetcher_calls.append((provider, mid, oid))
         return None
 
-    with SessionLocal(restaurante_id=rid) as db:
+    with isolated_sqlite_sessions(restaurante_id=rid) as db:
         queries, detach = _count_queries(db.get_bind())
         try:
             due = discover_due_tenants(db, now=now, lease_seconds=60)
@@ -265,7 +275,7 @@ def test_sqlite_zero_work_budget_avoids_fetcher_and_uses_single_query():
         assert due == []
         assert len(queries) == 1
 
-    cycle_res = run_inbox_cycle(SessionLocal, worker_id="worker-0", details_fetcher=_fetcher, now=now)
+    cycle_res = run_inbox_cycle(isolated_sqlite_sessions, worker_id="worker-0", details_fetcher=_fetcher, now=now)
     assert cycle_res == {}
     assert len(fetcher_calls) == 0
 
@@ -667,6 +677,8 @@ def test_pg17_runtime_can_discover_due_tenants_without_reading_unscoped_inbox(pg
         """)).one() == (True, False)
 
     def fetcher(provider, mid, oid):
+        if (mid, oid) != (merchant_id, event.order_id):
+            return None
         return _make_intake(merchant_id=mid, external_order_id=oid, product_id=env["prod_id"])
 
     results = run_inbox_cycle(runtime_sessions, worker_id="scoped-cycle", details_fetcher=fetcher, now=now)

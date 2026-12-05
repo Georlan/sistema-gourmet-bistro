@@ -11,3 +11,6 @@ bbfa797170317f0a0b5f7b428c0108604d9ea71f:backend/tests/test_pagbank_evidence_san
 c36a4c48f3f63689830fdea45964d9da326f6339:e2e/saas-billing-v5.spec.ts:generic-api-key:364
 # Synthetic redaction fixture replaced in follow-up commit of PR #1628.
 b482ae73cd1503d687656cd023e8bbc4ca6eb87f:backend/tests/test_super_admin_koma_central_backend.py:generic-api-key:745
+# Synthetic keys from the original isolated marketplace Playwright fixture.
+1caeba8232b3413944395c3e99af58427e2f7f89:e2e/marketplace-pdv-kanban.spec.ts:generic-api-key:20
+1caeba8232b3413944395c3e99af58427e2f7f89:e2e/marketplace-pdv-kanban.spec.ts:generic-api-key:21
