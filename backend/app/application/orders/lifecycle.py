@@ -111,9 +111,12 @@ class OrderLifecycleCoordinator:
             and fulfillment == FulfillmentType.DELIVERY
             and courier_id is None
         ):
-            raise OrderValidationError(
-                "Pedido de delivery precisa de motoboy antes da transição para trânsito."
-            )
+            from ...services.courier_order_projection import load_external_order_sources
+            ext_info = load_external_order_sources(db, restaurant_id, [comanda.id]).get(comanda.id)
+            if not (ext_info and ext_info.get("delivered_by") == "marketplace"):
+                raise OrderValidationError(
+                    "Pedido de delivery precisa de motoboy antes da transição para trânsito."
+                )
 
         active_orders = cls._active_orders(comanda)
         if not active_orders:

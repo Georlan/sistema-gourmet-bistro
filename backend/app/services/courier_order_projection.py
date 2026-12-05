@@ -30,6 +30,55 @@ def load_courier_references(db, restaurant_id, check_ids):
     return dict(result)
 
 
+def load_external_order_sources(db, restaurant_id, check_ids):
+    """Projeta canal e responsabilidade logística a partir de ExternalOrderReference."""
+    if not check_ids:
+        return {}
+    launch_ids = db.query(Lancamento.id).filter(
+        Lancamento.restaurante_id == restaurant_id,
+        Lancamento.comanda_id.in_(check_ids),
+    )
+    rows = (
+        db.query(
+            ExternalOrderReference.provider,
+            ExternalOrderReference.internal_order_id,
+            ExternalOrderReference.raw_payload['delivered_by'].as_string().label('delivered_by'),
+            Lancamento.comanda_id,
+        )
+        .outerjoin(
+            Lancamento,
+            and_(
+                Lancamento.id == ExternalOrderReference.internal_order_id,
+                Lancamento.restaurante_id == restaurant_id,
+            ),
+        )
+        .filter(
+            ExternalOrderReference.restaurante_id == restaurant_id,
+            or_(
+                ExternalOrderReference.internal_order_id.in_(check_ids),
+                ExternalOrderReference.internal_order_id.in_(launch_ids),
+            ),
+        )
+        .all()
+    )
+    grouped = defaultdict(list)
+    for row in rows:
+        target_id = row.comanda_id or row.internal_order_id
+        grouped[target_id].append({
+            'provider': row.provider,
+            'delivered_by': row.delivered_by,
+        })
+    result = {}
+    for cid, entries in grouped.items():
+        channels = {e['provider'] for e in entries if e.get('provider')}
+        delivery_owners = {e['delivered_by'] for e in entries if e['delivered_by'] in ('merchant', 'marketplace', 'pickup')}
+        result[cid] = {
+            'channel': next(iter(channels)) if len(channels) == 1 else 'external',
+            'delivered_by': next(iter(delivery_owners)) if len(delivery_owners) == 1 else None,
+        }
+    return result
+
+
 def courier_confirmation(order, references):
     # Local completion is independent from any acknowledgement by a marketplace.
     from .delivery_receipts import customer_delivery_receipt

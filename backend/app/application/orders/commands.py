@@ -50,6 +50,34 @@ class ExternalOrderReference:
 
 
 @dataclass(frozen=True)
+class ExternalPricingSnapshot:
+    """Snapshot comercial autoritativo vindo de marketplace externo.
+
+    Preserva preços, descontos e frete fechados no parceiro, separando o total
+    cobrado do cliente do repasse esperado e da situação de pagamento.
+    """
+
+    delivery_fee: Decimal = Decimal("0.00")
+    service_fee: Decimal = Decimal("0.00")
+    merchant_discount: Decimal = Decimal("0.00")
+    marketplace_discount: Decimal = Decimal("0.00")
+    customer_total: Optional[Decimal] = None
+    merchant_payout_expected: Optional[Decimal] = None
+    prepaid: bool = False
+    delivered_by: str = "merchant"  # "marketplace" | "merchant" | "pickup"
+
+    def __post_init__(self) -> None:
+        if self.delivery_fee < Decimal("0.00"):
+            raise InvalidFulfillmentDetailsError("A taxa de entrega externa não pode ser negativa.")
+        if self.service_fee < Decimal("0.00"):
+            raise InvalidFulfillmentDetailsError("A taxa de serviço externa não pode ser negativa.")
+        if self.merchant_discount < Decimal("0.00") or self.marketplace_discount < Decimal("0.00"):
+            raise InvalidFulfillmentDetailsError("Descontos externos não podem ser negativos.")
+        if self.delivered_by not in {"marketplace", "merchant", "pickup"}:
+            raise InvalidFulfillmentDetailsError(f"delivered_by inválido: {self.delivered_by!r}")
+
+
+@dataclass(frozen=True)
 class OrderItemInput:
     """Item a ser lançado ou criado em um pedido."""
 
@@ -57,11 +85,15 @@ class OrderItemInput:
     quantity: Decimal
     modifier_ids: Tuple[str | int, ...] = ()
     notes: Optional[str] = None
+    external_unit_price: Optional[Decimal] = None
+    external_modifier_prices: Optional[Tuple[Decimal, ...]] = None
 
     def __post_init__(self) -> None:
         if not self.product_id or (isinstance(self.product_id, int) and self.product_id <= 0):
             raise InvalidItemQuantityError(self.product_id, self.quantity)
         if self.quantity <= Decimal("0"):
+            raise InvalidItemQuantityError(self.product_id, self.quantity)
+        if self.external_unit_price is not None and self.external_unit_price < Decimal("0.00"):
             raise InvalidItemQuantityError(self.product_id, self.quantity)
 
 
@@ -224,6 +256,7 @@ class CreateOrderCommand:
     idempotency_fingerprint: Optional[str] = None
     idempotency_fingerprint_version: Optional[int] = None
     external_reference: Optional[ExternalOrderReference] = None
+    external_pricing: Optional[ExternalPricingSnapshot] = None
     operator_user_id: Optional[str | int] = None
     onboarding_test: bool = False
     # Pedidos com pagamento online existem antes da autorização, mas ainda não

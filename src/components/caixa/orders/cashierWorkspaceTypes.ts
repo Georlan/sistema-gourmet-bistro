@@ -16,6 +16,8 @@ export interface DeliveryOrderView {
   canal: 'ifood' | 'site' | 'whats' | 'smartpos';
   /** Only canonical partner metadata may drive an official logo. */
   partner?: 'ifood' | '99food' | 'keeta';
+  sourceChannel?: string;
+  deliveredBy?: 'marketplace' | 'merchant' | 'pickup';
   origemOperacional: 'smartpos' | 'cardapio' | 'caixa' | 'garcom' | 'desconhecida';
   isQuickSale: boolean;
   quantidadeItens: number;
