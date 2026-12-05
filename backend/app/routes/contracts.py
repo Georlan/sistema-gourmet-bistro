@@ -938,6 +938,18 @@ def accept_contract_invite(
                     linked_at=now,
                 )
             )
+            if phone:
+                import json as _json
+                raw_socials = getattr(restaurant, "socials", None)
+                if isinstance(raw_socials, str):
+                    try:
+                        raw_socials = _json.loads(raw_socials)
+                    except (TypeError, ValueError):
+                        raw_socials = {}
+                socials_dict = dict(raw_socials) if isinstance(raw_socials, dict) else {}
+                if not str(socials_dict.get("whatsapp") or "").strip():
+                    socials_dict["whatsapp"] = phone
+                    restaurant.socials = socials_dict
 
             existing_subscription = (
                 db.query(SaaSSubscription)

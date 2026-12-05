@@ -266,7 +266,7 @@ def test_contract_invite_accept_then_release_with_post_trial_pix():
 
     with SessionLocal() as db:
         rest = db.query(Restaurante).filter(Restaurante.id == TEST_TENANT_ID).one()
-        rest.socials = {"whatsapp": "85988887777"}
+        rest.socials = None
         rest.horarios_funcionamento = [{"days": "Seg a Dom", "hours": "18:00 - 23:30"}]
         config = db.query(ConfiguracaoRestaurante).filter(ConfiguracaoRestaurante.restaurante_id == TEST_TENANT_ID).one()
         config.tipos_pedido_ativos = ["retirada"]
@@ -371,7 +371,7 @@ def test_full_onboarding_test_order_asaas_invite_sync_and_post_trial_unblock(mon
 
     with SessionLocal() as db:
         rest = db.query(Restaurante).filter(Restaurante.id == TEST_TENANT_ID).one()
-        rest.socials = {"whatsapp": "85988887777"}
+        rest.socials = None
         rest.horarios_funcionamento = [{"days": "Seg a Dom", "hours": "18:00 - 23:30"}]
         config = db.query(ConfiguracaoRestaurante).filter(ConfiguracaoRestaurante.restaurante_id == TEST_TENANT_ID).one()
         config.tipos_pedido_ativos = ["retirada"]
@@ -461,6 +461,8 @@ def test_full_onboarding_test_order_asaas_invite_sync_and_post_trial_unblock(mon
     assert asaas_calls[0]["cpf_cnpj"] == VALID_CPF
 
     with SessionLocal() as db:
+        rest = db.query(Restaurante).filter(Restaurante.id == TEST_TENANT_ID).one()
+        assert isinstance(rest.socials, dict) and rest.socials.get("whatsapp")
         sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == TEST_TENANT_ID).one()
         assert sub.provider == "asaas"
         assert sub.provider_customer_id == "cus_sim_invite_9877"
