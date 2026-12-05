@@ -916,6 +916,16 @@ def test_temporary_qa_access_expires_and_owner_handoff_keeps_the_store(monkeypat
     tid = int(data["id"])
     uid = data["admin"]["id"]
     qa_menu_token = data["qa"]["qaMenuPath"].split("qa_token=", 1)[1]
+    assert replay.json()["qa"] == {"active": True, "expiresAt": data["qa"]["expiresAt"]}
+    recovered = client.post(url, headers=provision_headers, json={**applied, "recover_qa_link": True})
+    assert recovered.status_code == 201, recovered.text
+    assert recovered.json()["id"] == data["id"]
+    assert recovered.json()["qa"]["expiresAt"] == data["qa"]["expiresAt"]
+    new_qa_menu_token = recovered.json()["qa"]["qaMenuPath"].split("qa_token=", 1)[1]
+    assert new_qa_menu_token != qa_menu_token
+    with SessionLocal() as db, tenant_session_scope(db, tid):
+        assert not validate_operational_qa_token(db, tid, qa_menu_token)
+    qa_menu_token = new_qa_menu_token
     login_payload = {"username": data["admin"]["email"], "password": password}
     logged = client.post("/auth/login", json=login_payload)
     assert logged.status_code == 200, logged.text
@@ -929,6 +939,9 @@ def test_temporary_qa_access_expires_and_owner_handoff_keeps_the_store(monkeypat
             datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=1)
         )
         db.commit()
+    expired_replay = client.post(url, headers=provision_headers, json={**applied, "recover_qa_link": True})
+    assert expired_replay.status_code == 201
+    assert "qa" not in expired_replay.json()
     assert client.post("/auth/login", json=login_payload).status_code == 401
     assert client.get("/caixa/configuracoes", headers=staff).status_code == 401
 
@@ -950,6 +963,11 @@ def test_temporary_qa_access_expires_and_owner_handoff_keeps_the_store(monkeypat
     assert r.json()["inviteQueued"]
     r = client.post(handoff_url, headers=provision_headers, json=handoff)
     assert r.json()["idempotentReplay"]
+    handed_off_replay = client.post(url, headers=provision_headers, json={**applied, "recover_qa_link": True})
+    assert handed_off_replay.status_code == 201
+    assert "qa" not in handed_off_replay.json()
+    assert "temporaryAccessExpiresAt" not in handed_off_replay.json()["activation"]
+
 
     with SessionLocal() as db, tenant_session_scope(db, tid):
         owner = db.query(Usuario).filter_by(id=uid).one()

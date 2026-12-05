@@ -12,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
+const APP_URL = "https://app.komafood.com.br";
 const DEFAULT_API_URL = "https://sistema-gourmet-bistro-production.up.railway.app";
 
 function parseArgs(argv) {
@@ -52,7 +53,8 @@ function usage() {
       "  --apply                   Executa o briefing mesmo se o arquivo estiver em modo de prévia",
       "  --dry-run                 Valida e pré-visualiza sem criar registros no banco",
       "  --temporary-access        Gera login provisório para o briefing QA",
-      "  --credentials-file <path> Guarda a senha em arquivo privado, reutilizado no retry",
+      "  --credentials-file <path> Guarda senha e link de teste em arquivo privado, reutilizado no retry",
+      "  --recover-qa-link          Rotaciona o link privado de uma janela QA ainda válida",
       "  --handoff <id>            Envia convite ao dono. JSON de entrada: owner_name e owner_email",
       "  --qa-lab                  Marca como laboratório QA e abre janela privada de QA",
       "  --restaurant-id <id>      Sugere ID elegível específico (sem forçar histórico)",
@@ -71,14 +73,15 @@ async function readStdin() {
   return Buffer.concat(chunks).toString("utf-8");
 }
 
-function privatePassword(file, scope) {
+function privateCredentials(file, scope) {
   const noFollow = fs.constants.O_NOFOLLOW || 0;
   try {
     const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | noFollow, 0o600);
     try {
-      const password = randomBytes(32).toString("base64url");
-      fs.writeFileSync(fd, JSON.stringify({ ...scope, password }) + "\n");
-      return password;
+      const saved = { ...scope, password: randomBytes(32).toString("base64url") };
+      fs.writeFileSync(fd, JSON.stringify(saved) + "\n");
+      fs.fsyncSync(fd);
+      return saved;
     } finally {
       fs.closeSync(fd);
     }
@@ -105,10 +108,51 @@ function privatePassword(file, scope) {
         || saved.key !== scope.key || typeof saved.password !== "string" || saved.password.length < 24) {
       throw new Error("O arquivo de credenciais não corresponde a esta execução.");
     }
-    return saved.password;
+    return saved;
   } finally {
     fs.closeSync(fd);
   }
+}
+
+function savePrivateCredentials(file, credentials) {
+  const temporary = file + "." + randomBytes(12).toString("hex") + ".tmp";
+  const fd = fs.openSync(temporary, "wx", 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, JSON.stringify(credentials, null, 2) + "\n");
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(temporary, file);
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
+}
+
+function canonicalQaLinks(data) {
+  const slug = String(data.subdomain || "");
+  const menuPath = "/c/" + slug;
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(slug) ||
+      data.paths?.publicMenu !== menuPath || data.paths?.cashier !== "/?view=caixa") {
+    throw new Error("A API não retornou as rotas oficiais do Caixa e do cardápio.");
+  }
+  const urls = {
+    cashier: APP_URL + data.paths.cashier,
+    publicMenu: APP_URL + menuPath,
+  };
+  if (data.qa?.qaMenuPath) {
+    const privatePath = new URL(data.qa.qaMenuPath, APP_URL);
+    const token = privatePath.searchParams.get("qa_token");
+    if (privatePath.origin !== APP_URL || privatePath.pathname !== menuPath ||
+        !token || !/^\d+\.[A-Za-z0-9_-]{16,128}$/.test(token) ||
+        token.split(".")[0] !== String(data.id)) {
+      throw new Error("A API retornou um link privado inválido.");
+    }
+    // Fragmentos não são enviados ao servidor web nem incluídos no Referer.
+    urls.qaMenu = urls.publicMenu + "#qa_token=" + token;
+  }
+  return urls;
 }
 
 async function main() {
@@ -216,12 +260,19 @@ async function main() {
     headers["X-Provisioning-Actor"] = flags.actor.trim();
   }
 
+  if (flags["recover-qa-link"] && (!body.temporary_access || isDryRun)) {
+    throw new Error("Recupere o link reaplicando o briefing original de acesso provisório.");
+  }
+
+  let savedCredentials;
   if (body.temporary_access && !isDryRun) {
     const key = headers["Idempotency-Key"] || body.idempotency_key;
     if (typeof flags["credentials-file"] !== "string" || !body.subdomain || !key) {
       throw new Error("Informe o subdomínio, a chave de idempotência e --credentials-file para aplicar.");
     }
-    body.admin_password = privatePassword(flags["credentials-file"], { slug: body.subdomain, key, apiUrl });
+    savedCredentials = privateCredentials(flags["credentials-file"], { slug: body.subdomain, key, apiUrl });
+    body.admin_password = savedCredentials.password;
+    body.recover_qa_link = Boolean(flags["recover-qa-link"] || !savedCredentials.qaMenuUrl);
   }
 
   const endpoint = handoff ? `/api/provisioning/tenants/${handoff}/owner-handoff` : "/api/provisioning/express";
@@ -281,9 +332,31 @@ async function main() {
         : {}),
     };
   }
-  if (body.blueprint && output.qa?.qaMenuPath) {
-    const { qaMenuPath, ...qaStatus } = output.qa;
-    output.qa = { ...qaStatus, hasPrivatePreview: Boolean(qaMenuPath) };
+  if (output.qa && typeof output.qa === "object") {
+    output.qa = { active: output.qa.active === true, expiresAt: output.qa.expiresAt };
+  }
+  if (savedCredentials) {
+    const urls = canonicalQaLinks(data);
+    const qaMenuUrl = urls.qaMenu || (data.qa?.active ? savedCredentials.qaMenuUrl : undefined);
+    if (output.qa) output.qa.hasPrivatePreview = Boolean(qaMenuUrl);
+    output.urls = { cashier: urls.cashier, publicMenu: urls.publicMenu };
+    output.credentialsFile = path.resolve(flags["credentials-file"]);
+    if (data.activation?.temporaryAccessExpiresAt) {
+      savePrivateCredentials(output.credentialsFile, {
+        ...savedCredentials,
+        restaurantId: data.id,
+        username: data.admin?.email,
+        cashierUrl: urls.cashier,
+        publicMenuUrl: urls.publicMenu,
+        qaMenuUrl,
+        accessExpiresAt: data.activation.temporaryAccessExpiresAt,
+        qaExpiresAt: data.qa?.expiresAt,
+      });
+    } else {
+      // Reaplicar depois da entrega não recupera acesso do proprietário.
+      const { qaMenuUrl: retiredLink, ...retiredCredentials } = savedCredentials;
+      savePrivateCredentials(output.credentialsFile, retiredCredentials);
+    }
   }
   console.log(JSON.stringify(output, null, 2));
 }
