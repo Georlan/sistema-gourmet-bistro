@@ -14,6 +14,8 @@ import logging
 
 from ..database import get_db, current_restaurante_id, require_tenant_id, tenant_session_scope
 from ..config import settings
+from ..domain.orders.state_machine import OrderStateMachine
+from ..domain.orders.types import FulfillmentType, normalize_to_fulfillment
 from ..models import (
     Comanda,
     Mesa,
@@ -640,6 +642,17 @@ def fechar_comanda(
             )
 
     status_anterior = comanda.delivery_status
+    fulfillment = normalize_to_fulfillment(comanda.tipo)
+    if status_anterior is not None or fulfillment != FulfillmentType.DINE_IN:
+        current_status = normalize_to_order_status(status_anterior)
+        if current_status != OrderStatus.COMPLETED and OrderStatus.COMPLETED not in (
+            OrderStateMachine.get_allowed_targets(current_status, fulfillment)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Confirme o preparo ou o despacho do pedido antes de registrar a entrega.",
+            )
+
     comanda.fechada = True
     comanda.fechado_em = datetime.datetime.now(datetime.timezone.utc)
     if comanda.delivery_status is not None or comanda.tipo in {"Delivery", "Entrega", "Retirada", "Viagem", "balcao", "balcão"}:
