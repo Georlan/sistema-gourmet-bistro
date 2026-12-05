@@ -7,8 +7,8 @@ import pytest
 
 from app.application.orders.commands import CreateOrderCommand, CustomerInput, OrderItemInput
 from app.application.orders.service import OrderApplicationService
-from app.catalog_addons import effective_modifier_payloads_by_product
-from app.database import SessionLocal, current_restaurante_id
+from app.catalog_addons import CategoriaGrupoModificador, effective_modifier_payloads_by_product
+from app.database import tenant_session_scope, SessionLocal, current_restaurante_id
 from app.domain.orders.composition import SelectedModifier, composition_presentation
 from app.domain.orders.pricing import (
     ItemPricingInput,
@@ -24,6 +24,8 @@ from app.domain.orders.validation import (
     ValidationModifier,
     ValidationProduct,
 )
+from app.application.orders.validation_loader import ValidationDataLoader
+from app.domain.orders.errors import ModifierSelectionLimitError
 from app.main import app
 from app.models import (
     Categoria,
@@ -70,6 +72,7 @@ def setup_pizza_tenant():
             db.query(ItemModificador).filter_by(restaurante_id=TENANT_PIZZA).delete()
             db.query(Item).filter_by(restaurante_id=TENANT_PIZZA).delete()
             db.query(ProdutoGrupoModificador).filter_by(restaurante_id=TENANT_PIZZA).delete()
+            db.query(CategoriaGrupoModificador).filter_by(restaurante_id=TENANT_PIZZA).delete()
             db.query(Produto).filter_by(restaurante_id=TENANT_PIZZA).delete()
             db.query(OpcaoModificador).filter_by(restaurante_id=TENANT_PIZZA).delete()
             db.query(GrupoModificador).filter_by(restaurante_id=TENANT_PIZZA).delete()
@@ -283,3 +286,49 @@ def test_kitchen_ticket_composition_presentation_renders_pizza_fractions():
     )
     assert lines == ("SABORES: 1/2 Calabresa, 1/2 Camarão", "BORDA: Catupiry")
     assert notes == "Sem cebola"
+
+
+def test_group_opt_in_enforces_required_and_maximum_selections_on_checkout():
+    with SessionLocal() as db:
+        db.add(Categoria(id="cat-limites", restaurante_id=TENANT_PIZZA, nome="Pizzas"))
+        db.flush()
+        db.add(Produto(
+            id="pizza-limites", restaurante_id=TENANT_PIZZA, nome="Pizza Grande",
+            categoria_id="cat-limites", preco=45, ativo=True,
+        ))
+        db.commit()
+
+    payload = {
+        "nome": "Sabores",
+        "tipo": "meio_a_meio",
+        "min_selecoes": 1,
+        "max_selecoes": 2,
+        "validar_limites_no_pedido": True,
+        "categoria_ids": ["cat-limites"],
+        "opcoes": [
+            {"nome": "Mussarela", "preco_adicional": 0},
+            {"nome": "Calabresa", "preco_adicional": 2},
+            {"nome": "Camarão", "preco_adicional": 17},
+        ],
+    }
+    created = client.post("/cardapio/modificadores/grupos", json=payload, headers=_admin_headers())
+    assert created.status_code == 201, created.text
+    group = created.json()
+    assert group["validar_limites_no_pedido"] is True
+    assert group["min_selecoes"] == 1 and group["max_selecoes"] == 2
+    ids = [option["id"] for option in group["opcoes"]]
+
+    with SessionLocal() as db, tenant_session_scope(db, TENANT_PIZZA):
+        def validate(modifier_ids):
+            return OrderValidationService.validate(ValidationDataLoader.build_validation_context(
+                db,
+                restaurante_id=TENANT_PIZZA,
+                fulfillment=FulfillmentType.PICKUP,
+                itens_solicitados=[{"produto_id": "pizza-limites", "modificador_ids": modifier_ids}],
+            ))
+
+        for invalid in ([], ids, [ids[1], ids[1]]):
+            with pytest.raises(ModifierSelectionLimitError):
+                validate(invalid)
+        quote = OrderPricingService.calculate_quote(validate(ids[1:]).to_pricing_context())
+        assert quote.subtotal == Decimal("62.00")

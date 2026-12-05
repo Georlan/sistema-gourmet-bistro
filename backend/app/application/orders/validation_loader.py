@@ -29,6 +29,7 @@ from ...models import (
     Comanda,
     ConfiguracaoRestaurante,
     Cupom,
+    GrupoModificador,
     OpcaoModificador,
     Produto,
 )
@@ -90,6 +91,7 @@ class ValidationDataLoader:
         # 2. Carregar Produtos e os grupos efetivos (produto + categoria + ancestrais)
         prod_ids = {str(it.get("produto_id")) for it in itens_solicitados if it.get("produto_id")}
         catalog_products: dict[str, ValidationProduct] = {}
+        groups_by_id: dict[str, GrupoModificador] = {}
 
         if prod_ids:
             # Buscar produtos sem filtro inicial de tenant preserva a detecção explícita
@@ -98,7 +100,23 @@ class ValidationDataLoader:
             grupos_by_prod, limits_by_product = effective_modifier_rules_by_product(
                 db, restaurante_id, prods,
             )
+            applicable_group_ids = {group_id for ids in grupos_by_prod.values() for group_id in ids}
+            if applicable_group_ids:
+                groups_by_id = {
+                    str(group.id): group
+                    for group in db.query(GrupoModificador).filter(
+                        GrupoModificador.restaurante_id == restaurante_id,
+                        GrupoModificador.id.in_(applicable_group_ids),
+                    ).all()
+                }
+
             for p in prods:
+                group_ids = grupos_by_prod.get(str(p.id), ())
+                limits = dict(limits_by_product.get(str(p.id), {}))
+                for group_id in group_ids:
+                    group = groups_by_id.get(group_id)
+                    if group and group.validar_limites_no_pedido:
+                        limits.setdefault(group_id, (group.min_selecoes, group.max_selecoes, "tipos"))
                 catalog_products[str(p.id)] = ValidationProduct(
                     id=p.id,
                     restaurant_id=p.restaurante_id,
@@ -107,8 +125,8 @@ class ValidationDataLoader:
                     is_active=bool(p.ativo),
                     cardapio_id=p.cardapio_id,
                     is_promotion_exclusive=bool(getattr(p, "somente_promocao", False)),
-                    allowed_modifier_group_ids=tuple(grupos_by_prod.get(str(p.id), ())),
-                    modifier_selection_limits=tuple((group, *limits) for group, limits in limits_by_product.get(str(p.id), {}).items()),
+                    allowed_modifier_group_ids=group_ids,
+                    modifier_selection_limits=tuple((group, *rule) for group, rule in limits.items()),
                 )
 
         # 3. Carregar Modificadores
@@ -119,20 +137,7 @@ class ValidationDataLoader:
 
         catalog_modifiers: dict[str, ValidationModifier] = {}
         if all_mod_ids:
-            from ...models import GrupoModificador
             mods = db.query(OpcaoModificador).filter(OpcaoModificador.id.in_(all_mod_ids)).all()
-            group_ids = {str(m.grupo_id) for m in mods if m.grupo_id}
-            groups_by_id: dict[str, GrupoModificador] = {}
-            if group_ids:
-                groups = (
-                    db.query(GrupoModificador)
-                    .filter(
-                        GrupoModificador.restaurante_id == restaurante_id,
-                        GrupoModificador.id.in_(group_ids),
-                    )
-                    .all()
-                )
-                groups_by_id = {str(g.id): g for g in groups}
             for m in mods:
                 grp = groups_by_id.get(str(m.grupo_id))
                 catalog_modifiers[str(m.id)] = ValidationModifier(
