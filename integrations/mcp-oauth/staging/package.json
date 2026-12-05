@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "postinstall": "node patch-provider.mjs"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.4.0"
@@ -11,5 +12,8 @@
   "devDependencies": {
     "esbuild": "0.28.2",
     "miniflare": "5.20261127.0-beta"
+  },
+  "overrides": {
+    "ws": "8.23.0"
   }
 }

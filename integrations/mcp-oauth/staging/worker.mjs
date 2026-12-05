@@ -1,7 +1,11 @@
-import { AuthorizationError, OAuthAuthorizationServer } from '@cloudflare/workers-oauth-provider';
+import { grantProperties, renewalLifetime } from './lifetime.mjs';
+import { clientAllowed } from './clients.mjs';
+import { DurableStore } from './durable-store.mjs';
+import { AuthorizationError, OAuthError, OAuthAuthorizationServer, KOMA_AUTHENTICATED_REFRESH_PATCH } from '@cloudflare/workers-oauth-provider';
 import { introspect } from '../introspect.mjs';
 import { githubAccount, startGitHub } from './github.mjs';
 
+if (KOMA_AUTHENTICATED_REFRESH_PATCH !== 1) throw new Error('Missing authenticated refresh hook');
 const scope = 'mcp:ops:read';
 const escape = (value) => String(value).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 
@@ -14,17 +18,17 @@ function error(status, headers = {}) {
 async function authorize(req, env, oauth) {
   const url = new URL(req.url);
   if (req.method === 'GET') {
-    if (url.searchParams.get('client_id') !== env.MCP_CLIENT_ID) return error(403);
+    if (!clientAllowed(env, url.searchParams.get('client_id'))) return error(403);
     const auth = await oauth.parseAuthRequest(req);
-    if (auth.clientId !== env.MCP_CLIENT_ID || auth.redirectUri !== env.MCP_REDIRECT_URI ||
+    if (!clientAllowed(env, auth.clientId, auth.redirectUri) ||
         auth.resource !== env.RESOURCE || url.searchParams.get('resource') !== env.RESOURCE ||
         auth.scope.length !== 1 || auth.scope[0] !== scope || auth.codeChallengeMethod !== 'S256' || !auth.codeChallenge) return error(403);
     const { handle, headers } = await oauth.beginConsent(auth);
     headers.set('Content-Type', 'text/html; charset=utf-8');
     headers.set('Referrer-Policy', 'no-referrer');
     return new Response(`<!doctype html><html lang="pt-BR"><meta charset="utf-8">
-<title>Autorizar KÔMA Engenharia</title><h1>Compartilhar o contrato do produto com o ChatGPT Business?</h1>
-<p>Permissão de leitura: mcp:ops:read. Destino: ${escape(new URL(auth.redirectUri).host)}.</p>
+<title>Autorizar KÔMA Engenharia</title><h1>Autorizar leitura operacional do KÔMA neste ChatGPT?</h1>
+<p>Saúde, implantação e catálogo, sem escrita. Permissão: mcp:ops:read. Destino: ${escape(new URL(auth.redirectUri).host)}.</p>
 <form method="post" action="/authorize"><input type="hidden" name="handle" value="${escape(handle)}">
 <button name="decision" value="approve">Continuar com GitHub</button>
 <button name="decision" value="deny">Cancelar</button></form></html>`, { headers });
@@ -39,9 +43,9 @@ async function authorize(req, env, oauth) {
   return startGitHub(env, oauth, await oauth.approveConsent(req, handle));
 }
 
-export default {
+export const issuer = {
   async fetch(req, env, ctx) {
-    if (![env.ISSUER, env.RESOURCE, env.MCP_CLIENT_ID, env.MCP_REDIRECT_URI, env.GITHUB_CLIENT_ID,
+    if (![env.ISSUER, env.RESOURCE, (env.MCP_CLIENTS_JSON || env.MCP_CLIENT_ID), (env.MCP_CLIENTS_JSON || env.MCP_REDIRECT_URI), env.GITHUB_CLIENT_ID,
           env.GITHUB_CLIENT_SECRET, env.GITHUB_OPERATOR_ID, env.INTROSPECTION_SECRET, env.OAUTH_KV].every(Boolean)) return error(503);
     const url = new URL(req.url);
     if (url.origin !== env.ISSUER) return error(404);
@@ -49,10 +53,30 @@ export default {
       issuer: env.ISSUER, resources: [env.RESOURCE], scopesSupported: [scope],
       authorizeEndpoint: '/authorize', tokenEndpoint: '/token', accessTokenTTL: 600,
       refreshTokenTTL: 3600, clientIdMetadataDocumentEnabled: true,
+      // Re-check the configured authority on every exchange, including refresh.
+      // A valid grant never requires another upstream login until expiry/revocation.
+      tokenExchangeCallback: (grant) => {
+        if (!clientAllowed(env, grant.clientId) || grant.userId !== env.GITHUB_OPERATOR_ID ||
+            grant.resource !== env.RESOURCE || grant.scope.length !== 1 || grant.scope[0] !== scope ||
+            (grant.props?.redirectUri && !clientAllowed(env, grant.clientId, grant.props.redirectUri))) {
+          throw new OAuthError('invalid_grant', { description: 'Authorization no longer valid' });
+        }
+        const renewal = renewalLifetime(env, grant.props);
+        if (renewal === null) throw new OAuthError('invalid_grant', { description: 'Authorization expired' });
+        return renewal;
+      },
+      authenticatedRefreshCallback: env.AUTHENTICATED_REFRESH
+        ? (body, client, _env, rotate) => env.AUTHENTICATED_REFRESH(body, client, rotate,
+          token => server.validateToken(env.RESOURCE, token, env))
+        : undefined,
+      onError: ({ code, internal }) => console.info(JSON.stringify({
+        event: 'oauth_error', code, category: internal?.category, reason: internal?.reason,
+      })),
     });
     const oauth = server.getOAuthApi(env);
     try {
-      if (url.pathname === '/introspect') return await introspect(req, env, server);
+      if (url.pathname === '/introspect') return await introspect(req, env, server, grant =>
+        grant.userId === env.GITHUB_OPERATOR_ID && clientAllowed(env, grant.clientId, grant.props?.redirectUri));
       if (url.pathname === '/authorize') return await authorize(req, env, oauth);
       if (url.pathname === '/github/callback') {
         if (req.method !== 'GET') return error(405, { Allow: 'GET' });
@@ -60,10 +84,10 @@ export default {
         const code = url.searchParams.get('code');
         if (!code || url.searchParams.has('error')) return error(403, headers);
         const subject = await githubAccount(env, code, data.verifier);
-        if (!subject || request.clientId !== env.MCP_CLIENT_ID || request.redirectUri !== env.MCP_REDIRECT_URI ||
+        if (!subject || !clientAllowed(env, request.clientId, request.redirectUri) ||
             request.resource !== env.RESOURCE) return error(403, headers);
         const grant = await oauth.completeAuthorization({
-          request, userId: subject, scope: [scope], metadata: {}, props: {},
+          request, userId: subject, scope: [scope], metadata: {}, props: grantProperties(env, request.redirectUri),
         });
         headers.set('Location', grant.redirectTo);
         return new Response(null, { status: 303, headers });
@@ -71,7 +95,123 @@ export default {
       return await server.fetch(req, env, ctx);
     } catch (err) {
       if (err instanceof AuthorizationError) return error(400);
-      return error(503);
+      console.info(JSON.stringify({ event: 'oauth_unavailable', reason: 'issuer_failure' }));
+      return Response.json({ error: 'temporarily_unavailable' }, { status: 503,
+        headers: { 'Cache-Control': 'no-store', 'Retry-After': '2' } });
     }
+  },
+};
+
+// One authority for this small, single-operator issuer. Serializing the complete
+// provider operation prevents read/modify/write rotation races across isolates.
+// Namespace and object name are deployment invariants, not release identifiers.
+export class OAuthState {
+  constructor(state, env) {
+    this.ctx = state;
+    this.env = { ...env, OAUTH_KV: new DurableStore(state.storage) };
+    this.store = this.env.OAUTH_KV;
+    this.env.AUTHENTICATED_REFRESH = (body, client, rotate, validate) => this.refresh(body, client, rotate, validate);
+    this.tail = Promise.resolve();
+    this.queued = 0;
+  }
+  async fetch(request) {
+    if (this.queued >= 32) return error(503, { 'Retry-After': '2' });
+    this.queued++;
+    const operation = this.tail.then(() => this.process(request)).catch(() =>
+      Response.json({ error: 'temporarily_unavailable' }, { status: 503,
+        headers: { 'Cache-Control': 'no-store', 'Retry-After': '2' } }));
+    this.tail = operation.then(() => {}, () => {});
+    try { return (await operation).clone(); }
+    finally { this.queued--; }
+  }
+  async process(request) {
+    return issuer.fetch(request, this.env, this.ctx);
+  }
+  async refresh(body, client, rotate, validate) {
+    // Called only AFTER standard client authentication and JWT replay validation.
+    // Fresh private_key_jwt assertions for the same refresh converge too.
+    const bytes = new TextEncoder().encode(JSON.stringify([
+      client.clientId, body.refresh_token, body.resource, body.scope,
+    ]));
+    const hash = async value => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', value)), b => b.toString(16).padStart(2, '0')).join('');
+    const group = await hash(new TextEncoder().encode(JSON.stringify([client.clientId, String(body.refresh_token).split(':').slice(0, 2)])));
+    const prefix = 'receipt:' + group + ':';
+    const key = prefix + await hash(bytes);
+    // A 15s encrypted retry receipt makes a lost/late refresh response safe,
+    // including after eviction. A successful next rotation invalidates old receipts for that grant.
+    // Revocation is rechecked through the provider before every receipt reply.
+    const config = JSON.stringify([this.env.ISSUER, this.env.RESOURCE,
+      this.env.GITHUB_OPERATOR_ID, this.env.MCP_CLIENTS_JSON,
+      this.env.MCP_CLIENT_ID, this.env.MCP_REDIRECT_URI,
+      this.env.GRANT_IDLE_TTL_SECONDS, this.env.GRANT_MAX_TTL_SECONDS]);
+    const cryptoKey = await crypto.subtle.importKey('raw',
+      await crypto.subtle.digest('SHA-256', new TextEncoder().encode(this.env.INTROSPECTION_SECRET + config)),
+      { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+    if (key) {
+      const receipt = await this.store.get(key, { type: 'json' });
+      if (receipt) {
+        try {
+          const clear = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(receipt.iv) },
+            cryptoKey, new Uint8Array(receipt.cipher));
+          const result = JSON.parse(new TextDecoder().decode(clear));
+          const active = await validate(JSON.parse(result.body).access_token);
+          if (active && active.expiresAt > Date.now() / 1000 && active.userId === this.env.GITHUB_OPERATOR_ID &&
+              clientAllowed(this.env, active.clientId, active.props?.redirectUri)) {
+            return new Response(result.body, { status: 200, headers: result.headers });
+          }
+        } catch { /* changed configuration/secret: revalidate with the provider */ }
+      }
+    }
+    const response = await rotate();
+    if (response.status === 200) {
+      this.store.clearReceipts(prefix);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const clear = JSON.stringify({ body: await response.clone().text(), headers: [...response.headers] });
+      const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, new TextEncoder().encode(clear));
+      await this.store.put(key, JSON.stringify({ iv: [...iv], cipher: [...new Uint8Array(cipher)] }), { expirationTtl: 15 });
+    }
+    return response;
+  }
+  async alarm() { await this.store.cleanup(); }
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    if (new URL(request.url).origin !== env.ISSUER) return error(404);
+    const path = new URL(request.url).pathname;
+    if (!['/authorize', '/github/callback', '/token', '/introspect',
+      '/.well-known/oauth-authorization-server', '/.well-known/openid-configuration'].includes(path)) return error(404);
+    const started = performance.now();
+    let flow;
+    if (request.method === 'POST') {
+      const reader = request.body?.getReader();
+      const chunks = [];
+      let size = 0;
+      if (reader) {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.length;
+          if (size > 16_384) { await reader.cancel(); return error(413); }
+          chunks.push(value);
+        }
+      }
+      const body = new Uint8Array(size);
+      let offset = 0;
+      for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.length; }
+      request = new Request(request, { body });
+      if (path === '/token') {
+        const form = new URLSearchParams(new TextDecoder().decode(body));
+        const requested = form.get('grant_type');
+        flow = ['authorization_code', 'refresh_token'].includes(requested) ? requested : (form.has('token') ? 'revocation' : 'unknown');
+      }
+    }
+    const response = env.OAUTH_STATE
+      ? await env.OAUTH_STATE.get(env.OAUTH_STATE.idFromName('issuer-v1')).fetch(request)
+      : await issuer.fetch(request, env, ctx);
+    console.info(JSON.stringify({ event: 'oauth_request', endpoint: path, status: response.status,
+      flow, request_id: /^[a-f0-9]{32}$/.test(request.headers.get('X-MCP-Request-ID') || '') ? request.headers.get('X-MCP-Request-ID') : undefined,
+      duration_ms: Math.round((performance.now() - started) * 100) / 100, storage: env.OAUTH_STATE ? 'durable' : 'legacy_kv' }));
+    return response;
   },
 };
