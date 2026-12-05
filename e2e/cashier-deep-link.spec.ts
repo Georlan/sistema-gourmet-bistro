@@ -59,10 +59,11 @@ async function installLoginAndCashierRoutes(
     }
 
     let body: unknown = {};
+    if (key === 'GET /caixa/pagamentos/pendentes' && options.rejectSavedSession &&
+        request.headers().authorization !== 'Bearer e2e-deep-link-token') {
+      return route.fulfill({ status: 401, json: { detail: 'Sessão expirada' } });
+    }
     if (key === 'GET /api/onboarding/status') {
-      if (options.rejectSavedSession && request.headers().authorization !== 'Bearer e2e-deep-link-token') {
-        return route.fulfill({ status: 401, json: { detail: 'Sessão expirada' } });
-      }
       body = {
         restaurant: { id: '99001', name: 'Restaurante Deep Link', slug: 'rest-dl', plan: 'pro', operationProfile: 'generic' },
         trial: { status: 'active', startsAt: null, endsAt: null, daysRemaining: 7 },
@@ -145,8 +146,6 @@ test('pending onboarding allows the normal online_entrega deep link', async ({ p
   await expect(nav.getByRole('button', { name: 'Entrega', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page).not.toHaveURL(/[?&]go=/);
 });
-
-
 
 test('canonical support link survives server-rejected session and opens Pagamentos after login', async ({ page }) => {
   await installLoginAndCashierRoutes(page, { rejectSavedSession: true });
