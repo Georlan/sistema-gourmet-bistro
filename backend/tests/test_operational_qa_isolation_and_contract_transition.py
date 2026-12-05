@@ -310,6 +310,12 @@ def test_qa_token_isolates_public_traffic_shields_side_effects_and_transitions_c
         assert validate_operational_qa_token(db, TENANT_QA, qa_token) is True
         assert validate_operational_qa_token(db, TENANT_QA, f"9999.{qa_token.split('.', 1)[1]}") is False
 
+    preparation = client.get("/api/onboarding/status", headers=admin_headers)
+    assert preparation.status_code == 200
+    assert preparation.json()["onboarding"]["provisionalPreparation"] is True
+    assert preparation.json()["readiness"]["trialStarted"] is False
+    assert preparation.json()["trial"]["status"] == "setup"
+
     # Operador autenticado consegue abrir turno do caixa em QA
     res_open_shift = client.post(
         "/caixa/turno/abrir",

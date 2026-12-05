@@ -51,8 +51,7 @@ test.describe('Provisionamento autônomo /comecar', () => {
 
     await page.getByRole('button', { name: /Criar restaurante em preparação/i }).click();
 
-    await expect(page.getByText(/MODO PREPARAÇÃO · TENANT #42/i)).toBeVisible();
-    await expect(page.getByRole('link', { name: /Abrir meu painel agora/i })).toHaveAttribute('href', '/?view=caixa');
+    await expect(page).toHaveURL(/\?view=caixa$/);
 
     expect(capturedBodies).toHaveLength(1);
     expect(capturedBodies[0].name).toBe('Pizzaria Teste E2E');
@@ -109,7 +108,7 @@ test.describe('Provisionamento autônomo /comecar', () => {
     await page.getByLabel(/Senha \(mín\. 8\)/i).fill('SenhaExpresso123');
     await page.getByRole('button', { name: /Criar restaurante em preparação/i }).click();
 
-    await expect(page.getByText(/Pizzaria Don Romano está pronto para configurar/i)).toBeVisible();
+    await expect(page).toHaveURL(/\?view=caixa$/);
     expect(capturedBodies).toHaveLength(1);
     expect(capturedBodies[0].admin_email).toBe('joao@donromano.com.br');
   });
