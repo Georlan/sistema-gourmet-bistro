@@ -25,6 +25,24 @@ Na recuperação de HTTP 503, 40 eventos voltaram no polling seguinte. O inbox r
 
 A capacidade medida se limita à borda de ingestão sintética. O custo marginal em operações foi registrado pelo script. Consumo da infraestrutura de produção, perfil de carga real e cobrança efetiva do provedor são necessários para estimar custo monetário ou capacidade operacional.
 
+## Agrupamento de ACK por ciclo de polling
+
+A recepção mantém o commit separado por tenant. Até 20 tenants já persistidos compartilham o ACK, com limite de 2.000 eventos por chamada. Se uma gravação falha no meio do grupo, os eventos já gravados ficam na inbox e entram na deduplicação na próxima entrega. Grupos previamente confirmados seguem independentes.
+
+Comparação em PostgreSQL 17.12 descartável com role sem superusuário ou `BYPASSRLS`, baseline `11d9d3eb`, duas rajadas por etapa e RTT simulado de 25 ms no banco e 20 ms no transporte do provedor. O volume foi de quatro eventos por loja por rajada.
+
+| Lojas | POSTs de ACK por polling antes → depois | p50 antes → depois | p95 antes → depois |
+|---:|---:|---:|---:|
+| 1 | 1 → 1 | 0,13 → 0,13 s | 0,14 → 0,14 s |
+| 10 | 10 → 1 | 0,57 → 0,83 s | 1,01 → 0,83 s |
+| 25 | 25 → 2 | 1,31 → 1,60 s | 2,40 → 2,01 s |
+| 50 | 50 → 3 | 2,56 → 3,20 s | 4,76 → 4,06 s |
+| 100 | 100 → 5 | 5,00 → 4,75 s | 9,40 → 7,91 s |
+
+No cenário de 100 lojas, a vazão subiu de 40,47 para 50,60 eventos/s. Em 10 lojas, as primeiras confirmações aguardaram os commits do grupo, o que elevou o p50. Após HTTP 503 no primeiro ACK, os 40 eventos já estavam no banco e foram deduplicados na segunda chamada. A recuperação drenou a fila externa em 815,36 ms, ante 1.008,10 ms no caso de ACK por tenant. A medição ainda termina no ACK.
+
 ## Reprodução
 
 Rodar [`benchmark_b7_ingress.py`](../../../backend/scripts/benchmark_b7_ingress.py) a partir de `backend`, com dependências do KÔMA e `PYTHONPATH=.`. Definir `ENVIRONMENT=test`, `DATABASE_URL` da role de aplicação e `MIGRATION_DATABASE_URL` do setup. Usar o mesmo PostgreSQL 17 em loopback em ambos os DSNs, com banco descartável `b7_bench_*`. Aplicar `alembic upgrade head` e executar com `--db-rtt-ms 0` e `--db-rtt-ms 25`, em dois bancos vazios. `--provider-rtt-ms` controla a latência externa artificial.
+
+Para reproduzir a comparação de ACK, use `--db-rtt-ms 25 --provider-rtt-ms 20 --waves 2` no baseline e no código com agrupamento, sempre em bancos descartáveis separados.

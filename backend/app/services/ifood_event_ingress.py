@@ -20,6 +20,8 @@ from .ifood_inbox import store_ifood_events
 
 
 _ACK_BATCH_LIMIT = 2000
+# Bound the number of tenant commits before each ACK, even with small event batches.
+_ACK_TENANT_BATCH_LIMIT = 20
 _MAX_WEBHOOK_BODY_BYTES = 128 * 1024
 
 
@@ -64,12 +66,16 @@ class IfoodEventIngress:
             tenants[self._active_merchants[event.merchant_id]].append(event)
 
         inserted = duplicates = 0
-        for tenant, events in tenants.items():
-            inserted_for_tenant = self._persist(tenant, events)
-            inserted += inserted_for_tenant
-            duplicates += len(events) - inserted_for_tenant
-            for offset in range(0, len(events), _ACK_BATCH_LIMIT):
-                api.acknowledge_events(events[offset:offset + _ACK_BATCH_LIMIT])
+        tenant_batches = list(tenants.items())
+        for start in range(0, len(tenant_batches), _ACK_TENANT_BATCH_LIMIT):
+            persisted: list[IfoodOrderEvent] = []
+            for tenant, events in tenant_batches[start:start + _ACK_TENANT_BATCH_LIMIT]:
+                inserted_for_tenant = self._persist(tenant, events)
+                inserted += inserted_for_tenant
+                duplicates += len(events) - inserted_for_tenant
+                persisted.extend(events)
+            for offset in range(0, len(persisted), _ACK_BATCH_LIMIT):
+                api.acknowledge_events(persisted[offset:offset + _ACK_BATCH_LIMIT])
 
         return IfoodPollingResult(len(batch), inserted, duplicates, rejected)
 

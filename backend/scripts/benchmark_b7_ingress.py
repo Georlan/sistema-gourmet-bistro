@@ -243,8 +243,8 @@ def run(args):
             raise RuntimeError("A resposta externa 503 deveria interromper o polling.")
         recovery_start = perf_counter()
         retry_result = recovery.poll(api)
-        if provider.events or retry_result.duplicates != len(ORDER_EVENTS):
-            raise RuntimeError("A repetição não preservou o lote ou não deduplicou a primeira loja.")
+        if provider.events or retry_result.duplicates != len(events) or retry_result.inserted:
+            raise RuntimeError("A repetição não deduplicou todos os eventos já confirmados no banco.")
         recovery_result = {
             "tenants": len(subset),
             "upstream_backlog_before_retry": len(events),
