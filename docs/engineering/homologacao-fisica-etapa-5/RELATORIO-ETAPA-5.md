@@ -1,3 +1,9 @@
+# Estado vigente da Etapa 5
+
+HF21 corrigido e publicado. Matriz acumulada: **6 IDs aprovados em bancada funcional, 1 reprovado (HF09) e 21 pendentes**. Veja o [relatório da continuação](RELATORIO-CONTINUACAO-HF21.md) e a [matriz atual](MATRIZ-HF01-HF28.md). Abaixo está a sessão anterior preservada como histórico; seus estados não são os mais recentes.
+
+---
+
 # Etapa 5 — sessão física instrumentada
 
 Atualização: 2026-12-05T16:56:12-03:00.
