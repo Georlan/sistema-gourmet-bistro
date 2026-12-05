@@ -200,7 +200,7 @@ def _product_server(resource: str):
         structured_text: str | None = None,
         name: str | None = None,
         subdomain: str | None = None,
-        plan: str = "pro",
+        plan: str | None = None,
         operation_profile: str | None = None,
         segment_preset: str | None = None,
         menu_text: str | None = None,

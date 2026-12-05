@@ -234,11 +234,13 @@ Responsável: Lucas Almeida
 Email: lucas-{suffix}@express.test
 WhatsApp: 85991234567
 Atendimento: Delivery, Retirada
-Horário: 18h às 23h
+Plano: Premium
+Horário: terça a domingo, 18h às 23h
 Cardápio:
 Pizzas Tradicionais:
 Calabresa - R$ 49,90
 Marguerita - R$ 47,90
+Camarão | 42 | 52 | 62 | 72
 """.strip()
 
     # Dry-run não cria tenant
@@ -260,6 +262,9 @@ Marguerita - R$ 47,90
     assert dry_data["readyToProvision"] is True
     assert dry_data["bootstrap"]["productsCount"] == 2
     assert dry_data["missingFields"] == []
+    assert dry_data["plan"] == "premium"
+    assert dry_data["operations"]["operatingHours"] == [{"days": "Terça a Domingo", "hours": "18:00 - 23:00"}]
+    assert any("múltiplos tamanhos" in warning for warning in dry_data["warnings"])
 
     db = SessionLocal()
     assert db.query(Restaurante).count() == before_count
@@ -290,6 +295,7 @@ Marguerita - R$ 47,90
     created_data = created.json()
     tid = int(created_data["id"])
     assert created_data["origin"] == "express_api"
+    assert created_data["plan"] == "premium"
     assert created_data["qaLab"] is True
     assert created_data["qa"]["active"] is True
     assert created_data["qa"]["qaMenuPath"].startswith(f"/c/{created_data['subdomain']}?qa_token=")

@@ -7,11 +7,10 @@ import re
 import unicodedata
 from typing import Any
 
+from ..subscription import VALID_SUBSCRIPTION_PLANS
 from .universal_presets import infer_category_print_destination, slugify_category_id, slugify_restaurant_name
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-
-_SUPPORTED_PLANS = {"pocket", "pro", "black"}
 
 _PROFILE_KEYWORDS: tuple[tuple[str, str, str], ...] = (
     ("pizz", "pizzaria", "pizzaria"),
@@ -43,6 +42,8 @@ _DAY_TOKEN_NORMALIZATION: tuple[tuple[str, str], ...] = (
     ("seg a sex", "Segunda a Sexta"),
     ("segunda a quinta", "Segunda a Quinta"),
     ("seg a qui", "Segunda a Quinta"),
+    ("terca a domingo", "Terça a Domingo"),
+    ("ter a dom", "Terça a Domingo"),
     ("quarta a domingo", "Quarta a Domingo"),
     ("qua a dom", "Quarta a Domingo"),
     ("quinta a domingo", "Quinta a Domingo"),
@@ -254,6 +255,9 @@ def parse_menu_lines(lines: list[str], default_category: str = "Cardápio") -> t
         for delim in ("\t", ";", "|"):
             if delim in cleaned:
                 parts = [part.strip() for part in cleaned.split(delim) if part.strip()]
+                if len(parts) >= 4 and all(_parse_brl_number(part) is not None for part in parts[1:]):
+                    warnings.append(f"Linha com preços de múltiplos tamanhos; informe os preços no catálogo por tamanho: '{cleaned}'.")
+                    break
                 if len(parts) >= 2:
                     price = _parse_brl_number(parts[1])
                     if price is not None:
@@ -424,7 +428,7 @@ def parse_express_provisioning_input(
     segment_preset = fields.get("segment_preset") or inferred_preset
 
     plan = str(fields.get("plan") or "pro").strip().lower()
-    if plan not in _SUPPORTED_PLANS:
+    if plan not in VALID_SUBSCRIPTION_PLANS:
         warnings.append(f"Plano '{plan}' desconhecido; mantido 'pro'.")
         plan = "pro"
 

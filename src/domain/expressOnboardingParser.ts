@@ -1,3 +1,5 @@
+import type { SubscriptionPlanId } from '../config/subscriptionPlans';
+
 export type ExpressOperationProfile = 'generic' | 'pizzaria' | 'acai' | 'churrasco' | 'marmitaria';
 
 export type ExpressOrderType = 'delivery' | 'retirada' | 'consumo_local';
@@ -20,7 +22,7 @@ export interface ExpressParsedResult {
   fields: {
     name: string;
     slug: string;
-    plan: 'pocket' | 'pro' | 'black';
+    plan: SubscriptionPlanId;
     segmentLabel: string | null;
     operationProfile: ExpressOperationProfile;
     segmentPreset: string | null;
@@ -69,6 +71,8 @@ const DAY_TOKEN_NORMALIZATION: ReadonlyArray<readonly [string, string]> = [
   ['seg a sex', 'Segunda a Sexta'],
   ['segunda a quinta', 'Segunda a Quinta'],
   ['seg a qui', 'Segunda a Quinta'],
+  ['terca a domingo', 'Terça a Domingo'],
+  ['ter a dom', 'Terça a Domingo'],
   ['quarta a domingo', 'Quarta a Domingo'],
   ['qua a dom', 'Quarta a Domingo'],
   ['quinta a domingo', 'Quinta a Domingo'],
@@ -341,6 +345,11 @@ function parseMenuLines(
         .split(delim)
         .map((part) => part.trim())
         .filter(Boolean);
+      if (parts.length >= 4 && parts.slice(1).every((part) => parseBrlNumber(part) !== null)) {
+        warnings.push(`Linha com preços de múltiplos tamanhos; informe os preços no catálogo por tamanho: '${cleaned}'.`);
+        handledDelimited = true;
+        break;
+      }
       if (parts.length >= 2) {
         const secondPrice = parseBrlNumber(parts[1]);
         if (secondPrice !== null) {
@@ -501,8 +510,9 @@ export function parseExpressOnboardingText(
     : 'generic';
 
   const rawPlan = String(fields.plan || 'pro').trim().toLowerCase();
-  const plan: 'pocket' | 'pro' | 'black' =
-    rawPlan === 'pocket' || rawPlan === 'pro' || rawPlan === 'black' ? rawPlan : 'pro';
+  const plan: SubscriptionPlanId =
+    rawPlan === 'pocket' || rawPlan === 'pro' || rawPlan === 'premium' ? rawPlan : 'pro';
+  if (rawPlan !== plan) warnings.push(`Plano '${rawPlan}' desconhecido; mantido 'pro'.`);
 
   const adminName = String(fields.adminName || fields.admin_name || '').trim();
   const adminEmail = String(fields.adminEmail || fields.admin_email || '').trim().toLowerCase();
