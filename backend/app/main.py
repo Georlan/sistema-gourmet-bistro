@@ -522,6 +522,7 @@ app.add_middleware(
         "Origin",
         "X-Requested-With",
         "X-Koma-Customer-Token",
+        "X-Koma-QA-Token",
         "X-Koma-Session-Action",
         "X-Koma-Delivery-Token",
         "X-Idempotency-Key",
