@@ -103,3 +103,43 @@ for (const variant of ['editorial', 'artistic-total']) {
     await expect(cart.locator('#cart-items')).toContainText('Vinho Tinto');
   });
 }
+
+test('retomar a aba respeita o TTL com socket ativo e recupera após desconexão', async ({ page }) => {
+  let reads = 0;
+  let connections = 0;
+  await page.routeWebSocket('**/ws/cliente**', () => { connections++; });
+  await page.route('http://127.0.0.1:8000/**', route => {
+    if (new URL(route.request().url()).pathname.endsWith('/public')) {
+      reads++;
+      return route.fulfill({ json: publicMenuPayload });
+    }
+    return route.fulfill({ json: { produtos: [] } });
+  });
+  await page.clock.install();
+  await page.goto('/cardapio?restaurante_id=2&vitrine=artistic-total');
+  await expect.poll(() => connections).toBe(1);
+  expect(reads).toBe(1);
+
+  const setHidden = (hidden: boolean) => page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+
+  await setHidden(true);
+  await page.clock.runFor(1_000);
+  await setHidden(false);
+  await page.clock.runFor(500);
+  expect(reads).toBe(1);
+
+  await setHidden(true);
+  await page.clock.runFor(11_000);
+  await setHidden(false);
+  await expect.poll(() => reads).toBe(2);
+  expect(connections).toBe(1);
+
+  await setHidden(true);
+  await page.clock.fastForward(61_000);
+  await setHidden(false);
+  await expect.poll(() => connections).toBe(2);
+  await expect.poll(() => reads).toBeGreaterThanOrEqual(3);
+});
