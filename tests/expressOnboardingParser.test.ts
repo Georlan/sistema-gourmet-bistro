@@ -71,6 +71,22 @@ Coca-Cola 2L - R$ 14,00
     assert.equal(result.menuItems.length, 1);
   });
 
+  it('preserva Premium e terça a domingo, e avisa ao encontrar preços por tamanho', () => {
+    const result = parseExpressOnboardingText(`
+Nome: Forno 27
+Plano: Premium
+Horário: terça a domingo, 18h às 23h
+Cardápio:
+Camarão | 42 | 52 | 62 | 72
+Bebidas | Água | 3 | Garrafa
+`);
+
+    assert.equal(result.fields.plan, 'premium');
+    assert.deepEqual(result.fields.operatingHours, [{ days: 'Terça a Domingo', hours: '18:00 - 23:00' }]);
+    assert.deepEqual(result.menuItems.map(({ name, price }) => ({ name, price })), [{ name: 'Água', price: 3 }]);
+    assert.match(result.warnings[0], /preços de múltiplos tamanhos/);
+  });
+
   it('sinaliza linha de cardápio sem preço sem inventar valor', () => {
     const sample = `
 Nome: Burger Teste

@@ -204,7 +204,7 @@ class UniversalProvisioningInput:
     name: str = ""
     subdomain: str | None = None
     explicit_subdomain: bool = False
-    plan: str = "pro"
+    plan: str | None = None
     operation_profile: str | None = None
     segment_preset: str | None = None
     admin_name: str = ""

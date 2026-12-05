@@ -65,7 +65,7 @@ class PublicProvisioningPreviewRequest(BaseModel):
     structured_text: str | None = Field(default=None, max_length=25_000)
     name: str | None = Field(default=None, max_length=255)
     subdomain: str | None = Field(default=None, max_length=100)
-    plan: str = Field(default="pro", max_length=32)
+    plan: str | None = Field(default=None, max_length=32)
     operation_profile: str | None = Field(default=None, max_length=64)
     segment_preset: str | None = Field(default=None, max_length=64)
     admin_name: str | None = Field(default=None, max_length=100)
@@ -130,7 +130,7 @@ def _to_engine_input(
         name=payload.name or "",
         subdomain=payload.subdomain,
         explicit_subdomain=bool(payload.subdomain and payload.subdomain.strip()),
-        plan=payload.plan or "pro",
+        plan=payload.plan,
         operation_profile=operation_profile,
         segment_preset=payload.segment_preset,
         admin_name=payload.admin_name or "",
