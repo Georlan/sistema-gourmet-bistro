@@ -112,19 +112,19 @@ def _apply_external_pricing_to_validated(
     """Sobrescreve preços de itens/modificadores com o snapshot fechado do marketplace."""
     updated_items = []
     for v_item, cmd_item in zip(validated_input.items, cmd_items):
-        new_base_price = (
-            to_money_decimal(cmd_item.external_unit_price)
-            if cmd_item.external_unit_price is not None
-            else v_item.base_price
+        if cmd_item.quantity != cmd_item.quantity.to_integral_value():
+            raise OrderValidationError("Quantidade fracionária ainda não é suportada em pedidos externos.")
+        if cmd_item.external_unit_price is None:
+            raise OrderValidationError("O preço unitário do canal externo é obrigatório.")
+        modifier_prices = cmd_item.external_modifier_prices or ()
+        if len(modifier_prices) != len(v_item.modifiers):
+            raise OrderValidationError("Cada modificador exige um preço explícito do canal externo.")
+        new_modifiers = tuple(
+            replace(mod, price=to_money_decimal(ext_price), group_type="opcional")
+            for mod, ext_price in zip(v_item.modifiers, modifier_prices)
         )
-        new_modifiers = v_item.modifiers
-        if cmd_item.external_modifier_prices is not None and len(cmd_item.external_modifier_prices) == len(v_item.modifiers):
-            new_modifiers = tuple(
-                replace(mod, price=to_money_decimal(ext_price))
-                for mod, ext_price in zip(v_item.modifiers, cmd_item.external_modifier_prices)
-            )
         updated_items.append(
-            replace(v_item, base_price=new_base_price, modifiers=new_modifiers)
+            replace(v_item, base_price=to_money_decimal(cmd_item.external_unit_price), modifiers=new_modifiers)
         )
     return replace(validated_input, items=tuple(updated_items))
 
@@ -771,6 +771,8 @@ class OrderApplicationService:
 
         external_discount_applied = Decimal("0.00")
         if cmd.external_pricing is not None:
+            if cmd.external_pricing.service_fee:
+                raise OrderValidationError("A taxa de serviço do canal externo ainda não tem representação no Caixa.")
             external_discount_applied = (
                 to_money_decimal(cmd.external_pricing.merchant_discount)
                 + to_money_decimal(cmd.external_pricing.marketplace_discount)
@@ -792,6 +794,8 @@ class OrderApplicationService:
                     service_fee=quote.service_fee,
                     total=new_total,
                 )
+            if cmd.external_pricing.customer_total is None or quote.total != cmd.external_pricing.customer_total:
+                raise OrderValidationError("O total calculado diverge do total informado pelo canal externo.")
 
         parsed_troco = _parse_troco_para_float(cmd.change_for)
 

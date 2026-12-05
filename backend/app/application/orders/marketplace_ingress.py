@@ -94,9 +94,9 @@ class MarketplaceOrderItem:
 class MarketplaceOrderPayment:
     """Snapshot financeiro e de pagamento vindo do marketplace."""
 
-    status: str = "prepaid"  # "prepaid" | "collect_on_delivery"
+    status: str  # "prepaid" | "collect_on_delivery"
+    customer_total: Decimal
     method: str = "online"
-    customer_total: Decimal = Decimal("0.00")
     delivery_fee: Decimal = Decimal("0.00")
     service_fee: Decimal = Decimal("0.00")
     merchant_discount: Decimal = Decimal("0.00")
