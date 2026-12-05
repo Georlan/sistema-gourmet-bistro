@@ -76,7 +76,7 @@ def test_full_entitlements_resolve_with_one_capability_read_and_one_scalar_plan(
     assert all(len(columns) <= 2 for _, columns in queries)
 
 
-def test_order_validation_reads_each_modifier_relation_once(char_setup):
+def test_order_validation_reads_each_modifier_relation_once(char_setup, modifier_group):
     from app.application.orders.validation_loader import ValidationDataLoader
     rid = char_setup['restaurant_id']
     with SessionLocal(restaurante_id=rid) as db:
@@ -87,9 +87,12 @@ def test_order_validation_reads_each_modifier_relation_once(char_setup):
             )
     print('READ_BUDGET_VALIDATION=' + json.dumps({'selects': len(queries), 'columns': sum(len(columns) for _, columns in queries)}))
     assert context.catalog_products['prod-char-simples'].is_active
+    assert modifier_group in context.catalog_products['prod-char-simples'].allowed_modifier_group_ids
     for table in ('produto_grupo_modificadores', 'categoria_grupo_modificadores', 'categoria_relacoes'):
         assert sum(f'FROM {table}' in sql for sql, _ in queries) == 1
-    assert len(queries) == 5
+    # Group defaults enforce minimum selections even when no option was submitted.
+    assert sum('FROM grupo_modificadores' in sql for sql, _ in queries) == 1
+    assert len(queries) == 6
 
 
 def test_auth_checks_live_suspension_without_reading_restaurant_branding(char_setup):

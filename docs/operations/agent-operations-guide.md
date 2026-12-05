@@ -460,3 +460,15 @@ Exemplo de corpo para prévia:
 ```
 
 O JSON da prévia pode ser usado em `node scripts/koma-provision.mjs --input briefing.json --dry-run --json`. Para aplicar, retire `dry_run` do arquivo e passe `--idempotency-key <chave-estável>` com a credencial escopada. Os identificadores de produto e categoria valem dentro da própria loja. Cada adicional precisa referenciar um produto ou categoria do mesmo briefing. A aplicação por briefing usa ID automático, convite e trial adiado. Famílias, combos com sabor fixo e conexão com serviços de pagamento ainda seguem suas rotinas próprias.
+
+### Acesso provisório QA e entrega ao proprietário
+
+Use `--temporary-access` quando o e-mail definitivo ainda não estiver disponível. A API gera um alias `@koma.invalid` para login, com validade igual à janela QA. A CLI gera a senha aleatória uma vez e a guarda em arquivo de acesso privado (0600). Em caso de timeout depois de aplicar, repita usando o mesmo briefing, subdomínio, arquivo, chave de idempotência e credencial. Mantenha a senha fora do chat, do briefing e do GitHub. O modo de prévia informa `blueprintVersion: 1` e preserva os IDs do catálogo. Se essa confirmação não aparecer, verifique se a CLI está consultando o backend publicado. Para a mesma prévia no MCP, passe `temporary_access: true` e o `blueprint`.
+
+```bash
+node scripts/koma-provision.mjs --input briefing.json --temporary-access --dry-run --json
+node scripts/koma-provision.mjs --input briefing.json --temporary-access --apply \
+  --idempotency-key loja-qa-implantacao --credentials-file /diretorio-privado/koma-qa.json --json
+```
+
+Para entregar, obtenha o nome e o e-mail controlado do dono e autorize o envio do convite. Use `node scripts/koma-provision.mjs --handoff ID --input proprietario.json --json` com um JSON que contenha `owner_name` e `owner_email`. A mesma credencial que criou a implantação ou um Super Admin pode executar a entrega. O KÔMA revoga a senha e as sessões provisórias, encerra o link privado de QA e enfileira o convite ao dono. O dono escolhe a própria senha pelo fluxo de ativação. A loja, o catálogo e o ID são preservados. Liberação comercial e trial seguem o fluxo de onboarding. Guarde o arquivo provisório só durante o teste.

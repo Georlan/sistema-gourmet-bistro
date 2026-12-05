@@ -659,6 +659,14 @@ def test_mcp_operational_restaurant_tools_and_pii_redaction(enabled, issuer, mon
         assert preview["readyToProvision"] is False
         assert "admin_email" in preview["missingFields"]
 
+        qa_preview = preview_restaurant_provisioning_readonly(
+            db, name="Nova Loja QA", subdomain="nova-loja-qa",
+            blueprint=blueprint, temporary_access=True,
+        )
+        assert qa_preview["readyToProvision"] and qa_preview["missingFields"] == []
+        assert qa_preview["blueprintVersion"] == 1
+        assert "koma.invalid" not in str(qa_preview)
+
         verified = verify_tenant_deprovision_readonly(db, 999)
         assert verified["tenantId"] == 999
         assert verified["clean"] is True
