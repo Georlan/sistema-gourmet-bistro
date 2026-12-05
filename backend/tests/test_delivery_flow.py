@@ -495,10 +495,27 @@ def test_cash_payment_uses_fee_and_discounts_without_finishing_fulfillment(setup
     finally:
         db.close()
 
+    premature = client.put(f"/comandas/{order_id}/fechar", headers=headers)
+    assert premature.status_code == 409, premature.text
+    with SessionLocal(restaurante_id=1) as db:
+        paid = db.get(Comanda, order_id)
+        assert paid.valor_pago == 18
+        assert paid.delivery_status == "pronto"
+        assert not paid.fechada
+
+    courier = client.post("/comandas/motoboys", headers=headers, json={
+        "nome": "Entregador da confirmação", "telefone": "11999998811",
+    })
+    assert courier.status_code == 201, courier.text
+    dispatched = client.post(f"/comandas/{order_id}/delivery/despachar", headers=headers,
+                             json={"motoboy_id": courier.json()["id"]})
+    assert dispatched.status_code == 200, dispatched.text
+
     finalized = client.put(f"/comandas/{order_id}/fechar", headers=headers)
     assert finalized.status_code == 200, finalized.text
     assert finalized.json()["fechada"] is True
     assert finalized.json()["delivery_status"] == "finalizado"
+    assert client.put(f"/comandas/{order_id}/fechar", headers=headers).status_code == 200
 
 
 def test_quick_counter_sale_still_closes_immediately_after_full_payment(setup_db):

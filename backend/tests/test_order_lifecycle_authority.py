@@ -675,6 +675,39 @@ def test_delivery_acceptance_is_persisted_then_preparation_emits_separate_event(
     assert names.count("koma.order.preparing") == 1
 
 @patch("app.routes.cardapio._enforce_public_order_rate_limits", lambda *args, **kwargs: None)
+def test_paid_pickup_can_only_be_closed_after_preparation(char_client, char_setup):
+    headers = char_setup["headers"]
+    check_id = _create_pickup(char_client, phone="11977770334", customer_name="Retirada paga")
+    endpoint = f"/comandas/{check_id}"
+    for stage in ("aceito", "producao"):
+        advanced = char_client.put(f"{endpoint}/delivery/status", params={"status_novo": stage}, headers=headers)
+        assert advanced.status_code == 200, advanced.text
+    with SessionLocal(restaurante_id=CHAR_RESTAURANT_ID) as db:
+        amount = db.query(Item.preco_unit).filter_by(comanda_id=check_id).scalar()
+
+    payment = char_client.post(f"/caixa{endpoint}/pagar", headers=headers, json={
+        "valor": amount, "metodo": "dinheiro", "idempotency_key": "paid-pickup-readiness",
+    })
+    assert payment.status_code == 201, payment.text
+    assert payment.json()["status"] == "aprovado"
+    premature = char_client.put(f"{endpoint}/fechar", headers=headers)
+    assert premature.status_code == 409, premature.text
+    with SessionLocal(restaurante_id=CHAR_RESTAURANT_ID) as db:
+        order = db.get(Comanda, check_id)
+        assert order.valor_pago == amount
+        assert order.delivery_status == "producao"
+        assert not order.fechada
+
+    ready = char_client.put(f"{endpoint}/delivery/status", params={"status_novo": "pronto"}, headers=headers)
+    assert ready.status_code == 200, ready.text
+    closed = char_client.put(f"{endpoint}/fechar", headers=headers)
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["fechada"] is True
+    assert closed.json()["delivery_status"] == "finalizado"
+    assert closed.json()["valor_pago"] == amount
+
+
+@patch("app.routes.cardapio._enforce_public_order_rate_limits", lambda *args, **kwargs: None)
 @patch("app.services.whatsapp.enviar_notificacao_whatsapp_task", lambda *args, **kwargs: None)
 def test_kds_last_item_ready_advances_order_without_advancing_partial_items(char_client, char_setup):
     headers = char_setup['headers']
