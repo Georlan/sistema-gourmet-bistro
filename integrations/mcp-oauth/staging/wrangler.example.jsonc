@@ -8,6 +8,7 @@
   "observability": {"enabled": false},
   "kv_namespaces": [{"binding": "OAUTH_KV", "id": "REPLACE_WITH_STAGING_KV_ID"}],
   "vars": {
+    "OAUTH_AUTHORITY": "legacy-kv",
     "ISSUER": "https://koma-mcp-oauth-staging.EXAMPLE.workers.dev",
     "RESOURCE": "https://RESOURCE.example.invalid/mcp",
     "GITHUB_OPERATOR_ID": "129700145",

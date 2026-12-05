@@ -10,6 +10,7 @@
   "durable_objects": {"bindings": [{"name": "OAUTH_STATE", "class_name": "OAuthState"}]},
   "migrations": [{"tag": "oauth-state-v1", "new_sqlite_classes": ["OAuthState"]}],
   "vars": {
+    "OAUTH_AUTHORITY": "isolated-durable",
     "ISSUER": "https://koma-mcp-oauth-durable-staging.EXAMPLE.workers.dev",
     "RESOURCE": "https://RESOURCE.example.invalid/mcp",
     "GITHUB_OPERATOR_ID": "REPLACE_WITH_STAGING_OPERATOR_ID",
