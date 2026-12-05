@@ -1,0 +1,5 @@
+hf,condicao,metrica,tentativas,sucessos,falhas,taxa_falhas,n_metrica,mediana_ms,min_ms,max_ms,iqr_ms,p95_ms,metodo_percentil,ambiente
+HF26,desabilitado,commandToCatalogMs,30,29,1,0.033333,29,905,806,1026,56.0,996.4,"interpolacao linear: indice (n-1)*p; p95 exploratorio, n<100",Galaxy fisico; build de producao local; USB reverse; PG17 local; seis produtos sinteticos
+HF26,desabilitado,lcpObservedMs,30,29,1,0.033333,29,896,792,1172,120.0,1088.0,"interpolacao linear: indice (n-1)*p; p95 exploratorio, n<100",Galaxy fisico; build de producao local; USB reverse; PG17 local; seis produtos sinteticos
+HF26,aquecido,commandToCatalogMs,30,30,0,0.0,30,892.0,683,1229,82.75,1067.25,"interpolacao linear: indice (n-1)*p; p95 exploratorio, n<100",Galaxy fisico; build de producao local; USB reverse; PG17 local; seis produtos sinteticos
+HF26,aquecido,lcpObservedMs,30,30,0,0.0,30,946.0,744,1236,97.0,1094.6,"interpolacao linear: indice (n-1)*p; p95 exploratorio, n<100",Galaxy fisico; build de producao local; USB reverse; PG17 local; seis produtos sinteticos
