@@ -325,13 +325,12 @@ def invalidate_print_agent_token_cache(token_hash: str) -> None:
 
 
 def _central_table_exists(db: Session, table_name: str) -> bool:
-    try:
-        bind = db.get_bind()
-        if bind is None:
-            return False
-        return bool(sa_inspect(bind).has_table(table_name))
-    except Exception:
-        return False
+    # Reuse the request's connection. Engine inspection would borrow a second
+    # slot while agent authentication still holds the first under load.
+    tables = db.info.setdefault("print_central_table_exists", {})
+    if table_name not in tables:
+        tables[table_name] = bool(sa_inspect(db.connection()).has_table(table_name))
+    return tables[table_name]
 
 
 def _ensure_agent_device_not_revoked(
@@ -3383,7 +3382,12 @@ def agent_heartbeat(
     """Heartbeat enviado periodicamente pelo agente local."""
     ctx_token = current_restaurante_id.set(int(agent.restaurante_id))
     try:
-        return _agent_heartbeat_impl(background_tasks, req, agent, db)
+        payload = _agent_heartbeat_impl(background_tasks, req, agent, db)
+        # All committed fields have been materialized. The background
+        # realtime hints may use the pool, so release the heartbeat's read
+        # transaction before Starlette starts those callbacks.
+        db.close()
+        return payload
     finally:
         current_restaurante_id.reset(ctx_token)
 
