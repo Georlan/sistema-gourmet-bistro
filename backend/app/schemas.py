@@ -469,6 +469,7 @@ class DeliveryAddressSnapshotSchema(BaseModel):
 
 # ----------------- ACTIONS & CREATIONS -----------------
 class ComandaCreate(BaseModel):
+    idempotency_key: Optional[str] = Field(default=None, min_length=8, max_length=96, pattern=r"^[A-Za-z0-9_-]+$")
     mesa_id: Optional[int] = None
     garcom_id: str
     tipo: str = "Consumo no Local"

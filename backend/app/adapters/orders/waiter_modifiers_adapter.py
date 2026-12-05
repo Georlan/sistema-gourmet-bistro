@@ -79,25 +79,6 @@ class WaiterModifiersAdapter:
         if not comanda:
             raise HTTPException(status_code=404, detail="Comanda não encontrada")
 
-        if comanda.fechada:
-            if comanda.mesa_id:
-                nova_comanda = Comanda(
-                    id=f"c-{uuid.uuid4().hex[:8]}",
-                    restaurante_id=rid,
-                    mesa_id=comanda.mesa_id,
-                    garcom_id=lancamento_in.garcom_id or current_user.id,
-                    tipo="Consumo no Local",
-                    numero_pedido=gerar_novo_numero_pedido_atomico(db, restaurante_id=rid),
-                    fechada=False,
-                    criado_em=datetime.datetime.now(datetime.timezone.utc),
-                )
-                db.add(nova_comanda)
-                db.flush()
-                comanda = nova_comanda
-                comanda_id = nova_comanda.id
-            else:
-                raise HTTPException(status_code=400, detail="Comanda já fechada. Reabra antes de lançar novos itens.")
-
         def _signature(item):
             return (
                 item.produto_id,
@@ -142,6 +123,25 @@ class WaiterModifiersAdapter:
             ).first()
             if existing_launch is not None:
                 return _ensure_replay_matches(existing_launch)
+
+        if comanda.fechada:
+            if comanda.mesa_id and comanda.tipo == "Consumo no Local":
+                nova_comanda = Comanda(
+                    id=f"c-{uuid.uuid4().hex[:8]}",
+                    restaurante_id=rid,
+                    mesa_id=comanda.mesa_id,
+                    garcom_id=lancamento_in.garcom_id or current_user.id,
+                    tipo="Consumo no Local",
+                    numero_pedido=gerar_novo_numero_pedido_atomico(db, restaurante_id=rid),
+                    fechada=False,
+                    criado_em=datetime.datetime.now(datetime.timezone.utc),
+                )
+                db.add(nova_comanda)
+                db.flush()
+                comanda = nova_comanda
+                comanda_id = nova_comanda.id
+            else:
+                raise HTTPException(status_code=400, detail="Comanda já fechada. Reabra antes de lançar novos itens.")
 
         has_existing_items = db.query(Item.id).filter(
             Item.restaurante_id == rid,

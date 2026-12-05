@@ -140,3 +140,37 @@ test('revisão mantém itens primeiro e cliente opcional junto ao destino, sem c
   await client.fill('Beatriz');
   await expect.poll(async () => (await drafts(page))[0]?.clienteNome).toBe('Beatriz');
 });
+
+test('retiro no balcão abre conta própria mesmo em mesa ocupada e reutiliza a tentativa após falha', async ({ page }) => {
+  const opened: Array<{ mesa_id: number; tipo: string; idempotency_key: string }> = [];
+  const launched: string[] = [];
+  await open(page, [plain], 'Ana');
+  await page.route('**/comandas/', route => {
+    opened.push(route.request().postDataJSON());
+    return route.fulfill({ status: 201, json: { id: 'pickup-check' } });
+  });
+  await page.route('**/cardapio/modificadores/lancamentos/*', route => {
+    launched.push(new URL(route.request().url()).pathname);
+    return route.fulfill(launched.length === 1
+      ? { status: 503, json: { detail: 'Falha temporária de teste' } }
+      : { json: { id: 'pickup-launch', dispensado_impressao: true } });
+  });
+
+  const checkout = async () => {
+    await page.locator('#open-draft-cart-btn').click();
+    const pickup = page.getByRole('button', { name: 'Retirada no balcão', exact: true });
+    await pickup.click();
+    await expect(pickup).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: /para retirada no balcão/i }).click();
+  };
+  await checkout();
+  await expect(page.getByText(/Falha temporária de teste/)).toBeVisible();
+  const returnToCatalog = page.getByRole('button', { name: 'Mais itens', exact: true });
+  if (await returnToCatalog.isVisible()) await returnToCatalog.click();
+  await checkout();
+  await expect.poll(() => launched.length).toBe(2);
+  expect(launched).toEqual(Array(2).fill('/cardapio/modificadores/lancamentos/pickup-check'));
+  expect(opened).toHaveLength(2);
+  expect(opened[0]).toMatchObject({ mesa_id: 10, tipo: 'Retirada', idempotency_key: expect.any(String) });
+  expect(opened[0].idempotency_key).toBe(opened[1].idempotency_key);
+});
