@@ -59,6 +59,7 @@ import CardapioPromotionWizard from "./components/CardapioPromotionWizard";
 import CardapioAuthModal from "./components/CardapioAuthModal";
 import CardapioUserProfileModal from "./components/CardapioUserProfileModal";
 import CardapioDigital from "./components/CardapioDigital";
+import type { CheckoutBenefitReview, CheckoutFormPreferences } from "./checkoutReview";
 import CardapioStoreInfoDrawer from "./components/CardapioStoreInfoDrawer";
 import CardapioOrdersDrawer from "./components/CardapioOrdersDrawer";
 import { API_BASE_URL, WS_BASE_URL } from "../config/api";
@@ -142,6 +143,8 @@ export default function CardapioPage() {
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [checkoutPreferences, setCheckoutPreferences] = useState<CheckoutFormPreferences>();
+  const [checkoutBenefitReview, setCheckoutBenefitReview] = useState<CheckoutBenefitReview>();
   const [checkoutRequest, setCheckoutRequest] = useState<CardapioCheckoutRequest | null>(null);
   const [isStoreInfoOpen, setIsStoreInfoOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -349,6 +352,7 @@ export default function CardapioPage() {
           : null;
         return {
         marmitaria: product.marmitaria === true,
+        checkoutRevision: product.revisao_checkout || undefined,
         familia_id: product.familia_id ? String(product.familia_id) : null,
         familia_nome: product.familia_nome ? String(product.familia_nome) : null,
         familia_descricao: product.familia_descricao ? String(product.familia_descricao) : null,
@@ -473,6 +477,7 @@ export default function CardapioPage() {
           .filter(p => p && Array.isArray(p.componentes) && p.componentes.length >= 1 && p.componentes.length <= 4)
           .map(p => ({
             id: String(p.id),
+            revisao_checkout: p.revisao_checkout || undefined,
             nome: String(p.nome),
             descricao: String(p.descricao || ''),
             tipo: p.tipo === 'compre_ganhe' || p.tipo === 'desconto_item' || p.tipo === 'combo' ? p.tipo : undefined,
@@ -1160,6 +1165,7 @@ export default function CardapioPage() {
     });
     const virtualProduct: Product = {
       id: `promotion:${campaign.id}`, name: campaign.nome,
+      checkoutRevision: campaign.revisao_checkout,
       description: campaign.descricao, price: campaign.preco,
       category: "Promoções", image: parts[0]?.product.image || "",
       isAvailable: true,
@@ -1309,6 +1315,8 @@ export default function CardapioPage() {
   };
 
   const handleLogout = () => {
+    setCheckoutPreferences(undefined);
+    setCheckoutBenefitReview(undefined);
     if (activeBrand?.id) {
       blockCustomerBrowserRestore(activeBrand.id);
       void closeCustomerBrowserSession(activeBrand.id).catch(() => {
@@ -1570,6 +1578,7 @@ export default function CardapioPage() {
               openProductModal(product, "cart", { closeCart: true });
             }}
             initialCouponCode={couponToApply}
+            checkoutBenefitReview={checkoutBenefitReview}
             onClose={() => { setIsCartOpen(false); setCouponToApply(""); }}
             onAdjustQty={(itemId, delta) => setCart(current => current.flatMap(item => {
               if (item.id !== itemId) return [item];
@@ -1686,6 +1695,7 @@ export default function CardapioPage() {
           activeBrand={activeBrand}
           cart={cart}
           isLocalSimulation={isLocalOrderSimulation()}
+          initialPreferences={checkoutPreferences}
           deliveryFee={checkoutRequest.deliveryFee}
           deliveryMethod={checkoutRequest.deliveryMethod}
           address={checkoutRequest.address}
@@ -1703,12 +1713,16 @@ export default function CardapioPage() {
           usarCashback={checkoutRequest.usarCashback}
           descontoCashback={checkoutRequest.descontoCashback}
           onClose={() => {
+            setCheckoutPreferences(undefined);
+            setCheckoutBenefitReview(undefined);
             checkoutOrderCreatedRef.current = false;
             setIsCheckoutOpen(false);
             setCheckoutRequest(null);
           }}
           modalActive={!isAuthOpen}
-          onEditCart={(refreshCatalog = true) => {
+          onEditCart={(refreshCatalog, preferences, benefits) => {
+            setCheckoutPreferences(preferences);
+            setCheckoutBenefitReview(benefits);
             checkoutOrderCreatedRef.current = false;
             setIsCheckoutOpen(false);
             setCheckoutRequest(null);
@@ -1719,6 +1733,8 @@ export default function CardapioPage() {
             }
           }}
           onOrderCreated={() => {
+            setCheckoutPreferences(undefined);
+            setCheckoutBenefitReview(undefined);
             checkoutOrderCreatedRef.current = true;
             setCart([]);
             setFulfillmentChoice(null);

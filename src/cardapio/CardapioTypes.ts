@@ -45,6 +45,7 @@ export interface ProductModifier {
 }
 
 export interface Product {
+  checkoutRevision?: string;
   marmitaria?: boolean;
   familia_id?: string | null;
   familia_nome?: string | null;
@@ -71,6 +72,7 @@ export interface Product {
 export type CatalogPromotionType = 'combo' | 'compre_ganhe' | 'desconto_item';
 
 export interface CatalogPromotion {
+  revisao_checkout?: string;
   id: string;
   nome: string;
   descricao: string;

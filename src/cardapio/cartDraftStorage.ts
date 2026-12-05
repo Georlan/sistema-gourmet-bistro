@@ -379,6 +379,7 @@ export function restoreCartDraftFromCatalog(
         id: `promotion:${campaign.id}`,
         name: campaign.nome,
         description: campaign.descricao,
+        checkoutRevision: campaign.revisao_checkout,
         price: campaign.preco,
         category: "Promoções",
         image: rebuiltParts[0]?.product.image || "",

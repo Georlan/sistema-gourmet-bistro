@@ -42,6 +42,7 @@ import { formatCardapioApiError } from "../orderApiErrors";
 import { saveStoredOrder } from "../orderTracking";
 import { buildCardapioOrderItems, buildCardapioPromotionItemIndices } from "../orderItems";
 import { getCardapioCartItemLineTotal, getCardapioCartSubtotal } from "../cartPricing";
+import { buildCheckoutReview, cents, type CheckoutBenefitReview, type CheckoutFormPreferences } from "../checkoutReview";
 import { findOutdatedCartProducts } from "../cartCatalogConsistency";
 import { getEffectiveProductPrice } from "../../domain/productMerchandising";
 import { isOrderingBlockConflict } from "../orderingBlockUi";
@@ -61,6 +62,8 @@ import {
   normalizePendingOrderSubmissions,
   resolveOrderSubmissionKey,
   upsertPendingOrderSubmission,
+  type PendingOrderSubmission,
+  type SubmittedOrderQuote,
 } from "../orderSubmission";
 import { trackAnalyticsEvent } from "../../analytics";
 import { fetchWithInlineSupport } from "../../utils/supportCode";
@@ -119,7 +122,8 @@ interface CardapioDigitalProps {
   usarCashback?: boolean;
   descontoCashback?: number;
   onClose: () => void;
-  onEditCart?: (refreshCatalog?: boolean) => void;
+  initialPreferences?: CheckoutFormPreferences;
+  onEditCart?: (refreshCatalog: boolean, preferences: CheckoutFormPreferences, benefits: CheckoutBenefitReview) => void;
   modalActive?: boolean;
   onOrderCreated?: (order: CreatedOrder) => void;
   onOrderSuccess: (order: CreatedOrder, openOrdersDrawer?: boolean) => void;
@@ -160,7 +164,7 @@ const formatScheduledDate = (value?: string | null) => {
   }).format(date);
 };
 
-const publicFulfillmentValue = (fulfillment: CardapioFulfillment) => {
+const publicFulfillmentValue = (fulfillment: CardapioFulfillment): "delivery" | "consumo_local" | "retirada" => {
   if (fulfillment === "delivery") return "delivery";
   if (fulfillment === "dine_in") return "consumo_local";
   return "retirada";
@@ -199,6 +203,7 @@ export default function CardapioDigital({
   descontoCashback = 0,
   onClose,
   onEditCart,
+  initialPreferences,
   modalActive = true,
   onOrderCreated,
   onOrderSuccess,
@@ -210,18 +215,19 @@ export default function CardapioDigital({
   const [errorMessage, setErrorMessage] = useState("");
   const [supportCode, setSupportCode] = useState("");
   const [supportCopied, setSupportCopied] = useState(false);
+  const [reviewBenefits, setReviewBenefits] = useState<CheckoutBenefitReview>({});
   const [requiresCartReview, setRequiresCartReview] = useState(false);
   const [canCorrectSubmission, setCanCorrectSubmission] = useState(false);
   const [orderingBlocked, setOrderingBlocked] = useState(false);
   const [createdOrder, setCreatedOrder] = useState<CreatedOrder | null>(null);
   const customerWhatsAppStatusEnabled = activeBrand.customerWhatsAppStatusEnabled === true;
-  const [whatsappStatusOptIn, setWhatsappStatusOptIn] = useState(false);
+  const [whatsappStatusOptIn, setWhatsappStatusOptIn] = useState(initialPreferences?.whatsappStatusOptIn ?? false);
   const [scheduledOrdersEnabled, setScheduledOrdersEnabled] = useState(false);
-  const [scheduleMode, setScheduleMode] = useState<"now" | "scheduled">("now");
-  const [scheduledFor, setScheduledFor] = useState("");
+  const [scheduleMode, setScheduleMode] = useState<"now" | "scheduled">(initialPreferences?.scheduleMode ?? "now");
+  const [scheduledFor, setScheduledFor] = useState(initialPreferences?.scheduledFor ?? "");
   const isSubmittingRef = useRef(false);
-  const idempotencyKeyRef = useRef<string>("");
-  const idempotencyFingerprintRef = useRef<string | null>(null);
+  const confirmedKeyRef = useRef("");
+  const submittedOrderRef = useRef<PendingOrderSubmission | null>(null);
 
   const subtotal = useMemo(() => getCardapioCartSubtotal(cart), [cart]);
 
@@ -275,55 +281,34 @@ export default function CardapioDigital({
     };
   }, [activeBrand.id]);
 
-  const resolvePersistentIdempotencyKey = (fingerprint: string) => {
-    try {
-      const now = Date.now();
-      const raw = localStorage.getItem(PENDING_ORDER_STORAGE_KEY);
-      const submissions = normalizePendingOrderSubmissions(
-        raw ? JSON.parse(raw) : null,
-        now,
-        PENDING_ORDER_TTL_MS,
-      );
-      const pending = submissions.find((item) => item.fingerprint === fingerprint) ?? null;
+  const readPendingSubmissions = (now: number) => {
+    const raw = localStorage.getItem(PENDING_ORDER_STORAGE_KEY);
+    return normalizePendingOrderSubmissions(raw ? JSON.parse(raw) : null, now, PENDING_ORDER_TTL_MS);
+  };
 
-      const key = resolveOrderSubmissionKey({
-        fingerprint,
-        now,
-        ttlMs: PENDING_ORDER_TTL_MS,
-        pending,
-        currentKey: "",
-        currentFingerprint: null,
-        createKey: createIdempotencyKey,
-      });
-      const nextSubmissions = upsertPendingOrderSubmission(submissions, {
-        key,
-        fingerprint,
-        createdAt: now,
-      }, now, PENDING_ORDER_TTL_MS);
-      localStorage.setItem(PENDING_ORDER_STORAGE_KEY, JSON.stringify({
-        submissions: nextSubmissions,
-      }));
-      idempotencyKeyRef.current = key;
-      idempotencyFingerprintRef.current = fingerprint;
-      return key;
+  const previousSubmission = (fingerprint: string) => {
+    if (submittedOrderRef.current?.fingerprint === fingerprint) return submittedOrderRef.current;
+    try {
+      return readPendingSubmissions(Date.now()).find(item => item.fingerprint === fingerprint) ?? null;
+    } catch {
+      return null;
+    }
+  };
+
+  const rememberSubmission = (key: string, fingerprint: string, quote: SubmittedOrderQuote) => {
+    const now = Date.now();
+    const submission = { key, fingerprint, createdAt: now, quote };
+    submittedOrderRef.current = submission;
+    try {
+      const submissions = upsertPendingOrderSubmission(readPendingSubmissions(now), submission, now, PENDING_ORDER_TTL_MS);
+      localStorage.setItem(PENDING_ORDER_STORAGE_KEY, JSON.stringify({ submissions }));
     } catch (error) {
       console.warn("Não foi possível persistir a tentativa do pedido:", error);
-      const key = resolveOrderSubmissionKey({
-        fingerprint,
-        now: Date.now(),
-        ttlMs: PENDING_ORDER_TTL_MS,
-        pending: null,
-        currentKey: idempotencyKeyRef.current,
-        currentFingerprint: idempotencyFingerprintRef.current,
-        createKey: createIdempotencyKey,
-      });
-      idempotencyKeyRef.current = key;
-      idempotencyFingerprintRef.current = fingerprint;
-      return key;
     }
   };
 
   const clearPendingSubmission = (key: string) => {
+    if (submittedOrderRef.current?.key === key) submittedOrderRef.current = null;
     try {
       const raw = localStorage.getItem(PENDING_ORDER_STORAGE_KEY);
       if (!raw) return;
@@ -437,9 +422,14 @@ export default function CardapioDigital({
     };
     // A consent choice changed after a timeout must not create a second order.
     const fingerprint = buildOrderSubmissionFingerprint({ ...orderRequest, cliente_documento: undefined, whatsapp_status_opt_in: undefined });
+    const previous = previousSubmission(fingerprint);
+    const resolvePersistentIdempotencyKey = () => resolveOrderSubmissionKey({
+      fingerprint, now: Date.now(), ttlMs: PENDING_ORDER_TTL_MS, pending: previous,
+      currentKey: "", currentFingerprint: null, createKey: createIdempotencyKey,
+    });
     let idempotencyKey: string;
     try {
-      idempotencyKey = resolvePersistentIdempotencyKey(fingerprint);
+      idempotencyKey = resolvePersistentIdempotencyKey();
     } catch (error) {
       console.warn("Não foi possível criar uma chave de idempotência segura:", error);
       setErrorMessage("Não foi possível iniciar o pedido com segurança. Atualize o navegador e tente novamente.");
@@ -520,33 +510,60 @@ export default function CardapioDigital({
       };
       if (customerToken) headers["X-Koma-Customer-Token"] = customerToken;
 
-      // Validate against a fresh public snapshot before attempting to create an order.
-      // The cart is a draft; a daily-menu change must not be silently discarded.
-      const catalogResponse = await fetchWithInlineSupport(
-        `${API_BASE_URL}/api/cardapio-digital/public?restaurante_id=${targetRestauranteId}`,
-        {
-          cache: "no-store",
-          signal: controller.signal,
-          ...(Object.keys(qaHeaders).length ? { headers: qaHeaders } : {}),
-        },
-      );
-      diagnostic.response(catalogResponse);
-      if (!catalogResponse.ok) {
-        throw new Error("Não foi possível atualizar o cardápio para confirmar a sacola. Tente novamente.");
-      }
-      const latestCatalog = await catalogResponse.json();
-      const outdatedProducts = findOutdatedCartProducts(cart, latestCatalog);
-      if (outdatedProducts.length) {
-        diagnosticOutcome = 'catalog_changed';
-        setCanCorrectSubmission(true);
-        setRequiresCartReview(true);
-        throw new Error(
-          "O cardápio mudou desde a montagem. Revise os itens " +
-          outdatedProducts.join(", ") +
-          " na sacola antes de enviar. Nenhum pedido foi criado.",
+      const eligibleReplay = previous?.key === idempotencyKey;
+      const amounts = {
+        frete_centavos: cents(deliveryMethod === "delivery" ? deliveryFee : 0),
+        cupom_centavos: cents(descontoCupom),
+        cashback_centavos: cents(descontoCashback),
+        total_centavos: cents(estimatedTotal),
+      };
+      let submittedQuote = eligibleReplay ? previous.quote : undefined;
+      if (!submittedQuote) {
+        // Validate against a fresh public snapshot before attempting to create an order.
+        // The cart is a draft; a daily-menu change must not be silently discarded.
+        const catalogResponse = await fetchWithInlineSupport(
+          `${API_BASE_URL}/api/cardapio-digital/public?restaurante_id=${targetRestauranteId}`,
+          {
+            cache: "no-store",
+            signal: controller.signal,
+            ...(Object.keys(qaHeaders).length ? { headers: qaHeaders } : {}),
+          },
         );
+        diagnostic.response(catalogResponse);
+        if (!catalogResponse.ok) {
+          throw new Error("Não foi possível atualizar o cardápio para confirmar a sacola. Tente novamente.");
+        }
+        const latestCatalog = await catalogResponse.json();
+        const outdatedProducts = findOutdatedCartProducts(cart, latestCatalog);
+        if (outdatedProducts.length) {
+          diagnosticOutcome = 'catalog_changed';
+          setCanCorrectSubmission(true);
+          setReviewBenefits({ items: true });
+          setRequiresCartReview(true);
+          throw new Error(
+            "O cardápio mudou desde a montagem. Revise os itens " +
+            outdatedProducts.join(", ") +
+            " na sacola antes de enviar. Nenhum pedido foi criado.",
+          );
+        }
+
+        submittedQuote = {
+          // Old storage created an entry before the preflight. It still needs
+          // a fresh GET and must keep its legacy contract for a possible replay.
+          revisao_checkout: eligibleReplay ? null
+            : buildCheckoutReview(latestCatalog, cleanedItems, orderRequest.promocao_id, {
+                restaurante_id: targetRestauranteId,
+                modalidade: orderRequest.tipo_pedido,
+                promocao_indices: orderRequest.promocao_item_indices,
+                cupom_codigo: orderRequest.cupom_codigo,
+                usar_cashback: usarCashback,
+                ...amounts,
+              }),
+          total_esperado_centavos: amounts.total_centavos,
+        };
       }
 
+      rememberSubmission(idempotencyKey, fingerprint, submittedQuote);
       diagnostic.setStage('submission');
       const response = await fetchWithInlineSupport(`${API_BASE_URL}/cardapio/pedidos`, {
         method: "POST",
@@ -555,7 +572,8 @@ export default function CardapioDigital({
         body: JSON.stringify({
           ...orderRequest,
           idempotency_key: idempotencyKey,
-          total_esperado_centavos: Math.round(estimatedTotal * 100),
+          total_esperado_centavos: submittedQuote.total_esperado_centavos,
+          ...(submittedQuote.revisao_checkout ? { revisao_checkout: submittedQuote.revisao_checkout } : {}),
         }),
       });
 
@@ -572,7 +590,46 @@ export default function CardapioDigital({
         onSessionExpired?.();
         throw new Error("Sua identificação expirou. Você pode tentar novamente sem perder a sacola.");
       }
+      if (response.status === 409 && data?.detail?.codigo === "checkout_revisao_alterada") {
+        const detail = data.detail;
+        const currentCents = detail.valores?.total_centavos;
+        const changedItems: string[] = Array.isArray(detail.itens)
+          ? [...new Set<string>(detail.itens.flatMap((line: { nome?: unknown; produto_id?: string; preco_base_centavos?: number }) => {
+              const name = typeof line.nome === "string" ? line.nome : cart.find(item => item.product.id === line.produto_id)?.product.name;
+              if (!name) return [];
+              return [typeof line.preco_base_centavos === "number" && Number.isSafeInteger(line.preco_base_centavos)
+                ? `${name} (${formatPrice(line.preco_base_centavos / 100)})`
+                : name];
+            }))]
+          : [];
+        const examples = changedItems.length ? ` Confira ${changedItems.join(", ")}.` : "";
+        const currentValues = detail.valores;
+        const changes = [
+          [currentValues?.frete_centavos, amounts.frete_centavos, "Entrega"],
+          [currentValues?.cupom_centavos, amounts.cupom_centavos, "Cupom"],
+          [currentValues?.cashback_centavos, amounts.cashback_centavos, "Cashback"],
+        ].flatMap(([value, previous, label]) => typeof value === "number" && value !== previous
+          ? [`${label}: ${formatPrice(value / 100)}`] : []);
+        const financial = changes.length ? ` ${changes.join(" · ")}.` : "";
+        const newTotal = Number.isSafeInteger(currentCents) ? ` Total atual: ${formatPrice(currentCents / 100)}.` : "";
+        setReviewBenefits({
+          items: !['valores', 'cupom', 'minimo'].includes(detail.motivo),
+          delivery: detail.motivo === 'minimo' || (
+            currentValues?.frete_centavos != null && currentValues.frete_centavos !== amounts.frete_centavos
+          ),
+          coupon: detail.motivo === "cupom" || (Boolean(cupomCodigo) && currentValues?.cupom_centavos != null
+            && currentValues.cupom_centavos !== amounts.cupom_centavos),
+          cashback: usarCashback && currentValues?.cashback_centavos != null
+            && currentValues.cashback_centavos !== amounts.cashback_centavos,
+        });
+        clearPendingSubmission(idempotencyKey);
+        diagnostic.finish('catalog_changed');
+        setRequiresCartReview(true);
+        setErrorMessage(`A sacola mudou desde a revisão.${examples}${financial}${newTotal} Revise para confirmar novamente.`);
+        return;
+      }
       if (response.status === 409 && data?.detail?.codigo === "checkout_total_alterado") {
+        clearPendingSubmission(idempotencyKey);
         const currentCents = data.detail.total_atual_centavos;
         const newTotal = Number.isSafeInteger(currentCents) ? ` O novo total é ${formatPrice(currentCents / 100)}.` : "";
         diagnostic.finish('catalog_changed');
@@ -582,8 +639,6 @@ export default function CardapioDigital({
       }
       if (isOrderingBlockConflict(response.status, data?.detail)) {
         clearPendingSubmission(idempotencyKey);
-        idempotencyKeyRef.current = "";
-        idempotencyFingerprintRef.current = null;
         diagnostic.finish('ordering_blocked');
         setOrderingBlocked(true);
         return;
@@ -646,6 +701,7 @@ export default function CardapioDigital({
         console.warn("Não foi possível salvar pedido ativo no navegador:", error);
       }
 
+      confirmedKeyRef.current = idempotencyKey;
       clearPendingSubmission(idempotencyKey);
       const hasCampaignItem = cart.some((item) => Boolean(item.promotionId));
       const hasDirectPromoItem = cart.some(
@@ -728,7 +784,7 @@ export default function CardapioDigital({
     const stopPolling = startPaymentStatusPolling(async (signal) => {
       try {
         const response = await fetch(
-          `${API_BASE_URL}/cardapio/pedidos/${encodeURIComponent(createdOrder.comanda_id)}/status?key=${encodeURIComponent(idempotencyKeyRef.current)}`,
+          `${API_BASE_URL}/cardapio/pedidos/${encodeURIComponent(createdOrder.comanda_id)}/status?key=${encodeURIComponent(confirmedKeyRef.current)}`,
           { cache: "no-store", signal },
         );
         if (!response.ok || cancelled || signal.aborted) return;
@@ -765,7 +821,9 @@ export default function CardapioDigital({
   const titleRef = useRef<HTMLHeadingElement>(null);
   const closeDialogRef = useRef<() => void>(() => {});
   const showConfirmation = Boolean(createdOrder);
-  const returnToCart = () => onEditCart ? onEditCart(requiresCartReview || canCorrectSubmission) : onClose();
+  const returnToCart = () => onEditCart
+    ? onEditCart(requiresCartReview || canCorrectSubmission, { scheduleMode, scheduledFor, whatsappStatusOptIn }, reviewBenefits)
+    : onClose();
   closeDialogRef.current = () => {
     if (isSubmittingRef.current) return;
     if (createdOrder) handleFinish();
@@ -886,7 +944,7 @@ export default function CardapioDigital({
                   <DirectPixCustomerConfirm
                     order={{
                       id: createdOrder.comanda_id,
-                      idempotency_key: idempotencyKeyRef.current,
+                      idempotency_key: confirmedKeyRef.current,
                       tracking_token: createdOrder.tracking_token,
                       tracking_url: createdOrder.tracking_url,
                       pagamento: createdOrder.pagamento,

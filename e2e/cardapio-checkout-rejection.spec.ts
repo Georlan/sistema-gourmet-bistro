@@ -174,3 +174,60 @@ test('revisão acessível e conflito de total preservam a sacola', async ({ page
   await expect(cart).toContainText(/R\$\s*11,00/);
   expect(submissions).toBe(1);
 });
+
+test('reenvio de RT01 preserva revisão e chave mesmo após mudança no catálogo', async ({ page }) => {
+  const sent: Array<{ key: string; body: Record<string, unknown> }> = [];
+  let catalogReads = 0;
+  await page.routeWebSocket('**/ws/**', () => {});
+  await page.route('http://127.0.0.1:8000/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/cardapio-digital/public') {
+      catalogReads++;
+      const price = sent.length ? 12 : 10;
+      await route.fulfill({ json: {
+        revisao_checkout_versao: 1,
+        restaurante: { id: 901, nome: 'Restaurante sintético', aceitando_pedidos: true,
+          status_override: 'Forçado Aberto', delivery_ativo: true, retirada_ativa: true,
+          formas_pagamento_aceitas: ['Dinheiro'] },
+        categorias: [{ id: 1, nome: 'Lanches' }],
+        produtos: [{ id: 101, nome: 'Lanche local', preco: price, categoria_id: 1,
+          revisao_checkout: (price === 10 ? 'a' : 'b').repeat(64), grupos_modificadores: [] }],
+      } });
+    } else if (path === '/cardapio/pedidos' && route.request().method() === 'POST') {
+      sent.push({
+        key: route.request().headers()['x-idempotency-key'],
+        body: route.request().postDataJSON(),
+      });
+      if (sent.length === 1) return route.abort('failed');
+      await route.fulfill({ status: 201, json: { comanda_id: 'local-order', numero_pedido: 101, total: 10 } });
+    } else {
+      await route.fulfill({ json: path.includes('populares') ? { produtos: [] } : {} });
+    }
+  });
+  await page.goto('/cardapio?restaurante_id=901&vitrine=editorial');
+  await page.locator('#btn-fast-add-101').click();
+  const cart = page.locator('#cart-drawer-container');
+  if (!await cart.isVisible()) await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
+  const next = cart.locator('#btn-confirm-order');
+  await next.click();
+  await cart.getByRole('button', { name: /^Retirada/ }).click();
+  await next.click();
+  await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
+  await next.click();
+  await cart.locator('#input-guest-name').fill('Cliente sintético');
+  await cart.locator('#input-guest-phone').fill('85999999999');
+  await next.click();
+  const submit = page.locator('#btn-place-order-final');
+  await submit.click();
+  await expect(page.locator('#checkout-submit-error')).toBeVisible();
+  const beforeRetry = catalogReads;
+  expect(sent[0].body.revisao_checkout).toMatchObject({
+    versao: 1, restaurante_id: 901, modalidade: 'retirada', total_centavos: 1000,
+    linhas: [{ produto_id: '101', quantidade: 1, catalogo: 'a'.repeat(64), opcoes: [] }],
+  });
+  await submit.click();
+  await expect(page.getByText(/Pedido #101/).first()).toBeVisible();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+  expect(catalogReads).toBe(beforeRetry);
+});

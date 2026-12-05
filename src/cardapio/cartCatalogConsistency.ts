@@ -13,6 +13,7 @@ type PublicGroup = {
   opcoes?: PublicOption[];
 };
 type PublicProduct = {
+  revisao_checkout?: string;
   id?: unknown;
   ativo?: boolean;
   preco?: unknown;
@@ -20,6 +21,7 @@ type PublicProduct = {
   grupos_modificadores?: PublicGroup[];
 };
 type PublicPromotion = {
+  revisao_checkout?: string;
   id?: unknown;
   preco?: unknown;
   fim_em?: unknown;
@@ -115,6 +117,7 @@ export function findOutdatedCartProducts(
     originalPrice: number,
     selected: CartItem['selectedOptions'],
     useEffectivePrice: boolean,
+    checkoutRevision?: string,
   ) => {
     const fresh = byId.get(productId);
     if (!fresh || fresh.ativo === false || !Number.isFinite(Number(fresh.preco))) {
@@ -124,7 +127,8 @@ export function findOutdatedCartProducts(
     const freshComparablePrice = useEffectivePrice
       ? getEffectiveProductPrice(Number(fresh.preco), fresh.preco_promocional).effectivePrice
       : Number(fresh.preco);
-    if (money(freshComparablePrice) !== money(originalPrice)) {
+    if (money(freshComparablePrice) !== money(originalPrice)
+      || (checkoutRevision && fresh.revisao_checkout && checkoutRevision !== fresh.revisao_checkout)) {
       outdated.add(productName);
       return;
     }
@@ -157,20 +161,21 @@ export function findOutdatedCartProducts(
         || isPromotionExpired(campaign.fim_em, now)
         || !Number.isFinite(Number(campaign.preco))
         || money(campaign.preco) !== money(item.product.price)
+        || (item.product.checkoutRevision && campaign.revisao_checkout && item.product.checkoutRevision !== campaign.revisao_checkout)
       ) {
         outdated.add(item.product.name);
       }
     }
     if (item.promotionParts) {
       for (const part of item.promotionParts) {
-        checkItem(part.product.id, part.product.name, part.product.price, part.selectedOptions, false);
+        checkItem(part.product.id, part.product.name, part.product.price, part.selectedOptions, false, part.product.checkoutRevision);
       }
     } else {
       const itemEffectivePrice = getEffectiveProductPrice(
         item.product.price,
         item.product.promotionalPrice,
       ).effectivePrice;
-      checkItem(item.product.id, item.product.name, itemEffectivePrice, item.selectedOptions, true);
+      checkItem(item.product.id, item.product.name, itemEffectivePrice, item.selectedOptions, true, item.product.checkoutRevision);
     }
   }
   return [...outdated];
@@ -262,12 +267,13 @@ export function inspectCartAgainstLiveCatalog(
           });
           continue;
         }
-        if (money(campaign.preco) !== money(item.product.price)) {
+        if (money(campaign.preco) !== money(item.product.price)
+          || (item.product.checkoutRevision && campaign.revisao_checkout && item.product.checkoutRevision !== campaign.revisao_checkout)) {
           drifts.set(item.id, {
             itemId: item.id,
             productName: item.product.name,
             reason: 'promotion_changed',
-            message: `Preço da promoção atualizado para ${formatBrl(campaign.preco)}. Toque em Editar montagem para atualizar.`,
+            message: `Revise a composição e o valor atual da promoção (${formatBrl(campaign.preco)}). Toque em Editar montagem.`,
             canEdit: true,
           });
           continue;
@@ -289,6 +295,7 @@ export function inspectCartAgainstLiveCatalog(
         }
         if (
           money(livePart.price) !== money(part.product.price)
+          || (part.product.checkoutRevision && livePart.checkoutRevision && part.product.checkoutRevision !== livePart.checkoutRevision)
           || checkProductOptionsDrift(livePart, part.selectedOptions)
         ) {
           partDrift = {
@@ -330,6 +337,18 @@ export function inspectCartAgainstLiveCatalog(
 
     const liveEffectivePrice = getEffectiveProductPrice(live.price, live.promotionalPrice).effectivePrice;
     const itemEffectivePrice = getEffectiveProductPrice(item.product.price, item.product.promotionalPrice).effectivePrice;
+    if (money(liveEffectivePrice) === money(itemEffectivePrice)
+      && item.product.checkoutRevision && live.checkoutRevision
+      && item.product.checkoutRevision !== live.checkoutRevision) {
+      drifts.set(item.id, {
+        itemId: item.id,
+        productName: item.product.name,
+        reason: 'options_changed',
+        message: 'As regras de montagem mudaram. Toque em Editar montagem para conferir.',
+        canEdit: true,
+      });
+      continue;
+    }
     if (money(liveEffectivePrice) !== money(itemEffectivePrice)) {
       drifts.set(item.id, {
         itemId: item.id,
