@@ -51,6 +51,7 @@ class ValidationProduct:
     is_promotion_exclusive: bool = False
     allowed_modifier_group_ids: tuple[str, ...] = ()
     modifier_selection_limits: tuple[tuple[str, int, int, str], ...] = ()
+    checkout_revision: str | None = None
 
 
 @dataclass(frozen=True)

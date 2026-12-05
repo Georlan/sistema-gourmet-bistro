@@ -34,6 +34,7 @@ from ...models import (
     Produto,
 )
 from ...services.coupon_eligibility import customer_matches_targeted_coupon
+from .checkout_review import modifier_group_terms, product_review
 from .pricing_loader import effective_product_price
 
 
@@ -53,6 +54,7 @@ class ValidationDataLoader:
         cliente_telefone: str | None = None,
         cliente_id: str | None = None,
         usar_cashback: bool = False,
+        include_checkout_revision: bool = False,
     ) -> ValidationContext:
         """Carrega e mapeia entidades do banco para o ValidationContext puro."""
         canonical_fulfillment = normalize_to_fulfillment(fulfillment)
@@ -117,11 +119,26 @@ class ValidationDataLoader:
                     group = groups_by_id.get(group_id)
                     if group and group.validar_limites_no_pedido:
                         limits.setdefault(group_id, (group.min_selecoes, group.max_selecoes, "tipos"))
+                price = effective_product_price(p)
+                revision = None
+                if include_checkout_revision:
+                    groups = []
+                    for group_id in group_ids:
+                        group = groups_by_id.get(group_id)
+                        if group is not None:
+                            minimum, maximum, mode = limits.get(
+                                group_id, (group.min_selecoes, group.max_selecoes or 1, None),
+                            )
+                            groups.append(modifier_group_terms(
+                                group_id, group.tipo, minimum, maximum, mode, group.regra_preco_meio_a_meio,
+                            ))
+                    revision = product_review(restaurante_id, p.id, price, groups)
                 catalog_products[str(p.id)] = ValidationProduct(
                     id=p.id,
                     restaurant_id=p.restaurante_id,
                     name=p.nome,
-                    price=effective_product_price(p),
+                    price=price,
+                    checkout_revision=revision,
                     is_active=bool(p.ativo),
                     cardapio_id=p.cardapio_id,
                     is_promotion_exclusive=bool(getattr(p, "somente_promocao", False)),

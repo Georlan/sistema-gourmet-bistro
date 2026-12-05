@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, selectinload
 
 from ...application.orders.addressing import delivery_address_from_payload
+from ...application.orders.checkout_review import CheckoutReviewChanged
 from ...application.orders.commands import (
     CreateOrderCommand,
     CustomerInput,
@@ -44,10 +45,13 @@ from ...domain.orders.errors import (
     ModifierGroupMismatchError,
     ModifierInactiveError,
     ModifierNotFoundError,
+    ModifierSelectionLimitError,
     OrderDomainError,
     OrderValidationError,
     ProductInactiveError,
     ProductNotFoundError,
+    ProductMenuInactiveError,
+    ProductPriceInvalidError,
     ProductTenantMismatchError,
 )
 from ...domain.orders.types import FulfillmentType, OrderChannel
@@ -300,6 +304,13 @@ def _log_validation_rejection(
     logger.info(json.dumps(diagnostic, separators=(",", ":")))
 
 
+def _checkout_customer(db: Session, token: str, rest_id: int):
+    _claims, customer = authenticated_customer(db, raw_token=token, expected_restaurante_id=rest_id)
+    if settings.CUSTOMER_ACCOUNT_REQUIRED_FOR_ORDERS and customer.email_verificado_em is None:
+        raise HTTPException(403, "Confirme seu e-mail antes de fazer o pedido.")
+    return customer
+
+
 def validate_pix_payer_email(provider: str, email: str | None) -> str:
     normalized = (email or "").strip().lower()
     if provider == "direct_pix":
@@ -394,6 +405,16 @@ class CardapioWebAdapter:
                 detail="Pagamento no atendimento aceita dinheiro, cartão de crédito ou cartão de débito.",
             )
 
+        review = payload.revisao_checkout
+        if review is not None:
+            if not idempotency_key:
+                raise HTTPException(422, "A revisão da sacola exige uma chave idempotente.")
+            if (
+                payload.total_esperado_centavos is not None
+                and payload.total_esperado_centavos != review.total_centavos
+            ):
+                raise HTTPException(422, "O total informado não corresponde ao total da revisão.")
+
         tipo_comanda = {
             "delivery": "Delivery",
             "retirada": "Retirada",
@@ -402,6 +423,14 @@ class CardapioWebAdapter:
         endereco_comanda = endereco_entrega if modalidade == "delivery" else None
 
         rest_id = resolve_restaurant_id(str(payload.restaurante_id), None, db)
+        if review is not None and (
+            review.restaurante_id != rest_id
+            or review.modalidade != modalidade
+            or review.promocao_indices != payload.promocao_item_indices
+            or review.cupom_codigo != (str(payload.cupom_codigo or "").strip().upper() or None)
+            or review.usar_cashback != payload.usar_cashback
+        ):
+            raise HTTPException(409, CheckoutReviewChanged("composicao").detail())
         token_context = current_restaurante_id.set(rest_id)
         cliente = None
         cliente_nome = payload.cliente_nome
@@ -453,16 +482,20 @@ class CardapioWebAdapter:
                             detail="Entre ou crie sua conta e confirme o e-mail antes de fazer o pedido.",
                         )
 
-                    if is_scheduled:
+                    if is_scheduled and review is None:
                         normalized_schedule = validate_schedule_request(
                             db,
                             restaurante_id=rest_id,
                             scheduled_for=scheduled_for,
                         )
 
+                    if review is not None and customer_token:
+                        cliente = _checkout_customer(db, customer_token, rest_id)
+
                     fingerprint_intent = compute_fingerprint_for_public_payload(
                         payload,
                         scheduled_for=normalized_schedule or scheduled_for,
+                        checkout_customer_id=str(cliente.id) if review is not None and cliente is not None else None,
                     )
 
                     existing_comanda = _load_existing_idempotent_order(db, rest_id, idempotency_key)
@@ -504,20 +537,14 @@ class CardapioWebAdapter:
                             detail="A forma de pagamento escolhida não está habilitada pelo restaurante.",
                         )
 
-                    if customer_token:
-                        _claims, cliente = authenticated_customer(
-                            db,
-                            raw_token=customer_token,
-                            expected_restaurante_id=rest_id,
+                    if is_scheduled and review is not None:
+                        normalized_schedule = validate_schedule_request(
+                            db, restaurante_id=rest_id, scheduled_for=scheduled_for,
                         )
-                        if (
-                            settings.CUSTOMER_ACCOUNT_REQUIRED_FOR_ORDERS
-                            and cliente.email_verificado_em is None
-                        ):
-                            raise HTTPException(
-                                status_code=status.HTTP_403_FORBIDDEN,
-                                detail="Confirme seu e-mail antes de fazer o pedido.",
-                            )
+
+                    if customer_token:
+                        if review is None:
+                            cliente = _checkout_customer(db, customer_token, rest_id)
                         telefone_clean = cliente.telefone
                         cliente_nome = cliente.nome
 
@@ -568,7 +595,7 @@ class CardapioWebAdapter:
                     )
 
                     recentes = []
-                    if not is_scheduled and cliente is not None:
+                    if payload.revisao_checkout is None and not is_scheduled and cliente is not None:
                         cinco_minutos_atras = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=5)
                         recentes = (
                             db.query(Comanda)
@@ -660,6 +687,7 @@ class CardapioWebAdapter:
                         promotion_item_indices=tuple(payload.promocao_item_indices) if payload.promocao_item_indices is not None else None,
                         expected_promotion_price=payload.promocao_preco_esperado,
                         expected_total_cents=payload.total_esperado_centavos,
+                        checkout_review=payload.revisao_checkout,
                         usar_cashback=bool(payload.usar_cashback),
                         payment_method=payload.forma_pagamento_detalhe,
                         change_for=str(payload.troco_para) if payload.troco_para is not None else None,
@@ -710,6 +738,11 @@ class CardapioWebAdapter:
                         comanda_id=order_dto.comanda_id,
                         captured=created_comandas,
                     )
+                    if review is not None and listener_attached and not is_newly_created_comanda and comanda is not None:
+                        # A concurrent request won the same key. The service
+                        # already checked its persisted fingerprint.
+                        return _existing_order_response(db, comanda)
+
                     numero_pedido = comanda.numero_pedido if comanda else int(order_dto.sequence)
                     cliente_id = comanda.cliente_id if comanda else (order_dto.customer.customer_id if order_dto.customer else None)
                     payment_intent = None
@@ -810,12 +843,22 @@ class CardapioWebAdapter:
                     raise
                 except (ProductNotFoundError, ProductInactiveError, ProductTenantMismatchError) as err:
                     db.rollback()
+                    if payload.revisao_checkout is not None:
+                        lines = [
+                            {"indice": index, "produto_id": item.produto_id}
+                            for index, item in enumerate(payload.itens)
+                            if item.produto_id == str(err.product_id)
+                        ]
+                        raise HTTPException(409, CheckoutReviewChanged("disponibilidade", lines=lines).detail())
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND,
                         detail=f"Produto '{err.product_id}' não encontrado ou inativo para este estabelecimento.",
                     )
                 except (ModifierNotFoundError, ModifierInactiveError, ModifierGroupMismatchError) as err:
                     db.rollback()
+                    if payload.revisao_checkout is not None:
+                        _log_validation_rejection(request, rest_id, modalidade, err, status_code=409)
+                        raise HTTPException(409, CheckoutReviewChanged("opcoes").detail())
                     _log_validation_rejection(request, rest_id, modalidade, err, status_code=404)
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND,
@@ -823,6 +866,9 @@ class CardapioWebAdapter:
                     )
                 except MinimumOrderAmountNotMetError as err:
                     db.rollback()
+                    if review is not None:
+                        _log_validation_rejection(request, rest_id, modalidade, err, status_code=409)
+                        raise HTTPException(409, CheckoutReviewChanged("minimo").detail())
                     _log_validation_rejection(request, rest_id, modalidade, err)
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
@@ -834,6 +880,10 @@ class CardapioWebAdapter:
                         status_code=status.HTTP_409_CONFLICT,
                         detail=str(err),
                     )
+                except CheckoutReviewChanged as err:
+                    db.rollback()
+                    _log_validation_rejection(request, rest_id, modalidade, err, status_code=409)
+                    raise HTTPException(409, err.detail())
                 except CheckoutTotalChangedError as err:
                     db.rollback()
                     raise HTTPException(
@@ -846,6 +896,9 @@ class CardapioWebAdapter:
                     )
                 except (InvalidFulfillmentDetailsError, OrderValidationError) as err:
                     db.rollback()
+                    if payload.revisao_checkout is not None and isinstance(err, (ModifierSelectionLimitError, ProductPriceInvalidError, ProductMenuInactiveError)):
+                        _log_validation_rejection(request, rest_id, modalidade, err, status_code=409)
+                        raise HTTPException(409, CheckoutReviewChanged("itens").detail())
                     _log_validation_rejection(request, rest_id, modalidade, err)
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,

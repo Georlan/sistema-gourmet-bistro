@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 import math
 from typing import Optional, Tuple
+from .checkout_review import CheckoutReview
 from ...domain.orders.types import FulfillmentType, OrderChannel
 from ...domain.orders.errors import (
     EmptyOrderItemsError,
@@ -271,6 +272,7 @@ class CreateOrderCommand:
     # Optional self-declared permission snapshot set only by the web checkout.
     whatsapp_status_opt_in: bool = False
     expected_total_cents: Optional[int] = None
+    checkout_review: CheckoutReview | None = None
 
     def __post_init__(self) -> None:
         if self.restaurant_id <= 0:
