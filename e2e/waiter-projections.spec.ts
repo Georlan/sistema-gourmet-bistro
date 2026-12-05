@@ -29,6 +29,7 @@ type WaiterScenario = {
   emptySession?: boolean;
   singleItem?: boolean;
   occupancyTargets?: boolean;
+  deferSnapshotAfterWrite?: boolean;
   withoutCheck?: boolean;
   withoutLaunchIdentity?: boolean;
   canCloseTable?: boolean;
@@ -105,13 +106,21 @@ async function openWaiterScenario(
       { id: 10, nome: 'Mesa 10', capacidade: 4, status: 'livre' },
       { id: 11, nome: 'Mesa 11', capacidade: 4, status: 'aguardando_pagamento' },
     );
-    checks.push({ ...check, id: 'empty-target-check', mesa_id: 10, itens: [], lancamentos: [] });
+    checks.push(
+      { ...check, id: 'empty-target-check', mesa_id: 10, itens: [], lancamentos: [] },
+      { ...check, id: 'occupied-target-check', mesa_id: 9, itens: [{ ...items[1], id: 'target-item' }] },
+      { ...check, id: 'pickup-target-check', mesa_id: 9, tipo: 'Retirada', itens: [{ ...items[0], id: 'pickup-item' }] },
+    );
   }
   const writes: Write[] = [];
   const unexpectedApiRequests: string[] = [];
   let releasePrint: () => void = () => {};
   const printResponse = scenario.deferPrinting
     ? new Promise<void>(resolve => { releasePrint = resolve; })
+    : Promise.resolve();
+  let releaseSnapshot: () => void = () => {};
+  const snapshotResponse = scenario.deferSnapshotAfterWrite
+    ? new Promise<void>(resolve => { releaseSnapshot = resolve; })
     : Promise.resolve();
   let releaseCancel: () => void = () => {};
   const cancelResponse = scenario.deferCancel
@@ -164,6 +173,7 @@ async function openWaiterScenario(
     if (method === 'GET' && path === '/mesas/') {
       body = tables;
     } else if (method === 'GET' && path === '/comandas/detalhes/todos') {
+      if (writes.length > 0) await snapshotResponse;
       body = checks;
     } else if (method === 'GET' && path === `/comandas/${CHECK_ID}`) {
       body = check;
@@ -302,7 +312,7 @@ async function openWaiterScenario(
   if (!scenario.emptySession) {
     await expect(page.locator('#mesa-card-7')).toContainText(scenario.singleItem ? /R\$\s*112/ : /R\$\s*160/);
   }
-  return {
+  return { releaseSnapshot,
     check,
     writes,
     unexpectedApiRequests,
@@ -750,6 +760,10 @@ for (const movement of ['total', 'parcial', 'mesclar'] as const) {
       await expect(target).toBeEnabled();
     }
     const occupied = page.locator(movement === 'mesclar' ? '#merge-target-mesa-9' : '#transfer-target-mesa-9');
+    await expect(occupied).toContainText('Varanda');
+    await expect(occupied).toContainText('1 item');
+    await expect(occupied).toContainText(/R\$\s*48,00/);
+    await expect(occupied).not.toContainText(/112,00|160,00/);
     await occupied.click();
     await expect(occupied).toContainText('Confirmar?');
     await expect(occupied).toContainText('Ocupada');
@@ -1004,3 +1018,42 @@ test('transferência parcial executa comando único em lote, preserva seleção 
 });
 
 
+
+
+for (const operation of ['cancelamento', 'transferência'] as const) {
+  test(`${operation} confirma o resultado sem aguardar a leitura de reconciliação`, async ({ page }) => {
+    const state = await openWaiterScenario(page, ['preparando', 'pronto'], { deferSnapshotAfterWrite: true });
+    await page.locator('#mesa-card-7').click();
+    try {
+      if (operation === 'cancelamento') {
+        page.once('dialog', dialog => dialog.accept());
+        await page.locator(`#cancel-item-btn-${ITEM_A}`).click();
+      } else {
+        await page.locator('#tab-transferir-btn').click();
+        const target = page.locator('#transfer-target-mesa-8');
+        await target.click();
+        await target.click();
+      }
+      await expect(page.getByTestId('operational-toast-success')).toContainText(
+        operation === 'cancelamento' ? 'Item cancelado.' : 'transferida para a Mesa 8.',
+      );
+    } finally {
+      state.releaseSnapshot();
+    }
+    expect(state.writes).toHaveLength(1);
+  });
+}
+
+test('mudar de transferência para mesclagem exige nova confirmação para o mesmo destino', async ({ page }) => {
+  const state = await openWaiterScenario(page);
+  await page.locator('#mesa-card-7').click();
+  await page.locator('#tab-transferir-btn').click();
+  await page.locator('#transfer-target-mesa-8').click();
+  await expect(page.locator('#transfer-target-mesa-8')).toContainText('Confirmar?');
+  await page.locator('#tab-mesclar-btn').click();
+  const merge = page.locator('#merge-target-mesa-free-8');
+  await expect(merge).not.toContainText('Confirmar?');
+  await merge.click();
+  await expect(merge).toContainText('Confirmar?');
+  expect(state.writes).toEqual([]);
+});

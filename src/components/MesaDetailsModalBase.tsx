@@ -46,7 +46,7 @@ interface MesaDetailsModalProps {
   ) => void;
   onSubmitDraft: (orderType: 'Consumo no Local' | 'Retirada' | 'Entrega') => void;
   otherWaitersServing?: string[];
-  onTransferTable: (targetTableId: number) => void;
+  onTransferTable: (targetTableId: number) => Promise<void>;
   onTransferItem: (itemId: string, targetTableId: number) => boolean | void | Promise<boolean | void>;
   onTransferItems: (itemIds: string[], targetTableId: number) => boolean | void | Promise<boolean | void>;
   onCancelItem: (itemId: string) => void;
@@ -72,7 +72,7 @@ interface MesaDetailsModalProps {
     quantidadeAdicional?: number,
   ) => boolean | void | Promise<boolean | void>;
   isSubmitting?: boolean;
-  onMergeTables?: (sourceTableId: number, targetTableId: number) => void;
+  onMergeTables?: (sourceTableId: number, targetTableId: number) => Promise<void>;
   onUnmergeTable?: (comandaId: string) => void;
 }
 
@@ -134,7 +134,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
   const [selectedOrderToPrint, setSelectedOrderToPrint] = useState<Order | null>(null);
   const [confirmTransferTo, setConfirmTransferTo] = useState<number | null>(null);
   const [selectedItemsForTransfer, setSelectedItemsForTransfer] = useState<string[]>([]);
-  const [isTransferringItems, setIsTransferringItems] = useState<boolean>(false);
+  const [isMoving, setIsMoving] = useState<boolean>(false);
   const [transferType, setTransferType] = useState<'total' | 'parcial' | 'mesclar'>('total');
   const [printSuccess, setPrintSuccess] = useState<boolean>(false);
   const [isPrintingDirect, setIsPrintingDirect] = useState<boolean>(false);
@@ -166,6 +166,10 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
       setConfirmTransferTo(null);
     }
   }, [activeTab, requestedTab, canEditItems, canTransferTables, canTransferItems]);
+
+  React.useEffect(() => {
+    setConfirmTransferTo(null);
+  }, [activeTab, transferType]);
 
   // Lock background scroll when modal is active
   React.useEffect(() => {
@@ -349,9 +353,12 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
               id="tab-transferir-btn"
               type="button"
               role="tab"
+              disabled={isMoving}
               aria-selected={activeTab === 'transferir'}
               onClick={() => {
+                if (isMoving) return;
                 setActiveTab('transferir');
+                setConfirmTransferTo(null);
                 setTransferType(canTransferTables ? 'total' : 'parcial');
               }}
               className={`flex-1 sm:flex-initial min-h-9 px-3 sm:px-4 py-1.5 text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer uppercase tracking-wider font-sans whitespace-nowrap border ${
@@ -370,8 +377,11 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
               id="tab-mesclar-btn"
               type="button"
               role="tab"
+              disabled={isMoving}
               aria-selected={activeTab === 'mesclar'}
               onClick={() => {
+                if (isMoving) return;
+                setConfirmTransferTo(null);
                 setActiveTab('mesclar');
               }}
               className={`flex-1 sm:flex-initial min-h-9 px-3 sm:px-4 py-1.5 text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer uppercase tracking-wider font-sans whitespace-nowrap border ${
@@ -470,11 +480,11 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
             transferType={transferType}
             selectedItemsForTransfer={selectedItemsForTransfer}
             confirmTransferTo={confirmTransferTo}
-            isTransferringItems={isTransferringItems}
+            isMoving={isMoving}
             setTransferType={setTransferType}
             setSelectedItemsForTransfer={setSelectedItemsForTransfer}
             setConfirmTransferTo={setConfirmTransferTo}
-            setIsTransferringItems={setIsTransferringItems}
+            setIsMoving={setIsMoving}
             onTransferTable={onTransferTable}
             onTransferItems={onTransferItems}
             onMergeTables={onMergeTables}
