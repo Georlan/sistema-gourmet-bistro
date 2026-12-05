@@ -265,6 +265,16 @@ Marguerita - R$ 47,90
     assert db.query(Restaurante).count() == before_count
     db.close()
 
+    # QA conflitante deve falhar antes de reservar tenant ou iniciar trial.
+    conflict = client.post(
+        "/api/provisioning/express",
+        headers={"Authorization": "Bearer scoped-express-secret-token"},
+        json={"structured_text": structured, "qa_lab": True, "defer_trial": False},
+    )
+    assert conflict.status_code == 422
+    with SessionLocal() as db:
+        assert db.query(Restaurante).count() == before_count
+
     # Execução real com qa_lab=True + idempotência
     idem = f"express-{suffix}"
     created = client.post(
@@ -305,6 +315,8 @@ Marguerita - R$ 47,90
         with tenant_session_scope(db, tid):
             admin_user = db.query(Usuario).filter(Usuario.restaurante_id == tid, Usuario.cargo == "admin").one()
             assert admin_user.status == "pendente_ativacao"
+            restaurant = db.query(Restaurante).filter_by(id=tid).one()
+            assert restaurant.account_type == "test"
             qa_rec = get_active_operational_qa_record(db, tid)
             assert qa_rec is not None
     finally:

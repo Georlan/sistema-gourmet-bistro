@@ -4,6 +4,7 @@ test.describe('Provisionamento autônomo /comecar', () => {
   test('cliente cria restaurante em preparação sem Super Admin no modo guiado', async ({ page }) => {
     const capturedBodies: Array<Record<string, unknown>> = [];
     await page.route('**/api/provisioning/public/start', async (route) => {
+      expect(route.request().headers().authorization).toBeUndefined();
       const body = route.request().postDataJSON() as Record<string, unknown>;
       capturedBodies.push(body);
       return route.fulfill({
@@ -111,6 +112,29 @@ test.describe('Provisionamento autônomo /comecar', () => {
     await expect(page.getByText(/Pizzaria Don Romano está pronto para configurar/i)).toBeVisible();
     expect(capturedBodies).toHaveLength(1);
     expect(capturedBodies[0].admin_email).toBe('joao@donromano.com.br');
+  });
+
+  test('cadastro de outra loja usa a sessão atual do proprietário', async ({ page }) => {
+    await page.addInitScript(() => {
+      const token = 'owner-token-77';
+      const user = { id: 'owner-77', nome: 'Dono QA', role: 'admin', restaurante_id: 77 };
+      sessionStorage.setItem('koma_operator_session_caixa', JSON.stringify({
+        token, user, expiresAt: Date.now() + 3_600_000,
+      }));
+      sessionStorage.setItem('koma_caixa_token', token);
+    });
+    await page.route('**/api/provisioning/public/start', (route) => route.fulfill({
+      status: 422,
+      json: { detail: 'Resposta de validação da bancada' },
+    }));
+    await page.goto('/comecar');
+    await page.getByLabel(/Nome do restaurante/i).fill('Segunda loja QA');
+    await page.getByLabel(/Seu nome/i).fill('Dono QA');
+    await page.getByLabel(/E-mail de acesso/i).fill('dono@example.test');
+    await page.getByLabel(/Crie sua senha/i).fill('SenhaApenasParaTeste!');
+    const request = page.waitForRequest('**/api/provisioning/public/start');
+    await page.getByRole('button', { name: /Criar restaurante em preparação/i }).click();
+    expect((await request).headers().authorization).toBe('Bearer owner-token-77');
   });
 
   test('vincular contrato (?vincular=1) preserva o mesmo tenant e chama /api/contracts/self-accept', async ({ page }) => {

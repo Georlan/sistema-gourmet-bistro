@@ -25,7 +25,7 @@ import {
   type ExpressOrderType,
 } from '../domain/expressOnboardingParser';
 import { getTenantPublicMenuUrl } from '../domain/komaHost';
-import { saveOperatorSession } from '../utils/authSession';
+import { getOperatorSession, saveOperatorSession } from '../utils/authSession';
 import './legal.css';
 import './planSubscriptionFlow.css';
 
@@ -211,11 +211,14 @@ export function AutonomousStartPage() {
 
     setIsSubmitting(true);
     try {
+      const session = getOperatorSession('caixa');
+      const isOwner = (session?.user.cargo || session?.user.role) === 'admin';
       const response = await fetch(`${API_BASE_URL}/api/provisioning/public/start`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'X-Idempotency-Key': idempotencyKey,
+          ...(session && isOwner ? { Authorization: `Bearer ${session.token}` } : {}),
         },
         body: JSON.stringify(body),
       });
