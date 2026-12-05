@@ -331,7 +331,7 @@ export function MesaConsumptionPanel({
                   {/* Order Header */}
                   <div className="bg-koma-raised px-3.5 py-2 flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-koma-border gap-2 w-full">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-xs font-bold text-koma-foreground font-sans">{activeRole === 'garcom' ? orderState.displayNumber ? `Pedido ${orderState.displayNumber}` : 'Pedido sem número' : `Lote #${orderState.displayNumber || launchKey.slice(-4)}`}</span>
+                      <span className="text-xs font-bold text-koma-foreground font-sans">{activeRole === 'garcom' ? orderState.displayNumber ? `Pedido ${orderState.displayNumber}` : 'Lançamento' : `Lote #${orderState.displayNumber || launchKey.slice(-4)}`}</span>
                       <span className={activeRole === 'garcom' ? 'text-[10px] text-koma-muted font-sans' : 'text-[10px] bg-koma-panel text-koma-muted px-2 py-0.5 rounded font-bold font-sans'}>
                         {activeRole === 'garcom' ? order.garcomNome : `Garçom: ${order.garcomNome}`}
                       </span>
@@ -357,7 +357,7 @@ export function MesaConsumptionPanel({
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] text-koma-subtle font-mono font-bold">
-                        {formatBackendTime(order.timestamp)}
+                        {formatBackendTime(order.itens.find(item => item.timestamp != null)?.timestamp ?? order.timestamp)}
                       </span>
 
                       {order.mesaOrigemId && onUnmergeTable && (

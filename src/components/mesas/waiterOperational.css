@@ -283,6 +283,10 @@ html[data-koma-text-context="garcom"][data-koma-text-size] {font-size:100%}
 .kw-history-header h2 {flex:1;font-size:18px;font-weight:700;min-width:0}
 .kw-history-body {min-height:0;overflow:auto;flex:1;padding:16px 20px 28px}
 .kw-history-body > p {font-size:13px;color:var(--kw-muted);padding-block:16px}
+.kw-history-filters {display:flex;gap:8px;margin-bottom:8px}
+.kw-history-filters button {min-height:44px;padding-inline:14px;border:1px solid var(--kw-line);border-radius:12px;font-size:14px;font-weight:600;color:var(--kw-ink);background:var(--kw-surface)}
+.kw-history-filters button[aria-pressed="true"] {background:var(--kw-accent);color:var(--kw-accent-ink);border-color:var(--kw-accent)}
+.kw-history-body > .kw-history-period {padding:4px 0 10px}
 .kw-history-date {display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;font-size:13px}
 .kw-history-date input {min-height:44px;background:var(--kw-surface);color:var(--kw-ink);border:1px solid var(--kw-line);border-radius:12px;padding:8px}
 .kw-history-entry {display:grid;grid-template-columns:44px minmax(0,1fr) 18px;align-items:center;gap:12px;min-height:76px;width:100%;text-align:left;border-bottom:1px solid var(--kw-line)}

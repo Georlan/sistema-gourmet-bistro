@@ -1,16 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronRight, X } from 'lucide-react';
 import { API_BASE_URL } from '../../config/api';
-import { formatBackendTime } from '../../utils/dateTime';
+import { formatBackendDateTime } from '../../utils/dateTime';
 
 type Entry = { id: string; pedido: string | null; mesa_id: number; mesa_nome: string; horario: string; itens_count: number };
 type HistoryItem = { id: string; nome: string; preco: number; cliente: string; observacao: string; status: string; modificadores: Array<{ nome: string; preco: number }> };
 type Detail = Entry & { itens: HistoryItem[] };
+type HistoryPeriod = { dia: string; hoje: string; turno_id: number | null; fuso?: string };
+type HistoryPage = HistoryPeriod & { items: Entry[]; next_cursor: string | null };
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Fortaleza' }).format(new Date());
+const formatDay = (value: string) => value.split('-').reverse().join('/');
+const timeLabel = (value: string, period: HistoryPeriod | null) => formatBackendDateTime(value, {
+  timeZone: period?.fuso || 'America/Fortaleza', hour: '2-digit', minute: '2-digit',
+});
+const dayLabel = (value: string, period: HistoryPeriod | null) => formatBackendDateTime(value, {
+  timeZone: period?.fuso || 'America/Fortaleza', day: '2-digit', month: '2-digit',
+});
 const money = (value: number) => value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 export default function WaiterHistoryPanel({ getAuthHeaders, onClose }: { getAuthHeaders: () => Record<string, string>; onClose: () => void }) {
+  const [mode, setMode] = useState<'turno' | 'date'>('turno');
   const [day, setDay] = useState(today);
+  const [period, setPeriod] = useState<HistoryPeriod | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -19,6 +30,7 @@ export default function WaiterHistoryPanel({ getAuthHeaders, onClose }: { getAut
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const hasMorePage = useRef(false);
+  const periodRef = useRef<HistoryPeriod | null>(null);
   const listRequest = useRef<AbortController | null>(null);
   const loadRef = useRef<(after?: string) => Promise<void>>(async () => {});
   const backRef = useRef<HTMLButtonElement>(null);
@@ -31,18 +43,33 @@ export default function WaiterHistoryPanel({ getAuthHeaders, onClose }: { getAut
   }, []);
 
   useEffect(() => {
-    hasMorePage.current = false;setEntries([]);setCursor(null);setSelected(null);setDetail(null);
+    hasMorePage.current = false;periodRef.current = null;setPeriod(null);setEntries([]);setCursor(null);setSelected(null);setDetail(null);
     const load = async (after?: string) => {
       listRequest.current?.abort();const controller = new AbortController();listRequest.current = controller;
       setLoading(true);setError('');
       const timer = setTimeout(() => controller.abort(), 8000);
       try {
-        const params = new URLSearchParams({ dia: day });if (after) params.set('antes', after);
+        const previous = periodRef.current;
+        const params = new URLSearchParams();
+        if (mode === 'date') {
+          params.set('dia', day);
+        } else if (after && previous && previous.turno_id === null) {
+          params.set('dia', previous.dia);
+        } else {
+          params.set('periodo', 'turno');
+          if (after && previous?.turno_id != null) params.set('turno_id', String(previous.turno_id));
+        }
+        if (after) params.set('antes', after);
         const response = await fetch(`${API_BASE_URL}/garcom/historico?${params}`, { headers: getAuthHeaders(), signal: controller.signal });
         if (!response.ok) throw new Error();
-        const data = await response.json();if (controller.signal.aborted) return;
+        const data: HistoryPage = await response.json();
+        if (controller.signal.aborted) return;
+        const changedPeriod = previous && (previous.dia !== data.dia || previous.turno_id !== data.turno_id);
+        if (changedPeriod) hasMorePage.current = false;
+        periodRef.current = data;
+        setPeriod(data);
         setEntries(current => {
-          const rows: Entry[] = [...current, ...data.items];
+          const rows = [...(changedPeriod ? [] : current), ...data.items];
           return [...new Map(rows.map(entry => [entry.id, entry])).values()].sort((a, b) => b.horario.localeCompare(a.horario) || b.id.localeCompare(a.id));
         });
         if (after || !hasMorePage.current) setCursor(data.next_cursor);
@@ -54,10 +81,21 @@ export default function WaiterHistoryPanel({ getAuthHeaders, onClose }: { getAut
       }
     };
     loadRef.current = load;void load();
-    const refresh = () => { void load();setRevision(value => value + 1); };
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const refresh = () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => { void load(); setRevision(value => value + 1); }, 100);
+    };
+    const refreshShift = () => { if (mode === 'turno') refresh(); };
     window.addEventListener('koma_orders_updated', refresh);
-    return () => { listRequest.current?.abort();window.removeEventListener('koma_orders_updated', refresh); };
-  }, [day, getAuthHeaders]);
+    window.addEventListener('koma_cash_updated', refreshShift);
+    return () => {
+      clearTimeout(refreshTimer);
+      listRequest.current?.abort();
+      window.removeEventListener('koma_orders_updated', refresh);
+      window.removeEventListener('koma_cash_updated', refreshShift);
+    };
+  }, [day, mode, getAuthHeaders]);
 
   useEffect(() => {
     if (!selected) { setDetail(null);return; }
@@ -89,10 +127,26 @@ export default function WaiterHistoryPanel({ getAuthHeaders, onClose }: { getAut
         <button className="kw-icon-button" aria-label="Fechar" onClick={onClose}><X size={18} /></button>
       </header>
       <div className="kw-history-body">
-        {!selected && <label className="kw-history-date"><span>{day === today() ? 'Hoje' : 'Data'}</span><input aria-label="Data do histórico" type="date" value={day} max={today()} onChange={event => { if (event.target.value) setDay(event.target.value); }} /></label>}
+        {!selected && <>
+          <div className="kw-history-filters" role="group" aria-label="Período do histórico">
+            <button type="button" aria-pressed={mode === 'turno'} onClick={() => setMode('turno')}>Turno atual</button>
+            <button type="button" aria-pressed={mode === 'date'} onClick={() => {
+              if (mode === 'turno') setDay(period?.hoje || today());
+              setMode('date');
+            }}>Por data</button>
+          </div>
+          {mode === 'date' && <label className="kw-history-date">
+            <span>Data dos pedidos</span>
+            <input aria-label="Data do histórico" type="date" value={day} max={period?.hoje || today()}
+              onChange={event => { if (event.target.value) setDay(event.target.value); }} />
+          </label>}
+          {mode === 'turno' && period && <p className="kw-history-period">
+            {period.turno_id != null ? `Aberto em ${formatDay(period.dia)}` : 'Caixa fechado · Pedidos de hoje'}
+          </p>}
+        </>}
         {error && <p role="alert">{error} <button onClick={() => selected ? setRevision(value => value + 1) : void loadRef.current()}>Tentar novamente</button></p>}
         {selected ? detail ? <div className="kw-history-detail">
-          <div className="kw-history-context"><strong>{detail.mesa_nome}</strong><time>{formatBackendTime(detail.horario)}</time></div>
+          <div className="kw-history-context"><strong>{detail.mesa_nome}</strong><time>{period?.turno_id != null && <>{dayLabel(detail.horario, period)} · </>}{timeLabel(detail.horario, period)}</time></div>
           {detail.itens.map(item => <article key={item.id} className="kw-history-item"><div><strong>{item.nome}</strong><span>{money(item.preco)}</span></div>
             {item.cliente && item.cliente.toLocaleLowerCase('pt-BR') !== 'consumo geral' && <p>{item.cliente}</p>}
             {item.modificadores.length > 0 && <p>{item.modificadores.map(modifier => modifier.nome).join(' · ')}</p>}
@@ -102,10 +156,10 @@ export default function WaiterHistoryPanel({ getAuthHeaders, onClose }: { getAut
           <div className="kw-history-total"><span>Total dos itens ativos</span><strong>{money(detail.itens.filter(item => item.status !== 'cancelado').reduce((sum, item) => sum + item.preco, 0))}</strong></div>
         </div> : !error && <p role="status">Carregando pedido…</p> : <>
           {entries.map(entry => <button id={`history-entry-${entry.id}`} key={entry.id} className="kw-history-entry" onClick={() => { setDetail(null);setSelected(entry.id); }}>
-            <time>{formatBackendTime(entry.horario)}</time><span><strong>{entry.mesa_nome}</strong><span>{entry.pedido ? `Pedido ${entry.pedido}` : 'Pedido sem número'} · {entry.itens_count} {entry.itens_count === 1 ? 'item' : 'itens'}</span></span><ChevronRight size={17} />
+            <time dateTime={entry.horario}>{timeLabel(entry.horario, period)}{period?.turno_id != null && <small className="block">{dayLabel(entry.horario, period)}</small>}</time><span><strong>{entry.mesa_nome}</strong><span>{entry.pedido ? `Pedido ${entry.pedido}` : 'Lançamento'} · {entry.itens_count} {entry.itens_count === 1 ? 'item' : 'itens'}</span></span><ChevronRight size={17} />
           </button>)}
           {loading && <p role="status">Carregando histórico…</p>}
-          {!loading && !error && entries.length === 0 && <p>Nenhum pedido seu nesta data.</p>}
+          {!loading && !error && entries.length === 0 && <p>{mode === 'turno' && period?.turno_id != null ? 'Nenhum pedido seu neste turno.' : 'Nenhum pedido seu nesta data.'}</p>}
           {cursor && <button className="kw-history-more" disabled={loading} onClick={() => void loadRef.current(cursor)}>Ver mais</button>}
         </>}
       </div>
