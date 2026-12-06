@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
+import { mockCashierBackend, seedCashierSession, commands } from './fixtures/cashier';
 
 async function openNewOrder(page: Parameters<typeof mockCashierBackend>[0]) {
   await mockCashierBackend(page);
@@ -599,4 +599,53 @@ test('PDV checkout dock respects 360/768/1024 layouts and a short mobile viewpor
       await page.screenshot({ path: testInfo.outputPath('light-mobile-cart-360.png') });
     }
   }
+});
+
+for (const failure of ['network', 'http'] as const) {
+  test(`PDV recupera o carrinho visível e a intenção idempotente após falha ${failure}`, async ({ page }) => {
+    await openNewOrder(page);
+    const bodies: Array<Record<string, unknown>> = [];
+    await page.route('**/cardapio/modificadores/venda-direta', async route => {
+      bodies.push(route.request().postDataJSON());
+      if (bodies.length === 1) return failure === 'network' ? route.abort('failed') : route.fulfill({ status: 503, json: { detail: 'Falha controlada de venda' } });
+      return route.fulfill({ status: 201, json: { ...commands[0], id: 'qa-pdv-recovery', mesa_id: null, tipo: 'Retirada', identificador: 'Balcão', numero_pedido: 9001, delivery_status: 'producao' } });
+    });
+    await page.getByRole('button', { name: 'Adicionar Risoto da casa rapidamente', exact: true }).click();
+    if ((page.viewportSize()?.width ?? 1366) < 1280) await page.getByRole('button', { name: 'Carrinho (1)' }).click();
+    const panel = page.locator('#pdv-order-panel');
+    await panel.locator('.cashier-pdv-cart__notes summary').click();
+    await panel.getByRole('textbox', { name: 'Observação de Risoto da casa' }).fill('Rascunho preservado na queda');
+    await panel.locator('#pdv-submit-btn').click();
+    await expect(page.getByText(failure === 'network' ? 'A rede falhou. O carrinho foi restaurado para você tentar novamente.' : 'Erro ao registrar venda: Falha controlada de venda', { exact: true })).toBeVisible();
+    await expect(panel).toBeVisible();
+    await expect(panel.getByTestId('cashier-pdv-cart-line')).toContainText('Risoto da casa');
+    await expect(panel.getByTestId('cashier-pdv-cart-line')).toContainText('Rascunho preservado na queda');
+    expect(bodies).toHaveLength(1);
+    await panel.locator('#pdv-submit-btn').click();
+    await expect(page.locator('.orders-board')).toBeVisible();
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toEqual(bodies[0]);
+  });
+}
+
+test('PDV não toma a navegação escolhida em outra área enquanto aguarda falha', async ({ page }) => {
+  await openNewOrder(page);
+  let release: () => void = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/cardapio/modificadores/venda-direta', async route => {
+    await held;
+    await route.fulfill({ status: 503, json: { detail: 'Falha tardia controlada' } });
+  });
+  try {
+    await page.getByRole('button', { name: 'Adicionar Risoto da casa rapidamente', exact: true }).click();
+    if ((page.viewportSize()?.width ?? 1366) < 1280) await page.getByRole('button', { name: 'Carrinho (1)' }).click();
+    await page.locator('#pdv-submit-btn').click();
+    await expect(page.locator('.orders-board')).toBeVisible();
+    if (!await page.locator('.cashier-sidebar:visible').isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
+    await page.locator('.cashier-sidebar:visible').getByRole('button', { name: /^Configurações$/ }).click();
+    release();
+    await expect(page.getByText('Erro ao registrar venda: Falha tardia controlada', { exact: true })).toBeVisible();
+    await expect(page.locator('.cashier-topbar h2')).toHaveText('Configurações');
+    await expect(page.locator('#pdv-order-panel')).toHaveCount(0);
+  } finally { release(); }
 });
