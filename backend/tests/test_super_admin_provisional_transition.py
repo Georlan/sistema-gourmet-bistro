@@ -166,6 +166,18 @@ def test_provisional_onboarding_blocks_commercial_operations_and_transitions_cle
     assert data["trial"]["status"] == "pending_setup"
     assert data["trial"]["startedAt"] is None
 
+    # O provisionamento abre homologação interna automaticamente; sem token, o público continua bloqueado.
+    with SessionLocal() as db:
+        assert is_provisional_preparation(db, test_tenant_id, allow_qa=True) is False
+        assert is_provisional_preparation(db, test_tenant_id, allow_qa=False) is True
+
+    close_initial_qa = client.post(
+        f"/api/super-admin/onboarding/restaurantes/{test_tenant_id}/operational-qa",
+        headers=admin_headers,
+        json={"action": "end", "reason": "Isolar o cenário de preparação sem janela de homologação ativa."},
+    )
+    assert close_initial_qa.status_code == 200, close_initial_qa.text
+
     # 2. Verificar estado no banco
     with SessionLocal() as db:
         # Confirmar ausência de trial e de SaaSSubscription
