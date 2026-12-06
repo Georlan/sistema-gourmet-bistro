@@ -120,6 +120,11 @@ type SubscriptionDetailResponse = {
     totalAmount: string;
     dueAt: DatePair;
     paidAt: DatePair;
+    operatorStatus?: string | null;
+    operatorNextStep?: string | null;
+    refundState?: string | null;
+    hasConflict?: boolean;
+    refundedTotal?: string | null;
   }>;
   auditLogs: Array<{
     id: number;
@@ -1324,8 +1329,18 @@ export function SuperAdminSubscriptionManagerModal({
                             </span>
                           </td>
                           <td className="p-2">
-                            {inv.status}
-                            {inv.providerStatus ? ` (${inv.providerStatus})` : ''}
+                            <span className="font-semibold">
+                              {inv.operatorStatus || inv.status}
+                            </span>
+                            <span className="block text-[11px] text-koma-muted">
+                              {inv.status}
+                              {inv.providerStatus ? ` (${inv.providerStatus})` : ''}
+                            </span>
+                            {inv.operatorNextStep && (
+                              <span className="block text-[11px] text-koma-muted max-w-xs">
+                                {inv.operatorNextStep}
+                              </span>
+                            )}
                           </td>
                           <td className="p-2">{fmtDate(inv.dueAt)}</td>
                           <td className="p-2 text-right font-semibold">{formatCurrency(Number(inv.totalAmount))}</td>

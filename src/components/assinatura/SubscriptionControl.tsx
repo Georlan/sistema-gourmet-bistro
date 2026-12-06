@@ -13,8 +13,17 @@ type CurrentInvoice = {
   externalReference?: string | null;
   paymentMethodType?: string | null;
   amount: string;
+  grossAmount?: string | null;
+  providerFeeAmount?: string | null;
+  netAmount?: string | null;
   dueAt?: string | null;
   paidAt?: string | null;
+  operatorStatus?: string | null;
+  operatorNextStep?: string | null;
+  refundState?: string | null;
+  hasConflict?: boolean;
+  conflictReason?: string | null;
+  refundedTotal?: string | null;
 };
 
 type Subscription = {
@@ -390,12 +399,31 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         </p>
       )}
 
+      {currentInv && (currentInv.operatorStatus === 'divergência' || currentInv.operatorStatus === 'estorno em andamento') && (
+        <div
+          role={currentInv.operatorStatus === 'divergência' ? 'alert' : 'status'}
+          data-testid="subscription-invoice-operator-state"
+          className={`rounded-xl border p-3 text-xs ${
+            currentInv.operatorStatus === 'divergência'
+              ? 'border-rose-500/40 bg-rose-500/10'
+              : 'border-amber-500/40 bg-amber-500/10'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong className="uppercase tracking-wider">{currentInv.operatorStatus}</strong>
+            <span className="text-[11px] text-koma-muted">Competência {currentInv.period}</span>
+          </div>
+          {currentInv.operatorNextStep && <p className="mt-1">{currentInv.operatorNextStep}</p>}
+        </div>
+      )}
+
       {currentInv && currentInv.status === 'open' && !charge && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
           <span>
+            <strong className="uppercase mr-1.5">{currentInv.operatorStatus || 'pendente'}</strong>
             Fatura {currentInv.period} em aberto ({brl(currentInv.amount)})
             {currentInv.dueAt ? ` com vencimento em ${brtDate(currentInv.dueAt)}` : ''}.
-            Clique em <strong>Ver ou pagar cobrança</strong> para exibir o QR Code / Pix Copia e Cola.
+            {' '}{currentInv.operatorNextStep || 'Clique em Ver ou pagar cobrança para exibir o QR Code / Pix Copia e Cola.'}
           </span>
           {currentInv.hostedInvoiceUrl && (
             <a href={currentInv.hostedInvoiceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold underline">
@@ -424,8 +452,10 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs">
           <span className="inline-flex items-center gap-1.5 font-semibold">
             <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-            Fatura {currentInv.period} quitada ({brl(currentInv.amount)})
+            <span className="uppercase">{currentInv.operatorStatus || 'pago'}</span>
+            {' · '}Fatura {currentInv.period} quitada ({brl(currentInv.amount)})
             {currentInv.paidAt ? ` em ${brtDate(currentInv.paidAt)}` : ''}.
+            {currentInv.operatorNextStep ? ` ${currentInv.operatorNextStep}` : ''}
           </span>
           {currentInv.hostedInvoiceUrl && (
             <a href={currentInv.hostedInvoiceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline">
