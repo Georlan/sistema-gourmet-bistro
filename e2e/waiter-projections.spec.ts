@@ -194,6 +194,7 @@ async function openWaiterScenario(
               : [
                   { lancamento_id: LAUNCH_A, pedido_id: displayNumbers[0], sequencia: sequences[0] },
                   { lancamento_id: LAUNCH_B, pedido_id: displayNumbers[1], sequencia: sequences[1] },
+                  ...(check.itens.some(item => item.lancamento_id === 'new-launch') ? [{ lancamento_id: 'new-launch', pedido_id: '24-C', sequencia: 3 }] : []),
                 ]
           ),
         }],
@@ -1125,4 +1126,25 @@ test('evento próprio não apaga a reconciliação já pendente de outro operado
   await page.locator(`#cancel-item-btn-${ITEM_A}`).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar item', exact: true }).click();
   await expect.poll(() => state.reads.filter(path => path === '/comandas/detalhes/todos').length - before).toBe(2);
+});
+
+
+test('identidade da mesa não relê famílias por status, mas inclui lançamento novo na mesma comanda', async ({ page }) => {
+  const state = await openWaiterScenario(page);
+  await page.locator('#mesa-card-7').click();
+  await expect(page.getByText('Pedido 24-A', { exact: true })).toBeVisible();
+  const familyReads = () => state.reads.filter(path => path === '/atendimentos/mesas/7').length;
+  const initial = familyReads();
+  for (const status of ['pronto', 'entregue', 'preparando'] as const) {
+    state.check.itens[0].status = status;
+    const reads = state.reads.filter(path => path === '/comandas/detalhes/todos').length;
+    state.sendEvent({ event: 'tables_updated' });
+    await expect.poll(() => state.reads.filter(path => path === '/comandas/detalhes/todos').length).toBe(reads + 1);
+    await page.waitForTimeout(150);
+    expect(familyReads()).toBe(initial);
+  }
+  state.check.itens.push({ ...state.check.itens[0], id: 'new-item', lancamento_id: 'new-launch' });
+  state.sendEvent({ event: 'tables_updated' });
+  await expect.poll(familyReads).toBe(initial + 1);
+  await expect(page.getByText('Pedido 24-C', { exact: true })).toBeVisible();
 });
