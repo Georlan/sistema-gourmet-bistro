@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react';
 import { PAYMENT_LABELS, type PaymentMethod } from '../../../cardapio/paymentMethods';
 import { Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CreditCard, MapPin, Package, Plus, Search, ShoppingCart, Tag, Truck, UserRound, UtensilsCrossed, X } from 'lucide-react';
 import { FeatureErrorBoundary } from '../../shared/FeatureErrorBoundary';
@@ -40,6 +40,9 @@ import { TABLE_STATE_GLYPH, TableStatusMark } from '../../shared/TableStatusMark
 import { KomaWaiterGlyph } from '../../shared/KomaWaiterGlyphs';
 
 type ProductWithModifiers = Product & { grupos_modificadores?: CatalogModifierGroup[] };
+
+const PDV_PRODUCT_BATCH_SIZE = 40;
+const PDV_PRODUCT_REVEAL_DISTANCE = 160;
 
 const modifierGroupsFor = (product: Product | null) =>
   product ? ((product as ProductWithModifiers).grupos_modificadores || []) : [];
@@ -145,6 +148,48 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
   const [configModifierIds, setConfigModifierIds] = useState<string[]>([]);
   const [addedNotice, setAddedNotice] = useState<{ productId: string; name: string; token: number; edited: boolean } | null>(null);
   const addNoticeSequence = useRef(0);
+
+  // Search and category matching still use the complete catalog. Only mount
+  // cards the operator has reached, without replacing already rendered rows.
+  const catalogViewKey = JSON.stringify([pdvSelectedCategory, pdvSearch]);
+  const [productWindow, setProductWindow] = useState({ key: catalogViewKey, limit: PDV_PRODUCT_BATCH_SIZE });
+  const productLimit = productWindow.key === catalogViewKey ? productWindow.limit : PDV_PRODUCT_BATCH_SIZE;
+  if (productWindow.key !== catalogViewKey) {
+    setProductWindow({ key: catalogViewKey, limit: PDV_PRODUCT_BATCH_SIZE });
+  }
+  const productsScrollRef = useRef<HTMLDivElement>(null);
+  const productsGridRef = useRef<HTMLDivElement>(null);
+  const showMoreProductsRef = useRef<HTMLButtonElement>(null);
+  const focusNextProductRef = useRef<number | null>(null);
+  const hasMoreProducts = pdvSelectedCategory !== '__ofertas__' && productLimit < filteredProducts.length;
+  const previousCatalogViewRef = useRef(catalogViewKey);
+
+  useLayoutEffect(() => {
+    if (previousCatalogViewRef.current !== catalogViewKey) {
+      previousCatalogViewRef.current = catalogViewKey;
+      focusNextProductRef.current = null;
+      if (productsScrollRef.current) productsScrollRef.current.scrollTop = 0;
+    }
+    const focusIndex = focusNextProductRef.current;
+    if (focusIndex === null) return;
+    focusNextProductRef.current = null;
+    productsGridRef.current?.children[focusIndex]?.querySelector('button')?.focus();
+  }, [catalogViewKey, productLimit]);
+
+  const revealMoreProducts = (focusNext: boolean) => {
+    if (!hasMoreProducts) return;
+    if (focusNext) focusNextProductRef.current = productLimit;
+    setProductWindow({ key: catalogViewKey, limit: productLimit + PDV_PRODUCT_BATCH_SIZE });
+  };
+
+  const handleProductsScroll = (event: UIEvent<HTMLDivElement>) => {
+    if (!hasMoreProducts || showMoreProductsRef.current === document.activeElement) return;
+    const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
+    if (scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= PDV_PRODUCT_REVEAL_DISTANCE) {
+      revealMoreProducts(false);
+    }
+  };
+
 
   useEffect(() => {
     if (!addedNotice) return;
@@ -553,7 +598,11 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
                 </div>
               </div>
 
-              <div className={"cashier-pdv-product-scroll flex-1 min-h-0 overflow-y-auto pr-1 overscroll-contain"}>
+              <div
+                ref={productsScrollRef}
+                onScroll={handleProductsScroll}
+                className="cashier-pdv-product-scroll flex-1 min-h-0 overflow-y-auto pr-1 overscroll-contain"
+              >
                 {showOffersStrip && (
                   <div className="mb-3 space-y-2" data-testid="pdv-active-offers">
                     <div className="flex items-center justify-between">
@@ -612,10 +661,8 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
                   </div>
                 )}
                 {pdvSelectedCategory === '__ofertas__' ? null : filteredProducts.length > 0 ? (
-                  <div
-                    className="cashier-pdv-product-grid"
-                  >
-                    {filteredProducts.map((product) => (
+                  <div ref={productsGridRef} className="cashier-pdv-product-grid">
+                    {filteredProducts.slice(0, productLimit).map((product) => (
                       <CashierPdvProductCard
                         key={product.id}
                         product={product}
@@ -643,6 +690,22 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
                           ? 'Cadastre ou ative itens na área Cardápio.'
                           : 'Os itens aparecerão aqui em instantes.'}
                     </span>
+                  </div>
+                )}
+
+                {hasMoreProducts && (
+                  <div className="flex flex-wrap items-center justify-center gap-x-3 px-2 py-2">
+                    <span className="text-xs text-koma-muted tabular-nums">
+                      {productLimit} de {filteredProducts.length} produtos
+                    </span>
+                    <button
+                      ref={showMoreProductsRef}
+                      type="button"
+                      onClick={() => revealMoreProducts(true)}
+                      className="min-h-11 rounded-lg px-3 text-xs font-semibold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-koma-accent"
+                    >
+                      Mostrar mais produtos
+                    </button>
                   </div>
                 )}
 
