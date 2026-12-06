@@ -40,7 +40,8 @@ def _cleanup(db):
 
     for tid in (TENANT_FOUNDER, TENANT_PREP, TENANT_QA_TEST):
         db.query(SignupNotification).filter(
-            (SignupNotification.id.like(f"contract-offer-{tid}%"))
+            (SignupNotification.id.like(f"contract-offer-{tid}:%"))
+            | (SignupNotification.id.like(f"contract-offer-{tid}-%"))
             | (SignupNotification.id.like(f"qa-owner-{tid}%"))
         ).delete(synchronize_session=False)
         db.query(SuperAdminAuditLog).filter(SuperAdminAuditLog.restaurante_id == tid).delete(synchronize_session=False)
@@ -333,7 +334,10 @@ def test_auto_email_reminders_and_asaas_failure_recovery(monkeypatch):
     assert res_send.json()["offerStatus"] == "invite_queued"
 
     with SessionLocal() as db:
-        n = db.query(SignupNotification).filter(SignupNotification.id.like(f"contract-offer-{TENANT_PREP}%")).first()
+        n = db.query(SignupNotification).filter(
+            (SignupNotification.id.like(f"contract-offer-{TENANT_PREP}:%"))
+            | (SignupNotification.id.like(f"contract-offer-{TENANT_PREP}-%"))
+        ).first()
         assert n is not None
         n.status = "sent"
         n.next_attempt_at = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=26)

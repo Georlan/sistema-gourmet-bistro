@@ -1,3 +1,4 @@
+import { useActionDialog } from './components/shared/useActionDialog';
 import { isLocalKdsReadyEvent } from './components/caixa/kitchen/confirmKdsBatch';
 /**
  * @license
@@ -20,6 +21,7 @@ import { capturePendingDeepLink, readRequestedDeepLink } from './utils/deepLinkS
 import { useOperationalCatalog } from './components/app/data/useOperationalCatalog';
 import {
   cancelOperationalItem,
+  isLocalItemCancellationEvent,
   closeOperationalComandas,
   transferOperationalItems,
   updateOperationalItemDetails,
@@ -301,8 +303,9 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     [getAuthHeaders, isAuthenticated, activeWaiterId],
   );
 
+  const pairingDialog = useActionDialog(operationalScopeKey);
   const pairingInProgress = useDesktopPrintPairing(isAuthenticated && portal === 'caixa', operationalScopeKey,
-    activeRestaurantId, hasInternalSupportSessionContext);
+    activeRestaurantId, hasInternalSupportSessionContext, pairingDialog);
 
   const entryDeepLink = useRef(readRequestedDeepLink(window.location.search, window.location.pathname));
 
@@ -944,6 +947,16 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
               if (!isLocalKdsReadyEvent(data.detail?.client_request_id)) {
                 scheduleRealtimeRefresh({ orders: true, salonOnly: true });
               }
+            } else if (detailType === 'item_cancelled' && data.detail?.comanda_id) {
+              // The command owns its authoritative reconciliation, even when WS beats ACK.
+              // Other operators and legacy events still refresh normally. Do not overwrite
+              // an already pending orders flag from a concurrent external mutation.
+              scheduleRealtimeRefresh({
+                ...(!isLocalItemCancellationEvent(data.detail?.client_request_id) ? { orders: true } : {}),
+                tables: true,
+                summary: true,
+                payments: true,
+              });
             } else {
               // Compatibilidade com eventos legados e demais mutações de mesa.
               scheduleRealtimeRefresh({
@@ -1801,6 +1814,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     return (
       <div className={`min-h-screen w-full bg-koma-page text-koma-foreground flex flex-col font-sans ${fontSize === 'grande' ? 'font-large' : fontSize === 'gigante' ? 'font-huge' : ''}`}>
         <SupportSessionBanner />
+        {pairingDialog.dialog}
         <OperationalSnapshotLoading error={fetchError} />
       </div>
     );
@@ -1810,6 +1824,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     return (
       <div className={`w-full min-h-dvh bg-koma-page text-koma-foreground flex flex-col font-sans ${fontSize === 'grande' ? 'font-large' : fontSize === 'gigante' ? 'font-huge' : ''}`}>
         <SupportSessionBanner />
+        {pairingDialog.dialog}
         <React.Suspense fallback={<CashierLoading />}>
         <AttendantQuickOrderPanel
           apiBaseUrl={API_BASE_URL}
@@ -1833,6 +1848,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     return (
       <div className={`management-shell w-full bg-koma-page text-koma-foreground flex flex-col font-sans ${fontSize === 'grande' ? 'font-large' : fontSize === 'gigante' ? 'font-huge' : ''}`}>
         <SupportSessionBanner />
+        {pairingDialog.dialog}
         {pairingInProgress && (
           <p role="status" className="bg-koma-panel px-4 py-2 text-sm font-semibold">
             Computador pareado. Mantenha esta aba aberta enquanto o KÔMA verifica a impressora e o principal.

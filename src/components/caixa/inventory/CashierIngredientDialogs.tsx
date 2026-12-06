@@ -1,6 +1,7 @@
 
 import { X } from 'lucide-react';
 import MoneyInput from '../../MoneyInput';
+import type { CashierNotice } from '../cashierContracts';
 import type { useCashierIngredientEditor } from './useCashierIngredientEditor';
 type BoundaryProps = Pick<
   ReturnType<typeof useCashierIngredientEditor>,
@@ -20,7 +21,7 @@ type BoundaryProps = Pick<
   | 'showEditInsumoModal'
   | 'selectedInsumo'
   | 'setShowEditInsumoModal'
->;
+> & { showToast: CashierNotice };
 
 /** Ingredient form views controlled by useCashierIngredientEditor. */
 export function CashierIngredientDialogs({
@@ -40,6 +41,7 @@ export function CashierIngredientDialogs({
   showEditInsumoModal,
   selectedInsumo,
   setShowEditInsumoModal,
+  showToast,
 }: BoundaryProps) {
   return (
     <>
@@ -62,17 +64,20 @@ export function CashierIngredientDialogs({
               <button
                 type="button"
                 onClick={() => setShowNewInsumoModal(false)}
-                className={"p-1 text-koma-subtle hover:text-koma-foreground transition-colors cursor-pointer border border-transparent"}
+                aria-label="Fechar cadastro de ingrediente"
+                style={{ minWidth: 44, minHeight: 44 }}
+                className={"inline-flex min-h-11 min-w-11 items-center justify-center p-1 text-koma-subtle hover:text-koma-foreground transition-colors cursor-pointer border border-transparent"}
               >
                 <X size={16} />
               </button>
             </div>
 
             <form
+              onInvalidCapture={(event) => { event.preventDefault(); showToast('Revise os campos obrigatórios e os valores do ingrediente.', 'error'); }}
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!insumoFormNome.trim() || !insumoFormUnidade.trim()) {
-                  alert('Preencha os campos obrigatórios!');
+                  showToast('Informe o nome e a unidade do ingrediente.', 'error');
                   return;
                 }
                 await handleSaveInsumo(true);
@@ -195,17 +200,20 @@ export function CashierIngredientDialogs({
               <button
                 type="button"
                 onClick={() => setShowEditInsumoModal(false)}
-                className={"p-1 text-koma-subtle hover:text-koma-foreground transition-colors cursor-pointer border border-transparent"}
+                aria-label="Fechar edição de ingrediente"
+                style={{ minWidth: 44, minHeight: 44 }}
+                className={"inline-flex min-h-11 min-w-11 items-center justify-center p-1 text-koma-subtle hover:text-koma-foreground transition-colors cursor-pointer border border-transparent"}
               >
                 <X size={16} />
               </button>
             </div>
 
             <form
+              onInvalidCapture={(event) => { event.preventDefault(); showToast('Revise os campos obrigatórios e os valores do ingrediente.', 'error'); }}
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!insumoFormNome.trim() || !insumoFormUnidade.trim()) {
-                  alert('Preencha os campos obrigatórios!');
+                  showToast('Informe o nome e a unidade do ingrediente.', 'error');
                   return;
                 }
                 await handleSaveInsumo(false);

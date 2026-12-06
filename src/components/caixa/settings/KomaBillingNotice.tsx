@@ -71,7 +71,7 @@ export function billingNoticeTitle(billing: Billing): string {
     return 'Cobrança da assinatura aguardando pagamento';
   }
   if (billing.contract_acceptance_pending) {
-    return 'Contrato comercial aguardando aceite';
+    return 'Seu contrato está disponível.';
   }
   return 'Sua fatura KÔMA está próxima do vencimento';
 }
@@ -98,7 +98,7 @@ export function billingNoticeDescription(billing: Billing): string {
     : '';
 
   if (billing.contract_acceptance_pending && !['due_soon', 'overdue', 'restricted'].includes(billing.status)) {
-    return `${planPrefix}Revise as condições e confirme o aceite diretamente em Meu Plano.`;
+    return `${planPrefix}Revise suas condições comerciais e aceite para começar a operar.`;
   }
 
   if (billing.last_trial_day && billing.status !== 'restricted') {
@@ -268,7 +268,7 @@ export function KomaBillingNotice({
               : billing.status === 'overdue' || billing.status === 'restricted'
                 ? 'Regularizar assinatura'
                 : billing.contract_acceptance_pending
-                  ? 'Revisar e aceitar contrato'
+                  ? 'Revisar contrato'
                   : 'Ir para Meu Plano'}
           </button>
         </div>

@@ -34,6 +34,7 @@ from .saas_asaas_billing import (
     _cycle_billing_type,
     _resolve_auto_billing_payer,
     advance_paid_period_preserving_anchor,
+    derive_invoice_operator_state,
     ensure_asaas_invoice_charge,
     is_subscription_eligible_for_auto_billing,
     parse_asaas_subscription_reference,
@@ -167,12 +168,22 @@ def _snapshot_subscription(
     }
 
 
-def _serialize_invoice(invoice: DirectPixFeeInvoice) -> dict[str, Any]:
+def _serialize_invoice(
+    invoice: DirectPixFeeInvoice,
+    *,
+    price_conflict: str | None = None,
+    has_disputed_webhook: bool = False,
+) -> dict[str, Any]:
     payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
     total = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(
         Decimal("0.01")
     )
     refunded_at = payload.get("refundedAt")
+    op_state = derive_invoice_operator_state(
+        invoice,
+        price_conflict=price_conflict,
+        has_disputed_webhook=has_disputed_webhook,
+    )
     return {
         "id": invoice.id,
         "period": invoice.period,
@@ -198,6 +209,7 @@ def _serialize_invoice(invoice: DirectPixFeeInvoice) -> dict[str, Any]:
         "confirmedAt": _format_date_pair(invoice.confirmed_at),
         "refundedAt": refunded_at,
         "createdAt": _format_date_pair(invoice.created_at),
+        **op_state,
     }
 
 
@@ -356,7 +368,7 @@ def get_restaurant_subscription_detail(
             "reason": worker_reason,
             "meta": safe_worker_meta,
         },
-        "invoices": [_serialize_invoice(inv) for inv in invoices],
+        "invoices": [_serialize_invoice(inv, price_conflict=price_conflict) for inv in invoices],
         "auditLogs": [
             {
                 "id": row.id,
@@ -1012,7 +1024,7 @@ def cancel_unpaid_restaurant_invoice(
                     409,
                     "Cobrança já confirmada/recebida no Asaas; execute conciliação em vez de cancelar.",
                 )
-            if remote_status != "DELETED":
+            if remote_status != "DELETED" and not bool(remote.get("deleted")):
                 try:
                     asaas.cancel_payment(pid)
                 except SaasAsaasError as exc:

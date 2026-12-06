@@ -1,3 +1,4 @@
+import type { ActionDecision } from '../shared/useActionDialog';
 type Agent = {
   agent_id: string;
   is_primary?: boolean;
@@ -32,13 +33,14 @@ export function readyReplacement(agent: Agent) {
   return windowsAgent(agent) && agent.online && agent.diagnostics_fresh && agent.printer_ready && !agent.pending_command;
 }
 
-export function confirmComputerReplacement(source: string, target: string, pending: number) {
-  return window.confirm(
+export function confirmComputerReplacement(source: string, target: string, pending: number, ask: ActionDecision) {
+  return ask(
     `Substituir ${source} por ${target} como principal?\n\n`
     + 'Confirme que o agente antigo está parado, que a fila do Windows antigo foi conferida '
     + 'e que nenhuma outra rota ou impressora depende dele.\n\n'
     + `Há ${pending} via(s) pendente(s). Confira com a cozinha quais já saíram. `
     + 'Confirmar revoga o vínculo antigo e libera a fila para o novo computador. Cancelar mantém os dois vínculos.',
+    'Substituir computador principal?', 'Substituir principal',
   );
 }
 
@@ -67,7 +69,7 @@ export async function transferComputerPrimary(api: string, headers: Record<strin
 // The installed worker starts after the local pairing listener has acknowledged the credential.
 // Only this installation's canonical ID can be offered as the replacement.
 export async function finishWindowsPairing(api: string, headers: Record<string, string>, tenant: number,
-  target: string, currentSession: () => boolean): Promise<string> {
+  target: string, currentSession: () => boolean, ask: ActionDecision): Promise<string> {
   const read = async (): Promise<Monitor> => {
     const response = await fetch(`${api}/api/print-agents/monitor?limit=1`, {
       headers, cache: 'no-store', signal: AbortSignal.timeout(8_000),
@@ -94,7 +96,7 @@ export async function finishWindowsPairing(api: string, headers: Record<string, 
       if (!paired) return checkMaintenance;
       if (paired.printer_diagnostics?.platform && !windowsAgent(paired)) return additional;
       if (!readyReplacement(paired)) continue;
-      if (!confirmComputerReplacement(source, target, monitor.summary.pending)) return additional;
+      if (!await confirmComputerReplacement(source, target, monitor.summary.pending, ask)) return additional;
       if (!currentSession()) return '';
       let feedback = uncertain;
       try {

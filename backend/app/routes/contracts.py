@@ -1109,6 +1109,7 @@ def accept_contract_invite(
             subscription_status = sync_result["subscription_status"]
             asaas_sync_pending = sync_result["asaas_sync_pending"]
             provider_customer_id = sync_result["provider_customer_id"]
+            payer_synced = bool(provider_customer_id) and not asaas_sync_pending
 
             from ..services.restaurant_provisioning import (
                 QA_OPERATION_END,
@@ -1226,7 +1227,7 @@ def accept_contract_invite(
                 "billingCycle": invite.billing_cycle,
                 "subscriptionStatus": subscription_status,
                 "paymentRequired": str(subscription_status or "").lower() == "past_due",
-                "payerSynced": True,
+                "payerSynced": payer_synced,
                 "asaasSyncPending": asaas_sync_pending,
                 "providerCustomerId": provider_customer_id,
                 "qaEnded": qa_ended,

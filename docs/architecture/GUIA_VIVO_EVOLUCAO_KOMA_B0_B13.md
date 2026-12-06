@@ -901,3 +901,23 @@ Jornadas locais concluíram Mesa50, Balcão111, Retirada107 e Delivery112, com c
 Um novo defeito de mensagem foi reproduzido no Galaxy: dinheiro100 para saldo82 anunciava recebimento parcial100 apesar de registrar82 corretamente. O [PR1729](https://github.com/Georlan/sistema-gourmet-bistro/pull/1729) corrigiu somente o rótulo; reteste físico saldo35/dinheiro100/troco65 passou com envio/ledger35. Regressão red/green mobile/desktop, lint, unitários, build e46E2E corroboram a mudança; frontend1ce1a0ac publicado e smokeGET/OPTIONS aprovado.
 
 A orientação vigente prioriza ciclos curtos de erro→correção→teste→saída para revisão externa. Impressões QA foram pausadas após reconfirmar o mesmo Galaxy por USB. Turno completo, PWA instalada, uma mão, conferências restantes e equipamentos ausentes continuam com critérios próprios. **RT02–RT05 preservados; Etapa5 aberta e Etapa6 não liberada.**
+
+### Refinamento operacional de 06/12/2026 — confirmação de cancelamento
+
+A [continuação 02](../engineering/homologacao-fisica-etapa-5/REFINAMENTO-02-CONFIRMACAO.md) substitui a confirmação nativa de cancelamento por decisão visual do KÔMA, com foco contido e desistência sem mutação. O reteste local usou Galaxy USB e KDS desktop com cargos distintos. Leituras repetidas após cancelar foram reproduzidas e continuam como alvo separado; este ajuste não declara ganho de latência nem homologa outros avisos. Nenhum novo ID HF aprovado, RT02–RT05 preservados e Etapa 6 bloqueada.
+
+### Refinamento operacional de 06/12/2026 — reconciliação do cancelamento
+
+A [continuação 03](../engineering/homologacao-fisica-etapa-5/REFINAMENTO-03-RECONCILIACAO.md) correlaciona o comando e seu evento sem timers/polling adicionais. Em duas campanhas físicas n=30, GETs completos passaram de 60 para 30; KDS desktop refletiu todos os cancelamentos e o último item continuou protegido. Eventos alheios/legados e atualizações financeiras permanecem. As 60 leituras de família restantes no reteste são uma pendência distinta. Latência e CPU não recebem alegação causal. Nenhum novo HF aprovado e Etapa 6 permanece bloqueada.
+
+### Refinamento operacional de 06/12/2026 — identidade da mesa
+
+A [continuação 04](../engineering/homologacao-fisica-etapa-5/REFINAMENTO-04-IDENTIDADE.md) mantém a fonte de números persistidos, mas invalida por composição de Comandas/Lançamentos em vez da referência de `orders`. No Galaxy com KDS desktop, outros 30 cancelamentos tiveram 30 GETs de pedidos e zero leituras de família; novo Pedido 113-C na mesa aberta exigiu uma leitura e apareceu nos dois terminais. Não infere números nem elimina a fonte original. CPU/React e demais avisos continuam pendentes; sem novo HF aprovado ou liberação da Etapa 6.
+
+### Refinamento operacional de 06/12/2026 — avisos de ingredientes
+
+A [continuação 05](../engineering/homologacao-fisica-etapa-5/REFINAMENTO-05-AVISOS-ESTOQUE.md) migra nove alertas para a apresentação existente do Caixa, mantém validação/rascunhos e dá nomes acessíveis e alvo44×44 aos fechamentos desse fluxo. No Galaxy, cadastro e ajuste real de2kg concluíram sem popup; erro422 estruturado controlado manteve formulário e quantidade. Outras38 chamadas nativas e destinos de avisos permanecem pendentes. Não homologa teclado Android, uma mão ou produção. A matriz segue10 aprovações funcionais de bancada e18 pendências; Etapa6 bloqueada.
+
+### Saída02 — fechamento dos quatro ciclos de refinamento
+
+A [saída02](../engineering/homologacao-fisica-etapa-5/SAIDA-02-REFINAMENTO-OPERACIONAL.md) reúne os PRs1732/1733/1734/1736, integrados e publicados, suas validações locais e os limites. Os [estados públicos observados](../engineering/homologacao-fisica-etapa-5/PUBLICACAO-CICLOS-REFINAMENTO-02.json) distinguem fonte, frontend, backend e bancada física. O destino de aviso de pedido foi exercitado no Galaxy a partir do Estoque, sem escrita; isso não homologa entrega de push. A [inspeção dos destinos](../engineering/homologacao-fisica-etapa-5/DESTINOS-AVISOS-INSPECAO.md) e a [issue1737](https://github.com/Georlan/sistema-gourmet-bistro/issues/1737) mantêm38 chamadas nativas e CTAs não examinados como pendências.90 cancelamentos adicionais e as métricas anteriores foram preservados.10 HF aprovados de bancada,18 pendentes, RT02–RT05 separados e Etapa6 bloqueada.

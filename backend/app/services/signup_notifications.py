@@ -302,7 +302,8 @@ def process_contract_offer_reminders(db, *, now: dt.datetime | None = None) -> d
         base_notice = (
             db.query(SignupNotification)
             .filter(
-                SignupNotification.id.like(f"contract-offer-{rest.id}%:contract-offer%:email"),
+                (SignupNotification.id.like(f"contract-offer-{rest.id}:%"))
+                | (SignupNotification.id.like(f"contract-offer-{rest.id}-%")),
                 SignupNotification.status == "sent",
             )
             .order_by(SignupNotification.next_attempt_at.asc())
