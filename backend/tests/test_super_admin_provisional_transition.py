@@ -226,14 +226,14 @@ def test_provisional_onboarding_blocks_commercial_operations_and_transitions_cle
     # 3. Operação comercial DEVE estar impedida durante a preparação
     tenant_headers = _tenant_admin_headers(test_tenant_id, user_id=data["admin"]["id"])
 
-    # 3a. Tentativa de abrir turno de caixa no salão deve retornar 403
+    # 3a. O Caixa não pode reabrir uma janela explicitamente encerrada.
     res_caixa = client.post(
         "/caixa/turno/abrir",
         headers=tenant_headers,
         json={"saldo_inicial": 100.0},
     )
-    assert res_caixa.status_code == 403, res_caixa.text
-    assert "preparação" in res_caixa.json()["detail"].lower()
+    assert res_caixa.status_code == 409, res_caixa.text
+    assert res_caixa.json()["detail"] == "A homologação deste restaurante foi encerrada."
 
     # 3b. Tentativa de fazer pedido público no cardápio deve retornar 403
     order_payload = {
@@ -312,7 +312,8 @@ def test_provisional_onboarding_blocks_commercial_operations_and_transitions_cle
         headers=tenant_headers,
         json={"saldo_inicial": 100.0},
     )
-    assert res_after_qa.status_code == 403
+    assert res_after_qa.status_code == 409, res_after_qa.text
+    assert res_after_qa.json()["detail"] == "A homologação deste restaurante foi encerrada."
 
     # 4. Simular formalização legítima: criação de aceite contratual real via API
     res_accept = client.post(
