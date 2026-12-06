@@ -41,6 +41,8 @@ type WaiterScenario = {
   printFails?: boolean;
   deferCancel?: boolean;
   cancelFails?: boolean;
+  cancelEvent?: 'before-ack' | 'after-ack';
+  concurrentCancelEvent?: boolean;
   deferBatchTransfer?: boolean;
   batchTransferFails?: boolean | number | 'network';
   deferEdit?: boolean;
@@ -135,6 +137,9 @@ async function openWaiterScenario(
     ? new Promise<void>(resolve => { releaseEdit = resolve; })
     : Promise.resolve();
   const mutableScenario = { ...scenario };
+  const reads: string[] = [];
+  let socketRoute: WebSocketRoute;
+  let cancellationRequestId: string | undefined;
 
   await page.clock.setFixedTime(NOW);
   await page.addInitScript((identity) => {
@@ -148,6 +153,7 @@ async function openWaiterScenario(
   // The operational socket is fully mocked, never connected to a backend.
   // Keeping it open also avoids timing-dependent fallback polling in this UI fixture.
   await page.routeWebSocket(/\/ws\//, socket => {
+    socketRoute = socket;
     if (scenario.socketHandler) scenario.socketHandler(socket);
     else socket.onMessage(() => {});
   });
@@ -167,6 +173,7 @@ async function openWaiterScenario(
 
     const path = url.pathname;
     const method = request.method();
+    if (method === 'GET') reads.push(path);
     let responseStatus = 200;
     let body: unknown;
 
@@ -285,6 +292,7 @@ async function openWaiterScenario(
       body = { ok: true };
     } else if (method === 'PUT' && [ITEM_A, ITEM_B].some(id => path === `/comandas/itens/${id}/cancelar`)) {
       const targetId = path.includes(ITEM_A) ? ITEM_A : ITEM_B;
+      cancellationRequestId = request.postData() ? request.postDataJSON().client_request_id : undefined;
       writes.push({ method, path, status: 'cancelado', tableId: null });
       await cancelResponse;
       if (scenario.cancelFails) {
@@ -293,6 +301,8 @@ async function openWaiterScenario(
       } else {
         check.itens = check.itens.filter(item => item.id !== targetId);
         body = { id: targetId, status: 'cancelado' };
+        if (scenario.concurrentCancelEvent) socketRoute.send(JSON.stringify({ event: 'tables_updated', detail: { type: 'item_cancelled', comanda_id: CHECK_ID, client_request_id: 'concurrent-operator' } }));
+        if (scenario.cancelEvent === 'before-ack') socketRoute.send(JSON.stringify({ event: 'tables_updated', detail: { type: 'item_cancelled', comanda_id: CHECK_ID, client_request_id: cancellationRequestId } }));
       }
     } else {
       unexpectedApiRequests.push(`${method} ${path}${url.search}`);
@@ -305,6 +315,7 @@ async function openWaiterScenario(
     }
 
     await route.fulfill({ status: responseStatus, contentType: 'application/json', body: JSON.stringify(body) });
+    if (scenario.cancelEvent === 'after-ack' && method === 'PUT' && path.endsWith('/cancelar') && responseStatus === 200) socketRoute.send(JSON.stringify({ event: 'tables_updated', detail: { type: 'item_cancelled', comanda_id: CHECK_ID, client_request_id: cancellationRequestId } }));
   });
 
   await page.goto('/?view=garcom');
@@ -312,7 +323,7 @@ async function openWaiterScenario(
   if (!scenario.emptySession) {
     await expect(page.locator('#mesa-card-7')).toContainText(scenario.singleItem ? /R\$\s*112/ : /R\$\s*160/);
   }
-  return { releaseSnapshot,
+  return { reads, sendEvent: (event: unknown) => socketRoute.send(JSON.stringify(event)), releaseSnapshot,
     check,
     writes,
     unexpectedApiRequests,
@@ -1083,4 +1094,35 @@ test('cancelamento usa confirmação do KÔMA, mantém o item ao desistir e rest
   await expect(opener).toBeFocused();
   expect(state.writes).toEqual([]);
   expect(nativeDialogs).toBe(0);
+});
+
+
+for (const timing of ['before-ack', 'after-ack'] as const) {
+  test(`cancelamento reconcilia uma vez com evento próprio ${timing} e mantém eventos de outro operador`, async ({ page }) => {
+    const state = await openWaiterScenario(page, ['preparando', 'pronto'], { cancelEvent: timing });
+    await page.locator('#mesa-card-7').click();
+    await expect(page.getByText('Prato da primeira rodada', { exact: true })).toBeVisible();
+    const before = state.reads.filter(path => path === '/comandas/detalhes/todos').length;
+    await page.locator(`#cancel-item-btn-${ITEM_A}`).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar item', exact: true }).click();
+    await expect(page.getByText('Prato da primeira rodada', { exact: true })).toHaveCount(0);
+    await page.waitForTimeout(350);
+    expect(state.reads.filter(path => path === '/comandas/detalhes/todos').length - before).toBe(1);
+    const after = state.reads.filter(path => path === '/comandas/detalhes/todos').length;
+    state.sendEvent({ event: 'tables_updated', detail: { type: 'item_cancelled', comanda_id: CHECK_ID, client_request_id: 'another-operator' } });
+    await expect.poll(() => state.reads.filter(path => path === '/comandas/detalhes/todos').length).toBe(after + 1);
+    state.sendEvent({ event: 'tables_updated' });
+    await expect.poll(() => state.reads.filter(path => path === '/comandas/detalhes/todos').length).toBe(after + 2);
+  });
+}
+
+
+test('evento próprio não apaga a reconciliação já pendente de outro operador', async ({ page }) => {
+  const state = await openWaiterScenario(page, ['preparando', 'pronto'], { cancelEvent: 'before-ack', concurrentCancelEvent: true });
+  await page.locator('#mesa-card-7').click();
+  await expect(page.getByText('Prato da primeira rodada', { exact: true })).toBeVisible();
+  const before = state.reads.filter(path => path === '/comandas/detalhes/todos').length;
+  await page.locator(`#cancel-item-btn-${ITEM_A}`).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar item', exact: true }).click();
+  await expect.poll(() => state.reads.filter(path => path === '/comandas/detalhes/todos').length - before).toBe(2);
 });

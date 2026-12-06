@@ -20,6 +20,7 @@ import { capturePendingDeepLink, readRequestedDeepLink } from './utils/deepLinkS
 import { useOperationalCatalog } from './components/app/data/useOperationalCatalog';
 import {
   cancelOperationalItem,
+  isLocalItemCancellationEvent,
   closeOperationalComandas,
   transferOperationalItems,
   updateOperationalItemDetails,
@@ -944,6 +945,16 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
               if (!isLocalKdsReadyEvent(data.detail?.client_request_id)) {
                 scheduleRealtimeRefresh({ orders: true, salonOnly: true });
               }
+            } else if (detailType === 'item_cancelled' && data.detail?.comanda_id) {
+              // The command owns its authoritative reconciliation, even when WS beats ACK.
+              // Other operators and legacy events still refresh normally. Do not overwrite
+              // an already pending orders flag from a concurrent external mutation.
+              scheduleRealtimeRefresh({
+                ...(!isLocalItemCancellationEvent(data.detail?.client_request_id) ? { orders: true } : {}),
+                tables: true,
+                summary: true,
+                payments: true,
+              });
             } else {
               // Compatibilidade com eventos legados e demais mutações de mesa.
               scheduleRealtimeRefresh({

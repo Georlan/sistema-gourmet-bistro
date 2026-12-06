@@ -905,3 +905,7 @@ A orientação vigente prioriza ciclos curtos de erro→correção→teste→sa�
 ### Refinamento operacional de 06/12/2026 — confirmação de cancelamento
 
 A [continuação 02](../engineering/homologacao-fisica-etapa-5/REFINAMENTO-02-CONFIRMACAO.md) substitui a confirmação nativa de cancelamento por decisão visual do KÔMA, com foco contido e desistência sem mutação. O reteste local usou Galaxy USB e KDS desktop com cargos distintos. Leituras repetidas após cancelar foram reproduzidas e continuam como alvo separado; este ajuste não declara ganho de latência nem homologa outros avisos. Nenhum novo ID HF aprovado, RT02–RT05 preservados e Etapa 6 bloqueada.
+
+### Refinamento operacional de 06/12/2026 — reconciliação do cancelamento
+
+A [continuação 03](../engineering/homologacao-fisica-etapa-5/REFINAMENTO-03-RECONCILIACAO.md) correlaciona o comando e seu evento sem timers/polling adicionais. Em duas campanhas físicas n=30, GETs completos passaram de 60 para 30; KDS desktop refletiu todos os cancelamentos e o último item continuou protegido. Eventos alheios/legados e atualizações financeiras permanecem. As 60 leituras de família restantes no reteste são uma pendência distinta. Latência e CPU não recebem alegação causal. Nenhum novo HF aprovado e Etapa 6 permanece bloqueada.
