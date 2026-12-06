@@ -135,6 +135,7 @@ export function OnlineOrderCustomerBlocks({
           </div>
         </div>
         <button
+          style={{ minWidth: 44, minHeight: 44 }}
           type="button"
           onClick={() => void load()}
           disabled={loading}
@@ -206,6 +207,7 @@ export function OnlineOrderCustomerBlocks({
                       disabled={releasingId === block.id}
                       className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition disabled:opacity-50"
                       style={{
+                        minWidth: 44, minHeight: 44,
                         background: 'var(--koma-success-bg)',
                         borderColor: 'var(--koma-success-border)',
                         color: 'var(--koma-success-text)',
