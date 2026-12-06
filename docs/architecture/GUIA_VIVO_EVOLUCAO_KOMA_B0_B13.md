@@ -901,3 +901,7 @@ Jornadas locais concluíram Mesa50, Balcão111, Retirada107 e Delivery112, com c
 Um novo defeito de mensagem foi reproduzido no Galaxy: dinheiro100 para saldo82 anunciava recebimento parcial100 apesar de registrar82 corretamente. O [PR1729](https://github.com/Georlan/sistema-gourmet-bistro/pull/1729) corrigiu somente o rótulo; reteste físico saldo35/dinheiro100/troco65 passou com envio/ledger35. Regressão red/green mobile/desktop, lint, unitários, build e46E2E corroboram a mudança; frontend1ce1a0ac publicado e smokeGET/OPTIONS aprovado.
 
 A orientação vigente prioriza ciclos curtos de erro→correção→teste→saída para revisão externa. Impressões QA foram pausadas após reconfirmar o mesmo Galaxy por USB. Turno completo, PWA instalada, uma mão, conferências restantes e equipamentos ausentes continuam com critérios próprios. **RT02–RT05 preservados; Etapa5 aberta e Etapa6 não liberada.**
+
+### Refinamento operacional de 06/12/2026 — confirmação de cancelamento
+
+A [continuação 02](../engineering/homologacao-fisica-etapa-5/REFINAMENTO-02-CONFIRMACAO.md) substitui a confirmação nativa de cancelamento por decisão visual do KÔMA, com foco contido e desistência sem mutação. O reteste local usou Galaxy USB e KDS desktop com cargos distintos. Leituras repetidas após cancelar foram reproduzidas e continuam como alvo separado; este ajuste não declara ganho de latência nem homologa outros avisos. Nenhum novo ID HF aprovado, RT02–RT05 preservados e Etapa 6 bloqueada.

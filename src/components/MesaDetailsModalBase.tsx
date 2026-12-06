@@ -18,6 +18,7 @@ import type { CatalogCategory } from '../catalog/catalog';
 import { MesaConsumptionPanel } from './mesas/MesaConsumptionPanel';
 import { MesaTransferMergePanel } from './mesas/MesaTransferMergePanel';
 import { MesaPrintDialogs } from './mesas/MesaPrintDialogs';
+import { ActionConfirmationDialog } from './shared/ActionConfirmationDialog';
 
 interface MesaDetailsModalProps {
   table: Table;
@@ -156,6 +157,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
   const [isPrintingDirect, setIsPrintingDirect] = useState<boolean>(false);
   const [directPrintToast, setDirectPrintToast] = useState<string>('');
   const [confirmClear, setConfirmClear] = useState<boolean>(false);
+  const [cancelTarget, setCancelTarget] = useState<Pick<OrderItem, 'id' | 'nome'> | null>(null);
   const [editingItem, setEditingItem] = useState<any>(null);
   const [expandedOrders, setExpandedOrders] = useState<Record<string, boolean>>({});
   const canTransferTables = activeRole !== 'garcom'
@@ -445,7 +447,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
               onDeliverItem={onDeliverItem}
               onServeLaunch={serveLaunch}
               servingLaunches={servingLaunches}
-              onCancelItem={onCancelItem}
+              onCancelItem={setCancelTarget}
               onRepeatItem={canRepeatItems ? handleRepeatItem : undefined}
               repeatProducts={liveProdutos}
               repeatCatalogReady={catalogReady}
@@ -517,6 +519,19 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
           </div>
         )}
       </div>
+
+      {cancelTarget && <ActionConfirmationDialog
+        title="Cancelar item?"
+        confirmLabel="Cancelar item"
+        cancelLabel="Manter item"
+        onCancel={() => setCancelTarget(null)}
+        onConfirm={() => {
+          onCancelItem(cancelTarget.id);
+          setCancelTarget(null);
+        }}
+      >
+        <p>O item <strong className="text-koma-foreground">{cancelTarget.nome}</strong> será cancelado. Os demais itens da comanda serão mantidos.</p>
+      </ActionConfirmationDialog>}
 
       {hasPrinting && <MesaPrintDialogs
         table={table}

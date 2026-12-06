@@ -288,14 +288,8 @@ test('cancelamento no painel de consumo desabilita lixeira no último item ativo
   const multiNodes = elements(MesaConsumptionPanel(multiProps));
   const cancelBtn0 = multiNodes.find(node => node.props.id === 'cancel-item-btn-technical-item-0')!;
   assert.equal(Boolean(cancelBtn0.props.disabled), false);
-  const prevConfirm = globalThis.confirm;
-  globalThis.confirm = () => true;
-  try {
-    cancelBtn0.props.onClick!();
-  } finally {
-    globalThis.confirm = prevConfirm;
-  }
-  assert.deepEqual(multiCalls, ['technical-item-0']);
+  cancelBtn0.props.onClick!();
+  assert.deepEqual(multiCalls, [{ id: 'technical-item-0', nome: 'Prato 0' }]);
 
   const paidOrders: Order[] = orders.map((order, idx) => idx === 0 ? { ...order, valorPago: 20 } : order);
   const paidHtml = renderToStaticMarkup(createElement(MesaConsumptionPanel, consumptionProps({
