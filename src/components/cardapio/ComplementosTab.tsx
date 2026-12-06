@@ -1,3 +1,4 @@
+import { useActionDialog, userMessage } from '../shared/useActionDialog';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, Edit3, Layers, Plus, Search, Trash2, X } from 'lucide-react';
 import clsx from 'clsx';
@@ -53,6 +54,7 @@ export default function ComplementosTab({
   onGroupsChanged,
   marmitariaCadastro = false,
 }: ComplementosTabProps) {
+  const actionDialog = useActionDialog(authHeaders.Authorization);
   const [grupos, setGrupos] = useState<GrupoModificador[]>([]);
   const [categorias, setCategorias] = useState<CategoriaHierarquia[]>([]);
   const [loading, setLoading] = useState(true);
@@ -249,9 +251,10 @@ export default function ComplementosTab({
     setOptionSearch('');
   };
 
-  const handleRemoveOpcao = (idx: number) => {
-    if (opcoes[idx].id && !confirm(`Remover ${opcoes[idx].nome} do cadastro? Os adicionais vinculados também serão removidos. O histórico dos pedidos será preservado.`)) return;
-    setOpcoes((prev) => prev.filter((_, index) => index !== idx));
+  const handleRemoveOpcao = async (idx: number) => {
+    const selected = opcoes[idx];
+    if (selected.id && !await actionDialog.ask(`Remover ${selected.nome} do cadastro? Os adicionais vinculados também serão removidos. O histórico dos pedidos será preservado.`)) return;
+    setOpcoes((prev) => prev.filter((option, index) => selected.id ? option.id !== selected.id : index !== idx));
   };
 
   const handleOpcaoChange = (idx: number, field: keyof OpcaoModificador, value: unknown) => {
@@ -347,7 +350,7 @@ export default function ComplementosTab({
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.detail || 'Erro ao salvar grupo de complementos');
+        throw new Error(userMessage(errorData.detail, 'Erro ao salvar grupo de complementos'));
       }
 
       onShowNotification?.(
@@ -368,7 +371,7 @@ export default function ComplementosTab({
   };
 
   const handleDeleteGrupo = async (id: string) => {
-    if (!confirm('Deseja realmente excluir este grupo de complementos?')) return;
+    if (!await actionDialog.ask('Deseja realmente excluir este grupo de complementos?')) return;
     try {
       const response = await fetch(`${apiBaseUrl}/cardapio/modificadores/grupos/${id}`, {
         method: 'DELETE',
@@ -401,7 +404,7 @@ export default function ComplementosTab({
       const data = await response.json().catch(() => null);
       if (!response.ok || typeof data?.ativo !== 'boolean') {
         if (response.status === 409) await fetchCatalogBindings();
-        throw new Error(data?.detail || 'Não foi possível atualizar a disponibilidade.');
+        throw new Error(userMessage(data?.detail, 'Não foi possível atualizar a disponibilidade.'));
       }
       await fetchCatalogBindings();
       onShowNotification?.(data.ativo ? 'Complemento disponível.' : 'Complemento pausado e oculto do cardápio online.', 'success');
@@ -470,6 +473,7 @@ export default function ComplementosTab({
 
   return (
     <div className="space-y-6">
+      {actionDialog.dialog}
       {marmitariaCadastro && <div className="flex flex-wrap items-center gap-2" aria-label="Modo de edição dos complementos">
         <button
           onClick={() => setDailyMode(true)}
@@ -927,7 +931,7 @@ export default function ComplementosTab({
                           type="button"
                           onClick={() => handleRemoveOpcao(index)}
                           className="grid min-h-10 min-w-10 place-items-center rounded-lg hover:bg-koma-raised"
-                          style={{ color: 'var(--koma-danger-text)' }}
+                          style={{ color: 'var(--koma-danger-text)', minWidth: 44, minHeight: 44 }}
                           aria-label="Remover opção"
                         >
                           <Trash2 className="w-4 h-4" />

@@ -70,8 +70,8 @@ test('catalog search, alphabetical daily choices, add and remove preserve a fail
   const costela = page.getByPlaceholder('Nome da opção (ex: Bacon Crocante)');
   await expect(costela).toHaveCount(1);
   await expect(costela).toHaveValue('Costela cozida');
-  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Remover opção', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button',{name:'Confirmar',exact:true}).click();
   expect(writes).toBe(0);
   await page.getByLabel('Nome da nova opção').fill('Porco cozido');
   await page.getByLabel('Nome da nova opção').press('Enter');

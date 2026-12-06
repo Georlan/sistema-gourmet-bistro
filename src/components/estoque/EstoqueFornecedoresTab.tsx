@@ -54,8 +54,8 @@ export function EstoqueFornecedoresTab({ fornecedores, onCreate, onEdit, onDelet
               <span className="hidden font-mono text-[10px] text-koma-secondary lg:block">{formatCnpj(fornecedor.cnpj)}</span>
               <span className="hidden text-[10px] text-koma-secondary lg:block">{fornecedor.lead_time_dias ?? 3} dias</span>
               <div className="flex items-center justify-end gap-0.5">
-                <button type="button" onClick={() => onEdit(fornecedor)} className="rounded-lg p-2 text-koma-muted hover:bg-koma-raised hover:text-koma-foreground" aria-label={`Editar ${fornecedor.nome_fantasia}`}><Edit3 size={13} /></button>
-                <button type="button" onClick={() => onDelete(fornecedor)} className="rounded-lg p-2 text-rose-600 hover:bg-rose-500/10 dark:text-rose-300" aria-label={`Excluir ${fornecedor.nome_fantasia}`}><Trash2 size={13} /></button>
+                <button type="button" onClick={() => onEdit(fornecedor)} className="rounded-lg p-2 text-koma-muted hover:bg-koma-raised hover:text-koma-foreground" aria-label={`Editar ${fornecedor.nome_fantasia}`} style={{ minWidth: 44, minHeight: 44 }}><Edit3 size={13} /></button>
+                <button type="button" onClick={() => onDelete(fornecedor)} className="rounded-lg p-2 text-rose-600 hover:bg-rose-500/10 dark:text-rose-300" aria-label={`Excluir ${fornecedor.nome_fantasia}`} style={{ minWidth: 44, minHeight: 44 }}><Trash2 size={13} /></button>
               </div>
             </article>
           ))}
