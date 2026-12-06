@@ -1,3 +1,4 @@
+import { useActionDialog } from './shared/useActionDialog';
 import { MesaPrintActions } from './mesas/MesaPrintActions';
 import { findRepeatedDraft, planWaiterRepeat, type RepeatConfiguration } from '../domain/waiterRepeatItem';
 import { WaiterServiceArtwork } from './mesas/WaiterServiceArtwork';
@@ -157,6 +158,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
   const [isPrintingDirect, setIsPrintingDirect] = useState<boolean>(false);
   const [directPrintToast, setDirectPrintToast] = useState<string>('');
   const [confirmClear, setConfirmClear] = useState<boolean>(false);
+  const actionDialog = useActionDialog(table.id);
   const [cancelTarget, setCancelTarget] = useState<Pick<OrderItem, 'id' | 'nome'> | null>(null);
   const [editingItem, setEditingItem] = useState<any>(null);
   const [expandedOrders, setExpandedOrders] = useState<Record<string, boolean>>({});
@@ -246,7 +248,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
       setTimeout(() => setDirectPrintToast(''), 3000);
     } catch (e) {
       console.error(e);
-      alert(apenasValores
+      actionDialog.notify(apenasValores
         ? 'Erro ao enviar impressão de fechamento'
         : 'Erro ao enviar reimpressão da mesa');
     } finally {
@@ -277,7 +279,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
       }, 1500);
     } catch (err) {
       console.error("Error printing receipt:", err);
-      alert(apenasValores ? "Erro ao enviar impressão de fechamento" : "Erro ao enviar reimpressão da mesa");
+      actionDialog.notify(apenasValores ? "Erro ao enviar impressão de fechamento" : "Erro ao enviar reimpressão da mesa");
     }
   };
 
@@ -292,7 +294,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
       }, 1500);
     } catch (err) {
       console.error("Error reprinting kitchen launch:", err);
-      alert("Erro ao enviar reimpressão para a cozinha");
+      actionDialog.notify("Erro ao enviar reimpressão para a cozinha");
     }
   };
 
@@ -520,6 +522,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
         )}
       </div>
 
+      {actionDialog.dialog}
       {cancelTarget && <ActionConfirmationDialog
         title="Cancelar item?"
         confirmLabel="Cancelar item"

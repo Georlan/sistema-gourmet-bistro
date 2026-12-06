@@ -633,11 +633,6 @@ test('extrato completo imprime direto sem abrir modal intermediário', async ({ 
 for (const printKind of ['direta', 'extrato', 'cozinha'] as const) {
   test(`falha de impressão ${printKind} não gera sucesso nem fecha o diálogo ou a conta`, async ({ page }) => {
     const state = await openWaiterScenario(page, ['preparando', 'pronto'], { deferPrinting: true, printFails: true });
-    const alerts: string[] = [];
-    page.on('dialog', async dialog => {
-      alerts.push(dialog.message());
-      await dialog.accept();
-    });
     await page.locator('#mesa-card-7').click();
     if (printKind === 'cozinha') {
       await page.locator('[id^="placed-order-"]').filter({ hasText: 'Prato da segunda rodada' })
@@ -657,9 +652,10 @@ for (const printKind of ['direta', 'extrato', 'cozinha'] as const) {
       : { method: 'POST', path: '/mesas/7/imprimir-recibo', status: null, tableId: '7', valuesOnly: String(printKind === 'direta') });
     await expect(page.getByText(/enviada com sucesso/)).toHaveCount(0);
     state.releasePrint();
-    await expect.poll(() => alerts).toEqual([printKind === 'direta' ? 'Erro ao enviar impressão de fechamento'
-      : printKind === 'extrato' ? 'Erro ao enviar reimpressão da mesa'
-        : 'Erro ao enviar reimpressão para a cozinha']);
+    const notice = page.getByRole('alertdialog', {name:'Aviso do KÔMA'});
+    await expect(notice).toContainText(printKind === 'direta' ? 'Erro ao enviar impressão de fechamento'
+      : printKind === 'extrato' ? 'Erro ao enviar reimpressão da mesa' : 'Erro ao enviar reimpressão para a cozinha');
+    await notice.getByRole('button', {name:'Entendi', exact:true}).click();
     await expect(printButton).toBeVisible();
     await expect(printButton).toBeEnabled();
     await expect(page.getByText(/enviada com sucesso/)).toHaveCount(0);

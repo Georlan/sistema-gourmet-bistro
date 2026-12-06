@@ -1,3 +1,4 @@
+import { userMessage } from '../../shared/useActionDialog';
 import React, { useEffect, useMemo, useState } from 'react';
 import { isCashierTableOrder as isTableCheckoutOrder } from '../../../domain/cashierOrderProjection';
 import type { Order, OrderItem } from '../../../types';
@@ -845,11 +846,11 @@ export function useCheckoutController({
         window.dispatchEvent(new Event('koma_print_monitor_refresh'));
       } else {
         const err = await response.json();
-        alert(`Erro ao imprimir: ${err.detail}`);
+        showToast(userMessage(err.detail, 'Não foi possível enviar o extrato.'), 'error');
       }
     } catch (err) {
       console.error(err);
-      alert('Erro de conexão ao imprimir extrato.');
+      showToast('Erro de conexão ao imprimir extrato.', 'error');
     }
   };
 
@@ -866,11 +867,11 @@ export function useCheckoutController({
         window.dispatchEvent(new Event('koma_print_monitor_refresh'));
       } else {
         const err = await response.json();
-        alert(`Erro ao imprimir: ${err.detail}`);
+        showToast(userMessage(err.detail, 'Não foi possível enviar o extrato.'), 'error');
       }
     } catch (err) {
       console.error(err);
-      alert('Erro de conexão ao imprimir extrato resumido.');
+      showToast('Erro de conexão ao imprimir extrato resumido.', 'error');
     }
   };
 

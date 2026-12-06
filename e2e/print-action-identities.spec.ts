@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+test.beforeEach(async ({page}) => { page.on('dialog', dialog => dialog.dismiss()); });
+
 function makeJob(id: string, label: string, status = 'printed') {
   return {
     id, reference: label, document_type: 'producao', destination: 'COZINHA',
@@ -25,6 +27,14 @@ async function openMonitor(page: Page, options: { failed?: number } = {}) {
   await expect(page.getByText('Pedido #41', { exact: true })).toBeVisible();
 }
 
+async function decide(page: Page, accept = true) {
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toBeVisible();
+  const text = await dialog.innerText();
+  await dialog.getByRole('button', {name: accept ? 'Confirmar' : 'Cancelar', exact: true}).click();
+  return text;
+}
+
 function reprintButton(page: Page, number: string) {
   return page.getByRole('listitem').filter({hasText: `Pedido #${number}`})
     .getByRole('button', {name: 'Reimprimir'});
@@ -32,7 +42,7 @@ function reprintButton(page: Page, number: string) {
 
 test('two different documents and successive same-document actions are not dropped', async ({page}) => {
   await openMonitor(page);
-  page.on('dialog', dialog => dialog.accept());
+
   const requests: {id: string, key: string}[] = [];
   let releaseFirst!: () => void;
   const firstGate = new Promise<void>(resolve => { releaseFirst = resolve; });
@@ -46,10 +56,12 @@ test('two different documents and successive same-document actions are not dropp
 
   try {
     await reprintButton(page, '41').click();
+  await decide(page);
     await expect.poll(() => requests.map(r => r.id)).toEqual(['41']);
     await expect(reprintButton(page, '41')).toBeDisabled();
     await expect(reprintButton(page, '42')).toBeEnabled();
     await reprintButton(page, '42').click();
+  await decide(page);
     await expect.poll(() => requests.map(r => r.id)).toEqual(['41', '42']);
     expect(requests[0].key).toMatch(/^print-/);
     expect(requests[1].key).not.toEqual(requests[0].key);
@@ -58,6 +70,7 @@ test('two different documents and successive same-document actions are not dropp
   }
   await expect(reprintButton(page, '41')).toBeEnabled();
   await reprintButton(page, '41').click();
+  await decide(page);
   await expect.poll(() => requests.map(r => r.id)).toEqual(['41', '42', '41']);
   expect(requests[2].key).not.toEqual(requests[0].key);
 });
@@ -66,15 +79,17 @@ test('retrying an unconfirmed print resends the identical action, not a new copy
   await openMonitor(page);
   const keys: string[] = [];
   const confirmations: string[] = [];
-  page.on('dialog', dialog => { confirmations.push(dialog.message()); return dialog.accept(); });
+
   await page.route('**/api/print-agents/jobs/41/reprint', async route => {
     keys.push(route.request().headers()['idempotency-key']);
     if (keys.length === 1) return route.abort('failed');
     return route.fulfill({json: {status: 'already_requested'}});
   });
   await reprintButton(page, '41').click();
+  confirmations.push(await decide(page));
   await expect(page.getByText(/A resposta do servidor de impressão não chegou/)).toBeVisible();
   await reprintButton(page, '41').click();
+  confirmations.push(await decide(page));
   await expect(page.getByText(/Nenhuma cópia extra foi enviada/)).toBeVisible();
   expect(keys).toHaveLength(2);
   expect(keys[0]).toMatch(/^print-/);
@@ -92,13 +107,11 @@ test('an individual failed job offers a reason and requires paper confirmation b
     requests.push(route.request().postDataJSON());
     return route.fulfill({json: {retried_job_ids: ['43'], ignored_job_ids: []}});
   });
-  page.on('dialog', dialog => {
-    confirmations.push(dialog.message());
-    return confirmations.length === 1 ? dialog.dismiss() : dialog.accept();
-  });
   await retry.click();
+  confirmations.push(await decide(page, false));
   expect(requests).toHaveLength(0);
   await retry.click();
+  confirmations.push(await decide(page));
   await expect(page.getByText('1 impressão voltou para a fila.')).toBeVisible();
   expect(requests).toEqual([{job_ids: ['43']}]);
   expect(confirmations[1]).toMatch(/Confira primeiro se a via saiu no papel/);
@@ -106,7 +119,7 @@ test('an individual failed job offers a reason and requires paper confirmation b
 
 test('two failed jobs can be recovered independently while first request is slow', async ({page}) => {
   await openMonitor(page, {failed: 2});
-  page.on('dialog', dialog => dialog.accept());
+
   const retried: string[][] = [];
   let releaseFirst!: () => void;
   const firstGate = new Promise<void>(resolve => { releaseFirst = resolve; });
@@ -120,10 +133,12 @@ test('two failed jobs can be recovered independently while first request is slow
   const second = page.getByRole('button', {name: 'Tentar novamente: Pedido #44'}).first();
   try {
     await first.click();
+    await decide(page);
     await expect.poll(() => retried).toEqual([['43']]);
     await expect(first).toBeDisabled();
     await expect(second).toBeEnabled();
     await second.click();
+    await decide(page);
     await expect.poll(() => retried).toEqual([['43'], ['44']]);
   } finally {
     releaseFirst();

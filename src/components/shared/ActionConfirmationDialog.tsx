@@ -6,22 +6,25 @@ interface ActionConfirmationDialogProps {
   title: string;
   children: ReactNode;
   confirmLabel: string;
-  cancelLabel: string;
+  cancelLabel?: string;
+  intent?: 'danger' | 'notice';
   onConfirm: () => void;
   onCancel: () => void;
 }
 
 /** A scoped confirmation owned by the initiating flow; no global browser overrides. */
-export function ActionConfirmationDialog({ title, children, confirmLabel, cancelLabel, onConfirm, onCancel }: ActionConfirmationDialogProps) {
+export function ActionConfirmationDialog({ title, children, confirmLabel, cancelLabel, onConfirm, onCancel, intent = 'danger' }: ActionConfirmationDialogProps) {
   const titleId = useId();
   const descriptionId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
   const cancelActionRef = useRef(onCancel);
   cancelActionRef.current = onCancel;
   useEffect(() => {
-    if (!dialogRef.current || !cancelRef.current) return;
-    return containModalFocus(dialogRef.current, () => cancelActionRef.current(), cancelRef.current);
+    const initial = cancelRef.current || confirmRef.current;
+    if (!dialogRef.current || !initial) return;
+    return containModalFocus(dialogRef.current, () => cancelActionRef.current(), initial);
   }, []);
 
   return createPortal(
@@ -33,12 +36,12 @@ export function ActionConfirmationDialog({ title, children, confirmLabel, cancel
           <div id={descriptionId} className="break-words text-sm leading-relaxed text-koma-subtle">{children}</div>
         </div>
         <div className="flex flex-col gap-3 sm:flex-row">
-          <button ref={cancelRef} type="button" onClick={onCancel}
+          {cancelLabel && <button ref={cancelRef} type="button" style={{ minHeight: 44, minWidth: 44 }} onClick={onCancel}
             className="min-h-11 flex-1 rounded-xl border border-koma-border-subtle bg-koma-raised px-4 py-3 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
             {cancelLabel}
-          </button>
-          <button type="button" onClick={onConfirm}
-            className="min-h-11 flex-1 rounded-xl bg-red-700 px-4 py-3 text-sm font-semibold text-white hover:bg-red-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+          </button>}
+          <button ref={confirmRef} type="button" style={{ minHeight: 44, minWidth: 44 }} onClick={onConfirm}
+            className={`min-h-11 flex-1 rounded-xl px-4 py-3 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${intent === 'danger' ? 'bg-red-700 text-white hover:bg-red-800' : 'bg-koma-raised text-koma-foreground border border-koma-border-subtle'}`}>
             {confirmLabel}
           </button>
         </div>
