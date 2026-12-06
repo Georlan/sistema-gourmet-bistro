@@ -943,3 +943,5 @@ foi a correção focal. A rodada de software terminou em 11 HF aprovados em banc
 ### Homologação por lacunas de 06/12
 
 A [Saída 06](../engineering/homologacao-fisica-etapa-5/SAIDA-06-HOMOLOGACAO-POR-LACUNAS.md) documenta **14 HF aprovados em bancada e 14 pendentes/parciais**. HF14 foi fechado com a prova física prévia de HF28 e os recortes restantes na main. A bancada não altera os critérios de campo ou os resíduos RT02–RT05. **Etapa 6 não liberada.**
+
+A [Saída 07](../engineering/homologacao-fisica-etapa-5/SAIDA-07-DEPENDENCIAS-FINAIS.md) confirma WebAPK de QA instalado no Galaxy, sem substituir a instalação operacional. A pré-checagem da virada, as dependências de papel/equipamento e a lacuna de pool/RTT não alteram os 14/28 da matriz de bancada.
