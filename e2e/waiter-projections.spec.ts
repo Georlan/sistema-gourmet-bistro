@@ -835,7 +835,6 @@ test('incidente D8 Burger: único item ativo da comanda exibe lixeira desabilita
 
 test('cancelamento de 1 entre vários itens aguarda confirmação do backend antes de remover o item e protege o último item restante', async ({ page }) => {
   const state = await openWaiterScenario(page, ['preparando', 'pronto'], { deferCancel: true });
-  page.on('dialog', dialog => dialog.accept());
   await page.locator('#mesa-card-7').click();
 
   const cancelBtnA = page.locator(`#cancel-item-btn-${ITEM_A}`);
@@ -845,6 +844,7 @@ test('cancelamento de 1 entre vários itens aguarda confirmação do backend ant
   await expect(page.locator(`#cancel-restriction-note-${ITEM_B}`)).toHaveCount(0);
 
   await cancelBtnA.click();
+  await page.getByRole('alertdialog', { name: 'Cancelar item?' }).getByRole('button', { name: 'Cancelar item', exact: true }).click();
   await expect.poll(() => state.writes).toEqual([
     { method: 'PUT', path: `/comandas/itens/${ITEM_A}/cancelar`, status: 'cancelado', tableId: null },
   ]);
@@ -867,10 +867,10 @@ test('cancelamento de 1 entre vários itens aguarda confirmação do backend ant
 
 test('erro do backend no cancelamento preserva o item visível e exibe toast de erro no App do Garçom', async ({ page }) => {
   const state = await openWaiterScenario(page, ['preparando', 'pronto'], { cancelFails: true });
-  page.on('dialog', dialog => dialog.accept());
   await page.locator('#mesa-card-7').click();
 
   await page.locator(`#cancel-item-btn-${ITEM_A}`).click();
+  await page.getByRole('alertdialog', { name: 'Cancelar item?' }).getByRole('button', { name: 'Cancelar item', exact: true }).click();
   await expect.poll(() => state.writes).toEqual([
     { method: 'PUT', path: `/comandas/itens/${ITEM_A}/cancelar`, status: 'cancelado', tableId: null },
   ]);
@@ -1026,8 +1026,8 @@ for (const operation of ['cancelamento', 'transferência'] as const) {
     await page.locator('#mesa-card-7').click();
     try {
       if (operation === 'cancelamento') {
-        page.once('dialog', dialog => dialog.accept());
         await page.locator(`#cancel-item-btn-${ITEM_A}`).click();
+        await page.getByRole('alertdialog', { name: 'Cancelar item?' }).getByRole('button', { name: 'Cancelar item', exact: true }).click();
       } else {
         await page.locator('#tab-transferir-btn').click();
         const target = page.locator('#transfer-target-mesa-8');
@@ -1056,4 +1056,31 @@ test('mudar de transferência para mesclagem exige nova confirmação para o mes
   await merge.click();
   await expect(merge).toContainText('Confirmar?');
   expect(state.writes).toEqual([]);
+});
+
+
+test('cancelamento usa confirmação do KÔMA, mantém o item ao desistir e restaura foco sem janela nativa', async ({ page }) => {
+  const state = await openWaiterScenario(page);
+  let nativeDialogs = 0;
+  page.on('dialog', async dialog => { nativeDialogs += 1; await dialog.dismiss(); });
+  await page.locator('#mesa-card-7').click();
+  const opener = page.locator(`#cancel-item-btn-${ITEM_A}`);
+  await opener.click();
+  const dialog = page.getByRole('alertdialog', { name: 'Cancelar item?' });
+  await expect(dialog).toContainText('Prato da primeira rodada');
+  const keep = dialog.getByRole('button', { name: 'Manter item', exact: true });
+  await expect(keep).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(dialog.getByRole('button', { name: 'Cancelar item', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(keep).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await opener.click();
+  await keep.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  expect(state.writes).toEqual([]);
+  expect(nativeDialogs).toBe(0);
 });
