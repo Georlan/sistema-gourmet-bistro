@@ -1,3 +1,4 @@
+import { useActionDialog } from '../components/shared/useActionDialog';
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, MessageCircle, RefreshCw } from "lucide-react";
 import { superAdminErrorMessage, superAdminFetch } from "./superAdminApi";
@@ -59,6 +60,7 @@ function optionalDate(value?: string | null) {
 }
 
 export function SuperAdminWhatsAppPanel() {
+  const actionDialog = useActionDialog();
   const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -116,7 +118,7 @@ export function SuperAdminWhatsAppPanel() {
     const current = channel === "operator"
       ? tenant.permissions?.operator_allowed === true
       : tenant.permissions?.customer_allowed === true;
-    if (!window.confirm(`${current ? "Suspender" : "Autorizar"} avisos de ${channel === "operator" ? "comandas" : "clientes"} para ${tenant.restaurant_name}?`)) return;
+    if (!await actionDialog.ask(`${current ? "Suspender" : "Autorizar"} avisos de ${channel === "operator" ? "comandas" : "clientes"} para ${tenant.restaurant_name}?`)) return;
     setBusyId(tenant.restaurant_id);
     setError(null);
     try {
@@ -143,6 +145,7 @@ export function SuperAdminWhatsAppPanel() {
 
   return (
     <section className="space-y-4 rounded-xl border border-koma-border bg-koma-card p-4 sm:p-5" aria-label="Controle central WhatsApp">
+      {actionDialog.dialog}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-base font-bold text-koma-foreground">

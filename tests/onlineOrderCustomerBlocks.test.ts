@@ -23,7 +23,8 @@ test('gestão de bloqueios usa apenas as rotas autenticadas canônicas', () => {
 
 test('liberação exige confirmação e mantém mensagem pública de bloqueio fora do painel', () => {
   const blocks = source('../src/components/caixa/online-menu/OnlineOrderCustomerBlocks.tsx');
-  assert.match(blocks, /window\.confirm/);
+  assert.doesNotMatch(blocks, /window\.confirm/);
+  assert.match(blocks, /await actionDialog\.ask/);
   assert.match(blocks, /Desbloquear/);
   assert.match(blocks, /Bloqueio removido pela operação no painel KÔMA/);
   assert.match(blocks, /Histórico de bloqueios/);

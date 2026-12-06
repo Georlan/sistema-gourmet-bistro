@@ -1,3 +1,4 @@
+import { useActionDialog } from '../components/shared/useActionDialog';
 import { clearGuestCheckoutContact } from "./guestCheckoutSession";
 import { allowCustomerBrowserRestore, blockCustomerBrowserRestore, closeCustomerBrowserSession, customerSignedOutKey, restoreCustomerBrowserSession } from "./customerBrowserSession";
 import PixCopyCode from "./components/PixCopyCode";
@@ -123,6 +124,7 @@ function parseStructuredValue(value: unknown): unknown {
 
 export default function CardapioPage() {
   const [activeBrand, setActiveBrand] = useState<BrandConfig | null>(null);
+  const actionDialog = useActionDialog(activeBrand?.products);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -1284,7 +1286,7 @@ export default function CardapioPage() {
     return () => window.removeEventListener("storage", onStorage);
   }, [activeBrand?.id]);
 
-  const handleRepeatOrder = (order: CustomerHistoryOrder) => {
+  const handleRepeatOrder = async (order: CustomerHistoryOrder) => {
     if (!activeBrand) return;
     if (!orderingEnabled) {
       showNotification(`${orderingMessage} O pedido anterior não foi colocado na sacola.`);
@@ -1297,7 +1299,7 @@ export default function CardapioPage() {
       return;
     }
 
-    if (cart.length > 0 && !window.confirm("Sua sacola atual será substituída pelos itens deste pedido. Continuar?")) {
+    if (cart.length > 0 && !await actionDialog.ask("Sua sacola atual será substituída pelos itens deste pedido. Continuar?")) {
       return;
     }
 
@@ -1427,6 +1429,7 @@ export default function CardapioPage() {
 
   return (
     <div className="min-h-screen overflow-x-clip bg-bg-app font-sans text-text-app" id="app-root-container">
+      {actionDialog.dialog}
       {/* A quantidade/sacola oferecem feedback visual; leitores de tela recebem anúncio sem sobreposição. */}
       <span className="sr-only" aria-live="polite" aria-atomic="true">
         {cartAnnouncement}
