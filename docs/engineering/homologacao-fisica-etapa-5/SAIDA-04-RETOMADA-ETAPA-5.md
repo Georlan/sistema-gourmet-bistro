@@ -17,3 +17,23 @@
 - HF24 continua parcial para rede representativa. HF26 pede campanha maior e perfil causal antes de mexer no PDV. RT02–RT05 não foram adiantados.
 
 Evidência selecionada em `aceitacao-final/`: `balcao-rede-integrado.json`, `timeout-apos-commit-77-recebimento.json`, `mesa-galaxy-lote7.json`, `mesa-galaxy-merge.json`, `transferencia-lote8-pg17.json`, `turnos-reconciliacao-sintetica.json`, `pdv320-galaxy-reteste-focal.json` e `regressao-focal-df46-retomada.log`. Nenhum arquivo de acesso, chave, cookie ou dump está no pacote.
+
+### HF26 — perfil exploratório por fase no Galaxy
+
+Mesmo build `df46f348`, 320 produtos sintéticos, USB. Observação na aba de QA com
+Resource Timing, Long Tasks e contadores CDP do alvo; sem tracing global, screenshots
+ou instrumentação avançada de pintura. Uma amostra medida por condição (mais um aquecimento descartado).
+
+| Cache HTTP | Requisição do catálogo | Fim da resposta → primeiro produto visível | Da navegação → produto visível |
+|---|---:|---:|---:|
+| Desabilitado | 274,9 ms | 2.063,5 ms | 3.241,4 ms |
+| Habilitado e aquecido | 79,0 ms | 1.464,0 ms | 2.511,2 ms |
+
+Na janela após a resposta, contadores do alvo apontaram aproximadamente 651/457 ms de
+script, 281/290 ms de layout e 204/174 ms de recálculo de estilo (sem somá-los ao tempo
+total). O DOM terminou com 9.547 nós nas duas amostras. Essa diferença inclui trabalho
+concomitante e espera por quadros, portanto **não é tempo exclusivo de React nem de pintura**.
+A requisição isolada não explica a maior parte do intervalo até o produto. Como
+`CashierPdvView` monta a lista filtrada inteira, o próximo experimento deve comparar a mesma
+consulta e fixture com um primeiro lote renderizado menor, medindo busca, toque e rolagem.
+Nenhuma mudança de UI, API ou infraestrutura nesta medição. [Método de diagnóstico do Chrome](https://developer.chrome.com/docs/devtools/performance/overview).
