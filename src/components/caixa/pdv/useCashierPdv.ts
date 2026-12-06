@@ -275,6 +275,8 @@ export function useCashierPdv({
   const pdvCartItemCount = pdvCart.reduce((sum, item) => sum + item.quantity, 0);
 
   const authScopeKey = `${apiBaseUrl}:${authHeaders.Authorization || ''}:${authHeaders['X-Restaurant-Id'] || ''}`;
+  const currentNavigationRef = React.useRef({ activeTab, activeSubTab, authScopeKey });
+  currentNavigationRef.current = { activeTab, activeSubTab, authScopeKey };
 
   // Reset defensivo de identificação ao alternar sessão/restaurante
   const previousAuthScopeRef = React.useRef(authScopeKey);
@@ -573,6 +575,17 @@ export function useCashierPdv({
     setActiveSubTab('pedidos');
     showToast(awaitsAcceptance ? 'Registrando em Novos pedidos...' : 'Enviando pedido para a cozinha...', 'info');
 
+    // Pending orders keep the existing optimistic destination. A failed attempt
+    // returns to its restored draft only while the operator is still there;
+    // a later choice of area/session must retain ownership of navigation.
+    const restoreDraftLocation = () => {
+      const current = currentNavigationRef.current;
+      if (current.authScopeKey !== authScopeKey || current.activeTab !== 'operacao'
+        || !['pedidos', 'balcao'].includes(current.activeSubTab)) return;
+      setActiveSubTab('balcao');
+      setBalcaoMobileView('carrinho');
+    };
+
     let optimisticTempId: string | null = null;
     const clearOptimisticOrder = () => {
       if (!optimisticTempId) return;
@@ -736,6 +749,7 @@ export function useCashierPdv({
           }),
         );
         setPdvPaymentMethod(paymentMethod);
+        restoreDraftLocation();
       }
     } catch (err) {
       console.error(err);
@@ -753,6 +767,7 @@ export function useCashierPdv({
         }),
       );
       setPdvPaymentMethod(paymentMethod);
+      restoreDraftLocation();
     } finally {
       isPdvSubmittingRef.current = false;
       setIsLoading(false);
