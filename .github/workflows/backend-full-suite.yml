@@ -4,10 +4,14 @@ on:
   schedule:
     - cron: '15 6 * * *'
   workflow_dispatch:
+  # Exercise changes to this workflow in a synthetic runner before merge.
+  pull_request:
+    paths:
+      - '.github/workflows/backend-full-suite.yml'
 
 concurrency:
   group: backend-full-suite-${{ github.ref_name }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -80,6 +84,33 @@ jobs:
           SECRET_KEY: backend-full-suite-test-only-secret-key
           ENCRYPTION_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
           PYTHONPATH: backend
+        shell: bash
         run: |
-          python -m pytest backend/tests --ignore=backend/tests/test_capacity_scale_stages.py -n auto --dist loadfile -q -ra --durations=15
-          python -m pytest backend/tests/test_capacity_scale_stages.py -q -ra
+          set -o pipefail
+          python -m pytest backend/tests --ignore=backend/tests/test_capacity_scale_stages.py -n auto --dist loadfile -q -ra --durations=15 | tee "$RUNNER_TEMP/koma-backend-full.log"
+          python -m pytest backend/tests/test_capacity_scale_stages.py -q -ra | tee "$RUNNER_TEMP/koma-backend-capacity.log"
+
+      - name: Collect compact pytest failure summary
+        if: failure()
+        shell: bash
+        run: |
+          {
+            printf 'SHA: %s\n' "$GITHUB_SHA"
+            for log in "$RUNNER_TEMP/koma-backend-full.log" "$RUNNER_TEMP/koma-backend-capacity.log"; do
+              [[ -f "$log" ]] || continue
+              printf '\n%s\n' "${log##*/}"
+              # Retain failure node IDs and totals, not test data or traces.
+              awk '/^=+ short test summary info =+$/ { summary=1; print; next }
+                summary && /^(FAILED|ERROR|SKIPPED|XFAIL|XPASS) / { node=$2; sub(/\[.*/, "", node); print $1, node; next }
+                /^=+ .* (passed|failed|errors?|skipped).* in [0-9]/ { print; summary=0 }' "$log"
+            done
+          } > "$RUNNER_TEMP/koma-backend-pytest-summary.txt"
+
+      - name: Attach pytest failure summary
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: backend-full-suite-pytest-summary
+          path: ${{ runner.temp }}/koma-backend-pytest-summary.txt
+          retention-days: 7
+          if-no-files-found: error

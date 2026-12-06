@@ -116,7 +116,9 @@ def test_single_use_contract_invite_links_provisional_tenant_and_blocks_reuse():
     assert res_provision.status_code == 201, res_provision.text
 
     with SessionLocal() as db:
-        assert is_provisional_preparation(db, TEST_TENANT_ID) is True
+        # Automatic QA permits internal testing, not an unauthenticated commercial order.
+        assert is_provisional_preparation(db, TEST_TENANT_ID, allow_qa=True) is False
+        assert is_provisional_preparation(db, TEST_TENANT_ID, allow_qa=False) is True
 
     # Invalid token format fails with 404
     bad_get = client.get("/api/contracts/invite", params={"token": "invalid-token-format-1234"})
@@ -179,7 +181,7 @@ def test_single_use_contract_invite_links_provisional_tenant_and_blocks_reuse():
     assert accepted["protocol"].startswith("KOMA-CTR-")
 
     with SessionLocal() as db:
-        assert is_provisional_preparation(db, TEST_TENANT_ID) is False
+        assert is_provisional_preparation(db, TEST_TENANT_ID, allow_qa=False) is False
         sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == TEST_TENANT_ID).one()
         assert sub.status == "onboarding"
         link = db.query(RestaurantContractAcceptance).filter(
@@ -369,7 +371,16 @@ def test_full_onboarding_test_order_asaas_invite_sync_and_post_trial_unblock(mon
     )
     assert res_provision.status_code == 201, res_provision.text
 
+    # This test exercises the domain guard outside the automatically opened QA window.
+    close_qa = client.post(
+        f"/api/super-admin/onboarding/restaurantes/{TEST_TENANT_ID}/operational-qa",
+        headers=admin_headers,
+        json={"action": "end", "reason": "Validar o bloqueio de pedidos fora da janela de homologação."},
+    )
+    assert close_qa.status_code == 200, close_qa.text
+
     with SessionLocal() as db:
+        assert is_provisional_preparation(db, TEST_TENANT_ID) is True
         rest = db.query(Restaurante).filter(Restaurante.id == TEST_TENANT_ID).one()
         rest.socials = None
         rest.horarios_funcionamento = [{"days": "Seg a Dom", "hours": "18:00 - 23:30"}]
