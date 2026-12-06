@@ -17,20 +17,33 @@ export function ActionConfirmationDialog({ title, children, confirmLabel, cancel
   const titleId = useId();
   const descriptionId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const layerRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
   const cancelActionRef = useRef(onCancel);
   cancelActionRef.current = onCancel;
   useEffect(() => {
     const initial = cancelRef.current || confirmRef.current;
-    if (!dialogRef.current || !initial) return;
-    return containModalFocus(dialogRef.current, () => cancelActionRef.current(), initial);
+    const layer = layerRef.current;
+    if (!dialogRef.current || !initial || !layer) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Native top-layer ownership is necessary above an already modal editor.
+    layer.showModal();
+    const release = containModalFocus(dialogRef.current, () => cancelActionRef.current(), initial);
+    return () => {
+      release();
+      layer.close();
+      if (opener?.isConnected && !opener.closest('[inert]')) opener.focus({ preventScroll: true });
+    };
   }, []);
 
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+    <dialog ref={layerRef} role="presentation"
+      style={{ margin: 0, padding: 0, border: 0, width: '100vw', height: '100dvh', maxWidth: 'none', maxHeight: 'none', background: 'transparent' }}
+      onCancel={event => { event.preventDefault(); cancelActionRef.current(); }}>
+    <div className="fixed inset-0 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
       <div ref={dialogRef} role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId} tabIndex={-1}
-        className="w-full max-w-sm space-y-5 rounded-2xl border border-koma-border-subtle bg-koma-card p-5 text-koma-foreground shadow-2xl">
+        className="w-full max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto space-y-5 rounded-2xl border border-koma-border-subtle bg-koma-card p-5 text-koma-foreground shadow-2xl">
         <div className="space-y-2">
           <h2 id={titleId} className="text-xl font-semibold">{title}</h2>
           <div id={descriptionId} className="break-words text-sm leading-relaxed text-koma-subtle">{children}</div>
@@ -46,6 +59,7 @@ export function ActionConfirmationDialog({ title, children, confirmLabel, cancel
           </button>
         </div>
       </div>
-    </div>, document.body,
+    </div>
+    </dialog>, document.body,
   );
 }

@@ -61,6 +61,7 @@ export function CashierSupplierDialogs({
               <button
                 type="button"
                 onClick={() => setShowNewDistModal(false)}
+                aria-label="Fechar formulário de fornecedor" style={{ minWidth: 44, minHeight: 44 }}
                 className={"p-1 text-koma-subtle hover:text-koma-foreground transition-colors cursor-pointer border border-transparent"}
               >
                 <X size={16} />
@@ -68,10 +69,11 @@ export function CashierSupplierDialogs({
             </div>
 
             <form
+              onInvalidCapture={(event) => { event.preventDefault(); showToast('Revise os campos obrigatórios do fornecedor.', 'error'); }}
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!distFormNomeFantasia.trim()) {
-                  alert('Preencha os campos obrigatórios!');
+                  showToast('Informe o nome do fornecedor.', 'error');
                   return;
                 }
                 await handleSaveDistribuidor(true);
@@ -145,6 +147,7 @@ export function CashierSupplierDialogs({
                 <button
                   type="button"
                   onClick={() => setShowNewDistModal(false)}
+                aria-label="Fechar formulário de fornecedor" style={{ minWidth: 44, minHeight: 44 }}
                   className={"flex-1 py-2 border border-koma-border hover:border-koma-border bg-zinc-955 text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
                 >
                   Cancelar
@@ -179,6 +182,7 @@ export function CashierSupplierDialogs({
               <button
                 type="button"
                 onClick={() => setShowEditDistModal(false)}
+                aria-label="Fechar formulário de fornecedor" style={{ minWidth: 44, minHeight: 44 }}
                 className={"p-1 text-koma-subtle hover:text-koma-foreground transition-colors cursor-pointer border border-transparent"}
               >
                 <X size={16} />
@@ -186,6 +190,7 @@ export function CashierSupplierDialogs({
             </div>
 
             <form
+              onInvalidCapture={(event) => { event.preventDefault(); showToast('Revise os campos obrigatórios do fornecedor.', 'error'); }}
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!distFormNomeFantasia.trim()) {
@@ -260,6 +265,7 @@ export function CashierSupplierDialogs({
                 <button
                   type="button"
                   onClick={() => setShowEditDistModal(false)}
+                aria-label="Fechar formulário de fornecedor" style={{ minWidth: 44, minHeight: 44 }}
                   className={"flex-1 py-2 border border-koma-border hover:border-koma-border bg-zinc-950 text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
                 >
                   Cancelar
