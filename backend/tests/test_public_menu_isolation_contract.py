@@ -41,7 +41,11 @@ def test_public_menu_config_sync_is_tenant_scoped_and_refetches_source_of_truth(
 
     # The endpoint and no-store policy live in the shared tenant-scoped client.
     assert "const payload = await fetchPublicMenu({" in page
-    assert "force: background," in page
+    assert "(background = false, force = background)" in page
+    public_menu_call = page.split("const payload = await fetchPublicMenu({", 1)[1].split("});", 1)[0]
+    assert "identifier," in public_menu_call
+    assert "force," in public_menu_call
+    assert "loadRestaurantData(true, ws?.readyState !== WebSocket.OPEN)" in page
     assert "/api/cardapio-digital/public?" in public_menu_client
     assert "cache: 'no-store'" in public_menu_client
     assert "isNumericIdentifier ? { restaurante_id: cleanIdentifier } : { slug: cleanIdentifier }" in public_menu_client
