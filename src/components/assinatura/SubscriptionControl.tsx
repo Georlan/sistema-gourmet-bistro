@@ -1,7 +1,14 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, ExternalLink, RefreshCw, ShieldAlert } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, ExternalLink, FileText, RefreshCw, ShieldAlert } from 'lucide-react';
 import { API_BASE_URL } from '../../config/api';
 import { getOperatorAccessToken } from '../../utils/authSession';
+import {
+  LEGAL_SOURCE_BLOB_SHA,
+  LEGAL_SOURCE_COMMIT,
+  contractLegalBundle,
+} from '../../legal/legalEvidence';
+import { LEGAL_VERSION } from '../../legal/legalContent';
+import { isValidCpf, taxIdKind } from '../../legal/taxId';
 
 type CurrentInvoice = {
   id: string;
@@ -43,6 +50,26 @@ type Subscription = {
   hasPayerTaxId?: boolean;
   priceConflict?: string | null;
   currentInvoice?: CurrentInvoice | null;
+};
+
+type PendingContractOffer = {
+  required: boolean;
+  plan: string;
+  planLabel: string;
+  billingCycle: 'mensal' | 'anual' | string;
+  expectedAmount: string;
+  isFounder?: boolean;
+  billingDueDay?: number | null;
+  nextDueAt?: string | null;
+  canAccept: boolean;
+  blockedReason?: string | null;
+  prefill?: {
+    restaurantName?: string;
+    contractingPartyName?: string;
+    representativeName?: string;
+    email?: string;
+    phone?: string;
+  };
 };
 
 type ChargePayload = {
@@ -94,6 +121,18 @@ const brtIsoDay = (day?: string | null) => {
 export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   const token = accessToken || getOperatorAccessToken();
   const [subscription, setSubscription] = useState<Subscription | null>(null);
+  const [pendingOffer, setPendingOffer] = useState<PendingContractOffer | null>(null);
+  const [offerOpen, setOfferOpen] = useState(false);
+  const [offerPartyName, setOfferPartyName] = useState('');
+  const [offerTaxId, setOfferTaxId] = useState('');
+  const [offerSameRep, setOfferSameRep] = useState(true);
+  const [offerRepName, setOfferRepName] = useState('');
+  const [offerRepCpf, setOfferRepCpf] = useState('');
+  const [offerEmail, setOfferEmail] = useState('');
+  const [offerPhone, setOfferPhone] = useState('');
+  const [offerPowers, setOfferPowers] = useState(false);
+  const [offerBusy, setOfferBusy] = useState(false);
+  const [offerError, setOfferError] = useState('');
   const [accessPolicy, setAccessPolicy] = useState<AccessPolicy | null>(null);
   const [charge, setCharge] = useState<ChargePayload | null>(null);
   const [chargeBusy, setChargeBusy] = useState(false);
@@ -121,6 +160,14 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
       if (subRes.ok) {
         const data = await subRes.json();
         setSubscription((data?.subscription as Subscription | null) ?? null);
+        const offer = (data?.pendingContractOffer as PendingContractOffer | null) ?? null;
+        setPendingOffer(offer);
+        if (offer?.prefill) {
+          setOfferPartyName(prev => prev || offer.prefill?.contractingPartyName || '');
+          setOfferRepName(prev => prev || offer.prefill?.representativeName || '');
+          setOfferEmail(prev => prev || offer.prefill?.email || '');
+          setOfferPhone(prev => prev || offer.prefill?.phone || '');
+        }
       }
       if (policyRes.ok) {
         setAccessPolicy(await policyRes.json());
@@ -279,16 +326,89 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
     }
   };
 
-  if (!subscription) return null;
+  const legalDocs = useMemo(() => contractLegalBundle(), []);
+  const offerTaxKind = taxIdKind(offerTaxId);
 
-  const setupPending = Boolean(subscription.trialStartsAfterSetup);
-  const isAnnual = ['annual', 'anual'].includes(String(subscription.billingCycle || '').toLowerCase());
-  const isPix = subscription.paymentMethodType === 'pix';
+  useEffect(() => {
+    if (offerTaxKind === 'cpf') setOfferSameRep(true);
+    else if (offerTaxKind === 'cnpj') setOfferSameRep(false);
+  }, [offerTaxKind]);
+
+  const submitSelfContractAccept = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingOffer || !token || offerBusy) return;
+    setOfferError('');
+    if (offerTaxKind === null) {
+      setOfferError('Informe um CPF ou CNPJ válido.');
+      return;
+    }
+    const useSame = offerSameRep && offerTaxKind === 'cpf';
+    const finalRepName = useSame ? offerPartyName.trim() : offerRepName.trim();
+    const finalRepCpf = useSame ? offerTaxId.trim() : offerRepCpf.trim();
+    if (!finalRepName || !isValidCpf(finalRepCpf)) {
+      setOfferError('Informe o nome e o CPF válido do responsável legal.');
+      return;
+    }
+    if (!offerPowers) {
+      setOfferError('Confirme a declaração de poderes e aceite os documentos.');
+      return;
+    }
+    setOfferBusy(true);
+    try {
+      const requestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-0000-4000-8000-000000000000`;
+      const response = await fetch(`${API_BASE_URL}/api/contracts/self-accept`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          request_id: requestId,
+          contracting_party_name: offerPartyName.trim(),
+          contracting_party_tax_id: offerTaxId.trim(),
+          restaurant_name: pendingOffer.prefill?.restaurantName || 'Restaurante',
+          representative_name: finalRepName,
+          representative_tax_id: finalRepCpf,
+          representative_role: 'Proprietário',
+          email: offerEmail.trim(),
+          phone: offerPhone.trim(),
+          plan: pendingOffer.plan,
+          billing_cycle: pendingOffer.billingCycle === 'anual' ? 'anual' : 'mensal',
+          payment_method_type: 'pix',
+          powers_declared: true,
+          legal_version: LEGAL_VERSION,
+          legal_source_commit: LEGAL_SOURCE_COMMIT,
+          legal_source_blob_sha: LEGAL_SOURCE_BLOB_SHA,
+          documents: legalDocs,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(typeof data?.detail === 'string' ? data.detail : 'Não foi possível registrar o aceite.');
+      }
+      setOfferOpen(false);
+      setNotice(data.message || `Contrato aceito (${data.protocol}).`);
+      await loadSubscription();
+      window.dispatchEvent(new CustomEvent('koma:billing-updated'));
+    } catch (err) {
+      setOfferError(err instanceof Error ? err.message : 'Erro ao confirmar aceite contratual.');
+    } finally {
+      setOfferBusy(false);
+    }
+  };
+
+  if (!subscription && !pendingOffer) return null;
+
+  const setupPending = Boolean(subscription?.trialStartsAfterSetup);
+  const isAnnual = ['annual', 'anual'].includes(String(subscription?.billingCycle || pendingOffer?.billingCycle || '').toLowerCase());
+  const isPix = (subscription?.paymentMethodType || 'pix') === 'pix';
   const isAnnualPix = isPix && isAnnual;
   const pixPeriodLabel = isAnnualPix ? 'anuidade' : 'mensalidade';
-  const isCanceled = subscription.status === 'canceled';
+  const isCanceled = subscription?.status === 'canceled';
   const isRestricted = Boolean(accessPolicy?.delinquency?.restricted);
-  const currentInv = subscription.currentInvoice;
+  const currentInv = subscription?.currentInvoice;
   const hostedUrl = charge?.hostedInvoiceUrl || charge?.ticketUrl || currentInv?.hostedInvoiceUrl;
 
   return (
@@ -296,6 +416,104 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
       data-testid="subscription-control-panel"
       className="my-4 rounded-2xl border border-koma-border bg-koma-panel p-5 text-sm text-koma-foreground space-y-4"
     >
+      {pendingOffer?.required && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3" data-testid="pending-contract-offer-card">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <FileText className="h-4 w-4 text-amber-500" />
+                <strong className="text-sm">Contrato comercial aguardando aceite</strong>
+                {pendingOffer.isFounder && (
+                  <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
+                    KÔMA Founders
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-xs text-koma-muted">
+                {pendingOffer.planLabel} · {brl(pendingOffer.expectedAmount)} / {pendingOffer.billingCycle === 'anual' ? 'ano' : 'mês'}
+                {pendingOffer.billingDueDay ? ` · Todo dia ${pendingOffer.billingDueDay}` : ''}
+                {pendingOffer.nextDueAt ? ` · Próximo vencimento: ${brtDate(pendingOffer.nextDueAt)}` : ''}
+              </p>
+              {!pendingOffer.canAccept && pendingOffer.blockedReason && (
+                <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">{pendingOffer.blockedReason}</p>
+              )}
+            </div>
+            {pendingOffer.canAccept && (
+              <button
+                type="button"
+                onClick={() => setOfferOpen(prev => !prev)}
+                className="min-h-10 rounded-xl koma-btn-success px-4 text-xs font-bold uppercase tracking-wider cursor-pointer"
+              >
+                {offerOpen ? 'Fechar revisão' : 'Revisar e aceitar contrato'}
+              </button>
+            )}
+          </div>
+
+          {offerOpen && pendingOffer.canAccept && (
+            <form onSubmit={e => void submitSelfContractAccept(e)} className="space-y-3 border-t border-amber-500/20 pt-3 text-xs">
+              <div className="space-y-1.5">
+                {Object.entries(legalDocs).map(([docKey, doc]) => (
+                  <details key={docKey} className="rounded-lg border border-koma-border bg-koma-page px-3 py-2">
+                    <summary className="cursor-pointer font-semibold flex items-center justify-between">
+                      <span>{doc.title} (v{LEGAL_VERSION})</span>
+                      <span className="text-[10px] text-koma-muted">Ler documento</span>
+                    </summary>
+                    <p className="mt-2 whitespace-pre-line text-[11px] leading-relaxed text-koma-muted max-h-40 overflow-y-auto">
+                      {doc.sections.map(s => `${s.title}\n${s.paragraphs.join('\n')}`).join('\n\n')}
+                    </p>
+                  </details>
+                ))}
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">Nome completo ou Razão Social</span>
+                  <input type="text" required value={offerPartyName} onChange={e => setOfferPartyName(e.target.value)} className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
+                </label>
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">CPF ou CNPJ</span>
+                  <input type="text" required value={offerTaxId} onChange={e => setOfferTaxId(e.target.value)} placeholder="Somente números" className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
+                </label>
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">E-mail</span>
+                  <input type="email" required value={offerEmail} onChange={e => setOfferEmail(e.target.value)} className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
+                </label>
+                <label className="block">
+                  <span className="block text-koma-muted mb-1">WhatsApp</span>
+                  <input type="tel" required value={offerPhone} onChange={e => setOfferPhone(e.target.value)} className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
+                </label>
+              </div>
+              {offerTaxKind === 'cpf' && (
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={offerSameRep} onChange={e => setOfferSameRep(e.target.checked)} />
+                  <span>Sou o(a) próprio(a) responsável legal pelo restaurante</span>
+                </label>
+              )}
+              {(!offerSameRep || offerTaxKind === 'cnpj') && (
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="block text-koma-muted mb-1">Nome do representante legal</span>
+                    <input type="text" required value={offerRepName} onChange={e => setOfferRepName(e.target.value)} className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
+                  </label>
+                  <label className="block">
+                    <span className="block text-koma-muted mb-1">CPF do representante</span>
+                    <input type="text" required value={offerRepCpf} onChange={e => setOfferRepCpf(e.target.value)} className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
+                  </label>
+                </div>
+              )}
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input type="checkbox" checked={offerPowers} onChange={e => setOfferPowers(e.target.checked)} className="mt-0.5" />
+                <span>Declaro ter poderes para representar o restaurante e aceito integralmente os Termos de Uso, Condições Comerciais, DPA e Política de Privacidade.</span>
+              </label>
+              {offerError && <p className="text-rose-500 font-semibold">{offerError}</p>}
+              <button type="submit" disabled={offerBusy} className="min-h-10 rounded-xl koma-btn-success px-4 text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50">
+                {offerBusy ? 'Registrando aceite…' : 'Confirmar aceite contratual'}
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+
+      {subscription && (<>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
@@ -550,6 +768,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         </div>
       ))}
 
+      </>)}
       {errorMsg && <p role="alert" className="text-xs text-rose-500">{errorMsg}</p>}
       {notice && <p role="status" className="text-xs text-emerald-700 dark:text-emerald-300">{notice}</p>}
     </section>

@@ -548,9 +548,28 @@ def read_billing_status(db: Session = Depends(get_db), user: Usuario = Depends(g
         elif latest_invoice.provider_payment_id:
             payment_state = 'pending'
 
+    from ..contract_models import RestaurantContractAcceptance
+    has_contract = (
+        db.query(RestaurantContractAcceptance.id)
+        .filter(RestaurantContractAcceptance.restaurante_id == tenant)
+        .first()
+        is not None
+    )
+    is_legitimate_owner = (
+        role == 'admin'
+        and getattr(user, 'qa_access_expires_at', None) is None
+        and not bool(getattr(user, 'is_support_mode', False))
+    )
+    contract_acceptance_pending = bool(
+        is_legitimate_owner
+        and not has_contract
+        and summary.get('subscription_status') != 'unconfigured'
+    )
+
     return {
         **summary,
         'can_manage_billing': True,
+        'contract_acceptance_pending': contract_acceptance_pending,
         'plan_label': plan_label,
         'expected_amount': expected_amount,
         'is_founder': is_founder,

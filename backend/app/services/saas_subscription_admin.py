@@ -822,6 +822,37 @@ def preview_or_apply_subscription_config(
             after_data=after_preview,
         )
     )
+    if getattr(rest, "account_type", "real") == "real" and target_status in {"onboarding", "trialing", "active", "past_due"}:
+        from ..contract_models import RestaurantContractAcceptance
+        from .signup_notifications import enqueue_contract_offer, is_deliverable_contract_email
+
+        has_contract = (
+            db.query(RestaurantContractAcceptance.id)
+            .filter(RestaurantContractAcceptance.restaurante_id == restaurant_id)
+            .first()
+            is not None
+        )
+        if not has_contract:
+            admin_user = (
+                db.query(Usuario)
+                .filter(Usuario.restaurante_id == restaurant_id, Usuario.cargo == "admin", Usuario.status == "ativo")
+                .order_by(Usuario.id.asc())
+                .first()
+            )
+            offer_email = (getattr(sub, "payer_email", None) or getattr(admin_user, "email", None) or "").strip()
+            if is_deliverable_contract_email(offer_email):
+                enqueue_contract_offer(
+                    db,
+                    tenant_id=restaurant_id,
+                    restaurant_name=rest.nome,
+                    representative_name=(getattr(sub, "payer_name", None) or getattr(admin_user, "nome", None) or "Responsável"),
+                    email=offer_email,
+                    plan_label="KÔMA Founders" if is_founder else f"Kôma {plan_code.title()}",
+                    amount_label=f"R$ {after_preview.get('expectedAmount')}" if after_preview.get("expectedAmount") else "",
+                    billing_cycle="anual" if cycle == "annual" else "mensal",
+                    has_password=bool(admin_user and admin_user.senha_hash),
+                    activation_token=getattr(admin_user, "token_convite", None) if admin_user else None,
+                )
     db.commit()
 
     return {
