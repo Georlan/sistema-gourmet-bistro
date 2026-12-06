@@ -75,6 +75,9 @@ type SubscriptionDetailResponse = {
   } | null;
   origin?: 'landing' | 'administrativa';
   priceConflict?: string | null;
+  operationalStates?: Array<{ key: string; label: string; tone: string }>;
+  nextAction?: string | null;
+  adminReleaseBanner?: string | null;
   subscription: {
     status: string;
     provider: string;
@@ -764,6 +767,39 @@ export function SuperAdminSubscriptionManagerModal({
                 </span>
               </div>
             </div>
+
+            {detail.operationalStates && detail.operationalStates.length > 0 && (
+              <div className="rounded-xl border border-koma-border bg-koma-page p-3 space-y-2 text-xs">
+                <div className="flex flex-wrap gap-1.5">
+                  {detail.operationalStates.map(st => (
+                    <span
+                      key={`${st.key}-${st.label}`}
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                        st.tone === 'emerald'
+                          ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
+                          : st.tone === 'rose'
+                            ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-300'
+                            : st.tone === 'amber'
+                              ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                              : 'border-koma-border bg-koma-card text-koma-muted'
+                      }`}
+                    >
+                      {st.label}
+                    </span>
+                  ))}
+                </div>
+                {detail.adminReleaseBanner && (
+                  <p role="status" className="font-semibold text-amber-700 dark:text-amber-300">
+                    {detail.adminReleaseBanner}
+                  </p>
+                )}
+                {detail.nextAction && (
+                  <p className="text-koma-muted">
+                    <strong>Próxima ação:</strong> {detail.nextAction}
+                  </p>
+                )}
+              </div>
+            )}
 
             {detail.pricingBreakdown && (
               <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 rounded-xl border border-koma-border bg-koma-page p-3 text-xs">

@@ -703,6 +703,7 @@ def update_onboarding_operation_profile(
         )
         db.commit()
 
+    _maybe_start_trial_after_essential_config(db, current_user)
     return _build_onboarding_status(db, current_user=current_user)
 
 
@@ -805,7 +806,35 @@ def update_onboarding_operations(
         )
     )
     db.commit()
+    _maybe_start_trial_after_essential_config(db, current_user)
     return _build_onboarding_status(db, current_user=current_user)
+
+
+def _maybe_start_trial_after_essential_config(db: Session, current_user: Usuario) -> None:
+    from ..config import settings
+
+    if settings.KOMA_SAAS_MANUAL_RELEASE_REQUIRED:
+        return
+    tenant_id = int(current_user.restaurante_id)
+    status_snapshot = _build_onboarding_status(db, current_user=current_user)
+    if not bool((status_snapshot.get("readiness") or {}).get("configurationComplete")):
+        return
+    from ..saas_billing_models import SaaSSubscription
+    from ..services.billing_service import tenant_commercial_terms
+    from ..services.onboarding_trial import ensure_trial_started_after_onboarding
+
+    if tenant_commercial_terms(db, tenant_id) is None:
+        return
+    sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == tenant_id).one_or_none()
+    if sub is None or str(sub.status or "").lower() != "onboarding" or sub.trial_started_at is not None:
+        return
+    result = ensure_trial_started_after_onboarding(
+        db,
+        restaurante_id=tenant_id,
+        actor=f"onboarding_complete:{current_user.id}",
+    )
+    if result is not None:
+        db.commit()
 
 
 @router.post("/start-trial")

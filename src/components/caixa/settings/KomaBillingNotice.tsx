@@ -48,6 +48,9 @@ export function billingNoticeTitle(billing: Billing): string {
     return 'Falha temporária ao consultar o provedor de cobrança';
   }
   if (billing.status === 'restricted') {
+    if (billing.contract_acceptance_pending && billing.can_manage_billing !== false) {
+      return 'Regularize sua assinatura';
+    }
     return billing.can_manage_billing === false
       ? 'Novas vendas temporariamente restringidas'
       : 'Regularize a fatura para liberar novas vendas';
@@ -97,6 +100,9 @@ export function billingNoticeDescription(billing: Billing): string {
     ? `${billing.plan_label}${billing.expected_amount ? ` — ${currencyLabel(billing.expected_amount)}` : ''}. `
     : '';
 
+  if (billing.contract_acceptance_pending && (billing.status === 'overdue' || billing.status === 'restricted')) {
+    return 'Seu período gratuito terminou. Revise e aceite o contrato para continuar.';
+  }
   if (billing.contract_acceptance_pending && !['due_soon', 'overdue', 'restricted'].includes(billing.status)) {
     return `${planPrefix}Revise suas condições comerciais e aceite para começar a operar.`;
   }
@@ -265,11 +271,13 @@ export function KomaBillingNotice({
           >
             {isConfirmed
               ? 'Ver Meu Plano'
-              : billing.status === 'overdue' || billing.status === 'restricted'
-                ? 'Regularizar assinatura'
-                : billing.contract_acceptance_pending
-                  ? 'Revisar contrato'
-                  : 'Ir para Meu Plano'}
+              : billing.contract_acceptance_pending && (billing.status === 'overdue' || billing.status === 'restricted')
+                ? 'Revisar e aceitar contrato'
+                : billing.status === 'overdue' || billing.status === 'restricted'
+                  ? 'Regularizar assinatura'
+                  : billing.contract_acceptance_pending
+                    ? 'Revisar contrato'
+                    : 'Ir para Meu Plano'}
           </button>
         </div>
       )}

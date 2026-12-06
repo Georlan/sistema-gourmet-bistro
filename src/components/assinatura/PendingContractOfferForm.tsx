@@ -15,6 +15,9 @@ export type PendingContractOfferData = {
   billingCycle: 'mensal' | 'anual' | string;
   expectedAmount: string;
   isFounder?: boolean;
+  trialEnded?: boolean;
+  trialDays?: number;
+  paymentMethodType?: string;
   billingDueDay?: number | null;
   nextDueAt?: string | null;
   canAccept: boolean;
