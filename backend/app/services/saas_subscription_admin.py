@@ -324,6 +324,74 @@ def get_restaurant_subscription_detail(
             last_paid_invoice.paid_at if last_paid_invoice is not None else None
         )
 
+    serialized_invoices = [_serialize_invoice(inv, price_conflict=price_conflict) for inv in invoices]
+    latest_inv = invoices[0] if invoices else None
+    latest_inv_serialized = serialized_invoices[0] if serialized_invoices else None
+
+    operational_states: list[dict[str, str]] = []
+    if terms is not None:
+        operational_states.append({"key": "contract", "label": "Contrato aceito", "tone": "emerald"})
+    else:
+        operational_states.append({"key": "contract", "label": "Aguardando contrato", "tone": "amber"})
+
+    if sub is not None and str(sub.provider or "").lower() == "asaas":
+        if sub.provider_customer_id:
+            operational_states.append({"key": "asaas", "label": "Asaas vinculado", "tone": "emerald"})
+        else:
+            operational_states.append({"key": "asaas", "label": "Sincronização Asaas pendente", "tone": "amber"})
+
+    if sub is not None:
+        sub_st = str(sub.status or "").lower()
+        t_end = utc(sub.trial_ends_at)
+        if sub_st == "onboarding" and sub.trial_started_at is None:
+            operational_states.append({"key": "trial", "label": "Em preparação", "tone": "neutral"})
+        elif sub_st == "trialing" and (t_end is None or now < t_end):
+            operational_states.append({"key": "trial", "label": "Em período gratuito", "tone": "emerald"})
+        elif t_end is not None and now >= t_end:
+            operational_states.append({"key": "trial", "label": "Trial encerrado", "tone": "neutral"})
+
+    if latest_inv_serialized is not None:
+        op_st = str(latest_inv_serialized.get("operatorStatus") or "")
+        if op_st == "divergência":
+            operational_states.append({"key": "finance", "label": "Divergência financeira", "tone": "rose"})
+        elif op_st == "estorno em andamento":
+            operational_states.append({"key": "finance", "label": "Estorno em andamento", "tone": "amber"})
+        elif op_st == "pago":
+            operational_states.append({"key": "finance", "label": "Mensalidade paga", "tone": "emerald"})
+        elif op_st == "pendente":
+            operational_states.append({"key": "finance", "label": "Mensalidade pendente", "tone": "amber"})
+
+    restricted_now = bool(summary and not summary.get("new_sales_allowed", True))
+    grace_dt = utc(getattr(sub, "grace_until", None)) if sub is not None else None
+    has_unpaid_past_due = bool(
+        sub is not None
+        and (
+            str(sub.status or "").lower() == "past_due"
+            or (latest_inv is not None and latest_inv.status == "open")
+        )
+    )
+    admin_release_banner: str | None = None
+    if has_unpaid_past_due and not restricted_now:
+        if grace_dt is not None and grace_dt > now:
+            ddmm = grace_dt.astimezone(FORTALEZA_TZ).strftime("%d/%m")
+            admin_release_banner = f"Operação liberada administrativamente até {ddmm} — mensalidade continua pendente."
+            operational_states.append({"key": "operation", "label": "Operação liberada administrativamente", "tone": "amber"})
+        elif sub is not None and not bool(getattr(sub, "delinquency_block_enabled", True)):
+            admin_release_banner = "Operação liberada administrativamente (restrição desativada) — mensalidade continua pendente."
+            operational_states.append({"key": "operation", "label": "Operação liberada administrativamente", "tone": "amber"})
+    elif restricted_now:
+        operational_states.append({"key": "operation", "label": "Operação restringida", "tone": "rose"})
+
+    next_action = (
+        latest_inv_serialized["operatorNextStep"]
+        if latest_inv_serialized and latest_inv_serialized.get("operatorNextStep")
+        else (
+            "Enviar/aguardar aceite contratual do proprietário."
+            if terms is None
+            else "Acompanhar próximo vencimento."
+        )
+    )
+
     return {
         "timezone": "America/Fortaleza",
         "restaurant": snapshot["restaurant"],
@@ -361,6 +429,9 @@ def get_restaurant_subscription_detail(
         "pricingBreakdown": pricing_breakdown,
         "origin": "landing" if terms is not None else "administrativa",
         "priceConflict": price_conflict,
+        "operationalStates": operational_states,
+        "nextAction": next_action,
+        "adminReleaseBanner": admin_release_banner,
         "subscription": snapshot["subscription"],
         "billingSummary": summary,
         "workerReadiness": {
@@ -368,7 +439,7 @@ def get_restaurant_subscription_detail(
             "reason": worker_reason,
             "meta": safe_worker_meta,
         },
-        "invoices": [_serialize_invoice(inv, price_conflict=price_conflict) for inv in invoices],
+        "invoices": serialized_invoices,
         "auditLogs": [
             {
                 "id": row.id,

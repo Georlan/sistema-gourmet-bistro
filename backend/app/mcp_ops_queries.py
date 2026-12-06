@@ -898,3 +898,111 @@ def get_catalog_modifier_anomalies(
             "cache_ttl_seconds": 20,
         },
     }
+
+
+def get_restaurant_billing_and_contract_summary(
+    db: Session,
+    tenant_id: int,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Consulta contratual e financeira READ ONLY de um tenant para MCP/agentes, sem PII."""
+    from .models import DirectPixFeeInvoice, Restaurante
+    from .saas_billing_models import SaaSCommercialGrant, SaaSSubscription
+    from .services.billing_service import tenant_commercial_terms
+    from .services.direct_pix_billing import billing_summary
+    from .services.saas_asaas_billing import derive_invoice_operator_state
+
+    ref_now = now or datetime.now(timezone.utc)
+    rest = db.query(Restaurante).filter(Restaurante.id == int(tenant_id)).one_or_none()
+    if rest is None:
+        return {
+            "status": "unknown",
+            "error": {"code": "NOT_FOUND", "message": "Restaurant not found.", "retryable": False},
+        }
+
+    sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == int(tenant_id)).one_or_none()
+    grant = (
+        db.query(SaaSCommercialGrant)
+        .filter(SaaSCommercialGrant.restaurante_id == int(tenant_id), SaaSCommercialGrant.active.is_(True))
+        .one_or_none()
+    )
+    terms = tenant_commercial_terms(db, int(tenant_id))
+    summary = billing_summary(db, int(tenant_id), now=ref_now) if sub is not None else None
+    invoices = (
+        db.query(DirectPixFeeInvoice)
+        .filter(DirectPixFeeInvoice.restaurante_id == int(tenant_id))
+        .order_by(DirectPixFeeInvoice.created_at.desc(), DirectPixFeeInvoice.period.desc())
+        .limit(10)
+        .all()
+    )
+    serialized_invoices = []
+    divergences = []
+    for inv in invoices:
+        op_state = derive_invoice_operator_state(inv)
+        serialized_invoices.append(
+            {
+                "id": inv.id,
+                "period": inv.period,
+                "status": inv.status,
+                "provider": inv.provider,
+                "providerStatus": inv.provider_status,
+                "operatorStatus": op_state["operatorStatus"],
+                "operatorNextStep": op_state["operatorNextStep"],
+                "hasConflict": op_state["hasConflict"],
+            }
+        )
+        if op_state["hasConflict"]:
+            divergences.append(
+                {
+                    "invoiceId": inv.id,
+                    "period": inv.period,
+                    "reason": op_state["conflictReason"],
+                    "nextStep": op_state["operatorNextStep"],
+                }
+            )
+
+    return {
+        "status": "degraded" if divergences else "normal",
+        "observed_at": ref_now.isoformat(),
+        "tenant_id": int(tenant_id),
+        "plan": rest.plano,
+        "saas_status": rest.saas_status,
+        "contract": (
+            {
+                "accepted": True,
+                "protocol": terms.protocol,
+                "plan": terms.plan,
+                "billing_cycle": terms.billing_cycle,
+                "billing_amount": f"{terms.billing_amount:.2f}",
+            }
+            if terms is not None
+            else {"accepted": False}
+        ),
+        "is_founder": bool(grant is not None and grant.active),
+        "subscription": (
+            {
+                "status": sub.status,
+                "provider": sub.provider,
+                "asaas_customer_linked": bool(sub.provider_customer_id),
+                "trial_started_at": _as_utc(sub.trial_started_at).isoformat() if sub.trial_started_at else None,
+                "trial_ends_at": _as_utc(sub.trial_ends_at).isoformat() if sub.trial_ends_at else None,
+                "first_charge_eligible_at": (
+                    _as_utc(sub.first_charge_eligible_at).isoformat()
+                    if getattr(sub, "first_charge_eligible_at", None)
+                    else None
+                ),
+                "current_period_end": _as_utc(sub.current_period_end).isoformat() if sub.current_period_end else None,
+                "delinquency_block_enabled": bool(getattr(sub, "delinquency_block_enabled", True)),
+            }
+            if sub is not None
+            else None
+        ),
+        "new_sales_allowed": bool(summary.get("new_sales_allowed", True)) if summary else True,
+        "invoices": serialized_invoices,
+        "divergences": divergences,
+        "coverage": {
+            "source": "authoritative_database_readonly",
+            "pii_included": False,
+        },
+    }

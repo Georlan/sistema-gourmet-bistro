@@ -104,6 +104,18 @@ def _build_pending_contract_offer(db, user, sub: SaaSSubscription | None):
     whatsapp = str(raw_socials.get("whatsapp") or "").strip() if isinstance(raw_socials, dict) else ""
     phone = whatsapp or str(getattr(user, "telefone", None) or "").strip()
 
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    trial_end_dt = getattr(sub, "trial_ends_at", None) if sub is not None else None
+    if trial_end_dt is not None and trial_end_dt.tzinfo is None:
+        trial_end_dt = trial_end_dt.replace(tzinfo=dt.timezone.utc)
+    trial_ended = bool(
+        sub is not None
+        and (
+            str(getattr(sub, "status", "") or "").lower() == "past_due"
+            or (trial_end_dt is not None and trial_end_dt < now_utc)
+        )
+    )
+
     return {
         "required": True,
         "plan": plan_slug,
@@ -111,6 +123,9 @@ def _build_pending_contract_offer(db, user, sub: SaaSSubscription | None):
         "billingCycle": cycle_pt,
         "expectedAmount": expected_amount,
         "isFounder": is_founder,
+        "trialEnded": trial_ended,
+        "trialDays": 7,
+        "paymentMethodType": str(getattr(sub, "payment_method_type", None) or "pix") if sub is not None else "pix",
         "billingDueDay": getattr(sub, "billing_due_day", None) if sub is not None else None,
         "nextDueAt": (sub.current_period_end or sub.trial_ends_at) if sub is not None else None,
         "canAccept": can_accept,

@@ -320,7 +320,9 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <FileText className="h-4 w-4 text-amber-500" />
-                <strong className="text-sm">Contrato comercial aguardando aceite</strong>
+                <strong className="text-sm">
+                  {pendingOffer.trialEnded ? 'Regularize sua assinatura' : 'Seu contrato está disponível.'}
+                </strong>
                 {pendingOffer.isFounder && (
                   <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
                     KÔMA Founders
@@ -328,7 +330,11 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
                 )}
               </div>
               <p className="mt-1 text-xs text-koma-muted">
+                {pendingOffer.trialEnded
+                  ? 'Seu período gratuito terminou. Revise e aceite o contrato para continuar. '
+                  : 'Revise suas condições comerciais e aceite para começar a operar. '}
                 {pendingOffer.planLabel} · {brl(pendingOffer.expectedAmount)} / {pendingOffer.billingCycle === 'anual' ? 'ano' : 'mês'}
+                {pendingOffer.trialDays && !pendingOffer.trialEnded ? ` · ${pendingOffer.trialDays} dias grátis` : ''}
                 {pendingOffer.billingDueDay ? ` · Todo dia ${pendingOffer.billingDueDay}` : ''}
                 {pendingOffer.nextDueAt ? ` · Próximo vencimento: ${brtDate(pendingOffer.nextDueAt)}` : ''}
               </p>
@@ -342,7 +348,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
                 onClick={() => setOfferOpen(prev => !prev)}
                 className="min-h-10 rounded-xl koma-btn-success px-4 text-xs font-bold uppercase tracking-wider cursor-pointer"
               >
-                {offerOpen ? 'Fechar revisão' : 'Revisar contrato'}
+                {offerOpen ? 'Fechar revisão' : pendingOffer.trialEnded ? 'Revisar e aceitar contrato' : 'Revisar contrato'}
               </button>
             )}
           </div>
@@ -372,6 +378,11 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
             {subscription.isFounder && (
               <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
                 KÔMA Founders
+              </span>
+            )}
+            {subscription.status === 'trialing' && subscription.trialEndsAt && (
+              <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                Você tem 7 dias grátis
               </span>
             )}
           </div>
