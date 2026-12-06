@@ -137,7 +137,7 @@ def _plan_change_owner(db, acceptance_id: str) -> int | None:
     normalized = str(acceptance_id or "").strip()
     if not normalized:
         return None
-    if db.get_bind().dialect.name == "postgresql":
+    if _is_postgresql_dialect(db):
         owner = db.execute(
             text(
                 "SELECT koma_internal.plan_change_owner_for_acceptance(:acceptance_id)"
@@ -251,7 +251,7 @@ def _ensure_sqlite_billing_tables(db) -> None:
 
 
 def _list_acceptances(db, limit: int) -> list[dict[str, Any]]:
-    if db.get_bind().dialect.name == "postgresql":
+    if _is_postgresql_dialect(db):
         rows = db.execute(
             text(
                 "SELECT * FROM koma_internal.list_contract_acceptances_for_admin(:limit)"
@@ -326,7 +326,7 @@ def _list_acceptances(db, limit: int) -> list[dict[str, Any]]:
 
 
 def _resolve_acceptance(db, protocol: str) -> dict[str, Any] | None:
-    if db.get_bind().dialect.name == "postgresql":
+    if _is_postgresql_dialect(db):
         row = db.execute(
             text(
                 "SELECT * FROM koma_internal.resolve_contract_acceptance_for_link(:protocol)"
@@ -375,7 +375,7 @@ def _resolve_acceptance(db, protocol: str) -> dict[str, Any] | None:
 
 
 def _resolve_activation_acceptance(db, protocol: str) -> dict[str, Any] | None:
-    if db.get_bind().dialect.name == "postgresql":
+    if _is_postgresql_dialect(db):
         row = db.execute(
             text(
                 "SELECT * FROM koma_internal.resolve_contract_acceptance_for_activation(:protocol)"
@@ -1155,8 +1155,15 @@ class ContractOfferSendRequest(BaseModel):
     allow_test: bool = False
 
 
+def _is_postgresql_dialect(db) -> bool:
+    bind = db.get_bind()
+    return getattr(getattr(bind, "dialect", None), "name", None) == "postgresql"
+
+
 def _build_contract_offer_status(db, tenant_id: int) -> dict:
-    from ..models import Restaurante, SuperAdminAuditLog, Usuario
+    from types import SimpleNamespace
+    from sqlalchemy import text
+    from ..models import Restaurante, Usuario
     from ..saas_billing_models import SaaSSubscription
     from ..signup_models import SignupNotification
     from ..services.signup_notifications import is_deliverable_contract_email
@@ -1184,17 +1191,35 @@ def _build_contract_offer_status(db, tenant_id: int) -> dict:
         .order_by(ContractInvite.created_at.desc())
         .first()
     )
-    notices = (
-        db.query(SignupNotification)
-        .filter(
-            (SignupNotification.id.like(f"contract-offer-{tenant_id}:%"))
-            | (SignupNotification.id.like(f"contract-offer-{tenant_id}-%"))
-            | (SignupNotification.id.like(f"qa-owner-{tenant_id}-%"))
+    if _is_postgresql_dialect(db):
+        raw_rows = db.execute(text("SELECT id, status, attempts, last_error FROM koma_internal.signup_delivery_status()")).mappings().all()
+        notices = [
+            SimpleNamespace(
+                id=str(row["id"]),
+                status=str(row["status"]),
+                attempts=int(row.get("attempts") or 0),
+                last_error=row.get("last_error"),
+                next_attempt_at=None,
+            )
+            for row in raw_rows
+            if (
+                str(row["id"]).startswith(f"contract-offer-{tenant_id}:")
+                or str(row["id"]).startswith(f"contract-offer-{tenant_id}-")
+                or str(row["id"]).startswith(f"qa-owner-{tenant_id}-")
+            )
+        ][:10]
+    else:
+        notices = (
+            db.query(SignupNotification)
+            .filter(
+                (SignupNotification.id.like(f"contract-offer-{tenant_id}:%"))
+                | (SignupNotification.id.like(f"contract-offer-{tenant_id}-%"))
+                | (SignupNotification.id.like(f"qa-owner-{tenant_id}-%"))
+            )
+            .order_by(SignupNotification.next_attempt_at.desc())
+            .limit(10)
+            .all()
         )
-        .order_by(SignupNotification.next_attempt_at.desc())
-        .limit(10)
-        .all()
-    )
 
     latest_notice = notices[0] if notices else None
     sent_24h = any(":contract-reminder-24h:" in n.id and n.status in {"pending", "sending", "sent"} for n in notices)

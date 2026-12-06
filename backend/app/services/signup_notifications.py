@@ -294,24 +294,43 @@ def process_contract_offer_reminders(db, *, now: dt.datetime | None = None) -> d
         )
         .all()
     )
+    pg_sent_offer_ids: set[str] | None = None
+    if db.get_bind().dialect.name == "postgresql":
+        from sqlalchemy import text
+        rows = db.execute(text("SELECT id, status FROM koma_internal.signup_delivery_status()")).mappings().all()
+        pg_sent_offer_ids = {
+            str(r["id"]) for r in rows if str(r.get("status") or "") == "sent"
+        }
+
     queued_24h = 0
     queued_72h = 0
     for sub, rest in subs:
         if rest.id in accepted_ids:
             continue
-        base_notice = (
-            db.query(SignupNotification)
-            .filter(
-                (SignupNotification.id.like(f"contract-offer-{rest.id}:%"))
-                | (SignupNotification.id.like(f"contract-offer-{rest.id}-%")),
-                SignupNotification.status == "sent",
+        if pg_sent_offer_ids is not None:
+            has_sent_offer = any(
+                nid.startswith(f"contract-offer-{rest.id}:") or nid.startswith(f"contract-offer-{rest.id}-")
+                for nid in pg_sent_offer_ids
             )
-            .order_by(SignupNotification.next_attempt_at.asc())
-            .first()
-        )
-        if base_notice is None or base_notice.next_attempt_at is None:
-            continue
-        created_at = base_notice.next_attempt_at
+            if not has_sent_offer:
+                continue
+            created_at = getattr(sub, "created_at", None) or getattr(rest, "criado_em", None)
+            if created_at is None:
+                continue
+        else:
+            base_notice = (
+                db.query(SignupNotification)
+                .filter(
+                    (SignupNotification.id.like(f"contract-offer-{rest.id}:%"))
+                    | (SignupNotification.id.like(f"contract-offer-{rest.id}-%")),
+                    SignupNotification.status == "sent",
+                )
+                .order_by(SignupNotification.next_attempt_at.asc())
+                .first()
+            )
+            if base_notice is None or base_notice.next_attempt_at is None:
+                continue
+            created_at = base_notice.next_attempt_at
         if created_at.tzinfo is None:
             created_at = created_at.replace(tzinfo=dt.timezone.utc)
         age = now - created_at

@@ -295,11 +295,11 @@ def test_admin_release_banner_expiration_payment_and_mcp_summary():
             assert mcp_summary["is_founder"] is True
             assert mcp_summary["coverage"]["pii_included"] is False
 
-    # MCP admin endpoint: founder/superadmin executa liberação e extensão de trial; ai_agent recebe 403
+    # MCP admin endpoint: founder/superadmin executa em /api/super-admin/billing/mcp; ai_agent recebe 403 lá, mas opera com limites granulares em /api/mcp/billing
     client = TestClient(app)
     super_token = create_access_token(subject="superadmin_test", restaurante_id=0, role="superadmin")
     ai_token = create_access_token(
-        subject="ai_agent_test",
+        subject="superadmin_test",
         restaurante_id=0,
         role="superadmin",
         extra_claims={"sa_role": "ai_agent"},
@@ -317,25 +317,70 @@ def test_admin_release_banner_expiration_payment_and_mcp_summary():
     assert "admin_adjust_due_date" in tool_names
     assert "admin_regularize_billing" in tool_names
 
-    res_ai_denied = client.post(
+    res_ai_super_denied = client.post(
         "/api/super-admin/billing/mcp",
         headers={"Authorization": f"Bearer {ai_token}"},
-        json={"method": "tools/call", "params": {"name": "admin_grant_operational_release", "arguments": {"tenant_id": TENANT_RELEASE, "grace_days": 2, "reason": "Tentativa sem permissão"}}},
+        json={"method": "tools/call", "params": {"name": "admin_grant_operational_release", "arguments": {"tenant_id": TENANT_RELEASE, "grace_days": 2, "reason": "Tentativa sem billing:manage"}}},
     )
-    assert res_ai_denied.status_code in {401, 403}
+    assert res_ai_super_denied.status_code == 403
 
-    res_rel = client.post(
-        "/api/super-admin/billing/mcp",
-        headers={"Authorization": f"Bearer {super_token}"},
+    # ai_agent autenticado em /api/mcp/billing consegue liberar operação (<=7d), prorrogar trial (<=30d) e ajustar vencimento
+    res_ai_release = client.post(
+        "/api/mcp/billing",
+        headers={"Authorization": f"Bearer {ai_token}"},
         json={
             "method": "tools/call",
             "params": {
                 "name": "admin_grant_operational_release",
-                "arguments": {"tenant_id": TENANT_RELEASE, "grace_days": 3, "reason": "Liberação via MCP admin"},
+                "arguments": {"tenant_id": TENANT_RELEASE, "grace_days": 3, "reason": "Liberação delegada via MCP"},
             },
         },
     )
-    assert res_rel.status_code == 200, res_rel.text
+    assert res_ai_release.status_code == 200, res_ai_release.text
+
+    # Limite de dias para ai_agent (grace_days > 7 -> 422) e ação de alto impacto (emit_invoice -> 403)
+    res_ai_limit = client.post(
+        "/api/mcp/billing",
+        headers={"Authorization": f"Bearer {ai_token}"},
+        json={
+            "method": "tools/call",
+            "params": {
+                "name": "admin_grant_operational_release",
+                "arguments": {"tenant_id": TENANT_RELEASE, "grace_days": 15, "reason": "Excede limite de agente"},
+            },
+        },
+    )
+    assert res_ai_limit.status_code == 422
+
+    res_ai_high_impact = client.post(
+        "/api/mcp/billing",
+        headers={"Authorization": f"Bearer {ai_token}"},
+        json={
+            "method": "tools/call",
+            "params": {
+                "name": "admin_regularize_billing",
+                "arguments": {"tenant_id": TENANT_RELEASE, "action": "emit_invoice", "reason": "Emissão financeira alto impacto"},
+            },
+        },
+    )
+    assert res_ai_high_impact.status_code == 403
+
+    res_ai_due_preview = client.post(
+        "/api/mcp/billing",
+        headers={"Authorization": f"Bearer {ai_token}"},
+        json={
+            "method": "tools/call",
+            "params": {
+                "name": "admin_adjust_due_date",
+                "arguments": {"tenant_id": TENANT_RELEASE, "billing_due_day": 15, "apply": False, "reason": "Prévia ajuste vencimento via MCP"},
+            },
+        },
+    )
+    assert res_ai_due_preview.status_code == 200, res_ai_due_preview.text
+
+    with SessionLocal() as db:
+        audits = db.query(SuperAdminAuditLog).filter_by(restaurante_id=TENANT_RELEASE).all()
+        assert any(str(a.actor or "").startswith("mcp_admin:ai_agent:") for a in audits)
 
 
 def test_founder_annual_discount_and_self_accept_payer_synced_false_on_asaas_error(monkeypatch):
@@ -413,3 +458,41 @@ def test_founder_annual_discount_and_self_accept_payer_synced_false_on_asaas_err
     assert body["payerSynced"] is False
     assert body["receipt"]["commercial"]["billingAmount"] == "862.92"
     assert body["receipt"]["commercial"]["annualMonthlyEquivalent"] == "71.91"
+
+
+def test_contract_offer_status_uses_signup_delivery_status_on_postgresql(monkeypatch):
+    from app.routes import super_admin_contracts as sac
+
+    with SessionLocal() as db:
+        with tenant_session_scope(db, TENANT_RELEASE):
+            if db.query(Restaurante).filter_by(id=TENANT_RELEASE).one_or_none() is None:
+                db.add(Restaurante(id=TENANT_RELEASE, nome="Teste Offer Status"))
+                db.flush()
+            monkeypatch.setattr(sac, "_is_postgresql_dialect", lambda _db: True)
+            orig_execute = db.execute
+
+            def _fake_execute(stmt, *args, **kwargs):
+                sql = str(stmt)
+                if "koma_internal.signup_delivery_status" in sql:
+                    class _FakeResult:
+                        def mappings(self):
+                            return self
+
+                        def all(self):
+                            return [
+                                {
+                                    "id": f"contract-offer-{TENANT_RELEASE}:abc",
+                                    "status": "sent",
+                                    "attempts": 1,
+                                    "last_error": None,
+                                }
+                            ]
+
+                    return _FakeResult()
+                return orig_execute(stmt, *args, **kwargs)
+
+            monkeypatch.setattr(db, "execute", _fake_execute)
+            status_payload = sac._build_contract_offer_status(db, TENANT_RELEASE)
+            assert status_payload["restaurantId"] == str(TENANT_RELEASE)
+            assert status_payload["history"][0]["id"] == f"contract-offer-{TENANT_RELEASE}:abc"
+            assert status_payload["history"][0]["status"] == "sent"

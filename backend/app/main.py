@@ -591,6 +591,8 @@ app.include_router(super_admin_finance.router)
 app.include_router(super_admin.router, prefix="/api")
 app.include_router(super_admin_whatsapp.router, prefix="/api")
 app.include_router(super_admin_onboarding.router, prefix="/api")
+from .routes import super_admin_billing_v5
+app.include_router(super_admin_billing_v5.agent_mcp_router)
 from .routes import universal_provisioning
 app.include_router(universal_provisioning.router, prefix="/api")
 from .routes import cearatech_leads
