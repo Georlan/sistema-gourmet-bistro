@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: '15 6 * * *'
   workflow_dispatch:
+  # Exercise changes to this workflow in a synthetic runner before merge.
+  pull_request:
+    paths:
+      - '.github/workflows/backend-full-suite.yml'
 
 concurrency:
   group: backend-full-suite-${{ github.ref_name }}
