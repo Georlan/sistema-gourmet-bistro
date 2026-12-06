@@ -123,7 +123,8 @@ export function CheckoutDialog({
       return `Receber itens selecionados · ${formatCurrency(selectedTotal)}`;
     }
     if (inputVal > 0) {
-      if (Math.abs(inputVal - currentBalance) < 0.01) {
+      if (Math.abs(inputVal - currentBalance) < 0.01
+        || (paymentMetodo === 'dinheiro' && currentBalance > 0 && inputVal > currentBalance)) {
         return `Receber saldo total · ${formatCurrency(currentBalance)}`;
       }
       return `Receber parcial · ${formatCurrency(inputVal)}`;
