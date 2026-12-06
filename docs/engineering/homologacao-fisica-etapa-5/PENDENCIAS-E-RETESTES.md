@@ -22,3 +22,13 @@ Histórico anterior, preservado:
 - **RT02–RT05:** seguem abertos, separados da matriz física. Nenhuma pontuação alterada. Etapa 6 não liberada.
 
 Detalhes e falhas da instrumentação: relatório da continuação e histórico da sessão1. Os demais IDs continuam com critérios originais na matriz, sem transformar ausência de ensaio em defeito.
+
+
+## Pendências após refinamento de06/12/2026
+
+-38 chamadas nativas de aviso/confirmação em19 arquivos ainda exigem migração por jornada; inventário em `refinamento-02/avisos-nativos-restantes.json`. Preservar decisões destrutivas, proteção de impressão incerta e rascunhos.
+- Destinos de notificações/CTAs que abrem configuração genérica ainda precisam de inventário e reprodução; migração de `alert/confirm` não prova essa revisão.
+- CPU/commit React não isolados. Consumo do corpo+JSON rastreado em30 respostas clonadas; residual até DOM não deve ser chamado de CPU React.
+- Catálogo representativo, retomada/rede real, uso humano com teclado/uma mão, PWA, turno/bateria e concorrência ampliada continuam pendentes.
+- Interceptação transitória de clique durante mudança do viewport foi seguida por repetição bem-sucedida; não classificada como defeito do produto.
+- Preservar conferências físicas antigas de papel, equipamento ausente e observação104 sem causa determinada. Não reclassificar produção ou liberar Etapa6.

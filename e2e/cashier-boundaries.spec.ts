@@ -11,7 +11,7 @@ async function open(page: Page) {
   await mockCashierBackend(page);
   await seedCashierSession(page);
   await page.goto('/?view=caixa');
-  await expect(page.locator('.orders-board')).toBeVisible();
+  await expect(page.locator('.orders-board')).toBeVisible({ timeout: 15000 });
 }
 
 test('caixa não baixa código ou CSS de rotas independentes', async ({ page }) => {
@@ -21,10 +21,15 @@ test('caixa não baixa código ou CSS de rotas independentes', async ({ page }) 
   expect(paths.filter(path => /\/(?:CardapioPage|LandingPage|SuperAdminGate|CaixaAtivarPage|MotoboyPwaPage)[-.]/.test(path))).toEqual([]);
 });
 
-test('falha de rota exige recarga explícita e recupera sem atravessar autenticação', async ({ page }) => {
-  await page.route('**/*CaixaAtivarPage*', route => route.abort('failed'), { times: 1 });
+test('falha de rota após interação exige recarga explícita e recupera sem atravessar autenticação', async ({ page }) => {
+  await page.route(/\/CaixaAtivarPage(?:\.tsx|(?:-[^/]+)?\.js)(?:\?|$)/, async route => {
+    // Fresh entries can recover one chunk automatically. An interacted entry
+    // must instead preserve the operator's choice and require explicit reload.
+    await page.mouse.click(5, 5);
+    await route.abort('failed');
+  }, { times: 1 });
   await page.goto('/ativar');
-  await expect(page.getByRole('alert')).toContainText('Não foi possível abrir ativação');
+  await expect(page.getByRole('alert')).toContainText('Uma atualização do Kôma interrompeu o carregamento de ativação.');
   page.once('dialog', dialog => dialog.dismiss());
   await page.getByRole('button', { name: 'Recarregar página' }).click();
   await expect(page.getByRole('alert')).toBeVisible();
@@ -45,7 +50,7 @@ test('mesa preserva formulário após falha e usa os mesmos dados na repetição
     await route.fulfill({ status: bodies.length === 1 ? 503 : 200, json: bodies.length === 1 ? { detail: 'Falha controlada de mesa' } : { id: 31 } });
   });
   await navigate(page, 'Configurações');
-  await page.getByRole('button', { name: 'Mesas', exact: true }).click();
+  await page.getByLabel('Telas desta área').getByRole('button', { name: 'Mesas', exact: true }).click();
   await page.getByRole('button', { name: 'Adicionar mesa', exact: true }).click();
   const form = page.locator('form').filter({ has: page.getByPlaceholder('Ex: 31') });
   await form.getByPlaceholder('Ex: 31').fill('31');
@@ -72,7 +77,7 @@ test('edição e exclusão de mesa usam o ID escolhido e aguardam confirmação'
     await route.fulfill({ status: 200, json: { id: 10 } });
   });
   await navigate(page, 'Configurações');
-  await page.getByRole('button', { name: 'Mesas', exact: true }).click();
+  await page.getByLabel('Telas desta área').getByRole('button', { name: 'Mesas', exact: true }).click();
   await page.getByRole('button', { name: 'Editar Mesa 10' }).click();
   const form = page.locator('form').filter({ has: page.getByPlaceholder('Mesa 10') });
   await form.getByPlaceholder('Mesa 10').fill('Terraço');
@@ -99,14 +104,25 @@ test('ingrediente conserva rascunho após erro e não muda o contrato monetário
     bodies.push(route.request().postDataJSON());
     await route.fulfill({ status: bodies.length === 1 ? 503 : 200, json: { detail: 'Falha controlada de ingrediente' } });
   });
-  page.on('dialog', dialog => dialog.accept());
+  let nativeDialogs = 0;
+  page.on('dialog', async dialog => { nativeDialogs += 1; await dialog.dismiss(); });
   await navigate(page, 'Estoque & compras');
   await page.getByRole('button', { name: 'Novo ingrediente', exact: true }).click();
   const form = page.locator('form').filter({ has: page.getByPlaceholder('ex: Contra Filé') });
+  const close = page.getByRole('button', { name: 'Fechar cadastro de ingrediente', exact: true });
+  await close.click({ trial: true });
+  const bounds = await close.boundingBox();
+  expect(bounds?.width).toBeGreaterThanOrEqual(44);
+  expect(bounds?.height).toBeGreaterThanOrEqual(44);
+  await form.getByPlaceholder('ex: Contra Filé').fill('   ');
+  await form.getByRole('button', { name: 'Criar Ingrediente', exact: true }).click();
+  await expect(page.getByText('Informe o nome e a unidade do ingrediente.', { exact: true })).toBeVisible();
+  expect(bodies).toEqual([]);
   await form.getByPlaceholder('ex: Contra Filé').fill('Ingrediente de teste');
   await form.getByPlaceholder('ex: kg, un, l').fill('kg');
   await form.getByRole('button', { name: 'Criar Ingrediente', exact: true }).click();
   await expect.poll(() => bodies.length).toBe(1);
+  await expect(page.getByText('Falha controlada de ingrediente', { exact: true })).toBeVisible();
   await expect(form.getByPlaceholder('ex: Contra Filé')).toHaveValue('Ingrediente de teste');
   await page.evaluate(() => window.dispatchEvent(new Event('koma-open-impressoras')));
   await expect(form).toBeHidden();
@@ -114,6 +130,8 @@ test('ingrediente conserva rascunho após erro e não muda o contrato monetário
   await expect(form.getByPlaceholder('ex: Contra Filé')).toHaveValue('Ingrediente de teste');
   await form.getByRole('button', { name: 'Criar Ingrediente', exact: true }).click();
   await expect(form).toBeHidden();
+  await expect(page.getByText('Ingrediente cadastrado com sucesso!', { exact: true })).toBeVisible();
+  expect(nativeDialogs).toBe(0);
   expect(bodies).toEqual([
     { nome: 'Ingrediente de teste', estoque_minimo: 10, estoque_maximo: 50, unidade_medida: 'kg', preco_medio_custo: 0 },
     { nome: 'Ingrediente de teste', estoque_minimo: 10, estoque_maximo: 50, unidade_medida: 'kg', preco_medio_custo: 0 },

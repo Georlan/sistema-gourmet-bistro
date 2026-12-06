@@ -169,3 +169,8 @@ Atualizacao: 2026-12-05T17:32:45-03:00. **6 aprovados funcionalmente em bancada 
 | HF26 | Carregamento real do catálogo e Caixa no Galaxy A17 | Pendente | Preservadas60 navegacoes USB da sessao1; sem nova medicao em Wi-Fi/rede movel ou carga representativa. |
 | HF27 | Latência e ocupação em operação representativa | Pendente | Sem medicao produtiva de RTT/pool e sem carga. Apenas runtime local sob RLS e latencias de comandos isolados. |
 | HF28 | Revisão transacional v1 no Android físico | Aprovado — bancada funcional | Aprovacao funcional da sessao1 preservada:409 sem efeitos, revisao explicita, sacola/contato, pedido unico, perda de resposta e replay no Android fisico/PG17 isolado. GET mantido; sem inferir paridade legada. |
+
+
+## Refinamento operacional —06/12/2026
+
+PRs1732/1733/1734 corrigiram confirmação nativa de cancelamento, GET completo duplicado ACK/WS e leituras de identidade por referência de array. Houve90 cancelamentos físicos adicionais, proteção do último item e sincronização KDS em todos. Novo113-C confirmou invalidação de identidade na mesma conta. Ingredientes receberam avisos próprios, erro estruturado controlado com rascunho preservado, cadastro e ajuste real local de2kg, sem popup; fechar44×44. Aprovações HF permanecem10, com18 pendências, sem produção/Etapa6. Ver saída02 para estados de publicação de cada ciclo. Nenhuma nova impressão física.
