@@ -1,3 +1,4 @@
+import { useActionDialog } from '../../components/shared/useActionDialog';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -33,6 +34,7 @@ export default function CardapioUserProfileModal({
   onLogout,
   onRepeatOrder,
 }: CardapioUserProfileModalProps) {
+  const actionDialog = useActionDialog(customerToken);
   const [isEditing, setIsEditing] = useState(false);
   const [name, setName] = useState(user?.name || "");
   const [address, setAddress] = useState(user?.address || "");
@@ -120,13 +122,15 @@ export default function CardapioUserProfileModal({
     void saveProfile();
   };
 
-  const handleLogout = () => {
-    if (!window.confirm("Sair deste cardápio neste dispositivo?")) return;
+  const handleLogout = async () => {
+    if (!await actionDialog.ask("Sair deste cardápio neste dispositivo?")) return;
     onLogout();
     onClose();
   };
 
   return (
+    <>
+    {actionDialog.dialog}
     <div
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
@@ -389,5 +393,6 @@ export default function CardapioUserProfileModal({
         </div>
       </div>
     </div>
+    </>
   );
 }

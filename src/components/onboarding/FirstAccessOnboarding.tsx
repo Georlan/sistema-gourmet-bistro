@@ -1,3 +1,4 @@
+import { useActionDialog } from '../shared/useActionDialog';
 import { operatorBrowserSessionEnabled, operatorBrowserSessionForget } from '../../utils/operatorBrowserSession';
 import { ONBOARDING_SETUP_MODE_KEY, useUnsavedSetupChanges } from './setupNavigation';
 import { CardapioDigitalSettingsPanel } from '../cardapio/CardapioDigitalSettingsPanel';
@@ -224,6 +225,7 @@ function SetupDisclosure({ id, title, summary, complete, error, children }: {
 }
 
 export function FirstAccessOnboarding({ accessToken, user }: Props) {
+  const actionDialog = useActionDialog(accessToken);
   const [guidedFocusTarget, setGuidedFocusTarget] = useState<string | null>(null);
   useEffect(() => {
     if (!guidedFocusTarget) return;
@@ -695,6 +697,7 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
   if (state === 'loading') {
     return (
       <main className="flex min-h-screen items-center justify-center bg-koma-page px-6 text-koma-foreground">
+        {actionDialog.dialog}
         <div className="text-center">
           <RefreshCw size={22} className="mx-auto animate-spin text-emerald-400" />
           <p className="mt-3 text-xs font-bold uppercase tracking-[0.16em] text-koma-muted">Preparando sua implantação…</p>
@@ -706,10 +709,11 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
   if (state === 'error' || !snapshot) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-koma-page px-6 text-koma-foreground">
+        {actionDialog.dialog}
         <section className="w-full max-w-lg rounded-3xl border border-koma-border bg-koma-card p-7 text-center shadow-2xl">
           <h1 className="text-xl font-black">Não foi possível validar a implantação inicial.</h1>
           <p className="mt-2 text-sm text-koma-muted">{errorMessage || 'A implantação não pôde ser carregada agora.'}</p>
-          <button type="button" disabled={guidedSaving} onClick={() => { if (!guidedDirty || window.confirm('Há alterações não salvas. Descartar e atualizar a implantação?')) void loadSnapshot(); }} className="mt-6 rounded-xl border border-koma-border px-4 py-3 text-xs font-black text-koma-foreground hover:border-emerald-500/40">
+          <button type="button" disabled={guidedSaving} onClick={async () => { if (!guidedDirty || await actionDialog.ask('Há alterações não salvas. Descartar e atualizar a implantação?')) void loadSnapshot(); }} className="mt-6 rounded-xl border border-koma-border px-4 py-3 text-xs font-black text-koma-foreground hover:border-emerald-500/40">
             Tentar novamente
           </button>
           <button type="button" onClick={returnToLogin} className="mt-3 block w-full text-xs font-bold text-koma-muted">Ir para o login</button>
@@ -743,8 +747,8 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
   const guidedMode = isCommercial && !operationReleased;
   const guidedStep = guidedMode ? editingEssential || nextStep?.id : null;
   const guidedBusy = guidedSaving || savingOperations;
-  const selectGuidedStep = (id: EssentialId) => {
-    if (id === guidedStep || guidedBusy || (guidedDirty && !window.confirm('Há alterações não salvas. Descartar e abrir outra etapa?'))) return;
+  const selectGuidedStep = async (id: EssentialId) => {
+    if (id === guidedStep || guidedBusy || (guidedDirty && !await actionDialog.ask('Há alterações não salvas. Descartar e abrir outra etapa?'))) return;
     setGuidedDirty(false);
     setOrderTypes(snapshot.operations.orderTypes);
     setEditingEssential(id);
@@ -870,8 +874,8 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
     </div>
   );
   const catalogUpload = <CatalogAssistanceUpload accessToken={accessToken} assistance={snapshot.catalogAssistance} onSubmitted={() => void loadSnapshot()} onSavingChange={guidedMode ? setGuidedSaving : undefined} onDirtyChange={guidedMode ? setGuidedDirty : undefined} />;
-  const refreshSetup = () => {
-    if (guidedBusy || (guidedDirty && !window.confirm('Há alterações não salvas. Descartar e atualizar a implantação?'))) return;
+  const refreshSetup = async () => {
+    if (guidedBusy || (guidedDirty && !await actionDialog.ask('Há alterações não salvas. Descartar e atualizar a implantação?'))) return;
     setGuidedDirty(false);
     setEditingEssential(null);
     setFormRevision(value => value + 1);
@@ -880,6 +884,7 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
 
   return (
     <main className="min-h-screen bg-koma-page px-4 py-6 text-koma-foreground sm:px-6 lg:px-8">
+      {actionDialog.dialog}
       <div className="mx-auto max-w-5xl space-y-5">
         <button type="button" onClick={explicitSignOut} className="block ml-auto text-xs font-bold text-koma-muted">Sair e ir para o login</button>
         <section className="overflow-hidden rounded-3xl border border-emerald-500/20 bg-koma-card shadow-2xl">
