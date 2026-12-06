@@ -14,6 +14,74 @@ import kotlin.test.assertTrue
 
 class KomaPrintAndroidCoreTest {
     @Test
+    fun `SPP retries connection failures but never retries a partial write`() {
+        val policy = BluetoothReconnectPolicy(baseBackoffMs = 0, interChunkPauseMs = 0)
+        var opens = 0
+        var writes = 0
+        var closes = 0
+        var boundaries = 0
+        val disconnected = policy.transmit(byteArrayOf(1), { opens++; throw java.io.IOException("off") }, { closes++ }, { boundaries++ }, {})
+        assertTrue(disconnected.definitelyNotSent)
+        assertEquals(3, opens)
+        assertEquals(3, closes)
+        assertEquals(0, boundaries)
+        opens = 0
+        val partial = policy.transmit(byteArrayOf(1, 2), {
+            opens++
+            object : java.io.OutputStream() {
+                override fun write(value: Int) { writes++; throw java.io.IOException("after first byte") }
+            }
+        }, {}, { boundaries++ }, {})
+        assertFalse(partial.definitelyNotSent)
+        assertEquals("transport_uncertain", partial.errorCode)
+        assertEquals(1, opens)
+        assertEquals(1, writes)
+        assertEquals(1, boundaries)
+        assertEquals(listOf(15000L, 30000L, 60000L, 60000L), (1..4).map(::bluetoothReconnectDelayMs))
+    }
+
+    @Test
+    fun `uncertain journal survives restart without retransmission or false ACK`() {
+        val file = Files.createTempDirectory("koma-uncertain").resolve("journal.properties")
+        FilePrintJournal(file).recordTransportUncertain("job-u", "key-u", "QA")
+        val journal = FilePrintJournal(file)
+        val http = FakePrintAgentHttpTransport(claimedJobsJson = """[{"id":"job-u","restaurante_id":2002,"payload_text":"QA","idempotency_key":"key-u"}]""")
+        val bt = FakeBluetoothSppTransport()
+        val worker = AndroidPrintWorker(KomaPrintAgentClient(http, { "fixture" }), bt, journal)
+        repeat(2) { worker.runCycle() }
+        assertTrue(bt.sentPayloads.isEmpty())
+        assertTrue(http.completedJobIds.isEmpty())
+        assertEquals(listOf("job-u", "job-u"), http.failedJobIds)
+        assertTrue(journal.unconfirmedPrintedJobs().isEmpty())
+        assertEquals(PrintReceiptStage.ENVIO_INCERTO, journal.get("job-u")?.stage)
+    }
+
+    @Test
+    fun `prolonged printer outage releases original job without consuming failures and recovers`() {
+        var available = false
+        val http = FakePrintAgentHttpTransport(claimedJobsJson = """[{"id":"job-outage","restaurante_id":2002,"payload_text":"QA","idempotency_key":"key-outage"}]""")
+        val journal = FilePrintJournal(Files.createTempDirectory("koma-outage").resolve("journal.properties"))
+        var sent = 0
+        val bt = object : BluetoothSppTransport {
+            override fun listPairedSppPrinters() = FakeBluetoothSppTransport().listPairedSppPrinters()
+            override fun sendRawPayload(device: BluetoothPrinterDevice, payload: ByteArray, onWriteStarting: () -> Unit): SppTransmissionResult {
+                if (!available) return SppTransmissionResult(false, definitelyNotSent = true)
+                onWriteStarting(); sent++
+                return SppTransmissionResult(true, payload.size)
+            }
+        }
+        val worker = AndroidPrintWorker(KomaPrintAgentClient(http, { "fixture" }), bt, journal)
+        repeat(5) { assertTrue(worker.runCycle().waitingForBluetooth) }
+        assertEquals(5, http.releasedJobIds.size)
+        assertTrue(http.failedJobIds.isEmpty())
+        available = true
+        assertEquals(1, worker.runCycle().printedAndSentCount)
+        worker.runCycle()
+        assertEquals(1, sent)
+        assertTrue(journal.isBackendConfirmed("job-outage"))
+    }
+
+    @Test
     fun `temporary Android pairing inspects separately and rejects tenant mismatch`() {
         val calls = mutableListOf<String>()
         val client = KomaPrintAgentClient(object : PrintAgentHttpTransport {
@@ -380,6 +448,7 @@ class KomaPrintAndroidCoreTest {
         assertEquals(listOf("job-c"), fakeHttp.releasedJobIds)
         assertTrue(journal.isBackendConfirmed("job-a"))
         assertFalse(journal.hasReachedTransport("job-b"))
+        assertEquals(PrintReceiptStage.ENVIO_INCERTO, journal.get("job-b")?.stage)
         assertNull(journal.get("job-c"))
     }
 
@@ -549,7 +618,7 @@ private class FakeBluetoothSppTransport(
         ),
     )
 
-    override fun sendRawPayload(device: BluetoothPrinterDevice, payload: ByteArray): SppTransmissionResult {
+    override fun sendRawPayload(device: BluetoothPrinterDevice, payload: ByteArray, onWriteStarting: () -> Unit): SppTransmissionResult {
         val currentIdx = sendCounter++
         if (currentIdx == failOnSendIndex) {
             return SppTransmissionResult(
@@ -559,6 +628,7 @@ private class FakeBluetoothSppTransport(
                 errorMessage = "Impressora Kapbom KA-1445 desligada ou fora de alcance",
             )
         }
+        onWriteStarting()
         sentPayloads.add(payload)
         return SppTransmissionResult(
             success = true,

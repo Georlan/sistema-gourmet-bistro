@@ -1803,6 +1803,7 @@ class CompleteAgentCommandRequest(BaseModel):
 
 class FailJobRequest(BaseModel):
     error: str
+    failure_kind: Literal["legacy", "transport_uncertain"] = "legacy"
 
 
 class RetryJobsRequest(BaseModel):
@@ -4188,7 +4189,7 @@ def fail_job(
     job.last_error = req.error[:500] if req.error else "Erro desconhecido"
 
 
-    if job.printer_endpoint_id or job.attempts >= MAX_ATTEMPTS:
+    if req.failure_kind == "transport_uncertain" or job.printer_endpoint_id or job.attempts >= MAX_ATTEMPTS:
         job.status = "failed"
     else:
         # Libera para tentativa futura

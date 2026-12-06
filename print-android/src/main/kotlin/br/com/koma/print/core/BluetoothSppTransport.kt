@@ -18,11 +18,12 @@ data class SppTransmissionResult(
     val attempts: Int = 1,
     val errorCode: String? = null,
     val errorMessage: String? = null,
+    val definitelyNotSent: Boolean = false,
 )
 
 interface BluetoothSppTransport {
     fun listPairedSppPrinters(): List<BluetoothPrinterDevice>
-    fun sendRawPayload(device: BluetoothPrinterDevice, payload: ByteArray): SppTransmissionResult
+    fun sendRawPayload(device: BluetoothPrinterDevice, payload: ByteArray, onWriteStarting: () -> Unit = {}): SppTransmissionResult
 }
 
 
@@ -39,12 +40,12 @@ class BluetoothTransmissionGate {
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return SppTransmissionResult(
-                success = false, attempts = 0, errorCode = "send_interrupted",
+                success = false, definitelyNotSent = true, attempts = 0, errorCode = "send_interrupted",
                 errorMessage = "Envio interrompido. Tente novamente.",
             )
         }
         if (!acquired) return SppTransmissionResult(
-            success = false, attempts = 0, errorCode = "printer_busy",
+            success = false, definitelyNotSent = true, attempts = 0, errorCode = "printer_busy",
             errorMessage = "Impressora ocupada com outra comanda. Aguarde e tente novamente.",
         )
         return try {
@@ -84,6 +85,48 @@ class BluetoothReconnectPolicy(
 
     fun strategyForAttempt(attemptIndexZeroBased: Int): SppSocketStrategy =
         strategyOrder[attemptIndexZeroBased.coerceAtLeast(0) % strategyOrder.size]
+
+    /** Socket alternatives are safe only before the first write, whose result may be uncertain. */
+    fun transmit(
+        payload: ByteArray,
+        openOutput: (SppSocketStrategy) -> OutputStream,
+        close: () -> Unit,
+        onWriteStarting: () -> Unit = {},
+        sleeper: (Long) -> Unit = { Thread.sleep(it) },
+    ): SppTransmissionResult {
+        val total = maxAttempts.coerceAtLeast(1)
+        var lastError: Throwable? = null
+        for (index in 0 until total) {
+            var writeStarted = false
+            try {
+                val output = openOutput(strategyForAttempt(index))
+                // Persist uncertainty before any OutputStream.write, including partial writes.
+                writeStarted = true
+                onWriteStarting()
+                val written = writeChunked(output, payload, sleeper)
+                sleeper(180L)
+                return SppTransmissionResult(true, written, strategyForAttempt(index), index + 1)
+            } catch (error: Exception) {
+                lastError = error
+                if (error is InterruptedException) Thread.currentThread().interrupt()
+                if (writeStarted || error is InterruptedException) return SppTransmissionResult(
+                    success = false, attempts = index + 1, definitelyNotSent = !writeStarted,
+                    errorCode = if (writeStarted) "transport_uncertain" else "send_interrupted",
+                    errorMessage = if (writeStarted) "Envio incerto: confira o papel antes de reimprimir." else "Envio interrompido antes do transporte.",
+                )
+            } finally {
+                runCatching { close() }
+            }
+            if (index + 1 < total) {
+                try { sleeper(backoffDelayMs(index)) } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return SppTransmissionResult(false, attempts = index + 1, definitelyNotSent = true, errorCode = "send_interrupted")
+                }
+            }
+        }
+        return SppTransmissionResult(false, attempts = total, definitelyNotSent = true,
+            errorCode = "bluetooth_unavailable", errorMessage = "Impressora indisponível antes do envio: ${lastError?.message ?: "sem resposta"}")
+    }
 
     fun writeChunked(
         output: OutputStream,

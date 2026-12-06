@@ -328,3 +328,32 @@ O contrato é deliberadamente não autoritativo:
 
 O modo sombra é opt-in e local. Reiniciar o agente o deixa desligado novamente.
 A fila PostgreSQL continua sendo a única autoridade da impressão física.
+
+## Android 1.4.3: indisponibilidade e envio incerto (HF09 / #1720)
+
+O limite legado do servidor permanece em três falhas. O Android distingue duas
+situações sem inferir papel impresso de um ACK:
+
+- Falha de conexão antes de qualquer escrita: devolve o mesmo job por
+  `release-batch`, sem consumir tentativa. O serviço aguarda 15, 30 e até 60 s
+  entre ciclos Bluetooth; sinais de fila não antecipam esse prazo. Os três
+  métodos de abertura do socket continuam limitados ao mesmo ciclo.
+- A partir da primeira escrita: persiste `ENVIO_INCERTO` antes de tocar no
+  `OutputStream`. Uma exceção não abre outro socket nem repete o payload.
+  `/fail` com `failure_kind=transport_uncertain` retém o job como `failed` já
+  na primeira falha. O campo é opcional; agentes instalados preservam o contrato
+  legado. Reinício ou retry administrativo do mesmo job não apaga a incerteza,
+  não reenvia bytes e não gera ACK de impressão. O operador confere o papel e,
+  se necessário, solicita uma reimpressão explícita identificada, com nova chave.
+
+Sucesso de transporte continua sendo gravado como `ENVIADO_TRANSPORTE`, seguido
+pela reconciliação do ACK sem reenvio. A verificação física continua separada.
+Os testes de regressão incluem escrita parcial, reinício do diário, cinco ciclos
+sem conexão, retomada e replay sem segunda transmissão. A campanha física é
+registrada na matriz da Etapa 5; build verde não substitui confirmação em papel.
+
+Rollback: o backend pode voltar ao contrato anterior sem apagar fila ou diário.
+Não instalar APK anterior sobre um diário com `ENVIO_INCERTO`: versões antigas
+não conhecem esse estágio. Pausar o agente, preservar os arquivos e conferir os
+trabalhos incertos antes de qualquer recuperação assistida. Não alterar o app
+operacional do fundador como parte da bancada QA.
