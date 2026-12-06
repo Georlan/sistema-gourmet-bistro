@@ -16,7 +16,7 @@
 - Windows, Print oficial/58–80 mm, SmartPOS, iOS e confirmação de pagamento/estorno do provedor exigem seus equipamentos e condições próprios. Sem esses cenários não se declara homologação total.
 - HF24 continua parcial para rede representativa. HF26 pede campanha maior e perfil causal antes de mexer no PDV. RT02–RT05 não foram adiantados.
 
-Evidência selecionada em `aceitacao-final/`: `balcao-rede-integrado.json`, `timeout-apos-commit-77-recebimento.json`, `mesa-galaxy-lote7.json`, `mesa-galaxy-merge.json`, `transferencia-lote8-pg17.json`, `turnos-reconciliacao-sintetica.json`, `pdv320-galaxy-reteste-focal.json` e `regressao-focal-df46-retomada.log`. Nenhum arquivo de acesso, chave, cookie ou dump está no pacote.
+Evidência reservada no pacote privativo da bancada (pasta `aceitacao-final/`, não versionada): `balcao-rede-integrado.json`, `timeout-apos-commit-77-recebimento.json`, `mesa-galaxy-lote7.json`, `mesa-galaxy-merge.json`, `transferencia-lote8-pg17.json`, `turnos-reconciliacao-sintetica.json`, `pdv320-galaxy-reteste-focal.json` e `regressao-focal-df46-retomada.log`. Nenhum arquivo de acesso, chave, cookie ou dump está no pacote.
 
 ### HF26 — perfil exploratório por fase no Galaxy
 

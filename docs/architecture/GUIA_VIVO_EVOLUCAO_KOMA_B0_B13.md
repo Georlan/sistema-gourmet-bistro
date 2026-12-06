@@ -932,3 +932,10 @@ queda física, retorno do Wi-Fi e pedido único foi confirmado no Galaxy com dad
 de timeout pós-commit e recebimento da mesma conta foi separado. Transferência em lote no Galaxy via
 USB e SQL instrumentado em PG17 são evidências complementares, não medição de rede de campo.
 **Etapa 6 segue bloqueada; RT02–RT05, produção, equipamentos ausentes e pontuações não foram reclassificados.**
+
+### Rodada corretiva final de 06/12 — PDV e continuidade
+
+A [Saída 05](../engineering/homologacao-fisica-etapa-5/SAIDA-05-ENCERRAMENTO-CORRETIVO.md) consolida
+o perfil de carregamento e A/B no Galaxy, regressão de teclado, retomada de aba/aplicativo, reconexão de
+WebSocket e busca do produto fora do primeiro lote. [PR #1748](https://github.com/Georlan/sistema-gourmet-bistro/pull/1748)
+é a correção focal. **11 HF aprovados em bancada e 17 pendentes/parciais; Etapa 6 não liberada.**
