@@ -179,6 +179,7 @@ def test_catalog_and_health_need_no_db(enabled, issuer):
             PRINT_TOOL,
             "ops_list_restaurants",
             "ops_get_restaurant_readiness",
+            "ops_get_restaurant_billing_and_contract",
             "ops_preview_restaurant_provisioning",
             "ops_verify_tenant_deprovision",
             "ops_get_catalog_modifier_anomalies",

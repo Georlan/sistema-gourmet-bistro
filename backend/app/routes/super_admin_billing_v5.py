@@ -729,3 +729,137 @@ def super_admin_pull_subscription_from_asaas(
                 actor=actor,
                 reason=payload.reason,
             )
+
+
+class SuperAdminMcpRpcPayload(BaseModel):
+    jsonrpc: str = "2.0"
+    id: str | int | None = None
+    method: str = Field(min_length=1, max_length=64)
+    params: dict = Field(default_factory=dict)
+
+
+@router.post("/mcp")
+def super_admin_billing_mcp_rpc(
+    payload: SuperAdminMcpRpcPayload,
+    admin: dict = Depends(require_super_admin_permission("billing:manage")),
+):
+    """Endpoint MCP administrativo estruturado para agentes autorizados (extensão de trial, liberação, vencimento e regularização)."""
+    actor = f"mcp_admin:{admin.get('user') or admin.get('email') or 'operator'}"
+    method = payload.method.strip()
+    if method == "tools/list":
+        return {
+            "jsonrpc": "2.0",
+            "id": payload.id,
+            "result": {
+                "tools": [
+                    {
+                        "name": "admin_extend_trial",
+                        "description": "Pré-visualiza ou aplica extensão do período grátis em dias.",
+                        "annotations": {"readOnlyHint": False},
+                    },
+                    {
+                        "name": "admin_grant_operational_release",
+                        "description": "Concede liberação operacional temporária sem quitar a mensalidade.",
+                        "annotations": {"readOnlyHint": False},
+                    },
+                    {
+                        "name": "admin_adjust_due_date",
+                        "description": "Pré-visualiza ou ajusta o dia recorrente / próximo vencimento.",
+                        "annotations": {"readOnlyHint": False},
+                    },
+                    {
+                        "name": "admin_regularize_billing",
+                        "description": "Executa regularização administrativa (emit_invoice, sync_asaas, reconcile).",
+                        "annotations": {"readOnlyHint": False},
+                    },
+                ]
+            },
+        }
+
+    if method != "tools/call":
+        raise HTTPException(400, f"Método MCP não suportado: {method}")
+
+    tool_name = str((payload.params or {}).get("name") or "").strip()
+    args = dict((payload.params or {}).get("arguments") or {})
+    tenant_id = args.get("tenant_id")
+    if isinstance(tenant_id, bool) or not isinstance(tenant_id, int) or tenant_id <= 0:
+        raise HTTPException(422, "tenant_id deve ser um inteiro positivo.")
+    reason = str(args.get("reason") or "").strip()
+    if len(reason) < 5:
+        raise HTTPException(422, "reason obrigatório com pelo menos 5 caracteres.")
+
+    with SessionLocal() as db:
+        with tenant_session_scope(db, tenant_id):
+            if tool_name == "admin_extend_trial":
+                extra_days = int(args.get("extra_days") or 0)
+                if extra_days <= 0 or extra_days > 60:
+                    raise HTTPException(422, "extra_days deve estar entre 1 e 60.")
+                result = preview_or_apply_subscription_config(
+                    db,
+                    tenant_id,
+                    changes={"extend_trial_days": extra_days},
+                    apply=bool(args.get("apply", False)),
+                    actor=actor,
+                    reason=reason,
+                )
+            elif tool_name == "admin_grant_operational_release":
+                grace_days = int(args.get("grace_days") or 1)
+                if grace_days <= 0 or grace_days > 30:
+                    raise HTTPException(422, "grace_days deve estar entre 1 e 30.")
+                result = transition_subscription_lifecycle(
+                    db,
+                    tenant_id,
+                    action="reactivate",
+                    grace_days=grace_days,
+                    emit_charge=False,
+                    actor=actor,
+                    reason=reason,
+                )
+            elif tool_name == "admin_adjust_due_date":
+                changes: dict = {}
+                if args.get("billing_due_day") is not None:
+                    changes["billing_due_day"] = int(args["billing_due_day"])
+                if args.get("next_due_date"):
+                    changes["next_due_date"] = str(args["next_due_date"])
+                if not changes:
+                    raise HTTPException(422, "Informe billing_due_day ou next_due_date.")
+                result = preview_or_apply_subscription_config(
+                    db,
+                    tenant_id,
+                    changes=changes,
+                    apply=bool(args.get("apply", False)),
+                    actor=actor,
+                    reason=reason,
+                )
+            elif tool_name == "admin_regularize_billing":
+                action = str(args.get("action") or "").strip().lower()
+                if action == "emit_invoice":
+                    result = emit_restaurant_eligible_invoice(
+                        db,
+                        tenant_id,
+                        allow_early=bool(args.get("allow_early", False)),
+                        allow_reissue=bool(args.get("allow_reissue", False)),
+                        actor=actor,
+                        reason=reason,
+                    )
+                elif action == "sync_asaas":
+                    result = sync_subscription_with_asaas(
+                        db,
+                        tenant_id,
+                        create_recurring_subscription=bool(args.get("create_recurring_subscription", False)),
+                        actor=actor,
+                        reason=reason,
+                    )
+                elif action == "reconcile":
+                    result = reconcile_asaas_invoice_status(
+                        db,
+                        restaurant_id=tenant_id,
+                        invoice_id=args.get("invoice_id"),
+                        refresh_settled=bool(args.get("refresh_settled", False)),
+                    )
+                else:
+                    raise HTTPException(422, f"Ação de regularização inválida: {action}")
+            else:
+                raise HTTPException(404, f"Ferramenta MCP desconhecida: {tool_name}")
+
+    return {"jsonrpc": "2.0", "id": payload.id, "result": {"structuredContent": result}}

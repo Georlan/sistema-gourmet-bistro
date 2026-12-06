@@ -32,6 +32,7 @@ from ..models import Restaurante, SuperAdminAuditLog, Usuario
 from ..saas_billing_models import SaaSSubscription
 from ..security import IPRateLimiter, get_current_user
 from ..subscription import (
+    ANNUAL_DISCOUNT_RATE,
     COMMERCIAL_PRICING_VERSION,
     FUTURE_MODULES,
     ONBOARDING_OFFER,
@@ -417,12 +418,14 @@ def _build_contract_acceptance_record(
     marketplace_rate = subscription_marketplace_rate(plan)
     if billing_cycle == "anual":
         billing_amount = (
-            (fixed_monthly_price * Decimal("12")).quantize(Decimal("0.01"))
+            (
+                fixed_monthly_price * Decimal("12") * (Decimal("1") - ANNUAL_DISCOUNT_RATE)
+            ).quantize(Decimal("0.01"))
             if fixed_monthly_price_override is not None
             else subscription_annual_total(plan)
         )
         annual_monthly_equivalent = (
-            fixed_monthly_price
+            (billing_amount / Decimal("12")).quantize(Decimal("0.01"))
             if fixed_monthly_price_override is not None
             else subscription_annual_monthly_equivalent(plan)
         )
@@ -1486,7 +1489,7 @@ def accept_contract_self_service_for_preparation_tenant(
             "trialStarted": trial_started,
             "releasePendingReason": release_pending_reason,
             "paymentRequired": str(subscription_status or "").lower() == "past_due",
-            "payerSynced": True,
+            "payerSynced": bool(provider_customer_id) and not asaas_sync_pending,
             "asaasSyncPending": asaas_sync_pending,
             "providerCustomerId": provider_customer_id,
             "receipt": receipt,

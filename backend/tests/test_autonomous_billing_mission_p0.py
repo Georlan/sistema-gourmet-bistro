@@ -66,6 +66,7 @@ def _cleanup(db, tid: int) -> None:
 
 @pytest.fixture(autouse=True)
 def _clean_p0_mission(monkeypatch):
+    monkeypatch.setenv("SUPERADMIN_USERNAME", "superadmin_test")
     monkeypatch.setenv("KOMA_LEGAL_PROVIDER_NAME", "KÔMA Testes")
     monkeypatch.setenv("KOMA_LEGAL_PROVIDER_TAX_ID", VALID_CPF)
     monkeypatch.setenv("KOMA_LEGAL_PROVIDER_ADDRESS", "Rua Teste, 100")
@@ -293,3 +294,122 @@ def test_admin_release_banner_expiration_payment_and_mcp_summary():
             assert mcp_summary["tenant_id"] == TENANT_RELEASE
             assert mcp_summary["is_founder"] is True
             assert mcp_summary["coverage"]["pii_included"] is False
+
+    # MCP admin endpoint: founder/superadmin executa liberação e extensão de trial; ai_agent recebe 403
+    client = TestClient(app)
+    super_token = create_access_token(subject="superadmin_test", restaurante_id=0, role="superadmin")
+    ai_token = create_access_token(
+        subject="ai_agent_test",
+        restaurante_id=0,
+        role="superadmin",
+        extra_claims={"sa_role": "ai_agent"},
+    )
+
+    res_list = client.post(
+        "/api/super-admin/billing/mcp",
+        headers={"Authorization": f"Bearer {super_token}"},
+        json={"method": "tools/list"},
+    )
+    assert res_list.status_code == 200, res_list.text
+    tool_names = [t["name"] for t in res_list.json()["result"]["tools"]]
+    assert "admin_extend_trial" in tool_names
+    assert "admin_grant_operational_release" in tool_names
+    assert "admin_adjust_due_date" in tool_names
+    assert "admin_regularize_billing" in tool_names
+
+    res_ai_denied = client.post(
+        "/api/super-admin/billing/mcp",
+        headers={"Authorization": f"Bearer {ai_token}"},
+        json={"method": "tools/call", "params": {"name": "admin_grant_operational_release", "arguments": {"tenant_id": TENANT_RELEASE, "grace_days": 2, "reason": "Tentativa sem permissão"}}},
+    )
+    assert res_ai_denied.status_code in {401, 403}
+
+    res_rel = client.post(
+        "/api/super-admin/billing/mcp",
+        headers={"Authorization": f"Bearer {super_token}"},
+        json={
+            "method": "tools/call",
+            "params": {
+                "name": "admin_grant_operational_release",
+                "arguments": {"tenant_id": TENANT_RELEASE, "grace_days": 3, "reason": "Liberação via MCP admin"},
+            },
+        },
+    )
+    assert res_rel.status_code == 200, res_rel.text
+
+
+def test_founder_annual_discount_and_self_accept_payer_synced_false_on_asaas_error(monkeypatch):
+    monkeypatch.setattr(default_saas_asaas_service, "is_configured", lambda: True)
+
+    def _fail_asaas(**kwargs):
+        raise RuntimeError("Asaas offline")
+
+    monkeypatch.setattr(default_saas_asaas_service, "ensure_customer", _fail_asaas)
+
+    with SessionLocal() as db:
+        with tenant_session_scope(db, TENANT_INCOMPLETE):
+            db.add(Restaurante(id=TENANT_INCOMPLETE, nome="Founder Anual", plano="pocket", billing_mode="subscription", saas_status="active"))
+            db.flush()
+            user = Usuario(
+                restaurante_id=TENANT_INCOMPLETE,
+                nome="Dona Founder",
+                email=f"founder{TENANT_INCOMPLETE}@koma.test.br",
+                senha_hash="hash",
+                cargo="admin",
+                status="ativo",
+            )
+            db.add(user)
+            db.add(
+                SaaSCommercialGrant(
+                    restaurante_id=TENANT_INCOMPLETE,
+                    cohort_code="founders_5",
+                    fixed_monthly_price=Decimal("79.90"),
+                    free_addon_licenses=True,
+                    active=True,
+                    granted_by="superadmin",
+                    reason="Founder anual test",
+                )
+            )
+            db.add(
+                SaaSSubscription(
+                    restaurante_id=TENANT_INCOMPLETE,
+                    provider="asaas",
+                    payment_method_type="pix",
+                    status="onboarding",
+                    billing_cycle="annual",
+                )
+            )
+            db.commit()
+            user_id = str(user.id)
+
+    client = TestClient(app)
+    token = create_access_token(subject=user_id, restaurante_id=TENANT_INCOMPLETE, role="admin", token_version=1)
+    res = client.post(
+        "/api/contracts/self-accept",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "request_id": str(uuid.uuid4()),
+            "contracting_party_name": "Dona Founder LTDA",
+            "contracting_party_tax_id": VALID_CPF,
+            "restaurant_name": "Founder Anual",
+            "representative_name": "Dona Founder",
+            "representative_tax_id": VALID_CPF,
+            "representative_role": "Proprietária",
+            "email": f"founder{TENANT_INCOMPLETE}@koma.test.br",
+            "phone": "85999991111",
+            "plan": "pocket",
+            "billing_cycle": "anual",
+            "payment_method_type": "pix",
+            "powers_declared": True,
+            "legal_version": LEGAL_VERSION,
+            "legal_source_commit": LEGAL_SOURCE_COMMIT,
+            "legal_source_blob_sha": LEGAL_SOURCE_BLOB_SHA,
+            "documents": _documents(),
+        },
+    )
+    assert res.status_code == 201, res.text
+    body = res.json()
+    assert body["asaasSyncPending"] is True
+    assert body["payerSynced"] is False
+    assert body["receipt"]["commercial"]["billingAmount"] == "862.92"
+    assert body["receipt"]["commercial"]["annualMonthlyEquivalent"] == "71.91"
