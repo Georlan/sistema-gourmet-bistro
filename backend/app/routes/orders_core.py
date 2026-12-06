@@ -3,7 +3,7 @@ import datetime
 from hashlib import sha256
 import json
 import re
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Request
+from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Request, Body
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy import and_, func, or_
@@ -692,12 +692,17 @@ def fechar_comanda(
 
 # ----------------- ITEM CANCELLATION ENDPOINT -----------------
 
+class CancelItemRequest(BaseModel):
+    client_request_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+
+
 @router.put("/itens/{item_id}/cancelar", response_model=ItemResponse)
 def cancelar_item(
     item_id: str,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    current_garcom: Usuario = Depends(get_current_user)
+    current_garcom: Usuario = Depends(get_current_user),
+    cancel_data: Optional[CancelItemRequest] = Body(default=None),
 ):
     """
     Cancela um item específico de uma comanda (requer autenticação do garçom).
@@ -806,7 +811,14 @@ def cancelar_item(
     queue_order_tracking_refresh(db, rest_id, comanda.id)
     db.commit()
     db.refresh(item)
-    background_tasks.add_task(manager.broadcast, {"event": "tables_updated"}, rest_id)
+    background_tasks.add_task(manager.broadcast, {
+        "event": "tables_updated",
+        "detail": {
+            "type": "item_cancelled",
+            "comanda_id": comanda.id,
+            "client_request_id": cancel_data.client_request_id if cancel_data else None,
+        },
+    }, rest_id)
     return item
 
 @router.put("/itens/{item_id}", response_model=ItemResponse)
