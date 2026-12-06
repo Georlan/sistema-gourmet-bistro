@@ -731,6 +731,9 @@ def super_admin_pull_subscription_from_asaas(
             )
 
 
+agent_mcp_router = APIRouter(prefix="/api/mcp/billing", tags=["MCP Agentes KÔMA"])
+
+
 class SuperAdminMcpRpcPayload(BaseModel):
     jsonrpc: str = "2.0"
     id: str | int | None = None
@@ -738,13 +741,12 @@ class SuperAdminMcpRpcPayload(BaseModel):
     params: dict = Field(default_factory=dict)
 
 
-@router.post("/mcp")
-def super_admin_billing_mcp_rpc(
-    payload: SuperAdminMcpRpcPayload,
-    admin: dict = Depends(require_super_admin_permission("billing:manage")),
-):
-    """Endpoint MCP administrativo estruturado para agentes autorizados (extensão de trial, liberação, vencimento e regularização)."""
-    actor = f"mcp_admin:{admin.get('user') or admin.get('email') or 'operator'}"
+def _execute_billing_mcp_rpc(payload: SuperAdminMcpRpcPayload, admin: dict) -> dict[str, Any]:
+    """Executa MCP administrativo com permissões granulares, limites para agentes e auditoria."""
+    perms = set(admin.get("permissions") or ())
+    has_full_manage = "billing:manage" in perms
+    role = str(admin.get("sa_role") or admin.get("role") or "operator")
+    actor = f"mcp_admin:{role}:{admin.get('username') or admin.get('user') or admin.get('email') or 'operator'}"
     method = payload.method.strip()
     if method == "tools/list":
         return {
@@ -755,21 +757,25 @@ def super_admin_billing_mcp_rpc(
                     {
                         "name": "admin_extend_trial",
                         "description": "Pré-visualiza ou aplica extensão do período grátis em dias.",
+                        "requiredPermission": "billing:trial:extend",
                         "annotations": {"readOnlyHint": False},
                     },
                     {
                         "name": "admin_grant_operational_release",
                         "description": "Concede liberação operacional temporária sem quitar a mensalidade.",
+                        "requiredPermission": "billing:operation:release",
                         "annotations": {"readOnlyHint": False},
                     },
                     {
                         "name": "admin_adjust_due_date",
                         "description": "Pré-visualiza ou ajusta o dia recorrente / próximo vencimento.",
+                        "requiredPermission": "billing:due_date:adjust",
                         "annotations": {"readOnlyHint": False},
                     },
                     {
                         "name": "admin_regularize_billing",
-                        "description": "Executa regularização administrativa (emit_invoice, sync_asaas, reconcile).",
+                        "description": "Executa regularização administrativa (sync_asaas, reconcile; emit_invoice exige billing:manage + confirm_impact).",
+                        "requiredPermission": "billing:regularize:preview",
                         "annotations": {"readOnlyHint": False},
                     },
                 ]
@@ -791,21 +797,26 @@ def super_admin_billing_mcp_rpc(
     with SessionLocal() as db:
         with tenant_session_scope(db, tenant_id):
             if tool_name == "admin_extend_trial":
+                if not (has_full_manage or "billing:trial:extend" in perms):
+                    raise HTTPException(403, "Permissão insuficiente: requer billing:trial:extend.")
                 extra_days = int(args.get("extra_days") or 0)
-                if extra_days <= 0 or extra_days > 60:
-                    raise HTTPException(422, "extra_days deve estar entre 1 e 60.")
+                max_days = 60 if has_full_manage else 30
+                if extra_days <= 0 or extra_days > max_days:
+                    raise HTTPException(422, f"extra_days deve estar entre 1 e {max_days}.")
                 result = preview_or_apply_subscription_config(
                     db,
                     tenant_id,
-                    changes={"extend_trial_days": extra_days},
+                    {"extendTrialDays": extra_days, "reason": reason},
                     apply=bool(args.get("apply", False)),
                     actor=actor,
-                    reason=reason,
                 )
             elif tool_name == "admin_grant_operational_release":
+                if not (has_full_manage or "billing:operation:release" in perms):
+                    raise HTTPException(403, "Permissão insuficiente: requer billing:operation:release.")
                 grace_days = int(args.get("grace_days") or 1)
-                if grace_days <= 0 or grace_days > 30:
-                    raise HTTPException(422, "grace_days deve estar entre 1 e 30.")
+                max_grace = 30 if has_full_manage else 7
+                if grace_days <= 0 or grace_days > max_grace:
+                    raise HTTPException(422, f"grace_days deve estar entre 1 e {max_grace}.")
                 result = transition_subscription_lifecycle(
                     db,
                     tenant_id,
@@ -816,24 +827,29 @@ def super_admin_billing_mcp_rpc(
                     reason=reason,
                 )
             elif tool_name == "admin_adjust_due_date":
-                changes: dict = {}
+                if not (has_full_manage or "billing:due_date:adjust" in perms):
+                    raise HTTPException(403, "Permissão insuficiente: requer billing:due_date:adjust.")
+                changes: dict = {"reason": reason}
                 if args.get("billing_due_day") is not None:
-                    changes["billing_due_day"] = int(args["billing_due_day"])
+                    changes["billingDueDay"] = int(args["billing_due_day"])
                 if args.get("next_due_date"):
-                    changes["next_due_date"] = str(args["next_due_date"])
-                if not changes:
+                    changes["nextDueDate"] = str(args["next_due_date"])
+                if len(changes) == 1:
                     raise HTTPException(422, "Informe billing_due_day ou next_due_date.")
                 result = preview_or_apply_subscription_config(
                     db,
                     tenant_id,
-                    changes=changes,
+                    changes,
                     apply=bool(args.get("apply", False)),
                     actor=actor,
-                    reason=reason,
                 )
             elif tool_name == "admin_regularize_billing":
                 action = str(args.get("action") or "").strip().lower()
                 if action == "emit_invoice":
+                    if not has_full_manage:
+                        raise HTTPException(403, "Emissão financeira via MCP exige permissão billing:manage.")
+                    if not bool(args.get("confirm_impact", False)):
+                        raise HTTPException(409, "Emissão financeira via MCP exige confirm_impact=true.")
                     result = emit_restaurant_eligible_invoice(
                         db,
                         tenant_id,
@@ -843,14 +859,18 @@ def super_admin_billing_mcp_rpc(
                         reason=reason,
                     )
                 elif action == "sync_asaas":
+                    if not (has_full_manage or "billing:regularize:preview" in perms):
+                        raise HTTPException(403, "Permissão insuficiente: requer billing:regularize:preview.")
                     result = sync_subscription_with_asaas(
                         db,
                         tenant_id,
-                        create_recurring_subscription=bool(args.get("create_recurring_subscription", False)),
+                        create_recurring_subscription=bool(args.get("create_recurring_subscription", False)) if has_full_manage else False,
                         actor=actor,
                         reason=reason,
                     )
                 elif action == "reconcile":
+                    if not (has_full_manage or "billing:regularize:preview" in perms):
+                        raise HTTPException(403, "Permissão insuficiente: requer billing:regularize:preview.")
                     result = reconcile_asaas_invoice_status(
                         db,
                         restaurant_id=tenant_id,
@@ -863,3 +883,21 @@ def super_admin_billing_mcp_rpc(
                 raise HTTPException(404, f"Ferramenta MCP desconhecida: {tool_name}")
 
     return {"jsonrpc": "2.0", "id": payload.id, "result": {"structuredContent": result}}
+
+
+@router.post("/mcp")
+def super_admin_billing_mcp_rpc(
+    payload: SuperAdminMcpRpcPayload,
+    admin: dict = Depends(require_super_admin_permission("billing:manage")),
+):
+    """Endpoint MCP administrativo completo (Super Admin com billing:manage)."""
+    return _execute_billing_mcp_rpc(payload, admin)
+
+
+@agent_mcp_router.post("")
+def delegated_agent_billing_mcp_rpc(
+    payload: SuperAdminMcpRpcPayload,
+    admin: dict = Depends(require_super_admin_permission("billing:regularize:preview")),
+):
+    """Endpoint MCP delegado para agentes autorizados (permissões granulares, limites e auditoria)."""
+    return _execute_billing_mcp_rpc(payload, admin)
