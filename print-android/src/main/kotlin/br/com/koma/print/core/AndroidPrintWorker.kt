@@ -1,5 +1,8 @@
 package br.com.koma.print.core
 
+fun bluetoothReconnectDelayMs(consecutiveFailures: Int): Long =
+    (15_000L * (1L shl (consecutiveFailures - 1).coerceIn(0, 2))).coerceAtMost(60_000L)
+
 fun nextIdlePollIntervalMs(
     consecutiveEmptyCycles: Int,
     baseIntervalMs: Long = 4_000L,
@@ -23,6 +26,7 @@ data class PrintCycleOutcome(
     val failureReason: String? = null,
     val executedCommandId: String? = null,
     val printerDispatchable: Boolean = false,
+    val waitingForBluetooth: Boolean = false,
 )
 
 /**
@@ -380,10 +384,16 @@ class AndroidPrintWorker(
         val completedPairs = mutableListOf<Pair<String, String>>()
         val untouchedJobIds = mutableListOf<String>()
         var failedJob: Pair<String, String>? = null
+        var waitingForBluetooth = false
         var printedCount = 0
         var deduplicatedSkipCount = 0
 
         for ((index, job) in claimedJobs.withIndex()) {
+            if (journal.get(job.id)?.stage == PrintReceiptStage.ENVIO_INCERTO) {
+                failedJob = job.id to "Envio incerto: confira o papel; use reimpressão explícita se necessário."
+                untouchedJobIds.addAll(claimedJobs.drop(index + 1).map { it.id })
+                break
+            }
             if (journal.hasReachedTransport(job.id, job.idempotencyKey)) {
                 // Prevenção de duplicidade: job já foi enviado ao Bluetooth anteriormente.
                 // Apenas reconfirma no backend sem reimprimir fisicamente.
@@ -403,7 +413,9 @@ class AndroidPrintWorker(
                 profile = targetPrinter.profile,
             )
 
-            val txResult = bluetoothTransport.sendRawPayload(targetPrinter, escPosBytes)
+            val txResult = bluetoothTransport.sendRawPayload(targetPrinter, escPosBytes) {
+                journal.recordTransportUncertain(job.id, job.idempotencyKey, targetPrinter.name)
+            }
             if (txResult.success) {
                 journal.recordSentToTransport(
                     jobId = job.id,
@@ -415,7 +427,13 @@ class AndroidPrintWorker(
             } else {
                 val reason = txResult.errorMessage
                     ?: "Falha ao enviar comando ESC/POS via Bluetooth SPP para ${targetPrinter.name}"
-                failedJob = job.id to reason
+                if (txResult.definitelyNotSent) {
+                    waitingForBluetooth = true
+                    untouchedJobIds.add(job.id)
+                } else {
+                    journal.recordTransportUncertain(job.id, job.idempotencyKey, targetPrinter.name)
+                    failedJob = job.id to reason
+                }
                 for (remainingIdx in (index + 1) until claimedJobs.size) {
                     untouchedJobIds.add(claimedJobs[remainingIdx].id)
                 }
@@ -434,7 +452,7 @@ class AndroidPrintWorker(
         }
 
         if (failedJob != null) {
-            apiClient.failJob(failedJob.first, failedJob.second)
+            apiClient.failJob(failedJob.first, failedJob.second, transportUncertain = true)
         }
 
         var releasedCount = 0
@@ -450,6 +468,7 @@ class AndroidPrintWorker(
             releasedUntouchedCount = releasedCount,
             failedJobId = failedJob?.first,
             failureReason = failedJob?.second,
+            waitingForBluetooth = waitingForBluetooth,
             executedCommandId = executedCommandId,
             printerDispatchable = true,
         )

@@ -304,9 +304,9 @@ class KomaPrintAgentClient(
         return MinimalJson.stringArray(res.body, "released_job_ids")
     }
 
-    fun failJob(jobId: String, errorMessage: String) {
+    fun failJob(jobId: String, errorMessage: String, transportUncertain: Boolean = false) {
         val encodedId = URLEncoder.encode(jobId, Charsets.UTF_8).replace("+", "%20")
-        val body = "{\"error\":${jsonString(errorMessage.take(280))}}"
+        val body = "{\"error\":${jsonString(errorMessage.take(280))},\"failure_kind\":${jsonString(if (transportUncertain) "transport_uncertain" else "legacy")}}"
         val res = transport.post("/api/print-agents/jobs/$encodedId/fail", body, agentHeaders())
         if (res.statusCode == 409 || res.statusCode == 404) return
         ensureAuthorizedAndSuccess(res, "failJob")

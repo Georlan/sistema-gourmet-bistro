@@ -10,6 +10,7 @@ import java.util.UUID
  */
 enum class PrintReceiptStage {
     RECEBIDO_LOCAL,
+    ENVIO_INCERTO,
     ENVIADO_TRANSPORTE,
     CONFIRMADO_BACKEND,
     IMPRESSO_FISICAMENTE_VERIFICADO,

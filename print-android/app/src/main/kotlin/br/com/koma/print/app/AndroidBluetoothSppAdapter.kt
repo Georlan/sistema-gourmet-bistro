@@ -108,18 +108,21 @@ class AndroidBluetoothSppAdapter(
     override fun sendRawPayload(
         device: BluetoothPrinterDevice,
         payload: ByteArray,
+        onWriteStarting: () -> Unit,
     ): SppTransmissionResult = sharedTransmissionGate.send {
-        transmitRawPayload(device, payload)
+        transmitRawPayload(device, payload, onWriteStarting)
     }
 
     @SuppressLint("MissingPermission")
     private fun transmitRawPayload(
         device: BluetoothPrinterDevice,
         payload: ByteArray,
+        onWriteStarting: () -> Unit,
     ): SppTransmissionResult {
         if (!hasBluetoothPermission()) {
             return SppTransmissionResult(
                 success = false,
+                definitelyNotSent = true,
                 attempts = 0,
                 errorCode = "bluetooth_permission_missing",
                 errorMessage = "Permissão BLUETOOTH_CONNECT não concedida no Android.",
@@ -128,6 +131,7 @@ class AndroidBluetoothSppAdapter(
         val adapter = bluetoothAdapter()
             ?: return SppTransmissionResult(
                 success = false,
+                definitelyNotSent = true,
                 attempts = 0,
                 errorCode = "bluetooth_not_supported",
                 errorMessage = "Adaptador Bluetooth indisponível neste aparelho.",
@@ -135,6 +139,7 @@ class AndroidBluetoothSppAdapter(
         if (!adapter.isEnabled) {
             return SppTransmissionResult(
                 success = false,
+                definitelyNotSent = true,
                 attempts = 0,
                 errorCode = "bluetooth_disabled",
                 errorMessage = "Bluetooth desligado no celular.",
@@ -146,63 +151,24 @@ class AndroidBluetoothSppAdapter(
         }.getOrElse { err ->
             return SppTransmissionResult(
                 success = false,
+                definitelyNotSent = true,
                 attempts = 0,
                 errorCode = "invalid_bluetooth_address",
                 errorMessage = "Endereço MAC Bluetooth inválido (${device.normalizedAddress}): ${err.message}",
             )
         }
 
-        var lastError: Throwable? = null
-        val totalAttempts = reconnectPolicy.maxAttempts.coerceAtLeast(1)
-
-        for (attemptIdx in 0 until totalAttempts) {
-            val strategy = reconnectPolicy.strategyForAttempt(attemptIdx)
-            var socket: BluetoothSocket? = null
-            try {
-                // Não fazemos discovery. No Android 12+ cancelDiscovery
-                // exigiria BLUETOOTH_SCAN, desnecessária para pareados.
+        var socket: BluetoothSocket? = null
+        return reconnectPolicy.transmit(
+            payload = payload,
+            openOutput = { strategy ->
                 if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) {
-                    runCatching {
-                        if (adapter.isDiscovering) adapter.cancelDiscovery()
-                    }
+                    runCatching { if (adapter.isDiscovering) adapter.cancelDiscovery() }
                 }
-                socket = openSocket(remoteDevice, strategy)
-                socket.connect()
-                val output = socket.outputStream
-                val written = reconnectPolicy.writeChunked(output, payload)
-                // Pausa curta antes de fechar o socket RFCOMM para a controladora térmica KA-1445 esvaziar o buffer UART
-                Thread.sleep(180L)
-                return SppTransmissionResult(
-                    success = true,
-                    bytesWritten = written,
-                    strategyUsed = strategy,
-                    attempts = attemptIdx + 1,
-                )
-            } catch (err: Throwable) {
-                if (err is InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return SppTransmissionResult(
-                        success = false,
-                        attempts = attemptIdx + 1,
-                        errorCode = "send_interrupted",
-                        errorMessage = "Serviço de impressão interrompido.",
-                    )
-                }
-                lastError = err
-                if (attemptIdx + 1 < totalAttempts) {
-                    val delayMs = reconnectPolicy.backoffDelayMs(attemptIdx)
-                    runCatching { Thread.sleep(delayMs) }
-                }
-            } finally {
-                runCatching { socket?.close() }
-            }
-        }
-
-        return SppTransmissionResult(
-            success = false,
-            attempts = totalAttempts,
-            errorCode = "bluetooth_socket_failed",
-            errorMessage = "Falha Bluetooth SPP após $totalAttempts tentativas para ${device.name} (${device.normalizedAddress}): ${lastError?.message ?: "sem resposta"}",
+                openSocket(remoteDevice, strategy).also { socket = it; it.connect() }.outputStream
+            },
+            close = { socket?.close(); socket = null },
+            onWriteStarting = onWriteStarting,
         )
     }
 
