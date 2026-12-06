@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
+test.beforeEach(async ({page}) => { page.on('dialog', dialog => dialog.dismiss()); });
+
 const old = 'old-primary';
 const target = 'canonical-new-pc';
 const tenant = 99001;
@@ -12,18 +14,6 @@ for (const scenario of ['replace', 'cancel', 'offline target', 'lost response', 
     await seedCashierSession(page);
     const registrations: unknown[] = [], localIds: string[] = [], transfers: unknown[] = [], alerts: string[] = [];
     let monitorReads = 0, confirms = 0, transferred = false;
-    page.on('dialog', async dialog => {
-      if (dialog.type() === 'confirm') {
-        confirms++;
-        expect(dialog.message()).toContain(old);
-        expect(dialog.message()).toContain(target);
-        if (scenario === 'cancel') await dialog.dismiss();
-        else await dialog.accept();
-      } else {
-        alerts.push(dialog.message());
-        await dialog.accept();
-      }
-    });
     await page.route('**/api/print-agents/register', async route => {
       registrations.push(route.request().postDataJSON());
       await route.fulfill({ json: { agent_id: target, agent_token: 'fixture-only', restaurante_id: tenant, is_primary: scenario === 'first install' } });
@@ -54,15 +44,26 @@ for (const scenario of ['replace', 'cancel', 'offline target', 'lost response', 
       await route.fulfill({ json: { status: 'transferred', restaurante_id: tenant, primary_agent_id: target } });
     });
     await page.goto(`/?view=caixa&pair_print_agent=${nonce}&agent_port=17654`);
+    const attempted = ['replace', 'lost response', 'offline target', 'blocked route'].includes(scenario);
+    if (attempted || scenario === 'cancel') {
+      const decision = page.getByRole('alertdialog', {name: 'Substituir computador principal?'});
+      await expect(decision).toContainText(old);
+      await expect(decision).toContainText(target);
+      confirms++;
+      await decision.getByRole('button', {name: scenario === 'cancel' ? 'Cancelar' : 'Substituir principal', exact: true}).click();
+    }
     if (scenario === 'session changed') {
       await expect.poll(() => monitorReads).toBe(1);
       await expect(page.getByText(/Computador pareado. Mantenha esta aba/)).toHaveCount(0);
     } else {
-      await expect.poll(() => alerts.length, { timeout: 15000 }).toBe(1);
+      const notice = page.getByRole('alertdialog', {name: 'Aviso do KÔMA'});
+      await expect(notice).toBeVisible({timeout:15000});
+      alerts.push(await notice.innerText());
+      await notice.getByRole('button', {name:'Entendi', exact:true}).click();
     }
     expect(registrations).toHaveLength(1);
     expect(localIds).toEqual([target]);
-    const attempted = ['replace', 'lost response', 'offline target', 'blocked route'].includes(scenario);
+
     expect(confirms).toBe(attempted || scenario === 'cancel' ? 1 : 0);
     expect(transfers).toEqual(attempted ? [{ previous_agent_id: old, agent_id: target,
       old_agent_stopped_and_queue_checked: true, no_other_print_routes_on_previous_agent: true }] : []);

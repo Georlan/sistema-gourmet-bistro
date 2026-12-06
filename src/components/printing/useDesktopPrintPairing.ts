@@ -1,8 +1,10 @@
+import type { useActionDialog } from '../shared/useActionDialog';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { API_BASE_URL } from '../../config/api';
 
 export function useDesktopPrintPairing(isAuthenticated: boolean, operationalScopeKey: string,
-  activeRestaurantId: number, supportSessionActive: () => boolean) {
+  activeRestaurantId: number, supportSessionActive: () => boolean, dialogs: Pick<ReturnType<typeof useActionDialog>, 'ask' | 'notify'>) {
+  const { ask, notify } = dialogs;
   const printPairingStartedRef = useRef(false);
   const [pairingProgressScope, setPairingProgressScope] = useState<string | null>(null);
   const pairingSession = useMemo(() => ({ scope: operationalScopeKey }), [operationalScopeKey]);
@@ -33,7 +35,7 @@ export function useDesktopPrintPairing(isAuthenticated: boolean, operationalScop
       }
 
       if (supportSessionActive()) {
-        window.alert('Abra o Caixa com a conta da loja para autorizar este computador.');
+        notify('Abra o Caixa com a conta da loja para autorizar este computador.');
         return;
       }
       const currentSession = () => pairingMounted.current && pairingSession === latestPairingSession.current
@@ -84,24 +86,24 @@ export function useDesktopPrintPairing(isAuthenticated: boolean, operationalScop
           setPairingProgressScope(pairingSession.scope);
           const { finishWindowsPairing } = await import('./computerReplacement');
           const result = await finishWindowsPairing(API_BASE_URL, { Authorization: `Bearer ${jwt}` },
-            registration.restaurante_id, registration.agent_id, currentSession);
-          if (currentSession() && result) window.alert(result);
+            registration.restaurante_id, registration.agent_id, currentSession, ask);
+          if (currentSession() && result) notify(result);
         } else {
-          window.alert('Impressão configurada. O teste já pode ser enviado.');
+          notify('Impressão configurada. O teste já pode ser enviado.');
         }
       } catch (error) {
         printPairingStartedRef.current = false;
         const message = error instanceof Error
           ? error.message
           : 'Não foi possível configurar a impressão.';
-        if (currentSession()) window.alert(message);
+        if (currentSession()) notify(message);
       } finally {
         if (pairingMounted.current) setPairingProgressScope(null);
       }
     };
 
     void authorizePrintAgent();
-  }, [isAuthenticated, pairingSession, activeRestaurantId, supportSessionActive]);
+  }, [isAuthenticated, pairingSession, activeRestaurantId, supportSessionActive, ask, notify]);
 
   return pairingProgressScope !== null && pairingProgressScope === operationalScopeKey;
 }
