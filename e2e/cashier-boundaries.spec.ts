@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
+import { mockCashierBackend, seedCashierSession, cashierConfig } from './fixtures/cashier';
 
 async function navigate(page: Page, label: string) {
   const sidebar = page.locator('.cashier-sidebar:visible');
@@ -199,4 +199,61 @@ test('fechamento confirmado atualiza o turno mesmo se a leitura do resumo falhar
   await expect(sidebar).toContainText('Caixa Fechado');
   await expect(sidebar.getByRole('button', { name: 'Abrir caixa', exact: true })).toBeVisible();
   await expect(sidebar.getByRole('button', { name: 'Fechar caixa', exact: true })).toHaveCount(0);
+});
+
+
+test('fornecedor cancela sem escrita e preserva cadastro e erros estruturados sem popup', async ({ page }) => {
+  await open(page);
+  const writes: string[] = [];
+  let saves = 0;
+  let deleted = false;
+  const supplier = { id: 'qa-supplier', nome_fantasia: 'Fornecedor QA', razao_social: '', cnpj: '', lead_time_dias: 2 };
+  page.on('dialog', async dialog => { await dialog.dismiss(); throw new Error('Aviso nativo não permitido nesta jornada'); });
+  await page.route('**/estoque/distribuidores', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({json: deleted ? [] : [supplier]});
+    writes.push(route.request().method()); saves++;
+    return route.fulfill({status: saves === 1 ? 422 : 200, json: saves === 1 ? {detail: [{msg:'QA structured error'}]} : supplier});
+  });
+  await page.route('**/estoque/distribuidores/qa-supplier', async route => {
+    writes.push(route.request().method()); deleted = true; return route.fulfill({json:{ok:true}});
+  });
+  await navigate(page, 'Estoque & compras');
+  await page.getByLabel('Telas desta área').getByRole('button', {name:'Fornecedores',exact:true}).click();
+  const remove = page.getByRole('button', {name:'Excluir Fornecedor QA',exact:true});
+  await remove.click();
+  await page.getByRole('alertdialog').getByRole('button',{name:'Cancelar',exact:true}).click();
+  expect(writes).toEqual([]);
+  await page.getByRole('button',{name:'Novo fornecedor',exact:true}).click();
+  const form = page.locator('form').filter({has: page.getByPlaceholder('ex: Ambev')});
+  await form.getByPlaceholder('ex: Ambev').fill('   ');
+  await form.locator('button[type=submit]').click();
+  await expect(page.getByRole('alert')).toContainText('Informe o nome do fornecedor.');
+  expect(writes).toEqual([]);
+  await form.getByPlaceholder('ex: Ambev').fill('Fornecedor QA novo');
+  await form.locator('button[type=submit]').click();
+  await expect(page.getByRole('alert')).toContainText('Não foi possível salvar o fornecedor.');
+  await expect(form.getByPlaceholder('ex: Ambev')).toHaveValue('Fornecedor QA novo');
+  await form.locator('button[type=submit]').click();
+  await expect(form).toBeHidden();
+  await remove.click();
+  await page.getByRole('alertdialog').getByRole('button',{name:'Confirmar',exact:true}).click();
+  await expect(remove).toHaveCount(0);
+  expect(writes).toEqual(['POST','POST','DELETE']);
+});
+
+
+test('desativar cupom exige decisão e conserva histórico em falha e sucesso', async ({page}) => {
+  await mockCashierBackend(page);
+  await page.route('**/caixa/configuracoes', route => route.fulfill({json:{...cashierConfig,entitlements:{...cashierConfig.entitlements,coupons:true}}}));
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_caixa_token','playwright-e2e-token');sessionStorage.setItem('koma_caixa_id','caixa-e2e');sessionStorage.setItem('koma_caixa_name','Caixa E2E');sessionStorage.setItem('koma_caixa_role','admin');sessionStorage.setItem('koma_active_operational_portal','caixa');sessionStorage.setItem('koma_active_tab','clientes');sessionStorage.setItem('koma_active_subtab','cupons');
+  });
+  let deletes=0;
+  await page.route('**/caixa/cupons',route=>route.fulfill({json:[{id:'qa-cupom',codigo:'QA10',tipo_desconto:'fixo',valor_desconto:10,valor_minimo_pedido:0,usos_atuais:2,apenas_primeira_compra:false,ativo:true}]}));
+  await page.route('**/caixa/cupons/qa-cupom',route=>{deletes++;return route.fulfill({status:deletes===1?503:200,json:{detail:'Falha controlada'}})});
+  await page.goto('/?view=caixa');
+  const remove=page.getByRole('button',{name:'Desativar cupom QA10',exact:true});
+  await remove.click();await page.getByRole('alertdialog').getByRole('button',{name:'Cancelar',exact:true}).click();expect(deletes).toBe(0);
+  await remove.click();await page.getByRole('alertdialog').getByRole('button',{name:'Confirmar',exact:true}).click();await expect(page.getByRole('alert')).toContainText('Não foi possível desativar o cupom.');await expect(remove).toBeVisible();
+  await remove.click();await page.getByRole('alertdialog').getByRole('button',{name:'Confirmar',exact:true}).click();await expect(remove).toHaveCount(0);await expect(page.getByText('QA10',{exact:true})).toBeVisible();expect(deletes).toBe(2);
 });

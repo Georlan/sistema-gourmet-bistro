@@ -196,7 +196,7 @@ export async function shareDigitalReceipt(payload: {
   const cleanPhone = formatWhatsAppPhone(payload.phone);
 
   if (cleanPhone) {
-    return openWhatsAppMessage(cleanPhone, payload.text);
+    return openWhatsAppMessage(cleanPhone, payload.text, message => payload.onError?.(new Error(message)));
   }
 
   // Tenta Web Share API se disponível (ótimo em smartphones)

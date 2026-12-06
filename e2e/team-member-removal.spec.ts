@@ -28,11 +28,13 @@ test('remove funcionário inativo e cadastra novo convite com o mesmo telefone',
   if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
   await sidebar.getByRole('button', { name: /^Equipe(?: \d+)?$/ }).click();
   await expect(page.getByRole('heading', { name: 'Pessoa Antiga' })).toBeVisible();
-  page.once('dialog', async dialog => { expect(dialog.message()).toContain('telefone e o e-mail serão liberados'); await dialog.dismiss(); });
   await page.getByRole('button', { name: 'Remover Pessoa Antiga da equipe' }).click();
+  const decision = page.getByRole('alertdialog');
+  await expect(decision).toContainText('telefone e o e-mail serão liberados');
+  await decision.getByRole('button', {name:'Cancelar',exact:true}).click();
   expect(removed).toBe(false);
-  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Remover Pessoa Antiga da equipe' }).click();
+  await decision.getByRole('button', {name:'Confirmar',exact:true}).click();
   await expect(page.getByRole('heading', { name: 'Pessoa Antiga' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Convidar pessoa', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Convidar para a equipe' });

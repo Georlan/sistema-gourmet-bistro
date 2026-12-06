@@ -1,3 +1,4 @@
+import { useActionDialog } from '../../shared/useActionDialog';
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 
 import { MAX_IMAGE_UPLOAD_SOURCE_BYTES, prepareImageUpload } from '../../../utils/imageUpload';
@@ -104,6 +105,7 @@ export default function CashierCatalog({
   cardapiosAtivosIds,
   cardapioAtivoNome,
 }: Props) {
+  const actionDialog = useActionDialog(authHeaders.Authorization);
   const isMarmitaria = restauranteConfig?.operation_profile === 'marmitaria';
   const authorization = authHeaders.Authorization || authHeaders.authorization;
   const configuredSlug = usePublicMenuSlug(
@@ -572,6 +574,7 @@ export default function CashierCatalog({
 
   return (
     <>
+      {actionDialog.dialog}
       {activeTab === 'cardapio' && activeSubTab === 'produtos' && (
         <div className="space-y-4">
           <OperationalBanner
@@ -746,7 +749,7 @@ export default function CashierCatalog({
                 showToast('Esta opção pertence a um produto com sabores ou tamanhos. Edite o produto principal para alterar sua disponibilidade.', 'error');
                 return;
               }
-              if (!confirm(`Remover "${product.nome}" dos canais de venda? O histórico das vendas será preservado.`))
+              if (!await actionDialog.ask(`Remover "${product.nome}" dos canais de venda? O histórico das vendas será preservado.`))
                 return;
               try {
                 const response = await fetch(`${apiBaseUrl}/produtos/${product.id}`, {

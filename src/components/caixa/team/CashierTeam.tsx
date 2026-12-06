@@ -1,3 +1,4 @@
+import { useActionDialog, userMessage } from '../../shared/useActionDialog';
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 import { useEffect, useRef, useState } from 'react';
 import { API } from '../../../config/caixaService';
@@ -23,6 +24,7 @@ export default function CashierTeam({
   setActiveSubTab,
   showToast,
 }: Props) {
+  const actionDialog = useActionDialog(authHeaders.Authorization);
   const [systemUsers, setSystemUsers] = useState<SystemUser[]>([]);
 
   const systemUsersRequestRef = useRef<Promise<void> | null>(null);
@@ -76,7 +78,7 @@ export default function CashierTeam({
     });
     if (!res.ok) {
       const errorData = await res.json().catch(() => ({}));
-      throw new Error(errorData.detail || 'Falha ao cadastrar funcionário');
+      throw new Error(userMessage(errorData.detail, 'Falha ao cadastrar funcionário'));
     }
     await fetchSystemUsers();
     window.dispatchEvent(new CustomEvent('koma_team_updated'));
@@ -100,7 +102,7 @@ export default function CashierTeam({
         showToast(data.message || `Convite para ${user.nome} na fila de envio por e-mail!`);
       } else {
         const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.detail || 'Não foi possível reenviar o convite no momento.');
+        throw new Error(userMessage(errorData.detail, 'Não foi possível reenviar o convite no momento.'));
       }
     } catch (err: any) {
       console.error(err);
@@ -121,7 +123,7 @@ export default function CashierTeam({
       });
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.detail || 'Não foi possível alterar o acesso.');
+        throw new Error(userMessage(errorData.detail, 'Não foi possível alterar o acesso.'));
       }
       showToast('Acesso atualizado com sucesso!');
       await fetchSystemUsers();
@@ -136,7 +138,7 @@ export default function CashierTeam({
     const message = removerCadastro
       ? 'Remover esta pessoa da equipe? O telefone e o e-mail serão liberados para um novo cadastro. O histórico será preservado e o acesso será encerrado.'
       : 'Desativar este acesso? O histórico será preservado e as sessões atuais serão encerradas.';
-    if (!confirm(message)) return;
+    if (!await actionDialog.ask(message)) return;
     try {
       const res = await fetch(`${apiBaseUrl}/auth/usuarios/${userId}${removerCadastro ? "?remover_cadastro=true" : ""}`, {
         method: 'DELETE',
@@ -147,7 +149,7 @@ export default function CashierTeam({
         await fetchSystemUsers();
       } else {
         const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.detail || 'Erro ao remover a pessoa.');
+        throw new Error(userMessage(errorData.detail, 'Erro ao remover a pessoa.'));
       }
     } catch (err: any) {
       console.error(err);
@@ -159,6 +161,7 @@ export default function CashierTeam({
 
   return (
     <>
+      {actionDialog.dialog}
       {activeTab === 'permissoes_cargos' && ['pessoas', 'equipe', 'convites'].includes(activeSubTab) && (
         <EquipePessoasTab
           users={systemUsers}
