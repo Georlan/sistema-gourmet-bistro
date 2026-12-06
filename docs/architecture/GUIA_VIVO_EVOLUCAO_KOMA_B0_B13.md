@@ -245,6 +245,12 @@ O caminho de reautenticação dos links não altera credenciais, gateway nem cal
 - **Recebíveis.** O recorte de intenções do KÔMA permite auditar quitação e valor bruto registrado. O extrato da conta do estabelecimento é a evidência necessária para conferir operações externas ao KÔMA, tarifa debitada, líquido e horário de disponibilização. O KÔMA cobra R$ 0,00 de comissão sobre o Pix integrado. O Checkout PagBank anuncia referência de 1,89% e disponibilidade anunciada como “na hora”, sujeita às condições da conta. O D+1 da API EDI é o prazo de completude do extrato. [Tarifas PagBank](https://faq.pagbank.com.br/duvida/quanto-eu-pago-para-usar-o-pix/1160) · [Checkout PagBank](https://pagbank.com.br/para-seu-negocio/online/checkout) · [Extrato EDI](https://developer.pagbank.com.br/docs/api-do-extrato-edi)
 - **Validação e reversão.** Passaram 38 testes focais e 222 complementares. A simulação cobriu cobrança aprovada sem webhook, assinatura inválida, entrega tardia e replay. No aceite repetido, persistiram uma quitação, um lançamento e uma primeira via. A recuperação real registrada acima ocorreu na versão já publicada durante o incidente. Após publicação autorizada do PR, conferir o SHA servido, repetir o smoke e observar o próximo Pix real em leitura. Confirmar o destino do alerta antes de dar o monitoramento externo por ativo. Reversão por PR, preservando pedidos, filas e quitações. A operação do restaurante protegido foi consultada somente em leitura.
 
+#### Decisão estratégica B5 em 04/12/2026 — Cobertura de tarifas do Pix integrado (Cancelada)
+
+- **Status:** **Cancelada definitivamente por decisão estratégica do fundador** (não classificada como pendência técnica).
+- **Escopo descartado:** diferenciação de preços / acréscimo automático no checkout para repasse ou cobertura da tarifa do provedor no Pix integrado (Draft PR `#1657`, branch `feat/b5-pix-fee-pricing` e migration `20261204b5pixfee` encerrados/removidos sem merge na `main` e sem aplicação em banco).
+- **Diretriz comercial preservada:** o KÔMA mantém **0% de comissão** sobre pedidos online, não oferece acréscimos automáticos para compensar tarifas de pagamento no checkout e prioriza experiência simples e sem surpresas ao consumidor; o restaurante segue livre para definir normalmente os preços de seu cardápio considerando seus custos operacionais. PagBank Connect, Mercado Pago, Pix com chave própria, conciliação automática, segurança de webhooks, estornos e fechamento de caixa permanecem integralmente preservados.
+
 ---
 
 ### B6 — SaaS, planos e onboarding técnico
