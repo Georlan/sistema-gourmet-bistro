@@ -46,7 +46,8 @@ def decide_ifood_status(
 ) -> tuple[IfoodStatusDecision, IfoodStatusSnapshot | None]:
     """Evaluate one event for the same merchant and order as the current snapshot."""
     try:
-        incoming = IfoodOrderStatus(event.full_code)
+        incoming = (IfoodOrderStatus.PREPARING if event.full_code == "PREPARATION_STARTED"
+                    else IfoodOrderStatus(event.full_code))
     except ValueError:
         return IfoodStatusDecision.IGNORE, current
 

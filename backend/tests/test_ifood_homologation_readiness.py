@@ -546,9 +546,9 @@ def test_outbound_requires_authorized_cancellation_code_and_holds_ambiguous_post
             return httpx.Response(200, json={"accessToken": "mock-token", "expiresIn": 3600, "type": "bearer"})
         api_calls.append(request.url.path)
         if request.url.path.endswith("/cancellationReasons"):
-            return httpx.Response(200, json={"reasons": [{"code": "501"}, {"code": "503"}]})
+            return httpx.Response(200, json={"reasons": [{"cancelCodeId": "501"}, {"cancelCodeId": "503", "description": "Item indisponível"}]})
         assert request.url.path.endswith("/requestCancellation")
-        assert json.loads(request.content) == {"reason": "503"}
+        assert json.loads(request.content) == {"cancellationCode": "503", "reason": "Item indisponível"}
         raise httpx.ReadTimeout("resposta perdida", request=request)
 
     with SessionLocal(restaurante_id=rid) as db, httpx.Client(transport=httpx.MockTransport(handle)) as client:
@@ -586,3 +586,82 @@ def test_outbound_requires_authorized_cancellation_code_and_holds_ambiguous_post
         assert [path.rsplit("/", 1)[-1] for path in api_calls] == [
             "cancellationReasons", "cancellationReasons", "requestCancellation",
         ]
+
+
+def test_food_platform_fee_replay_in_cashier(sim_env):
+    from pathlib import Path
+    from app.models import Pagamento
+    from app.services.ifood_inbox import store_ifood_events
+    from app.adapters.orders.ifood_event_payload import parse_ifood_event
+
+    raw = json.loads((Path(__file__).parent / "fixtures/ifood_prepaid_platform_fee.json").read_text())
+    merchant = sim_env["merchant_uuid"]
+    raw["merchant"]["id"] = str(merchant)
+    rid = sim_env["rid"]
+    event = parse_ifood_event({
+        "id": str(uuid.uuid4()), "code": "PLC", "fullCode": "PLACED",
+        "orderId": raw["id"], "merchantId": str(merchant), "createdAt": raw["createdAt"],
+    })
+    links = []
+    for item in raw["items"]:
+        product = (uuid.UUID(item["id"]),)
+        links.append(IfoodCatalogLink(product, sim_env["prod_id"]))
+        for option in item.get("options", []):
+            path = (*product, uuid.UUID(option["id"]))
+            links.append(IfoodCatalogLink(path, sim_env["opt_id"]))
+            for child in option.get("customizations", []):
+                links.append(IfoodCatalogLink((*path, uuid.UUID(child["id"])), sim_env["opt_id"]))
+    mapping = IfoodCatalogMapping(rid, merchant, tuple(links))
+
+    def fetch(provider, mid, oid):
+        return IfoodOrderTranslator.translate(
+            raw, mapping=mapping, restaurant_id=rid, expected_merchant_id=mid, expected_order_id=oid,
+        )
+
+    def effects(db):
+        return (
+            db.get(Insumo, sim_env["ing_id"]).estoque_atual,
+            *(db.query(model).filter_by(restaurante_id=rid).count()
+              for model in (Comanda, PrintJob, IntegrationOutbox, Pagamento)),
+        )
+
+    for inserted in (1, 0):
+        with SessionLocal(restaurante_id=rid) as db:
+            assert store_ifood_events(db, restaurant_id=rid, events=[event]) == inserted
+            db.commit()
+        result = run_inbox_cycle(SessionLocal, details_fetcher=fetch, worker_id="fee-replay")
+        with SessionLocal(restaurante_id=rid) as db:
+            if inserted:
+                assert result[rid][0].created
+                original_effects = effects(db)
+            else:
+                assert not result.get(rid)
+                assert effects(db) == original_effects
+            ref = db.query(ExternalOrderReference).filter_by(restaurante_id=rid).one()
+            assert ref.raw_payload["customer_total"] == 27
+            assert ref.raw_payload["merchant_payout_expected"] == 26
+            assert ref.raw_payload["platform_fee"]["prepaid_parts"] == [17, 10]
+            assert ref.raw_payload["platform_fee"]["beneficiary"] == "ifood"
+            assert ref.raw_payload["platform_fee"]["type"] == "SMALL_ORDER_FEE_35_PROMOTIONS"
+    # A new unsupported charge or inconsistent settlement stays in review.
+    from app.domain.orders.errors import OrderValidationError
+    fee = raw["additionalFees"][0]
+    for field, invalid, reason in [
+        ("type", "NEW_FEE", "ifood_fee_type"),
+        ("value", 2, "ifood_fee_amount_mismatch"),
+    ]:
+        previous = fee[field]
+        fee[field] = invalid
+        with pytest.raises(OrderValidationError, match=reason):
+            fetch("ifood", str(merchant), raw["id"])
+        fee[field] = previous
+    raw["payments"]["methods"][0]["value"] -= 1
+    with pytest.raises(OrderValidationError, match="ifood_fee_payment_amount_mismatch"):
+        fetch("ifood", str(merchant), raw["id"])
+    response = sim_env["client"].get("/comandas/delivery/pendentes", headers=sim_env["headers"])
+    assert response.status_code == 200
+    check, = response.json()
+    assert check["prepaid_platform_fee"] == 1
+    assert check["delivery_taxa"] == 5
+    assert check["online_payment_status"] == "approved"
+    assert sum(item["preco_unit"] for item in check["itens"]) == 21

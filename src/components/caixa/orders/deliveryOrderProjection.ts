@@ -86,7 +86,8 @@ export function projectApiComandaToDeliveryView(c: any): DeliveryOrderView | nul
   const discounts =
     (Number(c?.valor_desconto_cupom) || 0) +
     (Number(c?.valor_desconto_cashback) || 0);
-  const total = Math.max(0, subtotal + (Number(c?.delivery_taxa) || 0) - discounts);
+  const platformFee = Number(c?.prepaid_platform_fee) || 0;
+  const total = Math.max(0, subtotal + (Number(c?.delivery_taxa) || 0) + platformFee - discounts);
   const { amountPaid, amountDue, pago } = digitalPaymentBalance(total, c?.valor_pago, c?.online_payment_status,
     status === 'finalizado', activeItems.length > 0 && activeItems.every((item: any) => Boolean(item?.pago)));
 
@@ -132,6 +133,7 @@ export function projectApiComandaToDeliveryView(c: any): DeliveryOrderView | nul
     total,
     subtotal,
     deliveryFee: Number(c?.delivery_taxa) || 0,
+    prepaidPlatformFee: c?.prepaid_platform_fee ?? undefined,
     discountAmount: discounts,
     amountPaid,
     amountDue,
@@ -201,6 +203,7 @@ export function reconcileDeliveryOrderAfterStatus(
     scheduledFor: incoming.scheduledFor ?? previous.scheduledFor,
     partner: incoming.partner ?? previous.partner,
     sourceChannel: incoming.sourceChannel ?? previous.sourceChannel,
+    prepaidPlatformFee: incoming.prepaidPlatformFee ?? previous.prepaidPlatformFee,
     deliveredBy: incoming.deliveredBy ?? previous.deliveredBy,
     cliente: isPlaceholderCustomerName(incoming.cliente) && !isPlaceholderCustomerName(previous.cliente)
       ? previous.cliente : incoming.cliente,
