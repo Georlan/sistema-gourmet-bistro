@@ -2,6 +2,15 @@
 
 O fundador responde pela decisão de oferta. Engenharia demonstra o comportamento por canal e restaurante. Advocacia qualifica obrigações, papéis e cláusulas. Contabilidade valida prestador, documento fiscal e incidência sobre o preço efetivamente contratado. Os controles abaixo integram o Guia Vivo sem alterar os percentuais históricos B0–B13.
 
+## Formalização do prestador SaaS — 06/12/2026
+
+- [x] Conferir o contrato comercial e a versão jurídica no baseline `d76d25f4d6f48aeb882552e13d9f5012528c58ab`: catálogo Business V4 e Legal 3.8 ativa no código dos dois lados. A minuta #1602 foi encerrada sem merge. A versão ativa foi entregue em #1653 e #1654.
+- [x] Localizar a referência de atividade para assinatura de acesso ao SaaS: o [IBGE inclui acesso a programas pela internet em 6319-4/00](https://cnae.ibge.gov.br/?subclasse=6319400&tipo=cnae&versao=&view=subclasse). Cadastro definitivo depende da confirmação do objeto, da sede, da natureza jurídica e da incidência fiscal aplicável.
+- [ ] Validar situação oficial do prestador e concluir o registro empresarial. Evidência de saída: comprovante oficial da Receita com situação e CNAEs conferidos. Dados de identificação e consultas tributárias ficam em ambiente restrito.
+- [ ] Validar município, NFS-e, regime e classificação da assinatura. Evidência de saída: inscrição/habilitação municipal aplicável e cenário documentado pelo contador. O fiscal do restaurante continua acompanhado em B10; a emissão da assinatura pertence ao prestador SaaS.
+- [ ] Preparar a mudança de prestador. O backend em `backend/app/legal_config.py` valida CPF e exige adequação explícita antes de configurar um CNPJ. Validar identificação pré-aceite e preservação da identidade, versão, hash e condições de cada aceite anterior. Alteração financeira ou contratual exige conferência e aprovação próprias.
+- [ ] Retomar o credenciamento iFood após a formalização. O [iFood Developer](https://developer.ifood.com.br/pt-BR) exige CNPJ válido, CNAE de tecnologia e app funcional para homologação. Registrar a aceitação específica no portal antes de qualquer ativação produtiva; a simulação já entregue em #1705 permanece como evidência de bancada.
+
 ## Decisão sobre a primeira cobrança
 
 A seção 6 de Planos 3.7 excluía Pix avulso para novas assinaturas. A Legal 3.8 ativa formaliza a modalidade de Pix convencional por ciclo do Billing V5. O snapshot vigente e a proveniência frontend/backend estão em #1653 e #1654. A liberação do piloto ainda exige as evidências do Tracker, com os aceites históricos preservados. Uma autorização de Pix Automático deve identificar o pagador, a recorrência e sua revogação.
