@@ -214,6 +214,7 @@ export function SuperAdminSubscriptionManagerModal({
   const [clearDelinquencyBlockAfter, setClearDelinquencyBlockAfter] = useState(false);
   const [syncOpenInvoiceDueDate, setSyncOpenInvoiceDueDate] = useState(true);
   const [forceEarlyEmit, setForceEarlyEmit] = useState(false);
+  const [allowReissueEmit, setAllowReissueEmit] = useState(false);
   const [externalPayAmount, setExternalPayAmount] = useState('');
   const [externalPayRef, setExternalPayRef] = useState('');
   const [externalPayDate, setExternalPayDate] = useState('');
@@ -397,7 +398,11 @@ export function SuperAdminSubscriptionManagerModal({
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ force_early: forceEarlyEmit, reason: reason.trim() }),
+          body: JSON.stringify({
+            force_early: forceEarlyEmit,
+            allow_reissue: allowReissueEmit,
+            reason: reason.trim(),
+          }),
         },
       );
       const data = await res.json().catch(() => null);
@@ -1235,6 +1240,14 @@ export function SuperAdminSubscriptionManagerModal({
                       onChange={e => setForceEarlyEmit(e.target.checked)}
                     />
                     Antecipar pós-trial
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={allowReissueEmit}
+                      onChange={e => setAllowReissueEmit(e.target.checked)}
+                    />
+                    Reemitir cancelada
                   </label>
                   <button
                     type="button"

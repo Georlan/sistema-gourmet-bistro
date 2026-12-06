@@ -336,7 +336,7 @@ def test_full_onboarding_test_order_asaas_invite_sync_and_post_trial_unblock(mon
     from app.domain.orders.types import FulfillmentType, OrderChannel
     from app.models import Comanda, DirectPixFeeInvoice, Item, Lancamento
     from app.services.direct_pix_billing import billing_summary, new_sales_allowed
-    from app.services.saas_asaas import default_saas_asaas_service
+    from app.services.saas_asaas import NormalizedProviderCustomer, default_saas_asaas_service
     from app.services.saas_asaas_billing import _apply_asaas_settlement, asaas_invoice_reference
 
     monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
@@ -347,7 +347,12 @@ def test_full_onboarding_test_order_asaas_invite_sync_and_post_trial_unblock(mon
 
     def _fake_ensure_customer(**kwargs):
         asaas_calls.append(kwargs)
-        return {"id": "cus_sim_invite_9877"}
+        return NormalizedProviderCustomer(
+            provider="asaas",
+            customer_id="cus_sim_invite_9877",
+            external_reference=f"KOMA-TENANT-{kwargs.get('tenant_id')}",
+            raw={"id": "cus_sim_invite_9877"},
+        )
 
     monkeypatch.setattr(default_saas_asaas_service, "ensure_customer", _fake_ensure_customer)
 

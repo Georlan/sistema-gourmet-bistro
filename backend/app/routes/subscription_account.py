@@ -96,6 +96,7 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
             'planLabel': resolved_price.plan_label if resolved_price else None,
             'expectedAmount': str(resolved_price.amount) if resolved_price else None,
             'isFounder': bool(resolved_price.is_founder) if resolved_price else False,
+            'hasPayerTaxId': bool(getattr(sub, 'payer_tax_id_encrypted', None) or getattr(sub, 'provider_customer_id', None)),
             'priceConflict': price_conflict,
             'currentInvoice': (
                 {

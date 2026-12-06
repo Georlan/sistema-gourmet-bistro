@@ -504,6 +504,7 @@ class SuperAdminEmitInvoicePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     force_early: bool = False
+    allow_reissue: bool = False
     reason: str = Field(min_length=5, max_length=500)
 
 
@@ -601,6 +602,7 @@ def super_admin_emit_restaurant_invoice(
                 actor=actor,
                 reason=payload.reason,
                 force_early=payload.force_early,
+                allow_reissue=payload.allow_reissue,
             )
 
 

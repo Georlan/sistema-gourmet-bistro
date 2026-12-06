@@ -840,6 +840,7 @@ def emit_restaurant_eligible_invoice(
     actor: str,
     reason: str,
     force_early: bool = False,
+    allow_reissue: bool = False,
     now: dt.datetime | None = None,
     asaas_service: SaasAsaasService | None = None,
 ) -> dict[str, Any]:
@@ -910,7 +911,7 @@ def emit_restaurant_eligible_invoice(
         payer_cpf_cnpj=tax_id,
         billing_type=billing_type,
         allow_early=force_early or (emission_at is not None and now >= emission_at),
-        allow_reissue=False,
+        allow_reissue=allow_reissue,
         now=now,
         asaas_service=asaas_service,
     )
@@ -1478,7 +1479,7 @@ def sync_subscription_with_asaas(
 
     try:
         customer = asaas.ensure_customer(
-            external_reference=f"koma-tenant-{restaurant_id}",
+            tenant_id=restaurant_id,
             name=payer_name,
             email=payer_email,
             cpf_cnpj=tax_id,
@@ -1486,7 +1487,7 @@ def sync_subscription_with_asaas(
     except SaasAsaasError as exc:
         raise HTTPException(502, f"Falha ao sincronizar cliente no Asaas: {exc}") from exc
 
-    customer_id = str(customer.get("id") or "").strip()
+    customer_id = str(getattr(customer, "customer_id", "") or "").strip()
     if not customer_id:
         raise HTTPException(502, "Asaas não retornou o identificador do cliente.")
     sub.provider_customer_id = customer_id

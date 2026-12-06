@@ -40,6 +40,7 @@ type Subscription = {
   planLabel?: string | null;
   expectedAmount?: string | null;
   isFounder?: boolean;
+  hasPayerTaxId?: boolean;
   priceConflict?: string | null;
   currentInvoice?: CurrentInvoice | null;
 };
@@ -434,7 +435,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         </div>
       )}
 
-      {subscription.provider === 'asaas' && !isCanceled && !setupPending && !charge && (
+      {subscription.provider === 'asaas' && !isCanceled && !setupPending && !charge && !subscription.hasPayerTaxId && (
         <div className="flex flex-wrap items-end gap-2 text-xs">
           <label className="block">
             <span className="block text-koma-muted mb-1">CPF ou CNPJ do pagador (caso seja a primeira cobrança no Asaas)</span>

@@ -1024,14 +1024,15 @@ def accept_contract_invite(
 
                     if default_saas_asaas_service.is_configured():
                         customer = default_saas_asaas_service.ensure_customer(
-                            restaurant_id=tenant_id,
+                            tenant_id=tenant_id,
                             name=payer_name_clean or restaurant_name,
                             email=email,
                             cpf_cnpj=payer_tax_digits,
-                            existing_customer_id=None,
+                            mobile_phone=phone or None,
                         )
-                        if isinstance(customer, dict) and customer.get("id"):
-                            target_subscription.provider_customer_id = str(customer["id"])
+                        cid = str(getattr(customer, "customer_id", "") or "").strip()
+                        if cid:
+                            target_subscription.provider_customer_id = cid
                 except Exception:
                     pass
 
