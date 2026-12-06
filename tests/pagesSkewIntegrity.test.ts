@@ -46,7 +46,8 @@ test('Vite preloading shares one safe recovery policy with both error boundaries
   const feature = source('../src/components/shared/FeatureErrorBoundary.tsx');
   assert.match(feature, /tryAutoRecoverChunkSkew/);
   assert.match(feature, /reloadFreshAppEntry/);
-  assert.match(feature, /window\.confirm/);
+  assert.doesNotMatch(feature, /window\.confirm/);
+  assert.match(feature, /ActionConfirmationDialog/);
   assert.doesNotMatch(feature, /window\.location\.reload/);
 });
 

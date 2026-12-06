@@ -360,8 +360,8 @@ test('cadastro comercial salva dados e horários na própria tela e só avança 
   expect(statusReads).toBe(initialStatusReads + 3);
   await page.getByRole('button', { name: /1. Dados do restaurante/ }).click();
   await guided.getByLabel('Nome público do restaurante', { exact: true }).fill('Alteração não salva');
-  page.once('dialog', dialog => dialog.dismiss());
   await page.getByRole('button', { name: /2. Horários de funcionamento/ }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar', exact: true }).click();
   await expect(guided.getByLabel('Nome público do restaurante', { exact: true })).toHaveValue('Alteração não salva');
   await guided.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
   snapshot = baseSnapshot({ mode: 'commercial', releaseState: 'awaiting_koma', progress: 4, operationsReady: true });
@@ -463,8 +463,8 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
     await expect(modes).toHaveAttribute('aria-current', 'step');
     await page.getByRole('button', { name: 'Retirada', exact: false }).click();
-    page.once('dialog', dialog => dialog.dismiss());
     await profile.click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar', exact: true }).click();
     await expect(modes).toHaveAttribute('aria-current', 'step');
     await expect(page.getByRole('button', { name: 'Retirada', exact: false })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: 'Salvar e continuar', exact: true }).click();
@@ -476,13 +476,13 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByRole('region', { name: 'Cardápio do cadastro' })).toBeVisible();
     // Selecting a file is not publication and must not erase unsent work.
     await page.getByLabel('Arquivo do cardápio para implantação assistida').setInputFiles({ name: 'menu-simulado.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 mock') });
-    page.once('dialog', dialog => dialog.dismiss());
     await profile.click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Cancelar', exact: true }).click();
     await expect(catalog).toHaveAttribute('aria-current', 'step');
     await expect(page.getByText('menu-simulado.pdf', { exact: true })).toBeVisible();
     expect(snapshot.readyForRelease).toBe(false);
-    page.once('dialog', dialog => dialog.accept());
     await profile.click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
     await expect(profile).toHaveAttribute('aria-current', 'step');
     await expect(catalog).toHaveAttribute('aria-expanded', 'false');
     await expect(page.getByLabel('Nome público do restaurante', { exact: true })).toHaveValue('Inscrição simulada');

@@ -30,11 +30,11 @@ test('falha de rota após interação exige recarga explícita e recupera sem at
   }, { times: 1 });
   await page.goto('/ativar');
   await expect(page.getByRole('alert')).toContainText('Uma atualização do Kôma interrompeu o carregamento de ativação.');
-  page.once('dialog', dialog => dialog.dismiss());
-  await page.getByRole('button', { name: 'Recarregar página' }).click();
+  await page.getByRole('button', { name: 'Recarregar página', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Continuar nesta tela' }).click();
   await expect(page.getByRole('alert')).toBeVisible();
-  page.once('dialog', dialog => dialog.accept());
-  await page.getByRole('button', { name: 'Recarregar página' }).click();
+  await page.getByRole('button', { name: 'Recarregar página', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Recarregar página', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Ative sua Conta' })).toBeVisible();
   await page.goto('/super-admin');
   await expect(page.getByTestId('superadmin-login')).toBeVisible();

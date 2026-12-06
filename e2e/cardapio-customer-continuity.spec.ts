@@ -69,7 +69,7 @@ test('post-purchase account invitation preserves the order and pre-fills registr
   await page.locator('#btn-place-order-final').click();
   await expect(page.locator('#checkout-card')).toContainText('Pedido #888');
   await page.screenshot({ path: `/tmp/koma-account-success-${testInfo.project.name}.png` });
-  await expect(page.getByRole('button', { name: /Acompanhar pedido/ })).toBeVisible();
+  await expect(page.locator('#btn-track-created-order')).toBeVisible();
   await page.getByRole('button', { name: 'Criar conta com meus dados', exact: true }).click();
   await expect(page.locator('#customer-register-name')).toHaveValue('Ana Teste');
   await page.screenshot({ path: `/tmp/koma-account-register-${testInfo.project.name}.png` });
@@ -123,9 +123,9 @@ test('verified browser account restores across tabs, isolates tenants, and signs
   await expect(other.locator('#btn-login-trigger:visible, #mobile-nav-account:visible').first()).toHaveAttribute('aria-label', 'Minha conta');
   await expect(other.evaluate(() => sessionStorage.getItem('koma_customer_session:999'))).resolves.toBeNull();
 
-  page.once('dialog', dialog => dialog.accept());
   await page.locator('#btn-user-profile:visible, #mobile-nav-account:visible').first().click();
   await page.locator('#user-profile-overlay').getByRole('button', { name: /Sair/ }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
   await expect(page.locator('#btn-login-trigger:visible, #mobile-nav-account:visible').first()).toHaveAttribute('aria-label', 'Minha conta');
   await expect(secondTab.locator('#btn-login-trigger:visible, #mobile-nav-account:visible').first()).toHaveAttribute('aria-label', 'Minha conta');
   await expect.poll(() => logoutCalls).toBe(1);

@@ -1,3 +1,4 @@
+import { useActionDialog } from '../../shared/useActionDialog';
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 import { Ban, CheckCircle2, History, Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -38,6 +39,7 @@ export function OnlineOrderCustomerBlocks({
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
 }) {
+  const actionDialog = useActionDialog(authHeaders.Authorization);
   const [blocks, setBlocks] = useState<CustomerBlock[]>([]);
   const [loading, setLoading] = useState(true);
   const [releasingId, setReleasingId] = useState<string | null>(null);
@@ -77,7 +79,7 @@ export function OnlineOrderCustomerBlocks({
   );
 
   const release = async (block: CustomerBlock) => {
-    const confirmed = window.confirm(
+    const confirmed = await actionDialog.ask(
       `Desbloquear este cliente para novos pedidos online?\n\nMotivo do bloqueio: ${block.reason}`,
     );
     if (!confirmed) return;
@@ -107,6 +109,7 @@ export function OnlineOrderCustomerBlocks({
 
   return (
     <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5" id="online-order-customer-blocks">
+      {actionDialog.dialog}
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3">
           <span
