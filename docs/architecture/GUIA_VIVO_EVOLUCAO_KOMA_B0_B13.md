@@ -925,7 +925,7 @@ A [saída02](../engineering/homologacao-fisica-etapa-5/SAIDA-02-REFINAMENTO-OPER
 ### Retomada instrumentada de 06/12 — PDV, Garçom e retorno de rede
 
 A [Saída 04](../engineering/homologacao-fisica-etapa-5/SAIDA-04-RETOMADA-ETAPA-5.md) e a
-[matriz vigente](../engineering/homologacao-fisica-etapa-5/MATRIZ-HF01-HF28.md) registram
+[matriz de homologação](../engineering/homologacao-fisica-etapa-5/MATRIZ-HF01-HF28.md) registraram na virada daquela rodada
 **11 aprovações de bancada e 17 pendências/parciais**. O [PR #1745](https://github.com/Georlan/sistema-gourmet-bistro/pull/1745)
 preserva o carrinho após falha de envio, sem roubar a navegação escolhida pelo operador. O cenário com
 queda física, retorno do Wi-Fi e pedido único foi confirmado no Galaxy com dados sintéticos. O ensaio
@@ -938,4 +938,8 @@ USB e SQL instrumentado em PG17 são evidências complementares, não medição 
 A [Saída 05](../engineering/homologacao-fisica-etapa-5/SAIDA-05-ENCERRAMENTO-CORRETIVO.md) consolida
 o perfil de carregamento e A/B no Galaxy, regressão de teclado, retomada de aba/aplicativo, reconexão de
 WebSocket e busca do produto fora do primeiro lote. [PR #1748](https://github.com/Georlan/sistema-gourmet-bistro/pull/1748)
-é a correção focal. **11 HF aprovados em bancada e 17 pendentes/parciais; Etapa 6 não liberada.**
+foi a correção focal. A rodada de software terminou em 11 HF aprovados em bancada, com 17 pendências/parciais.
+
+### Homologação por lacunas de 06/12
+
+A [Saída 06](../engineering/homologacao-fisica-etapa-5/SAIDA-06-HOMOLOGACAO-POR-LACUNAS.md) documenta **14 HF aprovados em bancada e 14 pendentes/parciais**. HF14 foi fechado com a prova física prévia de HF28 e os recortes restantes na main. A bancada não altera os critérios de campo ou os resíduos RT02–RT05. **Etapa 6 não liberada.**
