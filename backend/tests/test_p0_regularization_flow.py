@@ -186,3 +186,214 @@ def test_mark_past_due_isolates_tenants_and_temporary_release_is_once_per_invoic
             assert summary_b["status"] != "overdue"
             assert summary_b["invoice_id"] is None
             assert new_sales_allowed(db, rid_b, now=now) is True
+
+
+def test_payment_deleted_webhook_safe_reissue_and_sync_asaas(monkeypatch):
+    from fastapi import HTTPException
+    from app.models import DirectPixFeeInvoice
+    from app.services.direct_pix_billing import ensure_subscription_invoice
+    from app.services.saas_asaas_billing import (
+        reconcile_asaas_payment_event,
+    )
+    from app.services.saas_subscription_admin import (
+        emit_restaurant_eligible_invoice,
+        sync_subscription_with_asaas,
+    )
+
+    rid = 9703
+    now = dt.datetime.now(dt.timezone.utc)
+
+    from app.services.saas_asaas import NormalizedProviderCustomer, SaasAsaasService
+
+    class _FakeAsaas(SaasAsaasService):
+        def __init__(self):
+            super().__init__()
+            self.payments = {}
+            self.counter = 0
+
+        def is_configured(self):
+            return True
+
+        def _ensure_ready(self):
+            return None
+
+        def verify_webhook_token(self, token):
+            return True
+
+        def ensure_customer(self, *, tenant_id, name, cpf_cnpj, email, mobile_phone=None):
+            return NormalizedProviderCustomer(
+                provider="asaas",
+                customer_id=f"cus_fake_{tenant_id}",
+                external_reference=f"KOMA-TENANT-{tenant_id}",
+                raw={"id": f"cus_fake_{tenant_id}"},
+            )
+
+        def get_payment(self, payment_id):
+            return self.payments[payment_id]
+
+        def find_payment_by_external_reference(self, reference):
+            return None
+
+        def create_payment(self, **kwargs):
+            self.counter += 1
+            pid = f"pay_fake_{self.counter}"
+            self.payments[pid] = {
+                "id": pid,
+                "status": "PENDING",
+                "value": float(kwargs["value"]),
+                "billingType": kwargs.get("billing_type", "PIX"),
+                "customer": kwargs["customer_id"],
+                "externalReference": kwargs["external_reference"],
+                "invoiceUrl": f"https://www.asaas.com/i/{pid}",
+                "dueDate": kwargs["due_date"].isoformat(),
+            }
+            return self.payments[pid]
+
+        def get_pix_qr_code(self, payment_id):
+            return {"payload": f"000201{payment_id}", "encodedImage": "YmFzZTY0"}
+
+    fake_asaas = _FakeAsaas()
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "true")
+
+    with SessionLocal() as db:
+        with tenant_session_scope(db, rid):
+            import json
+            from app.contract_models import ContractAcceptance, RestaurantContractAcceptance
+            from app.crypt import encrypt_field
+            from app.database import engine
+            from app.super_admin_finance_models import SaaSBillingWebhookEvent
+            ContractAcceptance.__table__.create(bind=engine, checkfirst=True)
+            RestaurantContractAcceptance.__table__.create(bind=engine, checkfirst=True)
+            SaaSBillingWebhookEvent.__table__.create(bind=engine, checkfirst=True)
+            _seed_tenant(db, restaurant_id=rid, status="past_due", trial_offset_days=-5, founder=True)
+            acc_id = str(uuid.uuid4())
+            protocol = f"KOMA-CTR-TEST-{rid}"
+            receipt = {
+                "protocol": protocol,
+                "commercial": {
+                    "plan": "pocket",
+                    "billingCycle": "mensal",
+                    "fixedMonthlyPrice": "79.90",
+                    "billingAmount": "79.90",
+                    "marketplaceRate": "0.000000",
+                    "pricingVersion": "2026-11-business-v4",
+                },
+                "documents": {"version": "v3.8"},
+            }
+            db.add(
+                ContractAcceptance(
+                    id=acc_id,
+                    protocol=protocol,
+                    request_id=str(uuid.uuid4()),
+                    restaurant_name=f"Restaurante {rid}",
+                    contracting_party_name=f"Restaurante {rid} LTDA",
+                    contracting_party_tax_id_encrypted=encrypt_field("52998224725"),
+                    contracting_party_tax_id_last4="4725",
+                    representative_name="Pagador Teste",
+                    representative_tax_id_encrypted=encrypt_field("52998224725"),
+                    representative_tax_id_last4="4725",
+                    representative_role="socio",
+                    email="pagador9703@example.com",
+                    phone="85999990000",
+                    plan="pocket",
+                    billing_cycle="mensal",
+                    fixed_monthly_price=Decimal("79.90"),
+                    billing_amount=Decimal("79.90"),
+                    marketplace_rate=Decimal("0.000000"),
+                    legal_version="v3.8",
+                    terms_hash="a" * 64,
+                    commercial_hash="b" * 64,
+                    dpa_hash="c" * 64,
+                    privacy_hash="d" * 64,
+                    terms_snapshot="{}",
+                    commercial_snapshot="{}",
+                    dpa_snapshot="{}",
+                    privacy_snapshot="{}",
+                    legal_source_commit="0" * 40,
+                    legal_source_blob_sha="0" * 40,
+                    source_ip_encrypted=encrypt_field("127.0.0.1"),
+                    source_ip_hash="e" * 64,
+                    user_agent="pytest",
+                    user_agent_hash="f" * 64,
+                    receipt_snapshot_encrypted=encrypt_field(json.dumps(receipt)),
+                )
+            )
+            db.add(RestaurantContractAcceptance(id=str(uuid.uuid4()), acceptance_id=acc_id, restaurante_id=rid))
+            sub_seed = db.query(SaaSSubscription).filter_by(restaurante_id=rid).one()
+            sub_seed.payer_name = "Pagador Teste 9703"
+            sub_seed.payer_email = "pagador9703@example.com"
+            sub_seed.payer_tax_id_encrypted = encrypt_field("52998224725")
+            db.flush()
+            # 1) sync_subscription_with_asaas não deve dar TypeError/HTTP 500
+            sync_res = sync_subscription_with_asaas(
+                db,
+                rid,
+                actor="superadmin",
+                reason="Sincronizar cliente no Asaas",
+                now=now,
+                asaas_service=fake_asaas,
+            )
+            assert sync_res["providerCustomerId"] == f"cus_fake_{rid}"
+
+            # 2) Emitir cobrança inicial
+            first_charge = emit_restaurant_eligible_invoice(
+                db,
+                rid,
+                actor="superadmin",
+                reason="Primeira emissão elegível",
+                force_early=True,
+                now=now,
+                asaas_service=fake_asaas,
+            )
+            inv_id = first_charge["invoiceId"]
+            first_pid = first_charge["paymentId"]
+            assert first_pid == "pay_fake_1"
+
+            # 3) Webhook PAYMENT_DELETED marca canceled + DELETED (não unhandled_event)
+            fake_asaas.payments[first_pid]["status"] = "DELETED"
+            wh_res = reconcile_asaas_payment_event(
+                db,
+                event_id="evt_del_1",
+                event_type="PAYMENT_DELETED",
+                payment_payload=dict(fake_asaas.payments[first_pid]),
+                asaas_service=fake_asaas,
+            )
+            assert wh_res["reconciled"] is True
+            assert wh_res["event"] == "PAYMENT_DELETED"
+            inv = db.query(DirectPixFeeInvoice).filter_by(id=inv_id).one()
+            assert inv.status == "canceled"
+            assert inv.provider_status == "DELETED"
+
+            # 4) Reemissão sem allow_reissue é bloqueada; com allow_reissue=True preserva histórico e reutiliza mesma competência
+            with pytest.raises(HTTPException) as exc_info:
+                emit_restaurant_eligible_invoice(
+                    db,
+                    rid,
+                    actor="superadmin",
+                    reason="Tentativa sem allow_reissue",
+                    force_early=True,
+                    allow_reissue=False,
+                    now=now,
+                    asaas_service=fake_asaas,
+                )
+            assert exc_info.value.status_code == 409
+
+            reissued = emit_restaurant_eligible_invoice(
+                db,
+                rid,
+                actor="superadmin",
+                reason="Reemissão segura após DELETED",
+                force_early=True,
+                allow_reissue=True,
+                now=now,
+                asaas_service=fake_asaas,
+            )
+            assert reissued["invoiceId"] == inv_id
+            assert reissued["paymentId"] == "pay_fake_2"
+            inv_after = db.query(DirectPixFeeInvoice).filter_by(id=inv_id).one()
+            assert inv_after.status == "open"
+            assert inv_after.provider_status == "PENDING"
+            assert first_pid in (inv_after.previous_payment_ids or [])
+            assert inv_after.payment_attempt == 1
+            assert db.query(DirectPixFeeInvoice).filter_by(restaurante_id=rid).count() == 1

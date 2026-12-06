@@ -689,12 +689,24 @@ def _ensure_asaas_invoice_charge_locked(
         if not allow_reissue:
             raise HTTPException(409, "Cobrança anterior exige revisão antes da reemissão automática.")
         if ext_status in _TERMINAL_ASAAS_STATUSES and invoice.provider_payment_id:
-            invoice.previous_payment_ids = [*(invoice.previous_payment_ids or []), invoice.provider_payment_id]
+            prev_ids = list(invoice.previous_payment_ids or [])
+            if invoice.provider_payment_id not in prev_ids:
+                prev_ids.append(invoice.provider_payment_id)
+            invoice.previous_payment_ids = prev_ids
             invoice.payment_attempt = (invoice.payment_attempt or 0) + 1
             invoice.provider_payment_id = None
             invoice.provider_status = None
             invoice.payment_payload = None
+            if invoice.status == "canceled":
+                invoice.status = "open"
             db.flush()
+    elif invoice.status == "canceled":
+        if not allow_reissue:
+            raise HTTPException(409, "Cobrança anterior cancelada; revise antes da reemissão.")
+        invoice.status = "open"
+        invoice.provider_status = None
+        invoice.payment_payload = None
+        db.flush()
 
     customer_id = (
         invoice.provider_customer_id
@@ -1317,7 +1329,7 @@ def reconcile_asaas_payment_event(
             _finish_event("ignored", reason, restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": False, "reason": reason}
 
-        if invoice.status != "refunded" and clean_event_type != "PAYMENT_REFUNDED":
+        if invoice.status not in {"refunded", "canceled"} and clean_event_type != "PAYMENT_REFUNDED":
             invoice.provider_status = verified_status
             if verified.get("invoiceUrl"):
                 invoice.hosted_invoice_url = str(verified["invoiceUrl"])
@@ -1363,6 +1375,35 @@ def reconcile_asaas_payment_event(
                 inbox_status = "disputed"
             _finish_event(inbox_status, reason, restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": reconciled, "reason": reason, "event": clean_event_type}
+
+        if clean_event_type == "PAYMENT_DELETED":
+            if verified_status != "DELETED":
+                _finish_event("ignored", "superseded_status", restaurant_id=restaurant_id, invoice_id=invoice.id)
+                return {"status": "received", "reconciled": False, "reason": "superseded_status"}
+            if invoice.status in {"paid", "refunded"}:
+                _finish_event("ignored", "deleted_after_settled", restaurant_id=restaurant_id, invoice_id=invoice.id)
+                return {"status": "received", "reconciled": False, "reason": "deleted_after_settled"}
+            was_canceled = invoice.status == "canceled"
+            invoice.provider_status = "DELETED"
+            invoice.status = "canceled"
+            if not was_canceled:
+                db.add(
+                    SuperAdminAuditLog(
+                        restaurante_id=restaurant_id,
+                        actor="gateway:asaas",
+                        action="SAAS_ASAAS_PAYMENT_DELETED",
+                        reason=f"Cobrança {payment_id} removida/cancelada no Asaas via webhook PAYMENT_DELETED",
+                        before_data={"invoice_id": invoice.id, "status": "open"},
+                        after_data={
+                            "invoice_id": invoice.id,
+                            "provider_payment_id": payment_id,
+                            "provider_status": "DELETED",
+                            "status": "canceled",
+                        },
+                    )
+                )
+            _finish_event("processed", "payment_deleted", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": True, "event": clean_event_type}
 
         if "CHARGEBACK" in clean_event_type:
             db.add(
