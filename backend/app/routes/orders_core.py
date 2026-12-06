@@ -1318,6 +1318,7 @@ def _listar_delivery_operacional(db: Session, *, pending_only: bool) -> List[Com
             detail.pending_external_confirm = bool(info.get('pending_external_confirm'))
             detail.has_sync_divergence = bool(info.get('has_sync_divergence'))
             detail.outbound_status = info.get('outbound_status')
+            detail.prepaid_platform_fee = info.get('prepaid_platform_fee')
     return details
 
 

@@ -313,8 +313,10 @@ with SessionLocal() as db:
             payment=MarketplaceOrderPayment(
                 status="prepaid",
                 method="pix",
-                customer_total=Decimal("40.00"),
+                customer_total=Decimal("41.00"),
                 delivery_fee=Decimal("6.00"),
+                prepaid_platform_fee=Decimal("1.00"),
+                platform_fee_type="SMALL_ORDER_FEE_35_PROMOTIONS",
             ),
         ),
         binding=MarketplaceMerchantBinding(provider="ifood", merchant_id="merchant_B", restaurant_id=1),
@@ -507,6 +509,13 @@ with SessionLocal() as db:
 
     // 3c. Delivery iFood Loja B (marketplace, prepaid): Marcar como pronto -> Entregar ao parceiro -> Finalizar
     const ifoodBCard = deliveryLane.locator('.orders-card', { hasText: 'Carla Loja B iFood' });
+    await ifoodBCard.click();
+    const breakdown = page.getByRole('region', { name: 'Composição do total' });
+    await expect(breakdown).toContainText(/Taxa de serviço iFood \(pré-paga\).*1,00/);
+    await expect(breakdown).toContainText(/Taxa de entrega.*6,00/);
+    await expect(breakdown).toContainText(/Total do pedido.*41,00/);
+    await expect(page.getByLabel('Pagamento do pedido')).toContainText('Não cobrar');
+    await page.getByRole('button', { name: 'Fechar detalhes' }).click();
     await ifoodBCard.getByRole('button', { name: 'Marcar como pronto', exact: true }).click();
     const ifoodBClosing = deliveryLane.locator('.orders-card--closing', { hasText: 'Carla Loja B iFood' });
     await expect(ifoodBClosing).toBeVisible();

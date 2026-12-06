@@ -208,6 +208,7 @@ class DigitalOrderStatusResponse(ComandaResponse):
     impressao_primeira_via_falhou: bool = False
     source: ExternalOrderSource | None = None
     delivered_by: str | None = None
+    prepaid_platform_fee: float | None = None
 
 
 def _try_first_accept_print(db: Session, intent: PrintIntent) -> bool:
@@ -340,6 +341,7 @@ def atualizar_status_delivery(
     if ext_info:
         response_payload["source"] = {"channel": ext_info["channel"]}
         response_payload["delivered_by"] = ext_info.get("delivered_by")
+        response_payload["prepaid_platform_fee"] = ext_info.get("prepaid_platform_fee")
     return response_payload
 
 

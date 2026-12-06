@@ -891,6 +891,7 @@ export function useCashierOrders({
       itens: itemsMapped,
       total: order.total,
       subtotal: order.subtotal,
+      prepaidPlatformFee: order.prepaidPlatformFee,
       deliveryFee: Number((fullComanda as any)?.delivery_taxa ?? fullComanda?.deliveryTax ?? order.deliveryFee ?? 0),
       discountAmount: order.discountAmount ?? fullComandaDiscounts,
       amountPaid: order.amountPaid,

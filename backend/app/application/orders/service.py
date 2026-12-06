@@ -835,7 +835,7 @@ class OrderApplicationService:
                     service_fee=quote.service_fee,
                     total=new_total,
                 )
-            if cmd.external_pricing.customer_total is None or quote.total != cmd.external_pricing.customer_total:
+            if cmd.external_pricing.customer_total is None or quote.total + cmd.external_pricing.prepaid_platform_fee != cmd.external_pricing.customer_total:
                 raise OrderValidationError("O total calculado diverge do total informado pelo canal externo.")
 
         if review is not None:

@@ -142,10 +142,11 @@ class MarketplaceOutboundSyncService:
                 api.dispatch_order(order_uuid)
             elif command == "request_cancellation":
                 reasons = api.get_cancellation_reasons(order_uuid)
-                allowed_codes = {str(entry.get("code") or entry.get("cancelCodeId") or "") for entry in reasons}
+                allowed_codes = {str(entry.get("code") or entry.get("cancelCodeId") or ""): entry for entry in reasons}
                 if cancellation_code not in allowed_codes:
                     raise IfoodAPIError("cancellation_reasons", "invalid_cancellation_code", status=422)
-                api.request_cancellation(order_uuid, cancellation_code=cancellation_code)
+                api.request_cancellation(order_uuid, cancellation_code=cancellation_code,
+                                         reason=allowed_codes[cancellation_code].get("description"))
         except IfoodAPIError as exc:
             db.refresh(ref, with_for_update=True)
             ambiguous = exc.operation not in {"authentication", "cancellation_reasons"} and (
