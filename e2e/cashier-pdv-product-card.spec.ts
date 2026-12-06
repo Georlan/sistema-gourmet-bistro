@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession, commands } from './fixtures/cashier';
 
 async function openNewOrder(page: Parameters<typeof mockCashierBackend>[0]) {
@@ -648,4 +648,91 @@ test('PDV não toma a navegação escolhida em outra área enquanto aguarda falh
     await expect(page.locator('.cashier-topbar h2')).toHaveText('Configurações');
     await expect(page.locator('#pdv-order-panel')).toHaveCount(0);
   } finally { release(); }
+});
+
+async function openLargeCatalog(page: Page) {
+  await mockCashierBackend(page);
+  await page.route('**/produtos/catalogo', async (route) => {
+    await route.fulfill({ json: {
+      categorias: [
+        { id: 'cat-pratos', nome: 'Pratos', destino_impressao: 'COZINHA' },
+        { id: 'cat-bebidas', nome: 'Bebidas', destino_impressao: 'BAR' },
+      ],
+      produtos: Array.from({ length: 320 }, (_, index) => ({
+        id: String(1000 + index),
+        nome: index === 319 ? 'Bebida Caju Especial' : `Refeição ${String(index + 1).padStart(3, '0')}`,
+        descricao: index === 319 ? 'Suco da casa' : 'Descrição sintética',
+        preco: 12,
+        categoria_id: index === 319 ? 'cat-bebidas' : 'cat-pratos',
+        ativo: true,
+      })),
+    } });
+  });
+  await seedCashierSession(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab', 'operacao');
+    sessionStorage.setItem('koma_active_subtab', 'balcao');
+  });
+  await page.goto('/?view=caixa');
+  await expect(page.getByRole('heading', { name: 'Refeição 001', exact: true })).toBeVisible();
+}
+
+test('PDV mounts the first catalog batch but still searches and adds items from the full catalog', async ({ page }) => {
+  await openLargeCatalog(page);
+  const cards = page.getByTestId('cashier-pdv-product-card');
+  await expect(cards).toHaveCount(40);
+  await expect(page.getByText('Bebida Caju Especial', { exact: true })).toHaveCount(0);
+
+  const search = page.getByPlaceholder('Buscar item, descrição ou código');
+  await search.fill('Caju Especial');
+  await expect(cards).toHaveCount(1);
+  const add = cards.getByRole('button', { name: 'Adicionar Bebida Caju Especial rapidamente' });
+  await add.focus();
+  await page.keyboard.press('Enter');
+  await expect(cards.locator('.cashier-pdv-product-card__quantity')).toHaveText('1');
+
+  await search.fill('');
+  await expect(cards).toHaveCount(40);
+  await page.getByRole('button', { name: 'Bebidas', exact: true }).click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.locator('.cashier-pdv-product-card__quantity')).toHaveText('1');
+});
+
+test('PDV continues scrolling and supports keyboard access to the next catalog batch', async ({ page }) => {
+  await openLargeCatalog(page);
+  const cards = page.getByTestId('cashier-pdv-product-card');
+  const scroll = page.locator('.cashier-pdv-product-scroll');
+  await expect(cards).toHaveCount(40);
+
+  await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await expect(cards).toHaveCount(80);
+  await expect(page.getByRole('heading', { name: 'Refeição 081', exact: true })).toHaveCount(0);
+
+  const next = page.getByRole('button', { name: 'Mostrar mais produtos' });
+  await next.focus();
+  await expect(next).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(cards).toHaveCount(120);
+  await expect(page.getByRole('button', { name: 'Personalizar Refeição 081' })).toBeFocused();
+
+  if ((page.viewportSize()?.width ?? 1366) < 1280) {
+    const originalOffset = await scroll.evaluate((element) => element.scrollTop);
+    await page.locator('#pdv-review-btn').click();
+    await page.getByRole('button', { name: 'Escolher itens' }).click();
+    await expect(cards).toHaveCount(120);
+    await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBe(originalOffset);
+  }
+
+  for (const count of [160, 200, 240, 280, 320]) {
+    await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    await expect(cards).toHaveCount(count);
+  }
+  await expect(page.getByRole('heading', { name: 'Bebida Caju Especial' })).toHaveCount(1);
+  await expect(next).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Bebidas', exact: true }).click();
+  await expect(cards).toHaveCount(1);
+  await page.getByRole('button', { name: 'Todos 320', exact: true }).click();
+  await expect(cards).toHaveCount(40);
+  await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBe(0);
 });
