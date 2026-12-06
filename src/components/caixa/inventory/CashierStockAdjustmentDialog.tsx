@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 import { X } from 'lucide-react';
+import type { CashierNotice } from '../cashierContracts';
 import type { useCashierIngredientEditor } from './useCashierIngredientEditor';
 type BoundaryProps = Pick<
   ReturnType<typeof useCashierIngredientEditor>,
@@ -13,7 +14,7 @@ type BoundaryProps = Pick<
   | 'setAjusteQtd'
   | 'ajusteJustificativa'
   | 'setAjusteJustificativa'
->;
+> & { showToast: CashierNotice };
 
 /** Stock adjustment view; mutation and draft remain in the ingredient editor. */
 export function CashierStockAdjustmentDialog({
@@ -27,6 +28,7 @@ export function CashierStockAdjustmentDialog({
   setAjusteQtd,
   ajusteJustificativa,
   setAjusteJustificativa,
+  showToast,
 }: BoundaryProps) {
   return (
     <>
@@ -49,17 +51,20 @@ export function CashierStockAdjustmentDialog({
               <button
                 type="button"
                 onClick={() => setShowAjusteInsumoModal(false)}
-                className={"p-1 text-koma-subtle hover:text-koma-foreground transition-colors cursor-pointer border border-transparent"}
+                aria-label="Fechar ajuste de estoque"
+                style={{ minWidth: 44, minHeight: 44 }}
+                className={"inline-flex min-h-11 min-w-11 items-center justify-center p-1 text-koma-subtle hover:text-koma-foreground transition-colors cursor-pointer border border-transparent"}
               >
                 <X size={16} />
               </button>
             </div>
 
             <form
+              onInvalidCapture={(event) => { event.preventDefault(); showToast('Revise a quantidade e os campos obrigatórios do ajuste.', 'error'); }}
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (ajusteQtd <= 0) {
-                  alert('A quantidade do ajuste deve ser maior que zero!');
+                  showToast('A quantidade do ajuste deve ser maior que zero!', 'error');
                   return;
                 }
                 await handleAjustarEstoque();

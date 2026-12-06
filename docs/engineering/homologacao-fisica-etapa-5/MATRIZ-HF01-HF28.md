@@ -32,3 +32,8 @@ Atualização: 2026-12-06T11:44:14.110063-03:00. **10 aprovados funcionalmente e
 | HF26 | Carregamento real do catálogo e Caixa no Galaxy A17 | Pendente — carga representativa | Campanhas n30:30/30 Wi-Fi,30/30 celular e30/30 USB. Primeiro produto no DOM: medianas1769.1/2107.8/843.2ms. Rádios confirmados pelo Android; HTTPS via túnel temporário acrescenta trajeto. Seis produtos, sem equivaler a RTT, LCP/INP, catálogo grande ou capacidade produtiva. |
 | HF27 | Latência e ocupação em operação representativa | Pendente | Sem medicao produtiva de RTT/pool e sem carga. Apenas runtime local sob RLS e latencias de comandos isolados. |
 | HF28 | Revisão transacional v1 no Android físico | Aprovado — bancada funcional | Aprovacao funcional da sessao 1 preservada:409 sem efeitos, revisao explicita, sacola/contato, pedido unico, perda de resposta e replay no Android fisico/PG17 isolado. GET mantido; sem inferir paridade legada. |
+
+
+## Continuação intensiva — refinamento de06/12/2026
+
+Estado preservado:10 aprovações funcionais de bancada e18 pendências. Novas campanhas somaram90 cancelamentos Galaxy USB com KDS desktop, n30 por condição: GET pedidos60/30/30 e família88/60/0. Novo113-C apareceu em ambos com uma leitura de família. Confirmação própria no cancelamento e avisos de ingredientes foram exercitados; isso não equivale a nova aprovação de HF ou produção. Evidência em `SAIDA-02-REFINAMENTO-OPERACIONAL.md`, relatórios02–05 e `refinamento-02/`. RT02–RT05 separados; Etapa6 bloqueada.

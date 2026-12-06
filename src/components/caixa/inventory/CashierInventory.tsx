@@ -115,7 +115,7 @@ export default function CashierInventory({
     setAjusteJustificativa,
     handleSaveInsumo,
     handleAjustarEstoque,
-  } = useCashierIngredientEditor({ apiBaseUrl, authHeaders, refreshInventory });
+  } = useCashierIngredientEditor({ apiBaseUrl, authHeaders, refreshInventory, showToast });
 
   const {
     showNewDistModal,
@@ -386,6 +386,7 @@ export default function CashierInventory({
         </Suspense>
       )}
       <CashierIngredientDialogs
+        showToast={showToast}
         showNewInsumoModal={showNewInsumoModal}
         setShowNewInsumoModal={setShowNewInsumoModal}
         insumoFormNome={insumoFormNome}
@@ -405,6 +406,7 @@ export default function CashierInventory({
       />
 
       <CashierStockAdjustmentDialog
+        showToast={showToast}
         showAjusteInsumoModal={showAjusteInsumoModal}
         selectedInsumo={selectedInsumo}
         setShowAjusteInsumoModal={setShowAjusteInsumoModal}

@@ -913,3 +913,7 @@ A [continuação 03](../engineering/homologacao-fisica-etapa-5/REFINAMENTO-03-RE
 ### Refinamento operacional de 06/12/2026 — identidade da mesa
 
 A [continuação 04](../engineering/homologacao-fisica-etapa-5/REFINAMENTO-04-IDENTIDADE.md) mantém a fonte de números persistidos, mas invalida por composição de Comandas/Lançamentos em vez da referência de `orders`. No Galaxy com KDS desktop, outros 30 cancelamentos tiveram 30 GETs de pedidos e zero leituras de família; novo Pedido 113-C na mesa aberta exigiu uma leitura e apareceu nos dois terminais. Não infere números nem elimina a fonte original. CPU/React e demais avisos continuam pendentes; sem novo HF aprovado ou liberação da Etapa 6.
+
+### Refinamento operacional de 06/12/2026 — avisos de ingredientes
+
+A [continuação 05](../engineering/homologacao-fisica-etapa-5/REFINAMENTO-05-AVISOS-ESTOQUE.md) migra nove alertas para a apresentação existente do Caixa, mantém validação/rascunhos e dá nomes acessíveis e alvo44×44 aos fechamentos desse fluxo. No Galaxy, cadastro e ajuste real de2kg concluíram sem popup; erro422 estruturado controlado manteve formulário e quantidade. Outras38 chamadas nativas e destinos de avisos permanecem pendentes. Não homologa teclado Android, uma mão ou produção. A matriz segue10 aprovações funcionais de bancada e18 pendências; Etapa6 bloqueada.
