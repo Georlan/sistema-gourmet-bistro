@@ -755,14 +755,20 @@ def _execute_billing_mcp_rpc(payload: SuperAdminMcpRpcPayload, admin: dict) -> d
             "result": {
                 "tools": [
                     {
+                        "name": "admin_get_billing_status",
+                        "description": "Consulta somente leitura da situação contratual, assinatura, faturas e política de acesso.",
+                        "requiredPermission": "billing:regularize:preview",
+                        "annotations": {"readOnlyHint": True},
+                    },
+                    {
                         "name": "admin_extend_trial",
-                        "description": "Pré-visualiza ou aplica extensão do período grátis em dias.",
+                        "description": "Pré-visualiza ou aplica extensão do período grátis em dias (limite 30d em 30d para agentes).",
                         "requiredPermission": "billing:trial:extend",
                         "annotations": {"readOnlyHint": False},
                     },
                     {
                         "name": "admin_grant_operational_release",
-                        "description": "Concede liberação operacional temporária sem quitar a mensalidade.",
+                        "description": "Concede liberação operacional temporária sem quitar a mensalidade (limite 7d em 30d para agentes).",
                         "requiredPermission": "billing:operation:release",
                         "annotations": {"readOnlyHint": False},
                     },
@@ -774,7 +780,7 @@ def _execute_billing_mcp_rpc(payload: SuperAdminMcpRpcPayload, admin: dict) -> d
                     },
                     {
                         "name": "admin_regularize_billing",
-                        "description": "Executa regularização administrativa (sync_asaas, reconcile; emit_invoice exige billing:manage + confirm_impact).",
+                        "description": "Pré-visualiza (apply=false) ou aplica regularização (sync_asaas exige billing:asaas:sync; reconcile exige billing:invoice:reconcile; emit_invoice exige billing:manage + confirm_impact).",
                         "requiredPermission": "billing:regularize:preview",
                         "annotations": {"readOnlyHint": False},
                     },
@@ -796,20 +802,102 @@ def _execute_billing_mcp_rpc(payload: SuperAdminMcpRpcPayload, admin: dict) -> d
 
     with SessionLocal() as db:
         with tenant_session_scope(db, tenant_id):
-            if tool_name == "admin_extend_trial":
+            if tool_name == "admin_get_billing_status":
+                if not (has_full_manage or "billing:read" in perms or "billing:regularize:preview" in perms):
+                    raise HTTPException(403, "Permissão insuficiente: requer billing:regularize:preview.")
+                from ..models import Restaurante
+                from ..saas_billing_models import SaaSSubscription
+                from .super_admin_contracts import _build_contract_offer_status
+
+                rest = db.query(Restaurante).filter(Restaurante.id == tenant_id).one_or_none()
+                if rest is None:
+                    raise HTTPException(404, "Restaurante não encontrado.")
+                sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == tenant_id).one_or_none()
+                invoices = (
+                    db.query(DirectPixFeeInvoice)
+                    .filter(DirectPixFeeInvoice.restaurante_id == tenant_id)
+                    .order_by(DirectPixFeeInvoice.id.desc())
+                    .limit(5)
+                    .all()
+                )
+                contract_status = _build_contract_offer_status(db, tenant_id)
+                result = {
+                    "tenantId": tenant_id,
+                    "restaurantName": rest.nome,
+                    "plan": rest.plano,
+                    "contract": contract_status,
+                    "subscription": {
+                        "status": sub.status if sub else None,
+                        "provider": sub.provider if sub else None,
+                        "providerCustomerId": sub.provider_customer_id if sub else None,
+                        "billingCycle": sub.billing_cycle if sub else None,
+                        "billingDueDay": getattr(sub, "billing_due_day", None) if sub else None,
+                        "delinquencyBlockEnabled": bool(getattr(sub, "delinquency_block_enabled", True)) if sub else None,
+                    } if sub else None,
+                    "invoices": [
+                        {
+                            "id": str(inv.id),
+                            "competence": getattr(inv, "competence", None),
+                            "status": inv.status,
+                            "providerStatus": getattr(inv, "provider_status", None),
+                            "providerPaymentId": getattr(inv, "provider_payment_id", None),
+                            "amountCents": getattr(inv, "amount_cents", None),
+                            "dueAt": inv.due_at.isoformat() if getattr(inv, "due_at", None) else None,
+                        }
+                        for inv in invoices
+                    ],
+                }
+            elif tool_name == "admin_extend_trial":
                 if not (has_full_manage or "billing:trial:extend" in perms):
                     raise HTTPException(403, "Permissão insuficiente: requer billing:trial:extend.")
                 extra_days = int(args.get("extra_days") or 0)
                 max_days = 60 if has_full_manage else 30
                 if extra_days <= 0 or extra_days > max_days:
                     raise HTTPException(422, f"extra_days deve estar entre 1 e {max_days}.")
+                apply_change = bool(args.get("apply", False))
+                if apply_change and not has_full_manage:
+                    from datetime import datetime, timedelta, timezone
+                    from ..models import SuperAdminAuditLog
+
+                    cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+                    recent = (
+                        db.query(SuperAdminAuditLog)
+                        .filter(
+                            SuperAdminAuditLog.restaurante_id == tenant_id,
+                            SuperAdminAuditLog.actor.like("mcp_admin:%"),
+                            SuperAdminAuditLog.created_at >= cutoff,
+                        )
+                        .all()
+                    )
+                    used_days = sum(
+                        int((row.after_data or {}).get("extend_trial_days") or 0)
+                        for row in recent
+                    )
+                    if used_days + extra_days > 30:
+                        raise HTTPException(
+                            409,
+                            f"Limite acumulado de extensão de trial por agente excedido ({used_days}/30 dias nos últimos 30 dias).",
+                        )
                 result = preview_or_apply_subscription_config(
                     db,
                     tenant_id,
                     {"extendTrialDays": extra_days, "reason": reason},
-                    apply=bool(args.get("apply", False)),
+                    apply=apply_change,
                     actor=actor,
                 )
+                if apply_change and not has_full_manage:
+                    from ..models import SuperAdminAuditLog
+
+                    db.add(
+                        SuperAdminAuditLog(
+                            restaurante_id=tenant_id,
+                            actor=actor,
+                            action="MCP_TRIAL_EXTENDED",
+                            reason=reason,
+                            after_data={"extend_trial_days": extra_days},
+                        )
+                    )
+                    db.commit()
             elif tool_name == "admin_grant_operational_release":
                 if not (has_full_manage or "billing:operation:release" in perms):
                     raise HTTPException(403, "Permissão insuficiente: requer billing:operation:release.")
@@ -817,6 +905,29 @@ def _execute_billing_mcp_rpc(payload: SuperAdminMcpRpcPayload, admin: dict) -> d
                 max_grace = 30 if has_full_manage else 7
                 if grace_days <= 0 or grace_days > max_grace:
                     raise HTTPException(422, f"grace_days deve estar entre 1 e {max_grace}.")
+                if not has_full_manage:
+                    from datetime import datetime, timedelta, timezone
+                    from ..models import SuperAdminAuditLog
+
+                    cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+                    recent = (
+                        db.query(SuperAdminAuditLog)
+                        .filter(
+                            SuperAdminAuditLog.restaurante_id == tenant_id,
+                            SuperAdminAuditLog.action == "MCP_OPERATIONAL_RELEASE",
+                            SuperAdminAuditLog.created_at >= cutoff,
+                        )
+                        .all()
+                    )
+                    used_grace = sum(
+                        int((row.after_data or {}).get("grace_days") or 0)
+                        for row in recent
+                    )
+                    if used_grace + grace_days > 7:
+                        raise HTTPException(
+                            409,
+                            f"Limite acumulado de liberação operacional por agente excedido ({used_grace}/7 dias nos últimos 30 dias).",
+                        )
                 result = transition_subscription_lifecycle(
                     db,
                     tenant_id,
@@ -826,6 +937,18 @@ def _execute_billing_mcp_rpc(payload: SuperAdminMcpRpcPayload, admin: dict) -> d
                     actor=actor,
                     reason=reason,
                 )
+                from ..models import SuperAdminAuditLog
+
+                db.add(
+                    SuperAdminAuditLog(
+                        restaurante_id=tenant_id,
+                        actor=actor,
+                        action="MCP_OPERATIONAL_RELEASE",
+                        reason=reason,
+                        after_data={"grace_days": grace_days},
+                    )
+                )
+                db.commit()
             elif tool_name == "admin_adjust_due_date":
                 if not (has_full_manage or "billing:due_date:adjust" in perms):
                     raise HTTPException(403, "Permissão insuficiente: requer billing:due_date:adjust.")
@@ -859,24 +982,78 @@ def _execute_billing_mcp_rpc(payload: SuperAdminMcpRpcPayload, admin: dict) -> d
                         reason=reason,
                     )
                 elif action == "sync_asaas":
-                    if not (has_full_manage or "billing:regularize:preview" in perms):
-                        raise HTTPException(403, "Permissão insuficiente: requer billing:regularize:preview.")
-                    result = sync_subscription_with_asaas(
-                        db,
-                        tenant_id,
-                        create_recurring_subscription=bool(args.get("create_recurring_subscription", False)) if has_full_manage else False,
-                        actor=actor,
-                        reason=reason,
-                    )
+                    apply_change = bool(args.get("apply", False))
+                    if not apply_change:
+                        if not (has_full_manage or "billing:regularize:preview" in perms or "billing:asaas:sync" in perms):
+                            raise HTTPException(403, "Permissão insuficiente: requer billing:regularize:preview.")
+                        from ..saas_billing_models import SaaSSubscription
+
+                        sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == tenant_id).one_or_none()
+                        result = {
+                            "preview": True,
+                            "action": "sync_asaas",
+                            "tenantId": tenant_id,
+                            "provider": sub.provider if sub else None,
+                            "providerCustomerId": sub.provider_customer_id if sub else None,
+                            "needsCustomerSync": bool(sub and not sub.provider_customer_id),
+                        }
+                    else:
+                        if not (has_full_manage or "billing:asaas:sync" in perms):
+                            raise HTTPException(403, "Permissão insuficiente para mutação: requer billing:asaas:sync.")
+                        result = sync_subscription_with_asaas(
+                            db,
+                            tenant_id,
+                            create_recurring_subscription=bool(args.get("create_recurring_subscription", False)) if has_full_manage else False,
+                            actor=actor,
+                            reason=reason,
+                        )
                 elif action == "reconcile":
-                    if not (has_full_manage or "billing:regularize:preview" in perms):
-                        raise HTTPException(403, "Permissão insuficiente: requer billing:regularize:preview.")
-                    result = reconcile_asaas_invoice_status(
-                        db,
-                        restaurant_id=tenant_id,
-                        invoice_id=args.get("invoice_id"),
-                        refresh_settled=bool(args.get("refresh_settled", False)),
-                    )
+                    apply_change = bool(args.get("apply", False))
+                    if not apply_change:
+                        if not (has_full_manage or "billing:regularize:preview" in perms or "billing:invoice:reconcile" in perms):
+                            raise HTTPException(403, "Permissão insuficiente: requer billing:regularize:preview.")
+                        invs = (
+                            db.query(DirectPixFeeInvoice)
+                            .filter(DirectPixFeeInvoice.restaurante_id == tenant_id)
+                            .order_by(DirectPixFeeInvoice.id.desc())
+                            .limit(5)
+                            .all()
+                        )
+                        result = {
+                            "preview": True,
+                            "action": "reconcile",
+                            "tenantId": tenant_id,
+                            "invoices": [
+                                {
+                                    "id": str(inv.id),
+                                    "status": inv.status,
+                                    "providerStatus": getattr(inv, "provider_status", None),
+                                    "providerPaymentId": getattr(inv, "provider_payment_id", None),
+                                }
+                                for inv in invs
+                            ],
+                        }
+                    else:
+                        if not (has_full_manage or "billing:invoice:reconcile" in perms):
+                            raise HTTPException(403, "Permissão insuficiente para mutação: requer billing:invoice:reconcile.")
+                        result = reconcile_asaas_invoice_status(
+                            db,
+                            restaurant_id=tenant_id,
+                            invoice_id=args.get("invoice_id"),
+                            refresh_settled=bool(args.get("refresh_settled", False)),
+                        )
+                        from ..models import SuperAdminAuditLog
+
+                        db.add(
+                            SuperAdminAuditLog(
+                                restaurante_id=tenant_id,
+                                actor=actor,
+                                action="MCP_INVOICE_RECONCILED",
+                                reason=reason,
+                                after_data={"invoice_id": args.get("invoice_id"), "refresh_settled": bool(args.get("refresh_settled", False))},
+                            )
+                        )
+                        db.commit()
                 else:
                     raise HTTPException(422, f"Ação de regularização inválida: {action}")
             else:
