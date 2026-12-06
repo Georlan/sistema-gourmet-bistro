@@ -921,3 +921,14 @@ A [continuação 05](../engineering/homologacao-fisica-etapa-5/REFINAMENTO-05-AV
 ### Saída02 — fechamento dos quatro ciclos de refinamento
 
 A [saída02](../engineering/homologacao-fisica-etapa-5/SAIDA-02-REFINAMENTO-OPERACIONAL.md) reúne os PRs1732/1733/1734/1736, integrados e publicados, suas validações locais e os limites. Os [estados públicos observados](../engineering/homologacao-fisica-etapa-5/PUBLICACAO-CICLOS-REFINAMENTO-02.json) distinguem fonte, frontend, backend e bancada física. O destino de aviso de pedido foi exercitado no Galaxy a partir do Estoque, sem escrita; isso não homologa entrega de push. A [inspeção dos destinos](../engineering/homologacao-fisica-etapa-5/DESTINOS-AVISOS-INSPECAO.md) e a [issue1737](https://github.com/Georlan/sistema-gourmet-bistro/issues/1737) mantêm38 chamadas nativas e CTAs não examinados como pendências.90 cancelamentos adicionais e as métricas anteriores foram preservados.10 HF aprovados de bancada,18 pendentes, RT02–RT05 separados e Etapa6 bloqueada.
+
+### Retomada instrumentada de 06/12 — PDV, Garçom e retorno de rede
+
+A [Saída 04](../engineering/homologacao-fisica-etapa-5/SAIDA-04-RETOMADA-ETAPA-5.md) e a
+[matriz vigente](../engineering/homologacao-fisica-etapa-5/MATRIZ-HF01-HF28.md) registram
+**11 aprovações de bancada e 17 pendências/parciais**. O [PR #1745](https://github.com/Georlan/sistema-gourmet-bistro/pull/1745)
+preserva o carrinho após falha de envio, sem roubar a navegação escolhida pelo operador. O cenário com
+queda física, retorno do Wi-Fi e pedido único foi confirmado no Galaxy com dados sintéticos. O ensaio
+de timeout pós-commit e recebimento da mesma conta foi separado. Transferência em lote no Galaxy via
+USB e SQL instrumentado em PG17 são evidências complementares, não medição de rede de campo.
+**Etapa 6 segue bloqueada; RT02–RT05, produção, equipamentos ausentes e pontuações não foram reclassificados.**
