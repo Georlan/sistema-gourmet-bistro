@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { pathToFileURL } from 'node:url';
 
 const DEFAULT_FRONTEND_URL = 'https://app.komafood.com.br';
 const DEFAULT_CENTRAL_URL = 'https://central.komafood.com.br';
@@ -6,6 +7,8 @@ const DEFAULT_API_URL = 'https://sistema-gourmet-bistro-production.up.railway.ap
 const DEFAULT_CORS_PATH = '/cardapio/pedidos';
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_DEPLOY_WAIT_MS = 5 * 60_000;
+class PublishedAssetNotFound extends Error {}
+
 const CONTRACT_PATHS = ['/contratar/pocket', '/contratar/pro', '/contratar/premium'];
 
 function normalizeBaseUrl(value, fallback) {
@@ -75,38 +78,63 @@ async function checkHtml(url, label) {
   console.log(`✓ ${label} ${response.status} — ${url}`);
 }
 
-async function waitForFrontendDeployment(frontendUrl, expectedSha) {
-  if (!expectedSha) return;
-
-  const expected = expectedSha.slice(0, 12);
-  const waitMs = Number(process.env.KOMA_FRONTEND_DEPLOY_WAIT_MS || DEFAULT_DEPLOY_WAIT_MS);
-  const deadline = Date.now() + waitMs;
-  let lastSeen = 'indisponível';
-
-  while (Date.now() < deadline) {
-    try {
-      const metaUrl = `${frontendUrl}/meta.json?probe=${Date.now()}`;
-      const response = await request(metaUrl, {
-        method: 'GET',
-        headers: { 'Cache-Control': 'no-cache' },
-      }, 0);
-      if (response.ok) {
-        const payload = await response.json();
-        lastSeen = String(payload?.sha || 'ausente');
-        if (lastSeen === expected) {
-          console.log(`✓ Frontend deploy ativo — ${expected}`);
-          return;
-        }
-      }
-    } catch {
-      // Cloudflare may still be switching deployments. Retry until the deadline.
-    }
-    await new Promise(resolve => setTimeout(resolve, 10_000));
+export async function waitForDeployment(frontendUrl, apiUrl, {
+  expectedFrontendSha, expectedApiSha, waitMs, now = Date.now,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  probe = (url, timeoutMs) => fetch(url, {
+    method: 'GET', redirect: 'follow', headers: { 'Cache-Control': 'no-cache' },
+    signal: AbortSignal.timeout(timeoutMs),
+  }),
+}) {
+  if (!Number.isSafeInteger(waitMs) || waitMs <= 0) {
+    throw new Error('Janela de espera de deploy inválida');
+  }
+  if (expectedFrontendSha && !/^(?:[a-f0-9]{12}|[a-f0-9]{40})$/.test(expectedFrontendSha)) {
+    throw new Error('SHA de frontend deve ter 12 ou 40 caracteres hexadecimais');
+  }
+  if (expectedApiSha && !/^[a-f0-9]{40}$/.test(expectedApiSha)) {
+    throw new Error('SHA de API deve ter 40 caracteres hexadecimais');
   }
 
-  throw new Error(
-    `Frontend deploy: commit esperado ${expected} não ficou ativo a tempo (último observado: ${lastSeen})`,
-  );
+  const targets = [
+    { name: 'Frontend', url: `${frontendUrl}/meta.json`, key: 'sha', expected: expectedFrontendSha.slice(0, 12) },
+    { name: 'API', url: `${apiUrl}/api/contracts/readiness`, key: 'deploymentGitSha', expected: expectedApiSha },
+  ].filter(target => target.expected);
+  if (!targets.length) return;
+  const deadline = now() + waitMs;
+  const lastSeen = new Map();
+  while (now() < deadline) {
+    // Require agreement in the same probe round, not two historical successes.
+    const converged = await Promise.all(targets.map(async target => {
+      const remaining = deadline - now();
+      if (remaining <= 0) return false;
+      try {
+        const response = await probe(`${target.url}?probe=${now()}`, Math.min(10_000, remaining));
+        if (!response.ok) {
+          lastSeen.set(target.name, `HTTP ${response.status}`);
+          return false;
+        }
+        const payload = await response.json();
+        const actual = payload?.[target.key];
+        lastSeen.set(target.name, typeof actual === 'string' && /^[a-f0-9]{7,40}$/.test(actual) ? actual : 'SHA ausente ou inválido');
+        return actual === target.expected;
+      } catch {
+        lastSeen.set(target.name, 'resposta indisponível ou inválida');
+        return false;
+      }
+    }));
+    if (converged.every(Boolean)) {
+      for (const target of targets) console.log(`✓ ${target.name} deploy ativo — ${target.expected.slice(0, 12)}`);
+      return;
+    }
+    const remaining = deadline - now();
+    if (remaining > 0) await sleep(Math.min(10_000, remaining));
+  }
+
+  const details = targets.map(({ name, expected }) =>
+    `${name}: esperado ${expected.slice(0, 12)}; observado ${(lastSeen.get(name) || 'indisponível').slice(0, 40)}`,
+  ).join(' | ');
+  throw new Error(`Deploy não convergiu em ${waitMs / 1000}s (${details})`);
 }
 
 async function checkApiReadiness(apiUrl) {
@@ -186,6 +214,7 @@ async function checkFrontend(frontendUrl) {
   for (const assetPath of assets) {
     const assetUrl = `${frontendUrl}${assetPath}`;
     const assetRes = await request(assetUrl, { method: 'GET' });
+    if (assetRes.status === 404) throw new PublishedAssetNotFound(`Asset ${assetPath}: HTTP 404`);
     assertOk(assetRes, `Asset ${assetPath}`);
     const type = (assetRes.headers.get('content-type') || '').toLowerCase();
     if (type.includes('text/html')) {
@@ -262,7 +291,7 @@ async function checkCheckoutCors(apiUrl, frontendUrl, corsPath) {
   console.log(`✓ Checkout CORS preflight ${response.status} — origin=${origin} — headers ${checkoutHeaders.join(" + ")}`);
 }
 
-async function main() {
+export async function main() {
   const frontendUrl = normalizeBaseUrl(process.env.KOMA_FRONTEND_URL, DEFAULT_FRONTEND_URL);
   const centralUrl = normalizeBaseUrl(process.env.KOMA_CENTRAL_URL, DEFAULT_CENTRAL_URL);
   const apiUrl = normalizeBaseUrl(process.env.KOMA_API_URL, DEFAULT_API_URL);
@@ -270,14 +299,29 @@ async function main() {
   const expectedApiSha = (process.env.KOMA_EXPECTED_API_SHA || '').trim();
   const expectedFrontendSha = (process.env.KOMA_EXPECTED_FRONTEND_SHA || '').trim();
 
+  const deployGate = process.argv.includes('--deploy-gate');
+  if (deployGate && !expectedFrontendSha) throw new Error('Gate de deploy exige o SHA do frontend');
+  const waitMs = Number(process.env.KOMA_FRONTEND_DEPLOY_WAIT_MS || DEFAULT_DEPLOY_WAIT_MS);
+  const waitForExpected = () => waitForDeployment(frontendUrl, apiUrl, { expectedFrontendSha, expectedApiSha, waitMs });
+
   console.log('KÔMA production smoke (somente GET/OPTIONS; nenhuma mutação)');
   console.log(`Frontend: ${frontendUrl}`);
   console.log(`API: ${apiUrl}`);
 
-  await waitForFrontendDeployment(frontendUrl, expectedFrontendSha);
+  await waitForExpected();
   await checkApiReadiness(apiUrl);
   await checkContractReadiness(apiUrl, expectedApiSha);
-  await checkFrontend(frontendUrl);
+  try {
+    await checkFrontend(frontendUrl);
+  } catch (error) {
+    if (!deployGate || !(error instanceof PublishedAssetNotFound)) throw error;
+    // A newly served HTML can precede its hashed asset at the edge. Recheck
+    // once, only after the same deployment is reconfirmed. A repeat still fails.
+    console.warn(`::warning::${error.message}; rechecando uma vez após 15s`);
+    await new Promise(resolve => setTimeout(resolve, 15_000));
+    await waitForDeployment(frontendUrl, apiUrl, { expectedFrontendSha, expectedApiSha, waitMs: 30_000 });
+    await checkFrontend(frontendUrl);
+  }
   await checkHtml(centralUrl, 'SuperAdmin público');
   await checkContractPages(frontendUrl);
   await checkCheckoutCors(apiUrl, frontendUrl, corsPath);
@@ -285,7 +329,8 @@ async function main() {
   console.log('✓ Smoke de produção concluído sem falhas.');
 }
 
-main().catch(error => {
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(error => {
   const message = error instanceof Error ? error.message : String(error);
   console.error(`✗ Smoke de produção falhou: ${message}`);
   process.exitCode = 1;
