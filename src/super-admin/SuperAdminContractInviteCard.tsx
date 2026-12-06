@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
-import { Check, Copy, ExternalLink, FileSignature, MessageCircle } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { Check, Copy, ExternalLink, FileSignature, Mail, MessageCircle, RefreshCw } from "lucide-react";
+import { superAdminFetch } from "./superAdminApi";
 
 export interface ContractInviteGenerateInput {
   billing_cycle: "mensal" | "anual";
@@ -14,11 +15,42 @@ export interface ContractInviteGeneratedResult {
   expiresAt?: string | null;
 }
 
+interface ContractOfferStatusPayload {
+  offerStatus: "not_configured" | "awaiting_acceptance" | "invite_queued" | "invite_sent" | "send_failed" | "accepted";
+  asaasSyncStatus: "not_applicable" | "asaas_sync_pending" | "asaas_customer_linked";
+  providerCustomerId?: string | null;
+  recipientEmail?: string | null;
+  recipientName?: string | null;
+  protocol?: string | null;
+  acceptedAt?: string | null;
+  lastSentAt?: string | null;
+  lastQueuedAt?: string | null;
+  lastError?: string | null;
+  reminders?: { sent24h?: boolean; sent72h?: boolean };
+  history?: Array<{ id: string; status: string; createdAt?: string | null; sentAt?: string | null; lastError?: string | null }>;
+}
+
+const OFFER_STATUS_LABEL: Record<ContractOfferStatusPayload["offerStatus"], string> = {
+  not_configured: "Oferta não configurada",
+  awaiting_acceptance: "Aguardando aceite",
+  invite_queued: "Convite enfileirado",
+  invite_sent: "Convite enviado",
+  send_failed: "Falha de envio",
+  accepted: "Contrato aceito",
+};
+
+const ASAAS_STATUS_LABEL: Record<ContractOfferStatusPayload["asaasSyncStatus"], string> = {
+  not_applicable: "Asaas não aplicável",
+  asaas_sync_pending: "Sincronização Asaas pendente",
+  asaas_customer_linked: "Cliente Asaas vinculado",
+};
+
 interface SuperAdminContractInviteCardProps {
   tenantId: string;
   tenantName: string;
   tenantPlan: string;
   configurationComplete: boolean;
+  hasLinkedContract?: boolean;
   ctaLabel?: string;
   onGenerateInvite: (input: ContractInviteGenerateInput) => Promise<ContractInviteGeneratedResult>;
 }
@@ -30,6 +62,7 @@ export function SuperAdminContractInviteCard({
   tenantName,
   tenantPlan,
   configurationComplete,
+  hasLinkedContract = false,
   ctaLabel = "Gerar link único de aceite",
   onGenerateInvite,
 }: SuperAdminContractInviteCardProps) {
@@ -43,12 +76,60 @@ export function SuperAdminContractInviteCard({
   const [error, setError] = useState<string | null>(null);
   const [generated, setGenerated] = useState<ContractInviteGeneratedResult | null>(null);
   const [copiedKey, setCopiedKey] = useState<"link" | "whatsapp" | null>(null);
+  const [offerStatus, setOfferStatus] = useState<ContractOfferStatusPayload | null>(null);
+  const [sendEmailInput, setSendEmailInput] = useState("");
+  const [sendNameInput, setSendNameInput] = useState("");
+  const [sendBusy, setSendBusy] = useState(false);
+  const [sendMessage, setSendMessage] = useState<string | null>(null);
+
+  const loadOfferStatus = useCallback(async () => {
+    try {
+      const res = await superAdminFetch(`/api/super-admin/contracts/offer-status/${encodeURIComponent(tenantId)}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as ContractOfferStatusPayload;
+      setOfferStatus(data);
+      if (data.recipientEmail) setSendEmailInput(prev => prev || data.recipientEmail || "");
+      if (data.recipientName) setSendNameInput(prev => prev || data.recipientName || "");
+    } catch {
+      /* Preserve card without blocking Restaurante 360. */
+    }
+  }, [tenantId]);
 
   useEffect(() => {
     setError(null);
     setGenerated(null);
     setCopiedKey(null);
-  }, [tenantId]);
+    setSendMessage(null);
+    void loadOfferStatus();
+  }, [tenantId, loadOfferStatus]);
+
+  const handleSendOrResendOffer = async () => {
+    if (sendBusy) return;
+    setSendBusy(true);
+    setError(null);
+    setSendMessage(null);
+    try {
+      const res = await superAdminFetch(`/api/super-admin/contracts/offer/${encodeURIComponent(tenantId)}/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipient_email: sendEmailInput.trim() || null,
+          recipient_name: sendNameInput.trim() || null,
+          reason: "Reenvio/atualização de destinatário da oferta contratual pelo Restaurante 360",
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(body?.detail || "Não foi possível enfileirar o envio.");
+      }
+      setOfferStatus(body as ContractOfferStatusPayload);
+      setSendMessage("Comunicação enfileirada para envio automático por e-mail.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao enfileirar comunicação.");
+    } finally {
+      setSendBusy(false);
+    }
+  };
 
   const handlePaymentMethodChange = (next: "pix" | "") => {
     setPaymentMethodType(next);
@@ -95,12 +176,83 @@ export function SuperAdminContractInviteCard({
 
   return (
     <div className="space-y-3 rounded-xl border border-zinc-800 bg-koma-page p-4 text-xs text-koma-muted">
+      {offerStatus && (
+        <div className="rounded-lg border border-zinc-800 bg-koma-card p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Mail className="h-4 w-4 text-[#00b894]" />
+              <span className="font-bold text-koma-foreground">{OFFER_STATUS_LABEL[offerStatus.offerStatus]}</span>
+              {offerStatus.asaasSyncStatus !== "not_applicable" && (
+                <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                  offerStatus.asaasSyncStatus === "asaas_customer_linked"
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                    : "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                }`}>
+                  {ASAAS_STATUS_LABEL[offerStatus.asaasSyncStatus]}
+                  {offerStatus.providerCustomerId ? ` (${offerStatus.providerCustomerId})` : ""}
+                </span>
+              )}
+            </div>
+            <button type="button" onClick={() => void loadOfferStatus()} className="inline-flex items-center gap-1 text-[11px] text-koma-muted hover:text-koma-foreground cursor-pointer">
+              <RefreshCw className="h-3 w-3" /> Atualizar
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
+            {offerStatus.protocol && <span>Protocolo: <strong className="text-koma-foreground">{offerStatus.protocol}</strong></span>}
+            {offerStatus.acceptedAt && <span>Aceito em: {new Date(offerStatus.acceptedAt).toLocaleString("pt-BR")}</span>}
+            {offerStatus.lastSentAt && <span>Último envio: {new Date(offerStatus.lastSentAt).toLocaleString("pt-BR")}</span>}
+            {offerStatus.lastError && <span className="text-rose-400">Erro: {offerStatus.lastError}</span>}
+            <span>Lembretes: 24h ({offerStatus.reminders?.sent24h ? "enviado" : "pendente"}) · 72h ({offerStatus.reminders?.sent72h ? "enviado" : "pendente"})</span>
+          </div>
+          {!hasLinkedContract && offerStatus.offerStatus !== "accepted" && (
+            <div className="grid gap-2 pt-1 sm:grid-cols-[1fr_1fr_auto]">
+              <input
+                type="text"
+                placeholder="Nome do responsável"
+                value={sendNameInput}
+                onChange={e => setSendNameInput(e.target.value)}
+                className="min-h-9 rounded-lg border border-zinc-700 bg-koma-page px-2.5 text-xs text-koma-foreground"
+              />
+              <input
+                type="email"
+                placeholder="E-mail autorizado"
+                value={sendEmailInput}
+                onChange={e => setSendEmailInput(e.target.value)}
+                className="min-h-9 rounded-lg border border-zinc-700 bg-koma-page px-2.5 text-xs text-koma-foreground"
+              />
+              <button
+                type="button"
+                disabled={sendBusy}
+                onClick={() => void handleSendOrResendOffer()}
+                className="min-h-9 rounded-lg border border-zinc-700 bg-koma-page px-3 font-semibold text-koma-foreground hover:border-[#00b894] cursor-pointer disabled:opacity-50"
+              >
+                {sendBusy ? "Enviando..." : offerStatus.offerStatus === "invite_sent" || offerStatus.offerStatus === "send_failed" ? "Reenviar e-mail" : "Enviar por e-mail"}
+              </button>
+            </div>
+          )}
+          {sendMessage && <p className="text-[11px] font-semibold text-emerald-400">{sendMessage}</p>}
+          {offerStatus.history && offerStatus.history.length > 0 && (
+            <details className="text-[11px]">
+              <summary className="cursor-pointer text-koma-muted">Histórico de envios ({offerStatus.history.length})</summary>
+              <ul className="mt-1 space-y-1 text-[10px]">
+                {offerStatus.history.map(item => (
+                  <li key={item.id} className="font-mono">
+                    {item.status} · {item.id} {item.sentAt ? `· ${new Date(item.sentAt).toLocaleString("pt-BR")}` : ""} {item.lastError ? `· ${item.lastError}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+
+      {!hasLinkedContract && (<>
       <div className="flex items-start gap-2">
         <FileSignature className="mt-0.5 h-4 w-4 shrink-0 text-[#00b894]" />
         <div>
-          <p className="font-bold text-koma-foreground">Enviar aceite contratual pós-homologação</p>
+          <p className="font-bold text-koma-foreground">Link único de aceite (alternativa de suporte)</p>
           <p className="mt-0.5 leading-relaxed">
-            O link já nasce vinculado ao tenant #{tenantId}, encerra eventual janela QA ao ser aceito sem apagar o cardápio e pode liberar a operação comercial automaticamente.
+            O envio normal ocorre por e-mail e direto no painel do restaurante. Use o link abaixo apenas como alternativa de suporte.
           </p>
         </div>
       </div>
@@ -217,6 +369,7 @@ export function SuperAdminContractInviteCard({
           </div>
         </div>
       )}
+      </>)}
     </div>
   );
 }

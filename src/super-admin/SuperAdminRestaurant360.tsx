@@ -1318,16 +1318,15 @@ export function SuperAdminRestaurant360({
               onUpdated={refreshAll}
             />
           )}
-          {!linkedContract && (
-            <SuperAdminContractInviteCard
-              tenantId={tenant.id}
-              tenantName={tenant.name}
-              tenantPlan={tenant.plan}
-              configurationComplete={Boolean(release?.readiness?.configurationComplete)}
-              ctaLabel="Gerar link único de aceite"
-              onGenerateInvite={handleGenerateContractInvite}
-            />
-          )}
+          <SuperAdminContractInviteCard
+            tenantId={tenant.id}
+            tenantName={tenant.name}
+            tenantPlan={tenant.plan}
+            configurationComplete={Boolean(release?.readiness?.configurationComplete)}
+            hasLinkedContract={Boolean(linkedContract)}
+            ctaLabel="Gerar link único de aceite"
+            onGenerateInvite={handleGenerateContractInvite}
+          />
           <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>

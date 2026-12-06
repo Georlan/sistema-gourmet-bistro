@@ -138,52 +138,6 @@ class ContractAcceptanceRequest(BaseModel):
         return normalized
 
 
-class SelfServiceContractAcceptRequest(BaseModel):
-    request_id: str = Field(min_length=36, max_length=36)
-    contracting_party_name: str = Field(min_length=2, max_length=255)
-    contracting_party_tax_id: str = Field(min_length=11, max_length=32)
-    restaurant_name: str = Field(min_length=2, max_length=255)
-    representative_name: str = Field(min_length=2, max_length=255)
-    representative_tax_id: str = Field(min_length=11, max_length=32)
-    representative_role: str = Field(min_length=2, max_length=100)
-    email: str = Field(min_length=3, max_length=100)
-    phone: str = Field(min_length=8, max_length=50)
-    plan: str
-    billing_cycle: Literal["mensal", "anual"]
-    payment_method_type: Literal["pix"] = "pix"
-    powers_declared: bool
-    legal_version: str = Field(min_length=1, max_length=16)
-    legal_source_commit: str = Field(min_length=40, max_length=40)
-    legal_source_blob_sha: str = Field(min_length=40, max_length=40)
-    documents: dict[str, dict[str, Any]]
-
-    model_config = ConfigDict(extra="forbid")
-
-    @field_validator("request_id")
-    @classmethod
-    def validate_request_id(cls, value: str) -> str:
-        try:
-            return str(uuid.UUID(value))
-        except ValueError as exc:
-            raise ValueError("request_id deve ser UUID válido") from exc
-
-    @field_validator("plan")
-    @classmethod
-    def validate_plan(cls, value: str) -> str:
-        normalized = value.strip().lower()
-        if normalized not in VALID_SUBSCRIPTION_PLANS:
-            raise ValueError("Plano inválido")
-        return normalized
-
-    @field_validator("email")
-    @classmethod
-    def validate_email(cls, value: str) -> str:
-        normalized = value.strip().lower()
-        if not _EMAIL_RE.fullmatch(normalized):
-            raise ValueError("Informe um e-mail válido")
-        return normalized
-
-
 class ContractInviteAcceptRequest(BaseModel):
     token: str = Field(min_length=16, max_length=256)
     request_id: str = Field(min_length=36, max_length=36)
@@ -406,6 +360,7 @@ def _build_contract_acceptance_record(
     documents: dict[str, dict[str, Any]],
     provisioning_status: str = "pending",
     provisioning_message: str = "Aceite registrado. O tenant será vinculado a este protocolo no provisionamento.",
+    fixed_monthly_price_override: Decimal | None = None,
 ) -> tuple[str, str, datetime.datetime, dict[str, Any], dict[str, Any], str, str, str, str]:
     if not powers_declared:
         raise HTTPException(
@@ -454,11 +409,23 @@ def _build_contract_acceptance_record(
     source_ip, ip_source = _resolve_source_ip(request)
     user_agent = (request.headers.get("user-agent") or "não informado").strip()[:1024]
 
-    fixed_monthly_price = subscription_monthly_price(plan)
+    fixed_monthly_price = (
+        Decimal(str(fixed_monthly_price_override)).quantize(Decimal("0.01"))
+        if fixed_monthly_price_override is not None
+        else subscription_monthly_price(plan)
+    )
     marketplace_rate = subscription_marketplace_rate(plan)
     if billing_cycle == "anual":
-        billing_amount = subscription_annual_total(plan)
-        annual_monthly_equivalent = subscription_annual_monthly_equivalent(plan)
+        billing_amount = (
+            (fixed_monthly_price * Decimal("12")).quantize(Decimal("0.01"))
+            if fixed_monthly_price_override is not None
+            else subscription_annual_total(plan)
+        )
+        annual_monthly_equivalent = (
+            fixed_monthly_price
+            if fixed_monthly_price_override is not None
+            else subscription_annual_monthly_equivalent(plan)
+        )
     else:
         billing_amount = fixed_monthly_price
         annual_monthly_equivalent = None
@@ -802,6 +769,187 @@ def _load_active_invite(db: Session, tenant_id: int, token_hash: str) -> tuple[C
     return invite, restaurant
 
 
+def _resolve_active_founder_price_override(db: Session, tenant_id: int) -> Decimal | None:
+    from ..saas_billing_models import SaaSCommercialGrant
+
+    grant = (
+        db.query(SaaSCommercialGrant)
+        .filter(
+            SaaSCommercialGrant.restaurante_id == tenant_id,
+            SaaSCommercialGrant.active.is_(True),
+        )
+        .order_by(SaaSCommercialGrant.id.desc())
+        .first()
+    )
+    if grant is not None and grant.fixed_monthly_price is not None:
+        return Decimal(str(grant.fixed_monthly_price)).quantize(Decimal("0.01"))
+    return None
+
+
+def _sync_contract_subscription_and_asaas(
+    db: Session,
+    *,
+    tenant_id: int,
+    restaurant: Restaurante,
+    acceptance_id: str,
+    protocol: str,
+    billing_cycle: str,
+    payment_method_type: str | None,
+    payer_name_input: str | None,
+    payer_tax_id_input: str | None,
+    representative_name: str,
+    email: str,
+    phone: str,
+    now: datetime.datetime,
+    actor: str,
+) -> dict[str, Any]:
+    from ..crypt import encrypt_field
+    from ..services.billing_service import link_billing_setup_to_tenant, upsert_billing_setup
+
+    if phone:
+        import json as _json
+        raw_socials = getattr(restaurant, "socials", None)
+        if isinstance(raw_socials, str):
+            try:
+                raw_socials = _json.loads(raw_socials)
+            except (TypeError, ValueError):
+                raw_socials = {}
+        socials_dict = dict(raw_socials) if isinstance(raw_socials, dict) else {}
+        if not str(socials_dict.get("whatsapp") or "").strip():
+            socials_dict["whatsapp"] = phone
+            restaurant.socials = socials_dict
+
+    existing_subscription = (
+        db.query(SaaSSubscription)
+        .filter(SaaSSubscription.restaurante_id == tenant_id)
+        .one_or_none()
+    )
+    created_subscription = False
+    if existing_subscription is None:
+        new_saas_provider = _new_subscription_provider()
+        target_subscription = SaaSSubscription(
+            restaurante_id=tenant_id,
+            provider=new_saas_provider,
+            provider_customer_id=None,
+            provider_subscription_id=None,
+            payment_method_type=payment_method_type,
+            status="onboarding",
+            trial_started_at=None,
+            trial_ends_at=None,
+            billing_cycle=billing_cycle,
+        )
+        db.add(target_subscription)
+        created_subscription = True
+    else:
+        target_subscription = existing_subscription
+        if payment_method_type and not existing_subscription.payment_method_type:
+            existing_subscription.payment_method_type = payment_method_type
+        can_promote_to_asaas = (
+            payment_method_type in {None, "pix"}
+            and (
+                str(existing_subscription.provider or "").lower() == "manual_pix"
+                or (
+                    str(existing_subscription.provider or "").lower() == "mercado_pago"
+                    and not existing_subscription.provider_subscription_id
+                    and existing_subscription.trial_started_at is None
+                )
+            )
+        )
+        if can_promote_to_asaas:
+            try:
+                if _new_subscription_provider() == "asaas":
+                    existing_subscription.provider = "asaas"
+                    if not existing_subscription.payment_method_type:
+                        existing_subscription.payment_method_type = "pix"
+            except HTTPException:
+                pass
+
+    payer_name_clean = (payer_name_input or representative_name or "").strip()[:160]
+    payer_tax_digits = "".join(ch for ch in str(payer_tax_id_input or "") if ch.isdigit())
+    if payer_name_clean:
+        target_subscription.payer_name = payer_name_clean
+    if email:
+        target_subscription.payer_email = email[:254]
+    if len(payer_tax_digits) in {11, 14}:
+        target_subscription.payer_tax_id_encrypted = encrypt_field(payer_tax_digits)
+    target_subscription.updated_at = now
+    db.flush()
+
+    asaas_sync_pending = False
+    if (
+        str(target_subscription.provider or "").lower() == "asaas"
+        and not target_subscription.provider_customer_id
+        and len(payer_tax_digits) in {11, 14}
+        and email
+    ):
+        try:
+            from ..services.saas_asaas import default_saas_asaas_service
+
+            if default_saas_asaas_service.is_configured():
+                customer = default_saas_asaas_service.ensure_customer(
+                    tenant_id=tenant_id,
+                    name=payer_name_clean or restaurant.nome,
+                    email=email,
+                    cpf_cnpj=payer_tax_digits,
+                    mobile_phone=phone or None,
+                )
+                cid = str(getattr(customer, "customer_id", "") or "").strip()
+                if cid:
+                    target_subscription.provider_customer_id = cid
+                else:
+                    asaas_sync_pending = True
+            else:
+                asaas_sync_pending = True
+        except Exception as exc:
+            asaas_sync_pending = True
+            db.add(
+                SuperAdminAuditLog(
+                    restaurante_id=tenant_id,
+                    actor=actor,
+                    action="SAAS_ASAAS_CUSTOMER_SYNC_PENDING",
+                    reason="Aceite contratual preservado; sincronização do cliente no Asaas ficou pendente para retentativa.",
+                    after_data={"error": str(exc)[:240]},
+                )
+            )
+    elif str(target_subscription.provider or "").lower() == "asaas" and not target_subscription.provider_customer_id:
+        asaas_sync_pending = True
+
+    effective_method = target_subscription.payment_method_type or payment_method_type
+    if effective_method == "pix":
+        canonical_cycle = (
+            "annual"
+            if str(billing_cycle or "").strip().lower() in {"annual", "anual"}
+            else "monthly"
+        )
+        upsert_billing_setup(
+            db,
+            protocol=protocol,
+            contract_acceptance_id=acceptance_id,
+            provider=str(target_subscription.provider or "asaas"),
+            payment_method_type="pix",
+            status="ready",
+            billing_cycle=canonical_cycle,
+        )
+        link_billing_setup_to_tenant(db, protocol, tenant_id)
+
+    db.execute(
+        update(ContractInvite)
+        .where(
+            ContractInvite.restaurante_id == tenant_id,
+            ContractInvite.used_at.is_(None),
+        )
+        .values(used_at=now, acceptance_id=acceptance_id, protocol=protocol)
+    )
+
+    return {
+        "subscription": target_subscription,
+        "created_subscription": created_subscription,
+        "subscription_status": str(target_subscription.status or "onboarding"),
+        "asaas_sync_pending": asaas_sync_pending,
+        "provider_customer_id": target_subscription.provider_customer_id,
+    }
+
+
 @router.get("/invite")
 def get_contract_invite(
     request: Request,
@@ -878,6 +1026,7 @@ def accept_contract_invite(
                     detail="O plano do restaurante foi alterado após a emissão deste link. Solicite um novo link.",
                 )
 
+            founder_override = _resolve_active_founder_price_override(db, tenant_id)
             (
                 acceptance_id,
                 protocol,
@@ -908,6 +1057,7 @@ def accept_contract_invite(
                 documents=payload.documents,
                 provisioning_status="linked",
                 provisioning_message="Aceite registrado via link único e vinculado automaticamente ao restaurante.",
+                fixed_monthly_price_override=founder_override,
             )
 
             consumed = db.execute(
@@ -938,135 +1088,28 @@ def accept_contract_invite(
                     linked_at=now,
                 )
             )
-            if phone:
-                import json as _json
-                raw_socials = getattr(restaurant, "socials", None)
-                if isinstance(raw_socials, str):
-                    try:
-                        raw_socials = _json.loads(raw_socials)
-                    except (TypeError, ValueError):
-                        raw_socials = {}
-                socials_dict = dict(raw_socials) if isinstance(raw_socials, dict) else {}
-                if not str(socials_dict.get("whatsapp") or "").strip():
-                    socials_dict["whatsapp"] = phone
-                    restaurant.socials = socials_dict
-
-            existing_subscription = (
-                db.query(SaaSSubscription)
-                .filter(SaaSSubscription.restaurante_id == tenant_id)
-                .one_or_none()
-            )
-            created_subscription = False
             invite_payment_method = getattr(invite, "payment_method_type", None)
-            new_saas_provider = (
-                _new_subscription_provider() if existing_subscription is None else existing_subscription.provider
+            sync_result = _sync_contract_subscription_and_asaas(
+                db,
+                tenant_id=tenant_id,
+                restaurant=restaurant,
+                acceptance_id=acceptance_id,
+                protocol=protocol,
+                billing_cycle=invite.billing_cycle,
+                payment_method_type=invite_payment_method,
+                payer_name_input=payload.contracting_party_name,
+                payer_tax_id_input=payload.contracting_party_tax_id,
+                representative_name=representative_name,
+                email=email,
+                phone=phone,
+                now=now,
+                actor=f"contract_invite:{invite.id}",
             )
-            target_subscription = existing_subscription
-            if existing_subscription is None:
-                target_subscription = SaaSSubscription(
-                    restaurante_id=tenant_id,
-                    provider=new_saas_provider,
-                    provider_customer_id=None,
-                    provider_subscription_id=None,
-                    payment_method_type=invite_payment_method,
-                    status="onboarding",
-                    trial_started_at=None,
-                    trial_ends_at=None,
-                    billing_cycle=invite.billing_cycle,
-                )
-                db.add(target_subscription)
-                created_subscription = True
-            else:
-                if invite_payment_method and not existing_subscription.payment_method_type:
-                    existing_subscription.payment_method_type = invite_payment_method
-                can_promote_to_asaas = (
-                    invite_payment_method in {None, "pix"}
-                    and (
-                        str(existing_subscription.provider or "").lower() == "manual_pix"
-                        or (
-                            str(existing_subscription.provider or "").lower() == "mercado_pago"
-                            and not existing_subscription.provider_subscription_id
-                            and existing_subscription.trial_started_at is None
-                        )
-                    )
-                )
-                if can_promote_to_asaas:
-                    try:
-                        if _new_subscription_provider() == "asaas":
-                            existing_subscription.provider = "asaas"
-                            if not existing_subscription.payment_method_type:
-                                existing_subscription.payment_method_type = "pix"
-                    except HTTPException:
-                        pass
-
-            # Sincroniza dados do pagador no Super Admin / Asaas automaticamente
-            from ..crypt import encrypt_field
-
-            payer_name_clean = (payload.contracting_party_name or representative_name or "").strip()[:160]
-            payer_tax_digits = "".join(ch for ch in str(payload.contracting_party_tax_id or "") if ch.isdigit())
-            if payer_name_clean:
-                target_subscription.payer_name = payer_name_clean
-            if email:
-                target_subscription.payer_email = email[:254]
-            if len(payer_tax_digits) in {11, 14}:
-                target_subscription.payer_tax_id_encrypted = encrypt_field(payer_tax_digits)
-            target_subscription.updated_at = now
-            db.flush()
-
-            payer_synced = bool(target_subscription.provider_customer_id)
-            if (
-                str(target_subscription.provider or "").lower() == "asaas"
-                and not target_subscription.provider_customer_id
-                and len(payer_tax_digits) in {11, 14}
-                and email
-            ):
-                try:
-                    from ..services.saas_asaas import SaasAsaasError, default_saas_asaas_service
-
-                    if default_saas_asaas_service.is_configured():
-                        customer = default_saas_asaas_service.ensure_customer(
-                            tenant_id=tenant_id,
-                            name=payer_name_clean or restaurant_name,
-                            email=email,
-                            cpf_cnpj=payer_tax_digits,
-                            mobile_phone=phone or None,
-                        )
-                        cid = str(getattr(customer, "customer_id", "") or "").strip()
-                        if cid:
-                            target_subscription.provider_customer_id = cid
-                            payer_synced = True
-                except Exception:
-                    payer_synced = False
-            elif str(target_subscription.provider or "").lower() != "asaas":
-                payer_synced = False
-
-            if invite_payment_method == "pix":
-                from ..services.billing_service import (
-                    link_billing_setup_to_tenant,
-                    upsert_billing_setup,
-                )
-
-                canonical_cycle = (
-                    "annual"
-                    if str(invite.billing_cycle or "").strip().lower() in {"annual", "anual"}
-                    else "monthly"
-                )
-                upsert_billing_setup(
-                    db,
-                    protocol=protocol,
-                    contract_acceptance_id=acceptance_id,
-                    provider=new_saas_provider,
-                    payment_method_type="pix",
-                    status="ready",
-                    billing_cycle=canonical_cycle,
-                )
-                link_billing_setup_to_tenant(db, protocol, tenant_id)
-
-            subscription_status = (
-                "onboarding"
-                if created_subscription
-                else getattr(existing_subscription, "status", None)
-            )
+            created_subscription = sync_result["created_subscription"]
+            subscription_status = sync_result["subscription_status"]
+            asaas_sync_pending = sync_result["asaas_sync_pending"]
+            provider_customer_id = sync_result["provider_customer_id"]
+            payer_synced = bool(provider_customer_id) and not asaas_sync_pending
 
             from ..services.restaurant_provisioning import (
                 QA_OPERATION_END,
@@ -1185,6 +1228,8 @@ def accept_contract_invite(
                 "subscriptionStatus": subscription_status,
                 "paymentRequired": str(subscription_status or "").lower() == "past_due",
                 "payerSynced": payer_synced,
+                "asaasSyncPending": asaas_sync_pending,
+                "providerCustomerId": provider_customer_id,
                 "qaEnded": qa_ended,
                 "autoReleased": auto_released,
                 "trialStarted": trial_started,
@@ -1237,12 +1282,6 @@ def accept_contract_self_service_for_preparation_tenant(
         is_superadmin_operational_qa_active,
     )
 
-    if not is_provisional_preparation(db, tenant_id, allow_qa=False):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Este restaurante não está em modo de preparação aguardando contrato.",
-        )
-
     restaurant = db.query(Restaurante).filter(Restaurante.id == tenant_id).one_or_none()
     if restaurant is None:
         raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
@@ -1252,17 +1291,13 @@ def accept_contract_self_service_for_preparation_tenant(
         .filter(RestaurantContractAcceptance.restaurante_id == tenant_id)
         .first()
     )
-    existing_subscription = (
-        db.query(SaaSSubscription)
-        .filter(SaaSSubscription.restaurante_id == tenant_id)
-        .first()
-    )
-    if existing_link is not None or existing_subscription is not None:
+    if existing_link is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Este restaurante já possui contrato ou assinatura vinculada.",
+            detail="Este restaurante já possui contrato vinculado.",
         )
 
+    founder_override = _resolve_active_founder_price_override(db, tenant_id)
     (
         acceptance_id,
         protocol,
@@ -1293,6 +1328,7 @@ def accept_contract_self_service_for_preparation_tenant(
         documents=payload.documents,
         provisioning_status="linked",
         provisioning_message="Aceite vinculado ao restaurante já preparado, preservando cardápio e configurações.",
+        fixed_monthly_price_override=founder_override,
     )
 
     try:
@@ -1307,39 +1343,27 @@ def accept_contract_self_service_for_preparation_tenant(
             )
         )
 
-        new_saas_provider = _new_subscription_provider()
-        subscription_status = "onboarding"
-        db.add(
-            SaaSSubscription(
-                restaurante_id=tenant_id,
-                provider=new_saas_provider,
-                provider_customer_id=None,
-                provider_subscription_id=None,
-                payment_method_type=payload.payment_method_type,
-                status=subscription_status,
-                trial_started_at=None,
-                trial_ends_at=None,
-                billing_cycle=payload.billing_cycle,
-            )
+        sync_result = _sync_contract_subscription_and_asaas(
+            db,
+            tenant_id=tenant_id,
+            restaurant=restaurant,
+            acceptance_id=acceptance_id,
+            protocol=protocol,
+            billing_cycle=payload.billing_cycle,
+            payment_method_type=payload.payment_method_type,
+            payer_name_input=payload.contracting_party_name,
+            payer_tax_id_input=payload.contracting_party_tax_id,
+            representative_name=representative_name,
+            email=email,
+            phone=phone,
+            now=now,
+            actor=f"self_accept:{current_user.id}",
         )
-
-        from ..services.billing_service import (
-            link_billing_setup_to_tenant,
-            upsert_billing_setup,
-        )
-
+        target_subscription = sync_result["subscription"]
+        subscription_status = sync_result["subscription_status"]
+        asaas_sync_pending = sync_result["asaas_sync_pending"]
+        provider_customer_id = sync_result["provider_customer_id"]
         canonical_cycle = "annual" if payload.billing_cycle == "anual" else "monthly"
-        if subscription_monthly_price(payload.plan) > 0:
-            upsert_billing_setup(
-                db,
-                protocol=protocol,
-                contract_acceptance_id=acceptance_id,
-                provider=new_saas_provider,
-                payment_method_type=payload.payment_method_type,
-                status="ready",
-                billing_cycle=canonical_cycle,
-            )
-            link_billing_setup_to_tenant(db, protocol, tenant_id)
 
         qa_ended = False
         if is_superadmin_operational_qa_active(db, tenant_id):
@@ -1399,7 +1423,13 @@ def accept_contract_self_service_for_preparation_tenant(
         release_pending_reason: str | None = None
         response_status = "awaiting_release"
 
-        if not configuration_complete:
+        should_auto_start_trial = (
+            target_subscription.trial_started_at is None
+            and str(target_subscription.status or "").lower() == "onboarding"
+        )
+        if not should_auto_start_trial:
+            response_status = "ready" if str(target_subscription.status or "").lower() in {"trialing", "active"} else "awaiting_release"
+        elif not configuration_complete:
             release_pending_reason = "configuration_incomplete"
             response_status = "awaiting_release"
         elif settings.KOMA_SAAS_MANUAL_RELEASE_REQUIRED:
@@ -1455,6 +1485,10 @@ def accept_contract_self_service_for_preparation_tenant(
             "autoReleased": auto_released,
             "trialStarted": trial_started,
             "releasePendingReason": release_pending_reason,
+            "paymentRequired": str(subscription_status or "").lower() == "past_due",
+            "payerSynced": True,
+            "asaasSyncPending": asaas_sync_pending,
+            "providerCustomerId": provider_customer_id,
             "receipt": receipt,
             "message": (
                 "Contrato vinculado e seus 7 dias grátis já começaram. Seu restaurante está liberado para vendas."

@@ -1100,6 +1100,35 @@ def create_contract_invite(
             )
             db.commit()
 
+            if is_deliverable_email := (
+                bool(getattr(restaurant, "account_type", "real") == "real")
+            ):
+                from ..models import Usuario
+                from ..saas_billing_models import SaaSSubscription
+                from ..services.signup_notifications import enqueue_contract_offer, is_deliverable_contract_email
+
+                sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == tenant_id).one_or_none()
+                admin_user = (
+                    db.query(Usuario)
+                    .filter(Usuario.restaurante_id == tenant_id, Usuario.cargo == "admin", Usuario.status == "ativo")
+                    .order_by(Usuario.id.asc())
+                    .first()
+                )
+                target_email = (getattr(sub, "payer_email", None) or getattr(admin_user, "email", None) or "").strip()
+                if is_deliverable_contract_email(target_email):
+                    enqueue_contract_offer(
+                        db,
+                        tenant_id=tenant_id,
+                        restaurant_name=restaurant.nome,
+                        representative_name=(getattr(sub, "payer_name", None) or getattr(admin_user, "nome", None) or "Responsável"),
+                        email=target_email,
+                        plan_label=f"Kôma {plan.title()}",
+                        billing_cycle=payload.billing_cycle,
+                        has_password=bool(admin_user and admin_user.senha_hash),
+                        activation_token=getattr(admin_user, "token_convite", None) if admin_user else None,
+                    )
+                    db.commit()
+
             invite_path = f"/aceitar-contrato?token={raw_token}"
             base_url = settings.KOMA_PUBLIC_APP_URL.rstrip("/")
             return {
@@ -1117,3 +1146,188 @@ def create_contract_invite(
             }
     finally:
         db.close()
+
+
+class ContractOfferSendRequest(BaseModel):
+    recipient_email: str | None = Field(default=None, max_length=160)
+    recipient_name: str | None = Field(default=None, max_length=160)
+    reason: str = Field(default="Envio de oferta contratual pelo Super Admin", min_length=5, max_length=300)
+    allow_test: bool = False
+
+
+def _build_contract_offer_status(db, tenant_id: int) -> dict:
+    from ..models import Restaurante, SuperAdminAuditLog, Usuario
+    from ..saas_billing_models import SaaSSubscription
+    from ..signup_models import SignupNotification
+    from ..services.signup_notifications import is_deliverable_contract_email
+
+    rest = db.query(Restaurante).filter(Restaurante.id == tenant_id).one_or_none()
+    if rest is None:
+        raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
+    sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == tenant_id).one_or_none()
+    link = (
+        db.query(RestaurantContractAcceptance)
+        .filter(RestaurantContractAcceptance.restaurante_id == tenant_id)
+        .order_by(RestaurantContractAcceptance.linked_at.desc(), RestaurantContractAcceptance.id.desc())
+        .first()
+    )
+    acceptance = db.get(ContractAcceptance, link.acceptance_id) if link else None
+    admin_user = (
+        db.query(Usuario)
+        .filter(Usuario.restaurante_id == tenant_id, Usuario.cargo == "admin", Usuario.status == "ativo")
+        .order_by(Usuario.id.asc())
+        .first()
+    )
+    open_invite = (
+        db.query(ContractInvite)
+        .filter(ContractInvite.restaurante_id == tenant_id, ContractInvite.used_at.is_(None))
+        .order_by(ContractInvite.created_at.desc())
+        .first()
+    )
+    notices = (
+        db.query(SignupNotification)
+        .filter(
+            (SignupNotification.id.like(f"contract-offer-{tenant_id}:%"))
+            | (SignupNotification.id.like(f"contract-offer-{tenant_id}-%"))
+            | (SignupNotification.id.like(f"qa-owner-{tenant_id}-%"))
+        )
+        .order_by(SignupNotification.next_attempt_at.desc())
+        .limit(10)
+        .all()
+    )
+
+    latest_notice = notices[0] if notices else None
+    sent_24h = any(":contract-reminder-24h:" in n.id and n.status in {"pending", "sending", "sent"} for n in notices)
+    sent_72h = any(":contract-reminder-72h:" in n.id and n.status in {"pending", "sending", "sent"} for n in notices)
+
+    if acceptance is not None:
+        offer_status = "accepted"
+    elif latest_notice is not None and latest_notice.status == "failed":
+        offer_status = "send_failed"
+    elif latest_notice is not None and latest_notice.status == "sent":
+        offer_status = "invite_sent"
+    elif latest_notice is not None and latest_notice.status in {"pending", "sending"}:
+        offer_status = "invite_queued"
+    elif sub is not None or open_invite is not None or str(rest.billing_mode or "").lower() == "subscription":
+        offer_status = "awaiting_acceptance"
+    else:
+        offer_status = "not_configured"
+
+    if acceptance is None:
+        asaas_sync_status = "not_applicable"
+    elif sub is not None and str(sub.provider or "").lower() == "asaas":
+        asaas_sync_status = "asaas_customer_linked" if sub.provider_customer_id else "asaas_sync_pending"
+    else:
+        asaas_sync_status = "not_applicable"
+
+    raw_email = (getattr(sub, "payer_email", None) or getattr(admin_user, "email", None) or "").strip()
+    recipient_email = raw_email if is_deliverable_contract_email(raw_email) else None
+    recipient_name = (getattr(sub, "payer_name", None) or getattr(admin_user, "nome", None) or "").strip() or None
+
+    return {
+        "restaurantId": str(tenant_id),
+        "offerStatus": offer_status,
+        "asaasSyncStatus": asaas_sync_status,
+        "providerCustomerId": getattr(sub, "provider_customer_id", None) if sub else None,
+        "recipientEmail": recipient_email,
+        "recipientName": recipient_name,
+        "protocol": acceptance.protocol if acceptance else None,
+        "acceptedAt": acceptance.accepted_at.isoformat() if acceptance and acceptance.accepted_at else None,
+        "lastSentAt": latest_notice.next_attempt_at.isoformat() if latest_notice and latest_notice.status == "sent" and latest_notice.next_attempt_at else None,
+        "lastQueuedAt": latest_notice.next_attempt_at.isoformat() if latest_notice and latest_notice.next_attempt_at else None,
+        "lastError": latest_notice.last_error if latest_notice else None,
+        "reminders": {"sent24h": sent_24h, "sent72h": sent_72h},
+        "history": [
+            {
+                "id": n.id,
+                "status": n.status,
+                "createdAt": n.next_attempt_at.isoformat() if n.next_attempt_at else None,
+                "sentAt": n.next_attempt_at.isoformat() if n.status == "sent" and n.next_attempt_at else None,
+                "lastError": n.last_error,
+            }
+            for n in notices
+        ],
+    }
+
+
+@router.get("/offer-status/{restaurant_id}")
+def get_contract_offer_status_route(
+    restaurant_id: int,
+    admin=Depends(require_super_admin_permission("commercial:read")),
+):
+    del admin
+    with SessionLocal() as db:
+        with tenant_session_scope(db, restaurant_id):
+            return _build_contract_offer_status(db, restaurant_id)
+
+
+@router.post("/offer/{restaurant_id}/send")
+def send_or_resend_contract_offer_route(
+    restaurant_id: int,
+    payload: ContractOfferSendRequest,
+    admin=Depends(require_super_admin_permission("commercial:manage")),
+):
+    from ..models import Restaurante, SuperAdminAuditLog, Usuario
+    from ..saas_billing_models import SaaSSubscription
+    from ..services.signup_notifications import enqueue_contract_offer, is_deliverable_contract_email
+
+    actor_name = (
+        admin.get("user") or admin.get("username") or admin.get("sub")
+        if isinstance(admin, dict)
+        else getattr(admin, "username", None)
+    ) or "superadmin"
+    actor = f"superadmin:{actor_name}"
+    with SessionLocal() as db:
+        with tenant_session_scope(db, restaurant_id):
+            rest = db.query(Restaurante).filter(Restaurante.id == restaurant_id).one_or_none()
+            if rest is None:
+                raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
+            if getattr(rest, "account_type", "real") == "test" and not payload.allow_test:
+                raise HTTPException(status_code=409, detail="Lojas sintéticas/QA não recebem envio automático sem autorização explícita.")
+            linked = db.query(RestaurantContractAcceptance.id).filter(RestaurantContractAcceptance.restaurante_id == restaurant_id).first()
+            if linked is not None:
+                raise HTTPException(status_code=409, detail="Este restaurante já possui contrato aceito.")
+
+            sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == restaurant_id).one_or_none()
+            admin_user = (
+                db.query(Usuario)
+                .filter(Usuario.restaurante_id == restaurant_id, Usuario.cargo == "admin", Usuario.status == "ativo")
+                .order_by(Usuario.id.asc())
+                .first()
+            )
+            email = (payload.recipient_email or getattr(sub, "payer_email", None) or getattr(admin_user, "email", None) or "").strip().lower()
+            if not is_deliverable_contract_email(email):
+                raise HTTPException(status_code=422, detail="Informe um e-mail válido e entregável para o responsável.")
+
+            rep_name = (payload.recipient_name or getattr(sub, "payer_name", None) or getattr(admin_user, "nome", None) or "Responsável").strip()
+            if sub is not None:
+                if payload.recipient_email:
+                    sub.payer_email = email[:254]
+                if payload.recipient_name:
+                    sub.payer_name = rep_name[:160]
+
+            cycle = "anual" if str(getattr(sub, "billing_cycle", None) or "").lower() in {"annual", "anual"} else "mensal"
+            suffix = f"-{uuid.uuid4().hex[:8]}"
+            queued = enqueue_contract_offer(
+                db,
+                tenant_id=restaurant_id,
+                restaurant_name=rest.nome,
+                representative_name=rep_name,
+                email=email,
+                plan_label=f"Kôma {str(rest.plano or 'pocket').title()}",
+                billing_cycle=cycle,
+                has_password=bool(admin_user and admin_user.senha_hash),
+                activation_token=getattr(admin_user, "token_convite", None) if admin_user else None,
+                protocol_suffix=suffix,
+            )
+            db.add(
+                SuperAdminAuditLog(
+                    restaurante_id=restaurant_id,
+                    actor=actor,
+                    action="SUPERADMIN_CONTRACT_OFFER_SENT",
+                    reason=payload.reason,
+                    after_data={"email": email, "queued": queued, "suffix": suffix},
+                )
+            )
+            db.commit()
+            return _build_contract_offer_status(db, restaurant_id)

@@ -136,6 +136,18 @@ def enqueue_acceptance(
         message=message,
     )
 
+def is_deliverable_contract_email(email: str | None) -> bool:
+    clean = str(email or "").strip().lower()
+    if not clean or "@" not in clean:
+        return False
+    domain = clean.rsplit("@", 1)[-1]
+    if not domain or "." not in domain:
+        return False
+    if domain.endswith((".invalid", ".test", ".example", ".localhost")):
+        return False
+    return True
+
+
 def enqueue_activation(
     db,
     *,
@@ -148,20 +160,204 @@ def enqueue_activation(
     kind="activation",
 ):
     link = f"{settings.KOMA_PUBLIC_APP_URL}/ativar#token={token}"
+    if kind == "qa_owner_handoff":
+        subject = f"Seu acesso e contrato do {restaurant_name} estão prontos — KÔMA"
+        message = (
+            f"Olá, {representative_name}! A implantação do {restaurant_name} no KÔMA está pronta. "
+            f"1) Crie sua senha no link pessoal (válido por 72h): {link} . "
+            "2) Entre no painel e acesse Meu Plano para revisar e aceitar o contrato comercial diretamente no sistema "
+            "(sem precisar de outro link). O período grátis só inicia após a confirmação do aceite."
+        )
+    else:
+        subject = "Seu acesso ao KÔMA está pronto — crie sua senha"
+        message = (
+            f"Olá, {representative_name}! O acesso administrativo do {restaurant_name} está pronto. Crie sua senha para o "
+            f"primeiro acesso: {link} . O link é pessoal e válido por 72 horas. Depois do login, "
+            "conclua dados do restaurante, horários, cardápio e modalidades de operação. Seus 7 dias grátis ainda não estão "
+            "correndo: depois dos 4 itens essenciais, a equipe KÔMA liberará a operação e iniciará o período grátis."
+        )
     enqueue(
         db,
         protocol=protocol,
         kind=kind,
         email=email,
         phone=phone,
-        subject="Seu acesso ao KÔMA está pronto — crie sua senha",
-        message=(
-            f"Olá, {representative_name}! O acesso administrativo do {restaurant_name} está pronto. Crie sua senha para o "
-            f"primeiro acesso: {link} . O link é pessoal e válido por 72 horas. Depois do login, "
-            "conclua dados do restaurante, horários, cardápio e modalidades de operação. Seus 7 dias grátis ainda não estão "
-            "correndo: depois dos 4 itens essenciais, a equipe KÔMA liberará a operação e iniciará o período grátis."
-        ),
+        subject=subject,
+        message=message,
     )
+
+
+def enqueue_contract_offer(
+    db,
+    *,
+    tenant_id: int,
+    restaurant_name: str,
+    representative_name: str,
+    email: str | None,
+    phone: str | None = None,
+    plan_label: str = "Kôma",
+    amount_label: str = "",
+    billing_cycle: str = "mensal",
+    has_password: bool = True,
+    activation_token: str | None = None,
+    kind: str = "contract-offer",
+    protocol_suffix: str = "",
+) -> bool:
+    """Enfileira comunicação única de oferta contratual (painel direto ou ativação + painel)."""
+    if not is_deliverable_contract_email(email):
+        return False
+    clean_email = str(email).strip().lower()
+    protocol = f"contract-offer-{int(tenant_id)}{protocol_suffix}"
+    panel_url = f"{settings.KOMA_PUBLIC_APP_URL}/?view=caixa"
+    price_part = f" ({amount_label}/{billing_cycle})" if amount_label else f" ({billing_cycle})"
+
+    if not has_password and activation_token:
+        activate_url = f"{settings.KOMA_PUBLIC_APP_URL}/ativar#token={activation_token}"
+        subject = f"Ative sua senha e aceite o contrato do {restaurant_name} — KÔMA"
+        message = (
+            f"Olá, {representative_name}! A proposta comercial do {restaurant_name} ({plan_label}{price_part}) está pronta. "
+            f"1) Crie sua senha em: {activate_url} (válido por 72h). "
+            "2) Ao entrar no painel, clique em 'Revisar e aceitar contrato' em Meu Plano ou no aviso do Caixa."
+        )
+    else:
+        subject = f"Contrato disponível no painel ({restaurant_name}) — KÔMA"
+        message = (
+            f"Olá, {representative_name}! O contrato comercial do {restaurant_name} ({plan_label}{price_part}) já está "
+            f"disponível diretamente no seu painel KÔMA: {panel_url} . "
+            "Acesse Meu Plano (ou o aviso no Caixa) e clique em 'Revisar e aceitar contrato'."
+        )
+
+    return enqueue(
+        db,
+        protocol=protocol,
+        kind=kind,
+        email=clean_email,
+        phone=phone,
+        subject=subject,
+        message=message,
+        expires_hours=168,
+    )
+
+
+def enqueue_contract_reminder(
+    db,
+    *,
+    tenant_id: int,
+    restaurant_name: str,
+    representative_name: str,
+    email: str | None,
+    plan_label: str,
+    amount_label: str,
+    billing_cycle: str,
+    stage: str,
+) -> bool:
+    """Enfileira lembrete moderado (24h ou 72h) somente para ofertas ainda não aceitas."""
+    if stage not in {"24h", "72h"} or not is_deliverable_contract_email(email):
+        return False
+    panel_url = f"{settings.KOMA_PUBLIC_APP_URL}/?view=caixa"
+    price_part = f" ({amount_label}/{billing_cycle})" if amount_label else f" ({billing_cycle})"
+    return enqueue(
+        db,
+        protocol=f"contract-offer-{int(tenant_id)}",
+        kind=f"contract-reminder-{stage}",
+        email=str(email).strip().lower(),
+        phone=None,
+        subject=f"Lembrete ({stage}): revise e aceite o contrato do {restaurant_name} — KÔMA",
+        message=(
+            f"Olá, {representative_name}! O contrato do {restaurant_name} ({plan_label}{price_part}) segue "
+            f"aguardando sua revisão em Meu Plano no painel KÔMA: {panel_url} ."
+        ),
+        expires_hours=72,
+    )
+
+
+def process_contract_offer_reminders(db, *, now: dt.datetime | None = None) -> dict[str, int]:
+    """Envia lembretes 24h e 72h para ofertas pendentes de restaurantes reais sem aceite vinculado."""
+    from ..contract_models import RestaurantContractAcceptance
+    from ..models import Restaurante, Usuario
+    from ..saas_billing_models import SaaSSubscription
+
+    now = now or dt.datetime.now(dt.timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=dt.timezone.utc)
+
+    accepted_ids = {
+        row[0]
+        for row in db.query(RestaurantContractAcceptance.restaurante_id).all()
+    }
+    subs = (
+        db.query(SaaSSubscription, Restaurante)
+        .join(Restaurante, Restaurante.id == SaaSSubscription.restaurante_id)
+        .filter(
+            Restaurante.account_type == "real",
+            SaaSSubscription.status.in_(["onboarding", "trialing", "active", "past_due"]),
+        )
+        .all()
+    )
+    queued_24h = 0
+    queued_72h = 0
+    for sub, rest in subs:
+        if rest.id in accepted_ids:
+            continue
+        base_notice = (
+            db.query(SignupNotification)
+            .filter(
+                (SignupNotification.id.like(f"contract-offer-{rest.id}:%"))
+                | (SignupNotification.id.like(f"contract-offer-{rest.id}-%")),
+                SignupNotification.status == "sent",
+            )
+            .order_by(SignupNotification.next_attempt_at.asc())
+            .first()
+        )
+        if base_notice is None or base_notice.next_attempt_at is None:
+            continue
+        created_at = base_notice.next_attempt_at
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=dt.timezone.utc)
+        age = now - created_at
+        if age < dt.timedelta(hours=24):
+            continue
+
+        admin_user = (
+            db.query(Usuario)
+            .filter(Usuario.restaurante_id == rest.id, Usuario.cargo == "admin", Usuario.status == "ativo")
+            .order_by(Usuario.id.asc())
+            .first()
+        )
+        target_email = (sub.payer_email or (admin_user.email if admin_user else None) or "").strip()
+        if not is_deliverable_contract_email(target_email):
+            continue
+        rep_name = (sub.payer_name or (admin_user.nome if admin_user else None) or rest.nome or "Responsável").strip()
+        cycle = "anual" if str(sub.billing_cycle or "").lower() in {"annual", "anual"} else "mensal"
+
+        if age >= dt.timedelta(hours=24):
+            if enqueue_contract_reminder(
+                db,
+                tenant_id=rest.id,
+                restaurant_name=rest.nome,
+                representative_name=rep_name,
+                email=target_email,
+                plan_label=f"Kôma {str(rest.plano or 'pocket').title()}",
+                amount_label="",
+                billing_cycle=cycle,
+                stage="24h",
+            ):
+                queued_24h += 1
+        if age >= dt.timedelta(hours=72):
+            if enqueue_contract_reminder(
+                db,
+                tenant_id=rest.id,
+                restaurant_name=rest.nome,
+                representative_name=rep_name,
+                email=target_email,
+                plan_label=f"Kôma {str(rest.plano or 'pocket').title()}",
+                amount_label="",
+                billing_cycle=cycle,
+                stage="72h",
+            ):
+                queued_72h += 1
+
+    return {"queued24h": queued_24h, "queued72h": queued_72h}
 
 
 def enqueue_release_required(db, *, protocol, restaurant_name, plan, billing_cycle, payment_method_type):

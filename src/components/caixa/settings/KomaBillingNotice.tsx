@@ -23,6 +23,7 @@ export type Billing = {
   recently_confirmed?: boolean;
   gateway_error?: boolean;
   delinquency_block_suppressed?: boolean;
+  contract_acceptance_pending?: boolean;
 };
 
 const dateLabel = (value?: string | null) =>
@@ -69,6 +70,9 @@ export function billingNoticeTitle(billing: Billing): string {
   if (billing.payment_state === 'pending' && billing.invoice_id) {
     return 'Cobrança da assinatura aguardando pagamento';
   }
+  if (billing.contract_acceptance_pending) {
+    return 'Seu contrato está disponível.';
+  }
   return 'Sua fatura KÔMA está próxima do vencimento';
 }
 
@@ -92,6 +96,10 @@ export function billingNoticeDescription(billing: Billing): string {
   const planPrefix = billing.plan_label
     ? `${billing.plan_label}${billing.expected_amount ? ` — ${currencyLabel(billing.expected_amount)}` : ''}. `
     : '';
+
+  if (billing.contract_acceptance_pending && !['due_soon', 'overdue', 'restricted'].includes(billing.status)) {
+    return `${planPrefix}Revise suas condições comerciais e aceite para começar a operar.`;
+  }
 
   if (billing.last_trial_day && billing.status !== 'restricted') {
     return `${planPrefix}Consulte sua próxima cobrança em Meu Plano.`;
@@ -130,7 +138,8 @@ export function shouldRenderBillingNotice(billing: Billing | null): boolean {
       billing.gateway_error ||
       billing.payment_state === 'pending' ||
       billing.payment_state === 'processing' ||
-      (billing.payment_state === 'confirmed' && billing.recently_confirmed),
+      (billing.payment_state === 'confirmed' && billing.recently_confirmed) ||
+      billing.contract_acceptance_pending,
   );
 }
 
@@ -258,7 +267,9 @@ export function KomaBillingNotice({
               ? 'Ver Meu Plano'
               : billing.status === 'overdue' || billing.status === 'restricted'
                 ? 'Regularizar assinatura'
-                : 'Ir para Meu Plano'}
+                : billing.contract_acceptance_pending
+                  ? 'Revisar contrato'
+                  : 'Ir para Meu Plano'}
           </button>
         </div>
       )}

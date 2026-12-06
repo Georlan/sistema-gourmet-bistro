@@ -1,7 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, ExternalLink, RefreshCw, ShieldAlert } from 'lucide-react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import { CheckCircle2, ExternalLink, FileText, RefreshCw, ShieldAlert } from 'lucide-react';
 import { API_BASE_URL } from '../../config/api';
 import { getOperatorAccessToken } from '../../utils/authSession';
+import type { PendingContractOfferData } from './PendingContractOfferForm';
+
+const PendingContractOfferForm = React.lazy(() => import('./PendingContractOfferForm'));
 
 type CurrentInvoice = {
   id: string;
@@ -54,6 +57,8 @@ type Subscription = {
   currentInvoice?: CurrentInvoice | null;
 };
 
+type PendingContractOffer = PendingContractOfferData;
+
 type ChargePayload = {
   invoiceId?: string;
   status: string;
@@ -103,6 +108,8 @@ const brtIsoDay = (day?: string | null) => {
 export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   const token = accessToken || getOperatorAccessToken();
   const [subscription, setSubscription] = useState<Subscription | null>(null);
+  const [pendingOffer, setPendingOffer] = useState<PendingContractOffer | null>(null);
+  const [offerOpen, setOfferOpen] = useState(false);
   const [accessPolicy, setAccessPolicy] = useState<AccessPolicy | null>(null);
   const [charge, setCharge] = useState<ChargePayload | null>(null);
   const [chargeBusy, setChargeBusy] = useState(false);
@@ -130,6 +137,8 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
       if (subRes.ok) {
         const data = await subRes.json();
         setSubscription((data?.subscription as Subscription | null) ?? null);
+        const offer = (data?.pendingContractOffer as PendingContractOffer | null) ?? null;
+        setPendingOffer(offer);
       }
       if (policyRes.ok) {
         setAccessPolicy(await policyRes.json());
@@ -288,16 +297,16 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
     }
   };
 
-  if (!subscription) return null;
+  if (!subscription && !pendingOffer) return null;
 
-  const setupPending = Boolean(subscription.trialStartsAfterSetup);
-  const isAnnual = ['annual', 'anual'].includes(String(subscription.billingCycle || '').toLowerCase());
-  const isPix = subscription.paymentMethodType === 'pix';
+  const setupPending = Boolean(subscription?.trialStartsAfterSetup);
+  const isAnnual = ['annual', 'anual'].includes(String(subscription?.billingCycle || pendingOffer?.billingCycle || '').toLowerCase());
+  const isPix = (subscription?.paymentMethodType || 'pix') === 'pix';
   const isAnnualPix = isPix && isAnnual;
   const pixPeriodLabel = isAnnualPix ? 'anuidade' : 'mensalidade';
-  const isCanceled = subscription.status === 'canceled';
+  const isCanceled = subscription?.status === 'canceled';
   const isRestricted = Boolean(accessPolicy?.delinquency?.restricted);
-  const currentInv = subscription.currentInvoice;
+  const currentInv = subscription?.currentInvoice;
   const hostedUrl = charge?.hostedInvoiceUrl || charge?.ticketUrl || currentInv?.hostedInvoiceUrl;
 
   return (
@@ -305,6 +314,57 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
       data-testid="subscription-control-panel"
       className="my-4 rounded-2xl border border-koma-border bg-koma-panel p-5 text-sm text-koma-foreground space-y-4"
     >
+      {pendingOffer?.required && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3" data-testid="pending-contract-offer-card">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <FileText className="h-4 w-4 text-amber-500" />
+                <strong className="text-sm">Contrato comercial aguardando aceite</strong>
+                {pendingOffer.isFounder && (
+                  <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
+                    KÔMA Founders
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-xs text-koma-muted">
+                {pendingOffer.planLabel} · {brl(pendingOffer.expectedAmount)} / {pendingOffer.billingCycle === 'anual' ? 'ano' : 'mês'}
+                {pendingOffer.billingDueDay ? ` · Todo dia ${pendingOffer.billingDueDay}` : ''}
+                {pendingOffer.nextDueAt ? ` · Próximo vencimento: ${brtDate(pendingOffer.nextDueAt)}` : ''}
+              </p>
+              {!pendingOffer.canAccept && pendingOffer.blockedReason && (
+                <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">{pendingOffer.blockedReason}</p>
+              )}
+            </div>
+            {pendingOffer.canAccept && (
+              <button
+                type="button"
+                onClick={() => setOfferOpen(prev => !prev)}
+                className="min-h-10 rounded-xl koma-btn-success px-4 text-xs font-bold uppercase tracking-wider cursor-pointer"
+              >
+                {offerOpen ? 'Fechar revisão' : 'Revisar contrato'}
+              </button>
+            )}
+          </div>
+
+          {offerOpen && pendingOffer.canAccept && token && (
+            <Suspense fallback={<p className="text-xs text-koma-muted pt-2">Carregando documentos e formulário contratual…</p>}>
+              <PendingContractOfferForm
+                token={token}
+                pendingOffer={pendingOffer}
+                onAccepted={async message => {
+                  setOfferOpen(false);
+                  setNotice(message);
+                  await loadSubscription();
+                  window.dispatchEvent(new CustomEvent('koma:billing-updated'));
+                }}
+              />
+            </Suspense>
+          )}
+        </div>
+      )}
+
+      {subscription && (<>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
@@ -580,6 +640,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         </div>
       ))}
 
+      </>)}
       {errorMsg && <p role="alert" className="text-xs text-rose-500">{errorMsg}</p>}
       {notice && <p role="status" className="text-xs text-emerald-700 dark:text-emerald-300">{notice}</p>}
     </section>
