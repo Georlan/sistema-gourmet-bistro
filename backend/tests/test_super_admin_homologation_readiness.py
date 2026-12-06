@@ -87,6 +87,24 @@ def test_readiness_turns_missing_manual_release_and_checkout_into_payment_blocke
     assert result["webhookUrl"].endswith("/api/integrations/saas-billing/mercado-pago/webhook")
 
 
+def test_readiness_allows_auto_trial_in_production_when_manual_release_is_false(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_ENABLED", "true")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_ENV", "production")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_API_KEY", "asaas_key_test")
+    monkeypatch.setenv("KOMA_SAAS_ASAAS_WEBHOOK_TOKEN", "asaas_wh_test")
+    monkeypatch.setattr(settings, "KOMA_SAAS_MANUAL_RELEASE_REQUIRED", False)
+    monkeypatch.setattr(settings, "KOMA_PUBLIC_APP_URL", "https://app.komafood.com.br")
+    monkeypatch.setattr(settings, "KOMA_PUBLIC_API_URL", "https://sistema-gourmet-bistro-production.up.railway.app")
+
+    result = get_homologation_readiness(_request(), admin={"user": "qa"})
+    checks = {item["id"]: item for item in result["checks"]}
+    assert checks["manual-release"]["ready"] is True
+    assert "trial automático de 7 dias" in checks["manual-release"]["detail"]
+    assert "manual-release" not in result["paymentBlockers"]
+
+
 def test_readiness_explicitly_names_missing_environment_variables(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "homologation")
     monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "mercado_pago")

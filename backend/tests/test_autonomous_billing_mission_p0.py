@@ -496,3 +496,66 @@ def test_contract_offer_status_uses_signup_delivery_status_on_postgresql(monkeyp
             assert status_payload["restaurantId"] == str(TENANT_RELEASE)
             assert status_payload["history"][0]["id"] == f"contract-offer-{TENANT_RELEASE}:abc"
             assert status_payload["history"][0]["status"] == "sent"
+
+
+def test_mcp_billing_read_preview_vs_mutation_and_rolling_limits():
+    with SessionLocal() as db:
+        with tenant_session_scope(db, TENANT_RELEASE):
+            if db.query(Restaurante).filter_by(id=TENANT_RELEASE).one_or_none() is None:
+                db.add(Restaurante(id=TENANT_RELEASE, nome="MCP Limits", plano="pocket", billing_mode="subscription"))
+                db.flush()
+            if db.query(SaaSSubscription).filter_by(restaurante_id=TENANT_RELEASE).one_or_none() is None:
+                db.add(SaaSSubscription(restaurante_id=TENANT_RELEASE, status="past_due", provider="asaas", billing_cycle="monthly"))
+                db.commit()
+
+    ai_token = create_access_token(
+        subject="superadmin_test",
+        restaurante_id=0,
+        role="superadmin",
+        extra_claims={"sa_role": "ai_agent"},
+    )
+    client = TestClient(app)
+
+    # 1. Consulta somente leitura do status contratual/financeiro
+    res_status = client.post(
+        "/api/mcp/billing",
+        headers={"Authorization": f"Bearer {ai_token}"},
+        json={
+            "method": "tools/call",
+            "params": {"name": "admin_get_billing_status", "arguments": {"tenant_id": TENANT_RELEASE, "reason": "Consulta status via MCP"}},
+        },
+    )
+    assert res_status.status_code == 200, res_status.text
+    assert res_status.json()["result"]["structuredContent"]["tenantId"] == TENANT_RELEASE
+
+    # 2. Prévia de regularização (apply=False) não muta e funciona com billing:regularize:preview
+    res_preview = client.post(
+        "/api/mcp/billing",
+        headers={"Authorization": f"Bearer {ai_token}"},
+        json={
+            "method": "tools/call",
+            "params": {"name": "admin_regularize_billing", "arguments": {"tenant_id": TENANT_RELEASE, "action": "sync_asaas", "apply": False, "reason": "Prévia sync Asaas"}},
+        },
+    )
+    assert res_preview.status_code == 200, res_preview.text
+    assert res_preview.json()["result"]["structuredContent"]["preview"] is True
+
+    # 3. Liberações repetidas acima do teto acumulado de 7 dias em 30 dias são bloqueadas (409)
+    res_rel_1 = client.post(
+        "/api/mcp/billing",
+        headers={"Authorization": f"Bearer {ai_token}"},
+        json={
+            "method": "tools/call",
+            "params": {"name": "admin_grant_operational_release", "arguments": {"tenant_id": TENANT_RELEASE, "grace_days": 5, "reason": "Primeira liberação 5d"}},
+        },
+    )
+    assert res_rel_1.status_code == 200, res_rel_1.text
+    res_rel_2 = client.post(
+        "/api/mcp/billing",
+        headers={"Authorization": f"Bearer {ai_token}"},
+        json={
+            "method": "tools/call",
+            "params": {"name": "admin_grant_operational_release", "arguments": {"tenant_id": TENANT_RELEASE, "grace_days": 4, "reason": "Tentativa exceder teto 7d"}},
+        },
+    )
+    assert res_rel_2.status_code == 409, res_rel_2.text

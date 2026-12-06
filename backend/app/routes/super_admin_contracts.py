@@ -1178,7 +1178,28 @@ def _build_contract_offer_status(db, tenant_id: int) -> dict:
         .order_by(RestaurantContractAcceptance.linked_at.desc(), RestaurantContractAcceptance.id.desc())
         .first()
     )
-    acceptance = db.get(ContractAcceptance, link.acceptance_id) if link else None
+    acceptance = None
+    if link is not None:
+        if _is_postgresql_dialect(db):
+            matched = next(
+                (item for item in _list_acceptances(db, 200) if str(item.get("id") or "") == str(link.acceptance_id)),
+                None,
+            )
+            if matched is not None:
+                raw_acc_at = matched.get("acceptedAt")
+                parsed_acc_at = None
+                if isinstance(raw_acc_at, str) and raw_acc_at:
+                    try:
+                        parsed_acc_at = datetime.datetime.fromisoformat(raw_acc_at.replace("Z", "+00:00"))
+                    except ValueError:
+                        parsed_acc_at = None
+                acceptance = SimpleNamespace(
+                    id=matched.get("id"),
+                    protocol=matched.get("protocol"),
+                    accepted_at=parsed_acc_at,
+                )
+        else:
+            acceptance = db.get(ContractAcceptance, link.acceptance_id)
     admin_user = (
         db.query(Usuario)
         .filter(Usuario.restaurante_id == tenant_id, Usuario.cargo == "admin", Usuario.status == "ativo")
