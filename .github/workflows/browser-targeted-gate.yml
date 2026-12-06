@@ -78,7 +78,7 @@ jobs:
       - name: Cache node_modules
         id: node_modules_cache
         if: steps.precheck.outputs.run_browser == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: node_modules
           key: node-modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
@@ -267,7 +267,7 @@ jobs:
       - name: Cache Playwright browsers (Chromium for PR, Chromium+Firefox for full)
         id: playwright-cache
         if: steps.precheck.outputs.run_browser == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ steps.route.outputs.mode == 'full' && 'chromium-firefox' || 'chromium' }}-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
