@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from app.database import SessionLocal, tenant_session_scope
 from app.models import DirectPixFeeInvoice, Restaurante
 from app.saas_billing_models import SaaSSubscription
-from app.services.saas_asaas import SaasAsaasError, SaasAsaasService
+from app.services.saas_asaas import NormalizedProviderCustomer, SaasAsaasError, SaasAsaasService
 from app.services.saas_asaas_billing import (
     _cycle_billing_type,
     _resolve_auto_billing_payer,
@@ -48,15 +48,30 @@ class _FakeAsaasService:
     def normalize_payment(self, payment: dict):
         return SaasAsaasService.normalize_payment(self, payment)
 
-    def ensure_customer(self, *, external_reference: str, name: str, email: str, cpf_cnpj: str | None = None):
+    def ensure_customer(
+        self,
+        *,
+        tenant_id: int,
+        name: str,
+        email: str,
+        cpf_cnpj: str | None = None,
+        mobile_phone: str | None = None,
+    ) -> NormalizedProviderCustomer:
         self.customers_created += 1
-        return {
-            "id": "cus_test_001",
-            "externalReference": external_reference,
-            "name": name,
-            "email": email,
-            "cpfCnpj": cpf_cnpj,
-        }
+        external_reference = f"KOMA-TENANT-{int(tenant_id)}"
+        return NormalizedProviderCustomer(
+            provider=self.provider_name,
+            customer_id="cus_test_001",
+            external_reference=external_reference,
+            raw={
+                "id": "cus_test_001",
+                "externalReference": external_reference,
+                "name": name,
+                "email": email,
+                "cpfCnpj": cpf_cnpj,
+                "mobilePhone": mobile_phone,
+            },
+        )
 
     def create_subscription(
         self,

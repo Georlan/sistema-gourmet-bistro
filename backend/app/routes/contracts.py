@@ -1013,6 +1013,7 @@ def accept_contract_invite(
             target_subscription.updated_at = now
             db.flush()
 
+            payer_synced = bool(target_subscription.provider_customer_id)
             if (
                 str(target_subscription.provider or "").lower() == "asaas"
                 and not target_subscription.provider_customer_id
@@ -1033,8 +1034,11 @@ def accept_contract_invite(
                         cid = str(getattr(customer, "customer_id", "") or "").strip()
                         if cid:
                             target_subscription.provider_customer_id = cid
+                            payer_synced = True
                 except Exception:
-                    pass
+                    payer_synced = False
+            elif str(target_subscription.provider or "").lower() != "asaas":
+                payer_synced = False
 
             if invite_payment_method == "pix":
                 from ..services.billing_service import (
@@ -1180,7 +1184,7 @@ def accept_contract_invite(
                 "billingCycle": invite.billing_cycle,
                 "subscriptionStatus": subscription_status,
                 "paymentRequired": str(subscription_status or "").lower() == "past_due",
-                "payerSynced": True,
+                "payerSynced": payer_synced,
                 "qaEnded": qa_ended,
                 "autoReleased": auto_released,
                 "trialStarted": trial_started,

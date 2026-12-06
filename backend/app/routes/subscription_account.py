@@ -14,6 +14,7 @@ from ..services.billing_service import (
     resolve_tenant_subscription_price,
 )
 from ..services.saas_asaas import SaasAsaasError, default_saas_asaas_service
+from ..services.saas_asaas_billing import derive_invoice_operator_state
 from ..services.saas_billing_policy import (
     is_recurring_trial_payment_method,
     is_trial_eligible_payment_method,
@@ -115,8 +116,16 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
                     'fees': str(latest_invoice.fees or 0),
                     'subscriptionAmount': str(latest_invoice.subscription_amount or 0),
                     'amount': str(latest_invoice.fees + latest_invoice.subscription_amount),
+                    'grossAmount': str(latest_invoice.gross_amount) if latest_invoice.gross_amount is not None else None,
+                    'providerFeeAmount': (
+                        str(latest_invoice.provider_fee_amount)
+                        if latest_invoice.provider_fee_amount is not None
+                        else None
+                    ),
+                    'netAmount': str(latest_invoice.net_amount) if latest_invoice.net_amount is not None else None,
                     'dueAt': latest_invoice.due_at,
                     'paidAt': latest_invoice.paid_at,
+                    **derive_invoice_operator_state(latest_invoice, price_conflict=price_conflict),
                 }
                 if latest_invoice is not None
                 else None
