@@ -734,12 +734,12 @@ test(`pending USB command ${description}`, async ({ page }) => {
   await page.evaluate(() => window.dispatchEvent(new Event('koma_print_monitor_refresh')));
   await page.clock.runFor(250);
   await page.getByRole('button', { name: 'Preparar impressão', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Já instalei · Conectar', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Conectar impressora', exact: true })).toBeVisible();
   // Leave a margin for heavily loaded browser workers before pausing;
   // the USB command and its fast timer have not started yet.
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 2_000));
   const beforeCommand = requestCount;
-  await page.getByRole('button', { name: 'Já instalei · Conectar', exact: true }).click();
+  await page.getByRole('button', { name: 'Conectar impressora', exact: true }).click();
   await expect(page.getByText('Procurando a impressora no USB…')).toBeVisible();
 
   // Consume the immediate post-action refresh, then prove that the fast timer
