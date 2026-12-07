@@ -337,10 +337,13 @@ export default function SuperAdminPanel() {
       const scopes = new Set(pendingScopes);
       pendingScopes.clear();
       const refreshAll = scopes.has("all");
-      if (refreshAll || scopes.has("tenants")) void fetchTenants();
-      if (refreshAll || scopes.has("queue")) void fetchOverviewQueue();
-      if (refreshAll || scopes.has("incidents") || scopes.has("tenants")) void fetchAttentionSnapshot();
+      if (refreshAll || scopes.has("tenants") || scopes.has("billing")) void fetchTenants();
+      if (refreshAll || scopes.has("queue") || scopes.has("billing")) void fetchOverviewQueue();
+      if (refreshAll || scopes.has("incidents") || scopes.has("tenants") || scopes.has("billing")) void fetchAttentionSnapshot();
       if (refreshAll || scopes.has("devices")) void fetchDevicesSnapshot();
+      if (refreshAll || scopes.has("billing") || scopes.has("tenants")) {
+        window.dispatchEvent(new CustomEvent("koma:super-admin-sync", { detail: { scopes: [...scopes] } }));
+      }
     };
 
     const scheduleSync = (scope: string) => {

@@ -861,6 +861,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
           // Os listeners só consultam dados quando a respectiva tela está aberta.
           window.dispatchEvent(new Event('koma_team_updated'));
           window.dispatchEvent(new Event('koma_reports_updated'));
+          window.dispatchEvent(new CustomEvent('koma:billing-updated', { detail: { source: 'ws_reconnect' } }));
         }
       };
 

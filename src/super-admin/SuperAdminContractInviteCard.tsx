@@ -52,7 +52,20 @@ interface SuperAdminContractInviteCardProps {
   configurationComplete: boolean;
   hasLinkedContract?: boolean;
   ctaLabel?: string;
+  canManageCommercial?: boolean;
+  operatorPermissions?: readonly string[] | null;
   onGenerateInvite: (input: ContractInviteGenerateInput) => Promise<ContractInviteGeneratedResult>;
+}
+
+export function canManageContractInvite(
+  canManageCommercial?: boolean,
+  operatorPermissions?: readonly string[] | null,
+): boolean {
+  if (typeof canManageCommercial === "boolean") return canManageCommercial;
+  if (Array.isArray(operatorPermissions)) {
+    return operatorPermissions.includes("*") || operatorPermissions.includes("commercial:manage");
+  }
+  return true;
 }
 
 const FIXED_FEE_PLANS = new Set(["pro", "premium"]);
@@ -64,8 +77,11 @@ export function SuperAdminContractInviteCard({
   configurationComplete,
   hasLinkedContract = false,
   ctaLabel = "Gerar link único de aceite",
+  canManageCommercial,
+  operatorPermissions,
   onGenerateInvite,
 }: SuperAdminContractInviteCardProps) {
+  const canManage = canManageContractInvite(canManageCommercial, operatorPermissions);
   const requiresPaymentForAutoRelease = FIXED_FEE_PLANS.has(String(tenantPlan || "").trim().toLowerCase());
   const [billingCycle, setBillingCycle] = useState<"mensal" | "anual">("mensal");
   const [paymentMethodType, setPaymentMethodType] = useState<"pix" | "">(
@@ -157,16 +173,25 @@ export function SuperAdminContractInviteCard({
         void loadOfferStatus({ background: true });
       }
     };
+    const handleCentralSync = (event: Event) => {
+      const detail = (event as CustomEvent<{ scopes?: string[]; scope?: string }>).detail;
+      const scopes = Array.isArray(detail?.scopes) ? detail.scopes : detail?.scope ? [detail.scope] : ["all"];
+      if (scopes.some(s => s === "all" || s === "billing" || s === "tenants")) {
+        void loadOfferStatus({ background: true });
+      }
+    };
     document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("koma:super-admin-sync", handleCentralSync);
     return () => {
       offerStatusSeqRef.current += 1;
       offerStatusAbortRef.current?.abort();
       document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("koma:super-admin-sync", handleCentralSync);
     };
   }, [tenantId, loadOfferStatus]);
 
   const handleSendOrResendOffer = async () => {
-    if (sendBusy || sendInFlightRef.current) return;
+    if (!canManage || sendBusy || sendInFlightRef.current) return;
     sendInFlightRef.current = true;
     setSendBusy(true);
     setError(null);
@@ -214,7 +239,7 @@ export function SuperAdminContractInviteCard({
   };
 
   const handleGenerate = async () => {
-    if (busy || generateInFlightRef.current) return;
+    if (!canManage || busy || generateInFlightRef.current) return;
     generateInFlightRef.current = true;
     setBusy(true);
     setError(null);
@@ -303,7 +328,7 @@ export function SuperAdminContractInviteCard({
             {offerStatus.lastError && <span className="text-rose-400">Erro: {offerStatus.lastError}</span>}
             <span>Lembretes: 24h ({offerStatus.reminders?.sent24h ? "enviado" : "pendente"}) · 72h ({offerStatus.reminders?.sent72h ? "enviado" : "pendente"})</span>
           </div>
-          {!hasLinkedContract && offerStatus.offerStatus !== "accepted" && (
+          {!hasLinkedContract && offerStatus.offerStatus !== "accepted" && canManage && (
             <div className="grid gap-2 pt-1 sm:grid-cols-[1fr_1fr_auto]">
               <input
                 type="text"
@@ -345,7 +370,17 @@ export function SuperAdminContractInviteCard({
         </div>
       )}
 
-      {!hasLinkedContract && (<>
+      {!hasLinkedContract && !canManage && (
+        <p
+          role="status"
+          data-testid="contract-invite-readonly-notice"
+          className="rounded-lg border border-zinc-800 bg-koma-card px-3 py-2 text-[11px] text-koma-muted"
+        >
+          Visualização somente leitura: seu perfil não possui permissão comercial para enviar ou gerar convites de aceite.
+        </p>
+      )}
+
+      {!hasLinkedContract && canManage && (<>
       <div className="flex items-start gap-2">
         <FileSignature className="mt-0.5 h-4 w-4 shrink-0 text-[#00b894]" />
         <div>

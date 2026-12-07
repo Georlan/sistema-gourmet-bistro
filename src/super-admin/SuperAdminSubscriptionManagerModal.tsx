@@ -362,11 +362,21 @@ export function SuperAdminSubscriptionManagerModal({
         void loadDetail({ background: true });
       }
     };
+    const handleCentralSync = (event: Event) => {
+      if (actionBusyRef.current) return;
+      const detail = (event as CustomEvent<{ scopes?: string[]; scope?: string }>).detail;
+      const scopes = Array.isArray(detail?.scopes) ? detail.scopes : detail?.scope ? [detail.scope] : ['all'];
+      if (scopes.some(s => s === 'all' || s === 'billing' || s === 'tenants')) {
+        void loadDetail({ background: true });
+      }
+    };
     document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('koma:super-admin-sync', handleCentralSync);
     return () => {
       loadSeqRef.current += 1;
       loadAbortRef.current?.abort();
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('koma:super-admin-sync', handleCentralSync);
     };
   }, [loadDetail]);
 
@@ -747,6 +757,7 @@ export function SuperAdminSubscriptionManagerModal({
 
   const syncAsaas = async (createRecurring: boolean, replaceExisting = false) => {
     if (actionBusyRef.current) return;
+    if (createRecurring && !replaceExisting && detail?.subscription?.providerSubscriptionId) return;
     const effectiveReason = reason.trim().length >= 5
       ? reason.trim()
       : createRecurring
@@ -1064,14 +1075,29 @@ export function SuperAdminSubscriptionManagerModal({
                   >
                     Sincronizar cliente no Asaas
                   </button>
-                  <button
-                    type="button"
-                    disabled={busy || !detail.payerReadiness.hasEmail || !detail.payerReadiness.hasTaxId}
-                    onClick={() => void syncAsaas(true, false)}
-                    className="sa-btn-primary min-h-9 px-3 text-xs cursor-pointer"
-                  >
-                    {sub?.providerSubscriptionId ? 'Assinatura recorrente Asaas vinculada' : 'Ativar assinatura recorrente no Asaas'}
-                  </button>
+                  {sub?.providerSubscriptionId ? (
+                    <button
+                      type="button"
+                      disabled
+                      aria-disabled="true"
+                      data-testid="asaas-recurring-subscription-linked"
+                      title={`Assinatura recorrente já vinculada no Asaas (${sub.providerSubscriptionId}). Use "Recriar assinatura no Asaas" se precisar substituir.`}
+                      className="min-h-9 inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300 cursor-default opacity-80"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      Assinatura recorrente Asaas vinculada
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy || !detail.payerReadiness.hasEmail || !detail.payerReadiness.hasTaxId}
+                      onClick={() => void syncAsaas(true, false)}
+                      data-testid="asaas-recurring-subscription-activate"
+                      className="sa-btn-primary min-h-9 px-3 text-xs cursor-pointer"
+                    >
+                      Ativar assinatura recorrente no Asaas
+                    </button>
+                  )}
                   {sub?.providerSubscriptionId && (
                     <button
                       type="button"

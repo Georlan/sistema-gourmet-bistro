@@ -198,6 +198,13 @@ def ensure_trial_started_after_onboarding(
             },
         )
     )
+    from .saas_asaas_billing import notify_saas_billing_realtime
+    notify_saas_billing_realtime(
+        restaurante_id,
+        event_type="trial_started",
+        status="trialing",
+        db=db,
+    )
     db.commit()
 
     return {
