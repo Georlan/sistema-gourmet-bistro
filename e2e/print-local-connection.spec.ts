@@ -3,11 +3,11 @@ import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-async function capture(page: Page, name: string) {
+async function capture(page: Page, name: string, fullPage = true) {
   const directory = process.env.KOMA_PRINT_CAPTURE_DIR;
   if (!directory) return;
   await mkdir(directory, { recursive: true });
-  await page.screenshot({ path: join(directory, `${test.info().project.name}-${name}.png`), fullPage: true });
+  await page.screenshot({ path: join(directory, `${test.info().project.name}-${name}.png`), fullPage });
 }
 
 const localId = 'local-print-fixture';
@@ -183,9 +183,9 @@ test('Android guides installation at the top without probing a desktop bridge', 
   const mobileSetup = page.getByRole('region', { name: mobilePrinterSetup });
   await expect(mobileSetup).toBeVisible();
   await expect(mobileSetup.getByRole('button', { name: 'Já instalei · Conectar', exact: true })).toBeVisible();
-  const download = mobileSetup.getByRole('link', { name: 'Instalar KÔMA Print', exact: true });
+  const download = mobileSetup.getByRole('link', { name: 'Baixar KÔMA Print', exact: true });
   await expect(download).toBeVisible();
-  await expect(mobileSetup.getByText(/não desinstale o que já usa/)).toBeVisible();
+  await expect(mobileSetup.getByText(/Não desinstale nem volte para uma versão mais antiga/)).toBeVisible();
   await expect(page.getByText('Permita o acesso à impressora', { exact: true })).toHaveCount(0);
   await mobileSetup.getByText('Instalação e ajuda', { exact: true }).click();
   await expect(download).toBeVisible();
@@ -193,7 +193,21 @@ test('Android guides installation at the top without probing a desktop bridge', 
   expect(reads).toHaveLength(0);
   expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
   await mobileSetup.getByText('Instalação e ajuda', { exact: true }).click();
-  await capture(page, 'android-compact');
+  await capture(page, 'android-compact', false);
+  await page.route('https://github.com/Georlan/koma-print-distribution/releases/download/**', route => route.fulfill({
+    status: 200,
+    headers: { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Disposition': 'attachment; filename=KOMA-Print-Android.apk' },
+    body: 'fixture, não é APK executável',
+  }));
+  const requested = page.waitForEvent('download');
+  await download.click();
+  expect((await requested).suggestedFilename()).toBe('KOMA-Print-Android.apk');
+  await expect(mobileSetup.getByText('Baixar o arquivo não instala o app.', { exact: true })).toBeVisible();
+  await expect(mobileSetup.getByText('Downloads', { exact: true })).toBeVisible();
+  await expect(mobileSetup.getByRole('button', { name: 'Já instalei · Conectar', exact: true })).toBeVisible();
+  await expect(mobileSetup.getByRole('link', { name: 'Abrir KÔMA Print' })).toHaveCount(0);
+  expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
+  await capture(page, 'android-arquivo-baixado', false);
 });
 
 for (const wrongTenant of [false, true]) {
@@ -240,7 +254,7 @@ test('Android disables new pairing if the official release cannot be verified', 
   const { writes } = await setup(page, 'denied');
   const mobile = page.getByRole('region', { name: mobilePrinterSetup });
   await expect(mobile.getByText(/Não foi possível verificar a versão oficial/)).toBeVisible();
-  await expect(mobile.getByRole('link', { name: 'Instalar KÔMA Print', exact: true })).toHaveCount(0);
+  await expect(mobile.getByRole('link', { name: 'Baixar KÔMA Print', exact: true })).toHaveCount(0);
   const pair = mobile.getByRole('button', { name: 'Já instalei · Conectar', exact: true });
   await expect(pair).toBeDisabled();
   await pair.evaluate(button => { (button as HTMLButtonElement).click(); });
@@ -264,13 +278,13 @@ test('Android moves from this phone to the test receipt only on fresh local prin
   await page.evaluate(id => localStorage.setItem('koma_print_mobile_agent_id:42', id), localId);
   await page.reload();
   const mobile = page.getByRole('region', { name: mobilePrinterSetup });
-  await expect(mobile.getByRole('status')).toContainText('ligue o Bluetooth');
+  await expect(mobile.getByText(/ligue o Bluetooth/)).toBeVisible();
   await expect(mobile.getByRole('link', { name: 'Abrir KÔMA Print' })).toHaveAttribute('href', /^intent:\/\/start/);
   await expect(mobile.getByRole('button', { name: 'Imprimir teste' })).toHaveCount(0);
 
   localPrinterReported = true;
   await page.evaluate(() => window.dispatchEvent(new Event('koma_print_monitor_refresh')));
-  await expect(mobile.getByRole('status')).toContainText('O Bluetooth pode conectar só na hora do envio.');
+  await expect(mobile.getByText(/O Bluetooth pode conectar só na hora do envio\./)).toBeVisible();
   await expect(mobile.getByText(/Impressora pronta/)).toHaveCount(0);
   const target: string[] = [];
   await page.route('**/impressao/teste?*', route => {
@@ -285,6 +299,50 @@ test('Android moves from this phone to the test receipt only on fresh local prin
   expect(writes.some(url => url.includes('teste-extremo'))).toBe(false);
 });
 
+
+test('Android distinguishes multiple bonded printers from the current selection and the actual connection', async ({ page }) => {
+  await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 16; Galaxy) Chrome/145.0 Mobile', 5);
+  const { writes } = await setup(page, 'denied');
+  let selected = false;
+  let stale = false;
+  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
+    ...monitor,
+    restaurante_id: 42,
+    agents: [{ ...agent(localId), online: true, last_seen_at: new Date().toISOString(),
+      diagnostics_fresh: !stale,
+      printer_diagnostics: { ...agent(localId).printer_diagnostics, agent_version: '1.4.4',
+        printers: [
+          { ...printer, uri:'bluetooth://11:22:33:44:55:66', name:'Térmica do balcão',
+            is_default:selected, connected:true, available:true, present:true },
+          { ...printer, uri:'bluetooth://22:33:44:55:66:77', name:'Térmica da cozinha',
+            is_default:false, connected:true, available:true, present:true },
+        ] },
+    }],
+  } }));
+  await page.evaluate(id => localStorage.setItem('koma_print_mobile_agent_id:42', id), localId);
+  await page.reload();
+  const panel = page.getByRole('region', { name: 'Monitor de impressão' });
+  await expect(panel.getByRole('heading', { name: 'Selecione a impressora' })).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'Abrir KÔMA Print' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Imprimir teste' })).toHaveCount(0);
+  await devicesDisclosure(page).click();
+  const printers = page.getByRole('region', { name:'Impressoras disponíveis' });
+  await expect(printers.getByText('Pareada no Android', { exact:true })).toHaveCount(2);
+  await expect(printers.getByText('Selecionada no app', { exact:true })).toHaveCount(0);
+  await expect(printers.getByText('Pronta para imprimir', { exact:true })).toHaveCount(0);
+  await printers.scrollIntoViewIfNeeded();
+  await capture(page, 'android-multiplas-pareadas', false);
+  selected = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('koma_print_monitor_refresh')));
+  await expect(panel.getByRole('heading', { name: 'Térmica do balcão selecionada' })).toBeVisible();
+  await expect(printers.getByText('Selecionada no app', { exact:true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Imprimir teste' })).toBeEnabled();
+  stale = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('koma_print_monitor_refresh')));
+  await expect(panel.getByRole('heading', { name: 'Verificando as impressoras' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Imprimir teste' })).toHaveCount(0);
+  expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
+});
 
 test('iPad with desktop user agent generates only a temporary QR for another Android', async ({ page }) => {
   await emulatePrintDevice(page, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari/605.1.15', 5);
@@ -316,8 +374,10 @@ test('Android QR handoff uses configured backend, clears fragment and falls back
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(code);
   await page.reload();
   await expect(launch).toHaveCount(0);
-  await expect(page.getByText(/O KÔMA Print não abriu/)).toBeVisible();
-  await expect(page.getByText(/não desinstale o que já usa/)).toBeVisible();
+  await expect(page.getByText(/O navegador não confirmou a abertura/)).toBeVisible();
+  await expect(page.getByText('Downloads', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Não desinstale nem volte para uma versão mais antiga/)).toBeVisible();
+  await capture(page, 'android-abertura-nao-confirmada', false);
   await expect(page.getByRole('link', { name: 'Voltar à impressão' })).toHaveAttribute('href', '/?go=config_impressao');
 });
 
@@ -528,6 +588,37 @@ test('queue shows pending jobs and retries only the selected failed document', a
   expect(writes.filter(url => url.endsWith('/retry-batch'))).toHaveLength(1);
   await page.getByRole('button', { name: 'Detalhes para o suporte' }).click();
   await expect(page.getByText('A fila local da impressora não aceitou o cupom.', { exact: false }).first()).toBeVisible();
+});
+
+test('archived failures remain filterable history without retry controls or queue alerts', async ({ page }) => {
+  await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 16; Galaxy) Chrome/145.0 Mobile', 5);
+  const { writes } = await setup(page, 'denied');
+  const archived = {
+    id:'old-failure', reference:'Comanda antiga', source_type:'order', document_type:'producao',
+    agent_id:localId, status:'failed', display_status:'failed_archived', created_at:new Date().toISOString(),
+    destination:'COZINHA', can_retry:false, can_reprint:false,
+  };
+  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
+    ...monitor,
+    restaurante_id:42,
+    summary: { ...monitor.summary, failed: 0, failed_today: 1 },
+    history_jobs:[archived], jobs:[archived],
+  } }));
+  await page.evaluate(id => localStorage.setItem('koma_print_mobile_agent_id:42', id), localId);
+  await page.reload();
+  const panel = page.getByRole('region', { name:'Monitor de impressão' });
+  await expect(panel.getByRole('heading', { name:'Impressora pareada' })).toBeVisible();
+  await expect(panel.getByText('O último envio falhou', { exact:true })).toHaveCount(0);
+  const queue = page.getByRole('region', { name:'Fila de impressão' });
+  const history = page.getByRole('region', { name:'Impressões de hoje' });
+  await expect(queue.getByText('Nenhum trabalho aguardando', { exact:true })).toBeVisible();
+  await expect(queue.getByText(/com falha/)).toHaveCount(0);
+  await history.getByRole('combobox', { name:'Estado' }).selectOption('failed_archived');
+  await expect(history.getByText('Comanda antiga', { exact:true })).toBeVisible();
+  await expect(history.getByText('Falha arquivada', { exact:true })).toBeVisible();
+  await expect(history.getByText('Prazo de nova tentativa encerrado.', { exact:true })).toBeVisible();
+  await expect(history.getByRole('button', { name:/Tentar novamente|Reimprimir/ })).toHaveCount(0);
+  expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
 });
 
 test('waiting for the first monitor read is not a queue or history error', async ({ page }) => {

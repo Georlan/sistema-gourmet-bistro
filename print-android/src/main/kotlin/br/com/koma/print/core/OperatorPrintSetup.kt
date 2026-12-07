@@ -28,13 +28,14 @@ fun operatorPrintSetup(
     preferredAddress: String,
     automaticPrintingActive: Boolean,
 ): OperatorPrintSetup {
-    val remembered = printers.firstOrNull {
+    val pairedPrinters = printers.filter { it.paired }
+    val remembered = pairedPrinters.firstOrNull {
         it.normalizedAddress.equals(preferredAddress, ignoreCase = true)
     }
     // Keep an explicitly selected printer even when unavailable. Never use
     // the disappearance of a saved printer as permission to switch targets.
     val automatic = if (linked && preferredAddress.isBlank() && hasBluetoothPermission && bluetoothEnabled) {
-        printers.singleOrNull()?.takeIf { it.dispatchable && it.eligibleForAutomaticSelection }
+        pairedPrinters.singleOrNull()?.takeIf { it.dispatchable && it.eligibleForAutomaticSelection }
     } else {
         null
     }
@@ -43,7 +44,7 @@ fun operatorPrintSetup(
         !linked -> OperatorPrintAction.LINK_STORE
         !hasBluetoothPermission -> OperatorPrintAction.ALLOW_BLUETOOTH
         !bluetoothEnabled -> OperatorPrintAction.TURN_ON_BLUETOOTH
-        printer == null && printers.isEmpty() -> OperatorPrintAction.PAIR_PRINTER
+        printer == null && pairedPrinters.isEmpty() -> OperatorPrintAction.PAIR_PRINTER
         printer == null || !printer.dispatchable -> OperatorPrintAction.CHOOSE_PRINTER
         !automaticPrintingActive -> OperatorPrintAction.TURN_ON_PRINTING
         else -> OperatorPrintAction.RETURN_TO_KOMA

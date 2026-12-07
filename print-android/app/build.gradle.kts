@@ -18,11 +18,12 @@ android {
         applicationId = if (qaBuild) "br.com.koma.print.app.qa.mobile" else "br.com.koma.print.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = if (qaBuild) "1.4.4-qa" else "1.4.4"
+        versionCode = 10
+        versionName = if (qaBuild) "1.4.5-qa" else "1.4.5"
         val scheme = if (qaBuild) "koma-print-qa" else "koma-print"
         manifestPlaceholders["printScheme"] = scheme
         manifestPlaceholders["printLabel"] = if (qaBuild) "KÔMA Print QA Mobile" else "KÔMA Print"
+        manifestPlaceholders["printIcon"] = if (qaBuild) "@mipmap/koma_print_qa_launcher" else "@mipmap/koma_print_launcher"
         buildConfigField("String", "PRINT_DEEP_LINK_SCHEME", "\"$scheme\"")
         buildConfigField("boolean", "KOMA_PRINT_QA", qaBuild.toString())
     }

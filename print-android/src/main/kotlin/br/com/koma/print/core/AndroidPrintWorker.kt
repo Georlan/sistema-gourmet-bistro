@@ -44,7 +44,6 @@ class AndroidPrintWorker(
     private val apiClient: KomaPrintAgentClient,
     private val bluetoothTransport: BluetoothSppTransport,
     private val journal: PrintJournal,
-    private val restaurantDisplayName: String = "RESTAURANTE KÔMA",
 ) {
     private val seenNonces = LinkedHashSet<String>()
     var remoteConfigState: AndroidRemoteConfigState = AndroidRemoteConfigState()
@@ -138,12 +137,7 @@ class AndroidPrintWorker(
             return notReady
         }
 
-        val testPayload = EscPos58Renderer.buildSelfTestPayload(
-            restaurantName = restaurantDisplayName,
-            printerName = target.name,
-            printerAddress = target.normalizedAddress,
-            profile = target.profile,
-        )
+        val testPayload = EscPos58Renderer.buildSelfTestPayload(target.profile)
         val tx = bluetoothTransport.sendRawPayload(target, testPayload)
         val result = if (tx.success) {
             AgentCommandResult(
@@ -217,12 +211,7 @@ class AndroidPrintWorker(
                         printerName = target.name,
                     )
                 } else {
-                    val testPayload = EscPos58Renderer.buildSelfTestPayload(
-                        restaurantName = restaurantDisplayName,
-                        printerName = target.name,
-                        printerAddress = target.normalizedAddress,
-                        profile = target.profile,
-                    )
+                    val testPayload = EscPos58Renderer.buildSelfTestPayload(target.profile)
                     val tx = bluetoothTransport.sendRawPayload(target, testPayload)
                     if (tx.success) {
                         AgentCommandResult(

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Smartphone } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
+import { openCustomerSupport } from '../app/customerSupportEvents';
+import { AndroidPrintDownloadGuide, AndroidPrintUpdateWarning } from './AndroidPrintDownloadGuide';
 import { androidPrintHandoff, androidPrintIntent } from './androidPrintLinks';
 import { snapshotFetch as fetch } from '../../utils/snapshotFetch';
 
@@ -32,13 +34,14 @@ const actionClass = 'inline-flex min-h-11 w-full items-center justify-center gap
 const secondaryClass = `${actionClass} border border-koma-border text-koma-foreground`;
 const primaryClass = `${actionClass} bg-[var(--koma-action-bg)] text-[var(--koma-action-text)] hover:brightness-95 disabled:opacity-50`;
 
-export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paired, online, printerConfigured, anotherAndroid = false, observedAgents, onTestPrint, testInProgress, installedVersion }: {
+export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paired, online, printerConfigured, choosePrinter = false, anotherAndroid = false, observedAgents, onTestPrint, testInProgress, installedVersion }: {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   restaurantId?: number;
   paired: boolean;
   online: boolean;
   printerConfigured: boolean;
+  choosePrinter?: boolean;
   anotherAndroid?: boolean;
   observedAgents?: ReadonlyArray<{ agent_id: string; online: boolean; last_seen_at: string | null }>;
   onTestPrint?: () => void;
@@ -132,15 +135,15 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
     }
   }
 
-  const canTest = paired && online && printerConfigured && onTestPrint;
+  const canTest = paired && online && printerConfigured && !choosePrinter && onTestPrint;
   const hint = confirmedRemote ? 'O KÔMA Print do outro Android foi identificado. Confira a impressora na lista.'
     : link && !paired ? (anotherAndroid ? 'Leia o QR Code com a câmera do Android e confirme a loja.' : 'Abra o KÔMA Print e confirme a loja.')
+    : paired && online && choosePrinter ? 'Há mais de uma impressora pareada. Abra o KÔMA Print para conferir qual está selecionada.'
     : paired && online && printerConfigured ? 'Impressora configurada. O Bluetooth pode conectar só na hora do envio.'
     : paired && online ? 'No KÔMA Print, ligue o Bluetooth e escolha sua impressora.'
     : paired ? 'KÔMA Print desconectado. Abra o app para conferir.'
     : anotherAndroid ? 'Gere um vínculo temporário para outro Android.'
-    : downloadRequested ? 'Depois de instalar, volte aqui e toque em Conectar.'
-    : 'Instale o KÔMA Print ou conecte o app que você já tem.';
+    : 'Se você já tem o aplicativo, pode conectar sem baixar de novo.';
 
   return (
     <section id={anotherAndroid ? undefined : 'koma-print-android-setup'} aria-label="Configuração de impressão no celular"
@@ -154,7 +157,7 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
           {(showInstall || showUpdate) && <a href={download!} rel="noreferrer"
             className={showInstall && !downloadRequested ? primaryClass : secondaryClass}
             onClick={() => setDownloadRequested(true)}>
-            {showUpdate ? 'Atualizar KÔMA Print' : 'Instalar KÔMA Print'}
+            {showUpdate ? 'Baixar atualização' : 'Baixar KÔMA Print'}
           </a>}
           {canTest ? <button type="button" onClick={onTestPrint}
             disabled={testInProgress} className={primaryClass}>
@@ -165,7 +168,7 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
           </a> : !link && <button type="button" onClick={() => void prepareLink()} disabled={pending || !restaurantId || !temporary}
             className={showInstall && !downloadRequested ? secondaryClass : primaryClass}>
             <Smartphone size={16} aria-hidden="true" />
-            {pending ? 'Preparando…' : anotherAndroid ? 'Gerar QR Code' : downloadRequested ? 'Conectar' : 'Já instalei · Conectar'}
+            {pending ? 'Preparando…' : anotherAndroid ? 'Gerar QR Code' : 'Já instalei · Conectar'}
           </button>}
         </div>
       </div>
@@ -180,15 +183,17 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
         {releasePending ? 'Verificando a versão oficial…' : 'Não foi possível verificar a versão oficial. Recarregue a tela antes de vincular.'}
       </p>}
       {error && <p role="alert" className="text-sm koma-badge-danger rounded-lg px-3 py-2">{error}</p>}
-      {(showInstall || showUpdate) && <p className="text-sm text-koma-muted">
-        Se o Android recusar a instalação por conflito com o app atual, não desinstale o que já usa. Peça ajuda ao KÔMA.
-      </p>}
+      {(showInstall || showUpdate) && <>
+        {downloadRequested && <AndroidPrintDownloadGuide requested update={showUpdate} />}
+        <AndroidPrintUpdateWarning />
+      </>}
       <details>
         <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-koma-muted">Instalação e ajuda</summary>
         {anotherAndroid && download && <a href={download} rel="noreferrer" className={secondaryClass}>Instalar KÔMA Print no Android</a>}
         {canTest && <a href={androidPrintIntent(window.location.origin, 'start')} rel="noreferrer" className={secondaryClass}>Abrir KÔMA Print</a>}
+        {download && !downloadRequested && <AndroidPrintDownloadGuide requested={false} update={showUpdate} />}
         <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-koma-muted">
-          <li>{download ? 'Baixe o APK e abra o arquivo. Se o Android pedir, permita a instalação por esta fonte e confirme. Você pode desativar a permissão depois.' : 'Se você ainda não tem o app, use apenas o APK oficial do KÔMA quando estiver disponível. Não use APK de teste.'}</li>
+          <li>Em Downloads, procure o arquivo que começa com KOMA-Print-Android. Se o sistema pedir permissão para instalar pelo Chrome, conceda apenas para abrir o arquivo oficial; você pode desativar depois.</li>
           <li>Pareie a térmica nas configurações de Bluetooth do Android.</li>
           <li>Volte ao Caixa, vincule o celular, abra o app e permita Dispositivos próximos quando solicitado.</li>
           <li>Escolha a impressora no app e confira o teste no papel.</li>
@@ -210,7 +215,8 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
           {apkCheck && <p role="status" className="text-sm text-koma-muted">{apkCheck}</p>}
         </div>}
         {release && <p className="mt-2 text-sm text-koma-muted">Versão oficial: {release.version}.</p>}
-        <p className="mt-2 text-sm text-koma-muted">Se o app não abrir, volte aqui no Chrome do Android. Se não sair papel, confira se escolheu a térmica correta no app.</p>
+        <p className="mt-2 text-sm text-koma-muted">Se o navegador não abrir o app, abra o KÔMA Print pelo ícone do Android. Para um vínculo novo, volte a esta tela e escolha Já instalei · Conectar.</p>
+        <button type="button" className={`${secondaryClass} mt-2`} onClick={openCustomerSupport}>Pedir ajuda com a impressão</button>
       </details>
     </section>
   );

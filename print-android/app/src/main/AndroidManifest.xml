@@ -28,10 +28,13 @@
     <application
         android:allowBackup="false"
         android:label="${printLabel}"
+        android:icon="${printIcon}"
+        android:roundIcon="${printIcon}"
         android:supportsRtl="true"
         android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"
+            android:theme="@android:style/Theme.Material.NoActionBar"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>

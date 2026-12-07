@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AndroidPrintDownloadGuide, AndroidPrintUpdateWarning } from './AndroidPrintDownloadGuide';
 import { API_BASE_URL } from '../../config/api';
 import { ANDROID_PRINT_HANDOFF_PATH, PRINT_SETTINGS_PATH, androidPrintIntent, isAndroidPrintClient, readAndroidPrintHandoff } from './androidPrintLinks';
 import { androidPrintDownloadUrl, resolveAndroidPrintRelease } from './androidPrintRelease';
@@ -12,6 +13,7 @@ if (window.location.hash || window.location.search) {
 
 export default function AndroidPrintHandoffPage() {
   const [download, setDownload] = useState<string | null | undefined>(undefined);
+  const [downloadRequested, setDownloadRequested] = useState(false);
   const android = isAndroidPrintClient(navigator);
   useEffect(() => {
     let active = true;
@@ -34,9 +36,12 @@ export default function AndroidPrintHandoffPage() {
       ? 'Abra este vínculo no Chrome do Android que vai imprimir.'
       : download === undefined ? 'Verificando a versão oficial…'
       : !download ? 'Não foi possível verificar a versão oficial. Volte ao Caixa antes de tentar novamente.'
-      : 'O KÔMA Print não abriu. Instale ou atualize o app. Depois volte à impressão e toque em Conectar.'}</p>}
-    {android && download && <a className={validQuery ? "inline-flex min-h-11 items-center underline" : "flex min-h-11 items-center justify-center rounded-xl bg-[var(--koma-action-bg)] px-4 font-semibold text-[var(--koma-action-text)]"} href={download} rel="noreferrer">Instalar ou atualizar KÔMA Print</a>}
-    {android && !validQuery && <p className="text-sm text-koma-muted">Se o Android disser que há conflito com o app instalado, não desinstale o que já usa. Peça ajuda ao KÔMA.</p>}
+      : 'O navegador não confirmou a abertura do KÔMA Print. Se o app já está instalado, volte à impressão para conectar. Se ainda não instalou, abra o arquivo baixado no Chrome.'}</p>}
+    {android && download && <a className={validQuery ? "inline-flex min-h-11 items-center underline" : "flex min-h-11 items-center justify-center rounded-xl bg-[var(--koma-action-bg)] px-4 font-semibold text-[var(--koma-action-text)]"} href={download} rel="noreferrer" onClick={() => setDownloadRequested(true)}>Baixar KÔMA Print</a>}
+    {android && download && (!validQuery || downloadRequested) && <>
+      <AndroidPrintDownloadGuide requested={downloadRequested} />
+      <AndroidPrintUpdateWarning />
+    </>}
     <a className="flex min-h-11 items-center underline" href={PRINT_SETTINGS_PATH}>Voltar à impressão</a>
   </main>;
 }
