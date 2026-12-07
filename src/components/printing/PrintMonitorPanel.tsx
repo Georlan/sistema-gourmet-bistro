@@ -1142,7 +1142,7 @@ function ScopedPrintMonitorPanel({
       return {
         tone: 'danger',
         title: isAndroidClient ? 'KÔMA Print sem sinal recente' : 'Agente local sem comunicação com o KÔMA',
-        detail: isAndroidClient ? 'Abra o KÔMA Print e confira a internet do celular.'
+        detail: isAndroidClient ? 'O último vínculo ficou salvo, mas o Caixa não confirma se o app está instalado.'
           : 'O aparelho foi identificado, mas ainda não há um sinal válido desta instalação para o restaurante. Abra o KÔMA Print e verifique o vínculo.'
       };
     }

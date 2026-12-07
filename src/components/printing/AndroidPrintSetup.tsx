@@ -62,10 +62,12 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
     void releasePromise.then(value => { if (active) setRelease(value); });
     return () => { active = false; inFlight.current?.abort(); inFlight.current = null; };
   }, []);
+  const liveBinding = paired && online;
+  const rememberedOffline = !anotherAndroid && paired && !online;
   const confirmedRemote = Boolean(anotherAndroid && pendingAgentId && observedAgents?.some(agent =>
     agent.agent_id === pendingAgentId && (agent.online || agent.last_seen_at)));
   useEffect(() => {
-    if (paired || confirmedRemote) {
+    if (liveBinding || confirmedRemote) {
       setLink('');
       setLinkExpiresAt(null);
       setError('');
@@ -78,18 +80,18 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
       setError('O vínculo temporário expirou. Gere outro para conectar.');
     }, Math.max(0, linkExpiresAt - Date.now()));
     return () => window.clearTimeout(timeout);
-  }, [linkExpiresAt, paired, confirmedRemote]);
+  }, [linkExpiresAt, liveBinding, confirmedRemote]);
   const releasePending = release === undefined;
   const temporary = !!release && release.version_code >= 5
     && androidPrintUpdateAvailable(release.version, '1.4.0') === false;
   const update = release ? androidPrintUpdateAvailable(installedVersion, release.version) : null;
-  const download = release && update !== false ? androidPrintDownloadUrl(release) : null;
+  const download = release && (rememberedOffline || update !== false) ? androidPrintDownloadUrl(release) : null;
   const [downloadRequested, setDownloadRequested] = useState(false);
-  const showInstall = !anotherAndroid && !paired && !link && !!download;
-  const showUpdate = !anotherAndroid && paired && update === true && !!download;
+  const showInstall = !anotherAndroid && !liveBinding && !link && !!download;
+  const showUpdate = !anotherAndroid && liveBinding && update === true && !!download;
 
   async function prepareLink() {
-    if (!restaurantId || !temporary || paired || inFlight.current || link) return;
+    if (!restaurantId || !temporary || liveBinding || inFlight.current || link) return;
     const request = new AbortController();
     const timeout = window.setTimeout(() => request.abort(), 12_000);
     inFlight.current = request;
@@ -137,11 +139,11 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
 
   const canTest = paired && online && printerConfigured && !choosePrinter && onTestPrint;
   const hint = confirmedRemote ? 'O KÔMA Print do outro Android foi identificado. Confira a impressora na lista.'
-    : link && !paired ? (anotherAndroid ? 'Leia o QR Code com a câmera do Android e confirme a loja.' : 'Abra o KÔMA Print e confirme a loja.')
+    : link && !liveBinding ? (anotherAndroid ? 'Leia o QR Code com a câmera do Android e confirme a loja.' : 'Abra o KÔMA Print e confirme a loja.')
     : paired && online && choosePrinter ? 'Há mais de uma impressora pareada. Abra o KÔMA Print para conferir qual está selecionada.'
     : paired && online && printerConfigured ? 'Impressora configurada. O Bluetooth pode conectar só na hora do envio.'
     : paired && online ? 'No KÔMA Print, ligue o Bluetooth e escolha sua impressora.'
-    : paired ? 'KÔMA Print desconectado. Abra o app para conferir.'
+    : rememberedOffline ? 'Este celular já foi vinculado, mas o Caixa não sabe se o app ainda está instalado.'
     : anotherAndroid ? 'Gere um vínculo temporário para outro Android.'
     : 'Se você já tem o aplicativo, pode conectar sem baixar de novo.';
 
@@ -162,14 +164,16 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
           {canTest ? <button type="button" onClick={onTestPrint}
             disabled={testInProgress} className={primaryClass}>
             {testInProgress ? 'Enviando teste…' : 'Imprimir teste'}
-          </button> : (paired || (link && !anotherAndroid)) ? <a href={paired ? androidPrintIntent(window.location.origin, 'start') : link}
+          </button> : (liveBinding || (link && !anotherAndroid)) ? <a href={liveBinding ? androidPrintIntent(window.location.origin, 'start') : link}
             className={primaryClass} rel="noreferrer" referrerPolicy="no-referrer">
             <Smartphone size={16} aria-hidden="true" />Abrir KÔMA Print
-          </a> : !link && <button type="button" onClick={() => void prepareLink()} disabled={pending || !restaurantId || !temporary}
+          </a> : !link && <>
+            {rememberedOffline && <a href={androidPrintIntent(window.location.origin, 'start')} rel="noreferrer" referrerPolicy="no-referrer" className={secondaryClass}>Já tenho o app · Tentar abrir</a>}
+            <button type="button" onClick={() => void prepareLink()} disabled={pending || !restaurantId || !temporary}
             className={showInstall && !downloadRequested ? secondaryClass : primaryClass}>
             <Smartphone size={16} aria-hidden="true" />
-            {pending ? 'Preparando…' : anotherAndroid ? 'Gerar QR Code' : 'Já instalei · Conectar'}
-          </button>}
+            {pending ? 'Preparando…' : anotherAndroid ? 'Gerar QR Code' : rememberedOffline ? 'Reinstalei · Vincular novamente' : 'Já instalei · Conectar'}
+          </button></>}
         </div>
       </div>
       {anotherAndroid && link && !confirmedRemote && <div className="space-y-2">
@@ -179,21 +183,21 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
         <p className="text-sm text-koma-muted">O vínculo expira em 5 minutos.</p>
         <button type="button" className={secondaryClass} onClick={() => { setLink(''); setLinkExpiresAt(null); setPendingAgentId(null); }}>Fechar QR Code</button>
       </div>}
-      {!paired && !temporary && <p role="status" className="text-sm text-koma-muted">
+      {!liveBinding && !temporary && <p role="status" className="text-sm text-koma-muted">
         {releasePending ? 'Verificando a versão oficial…' : 'Não foi possível verificar a versão oficial. Recarregue a tela antes de vincular.'}
       </p>}
       {error && <p role="alert" className="text-sm koma-badge-danger rounded-lg px-3 py-2">{error}</p>}
       {(showInstall || showUpdate) && <>
-        {downloadRequested && <AndroidPrintDownloadGuide requested update={showUpdate} />}
+        {downloadRequested && <AndroidPrintDownloadGuide requested update={showUpdate} reconnect={rememberedOffline} />}
         <AndroidPrintUpdateWarning />
       </>}
       <details>
         <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-koma-muted">Instalação e ajuda</summary>
         {anotherAndroid && download && <a href={download} rel="noreferrer" className={secondaryClass}>Instalar KÔMA Print no Android</a>}
         {canTest && <a href={androidPrintIntent(window.location.origin, 'start')} rel="noreferrer" className={secondaryClass}>Abrir KÔMA Print</a>}
-        {download && !downloadRequested && <AndroidPrintDownloadGuide requested={false} update={showUpdate} />}
+        {download && !downloadRequested && <AndroidPrintDownloadGuide requested={false} update={showUpdate} reconnect={rememberedOffline} />}
         <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-koma-muted">
-          <li>Em Downloads, procure o arquivo que começa com KOMA-Print-Android. Se o sistema pedir permissão para instalar pelo Chrome, conceda apenas para abrir o arquivo oficial; você pode desativar depois.</li>
+          <li>Em Downloads, procure o arquivo que começa com KOMA-Print-Android. Se o sistema pedir permissão para instalar pelo Chrome ou pelo app de arquivos, conceda apenas para abrir o arquivo oficial; você pode desativar depois.</li>
           <li>Pareie a térmica nas configurações de Bluetooth do Android.</li>
           <li>Volte ao Caixa, vincule o celular, abra o app e permita Dispositivos próximos quando solicitado.</li>
           <li>Escolha a impressora no app e confira o teste no papel.</li>
