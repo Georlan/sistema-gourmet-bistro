@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 import json
 import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import bindparam, case, func, select, text
@@ -26,13 +26,13 @@ from .models import (
     PrintJob,
     Produto,
     ProdutoFamilia,
-    RestaurantPaymentAccount,
     Restaurante,
+    RestaurantPaymentAccount,
 )
 from .restaurant_profile_models import RestauranteOperationProfile
 from .services.operational_modes import explicit_order_types
-from .services.tenant_deprovisioning import verify_tenant_deprovisioned
 from .services.provisioning_blueprint import ProvisioningBlueprint
+from .services.tenant_deprovisioning import verify_tenant_deprovisioned
 from .services.universal_provisioning import (
     DEFAULT_TRIAL_DAYS,
     UniversalProvisioningInput,
@@ -57,9 +57,17 @@ _ONLINE_FAILED_STATUSES = ("rejected", "cancelled", "expired", "error")
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is None:
         return None
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        try:
+            value = datetime.fromisoformat(raw)
+        except ValueError:
+            return None
     if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
 
 
 def _safe_json_list(raw: Any) -> list[Any]:
@@ -82,8 +90,8 @@ def _safe_json_list(raw: Any) -> list[Any]:
 def _query_cutoff(db: Session, dt: datetime) -> datetime:
     bind = db.get_bind()
     if bind is not None and bind.dialect.name == "sqlite":
-        return dt.astimezone(timezone.utc).replace(tzinfo=None)
-    return dt.astimezone(timezone.utc)
+        return dt.astimezone(UTC).replace(tzinfo=None)
+    return dt.astimezone(UTC)
 
 
 def _discover_restaurant_ids(
@@ -128,7 +136,7 @@ def get_checkout_outcomes(
             },
         }
 
-    ref_now = _as_utc(now) or datetime.now(timezone.utc)
+    ref_now = _as_utc(now) or datetime.now(UTC)
     cutoff = _query_cutoff(db, ref_now - timedelta(minutes=window_minutes))
     restaurant_ids = _discover_restaurant_ids(db)
 
@@ -235,10 +243,10 @@ def get_print_flow_summary(
     statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
 ) -> dict[str, Any]:
     """Aggregate print queue backlog and agent liveness without mutating state or exposing tenant IDs."""
-    ref_now = _as_utc(now) or datetime.now(timezone.utc)
+    ref_now = _as_utc(now) or datetime.now(UTC)
     recent_cutoff = _query_cutoff(db, ref_now - timedelta(minutes=PRINT_RECENT_WINDOW_MINUTES))
-    online_cutoff = ref_now - timedelta(seconds=AGENT_ONLINE_THRESHOLD_SECONDS)
-    delay_cutoff = ref_now - timedelta(seconds=PRINT_DELAY_THRESHOLD_SECONDS)
+    online_query_cutoff = _query_cutoff(db, ref_now - timedelta(seconds=AGENT_ONLINE_THRESHOLD_SECONDS))
+    delay_query_cutoff = _query_cutoff(db, ref_now - timedelta(seconds=PRINT_DELAY_THRESHOLD_SECONDS))
     restaurant_ids = _discover_restaurant_ids(db)
 
     pending_count = 0
@@ -297,6 +305,25 @@ def get_print_flow_summary(
                         ),
                         0,
                     ),
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                (
+                                    PrintJob.status.in_(("pending", "claimed", "printing"))
+                                    & (PrintJob.created_at < delay_query_cutoff),
+                                    1,
+                                ),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ),
+                    func.min(
+                        case(
+                            (PrintJob.status.in_(("pending", "claimed", "printing")), PrintJob.created_at),
+                            else_=None,
+                        )
+                    ),
                 )
                 .filter(PrintJob.restaurante_id == rid)
                 .one()
@@ -307,37 +334,30 @@ def get_print_flow_summary(
             printed_last_60m += int(job_counts[3] or 0)
             failed_last_60m += int(job_counts[4] or 0)
             cancelled_last_60m += int(job_counts[5] or 0)
+            delayed_unresolved_jobs += int(job_counts[6] or 0)
 
-            unresolved_created = (
-                db.query(PrintJob.created_at)
-                .filter(
-                    PrintJob.restaurante_id == rid,
-                    PrintJob.status.in_(("pending", "claimed", "printing")),
+            tenant_oldest = _as_utc(job_counts[7])
+            if tenant_oldest is not None and (oldest_unresolved_dt is None or tenant_oldest < oldest_unresolved_dt):
+                oldest_unresolved_dt = tenant_oldest
+
+            agent_counts = (
+                db.query(
+                    func.count(PrintAgentToken.id),
+                    func.coalesce(
+                        func.sum(
+                            case((PrintAgentToken.last_seen_at >= online_query_cutoff, 1), else_=0)
+                        ),
+                        0,
+                    ),
                 )
-                .all()
-            )
-            for (created_raw,) in unresolved_created:
-                created_utc = _as_utc(created_raw)
-                if created_utc is None:
-                    continue
-                if created_utc < delay_cutoff:
-                    delayed_unresolved_jobs += 1
-                if oldest_unresolved_dt is None or created_utc < oldest_unresolved_dt:
-                    oldest_unresolved_dt = created_utc
-
-            agent_rows = (
-                db.query(PrintAgentToken.last_seen_at)
                 .filter(
                     PrintAgentToken.restaurante_id == rid,
                     PrintAgentToken.ativo.is_(True),
                 )
-                .all()
+                .one()
             )
-            for (last_seen_raw,) in agent_rows:
-                active_agents_total += 1
-                last_seen_utc = _as_utc(last_seen_raw)
-                if last_seen_utc is not None and last_seen_utc >= online_cutoff:
-                    agents_online += 1
+            active_agents_total += int(agent_counts[0] or 0)
+            agents_online += int(agent_counts[1] or 0)
 
     agents_silent = max(0, active_agents_total - agents_online)
     oldest_age_seconds = (
@@ -391,9 +411,9 @@ def list_restaurants_operational_summary(
 ) -> dict[str, Any]:
     """Lista resumo operacional dos restaurantes autorizados em READ ONLY sem expor PII."""
     bounded_limit = max(1, min(int(limit), 100))
-    ref_now = _as_utc(now) or datetime.now(timezone.utc)
+    ref_now = _as_utc(now) or datetime.now(UTC)
     recent_cutoff = _query_cutoff(db, ref_now - timedelta(minutes=PRINT_RECENT_WINDOW_MINUTES))
-    online_cutoff = ref_now - timedelta(seconds=AGENT_ONLINE_THRESHOLD_SECONDS)
+    online_query_cutoff = _query_cutoff(db, ref_now - timedelta(seconds=AGENT_ONLINE_THRESHOLD_SECONDS))
     restaurant_ids = _discover_restaurant_ids(db)
 
     items: list[dict[str, Any]] = []
@@ -446,39 +466,51 @@ def list_restaurants_operational_summary(
                 is not None
             )
 
-            agent_rows = (
-                db.query(PrintAgentToken.last_seen_at)
+            agent_counts = (
+                db.query(
+                    func.count(PrintAgentToken.id),
+                    func.coalesce(
+                        func.sum(
+                            case((PrintAgentToken.last_seen_at >= online_query_cutoff, 1), else_=0)
+                        ),
+                        0,
+                    ),
+                )
                 .filter(
                     PrintAgentToken.restaurante_id == rid,
                     PrintAgentToken.ativo.is_(True),
                 )
-                .all()
+                .one()
             )
-            agents_online = sum(
-                1
-                for (last_seen_raw,) in agent_rows
-                if (last_seen := _as_utc(last_seen_raw)) is not None and last_seen >= online_cutoff
-            )
+            agents_active_count = int(agent_counts[0] or 0)
+            agents_online = int(agent_counts[1] or 0)
 
-            pending_print_jobs = int(
-                db.query(func.count(PrintJob.id))
-                .filter(
-                    PrintJob.restaurante_id == rid,
-                    PrintJob.status.in_(("pending", "claimed", "printing")),
+            job_counts = (
+                db.query(
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                (PrintJob.status.in_(("pending", "claimed", "printing")), 1),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ),
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                ((PrintJob.status == "failed") & (PrintJob.created_at >= recent_cutoff), 1),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ),
                 )
-                .scalar()
-                or 0
+                .filter(PrintJob.restaurante_id == rid)
+                .one()
             )
-            failed_print_jobs_60m = int(
-                db.query(func.count(PrintJob.id))
-                .filter(
-                    PrintJob.restaurante_id == rid,
-                    PrintJob.status == "failed",
-                    PrintJob.created_at >= recent_cutoff,
-                )
-                .scalar()
-                or 0
-            )
+            pending_print_jobs = int(job_counts[0] or 0)
+            failed_print_jobs_60m = int(job_counts[1] or 0)
 
             items.append(
                 {
@@ -493,7 +525,7 @@ def list_restaurants_operational_summary(
                     "categoriesCount": categories_count,
                     "activeProductsCount": active_products_count,
                     "mercadoPagoConnected": mp_connected,
-                    "printAgentsActive": len(agent_rows),
+                    "printAgentsActive": agents_active_count,
                     "printAgentsOnline": agents_online,
                     "pendingPrintJobs": pending_print_jobs,
                     "failedPrintJobsLast60m": failed_print_jobs_60m,
@@ -525,7 +557,7 @@ def get_restaurant_readiness_summary(
             "status": "unknown",
             "error": {"code": "VALIDATION_ERROR", "message": "tenant_id must be positive", "retryable": False},
         }
-    ref_now = _as_utc(now) or datetime.now(timezone.utc)
+    ref_now = _as_utc(now) or datetime.now(UTC)
     recent_cutoff = _query_cutoff(db, ref_now - timedelta(minutes=PRINT_RECENT_WINDOW_MINUTES))
     online_cutoff = ref_now - timedelta(seconds=AGENT_ONLINE_THRESHOLD_SECONDS)
 
@@ -801,7 +833,7 @@ def get_catalog_modifier_anomalies(
     statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
 ) -> dict[str, Any]:
     """Agrega inconsistências de produtos vendáveis com grupo obrigatório inviável sem PII ou IDs."""
-    ref_now = _as_utc(now) or datetime.now(timezone.utc)
+    ref_now = _as_utc(now) or datetime.now(UTC)
     # Reserve headroom for the DB guard to release its single read slot after
     # rollback. Do not start more tenant reads when the scan budget is spent.
     deadline = time.monotonic() + DEFAULT_TOTAL_TIMEOUT_SECONDS - 0.25
@@ -913,7 +945,7 @@ def get_restaurant_billing_and_contract_summary(
     from .services.direct_pix_billing import billing_summary
     from .services.saas_asaas_billing import derive_invoice_operator_state
 
-    ref_now = now or datetime.now(timezone.utc)
+    ref_now = now or datetime.now(UTC)
     rest = db.query(Restaurante).filter(Restaurante.id == int(tenant_id)).one_or_none()
     if rest is None:
         return {
