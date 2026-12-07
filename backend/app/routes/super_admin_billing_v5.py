@@ -23,6 +23,7 @@ from ..services.billing_service import (
 from ..services.direct_pix_billing import billing_summary, utc
 from ..services.saas_asaas import default_saas_asaas_service
 from ..services.saas_asaas_billing import (
+    notify_saas_billing_realtime,
     reconcile_asaas_invoice_status,
     reconcile_asaas_payment_event,
 )
@@ -428,6 +429,7 @@ def super_admin_reconcile_invoice(
                 )
             )
             db.commit()
+            notify_saas_billing_realtime(restaurant_id, event_type="admin_reconcile", invoice_id=invoice_id)
             return result
 
 
@@ -578,13 +580,15 @@ def super_admin_apply_restaurant_subscription(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return preview_or_apply_subscription_config(
+            result = preview_or_apply_subscription_config(
                 db,
                 restaurant_id,
                 payload.model_dump(),
                 actor=actor,
                 apply=True,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type="subscription_updated")
+    return result
 
 
 @router.post("/restaurants/{restaurant_id}/subscription/emit-invoice")
@@ -596,7 +600,7 @@ def super_admin_emit_restaurant_invoice(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return emit_restaurant_eligible_invoice(
+            result = emit_restaurant_eligible_invoice(
                 db,
                 restaurant_id,
                 actor=actor,
@@ -604,6 +608,8 @@ def super_admin_emit_restaurant_invoice(
                 force_early=payload.force_early,
                 allow_reissue=payload.allow_reissue,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type="invoice_emitted")
+    return result
 
 
 @router.post("/restaurants/{restaurant_id}/invoices/{invoice_id}/cancel")
@@ -616,13 +622,15 @@ def super_admin_cancel_restaurant_invoice(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return cancel_unpaid_restaurant_invoice(
+            result = cancel_unpaid_restaurant_invoice(
                 db,
                 restaurant_id,
                 invoice_id,
                 actor=actor,
                 reason=payload.reason,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type="invoice_canceled", invoice_id=invoice_id)
+    return result
 
 
 @router.post("/restaurants/{restaurant_id}/subscription/lifecycle")
@@ -634,7 +642,7 @@ def super_admin_transition_restaurant_subscription(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return transition_subscription_lifecycle(
+            result = transition_subscription_lifecycle(
                 db,
                 restaurant_id,
                 action=payload.action,
@@ -643,6 +651,8 @@ def super_admin_transition_restaurant_subscription(
                 grace_days=payload.grace_days,
                 emit_charge=payload.emit_charge,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type=f"lifecycle_{payload.action}")
+    return result
 
 
 @router.post("/restaurants/{restaurant_id}/subscription/confirm-external-payment")
@@ -654,7 +664,7 @@ def super_admin_confirm_external_payment(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return confirm_external_manual_payment(
+            result = confirm_external_manual_payment(
                 db,
                 restaurant_id,
                 amount=payload.amount,
@@ -663,6 +673,8 @@ def super_admin_confirm_external_payment(
                 actor=actor,
                 reason=payload.reason,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type="external_payment_confirmed")
+    return result
 
 
 @router.put("/restaurants/{restaurant_id}/payer")
@@ -674,7 +686,7 @@ def super_admin_update_subscription_payer(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return update_subscription_payer(
+            result = update_subscription_payer(
                 db,
                 restaurant_id,
                 payer_name=payload.payer_name,
@@ -683,6 +695,8 @@ def super_admin_update_subscription_payer(
                 actor=actor,
                 reason=payload.reason,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type="payer_updated")
+    return result
 
 
 @router.post("/restaurants/{restaurant_id}/subscription/sync-asaas")
@@ -694,7 +708,7 @@ def super_admin_sync_subscription_with_asaas(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return sync_subscription_with_asaas(
+            result = sync_subscription_with_asaas(
                 db,
                 restaurant_id,
                 create_recurring_subscription=payload.create_recurring_subscription,
@@ -702,6 +716,8 @@ def super_admin_sync_subscription_with_asaas(
                 actor=actor,
                 reason=payload.reason,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type="asaas_synced")
+    return result
 
 
 class SuperAdminPullAsaasPayload(BaseModel):
@@ -721,7 +737,7 @@ def super_admin_pull_subscription_from_asaas(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return pull_subscription_from_asaas(
+            result = pull_subscription_from_asaas(
                 db,
                 restaurant_id,
                 provider_customer_id=payload.provider_customer_id,
@@ -729,6 +745,8 @@ def super_admin_pull_subscription_from_asaas(
                 actor=actor,
                 reason=payload.reason,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type="asaas_pulled")
+    return result
 
 
 agent_mcp_router = APIRouter(prefix="/api/mcp/billing", tags=["MCP Agentes KÔMA"])
@@ -1058,6 +1076,12 @@ def _execute_billing_mcp_rpc(payload: SuperAdminMcpRpcPayload, admin: dict) -> d
                     raise HTTPException(422, f"Ação de regularização inválida: {action}")
             else:
                 raise HTTPException(404, f"Ferramenta MCP desconhecida: {tool_name}")
+
+    if tool_name == "admin_grant_operational_release" or (
+        tool_name in {"admin_extend_trial", "admin_adjust_due_date", "admin_regularize_billing"}
+        and (bool(args.get("apply", False)) or str(args.get("action") or "").strip().lower() == "emit_invoice")
+    ):
+        notify_saas_billing_realtime(tenant_id, event_type=f"mcp:{tool_name}")
 
     return {"jsonrpc": "2.0", "id": payload.id, "result": {"structuredContent": result}}
 

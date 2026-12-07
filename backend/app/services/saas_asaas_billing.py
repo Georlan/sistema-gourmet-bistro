@@ -1123,6 +1123,35 @@ def _record_full_asaas_refund(
     return True
 
 
+def notify_saas_billing_realtime(
+    restaurant_id: int | None,
+    *,
+    event_type: str,
+    invoice_id: str | None = None,
+    status: str | None = None,
+) -> None:
+    """Dispara broadcast WebSocket para painel operacional e KÔMA Central após mutação de billing."""
+    try:
+        from ..websocket_manager import manager
+
+        if isinstance(restaurant_id, int) and not isinstance(restaurant_id, bool) and restaurant_id > 0:
+            manager.broadcast_sync(
+                {
+                    "event": "billing_updated",
+                    "event_type": event_type,
+                    "invoice_id": invoice_id,
+                    "status": status,
+                },
+                int(restaurant_id),
+            )
+        manager.broadcast_super_admin_sync(
+            "billing",
+            reason=f"billing:{event_type}:{int(restaurant_id) if restaurant_id else 0}",
+        )
+    except Exception as exc:  # pragma: no cover - defensive realtime notification
+        logger.warning("SaaS billing realtime notify skipped: %s", type(exc).__name__)
+
+
 def reconcile_asaas_invoice_status(
     db: Session,
     *,
@@ -1233,6 +1262,13 @@ def reconcile_asaas_invoice_status(
             reason = _record_partial_asaas_refund(db, invoice, verified)
             settled = settled or reason == "payment_partially_refunded"
         db.commit()
+        if settled:
+            notify_saas_billing_realtime(
+                int(invoice.restaurante_id),
+                event_type="invoice_settled",
+                invoice_id=str(invoice.id),
+                status=str(invoice.status),
+            )
         return {
             "status": "approved",
             "invoiceId": invoice.id,
@@ -1248,6 +1284,12 @@ def reconcile_asaas_invoice_status(
         reason = _record_partial_asaas_refund(db, invoice, verified)
         if reason == "payment_partially_refunded":
             db.commit()
+            notify_saas_billing_realtime(
+                int(invoice.restaurante_id),
+                event_type="invoice_partially_refunded",
+                invoice_id=str(invoice.id),
+                status=str(invoice.status),
+            )
             return {
                 "status": "approved", "invoiceId": invoice.id,
                 "providerStatus": verified_status, "reconciled": True,
@@ -1331,6 +1373,16 @@ def reconcile_asaas_payment_event(
             inbox.invoice_id = invoice_id
         inbox.processed_at = dt.datetime.now(dt.timezone.utc)
         db.commit()
+        if restaurant_id is not None and (
+            status_val in {"processed", "disputed"}
+            or clean_event_type in {"PAYMENT_REFUND_IN_PROGRESS", "PAYMENT_REFUND_DENIED"}
+        ):
+            notify_saas_billing_realtime(
+                int(restaurant_id),
+                event_type=clean_event_type,
+                invoice_id=str(invoice_id) if invoice_id is not None else None,
+                status=status_val,
+            )
 
     if not payment_id:
         _finish_event("ignored", "missing_payment_id")
@@ -2238,6 +2290,12 @@ def reconcile_asaas_subscription_event(
         inbox.processing_reason = reason[:255]
         inbox.processed_at = dt.datetime.now(dt.timezone.utc)
         db.commit()
+        if restaurant_id is not None and status == "processed":
+            notify_saas_billing_realtime(
+                int(restaurant_id),
+                event_type=clean_event_type,
+                status=status,
+            )
 
     verified: dict[str, Any] | None = None
     try:

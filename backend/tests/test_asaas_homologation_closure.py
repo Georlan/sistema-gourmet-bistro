@@ -574,3 +574,72 @@ def test_late_refund_in_progress_and_denied_after_terminal_refunded_are_ignored(
             assert op_state["operatorStatus"] == "estornada"
             assert op_state["refundState"] == "refunded"
             assert op_state["hasConflict"] is False
+
+
+def test_asaas_webhook_broadcasts_billing_updated_and_skips_duplicate_replay(monkeypatch):
+    fake = _ClosureFakeAsaas()
+    with SessionLocal() as db:
+        _seed_tenant(db, TENANT_CLOSURE)
+        with tenant_session_scope(db, TENANT_CLOSURE):
+            charge = ensure_asaas_invoice_charge(
+                db,
+                restaurant_id=TENANT_CLOSURE,
+                payer_email=f"admin{TENANT_CLOSURE}@koma.test.br",
+                payer_cpf_cnpj=VALID_CPF,
+                asaas_service=fake,
+            )
+            pid = charge["paymentId"]
+            inv_id = charge["invoiceId"]
+            fake.payments[pid]["status"] = "RECEIVED"
+            fake.payments[pid]["netValue"] = 99.11
+
+    from app.websocket_manager import manager
+
+    tenant_events: list[tuple[dict, int | None]] = []
+    super_events: list[tuple[str, str | None]] = []
+
+    monkeypatch.setattr(default_saas_asaas_service, "verify_webhook_token", lambda token: token == "wh-tok-test")
+    monkeypatch.setattr(default_saas_asaas_service, "get_payment", fake.get_payment)
+    monkeypatch.setattr(
+        manager,
+        "broadcast_sync",
+        lambda msg, restaurante_id=None, **kwargs: tenant_events.append((dict(msg), restaurante_id)),
+    )
+    monkeypatch.setattr(
+        manager,
+        "broadcast_super_admin_sync",
+        lambda scope="all", *, reason=None: super_events.append((scope, reason)),
+    )
+
+    client = TestClient(app)
+    webhook_body = {
+        "id": f"evt_ws_paid_{uuid.uuid4().hex[:8]}",
+        "event": "PAYMENT_RECEIVED",
+        "payment": fake.payments[pid],
+    }
+
+    res1 = client.post(
+        "/api/integrations/saas-billing/asaas/webhook",
+        headers={"asaas-access-token": "wh-tok-test"},
+        json=webhook_body,
+    )
+    assert res1.status_code == 200, res1.text
+    assert res1.json()["reconciled"] is True
+    assert len(tenant_events) == 1
+    assert tenant_events[0][0]["event"] == "billing_updated"
+    assert tenant_events[0][0]["event_type"] == "PAYMENT_RECEIVED"
+    assert tenant_events[0][0]["invoice_id"] == inv_id
+    assert tenant_events[0][1] == TENANT_CLOSURE
+    assert len(super_events) == 1
+    assert super_events[0][0] == "billing"
+
+    # Replay idempotente nao deve reemitir broadcast duplicado
+    res2 = client.post(
+        "/api/integrations/saas-billing/asaas/webhook",
+        headers={"asaas-access-token": "wh-tok-test"},
+        json=webhook_body,
+    )
+    assert res2.status_code == 200, res2.text
+    assert res2.json().get("duplicate") is True
+    assert len(tenant_events) == 1
+    assert len(super_events) == 1
