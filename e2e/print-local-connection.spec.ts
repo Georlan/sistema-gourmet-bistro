@@ -3,11 +3,11 @@ import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-async function capture(page: Page, name: string) {
+async function capture(page: Page, name: string, fullPage = true) {
   const directory = process.env.KOMA_PRINT_CAPTURE_DIR;
   if (!directory) return;
   await mkdir(directory, { recursive: true });
-  await page.screenshot({ path: join(directory, `${test.info().project.name}-${name}.png`), fullPage: true });
+  await page.screenshot({ path: join(directory, `${test.info().project.name}-${name}.png`), fullPage });
 }
 
 const localId = 'local-print-fixture';
@@ -193,7 +193,7 @@ test('Android guides installation at the top without probing a desktop bridge', 
   expect(reads).toHaveLength(0);
   expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
   await mobileSetup.getByText('Instalação e ajuda', { exact: true }).click();
-  await capture(page, 'android-compact');
+  await capture(page, 'android-compact', false);
   await page.route('https://github.com/Georlan/koma-print-distribution/releases/download/**', route => route.fulfill({
     status: 200,
     headers: { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Disposition': 'attachment; filename=KOMA-Print-Android.apk' },
@@ -207,7 +207,7 @@ test('Android guides installation at the top without probing a desktop bridge', 
   await expect(mobileSetup.getByRole('button', { name: 'Já instalei · Conectar', exact: true })).toBeVisible();
   await expect(mobileSetup.getByRole('link', { name: 'Abrir KÔMA Print' })).toHaveCount(0);
   expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
-  await capture(page, 'android-arquivo-baixado');
+  await capture(page, 'android-arquivo-baixado', false);
 });
 
 for (const wrongTenant of [false, true]) {
@@ -330,7 +330,7 @@ test('Android distinguishes multiple bonded printers from the current selection 
   await expect(printers.getByText('Pareada no Android', { exact:true })).toHaveCount(2);
   await expect(printers.getByText('Selecionada no app', { exact:true })).toHaveCount(0);
   await expect(printers.getByText('Pronta para imprimir', { exact:true })).toHaveCount(0);
-  await capture(page, 'android-multiplas-pareadas');
+  await capture(page, 'android-multiplas-pareadas', false);
   selected = true;
   await page.evaluate(() => window.dispatchEvent(new Event('koma_print_monitor_refresh')));
   await expect(panel.getByRole('heading', { name: 'Térmica do balcão selecionada' })).toBeVisible();
@@ -376,7 +376,7 @@ test('Android QR handoff uses configured backend, clears fragment and falls back
   await expect(page.getByText(/O navegador não confirmou a abertura/)).toBeVisible();
   await expect(page.getByText('Downloads', { exact: true })).toBeVisible();
   await expect(page.getByText(/Não desinstale nem volte para uma versão mais antiga/)).toBeVisible();
-  await capture(page, 'android-abertura-nao-confirmada');
+  await capture(page, 'android-abertura-nao-confirmada', false);
   await expect(page.getByRole('link', { name: 'Voltar à impressão' })).toHaveAttribute('href', '/?go=config_impressao');
 });
 

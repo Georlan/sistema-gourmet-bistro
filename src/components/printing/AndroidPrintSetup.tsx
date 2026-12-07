@@ -193,7 +193,7 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
         {canTest && <a href={androidPrintIntent(window.location.origin, 'start')} rel="noreferrer" className={secondaryClass}>Abrir KÔMA Print</a>}
         {download && !downloadRequested && <AndroidPrintDownloadGuide requested={false} update={showUpdate} />}
         <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-koma-muted">
-          <li>Se o Android pedir permissão para instalar pelo Chrome, conceda somente para abrir o arquivo oficial. Você pode desativar a permissão depois.</li>
+          <li>Em Downloads, procure o arquivo que começa com KOMA-Print-Android. Se o sistema pedir permissão para instalar pelo Chrome, conceda apenas para abrir o arquivo oficial; você pode desativar depois.</li>
           <li>Pareie a térmica nas configurações de Bluetooth do Android.</li>
           <li>Volte ao Caixa, vincule o celular, abra o app e permita Dispositivos próximos quando solicitado.</li>
           <li>Escolha a impressora no app e confira o teste no papel.</li>

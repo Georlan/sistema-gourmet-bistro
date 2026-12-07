@@ -9,9 +9,9 @@ export function AndroidPrintDownloadGuide({ requested, update = false }: {
         {requested ? 'Baixar o arquivo não instala o app.' : 'Já baixou o arquivo? Não precisa baixar de novo.'}
       </p>
       <ol className="m-0 list-decimal space-y-1 pl-5">
-        <li>No aviso de download do Chrome, toque em <strong className="text-koma-foreground">Abrir</strong>. Se o aviso fechou, abra o menu do Chrome e toque em <strong className="text-koma-foreground">Downloads</strong>. Escolha o arquivo que acabou de baixar; o nome começa com KOMA-Print-Android.</li>
-        <li>Na tela do Android, toque em <strong className="text-koma-foreground">{update ? 'Atualizar' : 'Instalar'}</strong> e aguarde a confirmação do sistema.</li>
-        <li>Volte ao Caixa em <strong className="text-koma-foreground">Impressão</strong> e toque em <strong className="text-koma-foreground">{update ? 'Abrir KÔMA Print' : 'Já instalei · Conectar'}</strong>.</li>
+        <li>No Chrome, toque em <strong className="text-koma-foreground">Abrir</strong>. Se não aparecer, vá em <strong className="text-koma-foreground">Downloads</strong>.</li>
+        <li>No Android, toque em <strong className="text-koma-foreground">{update ? 'Atualizar' : 'Instalar'}</strong>.</li>
+        <li>Volte à impressão e toque em <strong className="text-koma-foreground">{update ? 'Abrir KÔMA Print' : 'Já instalei · Conectar'}</strong>.</li>
       </ol>
     </div>
   );
