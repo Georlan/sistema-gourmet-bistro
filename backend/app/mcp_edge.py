@@ -22,7 +22,12 @@ from .mcp_auth import (
     parse_operators_json,
 )
 from .mcp_catalog import MCP_CATALOG_VERSION
-from .mcp_db_guard import MCPBusyError, MCPQueryTimeoutError, run_protected_db_read
+from .mcp_db_guard import (
+    MCPBusyError,
+    MCPQueryTimeoutError,
+    last_mcp_read_meta,
+    run_protected_db_read,
+)
 from .mcp_health import build_in_memory_system_health
 from .mcp_ops_queries import (
     get_catalog_modifier_anomalies,
@@ -35,6 +40,17 @@ from .mcp_ops_queries import (
     verify_tenant_deprovision_readonly,
 )
 from .mcp_profiles import authorize_mcp_tool, current_mcp_principal
+from .mcp_veracity import (
+    CATALOG_CONTRACT_NOT_TECHNICAL_AVAILABILITY,
+    CLAIMED_PIX_NOT_SETTLED,
+    DEPLOY_NOT_RESTAURANT_HOMOLOGATION,
+    LOCAL_INSTANCE_NOT_GLOBAL_HEALTH,
+    PRINT_JOB_NOT_PHYSICAL_PAPER,
+    SAAS_BILLING_NOT_CONSUMER_PAYMENT,
+    SILENT_HEARTBEAT_NOT_BROKEN_HARDWARE,
+    ZERO_ORDERS_NOT_HEALTHY_CHECKOUT,
+    attach_veracity_envelope,
+)
 from .product_catalog import load_product_catalog
 from .services.provisioning_blueprint import ProvisioningBlueprint
 
@@ -59,6 +75,58 @@ def _https_url(key: str, path: str | None = None) -> str:
     return value
 
 
+def _consume_read_meta() -> tuple[dict[str, Any] | None, int | None, int | None]:
+    meta = last_mcp_read_meta.get()
+    if meta is None:
+        return None, None, None
+    last_mcp_read_meta.set(None)
+    return (
+        {
+            "used": meta.cache_used,
+            "age_seconds": meta.cache_age_seconds,
+            "ttl_seconds": meta.ttl_seconds,
+        },
+        meta.db_queries_executed,
+        meta.query_budget,
+    )
+
+
+def _with_veracity(
+    payload: dict[str, Any],
+    *,
+    tool_name: str,
+    information_source: list[str] | tuple[str, ...],
+    verification_status: str | None = None,
+    observed_state: str | None = None,
+    tenant_id: int | None = None,
+    window_minutes: int | None = None,
+    verifiable_evidence: list[str] | None = None,
+    not_covered: list[str] | None = None,
+    limitations: list[str] | tuple[str, ...] = (),
+    divergences: list[Any] | None = None,
+    next_verification: str | None = None,
+    db_queries_override: int | None = None,
+) -> dict[str, Any]:
+    cache_meta, db_queries, query_budget = _consume_read_meta()
+    return attach_veracity_envelope(
+        payload,
+        tool_name=tool_name,
+        information_source=information_source,
+        verification_status=verification_status,
+        observed_state=observed_state,
+        tenant_id=tenant_id,
+        window_minutes=window_minutes,
+        verifiable_evidence=verifiable_evidence,
+        not_covered=not_covered,
+        limitations=limitations,
+        cache_meta=cache_meta,
+        db_queries_executed=db_queries_override if db_queries_override is not None else db_queries,
+        query_budget=query_budget if db_queries_override is None else 0,
+        divergences=divergences,
+        next_verification=next_verification,
+    )
+
+
 def _product_server(resource: str):
     from mcp.server.mcpserver import MCPServer
     from mcp.server.transport_security import TransportSecuritySettings
@@ -72,8 +140,8 @@ def _product_server(resource: str):
         """Contrato versionado de planos, capacidades e regras. Estados são declarações do catálogo."""
         logger.info('{"event":"tool_call","tool":"ops_get_product_contract"}')
         if denied := authorize_mcp_tool("ops_get_product_contract"):
-            return denied
-        return {
+            return _with_veracity(denied, tool_name="ops_get_product_contract", information_source=["mcp_rbac"], db_queries_override=0)
+        payload = {
             key: catalog[key]
             for key in (
                 "version",
@@ -90,86 +158,162 @@ def _product_server(resource: str):
                 "onboarding",
             )
         }
+        return _with_veracity(
+            payload,
+            tool_name="ops_get_product_contract",
+            information_source=["static_product_contract"],
+            observed_state="published_contract",
+            verification_status="confirmed",
+            verifiable_evidence=[f"product_contract_version={catalog.get('version')}"],
+            not_covered=["tenant_runtime_state", "live_billing_status"],
+            limitations=[CATALOG_CONTRACT_NOT_TECHNICAL_AVAILABILITY],
+            db_queries_override=0,
+            next_verification="Consultar ops_get_restaurant_readiness ou ops_get_restaurant_billing_and_contract para estado real de uma loja.",
+        )
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def ops_get_system_health() -> dict[str, Any]:
         """Saúde em memória por fluxo (pool DB, WebSocket, outbox) sem abrir conexão ao banco."""
         logger.info('{"event":"tool_call","tool":"ops_get_system_health"}')
         if denied := authorize_mcp_tool("ops_get_system_health"):
-            return denied
-        return build_in_memory_system_health()
+            return _with_veracity(denied, tool_name="ops_get_system_health", information_source=["mcp_rbac"], db_queries_override=0)
+        payload = build_in_memory_system_health()
+        return _with_veracity(
+            payload,
+            tool_name="ops_get_system_health",
+            information_source=["in_memory_runtime_telemetry"],
+            observed_state=payload.get("overall_status"),
+            verification_status="partially_verified",
+            verifiable_evidence=[
+                f"db_pool={payload['flows']['db_pool']['status']}",
+                f"realtime_websocket={payload['flows']['realtime_websocket']['status']}",
+                f"outbox_worker={payload['flows']['outbox_worker']['status']}",
+            ],
+            not_covered=payload["coverage"]["not_covered"],
+            limitations=[LOCAL_INSTANCE_NOT_GLOBAL_HEALTH],
+            db_queries_override=0,
+            next_verification="Cruzar com ops_get_checkout_outcomes e ops_get_print_flow_summary para evidência em banco.",
+        )
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def ops_get_checkout_outcomes(window_minutes: int = 60) -> dict[str, Any]:
         """Desfechos agregados de pedidos persistidos e pagamentos online em transação READ ONLY."""
         logger.info('{"event":"tool_call","tool":"ops_get_checkout_outcomes"}')
         if denied := authorize_mcp_tool("ops_get_checkout_outcomes"):
-            return denied
+            return _with_veracity(denied, tool_name="ops_get_checkout_outcomes", information_source=["mcp_rbac"], db_queries_override=0)
         if isinstance(window_minutes, bool) or not isinstance(window_minutes, int) or window_minutes not in (15, 60, 1440):
-            return {
-                "status": "unknown",
-                "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": "window_minutes must be one of 15, 60, or 1440.",
-                    "retryable": False,
+            return _with_veracity(
+                {
+                    "status": "unknown",
+                    "error": {
+                        "code": "VALIDATION_ERROR",
+                        "message": "window_minutes must be one of 15, 60, or 1440.",
+                        "retryable": False,
+                    },
                 },
-            }
+                tool_name="ops_get_checkout_outcomes",
+                information_source=["input_validation"],
+                db_queries_override=0,
+            )
         try:
-            return await run_protected_db_read(
+            last_mcp_read_meta.set(None)
+            payload = await run_protected_db_read(
                 f"checkout_outcomes:{window_minutes}",
                 lambda db: get_checkout_outcomes(db, window_minutes=window_minutes),
             )
+            total_orders = int(payload.get("persisted_orders", {}).get("total", 0))
+            if total_orders == 0:
+                status = "no_data_in_coverage"
+                limitations = [ZERO_ORDERS_NOT_HEALTHY_CHECKOUT, CLAIMED_PIX_NOT_SETTLED]
+                next_check = "Sem pedidos persistidos na janela; verificar tráfego real e saúde de captura no cliente antes de assumir checkout saudável."
+            else:
+                status = "partially_verified"
+                limitations = [CLAIMED_PIX_NOT_SETTLED]
+                next_check = "Confirmar liquidação real no provedor de pagamento para pedidos Pix pendentes."
+            return _with_veracity(
+                payload,
+                tool_name="ops_get_checkout_outcomes",
+                information_source=["postgresql_readonly_rls"],
+                verification_status=status,
+                window_minutes=window_minutes,
+                verifiable_evidence=[f"persisted_orders_total={total_orders}"],
+                not_covered=["pre_persistence_client_failures", "external_psp_settlement_webhooks"],
+                limitations=limitations,
+                next_verification=next_check,
+            )
         except MCPBusyError:
-            return {
-                "status": "unknown",
-                "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True}},
+                tool_name="ops_get_checkout_outcomes",
+                information_source=["postgresql_readonly_rls"],
+                window_minutes=window_minutes,
+            )
         except MCPQueryTimeoutError:
-            return {
-                "status": "unknown",
-                "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True}},
+                tool_name="ops_get_checkout_outcomes",
+                information_source=["postgresql_readonly_rls"],
+                window_minutes=window_minutes,
+            )
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def ops_get_print_flow_summary() -> dict[str, Any]:
         """Resumo agregado da fila de impressão e atividade dos agentes em transação READ ONLY."""
         logger.info('{"event":"tool_call","tool":"ops_get_print_flow_summary"}')
         if denied := authorize_mcp_tool("ops_get_print_flow_summary"):
-            return denied
+            return _with_veracity(denied, tool_name="ops_get_print_flow_summary", information_source=["mcp_rbac"], db_queries_override=0)
         try:
-            return await run_protected_db_read(
+            last_mcp_read_meta.set(None)
+            payload = await run_protected_db_read(
                 "print_flow_summary",
                 lambda db: get_print_flow_summary(db),
             )
+            return _with_veracity(
+                payload,
+                tool_name="ops_get_print_flow_summary",
+                information_source=["postgresql_readonly_rls"],
+                verification_status="partially_verified",
+                not_covered=["physical_paper_output", "printer_hardware_usb_bluetooth"],
+                limitations=[PRINT_JOB_NOT_PHYSICAL_PAPER, SILENT_HEARTBEAT_NOT_BROKEN_HARDWARE],
+                next_verification="Verificar horário de funcionamento da loja e estado físico no terminal antes de concluir falha de hardware.",
+            )
         except MCPBusyError:
-            return {
-                "status": "unknown",
-                "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True}},
+                tool_name="ops_get_print_flow_summary",
+                information_source=["postgresql_readonly_rls"],
+            )
         except MCPQueryTimeoutError:
-            return {
-                "status": "unknown",
-                "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True}},
+                tool_name="ops_get_print_flow_summary",
+                information_source=["postgresql_readonly_rls"],
+            )
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def ops_list_restaurants(limit: int = 50, include_suspended: bool = True) -> dict[str, Any]:
         """Lista resumo operacional dos restaurantes sem PII em transação READ ONLY."""
         logger.info('{"event":"tool_call","tool":"ops_list_restaurants"}')
         if denied := authorize_mcp_tool("ops_list_restaurants"):
-            return denied
+            return _with_veracity(denied, tool_name="ops_list_restaurants", information_source=["mcp_rbac"], db_queries_override=0)
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > 100:
-            return {
-                "status": "unknown",
-                "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": "limit must be an integer between 1 and 100.",
-                    "retryable": False,
+            return _with_veracity(
+                {
+                    "status": "unknown",
+                    "error": {
+                        "code": "VALIDATION_ERROR",
+                        "message": "limit must be an integer between 1 and 100.",
+                        "retryable": False,
+                    },
                 },
-            }
+                tool_name="ops_list_restaurants",
+                information_source=["input_validation"],
+                db_queries_override=0,
+            )
         principal = current_mcp_principal.get()
         allowed_tenants = principal.allowed_tenants if principal else None
         try:
+            last_mcp_read_meta.set(None)
             payload = await run_protected_db_read(
                 f"restaurants_list:{limit}:{bool(include_suspended)}",
                 lambda db: list_restaurants_operational_summary(
@@ -180,80 +324,151 @@ def _product_server(resource: str):
             )
             if allowed_tenants is not None and isinstance(payload, dict) and isinstance(payload.get("restaurants"), list):
                 filtered = [r for r in payload["restaurants"] if int(r.get("id", 0)) in allowed_tenants]
-                return {**payload, "restaurants": filtered, "total": len(filtered)}
-            return payload
+                payload = {**payload, "restaurants": filtered, "total": len(filtered)}
+            total_listed = int(payload.get("total", 0)) if isinstance(payload, dict) else 0
+            return _with_veracity(
+                payload,
+                tool_name="ops_list_restaurants",
+                information_source=["postgresql_readonly_rls"],
+                observed_state="listed" if total_listed > 0 else "empty",
+                verification_status="no_data_in_coverage" if total_listed == 0 else "partially_verified",
+                limitations=[CATALOG_CONTRACT_NOT_TECHNICAL_AVAILABILITY, SAAS_BILLING_NOT_CONSUMER_PAYMENT],
+                next_verification="Usar ops_get_restaurant_readiness para diagnosticar uma loja específica.",
+            )
         except MCPBusyError:
-            return {
-                "status": "unknown",
-                "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True}},
+                tool_name="ops_list_restaurants",
+                information_source=["postgresql_readonly_rls"],
+            )
         except MCPQueryTimeoutError:
-            return {
-                "status": "unknown",
-                "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True}},
+                tool_name="ops_list_restaurants",
+                information_source=["postgresql_readonly_rls"],
+            )
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def ops_get_restaurant_readiness(tenant_id: int) -> dict[str, Any]:
         """Consulta prontidão, catálogo e impressão de um restaurante em transação READ ONLY sem PII."""
         logger.info('{"event":"tool_call","tool":"ops_get_restaurant_readiness"}')
         if isinstance(tenant_id, bool) or not isinstance(tenant_id, int) or tenant_id <= 0:
-            return {
-                "status": "unknown",
-                "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": "tenant_id must be a positive integer.",
-                    "retryable": False,
+            return _with_veracity(
+                {
+                    "status": "unknown",
+                    "error": {
+                        "code": "VALIDATION_ERROR",
+                        "message": "tenant_id must be a positive integer.",
+                        "retryable": False,
+                    },
                 },
-            }
+                tool_name="ops_get_restaurant_readiness",
+                information_source=["input_validation"],
+                db_queries_override=0,
+            )
         if denied := authorize_mcp_tool("ops_get_restaurant_readiness", tenant_id=tenant_id):
-            return denied
+            return _with_veracity(denied, tool_name="ops_get_restaurant_readiness", information_source=["mcp_rbac"], tenant_id=tenant_id, db_queries_override=0)
         try:
-            return await run_protected_db_read(
+            last_mcp_read_meta.set(None)
+            payload = await run_protected_db_read(
                 f"restaurant_readiness:{tenant_id}",
                 lambda db: get_restaurant_readiness_summary(db, tenant_id),
             )
+            exists = payload.get("exists") is True
+            status = "partially_verified" if exists else "no_data_in_coverage"
+            obs_state = (
+                "ready"
+                if exists and payload.get("configurationComplete")
+                else ("needs_attention" if exists else "not_found")
+            )
+            return _with_veracity(
+                payload,
+                tool_name="ops_get_restaurant_readiness",
+                information_source=["postgresql_readonly_rls"],
+                observed_state=obs_state,
+                verification_status=status,
+                tenant_id=tenant_id,
+                not_covered=["physical_paper_output", "end_to_end_live_checkout"],
+                limitations=[
+                    CATALOG_CONTRACT_NOT_TECHNICAL_AVAILABILITY,
+                    PRINT_JOB_NOT_PHYSICAL_PAPER,
+                    SILENT_HEARTBEAT_NOT_BROKEN_HARDWARE,
+                ],
+                next_verification="Conferir steps pendentes ou validar o pedido teste ponta a ponta em QA isolado.",
+            )
         except MCPBusyError:
-            return {
-                "status": "unknown",
-                "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True}},
+                tool_name="ops_get_restaurant_readiness",
+                information_source=["postgresql_readonly_rls"],
+                tenant_id=tenant_id,
+            )
         except MCPQueryTimeoutError:
-            return {
-                "status": "unknown",
-                "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True}},
+                tool_name="ops_get_restaurant_readiness",
+                information_source=["postgresql_readonly_rls"],
+                tenant_id=tenant_id,
+            )
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def ops_get_restaurant_billing_and_contract(tenant_id: int) -> dict[str, Any]:
         """Consulta situação contratual, trial, faturas e divergências de um restaurante em READ ONLY sem PII."""
         logger.info('{"event":"tool_call","tool":"ops_get_restaurant_billing_and_contract"}')
         if isinstance(tenant_id, bool) or not isinstance(tenant_id, int) or tenant_id <= 0:
-            return {
-                "status": "unknown",
-                "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": "tenant_id must be a positive integer.",
-                    "retryable": False,
+            return _with_veracity(
+                {
+                    "status": "unknown",
+                    "error": {
+                        "code": "VALIDATION_ERROR",
+                        "message": "tenant_id must be a positive integer.",
+                        "retryable": False,
+                    },
                 },
-            }
+                tool_name="ops_get_restaurant_billing_and_contract",
+                information_source=["input_validation"],
+                db_queries_override=0,
+            )
         if denied := authorize_mcp_tool("ops_get_restaurant_billing_and_contract", tenant_id=tenant_id):
-            return denied
+            return _with_veracity(denied, tool_name="ops_get_restaurant_billing_and_contract", information_source=["mcp_rbac"], tenant_id=tenant_id, db_queries_override=0)
         try:
-            return await run_protected_db_read(
+            last_mcp_read_meta.set(None)
+            payload = await run_protected_db_read(
                 f"restaurant_billing:{tenant_id}",
                 lambda db: get_restaurant_billing_and_contract_summary(db, tenant_id),
             )
+            not_found = payload.get("error", {}).get("code") == "NOT_FOUND"
+            divergences = payload.get("divergences") or []
+            status = (
+                "no_data_in_coverage"
+                if not_found
+                else ("source_divergence" if divergences else "partially_verified")
+            )
+            return _with_veracity(
+                payload,
+                tool_name="ops_get_restaurant_billing_and_contract",
+                information_source=["postgresql_readonly_rls"],
+                verification_status=status,
+                tenant_id=tenant_id,
+                not_covered=["live_asaas_remote_pull_without_sync"],
+                limitations=[SAAS_BILLING_NOT_CONSUMER_PAYMENT, CLAIMED_PIX_NOT_SETTLED],
+                divergences=divergences,
+                next_verification="Conferir sincronização Asaas ou extrato se houver fatura em divergência.",
+            )
         except MCPBusyError:
-            return {
-                "status": "unknown",
-                "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True}},
+                tool_name="ops_get_restaurant_billing_and_contract",
+                information_source=["postgresql_readonly_rls"],
+                tenant_id=tenant_id,
+            )
         except MCPQueryTimeoutError:
-            return {
-                "status": "unknown",
-                "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True}},
+                tool_name="ops_get_restaurant_billing_and_contract",
+                information_source=["postgresql_readonly_rls"],
+                tenant_id=tenant_id,
+            )
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def ops_preview_restaurant_provisioning(
@@ -270,31 +485,42 @@ def _product_server(resource: str):
         """Pré-visualiza provisionamento (dry-run sem escrita nem PII) em transação READ ONLY."""
         logger.info('{"event":"tool_call","tool":"ops_preview_restaurant_provisioning"}')
         if denied := authorize_mcp_tool("ops_preview_restaurant_provisioning"):
-            return denied
+            return _with_veracity(denied, tool_name="ops_preview_restaurant_provisioning", information_source=["mcp_rbac"], db_queries_override=0)
         if not (structured_text or name):
-            return {
-                "status": "unknown",
-                "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": "Provide structured_text or name to preview.",
-                    "retryable": False,
+            return _with_veracity(
+                {
+                    "status": "unknown",
+                    "error": {
+                        "code": "VALIDATION_ERROR",
+                        "message": "Provide structured_text or name to preview.",
+                        "retryable": False,
+                    },
                 },
-            }
+                tool_name="ops_preview_restaurant_provisioning",
+                information_source=["input_validation"],
+                db_queries_override=0,
+            )
         parsed_blueprint: ProvisioningBlueprint | None = None
         if blueprint is not None:
             try:
                 parsed_blueprint = ProvisioningBlueprint.model_validate(blueprint)
             except ValidationError as exc:
-                return {
-                    "status": "unknown",
-                    "error": {
-                        "code": "VALIDATION_ERROR",
-                        "message": str(exc.errors()[0].get("msg") if exc.errors() else exc),
-                        "retryable": False,
+                return _with_veracity(
+                    {
+                        "status": "unknown",
+                        "error": {
+                            "code": "VALIDATION_ERROR",
+                            "message": str(exc.errors()[0].get("msg") if exc.errors() else exc),
+                            "retryable": False,
+                        },
                     },
-                }
+                    tool_name="ops_preview_restaurant_provisioning",
+                    information_source=["input_validation"],
+                    db_queries_override=0,
+                )
         try:
-            return await run_protected_db_read(
+            last_mcp_read_meta.set(None)
+            payload = await run_protected_db_read(
                 None,
                 lambda db: preview_restaurant_provisioning_readonly(
                     db,
@@ -310,85 +536,131 @@ def _product_server(resource: str):
                 ),
                 ttl_seconds=0.0,
             )
+            return _with_veracity(
+                payload,
+                tool_name="ops_preview_restaurant_provisioning",
+                information_source=["postgresql_readonly_rls", "provisioning_blueprint_validator"],
+                observed_state="ready_to_provision" if payload.get("readyToProvision") else "incomplete_briefing",
+                verification_status="partially_verified",
+                limitations=[CATALOG_CONTRACT_NOT_TECHNICAL_AVAILABILITY, DEPLOY_NOT_RESTAURANT_HOMOLOGATION],
+                next_verification="Executar POST /api/provisioning/express somente após revisão do dry-run.",
+            )
         except HTTPException as exc:
             if exc.status_code != 422:
                 raise
-            return {
-                "status": "unknown",
-                "error": {"code": "VALIDATION_ERROR", "message": str(exc.detail), "retryable": False},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "VALIDATION_ERROR", "message": str(exc.detail), "retryable": False}},
+                tool_name="ops_preview_restaurant_provisioning",
+                information_source=["input_validation"],
+                db_queries_override=0,
+            )
         except MCPBusyError:
-            return {
-                "status": "unknown",
-                "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True}},
+                tool_name="ops_preview_restaurant_provisioning",
+                information_source=["postgresql_readonly_rls"],
+            )
         except MCPQueryTimeoutError:
-            return {
-                "status": "unknown",
-                "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True}},
+                tool_name="ops_preview_restaurant_provisioning",
+                information_source=["postgresql_readonly_rls"],
+            )
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def ops_verify_tenant_deprovision(tenant_id: int) -> dict[str, Any]:
         """Audita resíduos operacionais, storage e política de ID de um tenant em READ ONLY."""
         logger.info('{"event":"tool_call","tool":"ops_verify_tenant_deprovision"}')
         if isinstance(tenant_id, bool) or not isinstance(tenant_id, int) or tenant_id <= 0:
-            return {
-                "status": "unknown",
-                "error": {
-                    "code": "VALIDATION_ERROR",
-                    "message": "tenant_id must be a positive integer.",
-                    "retryable": False,
+            return _with_veracity(
+                {
+                    "status": "unknown",
+                    "error": {
+                        "code": "VALIDATION_ERROR",
+                        "message": "tenant_id must be a positive integer.",
+                        "retryable": False,
+                    },
                 },
-            }
+                tool_name="ops_verify_tenant_deprovision",
+                information_source=["input_validation"],
+                db_queries_override=0,
+            )
         if denied := authorize_mcp_tool("ops_verify_tenant_deprovision", tenant_id=tenant_id):
-            return denied
+            return _with_veracity(denied, tool_name="ops_verify_tenant_deprovision", information_source=["mcp_rbac"], tenant_id=tenant_id, db_queries_override=0)
         try:
-            return await run_protected_db_read(
+            last_mcp_read_meta.set(None)
+            payload = await run_protected_db_read(
                 f"tenant_deprovision_verify:{tenant_id}",
                 lambda db: verify_tenant_deprovision_readonly(db, tenant_id),
             )
+            return _with_veracity(
+                payload,
+                tool_name="ops_verify_tenant_deprovision",
+                information_source=["postgresql_readonly_rls"],
+                observed_state="clean" if payload.get("clean") else "residuals_found",
+                verification_status="confirmed" if payload.get("clean") else "partially_verified",
+                tenant_id=tenant_id,
+                limitations=[DEPLOY_NOT_RESTAURANT_HOMOLOGATION],
+            )
         except MCPBusyError:
-            return {
-                "status": "unknown",
-                "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True}},
+                tool_name="ops_verify_tenant_deprovision",
+                information_source=["postgresql_readonly_rls"],
+                tenant_id=tenant_id,
+            )
         except MCPQueryTimeoutError:
-            return {
-                "status": "unknown",
-                "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True}},
+                tool_name="ops_verify_tenant_deprovision",
+                information_source=["postgresql_readonly_rls"],
+                tenant_id=tenant_id,
+            )
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def ops_get_catalog_modifier_anomalies() -> dict[str, Any]:
         """Agregado READ ONLY de complementos obrigatórios; cobertura parcial sem achados é inconclusiva."""
         logger.info('{"event":"tool_call","tool":"ops_get_catalog_modifier_anomalies"}')
         if denied := authorize_mcp_tool("ops_get_catalog_modifier_anomalies"):
-            return denied
+            return _with_veracity(denied, tool_name="ops_get_catalog_modifier_anomalies", information_source=["mcp_rbac"], db_queries_override=0)
         try:
-            return await run_protected_db_read(
+            last_mcp_read_meta.set(None)
+            payload = await run_protected_db_read(
                 "catalog_modifier_anomalies",
                 lambda db: get_catalog_modifier_anomalies(db),
             )
+            truncated = bool(payload.get("bounds", {}).get("truncated")) if isinstance(payload, dict) else False
+            return _with_veracity(
+                payload,
+                tool_name="ops_get_catalog_modifier_anomalies",
+                information_source=["postgresql_readonly_rls"],
+                verification_status="not_verified" if truncated else "partially_verified",
+                not_covered=["protected_tenant_6", "families_or_inactive_products"],
+                limitations=[CATALOG_CONTRACT_NOT_TECHNICAL_AVAILABILITY],
+                next_verification="Se bounds.truncated=true, inspecionar lojas individualmente via ops_get_restaurant_readiness.",
+            )
         except MCPBusyError:
-            return {
-                "status": "unknown",
-                "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True}},
+                tool_name="ops_get_catalog_modifier_anomalies",
+                information_source=["postgresql_readonly_rls"],
+            )
         except MCPQueryTimeoutError:
-            return {
-                "status": "unknown",
-                "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True}},
+                tool_name="ops_get_catalog_modifier_anomalies",
+                information_source=["postgresql_readonly_rls"],
+            )
         except DBAPIError as exc:
             # PostgreSQL statement_timeout raises query_canceled before the
             # outer guard can return its own MCPQueryTimeoutError.
             if getattr(exc.orig, "pgcode", None) != "57014" and getattr(exc.orig, "sqlstate", None) != "57014":
                 raise
-            return {
-                "status": "unknown",
-                "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True},
-            }
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True}},
+                tool_name="ops_get_catalog_modifier_anomalies",
+                information_source=["postgresql_readonly_rls"],
+            )
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def ops_read_journey(
@@ -399,15 +671,44 @@ def _product_server(resource: str):
 
         logger.info(json.dumps({"event": "tool_call", "tool": "ops_read_journey", "journey": journey}))
         if denied := authorize_mcp_tool("ops_read_journey", tenant_id=tenant_id if isinstance(tenant_id, int) and tenant_id > 0 else None):
-            return denied
+            return _with_veracity(denied, tool_name="ops_read_journey", information_source=["mcp_rbac"], tenant_id=tenant_id, db_queries_override=0)
         if journey == "health":
-            return build_journey(journey, build_in_memory_system_health())
+            payload = build_journey(journey, build_in_memory_system_health())
+            return _with_veracity(
+                payload,
+                tool_name="ops_read_journey",
+                information_source=["in_memory_runtime_telemetry"],
+                verification_status="partially_verified",
+                limitations=[LOCAL_INSTANCE_NOT_GLOBAL_HEALTH],
+                db_queries_override=0,
+            )
         if type(tenant_id) is not int or tenant_id <= 0:
-            return build_journey(journey, {"error": {"code": "VALIDATION_ERROR"}})
+            return _with_veracity(
+                build_journey(journey, {"error": {"code": "VALIDATION_ERROR"}}),
+                tool_name="ops_read_journey",
+                information_source=["input_validation"],
+                db_queries_override=0,
+            )
         # Reuse the existing bounded reader/cache, tenant context and READ ONLY
         # transaction. No global scan or second query for the QA view.
         readiness = await ops_get_restaurant_readiness(tenant_id)
-        return build_journey(journey, readiness)
+        payload = build_journey(journey, readiness)
+        readiness_veracity = readiness.get("veracity", {}) if isinstance(readiness, dict) else {}
+        return attach_veracity_envelope(
+            payload,
+            tool_name="ops_read_journey",
+            information_source=["postgresql_readonly_rls"],
+            verification_status=readiness_veracity.get("verification_status", "partially_verified"),
+            tenant_id=tenant_id,
+            limitations=[
+                PRINT_JOB_NOT_PHYSICAL_PAPER,
+                SILENT_HEARTBEAT_NOT_BROKEN_HARDWARE,
+                DEPLOY_NOT_RESTAURANT_HOMOLOGATION,
+            ],
+            cache_meta=readiness_veracity.get("cache"),
+            db_queries_executed=readiness_veracity.get("coverage", {}).get("db_queries_executed"),
+            query_budget=readiness_veracity.get("coverage", {}).get("query_budget"),
+        )
 
     host = urlsplit(resource).netloc
     return server.streamable_http_app(
