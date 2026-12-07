@@ -228,7 +228,7 @@ test('Pix manual já existente mantém QR reaberto e confirmação única',async
   await consumer.getByRole('button',{name:'Revisar pedido',exact:true}).click();
   await consumer.getByRole('button',{name:'Enviar pedido',exact:true}).click();
   await expect(consumer.getByText('Aguardando pagamento',{exact:true}).first()).toBeVisible();
-  await expect(consumer.getByText('O restaurante conferirá o recebimento',{exact:false})).toBeVisible();
+  await expect(consumer.getByText('O restaurante confirmará o recebimento',{exact:false})).toBeVisible();
   const manualNotice=consumer.getByTestId('direct-pix-customer-confirm');
   await expect(manualNotice).toContainText('Você pode fechar esta tela.');
   await expect(manualNotice).not.toContainText('Seu código');
