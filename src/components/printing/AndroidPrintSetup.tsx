@@ -81,7 +81,9 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
     && androidPrintUpdateAvailable(release.version, '1.4.0') === false;
   const update = release ? androidPrintUpdateAvailable(installedVersion, release.version) : null;
   const download = release && update !== false ? androidPrintDownloadUrl(release) : null;
-  const legacy = androidPrintUpdateAvailable(installedVersion, '1.4.1') === true;
+  const [downloadRequested, setDownloadRequested] = useState(false);
+  const showInstall = !anotherAndroid && !paired && !link && !!download;
+  const showUpdate = !anotherAndroid && paired && update === true && !!download;
 
   async function prepareLink() {
     if (!restaurantId || !temporary || paired || inFlight.current || link) return;
@@ -137,7 +139,8 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
     : paired && online ? 'No KÔMA Print, ligue o Bluetooth e escolha sua impressora.'
     : paired ? 'KÔMA Print desconectado. Abra o app para conferir.'
     : anotherAndroid ? 'Gere um vínculo temporário para outro Android.'
-    : 'Vincule este celular à loja para imprimir.';
+    : downloadRequested ? 'Depois de instalar, volte aqui e toque em Conectar.'
+    : 'Instale o KÔMA Print ou conecte o app que você já tem.';
 
   return (
     <section id={anotherAndroid ? undefined : 'koma-print-android-setup'} aria-label="Configuração de impressão no celular"
@@ -147,17 +150,24 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
           <h5 className={anotherAndroid ? "text-sm font-semibold text-koma-foreground" : "sr-only"}>{anotherAndroid ? 'Conectar outro Android' : 'KÔMA Print para Android'}</h5>
           <p className="mt-0.5 text-sm leading-snug text-koma-muted" role="status">{hint}</p>
         </div>
-        {canTest ? <button type="button" onClick={onTestPrint}
-          disabled={testInProgress} className={primaryClass}>
-          {testInProgress ? 'Enviando teste…' : 'Imprimir teste'}
-        </button> : (paired || (link && !anotherAndroid)) ? <a href={paired ? androidPrintIntent(window.location.origin, 'start') : link}
-          className={primaryClass} rel="noreferrer" referrerPolicy="no-referrer">
-          <Smartphone size={16} aria-hidden="true" />Abrir KÔMA Print
-        </a> : !link && <button type="button" onClick={() => void prepareLink()} disabled={pending || !restaurantId || !temporary}
-          className={primaryClass}>
-          <Smartphone size={16} aria-hidden="true" />
-          {pending ? 'Preparando vínculo…' : anotherAndroid ? 'Gerar QR Code' : 'Conectar impressora'}
-        </button>}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          {(showInstall || showUpdate) && <a href={download!} rel="noreferrer"
+            className={showInstall && !downloadRequested ? primaryClass : secondaryClass}
+            onClick={() => setDownloadRequested(true)}>
+            {showUpdate ? 'Atualizar KÔMA Print' : 'Instalar KÔMA Print'}
+          </a>}
+          {canTest ? <button type="button" onClick={onTestPrint}
+            disabled={testInProgress} className={primaryClass}>
+            {testInProgress ? 'Enviando teste…' : 'Imprimir teste'}
+          </button> : (paired || (link && !anotherAndroid)) ? <a href={paired ? androidPrintIntent(window.location.origin, 'start') : link}
+            className={primaryClass} rel="noreferrer" referrerPolicy="no-referrer">
+            <Smartphone size={16} aria-hidden="true" />Abrir KÔMA Print
+          </a> : !link && <button type="button" onClick={() => void prepareLink()} disabled={pending || !restaurantId || !temporary}
+            className={showInstall && !downloadRequested ? secondaryClass : primaryClass}>
+            <Smartphone size={16} aria-hidden="true" />
+            {pending ? 'Preparando…' : anotherAndroid ? 'Gerar QR Code' : downloadRequested ? 'Conectar' : 'Já instalei · Conectar'}
+          </button>}
+        </div>
       </div>
       {anotherAndroid && link && !confirmedRemote && <div className="space-y-2">
         <div className="inline-block max-w-full rounded-xl bg-white p-3">
@@ -170,11 +180,12 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
         {releasePending ? 'Verificando a versão oficial…' : 'Não foi possível verificar a versão oficial. Recarregue a tela antes de vincular.'}
       </p>}
       {error && <p role="alert" className="text-sm koma-badge-danger rounded-lg px-3 py-2">{error}</p>}
+      {(showInstall || showUpdate) && <p className="text-sm text-koma-muted">
+        Se o Android recusar a instalação por conflito com o app atual, não desinstale o que já usa. Peça ajuda ao KÔMA.
+      </p>}
       <details>
         <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-koma-muted">Instalação e ajuda</summary>
-        {download && <a href={download} rel="noreferrer" className={secondaryClass}>
-          {update && !legacy ? 'Baixar atualização Android' : 'Baixar APK oficial'}
-        </a>}
+        {anotherAndroid && download && <a href={download} rel="noreferrer" className={secondaryClass}>Instalar KÔMA Print no Android</a>}
         {canTest && <a href={androidPrintIntent(window.location.origin, 'start')} rel="noreferrer" className={secondaryClass}>Abrir KÔMA Print</a>}
         <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-koma-muted">
           <li>{download ? 'Baixe o APK e abra o arquivo. Se o Android pedir, permita a instalação por esta fonte e confirme. Você pode desativar a permissão depois.' : 'Se você ainda não tem o app, use apenas o APK oficial do KÔMA quando estiver disponível. Não use APK de teste.'}</li>
@@ -198,10 +209,7 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
           </label>
           {apkCheck && <p role="status" className="text-sm text-koma-muted">{apkCheck}</p>}
         </div>}
-        {legacy && download && <p className="mt-2 text-sm text-koma-muted">
-          O APK oficial pode não substituir uma edição de teste antiga. Não desinstale a versão em uso; fale com o KÔMA antes de trocar.
-        </p>}
-        {release && <p className="mt-2 text-sm text-koma-muted">Versão oficial: {release.version}. Para atualizar, não desinstale a versão antiga. Se o Android recusar a assinatura, deixe a instalação antiga intacta e procure o KÔMA.</p>}
+        {release && <p className="mt-2 text-sm text-koma-muted">Versão oficial: {release.version}.</p>}
         <p className="mt-2 text-sm text-koma-muted">Se o app não abrir, volte aqui no Chrome do Android. Se não sair papel, confira se escolheu a térmica correta no app.</p>
       </details>
     </section>

@@ -34,9 +34,9 @@ export default function AndroidPrintHandoffPage() {
       ? 'Abra este vínculo no Chrome do Android que vai imprimir.'
       : download === undefined ? 'Verificando a versão oficial…'
       : !download ? 'Não foi possível verificar a versão oficial. Volte ao Caixa antes de tentar novamente.'
-      : 'Não foi possível confirmar a abertura. Confira se o KÔMA Print está atualizado. Para vincular, volte ao Caixa e gere um novo vínculo.'}</p>}
-    {android && download && <a className="inline-flex min-h-11 items-center underline" href={download} rel="noreferrer">Baixar APK oficial</a>}
-    {android && !validQuery && <p className="text-sm text-koma-muted">Se o Android recusar a atualização, não desinstale o app em uso. Procure o suporte do KÔMA.</p>}
-    <a className="flex min-h-11 items-center underline" href={PRINT_SETTINGS_PATH}>Voltar à impressão no Caixa</a>
+      : 'O KÔMA Print não abriu. Instale ou atualize o app. Depois volte à impressão e toque em Conectar.'}</p>}
+    {android && download && <a className={validQuery ? "inline-flex min-h-11 items-center underline" : "flex min-h-11 items-center justify-center rounded-xl bg-[var(--koma-action-bg)] px-4 font-semibold text-[var(--koma-action-text)]"} href={download} rel="noreferrer">Instalar ou atualizar KÔMA Print</a>}
+    {android && !validQuery && <p className="text-sm text-koma-muted">Se o Android disser que há conflito com o app instalado, não desinstale o que já usa. Peça ajuda ao KÔMA.</p>}
+    <a className="flex min-h-11 items-center underline" href={PRINT_SETTINGS_PATH}>Voltar à impressão</a>
   </main>;
 }
