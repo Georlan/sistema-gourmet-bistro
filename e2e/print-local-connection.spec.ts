@@ -203,6 +203,10 @@ test('Android guides installation at the top without probing a desktop bridge', 
   await download.click();
   expect((await requested).suggestedFilename()).toBe('KOMA-Print-Android.apk');
   await expect(mobileSetup.getByText('Baixar o arquivo não instala o app.', { exact: true })).toBeVisible();
+  await expect(mobileSetup.getByText('Downloads do Chrome', { exact: true })).toBeVisible();
+  await expect(mobileSetup.getByText('Instalador do pacote', { exact: true })).toBeVisible();
+  await expect(mobileSetup.getByText('Meus Arquivos → Downloads', { exact: true })).toBeHidden();
+  await mobileSetup.getByText('O Chrome não abriu o instalador?', { exact: true }).click();
   await expect(mobileSetup.getByText('Meus Arquivos → Downloads', { exact: true })).toBeVisible();
   await expect(mobileSetup.getByRole('button', { name: 'Já instalei · Conectar', exact: true })).toBeVisible();
   await expect(mobileSetup.getByRole('link', { name: 'Abrir KÔMA Print' })).toHaveCount(0);
