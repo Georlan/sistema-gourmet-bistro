@@ -560,10 +560,21 @@ def read_billing_status(db: Session = Depends(get_db), user: Usuario = Depends(g
         and getattr(user, 'qa_access_expires_at', None) is None
         and not bool(getattr(user, 'is_support_mode', False))
     )
+    from ..models import Restaurante
+
+    billing_mode = (
+        db.query(Restaurante.billing_mode)
+        .filter(Restaurante.id == tenant)
+        .scalar()
+    )
+    is_subscription_eligible = (
+        summary.get('subscription_status') != 'unconfigured'
+        or str(billing_mode or '').strip().lower() == 'subscription'
+    )
     contract_acceptance_pending = bool(
         is_legitimate_owner
         and not has_contract
-        and summary.get('subscription_status') != 'unconfigured'
+        and is_subscription_eligible
     )
 
     return {

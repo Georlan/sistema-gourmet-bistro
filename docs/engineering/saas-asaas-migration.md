@@ -350,5 +350,31 @@ permanece pendente.
 ### Atualização P0 — Delegação Granular MCP e Correção `offer-status` (06/12/2026, base `df46f348`)
 
 - **Permissões granulares para `ai_agent` (`/api/mcp/billing`):** `billing:trial:extend` (`<= 30d`), `billing:operation:release` (`<= 7d`), `billing:due_date:adjust` e `billing:regularize:preview` em `super_admin_rbac.py` e `super_admin_billing_v5.py`, mantendo `/api/super-admin/*` bloqueado para `ai_agent` (`403`) e exigindo `billing:manage` + `confirm_impact=True` para `emit_invoice`. Auditoria grava `mcp_admin:{sa_role}:{username}` e `reason` obrigatório.
-- **Correção de produção (`offer-status` HTTP 500):** `_build_contract_offer_status` e `dispatch_due_contract_reminders` passaram a usar `koma_internal.signup_delivery_status()` no PostgreSQL (pois `koma_app` não tem `SELECT` direto em `public.signup_notifications`).
-- **Pendências humanas:** (1) Token SMS oficial da pagadora Sandbox no workflow `436297625` para concluir `05.08`–`05.12` e `15.11`; (2) pagamento autorizado da fatura `pay_0_de5dqxrgnikuyk` do Forno 27; (3) envio/aceite autorizado do contrato do ID 6 e definição de `KOMA_SAAS_MANUAL_RELEASE_REQUIRED=true` caso exigido pelo diagnóstico comercial.
+- **Correção de produção (`offer-status` HTTP 500):** `_build_contract_offer_status` e `dispatch_due_contract_reminders` passaram a usar `koma_internal.signup_delivery_status()` e `koma_internal.list_contract_acceptances_for_admin()` no PostgreSQL (pois `koma_app` não tem `SELECT` direto em `public.signup_notifications` nem em `public.contract_acceptances`, corrigindo também lojas já aceitas como o ID 3).
+- **Diagnóstico de trial automático e endurecimento MCP (`feat/final-billing-homologation`):** `super_admin_homologation.py` passa a aprovar `KOMA_SAAS_MANUAL_RELEASE_REQUIRED=false` em `ENVIRONMENT=production` (fluxo canônico de trial automático de 7 dias pós-aceite/implantação essencial); `/api/mcp/billing` ganha `admin_get_billing_status` (somente leitura), separa prévia (`apply=False`) de mutações (`billing:asaas:sync`, `billing:invoice:reconcile` com `SuperAdminAuditLog`) e aplica teto acumulado em janela móvel de 30 dias (`<= 7d` liberação operacional e `<= 30d` extensão de trial para `ai_agent`).
+- **Pendências humanas e próximos passos:** (1) pagamento Pix real autorizado da fatura `pay_0_de5dqxrgnikuyk` (`R$ 99,90`, Forno 27, atualmente com liberação simulada até `11/12/2026`) e validação pós-webhook; (2) envio/aceite autorizado do contrato do ID 6; (3) conferência autenticada em produção de `/offer-status/3`, `/offer-status/6` e Diagnóstico SaaS na Central KÔMA; (4) prova live de falha de estorno Sandbox (`05.10`) se exigida, além dos itens secundários `BUG-D2`/`D3` e `BUG-B5`/`B6` e validação contábil B14 antes de ligar auto-billing.
+
+### Consolidação Swarm P0 (06/12/2026, base `origin/main` `08deba3c`, `#1750`–`#1758`)
+
+- **Checkpoints Sandbox recuperados (painel Asaas Sandbox):** fatura `23917076` (`pay_0_a7cwxmsscd2m0z`, `R$ 79,90`) integralmente estornada via parcial `R$ -5,00` (`#12182626`) + restante `R$ -74,90` (`#12224159`) -> saldo `/finance` `R$ 475,49`; fatura `23918140` (`pay_0_2zz5cr4kq1ksj0`, `R$ 79,90`) preservada `Recebida`.
+- **Correções de backend aplicadas (`fix/billing-swarm-p0-backend`):**
+  1. `super_admin_billing_v5.py`: parâmetros `snake_case` (`extend_free_days`, `billing_due_day`, `next_due_date`) no MCP para eliminar no-op silencioso (`BUG-F1`).
+  2. `direct_pix_billing.py`: `billing_summary` e `new_sales_allowed` respeitam `SaaSSubscription.grace_until` ativo em `past_due` sem quitar dívida e retomam bloqueio ao expirar (`BUG-F2`).
+  3. `saas_asaas_billing.py`: eventos atrasados `PAYMENT_REFUND_IN_PROGRESS`/`PAYMENT_REFUND_DENIED` após `invoice.status == "refunded"` são ignorados (`ignored/event_after_refund`, `BUG-C1`).
+  4. `direct_pix.py`: `contract_acceptance_pending` alinhado com `GET /api/subscription` após `owner-handoff` (`BUG-D1`).
+
+### Prova Produtiva Real (ID 15.21) e Fechamento Tempo Real (06–07/12/2026, base `origin/main` `edf2af68`)
+
+- **PRs integrados em `origin/main` até `edf2af68`:**
+  - `#1762` (`7915f81b`): correções P0 backend do swarm (`BUG-F1` snake_case MCP, `BUG-F2` `grace_until`, `BUG-C1` out-of-order pós-`refunded`, `BUG-D1` banner pós-`owner-handoff`) e documentação.
+  - `#1763` (`a6bef0cb`): resiliência UI do contrato pendente, guards de race/sync e segurança administrativa.
+  - `#1764` (`edf2af68`): broadcast WebSocket `billing_updated` após webhooks Asaas e mutações administrativas.
+- **Prova produtiva real concluída — ID `15.21` (Forno 27 / ID 3):**
+  - Fatura única `pay_0_de5dqxrgnikuyk` (`competência 2026-11`): bruto `R$ 99,90`, tarifa `R$ 0,79`, líquido `R$ 99,11`.
+  - Webhook `PAYMENT_RECEIVED` recebido e processado em produção em `06/12/2026 23h48min47s BRT` em `615ms`.
+  - Estado final conciliado: fatura `paid`/`RECEIVED`, assinatura `active`, próximo vencimento `28/12/2026`, `0` duplicidade.
+- **Sincronização automática em tempo real (em fechamento nesta rodada — não contar como integrado em `main` até merge):**
+  - Backend: refatoração transaction-safe via `manager.queue_committed_broadcast` (zero broadcast em rollback) generalizada para todas as transições de billing/contrato/trial, além de `BUG-D2` (agendamento de lembretes e cancelamento de `pending` ao aceitar) e `BUG-D3` (`EmailDeliveryReceipt` `sent` vs `delivered` em `offer-status`).
+  - Frontend: fallback sem WS (`ws_reconnect` + polling moderado apenas com fatura em aberto/aba visível), estado/botão pós-pagamento em `SubscriptionControl.tsx`, `BUG-B5` (botão recorrente Asaas informativo/desabilitado quando já vinculada) e `BUG-B6` (RBAC efetivo em `SuperAdminRestaurant360`/`SuperAdminContractInviteCard`).
+  - QA: homologação E2E multi-tela isolada (`<= 2s` WS / `<= 10s` fallback, isolamento cross-tenant e rollback sem publicação).
+- **Proteções e pendências preservadas (177 IDs):** **ID 6 (`Quentinha Caseira`) permanece protegido e intocado** (`Founders R$ 79,90`, dia `30`, `manual_pix`, `first_charge_eligible_at=2026-12-30`, `delinquency_block_enabled=false`; pendente de envio/aceite autorizado); seguem pendentes prova live Sandbox de falha de estorno (`05.10`), entrega live Sandbox->nuvem (se exigida) e validação fiscal/contábil B14 antes de habilitar cobrança automática irrestrita.

@@ -861,6 +861,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
           // Os listeners só consultam dados quando a respectiva tela está aberta.
           window.dispatchEvent(new Event('koma_team_updated'));
           window.dispatchEvent(new Event('koma_reports_updated'));
+          window.dispatchEvent(new CustomEvent('koma:billing-updated', { detail: { source: 'ws_reconnect' } }));
         }
       };
 
@@ -872,6 +873,9 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
 
           if (eventName === 'payment_intent_updated' || eventName === 'payment_updated') {
             window.dispatchEvent(new Event('koma_smartpos_updated'));
+          }
+          if (eventName === 'billing_updated' || eventName === 'saas_billing_updated') {
+            window.dispatchEvent(new CustomEvent('koma:billing-updated', { detail: data }));
           }
 
           if (

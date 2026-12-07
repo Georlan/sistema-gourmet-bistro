@@ -15,7 +15,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import or_, text
+from sqlalchemy import event, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -778,6 +778,13 @@ def _ensure_asaas_invoice_charge_locked(
                 event_type="PAYMENT_CONFIRMED" if ext_status == "CONFIRMED" else "PAYMENT_RECEIVED",
                 asaas=asaas,
             )
+            notify_saas_billing_realtime(
+                restaurant_id,
+                event_type="invoice_settled",
+                invoice_id=str(invoice.id),
+                status=str(invoice.status),
+                db=db,
+            )
             db.commit()
             return _charge_response_payload(
                 invoice=invoice,
@@ -804,6 +811,13 @@ def _ensure_asaas_invoice_charge_locked(
                 pix_qr=pix_qr,
             )
             invoice.payment_payload = response
+            notify_saas_billing_realtime(
+                restaurant_id,
+                event_type="invoice_emitted",
+                invoice_id=str(invoice.id),
+                status=str(invoice.status),
+                db=db,
+            )
             db.commit()
             return response
         if not allow_reissue:
@@ -901,6 +915,13 @@ def _ensure_asaas_invoice_charge_locked(
     if subscription.provider == "asaas" and not subscription.provider_customer_id:
         subscription.provider_customer_id = customer_id
     subscription.updated_at = now
+    notify_saas_billing_realtime(
+        restaurant_id,
+        event_type="invoice_reissued" if allow_reissue and (invoice.payment_attempt or 0) > 0 else "invoice_emitted",
+        invoice_id=str(invoice.id),
+        status=str(invoice.status),
+        db=db,
+    )
     db.commit()
     return response_payload
 
@@ -1123,6 +1144,112 @@ def _record_full_asaas_refund(
     return True
 
 
+_SAAS_BILLING_SA_AFTER_COMMIT_KEY = "saas_billing_super_admin_after_commit"
+_SAAS_BILLING_SA_SAVEPOINTS_KEY = "saas_billing_super_admin_savepoints"
+
+
+@event.listens_for(Session, "after_commit")
+def _flush_saas_billing_super_admin_after_commit(session: Session) -> None:
+    if session.in_nested_transaction():
+        return
+    pending = session.info.pop(_SAAS_BILLING_SA_AFTER_COMMIT_KEY, [])
+    if not pending:
+        return
+    try:
+        from ..websocket_manager import manager
+
+        for scope, reason in pending:
+            manager.broadcast_super_admin_sync(scope, reason=reason)
+    except Exception as exc:  # pragma: no cover - defensive realtime notification
+        logger.warning("SaaS billing super admin after-commit notify skipped: %s", type(exc).__name__)
+
+
+@event.listens_for(Session, "after_transaction_create")
+def _snapshot_saas_billing_super_admin_savepoint(session: Session, transaction) -> None:
+    if transaction.nested:
+        session.info.setdefault(_SAAS_BILLING_SA_SAVEPOINTS_KEY, {})[transaction] = list(
+            session.info.get(_SAAS_BILLING_SA_AFTER_COMMIT_KEY, [])
+        )
+
+
+@event.listens_for(Session, "after_rollback")
+def _discard_saas_billing_super_admin_on_rollback(session: Session) -> None:
+    nested = session.get_nested_transaction()
+    snapshots = session.info.get(_SAAS_BILLING_SA_SAVEPOINTS_KEY, {})
+    if nested in snapshots:
+        session.info[_SAAS_BILLING_SA_AFTER_COMMIT_KEY] = list(snapshots[nested])
+        return
+    session.info.pop(_SAAS_BILLING_SA_AFTER_COMMIT_KEY, None)
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _clean_saas_billing_super_admin_notifications(session: Session, transaction) -> None:
+    session.info.get(_SAAS_BILLING_SA_SAVEPOINTS_KEY, {}).pop(transaction, None)
+    if transaction.parent is None:
+        session.info.pop(_SAAS_BILLING_SA_AFTER_COMMIT_KEY, None)
+        session.info.pop(_SAAS_BILLING_SA_SAVEPOINTS_KEY, None)
+
+
+def _build_billing_realtime_payload(
+    *,
+    event_type: str,
+    invoice_id: str | None = None,
+    status: str | None = None,
+) -> dict[str, Any]:
+    """Monta payload mínimo e sanitizado (zero PII, CPF/CNPJ, e-mail ou QR Code)."""
+    safe_event_type = str(event_type or "billing_updated").strip()[:64]
+    safe_invoice_id = str(invoice_id).strip()[:64] if invoice_id else None
+    safe_status = str(status).strip()[:32] if status else None
+    return {
+        "event": "billing_updated",
+        "event_type": safe_event_type,
+        "invoice_id": safe_invoice_id,
+        "status": safe_status,
+    }
+
+
+def notify_saas_billing_realtime(
+    restaurant_id: int | None,
+    *,
+    event_type: str,
+    invoice_id: str | None = None,
+    status: str | None = None,
+    db: Session | None = None,
+) -> None:
+    """Agenda/dispara broadcast WebSocket para painel operacional e KÔMA Central.
+
+    Quando `db` é informado, enfileira via `manager.queue_committed_broadcast` e
+    hook `after_commit` (garantindo ZERO broadcast se ocorrer rollback).
+    Sem `db`, mantém fallback síncrono imediato via `broadcast_sync`.
+    """
+    try:
+        from ..websocket_manager import manager
+
+        valid_tenant = (
+            isinstance(restaurant_id, int)
+            and not isinstance(restaurant_id, bool)
+            and restaurant_id > 0
+        )
+        payload = _build_billing_realtime_payload(
+            event_type=event_type,
+            invoice_id=invoice_id,
+            status=status,
+        )
+        sa_reason = f"billing:{payload['event_type']}:{int(restaurant_id) if valid_tenant else 0}"
+
+        if db is not None and hasattr(db, "info"):
+            if valid_tenant:
+                manager.queue_committed_broadcast(db, payload, int(restaurant_id))
+            db.info.setdefault(_SAAS_BILLING_SA_AFTER_COMMIT_KEY, []).append(("billing", sa_reason))
+            return
+
+        if valid_tenant:
+            manager.broadcast_sync(payload, int(restaurant_id))
+        manager.broadcast_super_admin_sync("billing", reason=sa_reason)
+    except Exception as exc:  # pragma: no cover - defensive realtime notification
+        logger.warning("SaaS billing realtime notify skipped: %s", type(exc).__name__)
+
+
 def reconcile_asaas_invoice_status(
     db: Session,
     *,
@@ -1190,6 +1317,14 @@ def reconcile_asaas_invoice_status(
         changed = _record_full_asaas_refund(db, invoice, subscription, verified)
         if changed is None:
             raise HTTPException(409, "Detalhamento do estorno Asaas diverge do total da fatura.")
+        if changed:
+            notify_saas_billing_realtime(
+                int(invoice.restaurante_id),
+                event_type="invoice_refunded",
+                invoice_id=str(invoice.id),
+                status=str(invoice.status),
+                db=db,
+            )
         db.commit()
         return {"status": "refunded", "invoiceId": invoice.id, "providerStatus": verified_status, "reconciled": changed}
 
@@ -1211,6 +1346,13 @@ def reconcile_asaas_invoice_status(
             invoice.provider_status = "DELETED"
             invoice.status = "canceled"
             if reconciled:
+                notify_saas_billing_realtime(
+                    int(invoice.restaurante_id),
+                    event_type="invoice_canceled",
+                    invoice_id=str(invoice.id),
+                    status=str(invoice.status),
+                    db=db,
+                )
                 db.commit()
         return {
             "status": "canceled",
@@ -1232,6 +1374,14 @@ def reconcile_asaas_invoice_status(
         if verified.get("refunds"):
             reason = _record_partial_asaas_refund(db, invoice, verified)
             settled = settled or reason == "payment_partially_refunded"
+        if settled:
+            notify_saas_billing_realtime(
+                int(invoice.restaurante_id),
+                event_type="invoice_settled",
+                invoice_id=str(invoice.id),
+                status=str(invoice.status),
+                db=db,
+            )
         db.commit()
         return {
             "status": "approved",
@@ -1247,6 +1397,13 @@ def reconcile_asaas_invoice_status(
     if refresh_settled and invoice.status == "paid" and verified.get("refunds"):
         reason = _record_partial_asaas_refund(db, invoice, verified)
         if reason == "payment_partially_refunded":
+            notify_saas_billing_realtime(
+                int(invoice.restaurante_id),
+                event_type="invoice_partially_refunded",
+                invoice_id=str(invoice.id),
+                status=str(invoice.status),
+                db=db,
+            )
             db.commit()
             return {
                 "status": "approved", "invoiceId": invoice.id,
@@ -1257,6 +1414,13 @@ def reconcile_asaas_invoice_status(
     if invoice.status != "paid" and invoice.provider == "asaas":
         if invoice.provider_status != verified_status:
             invoice.provider_status = verified_status
+            notify_saas_billing_realtime(
+                int(invoice.restaurante_id),
+                event_type="invoice_overdue" if verified_status == "OVERDUE" else "invoice_status_updated",
+                invoice_id=str(invoice.id),
+                status=verified_status.lower(),
+                db=db,
+            )
             db.commit()
     return {
         "status": "overdue" if verified_status == "OVERDUE" else "pending",
@@ -1330,6 +1494,17 @@ def reconcile_asaas_payment_event(
         if invoice_id is not None:
             inbox.invoice_id = invoice_id
         inbox.processed_at = dt.datetime.now(dt.timezone.utc)
+        if restaurant_id is not None and (
+            status_val in {"processed", "disputed"}
+            or clean_event_type in {"PAYMENT_REFUND_IN_PROGRESS", "PAYMENT_REFUND_DENIED"}
+        ):
+            notify_saas_billing_realtime(
+                int(restaurant_id),
+                event_type=clean_event_type,
+                invoice_id=str(invoice_id) if invoice_id is not None else None,
+                status=status_val,
+                db=db,
+            )
         db.commit()
 
     if not payment_id:
@@ -1501,7 +1676,12 @@ def reconcile_asaas_payment_event(
 
         verified_status = str(verified.get("status") or "").upper()
         if invoice.status == "refunded" and clean_event_type in {
-            "PAYMENT_CONFIRMED", "PAYMENT_RECEIVED", "PAYMENT_OVERDUE", "PAYMENT_PARTIALLY_REFUNDED",
+            "PAYMENT_CONFIRMED",
+            "PAYMENT_RECEIVED",
+            "PAYMENT_OVERDUE",
+            "PAYMENT_PARTIALLY_REFUNDED",
+            "PAYMENT_REFUND_IN_PROGRESS",
+            "PAYMENT_REFUND_DENIED",
         }:
             _finish_event("ignored", "event_after_refund", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": False, "reason": "event_after_refund"}
@@ -1745,6 +1925,12 @@ def migrate_tenant_to_asaas(
             before_data=before,
             after_data=after,
         )
+    )
+    notify_saas_billing_realtime(
+        restaurant_id,
+        event_type="provider_migrated_asaas",
+        status=str(subscription.status),
+        db=db,
     )
     db.commit()
     return {
@@ -2232,6 +2418,13 @@ def reconcile_asaas_subscription_event(
         inbox.processing_status = status
         inbox.processing_reason = reason[:255]
         inbox.processed_at = dt.datetime.now(dt.timezone.utc)
+        if restaurant_id is not None and status == "processed":
+            notify_saas_billing_realtime(
+                int(restaurant_id),
+                event_type=clean_event_type,
+                status=status,
+                db=db,
+            )
         db.commit()
 
     verified: dict[str, Any] | None = None
@@ -2438,6 +2631,13 @@ def grant_temporary_operational_release(
                 "release_until": release_until.isoformat(),
             },
         )
+    )
+    notify_saas_billing_realtime(
+        restaurant_id,
+        event_type="temporary_release_granted",
+        invoice_id=str(invoice_id),
+        status=str(sub.status),
+        db=db,
     )
     db.commit()
     return {"granted": True, "releaseUntil": release_until.isoformat()}

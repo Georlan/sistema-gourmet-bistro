@@ -4,6 +4,8 @@ import datetime as dt
 import json
 import logging
 import os
+import re
+import time
 import uuid
 
 import httpx
@@ -22,6 +24,9 @@ _worker_wakeup_event: asyncio.Event | None = None
 _WORKER_MIN_IDLE_SECONDS = 30.0
 _WORKER_MAX_IDLE_SECONDS = 300.0
 _WORKER_ACTIVE_POLL_SECONDS = 2.0
+_CONTRACT_REMINDER_INTERVAL_SECONDS = 1800.0
+_CONTRACT_REMINDER_ID_RE = re.compile(r"^contract-offer-(\d+):contract-reminder-")
+_monotonic = time.monotonic
 
 
 def _signal_worker_wakeup() -> None:
@@ -379,6 +384,82 @@ def process_contract_offer_reminders(db, *, now: dt.datetime | None = None) -> d
     return {"queued24h": queued_24h, "queued72h": queued_72h}
 
 
+def cancel_pending_contract_offer_reminders(db, tenant_id: int) -> int:
+    """Cancela lembretes `contract-offer-{id}:contract-reminder-*` ainda `pending` após aceite contratual."""
+    prefix = f"contract-offer-{int(tenant_id)}:contract-reminder-"
+    update_values = {
+        "status": "canceled",
+        "last_error": "contract_accepted",
+        "payload_encrypted": "",
+        "claim_token": None,
+    }
+    if db.get_bind().dialect.name == "postgresql":
+        try:
+            with db.begin_nested():
+                updated = (
+                    db.query(SignupNotification)
+                    .filter(
+                        SignupNotification.id.like(f"{prefix}%"),
+                        SignupNotification.status == "pending",
+                    )
+                    .update(update_values, synchronize_session=False)
+                )
+            return int(updated or 0)
+        except Exception as exc:
+            logger.warning(
+                "Could not directly cancel pending contract reminders for tenant %s: %s",
+                tenant_id,
+                type(exc).__name__,
+            )
+            return 0
+
+    from sqlalchemy import inspect as sa_inspect
+
+    if not sa_inspect(db.get_bind()).has_table("signup_notifications"):
+        return 0
+    updated = (
+        db.query(SignupNotification)
+        .filter(
+            SignupNotification.id.like(f"{prefix}%"),
+            SignupNotification.status == "pending",
+        )
+        .update(update_values, synchronize_session=False)
+    )
+    return int(updated or 0)
+
+
+def _is_contract_already_accepted_for_reminder(notification_id: str) -> bool:
+    match = _CONTRACT_REMINDER_ID_RE.match(str(notification_id or ""))
+    if not match:
+        return False
+    tenant_id = int(match.group(1))
+    from ..contract_models import RestaurantContractAcceptance
+    from ..database import tenant_session_scope
+
+    try:
+        with SessionLocal() as db:
+            with tenant_session_scope(db, tenant_id):
+                return (
+                    db.query(RestaurantContractAcceptance.id)
+                    .filter(RestaurantContractAcceptance.restaurante_id == tenant_id)
+                    .first()
+                    is not None
+                )
+    except Exception:
+        return False
+
+
+def run_contract_offer_reminders_cycle(*, now: dt.datetime | None = None) -> dict[str, int]:
+    """Executa um ciclo isolado de enfileiramento de lembretes 24h/72h de ofertas pendentes."""
+    with SessionLocal() as db:
+        result = process_contract_offer_reminders(db, now=now)
+        if (result.get("queued24h") or 0) > 0 or (result.get("queued72h") or 0) > 0:
+            db.commit()
+        else:
+            db.rollback()
+        return result
+
+
 def enqueue_release_required(db, *, protocol, restaurant_name, plan, billing_cycle, payment_method_type):
     """Describe the selected billing method without claiming an upfront payment."""
     if payment_method_type == "pix":
@@ -539,18 +620,22 @@ def dispatch_batch():
     for row in rows:
         error = None
         email_id = None
-        try:
-            email_id = _deliver(json.loads(decrypt_field(row["payload_encrypted"])), row["id"])
-        except Exception as exc:
-            error = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
-            error = error[:100]
-        state = (
-            "sent"
-            if error is None
-            else "failed"
-            if row["attempts"] >= 12
-            else "pending"
-        )
+        if _is_contract_already_accepted_for_reminder(row["id"]):
+            state = "canceled"
+            error = "contract_accepted"
+        else:
+            try:
+                email_id = _deliver(json.loads(decrypt_field(row["payload_encrypted"])), row["id"])
+            except Exception as exc:
+                error = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
+                error = error[:100]
+            state = (
+                "sent"
+                if error is None
+                else "failed"
+                if row["attempts"] >= 12
+                else "pending"
+            )
         due = now + dt.timedelta(seconds=min(3600, 30 * 2 ** min(row["attempts"], 7)))
         with SessionLocal() as db:
             if email_id:
@@ -575,7 +660,7 @@ def dispatch_batch():
                         "last_error": error,
                         "next_attempt_at": due,
                         "claim_token": None,
-                        **({"payload_encrypted": ""} if state == "sent" else {}),
+                        **({"payload_encrypted": ""} if state in {"sent", "canceled"} else {}),
                     }
                 )
             db.commit()
@@ -588,6 +673,7 @@ async def run_worker():
     wakeup_event = asyncio.Event()
     _worker_wakeup_event = wakeup_event
     idle_seconds = _WORKER_MIN_IDLE_SECONDS
+    last_reminder_check: float | None = None
     try:
         try:
             from .event_acquisition import backfill_owner_notices
@@ -596,6 +682,16 @@ async def run_worker():
             logger.exception("Event lead notification reconciliation failed")
         while True:
             wakeup_event.clear()
+            monotonic_now = _monotonic()
+            if (
+                last_reminder_check is None
+                or (monotonic_now - last_reminder_check) >= _CONTRACT_REMINDER_INTERVAL_SECONDS
+            ):
+                last_reminder_check = monotonic_now
+                try:
+                    await asyncio.to_thread(run_contract_offer_reminders_cycle)
+                except Exception:
+                    logger.exception("Contract offer reminders cycle failed")
             processed = 0
             try:
                 processed = int(await asyncio.to_thread(dispatch_batch) or 0)
