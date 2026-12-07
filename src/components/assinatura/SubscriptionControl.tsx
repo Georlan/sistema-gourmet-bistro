@@ -109,7 +109,32 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   const token = accessToken || getOperatorAccessToken();
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [pendingOffer, setPendingOffer] = useState<PendingContractOffer | null>(null);
-  const [offerOpen, setOfferOpen] = useState(false);
+  const [offerOpen, setOfferOpen] = useState(() => {
+    try {
+      return window.sessionStorage.getItem('koma_open_contract_offer') === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    const openOffer = () => {
+      try {
+        window.sessionStorage.removeItem('koma_open_contract_offer');
+      } catch {
+        /* Ignore storage errors. */
+      }
+      setOfferOpen(true);
+    };
+    try {
+      if (window.sessionStorage.getItem('koma_open_contract_offer') === '1') {
+        openOffer();
+      }
+    } catch {
+      /* Ignore storage errors. */
+    }
+    window.addEventListener('koma:open-contract-offer', openOffer);
+    return () => window.removeEventListener('koma:open-contract-offer', openOffer);
+  }, []);
   const [accessPolicy, setAccessPolicy] = useState<AccessPolicy | null>(null);
   const [charge, setCharge] = useState<ChargePayload | null>(null);
   const [chargeBusy, setChargeBusy] = useState(false);
