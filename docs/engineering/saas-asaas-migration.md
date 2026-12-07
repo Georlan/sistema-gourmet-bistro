@@ -362,3 +362,19 @@ permanece pendente.
   2. `direct_pix_billing.py`: `billing_summary` e `new_sales_allowed` respeitam `SaaSSubscription.grace_until` ativo em `past_due` sem quitar dívida e retomam bloqueio ao expirar (`BUG-F2`).
   3. `saas_asaas_billing.py`: eventos atrasados `PAYMENT_REFUND_IN_PROGRESS`/`PAYMENT_REFUND_DENIED` após `invoice.status == "refunded"` são ignorados (`ignored/event_after_refund`, `BUG-C1`).
   4. `direct_pix.py`: `contract_acceptance_pending` alinhado com `GET /api/subscription` após `owner-handoff` (`BUG-D1`).
+
+### Prova Produtiva Real (ID 15.21) e Fechamento Tempo Real (06–07/12/2026, base `origin/main` `edf2af68`)
+
+- **PRs integrados em `origin/main` até `edf2af68`:**
+  - `#1762` (`7915f81b`): correções P0 backend do swarm (`BUG-F1` snake_case MCP, `BUG-F2` `grace_until`, `BUG-C1` out-of-order pós-`refunded`, `BUG-D1` banner pós-`owner-handoff`) e documentação.
+  - `#1763` (`a6bef0cb`): resiliência UI do contrato pendente, guards de race/sync e segurança administrativa.
+  - `#1764` (`edf2af68`): broadcast WebSocket `billing_updated` após webhooks Asaas e mutações administrativas.
+- **Prova produtiva real concluída — ID `15.21` (Forno 27 / ID 3):**
+  - Fatura única `pay_0_de5dqxrgnikuyk` (`competência 2026-11`): bruto `R$ 99,90`, tarifa `R$ 0,79`, líquido `R$ 99,11`.
+  - Webhook `PAYMENT_RECEIVED` recebido e processado em produção em `06/12/2026 23h48min47s BRT` em `615ms`.
+  - Estado final conciliado: fatura `paid`/`RECEIVED`, assinatura `active`, próximo vencimento `28/12/2026`, `0` duplicidade.
+- **Sincronização automática em tempo real (em fechamento nesta rodada — não contar como integrado em `main` até merge):**
+  - Backend: refatoração transaction-safe via `manager.queue_committed_broadcast` (zero broadcast em rollback) generalizada para todas as transições de billing/contrato/trial, além de `BUG-D2` (agendamento de lembretes e cancelamento de `pending` ao aceitar) e `BUG-D3` (`EmailDeliveryReceipt` `sent` vs `delivered` em `offer-status`).
+  - Frontend: fallback sem WS (`ws_reconnect` + polling moderado apenas com fatura em aberto/aba visível), estado/botão pós-pagamento em `SubscriptionControl.tsx`, `BUG-B5` (botão recorrente Asaas informativo/desabilitado quando já vinculada) e `BUG-B6` (RBAC efetivo em `SuperAdminRestaurant360`/`SuperAdminContractInviteCard`).
+  - QA: homologação E2E multi-tela isolada (`<= 2s` WS / `<= 10s` fallback, isolamento cross-tenant e rollback sem publicação).
+- **Proteções e pendências preservadas (177 IDs):** **ID 6 (`Quentinha Caseira`) permanece protegido e intocado** (`Founders R$ 79,90`, dia `30`, `manual_pix`, `first_charge_eligible_at=2026-12-30`, `delinquency_block_enabled=false`; pendente de envio/aceite autorizado); seguem pendentes prova live Sandbox de falha de estorno (`05.10`), entrega live Sandbox->nuvem (se exigida) e validação fiscal/contábil B14 antes de habilitar cobrança automática irrestrita.

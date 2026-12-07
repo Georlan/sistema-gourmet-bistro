@@ -428,8 +428,14 @@ def super_admin_reconcile_invoice(
                     after_data=result,
                 )
             )
+            notify_saas_billing_realtime(
+                restaurant_id,
+                event_type="admin_reconcile",
+                invoice_id=invoice_id,
+                status=str(result.get("status")) if isinstance(result, dict) and result.get("status") else None,
+                db=db,
+            )
             db.commit()
-            notify_saas_billing_realtime(restaurant_id, event_type="admin_reconcile", invoice_id=invoice_id)
             return result
 
 
@@ -966,6 +972,11 @@ def _execute_billing_mcp_rpc(payload: SuperAdminMcpRpcPayload, admin: dict) -> d
                         after_data={"grace_days": grace_days},
                     )
                 )
+                notify_saas_billing_realtime(
+                    tenant_id,
+                    event_type="mcp:admin_grant_operational_release",
+                    db=db,
+                )
                 db.commit()
             elif tool_name == "admin_adjust_due_date":
                 if not (has_full_manage or "billing:due_date:adjust" in perms):
@@ -1071,13 +1082,27 @@ def _execute_billing_mcp_rpc(payload: SuperAdminMcpRpcPayload, admin: dict) -> d
                                 after_data={"invoice_id": args.get("invoice_id"), "refresh_settled": bool(args.get("refresh_settled", False))},
                             )
                         )
+                        notify_saas_billing_realtime(
+                            tenant_id,
+                            event_type="mcp:admin_regularize_billing",
+                            invoice_id=str(args.get("invoice_id")) if args.get("invoice_id") else None,
+                            db=db,
+                        )
                         db.commit()
                 else:
                     raise HTTPException(422, f"Ação de regularização inválida: {action}")
             else:
                 raise HTTPException(404, f"Ferramenta MCP desconhecida: {tool_name}")
 
-    if tool_name == "admin_grant_operational_release" or (
+    already_queued_in_tx = (
+        tool_name == "admin_grant_operational_release"
+        or (
+            tool_name == "admin_regularize_billing"
+            and str(args.get("action") or "").strip().lower() == "reconcile"
+            and bool(args.get("apply", False))
+        )
+    )
+    if not already_queued_in_tx and (
         tool_name in {"admin_extend_trial", "admin_adjust_due_date", "admin_regularize_billing"}
         and (bool(args.get("apply", False)) or str(args.get("action") or "").strip().lower() == "emit_invoice")
     ):

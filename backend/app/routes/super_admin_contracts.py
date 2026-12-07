@@ -748,6 +748,16 @@ def activate_contract(
                             },
                         )
                     )
+                    from ..services.signup_notifications import cancel_pending_contract_offer_reminders
+                    from ..services.saas_asaas_billing import notify_saas_billing_realtime
+
+                    cancel_pending_contract_offer_reminders(db, requested_tid)
+                    notify_saas_billing_realtime(
+                        requested_tid,
+                        event_type="contract_linked",
+                        status="onboarding",
+                        db=db,
+                    )
                     db.commit()
                     latest = resolve_activation_acceptance(db, normalized) or acceptance
                     latest["billing_status"] = "ready" if contract_fixed_billing_required(db, normalized) else "not_required"
@@ -995,6 +1005,16 @@ def link_contract(
                     },
                 )
             )
+            from ..services.signup_notifications import cancel_pending_contract_offer_reminders
+            from ..services.saas_asaas_billing import notify_saas_billing_realtime
+
+            cancel_pending_contract_offer_reminders(db, tenant_id)
+            notify_saas_billing_realtime(
+                tenant_id,
+                event_type="contract_linked",
+                status="onboarding" if created_subscription else getattr(existing_subscription, "status", None),
+                db=db,
+            )
             db.commit()
 
         return {
@@ -1098,6 +1118,13 @@ def create_contract_invite(
                     },
                 )
             )
+            from ..services.saas_asaas_billing import notify_saas_billing_realtime
+
+            notify_saas_billing_realtime(
+                tenant_id,
+                event_type="contract_invite_created",
+                db=db,
+            )
             db.commit()
 
             if is_deliverable_email := (
@@ -1162,10 +1189,10 @@ def _is_postgresql_dialect(db) -> bool:
 
 def _build_contract_offer_status(db, tenant_id: int) -> dict:
     from types import SimpleNamespace
-    from sqlalchemy import text
+    from sqlalchemy import inspect as sa_inspect, text
     from ..models import Restaurante, Usuario
     from ..saas_billing_models import SaaSSubscription
-    from ..signup_models import SignupNotification
+    from ..signup_models import EmailDeliveryReceipt, SignupNotification
     from ..services.signup_notifications import is_deliverable_contract_email
 
     rest = db.query(Restaurante).filter(Restaurante.id == tenant_id).one_or_none()
@@ -1212,6 +1239,7 @@ def _build_contract_offer_status(db, tenant_id: int) -> dict:
         .order_by(ContractInvite.created_at.desc())
         .first()
     )
+    receipt_map: dict[str, tuple[str, datetime.datetime | None]] = {}
     if _is_postgresql_dialect(db):
         raw_rows = db.execute(text("SELECT id, status, attempts, last_error FROM koma_internal.signup_delivery_status()")).mappings().all()
         notices = [
@@ -1229,6 +1257,27 @@ def _build_contract_offer_status(db, tenant_id: int) -> dict:
                 or str(row["id"]).startswith(f"qa-owner-{tenant_id}-")
             )
         ][:10]
+        for row in raw_rows:
+            rid_str = str(row["id"])
+            if row.get("delivery_status"):
+                receipt_map[rid_str] = (str(row["delivery_status"]).strip().lower(), row.get("occurred_at"))
+        notice_ids = [n.id for n in notices]
+        if notice_ids:
+            try:
+                with db.begin_nested():
+                    receipts = (
+                        db.query(EmailDeliveryReceipt)
+                        .filter(EmailDeliveryReceipt.notification_id.in_(notice_ids))
+                        .all()
+                    )
+                    for receipt in receipts:
+                        if receipt.notification_id:
+                            receipt_map[str(receipt.notification_id)] = (
+                                str(receipt.status or "").strip().lower(),
+                                receipt.occurred_at,
+                            )
+            except Exception:
+                pass
     else:
         notices = (
             db.query(SignupNotification)
@@ -1241,16 +1290,51 @@ def _build_contract_offer_status(db, tenant_id: int) -> dict:
             .limit(10)
             .all()
         )
+        notice_ids = [n.id for n in notices]
+        if notice_ids and sa_inspect(db.get_bind()).has_table("email_delivery_receipts"):
+            receipts = (
+                db.query(EmailDeliveryReceipt)
+                .filter(EmailDeliveryReceipt.notification_id.in_(notice_ids))
+                .all()
+            )
+            for receipt in receipts:
+                if receipt.notification_id:
+                    receipt_map[str(receipt.notification_id)] = (
+                        str(receipt.status or "").strip().lower(),
+                        receipt.occurred_at,
+                    )
+
+    def _resolve_notice_delivery(notice) -> tuple[str | None, datetime.datetime | None]:
+        receipt_entry = receipt_map.get(notice.id)
+        if receipt_entry is not None and receipt_entry[0]:
+            r_status, r_at = receipt_entry
+            return r_status, (r_at if r_status == "delivered" else None)
+        if notice.status == "sent":
+            return "sent", None
+        if notice.status == "failed":
+            return "failed", None
+        if notice.status in {"pending", "sending"}:
+            return "queued", None
+        return str(notice.status), None
 
     latest_notice = notices[0] if notices else None
+    latest_delivery_status, latest_delivered_at = (
+        _resolve_notice_delivery(latest_notice) if latest_notice is not None else (None, None)
+    )
     sent_24h = any(":contract-reminder-24h:" in n.id and n.status in {"pending", "sending", "sent"} for n in notices)
     sent_72h = any(":contract-reminder-72h:" in n.id and n.status in {"pending", "sending", "sent"} for n in notices)
 
     if acceptance is not None:
         offer_status = "accepted"
-    elif latest_notice is not None and latest_notice.status == "failed":
+    elif (
+        latest_delivery_status in {"bounced", "complained", "failed", "suppressed"}
+        or (latest_notice is not None and latest_notice.status == "failed")
+    ):
         offer_status = "send_failed"
-    elif latest_notice is not None and latest_notice.status == "sent":
+    elif (
+        latest_delivery_status in {"delivered", "sent", "delivery_delayed"}
+        or (latest_notice is not None and latest_notice.status == "sent")
+    ):
         offer_status = "invite_sent"
     elif latest_notice is not None and latest_notice.status in {"pending", "sending"}:
         offer_status = "invite_queued"
@@ -1270,9 +1354,25 @@ def _build_contract_offer_status(db, tenant_id: int) -> dict:
     recipient_email = raw_email if is_deliverable_contract_email(raw_email) else None
     recipient_name = (getattr(sub, "payer_name", None) or getattr(admin_user, "nome", None) or "").strip() or None
 
+    history_items = []
+    for n in notices:
+        n_delivery_status, n_delivered_at = _resolve_notice_delivery(n)
+        history_items.append(
+            {
+                "id": n.id,
+                "status": n.status,
+                "deliveryStatus": n_delivery_status,
+                "createdAt": n.next_attempt_at.isoformat() if n.next_attempt_at else None,
+                "sentAt": n.next_attempt_at.isoformat() if n.status == "sent" and n.next_attempt_at else None,
+                "deliveredAt": n_delivered_at.isoformat() if n_delivered_at else None,
+                "lastError": n.last_error,
+            }
+        )
+
     return {
         "restaurantId": str(tenant_id),
         "offerStatus": offer_status,
+        "deliveryStatus": latest_delivery_status,
         "asaasSyncStatus": asaas_sync_status,
         "providerCustomerId": getattr(sub, "provider_customer_id", None) if sub else None,
         "recipientEmail": recipient_email,
@@ -1280,19 +1380,11 @@ def _build_contract_offer_status(db, tenant_id: int) -> dict:
         "protocol": acceptance.protocol if acceptance else None,
         "acceptedAt": acceptance.accepted_at.isoformat() if acceptance and acceptance.accepted_at else None,
         "lastSentAt": latest_notice.next_attempt_at.isoformat() if latest_notice and latest_notice.status == "sent" and latest_notice.next_attempt_at else None,
+        "lastDeliveredAt": latest_delivered_at.isoformat() if latest_delivered_at else None,
         "lastQueuedAt": latest_notice.next_attempt_at.isoformat() if latest_notice and latest_notice.next_attempt_at else None,
         "lastError": latest_notice.last_error if latest_notice else None,
         "reminders": {"sent24h": sent_24h, "sent72h": sent_72h},
-        "history": [
-            {
-                "id": n.id,
-                "status": n.status,
-                "createdAt": n.next_attempt_at.isoformat() if n.next_attempt_at else None,
-                "sentAt": n.next_attempt_at.isoformat() if n.status == "sent" and n.next_attempt_at else None,
-                "lastError": n.last_error,
-            }
-            for n in notices
-        ],
+        "history": history_items,
     }
 
 
@@ -1374,6 +1466,13 @@ def send_or_resend_contract_offer_route(
                     reason=payload.reason,
                     after_data={"email": email, "queued": queued, "suffix": suffix},
                 )
+            )
+            from ..services.saas_asaas_billing import notify_saas_billing_realtime
+
+            notify_saas_billing_realtime(
+                restaurant_id,
+                event_type="contract_offer_sent",
+                db=db,
             )
             db.commit()
             return _build_contract_offer_status(db, restaurant_id)

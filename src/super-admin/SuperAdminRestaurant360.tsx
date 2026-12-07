@@ -209,6 +209,7 @@ interface SuperAdminRestaurant360Props {
   tenant: Tenant;
   contracts: ContractInboxItem[];
   contractsAvailable: boolean;
+  operatorPermissions?: readonly string[] | null;
   onBack: () => void;
   onRefreshTenant: () => void;
   onEdit: (tenant: Tenant) => void;
@@ -218,6 +219,16 @@ interface SuperAdminRestaurant360Props {
   onOpenTeamControls: () => void;
   onOpenCatalogAssistance: () => void;
   onOpenContracts: () => void;
+}
+
+export function hasSuperAdminPermission(
+  permissions: readonly string[] | null | undefined,
+  required: string | readonly string[],
+): boolean {
+  if (permissions == null) return true;
+  if (permissions.includes("*")) return true;
+  const list = Array.isArray(required) ? required : [required];
+  return list.some(perm => permissions.includes(perm));
 }
 
 const sections: Array<{
@@ -300,6 +311,7 @@ export function SuperAdminRestaurant360({
   tenant,
   contracts,
   contractsAvailable,
+  operatorPermissions,
   onBack,
   onRefreshTenant,
   onEdit,
@@ -310,6 +322,7 @@ export function SuperAdminRestaurant360({
   onOpenCatalogAssistance,
   onOpenContracts,
 }: SuperAdminRestaurant360Props) {
+  const [fetchedPermissions, setFetchedPermissions] = useState<string[] | null>(null);
   const [section, setSection] = useState<SectionId>("summary");
   const [trial, setTrial] = useState<TrialRecord | null>(null);
   const [trialAvailable, setTrialAvailable] = useState(false);
@@ -434,6 +447,36 @@ export function SuperAdminRestaurant360({
       if (request === printRequest.current) setPrintStatusLoading(false);
     }
   }, [tenant.id]);
+
+  const effectivePermissions = operatorPermissions !== undefined ? operatorPermissions : fetchedPermissions;
+  const canViewBilling = hasSuperAdminPermission(effectivePermissions, ["billing:read", "billing:manage"]);
+  const canManageCapabilities = hasSuperAdminPermission(effectivePermissions, "capabilities:manage");
+  const canManageTrial = hasSuperAdminPermission(effectivePermissions, ["onboarding:manage", "billing:trial:extend", "billing:manage"]);
+  const canSuspendTenant = hasSuperAdminPermission(effectivePermissions, "tenants:suspend");
+  const canManageSupport = hasSuperAdminPermission(effectivePermissions, "support:manage");
+  const canManageTenants = hasSuperAdminPermission(effectivePermissions, "tenants:manage");
+  const canManageOnboarding = hasSuperAdminPermission(effectivePermissions, ["onboarding:manage", "billing:operation:release"]);
+  const canEditOperations = hasSuperAdminPermission(effectivePermissions, "onboarding:manage");
+  const canManageCommercial = hasSuperAdminPermission(effectivePermissions, "commercial:manage");
+  const canReissueActivationInvite = hasSuperAdminPermission(effectivePermissions, ["commercial:manage", "onboarding:manage", "tenants:manage"]);
+  const canResolveIncidents = hasSuperAdminPermission(effectivePermissions, ["incidents:resolve", "playbooks:execute"]);
+  const canCreateIssue = hasSuperAdminPermission(effectivePermissions, ["support:manage", "incidents:resolve", "platform:integrations:manage"]);
+
+  useEffect(() => {
+    if (operatorPermissions !== undefined) return;
+    const controller = new AbortController();
+    superAdminFetch("/api/super-admin/operators/me", { signal: controller.signal })
+      .then(async res => {
+        if (!res.ok || controller.signal.aborted) return;
+        const body = await res.json().catch(() => null);
+        if (controller.signal.aborted) return;
+        if (Array.isArray(body?.permissions)) {
+          setFetchedPermissions(body.permissions.filter((item: unknown): item is string => typeof item === "string"));
+        }
+      })
+      .catch(() => { /* Keep fallback when /operators/me is unavailable. */ });
+    return () => controller.abort();
+  }, [operatorPermissions]);
 
   const linkedContract = useMemo(
     () => contracts.find(item => item.linkedRestaurantId === tenant.id) || null,
@@ -588,7 +631,15 @@ export function SuperAdminRestaurant360({
         void loadData({ background: true });
       }
     };
+    const handleCentralSync = (event: Event) => {
+      const detail = (event as CustomEvent<{ scopes?: string[]; scope?: string }>).detail;
+      const scopes = Array.isArray(detail?.scopes) ? detail.scopes : detail?.scope ? [detail.scope] : ["all"];
+      if (scopes.some(s => s === "all" || s === "billing" || s === "tenants" || s === "incidents")) {
+        void loadData({ background: true });
+      }
+    };
     document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("koma:super-admin-sync", handleCentralSync);
     return () => {
       mainRequest.current += 1;
       issueRequest.current += 1;
@@ -599,6 +650,7 @@ export function SuperAdminRestaurant360({
       printAbort.current?.abort();
       analyticsAbort.current?.abort();
       document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("koma:super-admin-sync", handleCentralSync);
     };
   }, [tenant.id, loadData]);
 
@@ -1078,45 +1130,55 @@ export function SuperAdminRestaurant360({
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => setSubscriptionManagerOpen(true)}
-              className="sa-btn-primary text-xs"
-            >
-              <CreditCard className="h-4 w-4" aria-hidden="true" />
-              Plano & Cobrança
-            </button>
-            <button
-              type="button"
-              onClick={() => onBenefits(tenant)}
-              className="sa-btn-secondary text-xs"
-            >
-              Recursos e exceções
-            </button>
-            <button
-              type="button"
-              onClick={() => setTrialOpen(true)}
-              className="sa-btn-secondary text-xs"
-            >
-              <CalendarClock className="h-4 w-4" aria-hidden="true" />
-              Liberar dias
-            </button>
-            <button
-              type="button"
-              onClick={() => onStatus(tenant)}
-              className={suspended ? "sa-btn-secondary border-koma-success-border bg-koma-success-bg text-xs text-koma-success-text" : "sa-btn-danger text-xs"}
-            >
-              {suspended ? <Unlock className="h-4 w-4" aria-hidden="true" /> : <Lock className="h-4 w-4" aria-hidden="true" />}
-              {suspended ? "Reativar" : "Suspender"}
-            </button>
-            <button
-              type="button"
-              onClick={() => onSupport(tenant)}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-3 text-xs font-bold text-koma-warning-text"
-            >
-              <Headphones className="h-4 w-4" aria-hidden="true" />
-              Modo suporte
-            </button>
+            {canViewBilling && (
+              <button
+                type="button"
+                onClick={() => setSubscriptionManagerOpen(true)}
+                className="sa-btn-primary text-xs"
+              >
+                <CreditCard className="h-4 w-4" aria-hidden="true" />
+                Plano & Cobrança
+              </button>
+            )}
+            {canManageCapabilities && (
+              <button
+                type="button"
+                onClick={() => onBenefits(tenant)}
+                className="sa-btn-secondary text-xs"
+              >
+                Recursos e exceções
+              </button>
+            )}
+            {canManageTrial && (
+              <button
+                type="button"
+                onClick={() => setTrialOpen(true)}
+                className="sa-btn-secondary text-xs"
+              >
+                <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                Liberar dias
+              </button>
+            )}
+            {canSuspendTenant && (
+              <button
+                type="button"
+                onClick={() => onStatus(tenant)}
+                className={suspended ? "sa-btn-secondary border-koma-success-border bg-koma-success-bg text-xs text-koma-success-text" : "sa-btn-danger text-xs"}
+              >
+                {suspended ? <Unlock className="h-4 w-4" aria-hidden="true" /> : <Lock className="h-4 w-4" aria-hidden="true" />}
+                {suspended ? "Reativar" : "Suspender"}
+              </button>
+            )}
+            {canManageSupport && (
+              <button
+                type="button"
+                onClick={() => onSupport(tenant)}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-3 text-xs font-bold text-koma-warning-text"
+              >
+                <Headphones className="h-4 w-4" aria-hidden="true" />
+                Modo suporte
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -1128,14 +1190,16 @@ export function SuperAdminRestaurant360({
               <Link2 className="h-4 w-4" aria-hidden="true" />
               Links & Investigação
             </button>
-            <button
-              type="button"
-              onClick={() => onEdit(tenant)}
-              className="sa-btn-secondary text-xs"
-            >
-              <Pencil className="h-4 w-4" aria-hidden="true" />
-              Editar cadastro
-            </button>
+            {canManageTenants && (
+              <button
+                type="button"
+                onClick={() => onEdit(tenant)}
+                className="sa-btn-secondary text-xs"
+              >
+                <Pencil className="h-4 w-4" aria-hidden="true" />
+                Editar cadastro
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void refreshAll()}
@@ -1323,6 +1387,7 @@ export function SuperAdminRestaurant360({
                 </div>
               </div>
 
+              {canManageSupport && (
               <div className="flex flex-wrap gap-2 shrink-0">
                 <button
                   type="button"
@@ -1345,6 +1410,7 @@ export function SuperAdminRestaurant360({
                   <Layers className="h-3.5 w-3.5" /> Abrir cardápio
                 </button>
               </div>
+              )}
             </div>
           </div>
 
@@ -1449,6 +1515,8 @@ export function SuperAdminRestaurant360({
             tenantPlan={tenant.plan}
             configurationComplete={Boolean(release?.readiness?.configurationComplete)}
             hasLinkedContract={Boolean(linkedContract)}
+            canManageCommercial={canManageCommercial}
+            operatorPermissions={effectivePermissions}
             ctaLabel="Gerar link único de aceite"
             onGenerateInvite={handleGenerateContractInvite}
           />
@@ -1458,7 +1526,9 @@ export function SuperAdminRestaurant360({
                 <h3 className="text-base font-bold text-koma-foreground">Cockpit de implantação</h3>
                 <p className="mt-1 text-xs text-koma-muted">Estados e blockers vêm das projeções canônicas do backend; a ficha apenas organiza a evidência operacional.</p>
               </div>
-              <button type="button" onClick={() => setReleaseOpen(true)} className="rounded-lg bg-[#00b894] px-3 py-2 text-xs font-black text-black">Revisar e liberar</button>
+              {canManageOnboarding && (
+                <button type="button" onClick={() => setReleaseOpen(true)} className="rounded-lg bg-[#00b894] px-3 py-2 text-xs font-black text-black">Revisar e liberar</button>
+              )}
             </div>
 
             {release ? (
@@ -1479,17 +1549,17 @@ export function SuperAdminRestaurant360({
                         <p><strong>Próximo passo:</strong> {item.nextStep}</p>
                       </div>
                       <div className="mt-3 flex flex-wrap gap-2">
-                      {item.key === "operations" && (
+                      {item.key === "operations" && canEditOperations && (
                         <button type="button" onClick={openOperationsEditor} className="rounded-lg border border-current/30 px-3 py-1.5 text-[10px] font-black">
                           Corrigir modalidades
                         </button>
                       )}
-                      {item.key === "operation-profile" && (
+                      {item.key === "operation-profile" && canManageTenants && (
                         <button type="button" onClick={() => onEdit(tenant)} className="rounded-lg border border-current/30 px-3 py-1.5 text-[10px] font-black">
                           Corrigir tipo
                         </button>
                       )}
-                      {item.key === "access" && (
+                      {item.key === "access" && canManageTenants && (
                         <button type="button" onClick={onOpenTeamControls} className="rounded-lg border border-current/30 px-3 py-1.5 text-[10px] font-black">
                           Gerenciar acessos
                         </button>
@@ -1504,7 +1574,7 @@ export function SuperAdminRestaurant360({
                           Abrir fila de cardápios
                         </button>
                       )}
-                      {supportTargetForCockpit(item.key) && (
+                      {canManageSupport && supportTargetForCockpit(item.key) && (
                         <button
                           type="button"
                           onClick={() => {
@@ -1612,8 +1682,12 @@ export function SuperAdminRestaurant360({
               <div className="flex items-start justify-between gap-3">
                 <div><h3 className="flex items-center gap-2 text-sm font-bold text-koma-foreground"><CalendarClock className="h-4 w-4 text-violet-300" /> Período grátis</h3><p className="mt-1 text-xs text-koma-muted">Só começa após a liberação comercial; é separado de suspensão, cobrança SaaS e Mercado Pago.</p></div>
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => setTrialOpen(true)} className="rounded-lg border border-violet-800/60 bg-violet-950/30 px-3 py-2 text-xs font-bold text-violet-200">Gerenciar trial</button>
-                  <button type="button" onClick={() => setSubscriptionManagerOpen(true)} className="rounded-lg border border-emerald-700/60 bg-emerald-950/30 px-3 py-2 text-xs font-bold text-emerald-200">Gerenciar assinatura</button>
+                  {canManageTrial && (
+                    <button type="button" onClick={() => setTrialOpen(true)} className="rounded-lg border border-violet-800/60 bg-violet-950/30 px-3 py-2 text-xs font-bold text-violet-200">Gerenciar trial</button>
+                  )}
+                  {canViewBilling && (
+                    <button type="button" onClick={() => setSubscriptionManagerOpen(true)} className="rounded-lg border border-emerald-700/60 bg-emerald-950/30 px-3 py-2 text-xs font-bold text-emerald-200">Gerenciar assinatura</button>
+                  )}
                 </div>
               </div>
               <div className="mt-4 rounded-xl border border-zinc-800 bg-koma-page p-4">
@@ -1645,20 +1719,24 @@ export function SuperAdminRestaurant360({
               <p className="mt-1 text-[11px] text-koma-subtle">Referência atual; não substitui o aceite congelado.</p>
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setSubscriptionManagerOpen(true)}
-                className="sa-btn-primary text-xs"
-              >
-                Gerenciar plano e cobrança
-              </button>
-              <button
-                type="button"
-                onClick={() => onBenefits(tenant)}
-                className="sa-btn-secondary text-xs"
-              >
-                Gerenciar recursos fora do plano
-              </button>
+              {canViewBilling && (
+                <button
+                  type="button"
+                  onClick={() => setSubscriptionManagerOpen(true)}
+                  className="sa-btn-primary text-xs"
+                >
+                  Gerenciar plano e cobrança
+                </button>
+              )}
+              {canManageCapabilities && (
+                <button
+                  type="button"
+                  onClick={() => onBenefits(tenant)}
+                  className="sa-btn-secondary text-xs"
+                >
+                  Gerenciar recursos fora do plano
+                </button>
+              )}
             </div>
           </div>
 
@@ -1714,12 +1792,14 @@ export function SuperAdminRestaurant360({
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-800 p-4">
               <div><h3 className="text-sm font-bold text-koma-foreground">Equipe do restaurante</h3><p className="mt-1 text-[11px] text-koma-muted">A ficha mostra somente a equipe deste tenant; o controle auditável existente continua disponível sem expor credenciais.</p></div>
               <div className="flex flex-wrap gap-2">
-                {linkedContract && access?.users.some(user => user.role === "admin" && user.status === "pendente_ativacao") && (
+                {canReissueActivationInvite && linkedContract && access?.users.some(user => user.role === "admin" && user.status === "pendente_ativacao") && (
                   <button type="button" onClick={() => void reissueActivationInvite()} disabled={inviteBusy} className="rounded-lg border border-amber-800/60 bg-amber-950/20 px-3 py-2 text-xs font-bold text-amber-300 disabled:opacity-50">
                     {inviteBusy ? "Reemitindo…" : "Reemitir convite inicial"}
                   </button>
                 )}
-                <button type="button" onClick={onOpenTeamControls} className="rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-koma-secondary">Gerenciar acessos</button>
+                {canManageTenants && (
+                  <button type="button" onClick={onOpenTeamControls} className="rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-koma-secondary">Gerenciar acessos</button>
+                )}
               </div>
             </div>
             {inviteNotice && <div className="border-b border-emerald-900/40 bg-emerald-950/20 px-4 py-3 text-xs text-emerald-300">{inviteNotice}</div>}
@@ -1801,9 +1881,15 @@ export function SuperAdminRestaurant360({
           <div className="rounded-xl border border-zinc-800 bg-koma-card p-5">
             <h3 className="text-sm font-bold text-koma-foreground">Ações operacionais</h3>
             <div className="mt-4 grid gap-2">
-              <button type="button" onClick={openOperationsEditor} className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#00b894]/50 bg-emerald-950/20 px-3 py-2 text-xs font-bold text-emerald-300"><Wrench className="h-4 w-4" /> Corrigir modalidades</button>
-              <button type="button" onClick={() => onSupport(tenant)} className="inline-flex items-center justify-center gap-2 rounded-lg border border-amber-800/60 bg-amber-950/20 px-3 py-2 text-xs font-bold text-amber-300"><Headphones className="h-4 w-4" /> Modo suporte</button>
-              <button type="button" onClick={() => onEdit(tenant)} className="inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-koma-secondary"><Pencil className="h-4 w-4" /> Editar cadastro e operação</button>
+              {canEditOperations && (
+                <button type="button" onClick={openOperationsEditor} className="inline-flex items-center justify-center gap-2 rounded-lg border border-[#00b894]/50 bg-emerald-950/20 px-3 py-2 text-xs font-bold text-emerald-300"><Wrench className="h-4 w-4" /> Corrigir modalidades</button>
+              )}
+              {canManageSupport && (
+                <button type="button" onClick={() => onSupport(tenant)} className="inline-flex items-center justify-center gap-2 rounded-lg border border-amber-800/60 bg-amber-950/20 px-3 py-2 text-xs font-bold text-amber-300"><Headphones className="h-4 w-4" /> Modo suporte</button>
+              )}
+              {canManageTenants && (
+                <button type="button" onClick={() => onEdit(tenant)} className="inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-koma-secondary"><Pencil className="h-4 w-4" /> Editar cadastro e operação</button>
+              )}
               {tenant.subdomain && <a href={"https://" + tenant.subdomain + ".komafood.com.br/"} target="_blank" rel="noopener noreferrer" className="inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-700 px-3 py-2 text-xs font-bold text-koma-secondary"><ExternalLink className="h-4 w-4" /> Abrir cardápio público</a>}
             </div>
           </div>
@@ -1837,14 +1923,16 @@ export function SuperAdminRestaurant360({
                   <RefreshCw className={`h-3 w-3 ${issuesSyncing || printStatusLoading ? "animate-spin text-[#00b894]" : ""}`} />
                   Sincronizar
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setCreateIssueOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#00b894] px-3 py-1.5 text-xs font-black text-black hover:bg-[#00a383] cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Criar issue no Linear
-                </button>
+                {canCreateIssue && (
+                  <button
+                    type="button"
+                    onClick={() => setCreateIssueOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#00b894] px-3 py-1.5 text-xs font-black text-black hover:bg-[#00a383] cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Criar issue no Linear
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1985,6 +2073,7 @@ export function SuperAdminRestaurant360({
                   </div>
                 </div>
 
+                {canManageSupport && (
                 <div className="mt-3 pt-2">
                   <button
                     type="button"
@@ -2001,6 +2090,7 @@ export function SuperAdminRestaurant360({
                     <span>Diagnosticar no Modo Suporte</span>
                   </button>
                 </div>
+                )}
               </div>
 
               {/* Backlog do Restaurante no Linear */}
@@ -2116,7 +2206,7 @@ export function SuperAdminRestaurant360({
                     <strong className="text-koma-foreground">Próximo passo</strong>
                     <p className="mt-1 text-koma-muted">{item.recommended_action}</p>
                     {item.last_seen_at && <p className="mt-1 text-[10px] text-koma-subtle">Último sinal: {formatDate(item.last_seen_at)}</p>}
-                    {item.action_available && item.action_type && item.action_target_id && (
+                    {canResolveIncidents && item.action_available && item.action_type && item.action_target_id && (
                       <button
                         type="button"
                         onClick={() => {

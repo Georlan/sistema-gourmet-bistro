@@ -1160,7 +1160,12 @@ def accept_contract_invite(
                 )
             )
 
-            from ..services.signup_notifications import enqueue_acceptance
+            from ..services.signup_notifications import (
+                cancel_pending_contract_offer_reminders,
+                enqueue_acceptance,
+            )
+            from ..services.saas_asaas_billing import notify_saas_billing_realtime
+            cancel_pending_contract_offer_reminders(db, tenant_id)
             enqueue_acceptance(
                 db,
                 protocol=protocol,
@@ -1168,6 +1173,12 @@ def accept_contract_invite(
                 representative_name=representative_name,
                 email=email,
                 phone=phone,
+            )
+            notify_saas_billing_realtime(
+                tenant_id,
+                event_type="contract_accepted",
+                status=str(subscription_status),
+                db=db,
             )
             db.commit()
             clear_operational_qa_cache(db, tenant_id)
@@ -1405,7 +1416,14 @@ def accept_contract_self_service_for_preparation_tenant(
             )
         )
 
-        from ..services.signup_notifications import enqueue_acceptance, enqueue_release_required, enqueue_trial_started
+        from ..services.signup_notifications import (
+            cancel_pending_contract_offer_reminders,
+            enqueue_acceptance,
+            enqueue_release_required,
+            enqueue_trial_started,
+        )
+        from ..services.saas_asaas_billing import notify_saas_billing_realtime
+        cancel_pending_contract_offer_reminders(db, tenant_id)
         enqueue_acceptance(
             db,
             protocol=protocol,
@@ -1413,6 +1431,12 @@ def accept_contract_self_service_for_preparation_tenant(
             representative_name=representative_name,
             email=email,
             phone=phone,
+        )
+        notify_saas_billing_realtime(
+            tenant_id,
+            event_type="contract_accepted",
+            status=str(subscription_status),
+            db=db,
         )
         db.commit()
         clear_operational_qa_cache(db, tenant_id)

@@ -55,6 +55,7 @@ type Subscription = {
   isFounder?: boolean;
   hasPayerTaxId?: boolean;
   priceConflict?: string | null;
+  paymentState?: string | null;
   currentInvoice?: CurrentInvoice | null;
 };
 
@@ -105,6 +106,67 @@ const brtIsoDay = (day?: string | null) => {
   const [y, m, d] = day.split('-');
   return y && m && d ? `${d}/${m}/${y}` : day;
 };
+
+export const PENDING_BILLING_POLL_INTERVAL_MS = 8000;
+
+export function shouldPollPendingBilling(
+  subscription: Pick<Subscription, 'status' | 'paymentState' | 'currentInvoice'> | null | undefined,
+  charge: Pick<ChargePayload, 'status'> | null | undefined,
+): boolean {
+  if (subscription?.status === 'canceled') return false;
+  if (charge?.status === 'approved') return false;
+  const hasOpenInvoice = subscription?.currentInvoice?.status === 'open';
+  const hasPendingPaymentState = subscription?.paymentState === 'pending';
+  const hasPendingLocalCharge = Boolean(charge && charge.status !== 'approved' && charge.status !== 'not_due');
+  return hasOpenInvoice || hasPendingPaymentState || hasPendingLocalCharge;
+}
+
+export type SubscriptionPrimaryAction =
+  | { kind: 'pay_or_view' }
+  | { kind: 'view_receipt'; url: string }
+  | { kind: 'next_billing_info'; nextDateLabel: string };
+
+export function resolveSubscriptionPrimaryAction(
+  subscription: Pick<Subscription, 'status' | 'paymentState' | 'currentInvoice' | 'nextDueAt' | 'paidUntil'> | null | undefined,
+  charge: Pick<ChargePayload, 'status' | 'hostedInvoiceUrl' | 'ticketUrl'> | null | undefined,
+  isRestricted = false,
+): SubscriptionPrimaryAction {
+  const invoiceStatus = subscription?.currentInvoice?.status ?? null;
+  const paymentState = subscription?.paymentState ?? null;
+  const hasOpenOrOverdueInvoice =
+    invoiceStatus === 'open' || invoiceStatus === 'overdue' || invoiceStatus === 'past_due';
+  const hasPendingOrOverdueState =
+    paymentState === 'pending' || paymentState === 'overdue';
+  const hasPendingLocalCharge = Boolean(
+    charge && charge.status !== 'approved' && charge.status !== 'not_due',
+  );
+  const isPaidUp =
+    subscription?.status === 'active'
+    && !isRestricted
+    && !hasOpenOrOverdueInvoice
+    && !hasPendingOrOverdueState
+    && !hasPendingLocalCharge;
+
+  if (!isPaidUp) {
+    return { kind: 'pay_or_view' };
+  }
+
+  const receiptUrl =
+    charge?.hostedInvoiceUrl || charge?.ticketUrl || subscription?.currentInvoice?.hostedInvoiceUrl || '';
+  if (receiptUrl) {
+    return { kind: 'view_receipt', url: receiptUrl };
+  }
+
+  const nextDate = subscription?.nextDueAt
+    ? brtDate(subscription.nextDueAt)
+    : subscription?.paidUntil
+      ? brtDate(subscription.paidUntil)
+      : '';
+  return {
+    kind: 'next_billing_info',
+    nextDateLabel: nextDate ? `Próxima cobrança: ${nextDate}` : 'Próxima cobrança em dia',
+  };
+}
 
 export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   const token = accessToken || getOperatorAccessToken();
@@ -159,6 +221,8 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   const statusInFlightRef = useRef(false);
   const cancelInFlightRef = useRef(false);
   const selfDispatchRef = useRef(false);
+  const pollInFlightRef = useRef(false);
+  const wasPendingBillingRef = useRef(false);
 
   const emitBillingUpdated = useCallback(() => {
     selfDispatchRef.current = true;
@@ -168,7 +232,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
     }, 0);
   }, []);
 
-  const loadSubscription = useCallback(async (options?: { background?: boolean }) => {
+  const loadSubscription = useCallback(async (options?: { background?: boolean; silent?: boolean }) => {
     if (!token) {
       setInitialLoading(false);
       return;
@@ -178,7 +242,9 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
     loadAbortRef.current = controller;
     const seq = ++loadSeqRef.current;
 
-    if (hasLoadedRef.current || options?.background) {
+    if (options?.silent) {
+      // Background polling keeps UI steady without flickering the refreshing badge.
+    } else if (hasLoadedRef.current || options?.background) {
       setRefreshing(true);
     } else {
       setInitialLoading(true);
@@ -202,7 +268,26 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
       if (subResult.status === 'fulfilled' && subResult.value.ok) {
         const data = await subResult.value.json();
         if (seq !== loadSeqRef.current || controller.signal.aborted) return;
-        setSubscription((data?.subscription as Subscription | null) ?? null);
+        const nextSub = (data?.subscription as Subscription | null) ?? null;
+        setSubscription(nextSub);
+        if (nextSub?.currentInvoice?.status === 'paid') {
+          setCharge(prev => (
+            prev && prev.status !== 'approved'
+              ? {
+                  ...prev,
+                  status: 'approved',
+                  paidAt: nextSub.currentInvoice?.paidAt ?? prev.paidAt,
+                  paidUntil: nextSub.paidUntil ?? prev.paidUntil,
+                  hostedInvoiceUrl: nextSub.currentInvoice?.hostedInvoiceUrl ?? prev.hostedInvoiceUrl,
+                }
+              : prev
+          ));
+        }
+        const nowPending = shouldPollPendingBilling(nextSub, null);
+        if (wasPendingBillingRef.current && !nowPending && nextSub?.status === 'active') {
+          emitBillingUpdated();
+        }
+        wasPendingBillingRef.current = nowPending;
         const offer = (data?.pendingContractOffer as PendingContractOffer | null) ?? null;
         setPendingOffer(offer);
         setLoadError('');
@@ -210,7 +295,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         subOk = true;
       } else if (!hasLoadedRef.current) {
         setLoadError('Não foi possível consultar os dados da assinatura no momento.');
-      } else {
+      } else if (!options?.silent) {
         setErrorMsg('Não foi possível atualizar os dados agora. Mantendo último estado confirmado.');
       }
 
@@ -234,7 +319,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         setRefreshing(false);
       }
     }
-  }, [token]);
+  }, [token, emitBillingUpdated]);
 
   // Nunca criar cobrança automaticamente ao montar a aba.
   useEffect(() => {
@@ -259,43 +344,67 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
     };
   }, [loadSubscription]);
 
+  const shouldPollPending = Boolean(token && shouldPollPendingBilling(subscription, charge));
+
   useEffect(() => {
-    if (!token || !charge || charge.status === 'approved' || charge.status === 'not_due') return;
-    if (!charge.qrCode && !charge.invoiceId) return;
+    if (!token || !shouldPollPending) return;
     let active = true;
     let pollController: AbortController | null = null;
     const pollStatus = async () => {
-      if (!active || document.hidden) return;
+      if (!active || document.hidden || pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
       pollController?.abort();
       pollController = new AbortController();
       try {
-        const invoiceParam = charge.invoiceId || subscription?.currentInvoice?.id;
-        const query = invoiceParam ? `?invoice_id=${encodeURIComponent(invoiceParam)}` : '';
-        const response = await fetch(`${API_BASE_URL}/api/subscription/asaas/status${query}`, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: pollController.signal,
-        });
-        if (!response.ok || !active || pollController.signal.aborted) return;
-        const data = await response.json().catch(() => null);
-        if (data?.status === 'approved' && active) {
-          setCharge(prev => (prev ? { ...prev, ...data, status: 'approved' } : data));
-          setNotice('Pagamento confirmado! As permissões e o novo ciclo já estão ativos.');
-          await loadSubscription({ background: true });
-          emitBillingUpdated();
+        const invoiceParam = charge?.invoiceId || subscription?.currentInvoice?.id;
+        const shouldCheckAsaasStatus = Boolean(
+          invoiceParam && (subscription?.provider === 'asaas' || subscription?.currentInvoice?.provider === 'asaas' || charge?.invoiceId),
+        );
+        if (shouldCheckAsaasStatus) {
+          const query = `?invoice_id=${encodeURIComponent(invoiceParam!)}`;
+          const response = await fetch(`${API_BASE_URL}/api/subscription/asaas/status${query}`, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: pollController.signal,
+          });
+          if (response.ok && active && !pollController.signal.aborted) {
+            const data = await response.json().catch(() => null);
+            if (data?.status === 'approved' && active) {
+              setCharge(prev => (prev ? { ...prev, ...data, status: 'approved' } : prev));
+              setNotice('Pagamento confirmado! As permissões e o novo ciclo já estão ativos.');
+              await loadSubscription({ background: true, silent: true });
+              emitBillingUpdated();
+              return;
+            }
+          }
+        }
+        if (active && !pollController.signal.aborted) {
+          await loadSubscription({ background: true, silent: true });
         }
       } catch {
         /* ignore transient polling errors */
+      } finally {
+        pollInFlightRef.current = false;
       }
     };
     const timer = window.setInterval(() => {
       void pollStatus();
-    }, 10000);
+    }, PENDING_BILLING_POLL_INTERVAL_MS);
     return () => {
       active = false;
+      pollInFlightRef.current = false;
       pollController?.abort();
       window.clearInterval(timer);
     };
-  }, [token, charge?.invoiceId, charge?.qrCode, charge?.status, subscription?.currentInvoice?.id, loadSubscription, emitBillingUpdated]);
+  }, [
+    token,
+    shouldPollPending,
+    charge?.invoiceId,
+    subscription?.provider,
+    subscription?.currentInvoice?.id,
+    subscription?.currentInvoice?.provider,
+    loadSubscription,
+    emitBillingUpdated,
+  ]);
 
   const requestCharge = async (allowEarly = true) => {
     if (!token || chargeInFlightRef.current) return;
@@ -456,6 +565,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   const isRestricted = Boolean(accessPolicy?.delinquency?.restricted);
   const currentInv = subscription?.currentInvoice;
   const hostedUrl = charge?.hostedInvoiceUrl || charge?.ticketUrl || currentInv?.hostedInvoiceUrl;
+  const primaryAction = resolveSubscriptionPrimaryAction(subscription, charge, isRestricted);
 
   return (
     <section
@@ -564,15 +674,39 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
 
         {!isCanceled && !setupPending && !subscription.priceConflict && (
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={chargeBusy}
-              onClick={() => void requestCharge(true)}
-              className="min-h-11 rounded-xl koma-btn-success px-4 text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
-            >
-              {chargeBusy ? 'Gerando cobrança…' : 'Ver ou pagar cobrança'}
-            </button>
-            {(charge?.invoiceId || currentInv?.provider === 'asaas') && currentInv?.status !== 'paid' && (
+            {primaryAction.kind === 'pay_or_view' ? (
+              <button
+                type="button"
+                disabled={chargeBusy}
+                onClick={() => void requestCharge(true)}
+                data-testid="subscription-pay-or-view-btn"
+                className="min-h-11 rounded-xl koma-btn-success px-4 text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
+              >
+                {chargeBusy ? 'Gerando cobrança…' : 'Ver ou pagar cobrança'}
+              </button>
+            ) : primaryAction.kind === 'view_receipt' ? (
+              <a
+                href={primaryAction.url}
+                target="_blank"
+                rel="noreferrer"
+                data-testid="subscription-view-receipt"
+                className="min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Ver comprovante
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            ) : (
+              <span
+                role="status"
+                data-testid="subscription-next-billing-info"
+                className="min-h-11 inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                {primaryAction.nextDateLabel}
+              </span>
+            )}
+            {primaryAction.kind === 'pay_or_view' && (charge?.invoiceId || currentInv?.provider === 'asaas') && currentInv?.status !== 'paid' && (
               <button
                 type="button"
                 disabled={statusBusy}
