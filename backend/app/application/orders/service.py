@@ -1468,6 +1468,15 @@ class OrderApplicationService:
             fulfillment=fulfillment,
         )
 
+        if cmd.courier_id is not None and not db.info.get("order_outbox_external_origin"):
+            from ...services.courier_order_projection import load_external_order_sources
+
+            ext_info = load_external_order_sources(db, cmd.restaurant_id, [comanda.id]).get(comanda.id)
+            if ext_info and ext_info.get("delivered_by") == "marketplace":
+                raise OrderValidationError(
+                    "Entrega operada pelo parceiro externo não aceita vínculo de entregador local."
+                )
+
         if lancamento and lancamento.status in ("pendente", "producao"):
             lancamento.status = "pronto"
 

@@ -171,8 +171,13 @@ def _normalize_slug(value: str) -> str:
 
 
 def _require_reference_merchant(ref: ExternalOrderReference, merchant_id: str) -> None:
+    expected = str(merchant_id).strip()
+    if ref.merchant_id is not None:
+        if str(ref.merchant_id).strip() != expected:
+            raise UnauthorizedMarketplaceMerchantError("A referência externa não tem vínculo verificado com este merchant.")
+        return
     metadata = ref.raw_payload if isinstance(ref.raw_payload, dict) else {}
-    if metadata.get("merchant_id") != str(merchant_id).strip():
+    if str(metadata.get("merchant_id") or "").strip() != expected:
         raise UnauthorizedMarketplaceMerchantError("A referência externa não tem vínculo verificado com este merchant.")
 
 
