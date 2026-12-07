@@ -247,6 +247,10 @@ test('an offline remembered Android offers reinstall without mistaking old data 
   await expect(mobile.getByText(/confirme a loja Loja de teste/)).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('koma_print_mobile_agent_id:42'))).toBe(oldId);
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('synthetic_code_');
+  // Refreshing without opening the intent simulates an abandoned handoff.
+  await page.reload();
+  await expect(mobile.getByRole('button', { name: 'Conectar à loja no KÔMA Print', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('koma_print_mobile_agent_id:42'))).toBe(oldId);
   await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
     ...monitor, restaurante_id: 42, agents: [
       { ...agent(oldId), online: false, last_seen_at: '2026-01-01T00:00:00Z' },
