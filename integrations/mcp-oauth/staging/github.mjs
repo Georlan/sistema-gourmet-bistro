@@ -1,3 +1,5 @@
+import { operatorAllowed } from './operators.mjs';
+
 const callback = (env) => new URL('/github/callback', env.ISSUER).href;
 
 export async function startGitHub(env, oauth, approval) {
@@ -34,6 +36,6 @@ export async function githubAccount(env, code, verifier, request = fetch) {
   if (user.status === 401) return null;
   if (!user.ok) throw new Error('GitHub identity endpoint unavailable');
   const { id, type } = await user.json();
-  if (type !== 'User' || !Number.isSafeInteger(id) || id <= 0 || String(id) !== env.GITHUB_OPERATOR_ID) return null;
+  if (type !== 'User' || !Number.isSafeInteger(id) || id <= 0 || !operatorAllowed(env, String(id))) return null;
   return String(id);
 }
