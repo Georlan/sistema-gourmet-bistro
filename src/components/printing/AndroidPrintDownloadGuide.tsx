@@ -12,7 +12,7 @@ export function AndroidPrintDownloadGuide({ requested, update = false, reconnect
       <ol className="m-0 list-decimal space-y-1 pl-5">
         <li>No aviso do Chrome, toque em <strong className="text-koma-foreground">Abrir</strong>. Se o aviso sumir, abra <strong className="text-koma-foreground">Downloads do Chrome</strong> e toque no arquivo.</li>
         <li>Se aparecer “Abrir com”, escolha <strong className="text-koma-foreground">Instalador do pacote</strong>. No Android, toque em <strong className="text-koma-foreground">{update ? 'Atualizar' : 'Instalar'}</strong>.</li>
-        <li>Volte à impressão e toque em <strong className="text-koma-foreground">{update ? 'Abrir KÔMA Print' : reconnect ? 'Reinstalei · Vincular novamente' : 'Já instalei · Conectar'}</strong>.</li>
+        <li>Volte à impressão e toque em <strong className="text-koma-foreground">{update ? 'Abrir KÔMA Print' : reconnect ? 'Conectar à loja no KÔMA Print' : 'Já instalei · Conectar'}</strong>.</li>
       </ol>
       <details>
         <summary className="flex min-h-11 cursor-pointer items-center font-semibold">O Chrome não abriu o instalador?</summary>

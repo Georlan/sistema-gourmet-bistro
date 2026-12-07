@@ -12,6 +12,10 @@ export function androidPrintIntent(origin: string, action: 'pair' | 'start', que
   return `intent://${action}${query ? '?' + query.toString() : ''}#Intent;scheme=koma-print;package=${ANDROID_PRINT_PACKAGE};S.browser_fallback_url=${encodeURIComponent(fallback)};end`;
 }
 
+export function androidPrintResumeIntent(origin: string, tenant: number): string {
+  return androidPrintIntent(origin, 'start', new URLSearchParams({ tenant: String(tenant) }));
+}
+
 export function androidPrintHandoff(origin: string, tenant: number, code: string): string {
   const url = new URL(ANDROID_PRINT_HANDOFF_PATH, origin);
   // A fragment is not transmitted to the page server. Never include the

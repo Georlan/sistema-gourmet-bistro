@@ -230,20 +230,31 @@ test('an offline remembered Android offers reinstall without mistaking old data 
   await page.route('**/api/print-agents/android-pairing', route => {
     attempts++;
     expect(route.request().postData()).toBeNull();
-    return route.fulfill({ json: { restaurante_id: 42, code: 'synthetic_code_'.repeat(7), expires_in: 300, agent_id: newId } });
+    return route.fulfill({ json: { restaurante_id: 42, restaurant_name: 'Loja de teste', code: 'synthetic_code_'.repeat(7), expires_in: 300, agent_id: newId } });
   });
   await page.evaluate(id => localStorage.setItem('koma_print_mobile_agent_id:42', id), oldId);
   await page.reload();
   const mobile = page.getByRole('region', { name: mobilePrinterSetup });
   await expect(mobile.getByText(/não sabe se o app ainda está instalado/)).toBeVisible();
   await expect(mobile.getByRole('link', { name: 'Baixar KÔMA Print', exact: true })).toBeVisible();
-  await expect(mobile.getByRole('link', { name: 'Já tenho o app · Tentar abrir', exact: true })).toHaveAttribute('href', /^intent:\/\/start/);
+  await expect(mobile.locator('a[href^="intent://start"]')).toHaveCount(0);
   await expect(mobile.getByRole('link', { name: 'Abrir KÔMA Print', exact: true })).toHaveCount(0);
   await expect(mobile.getByRole('button', { name: 'Imprimir teste' })).toHaveCount(0);
   expect(attempts).toBe(0);
   expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
-  await mobile.getByRole('button', { name: 'Reinstalei · Vincular novamente', exact: true }).click();
-  await expect(mobile.getByRole('link', { name: 'Abrir KÔMA Print', exact: true })).toHaveAttribute('href', /^intent:\/\/pair/);
+  await mobile.getByRole('button', { name: 'Conectar à loja no KÔMA Print', exact: true }).click();
+  await expect(mobile.getByRole('link', { name: 'Abrir KÔMA Print', exact: true })).toHaveAttribute('href', /^intent:\/\/pair\?.*tenant=42.*code=synthetic_code_/);
+  await expect(mobile.getByText(/confirme a loja Loja de teste/)).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('koma_print_mobile_agent_id:42'))).toBe(oldId);
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('synthetic_code_');
+  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
+    ...monitor, restaurante_id: 42, agents: [
+      { ...agent(oldId), online: false, last_seen_at: '2026-01-01T00:00:00Z' },
+      { ...agent(newId), online: true, last_seen_at: new Date().toISOString() },
+    ],
+  } }));
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('koma_print_mobile_agent_id:42'))).toBe(newId);
   expect(attempts).toBe(1);
 });
 
@@ -316,7 +327,7 @@ test('Android moves from this phone to the test receipt only on fresh local prin
   await page.reload();
   const mobile = page.getByRole('region', { name: mobilePrinterSetup });
   await expect(mobile.getByText(/ligue o Bluetooth/)).toBeVisible();
-  await expect(mobile.getByRole('link', { name: 'Abrir KÔMA Print' })).toHaveAttribute('href', /^intent:\/\/start/);
+  await expect(mobile.getByRole('link', { name: 'Abrir KÔMA Print' })).toHaveAttribute('href', /^intent:\/\/start\?tenant=42#Intent;/);
   await expect(mobile.getByRole('button', { name: 'Imprimir teste' })).toHaveCount(0);
 
   localPrinterReported = true;
@@ -412,7 +423,8 @@ test('Android QR handoff uses configured backend, clears fragment and falls back
   await page.reload();
   await expect(launch).toHaveCount(0);
   await expect(page.getByText(/O navegador não confirmou a abertura/)).toBeVisible();
-  await expect(page.getByText('Meus Arquivos → Downloads', { exact: true })).toBeVisible();
+  await expect(page.getByText('Downloads do Chrome', { exact: true })).toBeVisible();
+  await expect(page.getByText('Meus Arquivos → Downloads', { exact: true })).toBeHidden();
   await expect(page.getByText(/Não desinstale nem volte para uma versão mais antiga/)).toBeVisible();
   await capture(page, 'android-abertura-nao-confirmada', false);
   await expect(page.getByRole('link', { name: 'Voltar à impressão' })).toHaveAttribute('href', '/?go=config_impressao');

@@ -12,7 +12,7 @@ import { parseBackendTimestamp } from '../../utils/dateTime';
 import { createPrintActionRequests, PRINT_ACTION_UNCONFIRMED } from '../../utils/printActionRequest';
 import { useLocalPrintAgent } from './useLocalPrintAgent';
 import { WindowsPrintDownload } from './WindowsPrintDownload';
-import { AndroidPrintSetup, readStoredMobileAgent } from './AndroidPrintSetup';
+import { AndroidPrintSetup, confirmStoredMobileAgent, readPendingMobileAgent, readStoredMobileAgent } from './AndroidPrintSetup';
 import { isAndroidPrintClient } from './androidPrintLinks';
 import { PrintDestinationRouting } from './PrintDestinationRouting';
 
@@ -432,17 +432,23 @@ function ScopedPrintMonitorPanel({
 
   const localConnection = useLocalPrintAgent(connectionScope, !isMobileClient);
   const detectedMobileAgentId = useMemo(() => {
-    if (!isMobileClient || !monitorData || typeof window === 'undefined') return null;
-    // Never guess "this phone" from the first online agent: that could be
-    // the customer's printer while an administrator is visiting their tenant.
-    // The device ID is stored only after an explicit pairing and must also
-    // exist in the currently authenticated restaurant's monitor.
-    const stored = monitorData.restaurante_id
-      ? readStoredMobileAgent(monitorData.restaurante_id)
-      : null;
+    if (!isMobileClient || !monitorData?.restaurante_id || typeof window === 'undefined') return null;
+    const restaurantId = monitorData.restaurante_id;
+    const pending = readPendingMobileAgent(restaurantId);
+    if (pending && monitorData.agents.some(agent => agent.agent_id === pending && agent.online && agent.last_seen_at)) {
+      return pending;
+    }
+    // A remembered Android without a heartbeat is not proof of installation.
+    // Another agent in the restaurant never identifies this browser's phone.
+    const stored = readStoredMobileAgent(restaurantId);
     return stored && monitorData.agents.some(agent => agent.agent_id === stored && (agent.online || Boolean(agent.last_seen_at)))
       ? stored : null;
   }, [isMobileClient, monitorData]);
+  useEffect(() => {
+    if (detectedMobileAgentId && monitorData?.restaurante_id) {
+      confirmStoredMobileAgent(monitorData.restaurante_id, detectedMobileAgentId);
+    }
+  }, [detectedMobileAgentId, monitorData?.restaurante_id]);
   const localAgentId = localConnection.identity?.agent_id || detectedMobileAgentId || null;
   const localAgentResolved = localConnection.status !== 'checking';
   const restaurantPrimary = monitorData?.agents.find(agent => agent.is_primary
