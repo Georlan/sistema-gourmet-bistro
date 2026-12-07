@@ -182,9 +182,10 @@ test('Android guides installation at the top without probing a desktop bridge', 
   const { reads, writes } = await setup(page, 'prompt');
   const mobileSetup = page.getByRole('region', { name: mobilePrinterSetup });
   await expect(mobileSetup).toBeVisible();
-  await expect(mobileSetup.getByRole('button', { name: 'Conectar impressora', exact: true })).toBeVisible();
-  const download = mobileSetup.getByRole('link', { name: 'Baixar APK oficial' });
-  await expect(download).toBeHidden();
+  await expect(mobileSetup.getByRole('button', { name: 'Já instalei · Conectar', exact: true })).toBeVisible();
+  const download = mobileSetup.getByRole('link', { name: 'Instalar KÔMA Print', exact: true });
+  await expect(download).toBeVisible();
+  await expect(mobileSetup.getByText(/não desinstale o que já usa/)).toBeVisible();
   await expect(page.getByText('Permita o acesso à impressora', { exact: true })).toHaveCount(0);
   await mobileSetup.getByText('Instalação e ajuda', { exact: true }).click();
   await expect(download).toBeVisible();
@@ -208,7 +209,7 @@ for (const wrongTenant of [false, true]) {
         restaurant_name: 'Loja de teste', code: 'synthetic_code_'.repeat(7), expires_in: 300, agent_id: 'android-bt-' + 'a'.repeat(32) } });
     });
     await page.reload();
-    const connect = page.getByRole('button', { name: 'Conectar impressora', exact: true });
+    const connect = page.getByRole('button', { name: 'Já instalei · Conectar', exact: true });
     await expect(connect).toBeEnabled();
     await connect.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
     const launch = page.getByRole('link', { name: 'Abrir KÔMA Print' });
@@ -239,8 +240,8 @@ test('Android disables new pairing if the official release cannot be verified', 
   const { writes } = await setup(page, 'denied');
   const mobile = page.getByRole('region', { name: mobilePrinterSetup });
   await expect(mobile.getByText(/Não foi possível verificar a versão oficial/)).toBeVisible();
-  await expect(mobile.getByRole('link', { name: 'Baixar APK oficial' })).toHaveCount(0);
-  const pair = mobile.getByRole('button', { name: 'Conectar impressora', exact: true });
+  await expect(mobile.getByRole('link', { name: 'Instalar KÔMA Print', exact: true })).toHaveCount(0);
+  const pair = mobile.getByRole('button', { name: 'Já instalei · Conectar', exact: true });
   await expect(pair).toBeDisabled();
   await pair.evaluate(button => { (button as HTMLButtonElement).click(); });
   expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
@@ -315,8 +316,9 @@ test('Android QR handoff uses configured backend, clears fragment and falls back
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(code);
   await page.reload();
   await expect(launch).toHaveCount(0);
-  await expect(page.getByText(/Não foi possível confirmar a abertura/)).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Voltar à impressão no Caixa' })).toHaveAttribute('href', '/?go=config_impressao');
+  await expect(page.getByText(/O KÔMA Print não abriu/)).toBeVisible();
+  await expect(page.getByText(/não desinstale o que já usa/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Voltar à impressão' })).toHaveAttribute('href', '/?go=config_impressao');
 });
 
 test('printing prioritizes status and queue, with optional settings collapsed', async ({ page }) => {
