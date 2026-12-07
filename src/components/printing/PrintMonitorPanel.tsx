@@ -741,6 +741,14 @@ function ScopedPrintMonitorPanel({
   const hasFreshPrinterDiagnostics = Boolean(
     localAgents.some(agent => agentHasFreshDiagnostics(agent))
   );
+  const androidPairedPrinters = isAndroidClient
+    ? bluetoothPrinters.filter(printer => printer.paired === true && printer.spp !== false)
+    : [];
+  const androidDefaultPrinters = androidPairedPrinters.filter(printer => printer.is_default);
+  const androidSelectedPrinter = androidDefaultPrinters.length === 1 ? androidDefaultPrinters[0] : null;
+  const androidPrinterChoicePending = androidPairedPrinters.length > 1 && !androidSelectedPrinter;
+  const androidTestAvailable = hasDispatchablePrinter && !androidPrinterChoicePending
+    && (!androidSelectedPrinter || isPrinterDispatchable(androidSelectedPrinter));
   const localJobs = useMemo(() => {
     if (!localAgentId) return [];
     const byId = new Map<string, PrintJobHistory>();
@@ -1089,10 +1097,10 @@ function ScopedPrintMonitorPanel({
     if (isAndroidClient && !localAgentId) {
       return {
         tone: 'neutral',
-        title: restaurantPrimary?.online ? 'Impressora principal conectada' : 'Impressão neste Android',
+        title: 'Impressão neste Android',
         detail: restaurantPrimary?.online
-          ? 'Vincular este celular não substitui a impressora principal.'
-          : 'Use o app KÔMA Print para conectar sua térmica Bluetooth.'
+          ? 'Outro aparelho está enviando sinal. Conectar este Android não substitui o principal.'
+          : 'O KÔMA Print deste celular ainda não foi identificado na loja.'
       };
     }
     if (localConnection.status === 'permission_denied') {
@@ -1112,8 +1120,8 @@ function ScopedPrintMonitorPanel({
     if (!localAgentId && restaurantPrimary?.online) {
       return {
         tone: 'success',
-        title: 'Impressora principal do restaurante conectada',
-        detail: 'A impressora principal está conectada; este aparelho ainda não foi verificado.'
+        title: 'Aparelho principal com sinal',
+        detail: 'O KÔMA recebeu um sinal do aparelho principal. Este aparelho ainda não foi verificado.'
       };
     }
     if (!localAgentId && !hasOnlineAgent) {
@@ -1130,8 +1138,8 @@ function ScopedPrintMonitorPanel({
     if (!hasOnlineAgent) {
       return {
         tone: 'danger',
-        title: 'Agente local sem comunicação com o KÔMA',
-        detail: isAndroidClient ? 'Abra o KÔMA Print e confira a conexão do celular e da impressora.'
+        title: isAndroidClient ? 'KÔMA Print sem sinal recente' : 'Agente local sem comunicação com o KÔMA',
+        detail: isAndroidClient ? 'Abra o KÔMA Print e confira a internet do celular.'
           : 'O aparelho foi identificado, mas ainda não há um sinal válido desta instalação para o restaurante. Abra o KÔMA Print e verifique o vínculo.'
       };
     }
@@ -1154,6 +1162,35 @@ function ScopedPrintMonitorPanel({
         tone: 'warning',
         title: 'Verificando as impressoras',
         detail: 'Verificando os equipamentos conectados.'
+      };
+    }
+    // Older Android releases report Bluetooth radio enabled as 'connected',
+    // 'available' and 'present'. None confirms a printer connection or paper.
+    if (isAndroidClient) {
+      if (monitorData.summary.delayed > 0) return {
+        tone: 'warning',
+        title: 'Há impressões aguardando',
+        detail: 'Confira os trabalhos em atraso na fila.',
+      };
+      if (latestJob?.status === 'failed') return {
+        tone: 'danger',
+        title: 'O último envio falhou',
+        detail: 'Confira a impressora e se a via saiu antes de tentar novamente.',
+      };
+      if (androidPrinterChoicePending) return {
+        tone: 'warning',
+        title: 'Selecione a impressora',
+        detail: 'O app enviou sinal, mas não informou uma impressora selecionada.',
+      };
+      if (hasDispatchablePrinter) return {
+        tone: 'neutral',
+        title: androidSelectedPrinter ? `${friendlyPrinterName(androidSelectedPrinter.name)} selecionada` : 'Impressora pareada',
+        detail: 'O KÔMA Print enviou sinal. O Bluetooth é acionado na hora do envio.',
+      };
+      return {
+        tone: 'neutral',
+        title: 'KÔMA Print com sinal',
+        detail: 'Confira a impressora no app antes de imprimir.',
       };
     }
     if (!hasReadyPrinter && presentUsbPrinters.length > 0) {
@@ -1216,14 +1253,6 @@ function ScopedPrintMonitorPanel({
     }
     const firstReady = readyPrinters[0] || readyUsbPrinters[0] || null;
     const readyName = friendlyPrinterName(firstReady?.name || null);
-    // Android SPP can connect on demand; the last snapshot is not proof
-    // that a Bluetooth socket is open or that a receipt printed.
-    if (isAndroidClient) return {
-      tone: 'neutral',
-      title: firstReady ? `${readyName} configurada` : 'KÔMA Print conectado',
-      detail: 'Confira o papel ao enviar um teste.'
-    };
-
     return {
       tone: 'success',
       title: 'Pronta para imprimir',
@@ -1244,6 +1273,8 @@ function ScopedPrintMonitorPanel({
     hasReadyPrinter,
     hasDispatchablePrinter,
     latestJob,
+    androidPrinterChoicePending,
+    androidSelectedPrinter,
     monitorData,
     pendingCommandAction,
     pendingCommandId,
@@ -1262,7 +1293,9 @@ function ScopedPrintMonitorPanel({
 
   const firstReady = readyPrinters[0] || readyUsbPrinters[0] || null;
   const firstDispatchable = dispatchablePrinters[0] || null;
-  const activePrinter = firstReady || firstDispatchable || allDetectedPrinters[0] || null;
+  const activePrinter = isAndroidClient
+    ? androidSelectedPrinter ?? (androidPairedPrinters.length === 1 ? androidPairedPrinters[0] : null)
+    : firstReady || firstDispatchable || allDetectedPrinters[0] || null;
   const activeEndpoint = activePrinter
     ? (configuredEndpoints.find(item => (
         item.name === activePrinter.name
@@ -1380,7 +1413,8 @@ function ScopedPrintMonitorPanel({
             restaurantId={monitorData?.restaurante_id}
             paired={Boolean(localAgentId)}
             online={hasOnlineAgent}
-            printerConfigured={hasFreshPrinterDiagnostics && hasDispatchablePrinter}
+            printerConfigured={hasFreshPrinterDiagnostics && androidTestAvailable}
+            choosePrinter={androidPrinterChoicePending}
             onTestPrint={localAgentId && onTestPrint ? () => { void onTestPrint(localAgentId); } : undefined}
             testInProgress={testInProgress}
             installedVersion={localAgents.find(agent => agent.agent_id === localAgentId)?.printer_diagnostics?.agent_version}
@@ -1598,7 +1632,7 @@ function ScopedPrintMonitorPanel({
                 <strong className="block font-semibold">Impressora principal do restaurante</strong>
                 <span className="mt-1 block text-koma-muted">
                   {restaurantPrimary
-                    ? `${restaurantPrimary.online ? 'A instalação principal está conectada.' : 'A instalação principal está sem comunicação.'}`
+                    ? `${restaurantPrimary.online ? 'O aparelho principal enviou um sinal recente.' : 'O aparelho principal não enviou sinal recente.'}`
                     : 'Nenhuma instalação principal definida'}
                 </span>
               </div>
@@ -1666,14 +1700,17 @@ function ScopedPrintMonitorPanel({
                   const physicallyPresent = Boolean(
                     printer.present === true || printer.available === true
                   );
-                  const statusLabel = ready
-                    ? 'Pronta para imprimir'
-                    : physicallyPresent
-                      ? 'Impressora encontrada'
-                      : 'Desconectada';
-                  const statusClass = ready
+                  const androidBluetooth = isAndroidClient && printer.connection === 'bluetooth';
+                  const statusLabel = androidBluetooth
+                    ? printer.paired === true ? 'Pareada no Android' : 'Pareamento não confirmado'
+                    : ready
+                      ? 'Pronta para imprimir'
+                      : physicallyPresent
+                        ? 'Impressora encontrada'
+                        : 'Desconectada';
+                  const statusClass = !androidBluetooth && ready
                     ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
-                    : physicallyPresent
+                    : !androidBluetooth && physicallyPresent
                       ? 'text-amber-700 dark:text-amber-400 font-semibold'
                       : 'text-koma-muted font-semibold';
                   return (
@@ -1684,7 +1721,7 @@ function ScopedPrintMonitorPanel({
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="flex min-w-0 items-start gap-3">
                           <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                            ready
+                            ready && !androidBluetooth
                               ? 'koma-badge-success'
                               : 'bg-koma-raised text-koma-muted'
                           }`}>
@@ -1708,16 +1745,21 @@ function ScopedPrintMonitorPanel({
                               {paperLabel}
                             </span>
                           )}
-                          {printer.is_default && (
-                            <span className="rounded-full koma-badge-success px-2 py-0.5 text-xs font-extrabold">
-                              Impressora principal
+                          {printer.is_default && (!androidBluetooth || androidSelectedPrinter) && (
+                            <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${androidBluetooth
+                              ? 'border border-koma-border bg-koma-raised text-koma-muted' : 'koma-badge-success'}`}>
+                              {androidBluetooth ? 'Selecionada no app' : 'Impressora principal'}
                             </span>
                           )}
                         </div>
                       </div>
 
                       <div className="mt-3 text-xs text-koma-muted">
-                        {ready
+                        {androidBluetooth
+                          ? (isPrinterDispatchable(printer)
+                            ? 'Pode receber uma tentativa de envio quando escolhida no app.'
+                            : 'Confira o Bluetooth e a impressora no KÔMA Print.')
+                          : ready
                           ? 'O KÔMA pode usar esta impressora nos pedidos.'
                           : isPrinterDispatchable(printer)
                             ? 'Configurada. O Bluetooth conecta somente durante a impressão.'
@@ -1731,7 +1773,7 @@ function ScopedPrintMonitorPanel({
                   <img src="/brand/cashier/detail-print-v2.svg" width={48} height={48} alt="" className="h-11 w-11 shrink-0" />
                   <div className="min-w-0">
                     <strong className="block text-sm font-semibold text-koma-foreground">
-                      {connectionNeedsPermission ? 'Impressoras não verificadas' : 'Desconectada'}
+                      {connectionNeedsPermission || isAndroidClient ? 'Impressoras não verificadas' : 'Desconectada'}
                     </strong>
                     <span className="block text-xs text-koma-muted">
                       {connectionNeedsPermission
