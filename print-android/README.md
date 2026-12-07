@@ -168,3 +168,19 @@ conexão naquele instante (`dispatchable: true`). O sinal do agente e o envio
 dos bytes não confirmam saída de papel. O teste nativo envia apenas a
 identificação KÔMA Print e a amostra ABC/dígitos, com o avanço previsto no
 perfil e sem corte. No perfil 58 mm ASCII, a identificação sai como KOMA.
+
+
+### Prazo do socket Bluetooth (1.4.7)
+
+No Galaxy de QA, uma térmica pareada mas sem responder deixou três tentativas
+RFCOMM consecutivas bloqueadas por aproximadamente 30–33 segundos cada.
+Como o envio e o heartbeat usam o mesmo ciclo, o Caixa marcou o aparelho
+offline enquanto uma via de teste aguardava o transporte. Pareamento por si
+só não comprovava que a impressora aceitava a conexão.
+
+Cada tentativa de conexão passa a ter prazo de 7 segundos. O temporizador
+fecha somente o socket daquela tentativa, antes de qualquer byte. O fluxo
+mantém as alternativas RFCOMM e o intervalo entre tentativas. O temporizador
+não atua depois que o socket foi entregue à escrita; o diário continua
+protegendo contra reimpressão de um envio incerto. A alteração não muda a
+impressora de destino nem libera a fila de outro agente.
