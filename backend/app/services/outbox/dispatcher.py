@@ -457,6 +457,24 @@ def dispatch_single_claimed_snapshot(
     if outbound_handled is not None:
         return outbound_handled
 
+    if snapshot.get("event_name") == "koma.ifood.cancellation_requested":
+        from ..ifood_cancellation import application_api
+        from ..marketplace_outbound_sync import IfoodOutboundSyncService
+        from ...adapters.orders.ifood_api import IfoodAPIError
+        with tenant_session_scope(db, int(rid)):
+            try:
+                result = IfoodOutboundSyncService.dispatch_snapshot(db, snapshot=snapshot, api=application_api())
+                if not result.get("handled"):
+                    raise IfoodAPIError("request_cancellation", result["reason"])
+            except IfoodAPIError as exc:
+                if exc.status in {400, 403, 404, 409, 422}:
+                    settle_outbox_event(db, outbox_id, status="dead_letter", last_error=str(exc), worker_id=worker_id)
+                else:
+                    _settle_dispatch_failure(db, snapshot, exc, response_status_code=exc.status)
+                return False
+            settle_outbox_event(db, outbox_id, status="delivered", response_status_code=202, worker_id=worker_id)
+            return True
+
     if snapshot.get("event_name") == "koma.staff_push.order_created":
         try:
             from ..staff_push import dispatch_staff_push

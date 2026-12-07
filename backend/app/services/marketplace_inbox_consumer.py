@@ -22,6 +22,8 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger("koma.marketplace.inbox")
 
+from ..adapters.orders.ifood_event_payload import IfoodOrderEvent
+from ..adapters.orders.ifood_status import IfoodOrderStatus, IfoodStatusDecision, IfoodStatusSnapshot, decide_ifood_status
 from ..adapters.orders.ifood_api import IfoodAPIError
 from ..adapters.orders.provider_adapter import resolve_external_reference
 from ..application.orders.marketplace_ingress import (
@@ -684,6 +686,38 @@ def _handle_failure(
     )
 
 
+def _confirm_ifood_event(db: Session, event: ClaimedInboxEvent) -> bool:
+    ref = resolve_external_reference(db, event.restaurante_id, "ifood", event.order_id, merchant_id=event.merchant_id)
+    if ref is None:
+        raise MarketplaceTransientError("O pedido do evento de status ainda não foi importado.")
+    db.refresh(ref, with_for_update=True)
+    meta = dict(ref.raw_payload or {})
+    sync = dict(meta.get("external_sync") or {})
+    status = IfoodOrderStatus(str(sync.get("external_status") or "placed").upper())
+    previous_time = sync.get("external_confirmed_at")
+    previous = IfoodStatusSnapshot(status, datetime.fromisoformat(previous_time) if previous_time
+                                   else datetime.min.replace(tzinfo=timezone.utc))
+    incoming = IfoodOrderEvent(event.event_id, event.merchant_id, event.order_id, event.code,
+                               event.full_code, _utc_now(event.occurred_at), None, None)
+    decision, snapshot = decide_ifood_status(previous, incoming)
+    if decision == IfoodStatusDecision.RECONCILE:
+        raise OrderValidationError("ifood_external_status_conflict")
+    command = {"CONFIRMED": "confirm", "PREPARATION_STARTED": "start_preparation",
+               "SEPARATION_STARTED": "start_preparation", "READY_TO_PICKUP": "ready_to_pickup",
+               "DISPATCHED": "dispatch", "CANCELLED": "request_cancellation"}.get(event.full_code)
+    commands = dict(sync.get("commands") or {})
+    if command in commands:
+        commands[command] = {"status": "confirmed", "event_id": event.event_id}
+        sync["commands"] = commands
+        if sync.get("outbound_command") == command:
+            sync.update(outbound_status="confirmed", last_error=None)
+    if decision == IfoodStatusDecision.ADVANCE:
+        sync.update(external_status=snapshot.status.value.lower(), external_event_id=event.event_id,
+                    external_confirmed_at=snapshot.occurred_at.isoformat())
+    ref.raw_payload = {**meta, "external_sync": sync}
+    return decision == IfoodStatusDecision.ADVANCE
+
+
 def process_claimed_event(
     db: Session,
     event: ClaimedInboxEvent,
@@ -764,7 +798,7 @@ def process_claimed_event(
             )
             created = result.created
             deduplicated = result.deduplicated
-        elif target_status is not None:
+        elif target_status is not None and (provider_clean != "ifood" or _confirm_ifood_event(db, event)):
             status_res = MarketplaceIngressService.apply_external_status(
                 db,
                 provider=provider_clean,

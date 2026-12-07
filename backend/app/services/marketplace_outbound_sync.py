@@ -21,6 +21,7 @@ _EVENT_TO_OUTBOUND_COMMAND: dict[str, str] = {
     "koma.order.preparing": "start_preparation",
     "koma.order.ready": "ready_to_pickup",
     "koma.order.dispatched": "dispatch",
+    "koma.ifood.cancellation_requested": "request_cancellation",
     "koma.order.rejected": "request_cancellation",
     "koma.order.cancelled": "request_cancellation",
 }
@@ -104,6 +105,9 @@ class MarketplaceOutboundSyncService:
             return {"handled": True, "skipped": True, "reason": "external_origin"}
 
         meta = dict(ref.raw_payload) if isinstance(ref.raw_payload, dict) else {}
+        if event_name == "koma.ifood.cancellation_requested":
+            from .ifood_cancellation import require_active_binding
+            require_active_binding(db, ref)
         delivered_by = meta.get("delivered_by")
         caps = resolve_channel_capabilities(provider_clean, delivered_by=delivered_by)
         if command == "dispatch" and not caps.supports_outbound_dispatch:
@@ -235,6 +239,8 @@ class MarketplaceOutboundSyncService:
     ) -> None:
         meta = dict(ref.raw_payload) if isinstance(ref.raw_payload, dict) else {}
         sync = dict(meta.get("external_sync") or {})
+        if (sync.get("commands", {}).get(outbound_command) or {}).get("status") == "confirmed":
+            return
         sync["outbound_command"] = outbound_command
         sync["outbound_status"] = outbound_status
         sync["last_error"] = last_error
