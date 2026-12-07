@@ -143,6 +143,25 @@ Não desinstale um agente com trabalhos pendentes: reconcilie a fila antes de
 reinstalar e reconfigurar. A distribuição final precisa de assinatura de
 release persistente controlada pelo projeto.
 
+### Versão oficial no Caixa
+
+A [versão Android 1.4.7 (código 12)](https://github.com/Georlan/koma-print-distribution/releases/tag/print-android-12-c5671e65a88d)
+está disponível por **Caixa → Configurações → Impressão** ([#1783](https://github.com/Georlan/sistema-gourmet-bistro/pull/1783)).
+Atualize sem desinstalar: o pacote, a assinatura, o vínculo da loja e o diário
+de impressão são preservados. O ícone oficial reutiliza a cloche e o K de
+`public/koma-logo-on-light.svg`.
+
+**Pareada** significa que o Android confirmou o pareamento. **Conectada**
+só aparece enquanto o app observa um socket RFCOMM aberto. A impressora pode
+estar pareada e mesmo assim não responder. Se a impressão de teste do celular
+funciona, mas a do Kanban não, confira o **agente principal** e as **rotas
+por destino** no Caixa: o teste dirigido ao aparelho não valida a fila padrão.
+Mude o principal somente depois de conferir os trabalhos reservados e as rotas
+existentes. Não remova uma instalação com múltiplas filas para forçar a troca.
+
+O teste nativo envia uma via curta com identificação e amostra de caracteres,
+sem corte. O Caixa confirma o envio; a saída física deve ser conferida no papel.
+
 ### Bancada móvel isolada
 
 `gradle -p print-android -PkomaPrintQa=true :app:assembleDebug` gera somente o
@@ -154,21 +173,6 @@ sintéticos, sem credenciais reais e sem transporte de papel. Sem o servidor
 local, a tela pode ser revisada, mas o vínculo não é simulado como confirmado.
 O certificado desse APK é o debug da bancada e não serve para a distribuição
 oficial.
-
-A atualização 1.4.5 (código 10) mantém o pacote, o esquema e os requisitos
-de assinatura da distribuição oficial. O ícone adaptativo reutiliza a cloche
-e o K de `public/koma-logo-on-light.svg`, com área segura para máscaras do
-Android. A bancada é identificada pelo nome e pelo fundo separado do ícone.
-
-A partir desta versão, **Pareada** significa um vínculo confirmado pelo
-Android. **Conectada** aparece apenas enquanto o app observa um socket RFCOMM
-aberto para aquela impressora; o socket fecha depois de cada tentativa. Uma
-impressora pareada pode estar apta a receber a próxima tentativa mesmo sem
-conexão naquele instante (`dispatchable: true`). O sinal do agente e o envio
-dos bytes não confirmam saída de papel. O teste nativo envia apenas a
-identificação KÔMA Print e a amostra ABC/dígitos, com o avanço previsto no
-perfil e sem corte. No perfil 58 mm ASCII, a identificação sai como KOMA.
-
 
 ### Prazo do socket Bluetooth (1.4.7)
 
@@ -184,3 +188,17 @@ mantém as alternativas RFCOMM e o intervalo entre tentativas. O temporizador
 não atua depois que o socket foi entregue à escrita; o diário continua
 protegendo contra reimpressão de um envio incerto. A alteração não muda a
 impressora de destino nem libera a fila de outro agente.
+
+
+### Evidência física de 7 de dezembro de 2026
+
+- Galaxy A17, Android 16, APK oficial 1.4.7, impressora Bluetooth KA-1445/58 mm e loja de QA.
+- A atualização preservou o vínculo. Após reiniciar a térmica, o Galaxy enviou
+  os três testes que já estavam na fila; o operador confirmou três vias legíveis.
+- Com a fila vazia e sem destinos explícitos, o Galaxy passou a ser o principal.
+  O Linux de teste foi parado e removido da inicialização automática; o cadastro
+  foi preservado porque a transferência completa protege as múltiplas filas.
+  Uma reimpressão do Kanban saiu uma vez na KA-1445 e a fila ficou vazia.
+- O APK publicado e o manifesto foram baixados novamente e verificados.
+  Este registro valida o recorte Android/58 mm em QA, não 80 mm, múltiplos
+  agentes simultâneos ou todas as condições da Etapa 5.
