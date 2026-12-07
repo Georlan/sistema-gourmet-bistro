@@ -103,6 +103,10 @@ class MarketplaceOrderPayment:
     change_for: Optional[str] = None
     is_split_payment: bool = False
     payments_count: int = 1
+    prepaid_platform_fee: Decimal = Decimal("0.00")
+    platform_fee_type: Optional[str] = None
+    platform_fee_liability: Optional[str] = None
+    platform_prepaid_parts: Tuple[Decimal, ...] = ()
 
     def __post_init__(self) -> None:
         if self.status not in {"prepaid", "collect_on_delivery"}:
@@ -202,6 +206,13 @@ def _compact_external_metadata(intake: MarketplaceOrderIntake) -> dict[str, Any]
             if intake.payment.merchant_payout_expected is not None
             else None
         ),
+        **({"platform_fee": {
+            "type": intake.payment.platform_fee_type,
+            "beneficiary": intake.provider,
+            "liabilities": [{"name": intake.payment.platform_fee_liability, "percentage": 100}],
+            "prepaid_parts": [float(value) for value in intake.payment.platform_prepaid_parts],
+            "value": float(intake.payment.prepaid_platform_fee),
+        }} if intake.payment.prepaid_platform_fee else {}),
         "external_sync": {
             "local_status": "pendente",
             "outbound_command": None,
@@ -331,6 +342,7 @@ class MarketplaceIngressService:
         external_pricing = ExternalPricingSnapshot(
             delivery_fee=to_money_decimal(intake.payment.delivery_fee),
             service_fee=to_money_decimal(intake.payment.service_fee),
+            prepaid_platform_fee=intake.payment.prepaid_platform_fee,
             merchant_discount=to_money_decimal(intake.payment.merchant_discount),
             marketplace_discount=to_money_decimal(intake.payment.marketplace_discount),
             customer_total=to_money_decimal(intake.payment.customer_total),

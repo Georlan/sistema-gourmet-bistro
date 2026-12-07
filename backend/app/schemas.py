@@ -545,6 +545,7 @@ class ComandaDetail(ComandaResponse):
     scheduled_for: Optional[datetime] = None
     source: ExternalOrderSource | None = None
     delivered_by: Optional[str] = None
+    prepaid_platform_fee: float | None = None
     itens: List[ItemResponse] = []
     lancamentos: List[LancamentoResponse] = []
     # Nested: garcom name (populated via SQLAlchemy relationship)

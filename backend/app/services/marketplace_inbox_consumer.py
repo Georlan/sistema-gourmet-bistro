@@ -44,6 +44,7 @@ DetailsFetcher = Callable[[str, str, str], Optional[MarketplaceOrderIntake]]
 _STATUS_EVENT_MAP: dict[str, OrderStatus] = {
     "CONFIRMED": OrderStatus.ACCEPTED,
     "SEPARATION_STARTED": OrderStatus.PREPARING,
+    "PREPARATION_STARTED": OrderStatus.PREPARING,
     "READY_TO_PICKUP": OrderStatus.READY,
     "DISPATCHED": OrderStatus.DISPATCHED,
     "CONCLUDED": OrderStatus.COMPLETED,

@@ -160,7 +160,7 @@ class IfoodAPI:
             raise IfoodAPIError("cancellation_reasons", "invalid_response")
         return [entry for entry in payload if isinstance(entry, dict)]
 
-    def request_cancellation(self, order_id: UUID, *, cancellation_code: str) -> None:
+    def request_cancellation(self, order_id: UUID, *, cancellation_code: str, reason: str | None = None) -> None:
         """Solicita cancelamento no iFood (POST /order/v1.0/orders/{id}/requestCancellation -> 202)."""
         if not isinstance(order_id, UUID):
             raise ValueError("Identificador de pedido iFood inválido.")
@@ -169,7 +169,7 @@ class IfoodAPI:
         self._post(
             f"/order/v1.0/orders/{order_id}/requestCancellation",
             "request_cancellation",
-            json={"reason": cancellation_code.strip()},
+            json={"cancellationCode": cancellation_code.strip(), "reason": (reason or cancellation_code).strip()},
             expected_status=202,
         )
 

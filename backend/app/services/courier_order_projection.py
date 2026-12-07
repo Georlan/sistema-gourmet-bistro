@@ -33,6 +33,7 @@ def _query_external_references(db, restaurant_id, check_ids, *, launch_ids=None,
         Lancamento.comanda_id,
     ]
     if with_delivered_by:
+        columns.append(ExternalOrderReference.raw_payload['platform_fee']['value'].as_float().label('platform_fee'))
         columns.append(ExternalOrderReference.raw_payload['delivered_by'].as_string().label('delivered_by'))
     return (
         db.query(*columns)
@@ -71,12 +72,14 @@ def load_external_order_sources(db, restaurant_id, check_ids, *, launch_ids=None
         grouped[target_id].append({
             'provider': row.provider,
             'delivered_by': row.delivered_by,
+            'platform_fee': row.platform_fee,
         })
     result = {}
     for cid, entries in grouped.items():
         channels = {e['provider'] for e in entries if e.get('provider')}
         delivery_owners = {e['delivered_by'] for e in entries if e['delivered_by'] in ('merchant', 'marketplace', 'pickup')}
         result[cid] = {
+            **({'prepaid_platform_fee': entries[0]['platform_fee']} if len(entries) == 1 and entries[0]['platform_fee'] else {}),
             'channel': next(iter(channels)) if len(channels) == 1 else 'external',
             'delivered_by': next(iter(delivery_owners)) if len(delivery_owners) == 1 else None,
         }

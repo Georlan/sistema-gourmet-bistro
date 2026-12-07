@@ -1315,6 +1315,7 @@ def _listar_delivery_operacional(db: Session, *, pending_only: bool) -> List[Com
         if info:
             detail.source = ExternalOrderSource(channel=info['channel'])
             detail.delivered_by = info.get('delivered_by')
+            detail.prepaid_platform_fee = info.get('prepaid_platform_fee')
     return details
 
 

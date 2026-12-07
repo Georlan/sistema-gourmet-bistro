@@ -41,6 +41,9 @@ def _extract_address_snapshot(order: IfoodOrder) -> tuple[Optional[str], Optiona
         return None, None, None
     addr = order.delivery.address
     formatted = f"{addr.street}, {addr.number}"
+    coords = addr.coordinates
+    if coords and not (coords.latitude or coords.longitude):
+        coords = None
     snapshot = DeliveryAddressInput(
         street=addr.street,
         number=addr.number,
@@ -50,10 +53,36 @@ def _extract_address_snapshot(order: IfoodOrder) -> tuple[Optional[str], Optiona
         postal_code=addr.postal_code or "",
         complement=addr.complement,
         reference=addr.reference,
-        latitude=float(addr.coordinates.latitude) if addr.coordinates else None,
-        longitude=float(addr.coordinates.longitude) if addr.coordinates else None,
+        latitude=float(coords.latitude) if coords else None,
+        longitude=float(coords.longitude) if coords else None,
     )
     return formatted, addr.neighborhood, snapshot
+
+
+def _prepaid_platform_fee(order: IfoodOrder) -> Decimal:
+    total = order.total.additional_fees
+    if not total and not order.additional_fees:
+        return Decimal("0.00")
+    if len(order.additional_fees) != 1:
+        raise OrderValidationError("ifood_fee_breakdown_not_supported")
+    fee = order.additional_fees[0]
+    if fee.type != "SMALL_ORDER_FEE_35_PROMOTIONS" or len(fee.liabilities) != 1:
+        raise OrderValidationError("ifood_fee_type_or_liability_not_supported")
+    liability = fee.liabilities[0]
+    if liability.name != "IFOOD" or liability.percentage != 100:
+        raise OrderValidationError("ifood_fee_liability_not_supported")
+    if total <= 0 or fee.value != total or total != to_money_decimal(total):
+        raise OrderValidationError("ifood_fee_amount_mismatch")
+    payments = order.payments
+    if (payments.pending or not payments.methods
+            or any(method.type != "ONLINE" for method in payments.methods)
+            or len({method.method for method in payments.methods}) != 1):
+        raise OrderValidationError("ifood_fee_collection_requires_review")
+    if payments.prepaid != order.total.order_amount or sum(method.value for method in payments.methods) != payments.prepaid:
+        raise OrderValidationError("ifood_fee_payment_amount_mismatch")
+    if order.total.subtotal + order.total.delivery_fee + total - order.total.benefits != payments.prepaid:
+        raise OrderValidationError("ifood_fee_customer_total_mismatch")
+    return total
 
 
 class IfoodOrderTranslator:
@@ -83,11 +112,8 @@ class IfoodOrderTranslator:
             raise OrderValidationError(
                 "scheduled_orders_not_supported_for_marketplace: pedidos agendados de marketplace ainda não são suportados no PDV."
             )
-        if order.total.additional_fees > Decimal("0.00"):
-            raise OrderValidationError(
-                "external_service_fee_not_supported: taxa adicional iFood ainda não tem representação no Caixa."
-            )
-        if (order.payments.prepaid > Decimal("0.00") and order.payments.pending > Decimal("0.00")) or len(order.payments.methods) > 1:
+        platform_fee = _prepaid_platform_fee(order)
+        if (order.payments.prepaid > Decimal("0.00") and order.payments.pending > Decimal("0.00")) or (len(order.payments.methods) > 1 and not platform_fee):
             raise OrderValidationError(
                 "split_or_mixed_payment_not_supported: pagamento misto/dividido de marketplace ainda não tem representação no Caixa."
             )
@@ -186,7 +212,10 @@ class IfoodOrderTranslator:
             method=payment_method,
             customer_total=customer_total,
             delivery_fee=to_money_decimal(order.total.delivery_fee),
-            service_fee=Decimal("0.00"),
+            prepaid_platform_fee=platform_fee,
+            platform_prepaid_parts=tuple(m.value for m in order.payments.methods) if platform_fee else (),
+            platform_fee_liability=order.additional_fees[0].liabilities[0].name if platform_fee else None,
+            platform_fee_type=order.additional_fees[0].type if platform_fee else None,
             merchant_discount=to_money_decimal(merchant_discount),
             marketplace_discount=to_money_decimal(marketplace_discount),
             merchant_payout_expected=payout_expected,

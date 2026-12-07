@@ -10,6 +10,7 @@ export interface DeliveryOrderView {
   total: number;
   subtotal?: number;
   deliveryFee?: number;
+  prepaidPlatformFee?: number;
   discountAmount?: number;
   amountPaid?: number;
   amountDue?: number;
