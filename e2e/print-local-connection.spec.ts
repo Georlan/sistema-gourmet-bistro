@@ -207,6 +207,7 @@ test('Android guides installation at the top without probing a desktop bridge', 
   await expect(mobileSetup.getByText('Instalador do pacote', { exact: true })).toBeVisible();
   await expect(mobileSetup.getByText('Meus Arquivos → Downloads', { exact: true })).toBeHidden();
   await mobileSetup.getByText('O Chrome não abriu o instalador?', { exact: true }).click();
+  await expect(mobileSetup.getByText(/feche e reabra o Chrome/)).toBeVisible();
   await expect(mobileSetup.getByText('Meus Arquivos → Downloads', { exact: true })).toBeVisible();
   await expect(mobileSetup.getByRole('button', { name: 'Já instalei · Conectar', exact: true })).toBeVisible();
   await expect(mobileSetup.getByRole('link', { name: 'Abrir KÔMA Print' })).toHaveCount(0);
