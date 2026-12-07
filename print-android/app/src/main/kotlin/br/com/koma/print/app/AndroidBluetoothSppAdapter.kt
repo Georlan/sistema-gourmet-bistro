@@ -19,7 +19,10 @@ import br.com.koma.print.core.PrinterPaperProfile
 import br.com.koma.print.core.SppSocketStrategy
 import br.com.koma.print.core.SppConnectionEvidence
 import br.com.koma.print.core.SppTransmissionResult
+import br.com.koma.print.core.connectSppWithDeadline
 import java.io.Closeable
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Implementação Android real de `BluetoothSppTransport` para impressoras térmicas
@@ -190,7 +193,15 @@ class AndroidBluetoothSppAdapter(
                 }
                 check(isBonded(remoteDevice)) { "A impressora perdeu o pareamento." }
                 val opened = openSocket(remoteDevice, strategy).also { socket = it }
-                opened.connect()
+                // Android documents that closing the socket aborts a blocking connect.
+                connectSppWithDeadline(
+                    scheduleAbort = { abort ->
+                        val future = connectDeadlines.schedule({ abort() }, SPP_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                        AutoCloseable { future.cancel(false) }
+                    },
+                    abortConnect = opened::close,
+                    connect = opened::connect,
+                )
                 val output = opened.outputStream
                 liveObservation = socketEvidence.opened(device.normalizedAddress) { opened.isConnected }
                 output
@@ -258,6 +269,10 @@ class AndroidBluetoothSppAdapter(
     }
 
     companion object {
+        private const val SPP_CONNECT_TIMEOUT_MS = 7_000L
+        private val connectDeadlines = ScheduledThreadPoolExecutor(1) { task ->
+            Thread(task, "koma-print-spp-deadline").apply { isDaemon = true }
+        }.apply { removeOnCancelPolicy = true }
         private const val TAG = "KomaPrintBT"
         // O serviço automático e o botão de teste criam adaptadores diferentes.
         // Compartilham uma única porta de transmissão por processo Android.
