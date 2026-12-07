@@ -348,6 +348,16 @@ export function useCashierOrders({
       } };
     });
   }, [motoboys, motoboysLoadState]);
+  useEffect(() => {
+    setSelectedKanbanOrder((current: any) => {
+      if (!current?.marketplaceSyncDetail) return current;
+      const order = deliveryOrders.find((row) => String(row.id) === String(current.id));
+      if (!order || (current.pendingExternalConfirm === order.pendingExternalConfirm
+        && current.hasSyncDivergence === order.hasSyncDivergence)) return current;
+      return { ...current, pendingExternalConfirm: order.pendingExternalConfirm,
+        hasSyncDivergence: order.hasSyncDivergence };
+    });
+  }, [deliveryOrders]);
   const motoboysRequestRef = useRef(0);
 
   const [selectedMotoboys, setSelectedMotoboysState] = useState<Record<string, string>>(() => Object.fromEntries(deliveryOrders.map(order => [String(order.id), order.motoboyId ? String(order.motoboyId) : ''])));
@@ -902,6 +912,9 @@ export function useCashierOrders({
       isQuickSale: order.isQuickSale,
       modalidade: order.modalidade,
       deliveryStatus: order.status,
+      marketplaceSyncDetail: Boolean(order.sourceChannel),
+      pendingExternalConfirm: order.pendingExternalConfirm,
+      hasSyncDivergence: order.hasSyncDivergence,
       canal: order.canal,
       telefone: order.telefone,
       endereco: order.endereco,
