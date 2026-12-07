@@ -22,6 +22,7 @@ from .mcp_auth import (
     parse_operators_json,
 )
 from .mcp_catalog import MCP_CATALOG_VERSION
+from .mcp_coordination import get_agent_coordination_board
 from .mcp_db_guard import (
     MCPBusyError,
     MCPQueryTimeoutError,
@@ -36,6 +37,7 @@ from .mcp_knowledge import (
     query_knowledge,
     read_knowledge_resource,
 )
+from .mcp_observability import get_mcp_self_health, record_mcp_tool_call
 from .mcp_operational_intelligence import (
     build_guided_support_diagnosis,
     get_operations_floor_diagnostics,
@@ -123,8 +125,11 @@ def _with_veracity(
     next_verification: str | None = None,
     db_queries_override: int | None = None,
 ) -> dict[str, Any]:
+    raw_meta = last_mcp_read_meta.get()
+    duration_ms = raw_meta.duration_ms if raw_meta is not None else 0.0
     cache_meta, db_queries, query_budget = _consume_read_meta()
-    return attach_veracity_envelope(
+    used_queries = db_queries_override if db_queries_override is not None else db_queries
+    envelope = attach_veracity_envelope(
         payload,
         tool_name=tool_name,
         information_source=information_source,
@@ -136,11 +141,22 @@ def _with_veracity(
         not_covered=not_covered,
         limitations=limitations,
         cache_meta=cache_meta,
-        db_queries_executed=db_queries_override if db_queries_override is not None else db_queries,
+        db_queries_executed=used_queries,
         query_budget=query_budget if db_queries_override is None else 0,
         divergences=divergences,
         next_verification=next_verification,
     )
+    err_obj = payload.get("error") if isinstance(payload, dict) else None
+    err_code = str(err_obj.get("code")) if isinstance(err_obj, dict) and err_obj.get("code") else None
+    record_mcp_tool_call(
+        tool_name=tool_name,
+        duration_ms=duration_ms,
+        verification_status=envelope["veracity"]["verification_status"],
+        cache_used=bool(cache_meta and cache_meta.get("used")),
+        db_queries=int(used_queries or 0),
+        error_code=err_code,
+    )
+    return envelope
 
 
 def _product_server(resource: str):
@@ -1133,6 +1149,71 @@ def _product_server(resource: str):
             "koma_pix_investigation",
             {"tenant_id": tenant_id, "order_reference": order_reference},
         )
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def ops_get_mcp_self_health() -> dict[str, Any]:
+        """Auto-observabilidade do servidor MCP V2: latências, taxa de cache, erros e streaks OAuth/DB."""
+        logger.info('{"event":"tool_call","tool":"ops_get_mcp_self_health"}')
+        if denied := authorize_mcp_tool("ops_get_mcp_self_health"):
+            return _with_veracity(denied, tool_name="ops_get_mcp_self_health", information_source=["mcp_rbac"], db_queries_override=0)
+        payload = get_mcp_self_health()
+        return _with_veracity(
+            payload,
+            tool_name="ops_get_mcp_self_health",
+            information_source=["in_memory_mcp_observability"],
+            verification_status="partially_verified",
+            limitations=[LOCAL_INSTANCE_NOT_GLOBAL_HEALTH],
+            db_queries_override=0,
+        )
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def ops_get_agent_coordination_board(
+        tenant_id: int | None = None,
+        include_recent_released: bool = False,
+    ) -> dict[str, Any]:
+        """Painel READ ONLY de frentes ativas e liberações de trabalho entre agentes autorizados."""
+        logger.info('{"event":"tool_call","tool":"ops_get_agent_coordination_board"}')
+        if tenant_id is not None and (isinstance(tenant_id, bool) or not isinstance(tenant_id, int) or tenant_id <= 0):
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "VALIDATION_ERROR", "message": "tenant_id must be a positive integer.", "retryable": False}},
+                tool_name="ops_get_agent_coordination_board",
+                information_source=["input_validation"],
+                db_queries_override=0,
+            )
+        if denied := authorize_mcp_tool("ops_get_agent_coordination_board", tenant_id=tenant_id):
+            return _with_veracity(denied, tool_name="ops_get_agent_coordination_board", information_source=["mcp_rbac"], tenant_id=tenant_id, db_queries_override=0)
+        try:
+            last_mcp_read_meta.set(None)
+            payload = await run_protected_db_read(
+                None,
+                lambda db: get_agent_coordination_board(
+                    db,
+                    tenant_id=tenant_id,
+                    include_recent_released=include_recent_released,
+                ),
+                ttl_seconds=0.0,
+            )
+            return _with_veracity(
+                payload,
+                tool_name="ops_get_agent_coordination_board",
+                information_source=["postgresql_readonly_rls"],
+                verification_status="confirmed",
+                tenant_id=tenant_id,
+            )
+        except MCPBusyError:
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True}},
+                tool_name="ops_get_agent_coordination_board",
+                information_source=["postgresql_readonly_rls"],
+                tenant_id=tenant_id,
+            )
+        except MCPQueryTimeoutError:
+            return _with_veracity(
+                {"status": "unknown", "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True}},
+                tool_name="ops_get_agent_coordination_board",
+                information_source=["postgresql_readonly_rls"],
+                tenant_id=tenant_id,
+            )
 
     host = urlsplit(resource).netloc
     return server.streamable_http_app(

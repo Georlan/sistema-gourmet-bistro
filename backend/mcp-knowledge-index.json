@@ -221,8 +221,8 @@
     },
     {
       "path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
-      "bytes": 184762,
+      "sha256": "750eb7df480701ac",
+      "bytes": 185388,
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md"
     },
     {
@@ -293,8 +293,8 @@
     },
     {
       "path": "docs/operations/agent-operations-guide.md",
-      "sha256": "5865d8eb9cd63c97",
-      "bytes": 36343,
+      "sha256": "7f414d60ed2bf57c",
+      "bytes": 39529,
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/agent-operations-guide.md"
     },
     {
@@ -329,8 +329,8 @@
     },
     {
       "path": "docs/operations/scale-up-tracker.md",
-      "sha256": "2ff4605270ce7071",
-      "bytes": 35359,
+      "sha256": "ae839713cc7ea95f",
+      "bytes": 36386,
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md"
     },
     {
@@ -353,8 +353,8 @@
     },
     {
       "path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
-      "bytes": 21308,
+      "sha256": "a37edda36fad7fbc",
+      "bytes": 22415,
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md"
     },
     {
@@ -518,7 +518,7 @@
       "title": "GUIA VIVO DE EVOLUÇÃO KÔMA — PLANO MESTRE B0–B13 (v2.0)",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -536,7 +536,7 @@
       "title": "B14 — Conformidade jurídica, regulatória e governança",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -554,7 +554,7 @@
       "title": "Direção Permanente de Produto e Arquitetura",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -572,7 +572,7 @@
       "title": "Metodologia de Evolução (v2.0)",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -590,7 +590,7 @@
       "title": "Seção A — Referência da auditoria de 28/11/2026",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -608,7 +608,7 @@
       "title": "Seção B — Memória Atualizada e Persistência Real",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -626,7 +626,7 @@
       "title": "Seção C — Painel dos 14 Blocos (B0–B13)",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -644,7 +644,7 @@
       "title": "Revisão histórica das pontuações — B8, B11 e B13",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -662,7 +662,7 @@
       "title": "Explicação das demais alterações",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -680,7 +680,7 @@
       "title": "Seção D — Auditoria Individual (B0 a B13)",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -698,7 +698,7 @@
       "title": "B0 — Infraestrutura, disponibilidade e FinOps",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -716,7 +716,7 @@
       "title": "B1 — Integridade e segurança",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1112,7 +1112,7 @@
       "title": "GUIA VIVO DE EVOLUÇÃO KÔMA — PLANO MESTRE B0–B13 (v2.0)",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1130,7 +1130,7 @@
       "title": "B14 — Conformidade jurídica, regulatória e governança",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1148,7 +1148,7 @@
       "title": "Direção Permanente de Produto e Arquitetura",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1166,7 +1166,7 @@
       "title": "Metodologia de Evolução (v2.0)",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1184,7 +1184,7 @@
       "title": "Seção A — Referência da auditoria de 28/11/2026",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1202,7 +1202,7 @@
       "title": "Seção B — Memória Atualizada e Persistência Real",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1220,7 +1220,7 @@
       "title": "Seção C — Painel dos 14 Blocos (B0–B13)",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1238,7 +1238,7 @@
       "title": "Revisão histórica das pontuações — B8, B11 e B13",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1256,7 +1256,7 @@
       "title": "Explicação das demais alterações",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1274,7 +1274,7 @@
       "title": "Seção D — Auditoria Individual (B0 a B13)",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1292,7 +1292,7 @@
       "title": "B0 — Infraestrutura, disponibilidade e FinOps",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1310,7 +1310,7 @@
       "title": "B1 — Integridade e segurança",
       "source_path": "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
-      "sha256": "9519cc12f643288a",
+      "sha256": "750eb7df480701ac",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1508,7 +1508,7 @@
       "title": "KÔMA — Operação Scale Up Tracker",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "2ff4605270ce7071",
+      "sha256": "ae839713cc7ea95f",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1524,7 +1524,7 @@
       "title": "Billing V5 e B14 — primeira cobrança",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "2ff4605270ce7071",
+      "sha256": "ae839713cc7ea95f",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1540,7 +1540,7 @@
       "title": "Baseline Verificado vs Estado Pós-Scale Up (Métricas Observáveis)",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "2ff4605270ce7071",
+      "sha256": "ae839713cc7ea95f",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1556,7 +1556,7 @@
       "title": "Status das Missões (Definition of Done)",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "2ff4605270ce7071",
+      "sha256": "ae839713cc7ea95f",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1572,7 +1572,7 @@
       "title": "Wave 5 — Comparativo Medido dos 3 Caminhos de Provisionamento (QA Local Full-Stack)",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "2ff4605270ce7071",
+      "sha256": "ae839713cc7ea95f",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1588,7 +1588,7 @@
       "title": "Classificação Wave 5 (Concluído / Bloqueia agora / Pode ficar para depois)",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "2ff4605270ce7071",
+      "sha256": "ae839713cc7ea95f",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1604,7 +1604,7 @@
       "title": "Homologações Físicas e Externas Pendentes",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "2ff4605270ce7071",
+      "sha256": "ae839713cc7ea95f",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1620,7 +1620,7 @@
       "title": "Correções P0 Entregues na Wave 6",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "2ff4605270ce7071",
+      "sha256": "ae839713cc7ea95f",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1636,7 +1636,7 @@
       "title": "Evidência Browser QA & Telemetria (Wave 6 — Sem Super Admin)",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "2ff4605270ce7071",
+      "sha256": "ae839713cc7ea95f",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1652,7 +1652,7 @@
       "title": "Billing V5 — Transição SaaS para Asaas, Preço Autoritativo e Emissão Server-Side",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "2ff4605270ce7071",
+      "sha256": "ae839713cc7ea95f",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1668,7 +1668,7 @@
       "title": "Classificação Atualizada (`Concluído / Bloqueia agora / Pode ficar para depois`)",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "2ff4605270ce7071",
+      "sha256": "ae839713cc7ea95f",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1684,7 +1684,7 @@
       "title": "Entregas Finais Integradas",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "2ff4605270ce7071",
+      "sha256": "ae839713cc7ea95f",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1796,7 +1796,7 @@
       "title": "Guia Operacional Único para Agentes Autorizados (Komandinha / MCP / CLI / API)",
       "source_path": "docs/operations/agent-operations-guide.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/agent-operations-guide.md",
-      "sha256": "5865d8eb9cd63c97",
+      "sha256": "7f414d60ed2bf57c",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1812,7 +1812,7 @@
       "title": "1. Regras de Segurança Obrigatórias (Não Negociáveis)",
       "source_path": "docs/operations/agent-operations-guide.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/agent-operations-guide.md",
-      "sha256": "5865d8eb9cd63c97",
+      "sha256": "7f414d60ed2bf57c",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1828,7 +1828,7 @@
       "title": "2.1 Variáveis de Ambiente no Railway (`passionate-truth` / `Kôma`)",
       "source_path": "docs/operations/agent-operations-guide.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/agent-operations-guide.md",
-      "sha256": "5865d8eb9cd63c97",
+      "sha256": "7f414d60ed2bf57c",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1844,7 +1844,7 @@
       "title": "2.2 Rotação e Revogação sem Downtime",
       "source_path": "docs/operations/agent-operations-guide.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/agent-operations-guide.md",
-      "sha256": "5865d8eb9cd63c97",
+      "sha256": "7f414d60ed2bf57c",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1860,7 +1860,7 @@
       "title": "3. Ferramentas MCP ao Vivo para a Komandinha (ChatGPT OAuth 2.1)",
       "source_path": "docs/operations/agent-operations-guide.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/agent-operations-guide.md",
-      "sha256": "5865d8eb9cd63c97",
+      "sha256": "7f414d60ed2bf57c",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1876,7 +1876,7 @@
       "title": "4. Contratos HTTP Completos (API + CLIs)",
       "source_path": "docs/operations/agent-operations-guide.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/agent-operations-guide.md",
-      "sha256": "5865d8eb9cd63c97",
+      "sha256": "7f414d60ed2bf57c",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1892,7 +1892,7 @@
       "title": "4.1 Consulta e Diagnóstico (`agent:read` ou Super Admin JWT)",
       "source_path": "docs/operations/agent-operations-guide.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/agent-operations-guide.md",
-      "sha256": "5865d8eb9cd63c97",
+      "sha256": "7f414d60ed2bf57c",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1908,7 +1908,7 @@
       "title": "4.2 Provisionamento de Restaurante (`Caminho B` — `POST /api/provisioning/express`)",
       "source_path": "docs/operations/agent-operations-guide.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/agent-operations-guide.md",
-      "sha256": "5865d8eb9cd63c97",
+      "sha256": "7f414d60ed2bf57c",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1924,7 +1924,7 @@
       "title": "4.3 Login do Administrador da Loja & Vínculo Contratual",
       "source_path": "docs/operations/agent-operations-guide.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/agent-operations-guide.md",
-      "sha256": "5865d8eb9cd63c97",
+      "sha256": "7f414d60ed2bf57c",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1940,7 +1940,7 @@
       "title": "4.4 Operações no Cardápio e Configurações da Loja (`Authorization: Bearer <admin_jwt>`)",
       "source_path": "docs/operations/agent-operations-guide.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/agent-operations-guide.md",
-      "sha256": "5865d8eb9cd63c97",
+      "sha256": "7f414d60ed2bf57c",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1956,7 +1956,7 @@
       "title": "5. Blueprint Completo: Configurar Cardápio Complexo de Pizzaria (Passo a Passo)",
       "source_path": "docs/operations/agent-operations-guide.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/agent-operations-guide.md",
-      "sha256": "5865d8eb9cd63c97",
+      "sha256": "7f414d60ed2bf57c",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1972,7 +1972,7 @@
       "title": "Sequência exata de chamadas (após provisionar com `operation_profile: \"pizzaria\"`):",
       "source_path": "docs/operations/agent-operations-guide.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/agent-operations-guide.md",
-      "sha256": "5865d8eb9cd63c97",
+      "sha256": "7f414d60ed2bf57c",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3720,7 +3720,7 @@
       "title": "Sessão confiável do KÔMA MCP — diagnóstico e contrato de implantação",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3735,7 +3735,7 @@
       "title": "Conclusão e limite causal",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3750,7 +3750,7 @@
       "title": "Versões publicadas e discovery",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3765,7 +3765,7 @@
       "title": "Rastreio do protocolo",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3780,7 +3780,7 @@
       "title": "O que muda na implementação isolada",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3795,7 +3795,7 @@
       "title": "Decisões de erro e instrumentação",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3810,7 +3810,7 @@
       "title": "Ferramentas e jornadas de leitura",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3825,7 +3825,7 @@
       "title": "Evidência de testes e custo",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3840,7 +3840,7 @@
       "title": "Reprodução",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3855,7 +3855,7 @@
       "title": "Migração e rollback propostos — não executados",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3870,7 +3870,7 @@
       "title": "Referências oficiais consultadas",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3885,7 +3885,7 @@
       "title": "Resultado local no código entregue",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4134,7 +4134,7 @@
       "title": "Sessão confiável do KÔMA MCP — diagnóstico e contrato de implantação",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4152,7 +4152,7 @@
       "title": "Conclusão e limite causal",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4170,7 +4170,7 @@
       "title": "Versões publicadas e discovery",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4188,7 +4188,7 @@
       "title": "Rastreio do protocolo",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4206,7 +4206,7 @@
       "title": "O que muda na implementação isolada",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4224,7 +4224,7 @@
       "title": "Decisões de erro e instrumentação",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4242,7 +4242,7 @@
       "title": "Ferramentas e jornadas de leitura",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4260,7 +4260,7 @@
       "title": "Evidência de testes e custo",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4278,7 +4278,7 @@
       "title": "Reprodução",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4296,7 +4296,7 @@
       "title": "Migração e rollback propostos — não executados",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4314,7 +4314,7 @@
       "title": "Referências oficiais consultadas",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4332,7 +4332,7 @@
       "title": "Resultado local no código entregue",
       "source_path": "integrations/mcp-oauth/SESSION_RELIABILITY.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/integrations/mcp-oauth/SESSION_RELIABILITY.md",
-      "sha256": "1baa4f0e07e85d3f",
+      "sha256": "a37edda36fad7fbc",
       "allowed_roles": [
         "founder",
         "engineering",

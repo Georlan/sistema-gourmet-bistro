@@ -37,6 +37,8 @@ CORE_TOOL_SPECS: tuple[MCPToolSpec, ...] = (
     MCPToolSpec("ops_get_release_status", "engineering", "v2", requires_db=True),
     MCPToolSpec("ops_list_knowledge_topics", "knowledge", "v2", requires_db=False),
     MCPToolSpec("ops_query_knowledge", "knowledge", "v2", requires_db=False),
+    MCPToolSpec("ops_get_mcp_self_health", "observability", "v2", requires_db=False),
+    MCPToolSpec("ops_get_agent_coordination_board", "coordination", "v2", requires_db=True),
 )
 
 
