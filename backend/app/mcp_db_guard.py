@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import threading
 import time
 from collections import OrderedDict
@@ -15,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .database import SessionLocal
+from .mcp_profiles import MCPPrincipal, current_mcp_principal
 
 T = TypeVar("T")
 
@@ -23,7 +25,7 @@ DEFAULT_WAIT_TIMEOUT_SECONDS = 0.5
 DEFAULT_TOTAL_TIMEOUT_SECONDS = 3.0
 DEFAULT_STATEMENT_TIMEOUT_MS = 2000
 DEFAULT_CACHE_TTL_SECONDS = 20.0
-DEFAULT_CACHE_MAX_ENTRIES = 16
+DEFAULT_CACHE_MAX_ENTRIES = 64
 MAX_RESPONSE_BYTES = 65_536
 
 _SEMAPHORES: WeakKeyDictionary[object, anyio.Semaphore] = WeakKeyDictionary()
@@ -39,6 +41,25 @@ class MCPBusyError(RuntimeError):
 
 class MCPQueryTimeoutError(TimeoutError):
     """Raised when a protected MCP database read exceeds the allowed time budget."""
+
+
+def build_scoped_cache_key(
+    cache_key: str | None,
+    principal: MCPPrincipal | None = None,
+) -> str | None:
+    """Segregate cache keys by authenticated operator identity, role, and tenant scope."""
+    if cache_key is None:
+        return None
+    resolved = principal if principal is not None else current_mcp_principal.get()
+    if resolved is None:
+        return cache_key
+    sub_hash = hashlib.sha256(resolved.sub.encode("utf-8")).hexdigest()[:12]
+    tenants_sig = (
+        "*"
+        if resolved.allowed_tenants is None
+        else ",".join(str(t) for t in sorted(resolved.allowed_tenants))
+    )
+    return f"p:{resolved.role}:{sub_hash}:{tenants_sig}:{cache_key}"
 
 
 def _current_loop_semaphore() -> anyio.Semaphore:
@@ -111,7 +132,8 @@ async def run_protected_db_read(
     session_factory: Callable[[], Session] = SessionLocal,
 ) -> T:
     """Execute a bounded, fail-fast, read-only DB query preserving the main operational pool."""
-    cached = _get_cached_result(cache_key) if cache_key is not None else None
+    scoped_key = build_scoped_cache_key(cache_key)
+    cached = _get_cached_result(scoped_key) if scoped_key is not None else None
     if cached is not None:
         return cached
 
@@ -136,7 +158,7 @@ async def run_protected_db_read(
 
     try:
         # Another caller may have populated the result while this one waited.
-        cached = _get_cached_result(cache_key) if cache_key is not None else None
+        cached = _get_cached_result(scoped_key) if scoped_key is not None else None
         if cached is not None:
             return cached
         started_at = time.monotonic()
@@ -152,6 +174,6 @@ async def run_protected_db_read(
     finally:
         sem.release()
 
-    if cache_key is not None:
-        _store_cached_result(cache_key, result, ttl_seconds)
+    if scoped_key is not None:
+        _store_cached_result(scoped_key, result, ttl_seconds)
     return result

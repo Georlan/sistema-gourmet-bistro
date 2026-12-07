@@ -8,8 +8,8 @@ function authorityMode(env) {
   const hasKv = Boolean(env.OAUTH_KV);
   const hasDurable = Boolean(env.OAUTH_STATE);
   if (requested === 'legacy-kv' && hasKv && !hasDurable) return 'legacy_kv';
-  if (requested === 'isolated-durable' && hasDurable && !hasKv) return 'durable';
-  // No production Durable mode exists until a state-preserving migration is verified.
+  if ((requested === 'isolated-durable' || requested === 'durable-production') && hasDurable && !hasKv) return 'durable';
+  // Never fall back silently or run with dual-write split authority.
   return 'invalid_config';
 }
 
