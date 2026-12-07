@@ -1,0 +1,134 @@
+{
+  "schemaVersion": 1,
+  "candidateRevision": "3.9.0-rc.1",
+  "targetLegalVersion": "3.9",
+  "status": "review-only",
+  "publishable": false,
+  "activationAllowed": false,
+  "effectiveAt": null,
+  "scope": "KÔMA SaaS e cardápio digital; não se aplica ao KÔMI",
+  "base": {
+    "legalVersion": "3.8",
+    "sourcePath": "src/legal/legalContentV38.ts",
+    "sourceCommit": "be7f6014f4cdcf41516bc76a1cb774bfb71c9665",
+    "sourceBlob": "db431d6aa89a8d9173c066d5b5161105006f29e7"
+  },
+  "unresolvedFields": [
+    "providerLegalName",
+    "providerTaxId",
+    "providerBusinessAddress",
+    "providerRepresentationEvidence",
+    "supportChannel",
+    "privacyChannel",
+    "processorInventory",
+    "transferMechanisms",
+    "fiscalAndRecipientEvidence",
+    "effectiveAt"
+  ],
+  "documents": [
+    {
+      "slug": "termos",
+      "overlay": "restricted-review",
+      "approval": "pending",
+      "baseAnchors": [
+        "1. Identificação das partes e formação do contrato",
+        "25. Aceite eletrônico e evidências"
+      ],
+      "reviewTopic": "Identificação, formação e vigência"
+    },
+    {
+      "slug": "planos",
+      "overlay": "restricted-review",
+      "approval": "pending",
+      "baseAnchors": [
+        "6. Métodos de pagamento da assinatura",
+        "10. Estornos, contestação e acesso por ciclo"
+      ],
+      "reviewTopic": "Condições comerciais"
+    },
+    {
+      "slug": "privacidade",
+      "overlay": "restricted-review",
+      "approval": "pending",
+      "baseAnchors": [
+        "1. Escopo e papéis",
+        "7. Finalidades e bases legais",
+        "12. Segurança, incidentes e contato"
+      ],
+      "reviewTopic": "Papéis e canal do SaaS"
+    },
+    {
+      "slug": "dpa",
+      "overlay": "restricted-review",
+      "approval": "pending",
+      "baseAnchors": [
+        "1. Incorporação e papéis",
+        "6. Obrigações do KÔMA Operador",
+        "10. Incidentes"
+      ],
+      "reviewTopic": "Incorporação, papéis e obrigações"
+    },
+    {
+      "slug": "suboperadores",
+      "overlay": "restricted-review",
+      "approval": "pending",
+      "baseAnchors": [
+        "1. Como interpretar esta lista",
+        "12. Transferência internacional e mecanismos"
+      ],
+      "reviewTopic": "Inventário e transferência"
+    },
+    {
+      "slug": "cookies",
+      "overlay": "restricted-review",
+      "approval": "pending",
+      "baseAnchors": [
+        "1. Escopo",
+        "4. Analíticos e marketing",
+        "5. Terceiros e controle pelo usuário"
+      ],
+      "reviewTopic": "Identidade, retenção e preferências"
+    },
+    {
+      "slug": "cardapio-termos",
+      "overlay": "restricted-review",
+      "approval": "pending",
+      "baseAnchors": [
+        "1. Quem vende o produto",
+        "10. Suporte e lei aplicável"
+      ],
+      "reviewTopic": "Vendedor do pedido, plataforma e atendimento"
+    },
+    {
+      "slug": "cardapio-privacidade",
+      "overlay": "restricted-review",
+      "approval": "pending",
+      "baseAnchors": [
+        "1. Controlador e Operador",
+        "9. Direitos do titular",
+        "10. Segurança e contato"
+      ],
+      "reviewTopic": "Papéis de tratamento do cardápio"
+    }
+  ],
+  "gates": [
+    {
+      "id": "professionalApproval",
+      "responsible": "jurídico e contabilidade",
+      "status": "pending",
+      "evidence": null
+    },
+    {
+      "id": "publication",
+      "responsible": "produto e engenharia, em release separado",
+      "status": "not-requested",
+      "evidence": null
+    },
+    {
+      "id": "activation",
+      "responsible": "fundador e operação, após QA e recebedor verificado",
+      "status": "not-requested",
+      "evidence": null
+    }
+  ]
+}
