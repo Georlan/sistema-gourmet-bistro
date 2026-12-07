@@ -129,7 +129,15 @@ export default function PendingContractOfferForm({ token, pendingOffer, onAccept
               <span className="text-[10px] text-koma-muted">Ler documento</span>
             </summary>
             <p className="mt-2 whitespace-pre-line text-[11px] leading-relaxed text-koma-muted max-h-40 overflow-y-auto">
-              {doc.sections.map(s => `${s.title}\n${s.paragraphs.join('\n')}`).join('\n\n')}
+              {(doc.sections || [])
+                .map(s => {
+                  const lines = [
+                    ...(s.paragraphs || []),
+                    ...(s.bullets || []).map(b => `• ${b}`),
+                  ];
+                  return [s.title, ...lines].filter(Boolean).join('\n');
+                })
+                .join('\n\n')}
             </p>
           </details>
         ))}
