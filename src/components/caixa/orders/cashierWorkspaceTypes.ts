@@ -18,6 +18,9 @@ export interface DeliveryOrderView {
   partner?: 'ifood' | '99food' | 'keeta';
   sourceChannel?: string;
   deliveredBy?: 'marketplace' | 'merchant' | 'pickup';
+  pendingExternalConfirm?: boolean;
+  hasSyncDivergence?: boolean;
+  outboundStatus?: string | null;
   origemOperacional: 'smartpos' | 'cardapio' | 'caixa' | 'garcom' | 'desconhecida';
   isQuickSale: boolean;
   quantidadeItens: number;

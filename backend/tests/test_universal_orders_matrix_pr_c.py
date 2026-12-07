@@ -27,6 +27,7 @@ from app.models import (
     Categoria,
     ExternalOrderReference,
     IfoodInboxEvent,
+    IntegrationOutbox,
     MarketplaceMerchantBinding as BindingModel,
     Produto,
     Restaurante,
@@ -38,6 +39,7 @@ from app.services.marketplace_inbox_consumer import (
     summarize_inbox_metrics,
 )
 from app.services.marketplace_outbound_sync import MarketplaceOutboundSyncService
+from app.services.outbox.dispatcher import dispatch_single_claimed_snapshot
 
 
 @pytest.fixture()
@@ -131,6 +133,110 @@ def test_reconcile_pending_command_queries_remote_state_before_resend(matrix_env
         assert sources_after[res.order.check_id]["has_sync_divergence"] is False
 
 
+def test_dispatcher_timeout_reconciles_without_resending_or_dead_letter(matrix_env):
+    rid = matrix_env["rid_a"]
+    binding = MarketplaceMerchantBinding(provider="ifood", merchant_id="m-disp", restaurant_id=rid, active=True)
+    ext_uuid = str(uuid.uuid4())
+    intake = MarketplaceOrderIntake(
+        provider="ifood",
+        merchant_id="m-disp",
+        external_order_id=ext_uuid,
+        logistics=MarketplaceOrderLogistics(fulfillment=FulfillmentType.PICKUP, delivered_by="pickup"),
+        items=(MarketplaceOrderItem(external_item_id="i1", product_id=matrix_env["prod_a"], quantity=Decimal("1"), unit_price=Decimal("30.00")),),
+        payment=MarketplaceOrderPayment(status="prepaid", customer_total=Decimal("30.00")),
+        customer=CustomerInput(name="Cliente Dispatcher"),
+    )
+
+    confirm_calls: list[str] = []
+
+    class _TimeoutThenFailApi:
+        def confirm_order(self, order_uuid):
+            confirm_calls.append(str(order_uuid))
+            raise TimeoutError("read timeout após POST")
+
+    with SessionLocal() as db:
+        res = MarketplaceIngressService.ingest_order(db, intake, binding=binding, commit=True)
+        outbox_id = f"out-{uuid.uuid4().hex[:8]}"
+        ev = IntegrationOutbox(
+            id=outbox_id,
+            restaurante_id=rid,
+            event_id=f"ev-{uuid.uuid4().hex[:8]}",
+            event_name="koma.order.accepted",
+            aggregate_type="order",
+            aggregate_id=res.order.check_id,
+            payload={"check_id": res.order.check_id},
+            status="processing",
+            attempts=2,
+            max_attempts=3,
+            locked_by="w-disp",
+            locked_at=datetime.now(timezone.utc),
+        )
+        db.add(ev)
+        db.commit()
+
+        snapshot = {
+            "id": outbox_id,
+            "restaurante_id": rid,
+            "event_id": ev.event_id,
+            "event_name": ev.event_name,
+            "aggregate_type": ev.aggregate_type,
+            "aggregate_id": ev.aggregate_id,
+            "payload": ev.payload,
+            "attempts": 2,
+            "max_attempts": 3,
+            "created_at": datetime.now(timezone.utc),
+            "locked_by": "w-disp",
+        }
+
+        # 1. Timeout na mutação: grava needs_reconciliation e agenda retry (não dead_letter)
+        ok_1 = dispatch_single_claimed_snapshot(
+            db,
+            snapshot,
+            marketplace_api_factory=lambda: _TimeoutThenFailApi(),
+        )
+        assert ok_1 is False
+        assert len(confirm_calls) == 1
+        db.refresh(ev)
+        assert ev.status == "failed"
+
+        # 2. Consulta inconclusiva: mantém pendência (failed/retry, nunca dead_letter)
+        ev.status = "processing"
+        ev.locked_by = "w-disp"
+        ev.locked_at = datetime.now(timezone.utc)
+        db.commit()
+        snapshot["attempts"] = 3
+
+        def _inconclusive_fetcher(_p: str, _o: str) -> str:
+            raise TimeoutError("consulta temporariamente indisponível")
+
+        ok_2 = dispatch_single_claimed_snapshot(
+            db,
+            snapshot,
+            marketplace_api_factory=lambda: _TimeoutThenFailApi(),
+            marketplace_status_fetcher=_inconclusive_fetcher,
+        )
+        assert ok_2 is False
+        assert len(confirm_calls) == 1  # Não reenviou!
+        db.refresh(ev)
+        assert ev.status == "failed"
+
+        # 3. Consulta confirma que o provedor já aplicou CONFIRMED -> liquida delivered sem reenviar
+        ev.status = "processing"
+        ev.locked_by = "w-disp"
+        ev.locked_at = datetime.now(timezone.utc)
+        db.commit()
+        ok_3 = dispatch_single_claimed_snapshot(
+            db,
+            snapshot,
+            marketplace_api_factory=lambda: _TimeoutThenFailApi(),
+            marketplace_status_fetcher=lambda _p, _o: "CONFIRMED",
+        )
+        assert ok_3 is True
+        assert len(confirm_calls) == 1  # Nunca reenviou!
+        db.refresh(ev)
+        assert ev.status == "delivered"
+
+
 def test_two_tenants_same_external_order_id_and_inactive_binding(matrix_env):
     rid_a = matrix_env["rid_a"]
     rid_b = matrix_env["rid_b"]
@@ -194,13 +300,30 @@ def test_inbox_metrics_and_audited_reprocess_sanitized_logs(matrix_env, caplog):
                 last_error="UnmappedMarketplaceItemError: item x",
             )
         )
+        # Registro antigo fora da janela de 24h não entra na amostragem
+        db.add(
+            IfoodInboxEvent(
+                restaurante_id=rid,
+                merchant_id="m-obs",
+                event_id="ev-old-outside-window",
+                order_id="ord-old",
+                code="PLC",
+                full_code="PLACED",
+                occurred_at=now - timedelta(hours=30),
+                received_at=now - timedelta(hours=30),
+                completed_at=now - timedelta(hours=30) + timedelta(seconds=1),
+                processing_status="completed",
+                attempts=1,
+            )
+        )
         db.commit()
 
-        metrics = summarize_inbox_metrics(db, restaurant_id=rid, now=now)
+        metrics = summarize_inbox_metrics(db, restaurant_id=rid, window_hours=24, limit=100, now=now)
+        assert metrics["sampled_count"] == 2
         assert metrics["completed_count"] == 1
         assert metrics["needs_review_count"] == 1
         assert metrics["retries_count"] == 1
-        assert metrics["persist_to_visible_p50_ms"] == 2000.0
+        assert metrics["persist_to_processed_p50_ms"] == 2000.0
 
         with caplog.at_level(logging.INFO, logger="koma.marketplace.inbox"):
             ok = reprocess_inbox_event(

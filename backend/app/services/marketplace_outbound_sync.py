@@ -211,15 +211,17 @@ class MarketplaceOutboundSyncService:
             db.commit()
             return "confirmed"
 
+        # Consulta inconclusiva ou estado remoto ainda anterior: mantém pendência
+        # para nova reconciliação sem converter em falha definitiva.
         cls._record_sync_state(
             db,
             ref,
             outbound_command=command,
-            outbound_status="failed",
-            last_error=f"reconciled_remote_status:{remote_status}",
+            outbound_status="needs_reconciliation",
+            last_error=f"reconciled_inconclusive:{remote_status or 'unknown'}",
         )
         db.commit()
-        return "failed"
+        return "needs_reconciliation"
 
     @staticmethod
     def _record_sync_state(

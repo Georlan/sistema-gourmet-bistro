@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import datetime
 import json
 import logging
 import uuid
 from collections import deque
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 import httpx
 from sqlalchemy import and_, case, or_
 from sqlalchemy.orm import Session
@@ -259,6 +260,7 @@ def _settle_dispatch_failure(
     exc: Exception,
     *,
     response_status_code: Optional[int] = None,
+    force_retry: bool = False,
 ) -> None:
     """Aplica a mesma política de retry/dead-letter a webhooks e push interno."""
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -267,7 +269,7 @@ def _settle_dispatch_failure(
     outbox_id = str(snapshot["id"])
     worker_id = snapshot.get("locked_by")
 
-    if new_attempts >= max_attempts:
+    if not force_retry and new_attempts >= max_attempts:
         logger.error(
             "[OUTBOX DEAD LETTER] Evento %s (%s) atingiu limite de %d tentativas: %s",
             snapshot["event_id"], snapshot["event_name"], max_attempts, exc,
@@ -301,12 +303,137 @@ def _settle_dispatch_failure(
     )
 
 
+_MARKETPLACE_OUTBOUND_EVENTS = {
+    "koma.order.accepted": ("confirm", {"CONFIRMED", "PREPARATION_STARTED", "SEPARATION_STARTED", "READY_TO_PICKUP", "DISPATCHED", "CONCLUDED"}),
+    "koma.order.preparing": ("start_preparation", {"PREPARATION_STARTED", "SEPARATION_STARTED", "READY_TO_PICKUP", "DISPATCHED", "CONCLUDED"}),
+    "koma.order.ready": ("ready_to_pickup", {"READY_TO_PICKUP", "DISPATCHED", "CONCLUDED"}),
+    "koma.order.dispatched": ("dispatch", {"DISPATCHED", "CONCLUDED"}),
+    "koma.order.rejected": ("request_cancellation", {"CANCELLED", "CANCELLATION_REQUESTED"}),
+    "koma.order.cancelled": ("request_cancellation", {"CANCELLED", "CANCELLATION_REQUESTED"}),
+}
+
+
+def dispatch_marketplace_outbound_event(
+    db: Session,
+    snapshot: dict[str, Any],
+    *,
+    api_factory: Optional[Callable[[], Any]] = None,
+    status_fetcher: Optional[Callable[[str, str], str]] = None,
+) -> Optional[bool]:
+    """Despacha ou reconcilia mutações externas sem reenvio duplicado em caso de timeout."""
+    event_name = str(snapshot.get("event_name") or "")
+    spec = _MARKETPLACE_OUTBOUND_EVENTS.get(event_name)
+    if spec is None or api_factory is None:
+        return None
+
+    command, expected_statuses = spec
+    rid = int(snapshot["restaurante_id"])
+    outbox_id = str(snapshot["id"])
+    worker_id = snapshot.get("locked_by")
+
+    from ..marketplace_outbound_sync import MarketplaceOutboundSyncService
+    from ...adapters.orders.ifood_api import IfoodAPIError
+
+    with tenant_session_scope(db, rid):
+        ref = MarketplaceOutboundSyncService.find_external_reference(
+            db, restaurant_id=rid, snapshot=snapshot,
+        )
+        if ref is None:
+            db.rollback()
+            return None
+
+        meta = dict(ref.raw_payload) if isinstance(ref.raw_payload, dict) else {}
+        sync = meta.get("external_sync") or {}
+        commands = sync.get("commands") or {}
+        cmd_state = (commands.get(command) or {}).get("status")
+
+        api = api_factory()
+        if cmd_state in {"sending", "needs_reconciliation"}:
+            fetcher = status_fetcher
+            if fetcher is None:
+                def fetcher(_provider: str, external_order_id: str) -> str:
+                    order_data = api.get_order(uuid.UUID(str(external_order_id)))
+                    return str((order_data or {}).get("orderStatus") or (order_data or {}).get("status") or "")
+            try:
+                reconciled = MarketplaceOutboundSyncService.reconcile_pending_command(
+                    db,
+                    ref=ref,
+                    command=command,
+                    fetch_external_status=fetcher,
+                    expected_external_statuses=expected_statuses,
+                )
+            except Exception as exc:
+                db.rollback()
+                # Consulta inconclusiva mantém a pendência; não converte em dead_letter.
+                _settle_dispatch_failure(db, snapshot, exc, force_retry=True)
+                return False
+
+            if reconciled == "confirmed":
+                settle_outbox_event(
+                    db,
+                    outbox_id,
+                    status="delivered",
+                    response_status_code=200,
+                    last_error=None,
+                    worker_id=worker_id,
+                )
+                return True
+
+            _settle_dispatch_failure(
+                db,
+                snapshot,
+                RuntimeError(f"Reconciliação inconclusiva para {command}; mantendo pendência."),
+                force_retry=True,
+            )
+            return False
+
+        try:
+            result = MarketplaceOutboundSyncService.dispatch_snapshot(db, snapshot=snapshot, api=api)
+        except Exception as exc:
+            db.rollback()
+            is_ambiguous = isinstance(exc, (TimeoutError, httpx.TimeoutException)) or (
+                isinstance(exc, IfoodAPIError) and (exc.status is None or exc.status >= 500 or exc.status == 409)
+            )
+            if isinstance(exc, IfoodAPIError) and exc.status in {400, 403, 404, 422}:
+                settle_outbox_event(
+                    db,
+                    outbox_id,
+                    status="dead_letter",
+                    response_status_code=exc.status,
+                    last_error=str(exc)[:500],
+                    worker_id=worker_id,
+                )
+                return False
+            _settle_dispatch_failure(
+                db,
+                snapshot,
+                exc,
+                response_status_code=getattr(exc, "status", None),
+                force_retry=is_ambiguous,
+            )
+            return False
+
+        if result.get("handled"):
+            settle_outbox_event(
+                db,
+                outbox_id,
+                status="delivered",
+                response_status_code=204 if result.get("skipped") else 202,
+                last_error=None,
+                worker_id=worker_id,
+            )
+            return True
+        return None
+
+
 def dispatch_single_claimed_snapshot(
     db: Session,
     snapshot: dict[str, Any],
     *,
     client: Optional[httpx.Client] = None,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    marketplace_api_factory: Optional[Callable[[], Any]] = None,
+    marketplace_status_fetcher: Optional[Callable[[str, str], str]] = None,
 ) -> bool:
     """Fase 2: entrega HTTP/Web Push completamente fora do lock de claim."""
     rid = snapshot["restaurante_id"]
@@ -320,6 +447,15 @@ def dispatch_single_claimed_snapshot(
             worker_id,
         )
         return False
+
+    outbound_handled = dispatch_marketplace_outbound_event(
+        db,
+        snapshot,
+        api_factory=marketplace_api_factory,
+        status_fetcher=marketplace_status_fetcher,
+    )
+    if outbound_handled is not None:
+        return outbound_handled
 
     if snapshot.get("event_name") == "koma.staff_push.order_created":
         try:

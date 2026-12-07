@@ -537,6 +537,9 @@ class LancamentoResponse(BaseModel):
 
 class ExternalOrderSource(BaseModel):
     channel: str
+    pending_external_confirm: bool = False
+    has_sync_divergence: bool = False
+    outbound_status: Optional[str] = None
 
 
 class ComandaDetail(ComandaResponse):

@@ -3,7 +3,7 @@ import { OrderItemComposition } from '../../shared/OrderItemComposition';
 import { itemCompositionPresentation, itemCompositionSignature, type CompositionSource } from '../../../domain/orderItemComposition';
 import React from 'react';
 import clsx from 'clsx';
-import { X, Check, Trash2, Smartphone } from 'lucide-react';
+import { X, Check, Trash2, Smartphone, Clock, AlertTriangle } from 'lucide-react';
 import type { Table } from '../../../types';
 import type { TableOrderContext as Context } from '../../../domain/tableReadModel';
 import { TableOrderContext } from '../../shared/TableOrderContext';
@@ -77,6 +77,8 @@ export interface KanbanDetailOrder {
   readonly contextoSalao?: boolean;
   readonly tableContext?: Context;
   readonly courierAssignment?: KanbanCourierAssignment;
+  readonly pendingExternalConfirm?: boolean;
+  readonly hasSyncDivergence?: boolean;
 }
 
 export interface KanbanOrderDetailsProps {
@@ -317,6 +319,18 @@ export function KanbanOrderDetails({
               {restaurantConfig?.nome && <span>· {String(restaurantConfig.nome)}</span>}
               <span aria-hidden="true">•</span>
               <strong>{deliveryStatusLabel(selectedKanbanOrder.deliveryStatus, selectedKanbanOrder.modalidade)}</strong>
+              {selectedKanbanOrder.hasSyncDivergence && (
+                <span className="orders-card__chip" data-sync="divergence">
+                  <AlertTriangle size={14} aria-hidden="true" />
+                  <span>Divergência externa</span>
+                </span>
+              )}
+              {!selectedKanbanOrder.hasSyncDivergence && selectedKanbanOrder.pendingExternalConfirm && (
+                <span className="orders-card__chip" data-sync="pending">
+                  <Clock size={14} aria-hidden="true" />
+                  <span>Confirmação externa pendente</span>
+                </span>
+              )}
             </div>
           </div>
           <div className="orders-detail-modal__hero-side">

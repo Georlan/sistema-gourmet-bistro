@@ -204,18 +204,30 @@ def _percentile_ms(values: list[float], pct: float) -> Optional[float]:
 def summarize_inbox_metrics(
     db: Session,
     *,
-    restaurant_id: Optional[int] = None,
+    restaurant_id: int,
+    window_hours: int = 24,
+    limit: int = 500,
     now: Optional[datetime] = None,
 ) -> dict[str, Any]:
-    """Calcula métricas sanitizadas da fila inbox (backlog, p50/p95/p99, retries)."""
+    """Calcula métricas sanitizadas da fila inbox para um tenant dentro de uma janela."""
+    _require_tenant_scope(db, restaurant_id)
     now_utc = _utc_now(now)
-    query = db.query(IfoodInboxEvent)
-    if restaurant_id is not None:
-        query = query.filter(IfoodInboxEvent.restaurante_id == int(restaurant_id))
-    rows = query.all()
+    bounded_hours = max(1, int(window_hours))
+    bounded_limit = max(1, min(2000, int(limit)))
+    window_start = now_utc - timedelta(hours=bounded_hours)
+    rows = (
+        db.query(IfoodInboxEvent)
+        .filter(
+            IfoodInboxEvent.restaurante_id == int(restaurant_id),
+            IfoodInboxEvent.received_at >= window_start,
+        )
+        .order_by(IfoodInboxEvent.received_at.desc())
+        .limit(bounded_limit)
+        .all()
+    )
 
     backlog_ages: list[float] = []
-    persist_to_visible: list[float] = []
+    persist_to_processed: list[float] = []
     counts = {"pending": 0, "processing": 0, "completed": 0, "needs_review": 0, "dead_letter": 0}
     total_attempts = 0
     retries_count = 0
@@ -231,12 +243,16 @@ def summarize_inbox_metrics(
             age = _ms_between(row.received_at, now_utc)
             if age is not None:
                 backlog_ages.append(age)
+        # completed_at mede o fim do processamento da inbox (não visibilidade no Caixa).
         if status == "completed" and row.completed_at is not None:
-            vis = _ms_between(row.received_at, row.completed_at)
-            if vis is not None:
-                persist_to_visible.append(vis)
+            proc = _ms_between(row.received_at, row.completed_at)
+            if proc is not None:
+                persist_to_processed.append(proc)
 
     return {
+        "restaurant_id": int(restaurant_id),
+        "window_hours": bounded_hours,
+        "sampled_count": len(rows),
         "backlog_count": counts["pending"] + counts["processing"],
         "pending_count": counts["pending"],
         "processing_count": counts["processing"],
@@ -248,9 +264,9 @@ def summarize_inbox_metrics(
         "queue_age_p50_ms": _percentile_ms(backlog_ages, 50),
         "queue_age_p95_ms": _percentile_ms(backlog_ages, 95),
         "queue_age_p99_ms": _percentile_ms(backlog_ages, 99),
-        "persist_to_visible_p50_ms": _percentile_ms(persist_to_visible, 50),
-        "persist_to_visible_p95_ms": _percentile_ms(persist_to_visible, 95),
-        "persist_to_visible_p99_ms": _percentile_ms(persist_to_visible, 99),
+        "persist_to_processed_p50_ms": _percentile_ms(persist_to_processed, 50),
+        "persist_to_processed_p95_ms": _percentile_ms(persist_to_processed, 95),
+        "persist_to_processed_p99_ms": _percentile_ms(persist_to_processed, 99),
     }
 
 
