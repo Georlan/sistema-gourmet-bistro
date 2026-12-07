@@ -84,16 +84,25 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
         if sub is not None and getattr(sub, "grace_days", None) is not None
         else SUBSCRIPTION_GRACE_DAYS
     )
+    explicit_grace = (
+        utc(sub.grace_until)
+        if (sub is not None and sub.status == 'past_due' and sub.grace_until is not None)
+        else None
+    )
     obligations = [
         (
-            utc(row.due_at) + dt.timedelta(days=sub_grace_days if row.subscription_amount > 0 else LEGACY_FEE_GRACE_DAYS),
+            max(
+                utc(row.due_at) + dt.timedelta(days=sub_grace_days if row.subscription_amount > 0 else LEGACY_FEE_GRACE_DAYS),
+                explicit_grace,
+            )
+            if (row.subscription_amount > 0 and explicit_grace is not None)
+            else utc(row.due_at) + dt.timedelta(days=sub_grace_days if row.subscription_amount > 0 else LEGACY_FEE_GRACE_DAYS),
             utc(row.due_at),
             row,
         )
         for row in rows if row.due_at is not None
     ]
     if subscription_owed:
-        explicit_grace = utc(sub.grace_until) if (sub.status == 'past_due' and sub.grace_until is not None) else None
         sub_grace_deadline = explicit_grace or (sub_due + dt.timedelta(days=sub_grace_days))
         obligations.append((sub_grace_deadline, sub_due, None))
     if obligations:
@@ -189,14 +198,21 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
         if sub_grace_info is not None and sub_grace_info[0] is not None
         else SUBSCRIPTION_GRACE_DAYS
     )
+    explicit_release_active = bool(
+        sub_grace_info is not None
+        and str(sub_grace_info[3] or "").lower() == "subscription"
+        and str(sub_grace_info[2] or "").lower() == "past_due"
+        and sub_grace_info[1] is not None
+        and utc(now) <= utc(sub_grace_info[1])
+    )
     fee_cutoff = now - dt.timedelta(days=LEGACY_FEE_GRACE_DAYS)
     subscription_cutoff = now - dt.timedelta(days=effective_grace_days)
+    invoice_filters = [(DirectPixFeeInvoice.subscription_amount <= 0) & (DirectPixFeeInvoice.due_at < fee_cutoff)]
+    if not explicit_release_active:
+        invoice_filters.append((DirectPixFeeInvoice.subscription_amount > 0) & (DirectPixFeeInvoice.due_at < subscription_cutoff))
     invoice_overdue = db.query(db.query(DirectPixFeeInvoice.id).filter(
         DirectPixFeeInvoice.restaurante_id == restaurant_id, DirectPixFeeInvoice.status == 'open',
-        or_(
-            (DirectPixFeeInvoice.subscription_amount > 0) & (DirectPixFeeInvoice.due_at < subscription_cutoff),
-            (DirectPixFeeInvoice.subscription_amount <= 0) & (DirectPixFeeInvoice.due_at < fee_cutoff),
-        )).exists()).scalar()
+        or_(*invoice_filters)).exists()).scalar()
     if invoice_overdue:
         return False
     if (
@@ -210,15 +226,17 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
     if sub_grace_info is None or str(sub_grace_info[3] or "").lower() != "subscription":
         return True
     from sqlalchemy import func
+    sub_overdue_clauses = [asaas_refund_sales_restriction_filter(restaurant_id, now)]
+    if not explicit_release_active:
+        sub_overdue_clauses.append(
+            SaaSSubscription.trial_started_at.isnot(None)
+            & SaaSSubscription.status.in_(['active','trialing','past_due'])
+            & (func.coalesce(SaaSSubscription.current_period_end, SaaSSubscription.trial_ends_at) < subscription_cutoff)
+        )
     subscription_overdue = db.query(db.query(SaaSSubscription.restaurante_id).join(
         Restaurante, Restaurante.id == SaaSSubscription.restaurante_id).filter(
         SaaSSubscription.restaurante_id == restaurant_id, Restaurante.billing_mode == 'subscription',
-        or_(
-            asaas_refund_sales_restriction_filter(restaurant_id, now),
-            SaaSSubscription.trial_started_at.isnot(None)
-            & SaaSSubscription.status.in_(['active','trialing','past_due'])
-            & (func.coalesce(SaaSSubscription.current_period_end, SaaSSubscription.trial_ends_at) < subscription_cutoff),
-        )).exists()).scalar()
+        or_(*sub_overdue_clauses)).exists()).scalar()
     return not subscription_overdue
 
 
