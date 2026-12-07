@@ -589,6 +589,30 @@ test('queue shows pending jobs and retries only the selected failed document', a
   await expect(page.getByText('A fila local da impressora não aceitou o cupom.', { exact: false }).first()).toBeVisible();
 });
 
+test('archived failures remain filterable history without retry controls or queue alerts', async ({ page }) => {
+  const { writes } = await setup(page, 'denied');
+  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
+    ...monitor,
+    summary: { ...monitor.summary, failed: 0, failed_today: 1 },
+    history_jobs: [{
+      id:'old-failure', reference:'Comanda antiga', source_type:'order', document_type:'producao',
+      status:'failed', display_status:'failed_archived', created_at:new Date().toISOString(),
+      destination:'COZINHA', can_retry:false, can_reprint:false,
+    }],
+  } }));
+  await page.reload();
+  const queue = page.getByRole('region', { name:'Fila de impressão' });
+  const history = page.getByRole('region', { name:'Impressões de hoje' });
+  await expect(queue.getByText('Nenhum trabalho aguardando', { exact:true })).toBeVisible();
+  await expect(queue.getByText(/com falha/)).toHaveCount(0);
+  await history.getByRole('combobox', { name:'Estado' }).selectOption('failed_archived');
+  await expect(history.getByText('Comanda antiga', { exact:true })).toBeVisible();
+  await expect(history.getByText('Falha arquivada', { exact:true })).toBeVisible();
+  await expect(history.getByText('Prazo de nova tentativa encerrado.', { exact:true })).toBeVisible();
+  await expect(history.getByRole('button', { name:/Tentar novamente|Reimprimir/ })).toHaveCount(0);
+  expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
+});
+
 test('waiting for the first monitor read is not a queue or history error', async ({ page }) => {
   await setup(page, 'denied');
   let unblock!: () => void;

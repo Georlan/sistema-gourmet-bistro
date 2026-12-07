@@ -144,6 +144,7 @@ interface PrintMonitorResponse {
     claimed: number;
     printing: number;
     failed: number;
+    failed_today?: number;
     delayed: number;
     ready_printers?: number;
     printer_ready?: boolean;
@@ -184,6 +185,7 @@ const STATUS_LABELS: Record<string, string> = {
   printing: 'Enviando',
   spooler_accepted: 'Envio aceito',
   failed: 'Falhou',
+  failed_archived: 'Falha arquivada',
   cancelled: 'Cancelado',
   expired: 'Expirado'
 };
@@ -194,6 +196,7 @@ const STATUS_STYLES: Record<string, string> = {
   printing: 'koma-badge-warning',
   spooler_accepted: 'koma-badge-success',
   failed: 'koma-badge-danger',
+  failed_archived: 'border border-koma-border bg-koma-raised text-koma-muted',
   cancelled: 'border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300',
   expired: 'koma-badge-warning'
 };
@@ -1028,7 +1031,7 @@ function ScopedPrintMonitorPanel({
     }
   };
   const isRetryableFailedJob = (job: PrintJobHistory) =>
-    job.status === 'failed' && (job.can_retry ?? job.can_reprint);
+    job.status === 'failed' && job.display_status !== 'failed_archived' && (job.can_retry ?? job.can_reprint);
 
   const failedJobs = monitorData?.queue_jobs?.filter(isRetryableFailedJob) || [];
 
@@ -1304,8 +1307,11 @@ function ScopedPrintMonitorPanel({
     : null;
   const activePaperWidthMm = Number(activeEndpoint?.options?.paper_width_mm || 0) || undefined;
   const delayedJobsCount = monitorData?.summary?.delayed || 0;
-  const failedToday = monitorData?.summary.failed || 0;
-  const hasPrintingProblems = failedToday > 0 || failedJobs.length > 0 || delayedJobsCount > 0;
+  const failedCount = monitorData?.summary.failed || 0;
+  // Legacy monitor counted all failures for the day. The additive daily
+  // separately reported count signals the current recoverable-only contract.
+  const failureCounterText = monitorData?.summary.failed_today == null ? 'com falha hoje' : 'com falha na fila';
+  const hasPrintingProblems = failedCount > 0 || failedJobs.length > 0 || delayedJobsCount > 0;
 
   const historyJobs = monitorData?.history_jobs ?? [];
   const historyLimit = monitorData?.history_limit || 20;
@@ -1440,9 +1446,9 @@ function ScopedPrintMonitorPanel({
             </div>
             {hasPrintingProblems && (
               <div className="flex flex-wrap items-center gap-2">
-                {(failedToday > 0 || delayedJobsCount > 0) && <span className="rounded-full koma-badge-warning px-2.5 py-1 text-xs font-semibold">
-                  {failedToday > 0 && `${failedToday} com falha hoje`}
-                  {failedToday > 0 && delayedJobsCount > 0 && ' · '}
+                {(failedCount > 0 || delayedJobsCount > 0) && <span className="rounded-full koma-badge-warning px-2.5 py-1 text-xs font-semibold">
+                  {failedCount > 0 && `${failedCount} ${failureCounterText}`}
+                  {failedCount > 0 && delayedJobsCount > 0 && ' · '}
                   {delayedJobsCount > 0 && `${delayedJobsCount} há mais de ${delayMinutes} min`}
                 </span>}
                 {failedJobs.length > 0 && (
@@ -1534,6 +1540,7 @@ function ScopedPrintMonitorPanel({
                   <option value="all">Todos</option>
                   <option value="spooler_accepted">Enviadas</option>
                   <option value="failed">Falhou</option>
+                  <option value="failed_archived">Arquivada</option>
                   <option value="cancelled">Cancelado</option>
                   <option value="expired">Expirado</option>
                 </select>
@@ -1567,6 +1574,7 @@ function ScopedPrintMonitorPanel({
                         {STATUS_LABELS[displayStatus] || displayStatus}
                       </span>
                       <span className="ml-2 text-koma-muted tabular-nums sm:ml-0 sm:block">{formatDate(job.printed_at || job.created_at)}</span>
+                      {displayStatus === 'failed_archived' && <span className="mt-1 block text-koma-muted">Prazo de nova tentativa encerrado.</span>}
 
                     </div>
                     <div className="col-start-2 row-start-1 text-right sm:col-auto sm:row-auto">
