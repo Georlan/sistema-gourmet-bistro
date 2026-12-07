@@ -317,6 +317,29 @@ def test_outbound_sync_generic_and_ifood_alias_preserve_contract(contract_env):
         out_ifood = IfoodOutboundSyncService.dispatch_snapshot(db, snapshot=snapshot, api=None)
         assert out_ifood == {"handled": False, "reason": "not_ifood_order"}
 
+        class SyntheticOutboundAPI:
+            def __init__(self):
+                self.calls = []
+
+            def confirm_order(self, order_id):
+                self.calls.append(("confirm", order_id))
+
+            def ready_to_pickup(self, order_id):
+                self.calls.append(("ready_to_pickup", order_id))
+
+        api = SyntheticOutboundAPI()
+        for event in ("koma.order.accepted", "koma.order.ready"):
+            result = MarketplaceOutboundSyncService.dispatch_snapshot(
+                db, snapshot={**snapshot, "event_name": event}, api=api,
+            )
+            assert result["handled"] is True
+            assert result["external_order_id"] == "SYNTH-OUTBOUND-1"
+        assert api.calls == [
+            ("confirm", "SYNTH-OUTBOUND-1"),
+            ("ready_to_pickup", "SYNTH-OUTBOUND-1"),
+        ]
+
+
 
 def test_own_pos_order_independent_from_marketplace(contract_env):
     rid = contract_env["restaurant_id"]

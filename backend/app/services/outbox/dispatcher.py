@@ -351,8 +351,11 @@ def dispatch_marketplace_outbound_event(
         if cmd_state in {"sending", "needs_reconciliation"}:
             fetcher = status_fetcher
             if fetcher is None:
-                def fetcher(_provider: str, external_order_id: str) -> str:
-                    order_data = api.get_order(uuid.UUID(str(external_order_id)))
+                def fetcher(provider: str, external_order_id: str) -> str:
+                    if provider == "ifood":
+                        order_data = api.get_order(uuid.UUID(external_order_id), merchant_id=uuid.UUID(ref.merchant_id))
+                    else:
+                        order_data = api.get_order(external_order_id)
                     return str((order_data or {}).get("orderStatus") or (order_data or {}).get("status") or "")
             try:
                 reconciled = MarketplaceOutboundSyncService.reconcile_pending_command(

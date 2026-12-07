@@ -31,6 +31,11 @@ class MarketplaceOutboundSyncService:
 
     default_provider: Optional[str] = None
 
+    @staticmethod
+    def _provider_order_id(external_order_id: str) -> str | UUID:
+        """Preserve opaque identifiers unless the concrete provider requires a type."""
+        return external_order_id
+
     @classmethod
     def find_external_reference(
         cls,
@@ -127,25 +132,25 @@ class MarketplaceOutboundSyncService:
         if command == "request_cancellation" and not cancellation_code:
             return {"handled": False, "reason": "cancellation_code_required"}
 
-        order_uuid = UUID(str(ref.external_order_id))
+        order_id = cls._provider_order_id(str(ref.external_order_id))
         cls._record_sync_state(db, ref, outbound_command=command, outbound_status="sending")
         db.commit()
 
         try:
             if command == "confirm":
-                api.confirm_order(order_uuid)
+                api.confirm_order(order_id)
             elif command == "start_preparation":
-                api.start_preparation(order_uuid)
+                api.start_preparation(order_id)
             elif command == "ready_to_pickup":
-                api.ready_to_pickup(order_uuid)
+                api.ready_to_pickup(order_id)
             elif command == "dispatch":
-                api.dispatch_order(order_uuid)
+                api.dispatch_order(order_id)
             elif command == "request_cancellation":
-                reasons = api.get_cancellation_reasons(order_uuid)
+                reasons = api.get_cancellation_reasons(order_id)
                 allowed_codes = {str(entry.get("code") or entry.get("cancelCodeId") or "") for entry in reasons}
                 if cancellation_code not in allowed_codes:
                     raise IfoodAPIError("cancellation_reasons", "invalid_cancellation_code", status=422)
-                api.request_cancellation(order_uuid, cancellation_code=cancellation_code)
+                api.request_cancellation(order_id, cancellation_code=cancellation_code)
         except IfoodAPIError as exc:
             db.refresh(ref, with_for_update=True)
             ambiguous = exc.operation not in {"authentication", "cancellation_reasons"} and (
@@ -179,7 +184,7 @@ class MarketplaceOutboundSyncService:
             "command": command,
             "result": "pending_external_confirm",
         }, ensure_ascii=False))
-        return {"handled": True, "command": command, "external_order_id": str(order_uuid)}
+        return {"handled": True, "command": command, "external_order_id": str(order_id)}
 
     @classmethod
     def reconcile_pending_command(
@@ -250,3 +255,7 @@ class IfoodOutboundSyncService(MarketplaceOutboundSyncService):
     """Especialização compatível para o provedor iFood."""
 
     default_provider = "ifood"
+
+    @staticmethod
+    def _provider_order_id(external_order_id: str) -> UUID:
+        return UUID(external_order_id)
