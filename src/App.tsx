@@ -873,6 +873,9 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
           if (eventName === 'payment_intent_updated' || eventName === 'payment_updated') {
             window.dispatchEvent(new Event('koma_smartpos_updated'));
           }
+          if (eventName === 'billing_updated' || eventName === 'saas_billing_updated') {
+            window.dispatchEvent(new CustomEvent('koma:billing-updated', { detail: data }));
+          }
 
           if (
             eventName === "new_delivery_order"

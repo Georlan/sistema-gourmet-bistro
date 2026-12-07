@@ -16,6 +16,7 @@ const pendingContractOfferForm = readSource('../src/components/assinatura/Pendin
 const contractInviteCard = readSource('../src/super-admin/SuperAdminContractInviteCard.tsx');
 const subscriptionManagerModal = readSource('../src/super-admin/SuperAdminSubscriptionManagerModal.tsx');
 const restaurant360 = readSource('../src/super-admin/SuperAdminRestaurant360.tsx');
+const appTsx = readSource('../src/App.tsx');
 
 test('KomaBillingNotice nunca exibe R$ 0,00 para valor zerado ou ausente e protege contra race conditions', () => {
   const zeroAmount: Billing = {
@@ -95,4 +96,9 @@ test('SuperAdminRestaurant360 cancela cargas antigas na troca de restaurante e d
   assert.match(restaurant360, /inviteBusyRef/);
   assert.match(restaurant360, /document\.visibilityState === "visible"/);
   assert.match(restaurant360, /if \(value == null \|\| value === ""\) return "—"/);
+});
+
+test('App.tsx despacha koma:billing-updated ao receber billing_updated ou saas_billing_updated via WebSocket', () => {
+  assert.match(appTsx, /eventName === 'billing_updated' \|\| eventName === 'saas_billing_updated'/);
+  assert.match(appTsx, /window\.dispatchEvent\(new CustomEvent\('koma:billing-updated', \{ detail: data \}\)\)/);
 });
