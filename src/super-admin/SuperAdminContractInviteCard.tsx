@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, FileSignature, Mail, MessageCircle, RefreshCw } from "lucide-react";
 import { superAdminFetch } from "./superAdminApi";
 
@@ -77,34 +77,97 @@ export function SuperAdminContractInviteCard({
   const [generated, setGenerated] = useState<ContractInviteGeneratedResult | null>(null);
   const [copiedKey, setCopiedKey] = useState<"link" | "whatsapp" | null>(null);
   const [offerStatus, setOfferStatus] = useState<ContractOfferStatusPayload | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [statusRefreshing, setStatusRefreshing] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [sendEmailInput, setSendEmailInput] = useState("");
   const [sendNameInput, setSendNameInput] = useState("");
   const [sendBusy, setSendBusy] = useState(false);
   const [sendMessage, setSendMessage] = useState<string | null>(null);
 
-  const loadOfferStatus = useCallback(async () => {
+  const offerStatusSeqRef = useRef(0);
+  const offerStatusAbortRef = useRef<AbortController | null>(null);
+  const hasOfferStatusRef = useRef(false);
+  const emailDirtyRef = useRef(false);
+  const nameDirtyRef = useRef(false);
+  const sendInFlightRef = useRef(false);
+  const generateInFlightRef = useRef(false);
+
+  const loadOfferStatus = useCallback(async (options?: { background?: boolean }) => {
+    offerStatusAbortRef.current?.abort();
+    const controller = new AbortController();
+    offerStatusAbortRef.current = controller;
+    const seq = ++offerStatusSeqRef.current;
+
+    if (hasOfferStatusRef.current || options?.background) {
+      setStatusRefreshing(true);
+    } else {
+      setStatusLoading(true);
+    }
+
     try {
-      const res = await superAdminFetch(`/api/super-admin/contracts/offer-status/${encodeURIComponent(tenantId)}`);
-      if (!res.ok) return;
+      const res = await superAdminFetch(`/api/super-admin/contracts/offer-status/${encodeURIComponent(tenantId)}`, {
+        signal: controller.signal,
+      });
+      if (seq !== offerStatusSeqRef.current || controller.signal.aborted) return;
+      if (!res.ok) {
+        setStatusError("Status da oferta contratual indisponível no momento.");
+        return;
+      }
       const data = (await res.json()) as ContractOfferStatusPayload;
+      if (seq !== offerStatusSeqRef.current || controller.signal.aborted) return;
+      hasOfferStatusRef.current = true;
       setOfferStatus(data);
-      if (data.recipientEmail) setSendEmailInput(prev => prev || data.recipientEmail || "");
-      if (data.recipientName) setSendNameInput(prev => prev || data.recipientName || "");
+      setStatusError(null);
+      if (!emailDirtyRef.current) {
+        setSendEmailInput(data.recipientEmail || "");
+      }
+      if (!nameDirtyRef.current) {
+        setSendNameInput(data.recipientName || "");
+      }
     } catch {
-      /* Preserve card without blocking Restaurante 360. */
+      if (seq !== offerStatusSeqRef.current || controller.signal.aborted) return;
+      setStatusError("Status da oferta contratual indisponível no momento.");
+    } finally {
+      if (seq === offerStatusSeqRef.current) {
+        setStatusLoading(false);
+        setStatusRefreshing(false);
+      }
     }
   }, [tenantId]);
 
   useEffect(() => {
+    offerStatusAbortRef.current?.abort();
+    offerStatusSeqRef.current += 1;
+    hasOfferStatusRef.current = false;
+    emailDirtyRef.current = false;
+    nameDirtyRef.current = false;
+    setOfferStatus(null);
+    setStatusError(null);
+    setSendEmailInput("");
+    setSendNameInput("");
     setError(null);
     setGenerated(null);
     setCopiedKey(null);
     setSendMessage(null);
     void loadOfferStatus();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void loadOfferStatus({ background: true });
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      offerStatusSeqRef.current += 1;
+      offerStatusAbortRef.current?.abort();
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
   }, [tenantId, loadOfferStatus]);
 
   const handleSendOrResendOffer = async () => {
-    if (sendBusy) return;
+    if (sendBusy || sendInFlightRef.current) return;
+    sendInFlightRef.current = true;
     setSendBusy(true);
     setError(null);
     setSendMessage(null);
@@ -122,11 +185,16 @@ export function SuperAdminContractInviteCard({
       if (!res.ok) {
         throw new Error(body?.detail || "Não foi possível enfileirar o envio.");
       }
+      hasOfferStatusRef.current = true;
+      emailDirtyRef.current = false;
+      nameDirtyRef.current = false;
       setOfferStatus(body as ContractOfferStatusPayload);
+      setStatusError(null);
       setSendMessage("Comunicação enfileirada para envio automático por e-mail.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao enfileirar comunicação.");
     } finally {
+      sendInFlightRef.current = false;
       setSendBusy(false);
     }
   };
@@ -146,7 +214,8 @@ export function SuperAdminContractInviteCard({
   };
 
   const handleGenerate = async () => {
-    if (busy) return;
+    if (busy || generateInFlightRef.current) return;
+    generateInFlightRef.current = true;
     setBusy(true);
     setError(null);
     setCopiedKey(null);
@@ -157,9 +226,11 @@ export function SuperAdminContractInviteCard({
         auto_release_on_accept: autoReleaseOnAccept,
       });
       setGenerated(result);
+      void loadOfferStatus({ background: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Não foi possível gerar o link de aceite.");
     } finally {
+      generateInFlightRef.current = false;
       setBusy(false);
     }
   };
@@ -176,6 +247,23 @@ export function SuperAdminContractInviteCard({
 
   return (
     <div className="space-y-3 rounded-xl border border-zinc-800 bg-koma-page p-4 text-xs text-koma-muted">
+      {statusLoading && !offerStatus && (
+        <div role="status" className="rounded-lg border border-zinc-800 bg-koma-card p-3 text-[11px] text-koma-muted">
+          Carregando status da oferta contratual…
+        </div>
+      )}
+      {!statusLoading && statusError && !offerStatus && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-koma-card p-3 text-[11px] text-amber-300">
+          <span>{statusError}</span>
+          <button
+            type="button"
+            onClick={() => void loadOfferStatus()}
+            className="inline-flex items-center gap-1 rounded border border-zinc-700 px-2 py-1 text-[11px] font-semibold text-koma-foreground hover:border-[#00b894] cursor-pointer"
+          >
+            <RefreshCw className="h-3 w-3" /> Tentar novamente
+          </button>
+        </div>
+      )}
       {offerStatus && (
         <div className="rounded-lg border border-zinc-800 bg-koma-card p-3 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -193,10 +281,21 @@ export function SuperAdminContractInviteCard({
                 </span>
               )}
             </div>
-            <button type="button" onClick={() => void loadOfferStatus()} className="inline-flex items-center gap-1 text-[11px] text-koma-muted hover:text-koma-foreground cursor-pointer">
-              <RefreshCw className="h-3 w-3" /> Atualizar
+            <button
+              type="button"
+              disabled={statusRefreshing}
+              onClick={() => void loadOfferStatus({ background: true })}
+              className="inline-flex items-center gap-1 text-[11px] text-koma-muted hover:text-koma-foreground cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3 w-3 ${statusRefreshing ? "animate-spin" : ""}`} />
+              {statusRefreshing ? "Atualizando…" : "Atualizar"}
             </button>
           </div>
+          {statusError && (
+            <p role="status" className="text-[11px] text-amber-300">
+              {statusError} Mantendo último estado confirmado.
+            </p>
+          )}
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
             {offerStatus.protocol && <span>Protocolo: <strong className="text-koma-foreground">{offerStatus.protocol}</strong></span>}
             {offerStatus.acceptedAt && <span>Aceito em: {new Date(offerStatus.acceptedAt).toLocaleString("pt-BR")}</span>}
@@ -210,14 +309,14 @@ export function SuperAdminContractInviteCard({
                 type="text"
                 placeholder="Nome do responsável"
                 value={sendNameInput}
-                onChange={e => setSendNameInput(e.target.value)}
+                onChange={e => { nameDirtyRef.current = true; setSendNameInput(e.target.value); }}
                 className="min-h-9 rounded-lg border border-zinc-700 bg-koma-page px-2.5 text-xs text-koma-foreground"
               />
               <input
                 type="email"
                 placeholder="E-mail autorizado"
                 value={sendEmailInput}
-                onChange={e => setSendEmailInput(e.target.value)}
+                onChange={e => { emailDirtyRef.current = true; setSendEmailInput(e.target.value); }}
                 className="min-h-9 rounded-lg border border-zinc-700 bg-koma-page px-2.5 text-xs text-koma-foreground"
               />
               <button

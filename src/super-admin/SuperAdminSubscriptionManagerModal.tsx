@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Ban,
@@ -186,6 +186,14 @@ const fmtIsoDay = (day?: string | null, fallback = '—') => {
   return y && m && d ? `${d}/${m}/${y}` : day;
 };
 
+const fmtMoney = (raw?: string | number | null, allowZero = false): string => {
+  if (raw == null || raw === '') return '—';
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return '—';
+  if (!allowZero && parsed <= 0) return '—';
+  return formatCurrency(parsed);
+};
+
 export function SuperAdminSubscriptionManagerModal({
   restaurantId,
   restaurantName,
@@ -194,11 +202,27 @@ export function SuperAdminSubscriptionManagerModal({
 }: Props) {
   const [detail, setDetail] = useState<SubscriptionDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
   const [preview, setPreview] = useState<PreviewResult | null>(null);
   const [confirmPastDueOpen, setConfirmPastDueOpen] = useState(false);
+  const [pendingDestructiveAction, setPendingDestructiveAction] = useState<
+    | { kind: 'suspend' }
+    | { kind: 'cancel_subscription' }
+    | { kind: 'cancel_invoice'; invoiceId: string }
+    | { kind: 'replace_asaas_subscription' }
+    | null
+  >(null);
+  const [preservedDraftNotice, setPreservedDraftNotice] = useState(false);
+
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const hasDetailRef = useRef(false);
+  const actionBusyRef = useRef(false);
+  const formDirtyRef = useRef(false);
+  const payerDirtyRef = useRef(false);
 
   // Formulário controlado para pré-visualização e aplicação.
   const [plan, setPlan] = useState<'pocket' | 'pro' | 'premium'>('pocket');
@@ -231,67 +255,119 @@ export function SuperAdminSubscriptionManagerModal({
   const [payerCpfCnpj, setPayerCpfCnpj] = useState('');
   const [reason, setReason] = useState('');
 
-  const hydrateForm = useCallback((data: SubscriptionDetailResponse) => {
-    const rawPlan = String(data.restaurant.plan || 'pocket').toLowerCase();
-    setPlan(rawPlan === 'pro' || rawPlan === 'premium' ? rawPlan : 'pocket');
-    setIsFounder(Boolean(data.founders.isBeneficiary));
-    const sub = data.subscription;
-    const rawCycle = String(sub?.billingCycle || data.contract?.billingCycle || 'monthly').toLowerCase();
-    setBillingCycle(rawCycle === 'annual' || rawCycle === 'anual' ? 'annual' : 'monthly');
-    const rawProv = String(sub?.provider || 'asaas').toLowerCase();
-    setProvider(rawProv === 'mercado_pago' || rawProv === 'manual_pix' ? rawProv : 'asaas');
-    const rawMethod = String(sub?.paymentMethodType || 'pix').toLowerCase();
-    setPaymentMethod(
-      rawMethod === 'boleto' || rawMethod === 'credit_card' || rawMethod === 'pix_automatic' || rawMethod === 'hosted_invoice'
-        ? rawMethod
-        : 'pix',
-    );
-    const rawStatus = String(sub?.status || 'trialing').toLowerCase();
-    setStatus(
-      rawStatus === 'onboarding' || rawStatus === 'active' || rawStatus === 'past_due' || rawStatus === 'suspended' || rawStatus === 'canceled'
-        ? rawStatus
-        : 'trialing',
-    );
-    setOnboardingDate(sub?.onboardingCompletedAt?.fortalezaDate || '');
-    setTrialStartedDate(sub?.trialStartedAt?.fortalezaDate || '');
-    setLastFreeDay(sub?.lastFreeDay || '');
-    setExtendFreeDays('0');
-    setFirstChargeEligibleDate(sub?.firstChargeEligibleAt?.fortalezaDate || '');
-    setNextDueDate(sub?.nextDueAt?.fortalezaDate || '');
-    setBillingDueDay(sub?.billingDueDay != null ? String(sub.billingDueDay) : '');
-    setPaymentTermDays(String(sub?.paymentTermDays ?? 0));
-    setNextEmissionDate(sub?.nextEmissionAt?.fortalezaDate || '');
-    setGraceDays(String(sub?.graceDays ?? 5));
-    setDelinquencyBlockEnabled(sub?.delinquencyBlockEnabled !== false);
-    setDelinquencyBlockAfterDate(sub?.delinquencyBlockAfterAt?.fortalezaDate || '');
-    setClearDelinquencyBlockAfter(false);
-    setExternalPayAmount(data.resolvedPrice?.amount || '');
-    setPayerName(data.payerReadiness?.name || data.restaurant.name || '');
-    setPayerEmail(data.payerReadiness?.emailPreview || '');
-    setPayerCpfCnpj('');
-    setPreview(null);
+  const hydrateForm = useCallback((data: SubscriptionDetailResponse, options?: { force?: boolean; preservePayer?: boolean }) => {
+    const force = Boolean(options?.force);
+    if (force || !formDirtyRef.current) {
+      const rawPlan = String(data.restaurant.plan || 'pocket').toLowerCase();
+      setPlan(rawPlan === 'pro' || rawPlan === 'premium' ? rawPlan : 'pocket');
+      setIsFounder(Boolean(data.founders.isBeneficiary));
+      const sub = data.subscription;
+      const rawCycle = String(sub?.billingCycle || data.contract?.billingCycle || 'monthly').toLowerCase();
+      setBillingCycle(rawCycle === 'annual' || rawCycle === 'anual' ? 'annual' : 'monthly');
+      const rawProv = String(sub?.provider || 'asaas').toLowerCase();
+      setProvider(rawProv === 'mercado_pago' || rawProv === 'manual_pix' ? rawProv : 'asaas');
+      const rawMethod = String(sub?.paymentMethodType || 'pix').toLowerCase();
+      setPaymentMethod(
+        rawMethod === 'boleto' || rawMethod === 'credit_card' || rawMethod === 'pix_automatic' || rawMethod === 'hosted_invoice'
+          ? rawMethod
+          : 'pix',
+      );
+      const rawStatus = String(sub?.status || 'trialing').toLowerCase();
+      setStatus(
+        rawStatus === 'onboarding' || rawStatus === 'active' || rawStatus === 'past_due' || rawStatus === 'suspended' || rawStatus === 'canceled'
+          ? rawStatus
+          : 'trialing',
+      );
+      setOnboardingDate(sub?.onboardingCompletedAt?.fortalezaDate || '');
+      setTrialStartedDate(sub?.trialStartedAt?.fortalezaDate || '');
+      setLastFreeDay(sub?.lastFreeDay || '');
+      setExtendFreeDays('0');
+      setFirstChargeEligibleDate(sub?.firstChargeEligibleAt?.fortalezaDate || '');
+      setNextDueDate(sub?.nextDueAt?.fortalezaDate || '');
+      setBillingDueDay(sub?.billingDueDay != null ? String(sub.billingDueDay) : '');
+      setPaymentTermDays(String(sub?.paymentTermDays ?? 0));
+      setNextEmissionDate(sub?.nextEmissionAt?.fortalezaDate || '');
+      setGraceDays(String(sub?.graceDays ?? 5));
+      setDelinquencyBlockEnabled(sub?.delinquencyBlockEnabled !== false);
+      setDelinquencyBlockAfterDate(sub?.delinquencyBlockAfterAt?.fortalezaDate || '');
+      setClearDelinquencyBlockAfter(false);
+      setExternalPayAmount(data.resolvedPrice?.amount || '');
+      setPreview(null);
+      formDirtyRef.current = false;
+      setPreservedDraftNotice(false);
+    } else {
+      setPreservedDraftNotice(true);
+    }
+
+    if (force || (!options?.preservePayer && !payerDirtyRef.current)) {
+      setPayerName(data.payerReadiness?.name || data.restaurant.name || '');
+      setPayerEmail(data.payerReadiness?.emailPreview || '');
+      setPayerCpfCnpj('');
+      payerDirtyRef.current = false;
+    }
   }, []);
 
-  const loadDetail = useCallback(async () => {
-    setLoading(true);
-    setError('');
+  const loadDetail = useCallback(async (options?: { background?: boolean; forceHydrate?: boolean }) => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
+
+    if (hasDetailRef.current || options?.background) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
+    if (!options?.background) setError('');
+
     try {
       const res = await superAdminFetch(
         `/api/super-admin/billing/restaurants/${encodeURIComponent(String(restaurantId))}/subscription`,
+        { signal: controller.signal },
       );
+      if (seq !== loadSeqRef.current || controller.signal.aborted) return;
       const data = await res.json().catch(() => null);
+      if (seq !== loadSeqRef.current || controller.signal.aborted) return;
       if (!res.ok || !data) throw new Error(data?.detail || 'Falha ao carregar dados da assinatura.');
+      hasDetailRef.current = true;
       setDetail(data);
-      hydrateForm(data);
+      setError('');
+      hydrateForm(data, { force: options?.forceHydrate });
     } catch (err) {
+      if (seq !== loadSeqRef.current || controller.signal.aborted) return;
       setError(superAdminErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [hydrateForm, restaurantId]);
 
   useEffect(() => {
-    void loadDetail();
+    loadAbortRef.current?.abort();
+    loadSeqRef.current += 1;
+    hasDetailRef.current = false;
+    formDirtyRef.current = false;
+    payerDirtyRef.current = false;
+    setDetail(null);
+    setPreview(null);
+    setError('');
+    setFeedback('');
+    setPreservedDraftNotice(false);
+    void loadDetail({ forceHydrate: true });
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible' && !actionBusyRef.current) {
+        void loadDetail({ background: true });
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      loadSeqRef.current += 1;
+      loadAbortRef.current?.abort();
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [loadDetail]);
 
   useEffect(() => {
@@ -327,10 +403,13 @@ export function SuperAdminSubscriptionManagerModal({
   });
 
   const invalidatePreview = () => {
+    formDirtyRef.current = true;
     setPreview(null);
   };
 
   const runPreview = async () => {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
     setBusy(true);
     setError('');
     setFeedback('');
@@ -349,11 +428,13 @@ export function SuperAdminSubscriptionManagerModal({
     } catch (err) {
       setError(superAdminErrorMessage(err));
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   };
 
   const applyConfig = async () => {
+    if (actionBusyRef.current) return;
     if (!preview) {
       setError('Execute a pré-visualização antes de aplicar alterações.');
       return;
@@ -362,6 +443,7 @@ export function SuperAdminSubscriptionManagerModal({
       setError('Informe um motivo auditável com pelo menos 5 caracteres.');
       return;
     }
+    actionBusyRef.current = true;
     setBusy(true);
     setError('');
     setFeedback('');
@@ -376,11 +458,12 @@ export function SuperAdminSubscriptionManagerModal({
       );
       const data = await res.json().catch(() => null);
       if (!res.ok || !data) throw new Error(data?.detail || 'Não foi possível salvar a assinatura.');
+      formDirtyRef.current = false;
       if (data.detail) {
         setDetail(data.detail);
-        hydrateForm(data.detail);
+        hydrateForm(data.detail, { force: true });
       } else {
-        await loadDetail();
+        await loadDetail({ forceHydrate: true });
       }
       setReason('');
       setFeedback('Assinatura atualizada e registrada na auditoria.');
@@ -388,15 +471,18 @@ export function SuperAdminSubscriptionManagerModal({
     } catch (err) {
       setError(superAdminErrorMessage(err));
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   };
 
   const emitInvoice = async () => {
+    if (actionBusyRef.current) return;
     if (reason.trim().length < 5) {
       setError('Informe um motivo auditável (mín. 5 caracteres) para emitir cobrança.');
       return;
     }
+    actionBusyRef.current = true;
     setBusy(true);
     setError('');
     setFeedback('');
@@ -417,20 +503,23 @@ export function SuperAdminSubscriptionManagerModal({
       if (!res.ok) throw new Error(data?.detail || 'Falha ao emitir cobrança elegível.');
       setFeedback(`Cobrança processada (${data?.status || 'emitida'}).`);
       setReason('');
-      await loadDetail();
+      await loadDetail({ background: true });
       onUpdated?.();
     } catch (err) {
       setError(superAdminErrorMessage(err));
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   };
 
   const cancelInvoice = async (invoiceId: string) => {
+    if (actionBusyRef.current) return;
     if (reason.trim().length < 5) {
       setError('Preencha o campo de motivo (mín. 5 caracteres) antes de cancelar a fatura.');
       return;
     }
+    actionBusyRef.current = true;
     setBusy(true);
     setError('');
     setFeedback('');
@@ -451,16 +540,19 @@ export function SuperAdminSubscriptionManagerModal({
           : `Fatura ${invoiceId} cancelada localmente.`,
       );
       setReason('');
-      await loadDetail();
+      await loadDetail({ background: true });
       onUpdated?.();
     } catch (err) {
       setError(superAdminErrorMessage(err));
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   };
 
   const reconcileInvoice = async (invoiceId: string) => {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
     setBusy(true);
     setError('');
     setFeedback('');
@@ -472,20 +564,23 @@ export function SuperAdminSubscriptionManagerModal({
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.detail || 'Falha ao conciliar cobrança.');
       setFeedback(`Conciliação concluída (${data?.status || 'ok'}).`);
-      await loadDetail();
+      await loadDetail({ background: true });
       onUpdated?.();
     } catch (err) {
       setError(superAdminErrorMessage(err));
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   };
 
   const transitionLifecycle = async (action: 'suspend' | 'reactivate' | 'mark_past_due' | 'cancel') => {
+    if (actionBusyRef.current) return;
     if (reason.trim().length < 5) {
       setError('Informe um motivo auditável (mín. 5 caracteres) para alterar o ciclo de vida.');
       return;
     }
+    actionBusyRef.current = true;
     setBusy(true);
     setError('');
     setFeedback('');
@@ -504,11 +599,12 @@ export function SuperAdminSubscriptionManagerModal({
       );
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.detail || 'Falha ao atualizar ciclo de vida.');
+      formDirtyRef.current = false;
       if (data?.detail) {
         setDetail(data.detail);
-        hydrateForm(data.detail);
+        hydrateForm(data.detail, { force: true });
       } else {
-        await loadDetail();
+        await loadDetail({ forceHydrate: true });
       }
       setReason('');
       setFeedback(`Ação '${action}' aplicada com trilha de auditoria.`);
@@ -516,15 +612,18 @@ export function SuperAdminSubscriptionManagerModal({
     } catch (err) {
       setError(superAdminErrorMessage(err));
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   };
 
   const confirmExternalPayment = async () => {
+    if (actionBusyRef.current) return;
     if (reason.trim().length < 5) {
       setError('Informe um motivo auditável (mín. 5 caracteres) para registrar recebimento externo.');
       return;
     }
+    actionBusyRef.current = true;
     setBusy(true);
     setError('');
     setFeedback('');
@@ -549,7 +648,7 @@ export function SuperAdminSubscriptionManagerModal({
         setDetail(data.detail);
         hydrateForm(data.detail);
       } else {
-        await loadDetail();
+        await loadDetail({ background: true });
       }
       setExternalPayRef('');
       setExternalPayDate('');
@@ -559,12 +658,15 @@ export function SuperAdminSubscriptionManagerModal({
     } catch (err) {
       setError(superAdminErrorMessage(err));
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   };
 
   const savePayer = async () => {
+    if (actionBusyRef.current) return;
     const effectiveReason = reason.trim().length >= 5 ? reason.trim() : 'Atualização de pagador para cobrança Asaas via Central';
+    actionBusyRef.current = true;
     setBusy(true);
     setError('');
     setFeedback('');
@@ -584,25 +686,29 @@ export function SuperAdminSubscriptionManagerModal({
       );
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.detail || 'Não foi possível salvar os dados do pagador.');
+      payerDirtyRef.current = false;
       if (data?.detail) {
         setDetail(data.detail);
         hydrateForm(data.detail);
       } else {
-        await loadDetail();
+        await loadDetail({ background: true });
       }
       setFeedback('Dados do pagador atualizados com criptografia e auditoria.');
       onUpdated?.();
     } catch (err) {
       setError(superAdminErrorMessage(err));
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   };
 
   const pullFromAsaas = async () => {
+    if (actionBusyRef.current) return;
     const effectiveReason = reason.trim().length >= 5
       ? reason.trim()
       : 'Sincronização bidirecional Asaas -> SuperAdmin';
+    actionBusyRef.current = true;
     setBusy(true);
     setError('');
     setFeedback('');
@@ -623,7 +729,7 @@ export function SuperAdminSubscriptionManagerModal({
         setDetail(data.detail);
         hydrateForm(data.detail);
       } else {
-        await loadDetail();
+        await loadDetail({ background: true });
       }
       setFeedback(
         data?.foundSubscription
@@ -634,11 +740,13 @@ export function SuperAdminSubscriptionManagerModal({
     } catch (err) {
       setError(superAdminErrorMessage(err));
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   };
 
   const syncAsaas = async (createRecurring: boolean, replaceExisting = false) => {
+    if (actionBusyRef.current) return;
     const effectiveReason = reason.trim().length >= 5
       ? reason.trim()
       : createRecurring
@@ -646,6 +754,7 @@ export function SuperAdminSubscriptionManagerModal({
           ? 'Atualização/substituição de assinatura recorrente Asaas via Central'
           : 'Criação/sincronização de assinatura recorrente Asaas via Central'
         : 'Sincronização de cliente Asaas via Central';
+    actionBusyRef.current = true;
     setBusy(true);
     setError('');
     setFeedback('');
@@ -668,7 +777,7 @@ export function SuperAdminSubscriptionManagerModal({
         setDetail(data.detail);
         hydrateForm(data.detail);
       } else {
-        await loadDetail();
+        await loadDetail({ background: true });
       }
       setFeedback(
         createRecurring
@@ -679,6 +788,7 @@ export function SuperAdminSubscriptionManagerModal({
     } catch (err) {
       setError(superAdminErrorMessage(err));
     } finally {
+      actionBusyRef.current = false;
       setBusy(false);
     }
   };
@@ -697,12 +807,12 @@ export function SuperAdminSubscriptionManagerModal({
       headerExtra={(
         <button
           type="button"
-          disabled={loading || busy}
-          onClick={() => void loadDetail()}
+          disabled={loading || refreshing || busy}
+          onClick={() => void loadDetail({ background: Boolean(detail) })}
           className="sa-btn-secondary min-h-10 px-3 text-xs"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          Recarregar
+          <RefreshCw className={`h-3.5 w-3.5 ${loading || refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+          {refreshing ? 'Atualizando…' : 'Recarregar'}
         </button>
       )}
     >
@@ -714,6 +824,18 @@ export function SuperAdminSubscriptionManagerModal({
             <span>{error}</span>
           </div>
         )}
+        {preservedDraftNotice && detail && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
+            <span>Alterações não salvas foram preservadas durante a atualização.</span>
+            <button
+              type="button"
+              onClick={() => hydrateForm(detail, { force: true })}
+              className="rounded-lg border border-amber-500/40 px-2.5 py-1 text-[11px] font-semibold hover:bg-amber-500/15 cursor-pointer"
+            >
+              Descartar rascunho e sincronizar
+            </button>
+          </div>
+        )}
         {feedback && (
           <div role="status" className="flex items-start gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-600 dark:text-emerald-300">
             <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
@@ -722,15 +844,26 @@ export function SuperAdminSubscriptionManagerModal({
         )}
 
         {loading && !detail ? (
-          <div className="py-10 text-center text-xs text-koma-muted">Carregando estado da assinatura…</div>
-        ) : detail && (
+          <div role="status" className="py-10 text-center text-xs text-koma-muted">Carregando estado da assinatura…</div>
+        ) : !detail ? (
+          <div role="status" className="flex flex-col items-center gap-3 py-10 text-center text-xs text-koma-muted">
+            <span>Dados da assinatura indisponíveis no momento.</span>
+            <button
+              type="button"
+              onClick={() => void loadDetail({ forceHydrate: true })}
+              className="sa-btn-secondary min-h-9 px-3 text-xs"
+            >
+              Tentar novamente
+            </button>
+          </div>
+        ) : (
           <>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
               <div className="rounded-xl border border-koma-border bg-koma-page p-3">
                 <span className="block text-koma-muted">Condição Comercial</span>
                 <strong className="mt-1 block text-sm tabular-nums">
-                  {detail.resolvedPrice
-                    ? `${detail.resolvedPrice.planLabel} · ${formatCurrency(Number(detail.resolvedPrice.amount))}`
+                  {detail.resolvedPrice && fmtMoney(detail.resolvedPrice.amount) !== '—'
+                    ? `${detail.resolvedPrice.planLabel} · ${fmtMoney(detail.resolvedPrice.amount)}`
                     : `${detail.restaurant.plan.toUpperCase()} (sem preço resolvido)`}
                 </strong>
                 <span className="mt-0.5 block text-[11px] text-koma-muted">
@@ -744,7 +877,7 @@ export function SuperAdminSubscriptionManagerModal({
                 </strong>
                 <span className="mt-0.5 block text-[11px] text-koma-muted">
                   {detail.contract
-                    ? `${detail.contract.billingCycle} · ${formatCurrency(Number(detail.contract.billingAmount))}`
+                    ? `${detail.contract.billingCycle} · ${fmtMoney(detail.contract.billingAmount)}`
                     : 'Emissão Asaas bloqueada sem contrato'}
                 </span>
               </div>
@@ -754,7 +887,7 @@ export function SuperAdminSubscriptionManagerModal({
                   {detail.founders.isBeneficiary ? 'Beneficiário ativo' : 'Padrão'} · {detail.founders.usedHistoricalSlots}/{detail.founders.maxSlots} vagas
                 </strong>
                 <span className="mt-0.5 block text-[11px] text-koma-muted">
-                  Ativos: {detail.founders.activeSlots} · Mensalidade {formatCurrency(Number(detail.founders.monthlyPrice))}
+                  Ativos: {detail.founders.activeSlots} · Mensalidade {fmtMoney(detail.founders.monthlyPrice)}
                 </span>
               </div>
               <div className="rounded-xl border border-koma-border bg-koma-page p-3">
@@ -886,7 +1019,7 @@ export function SuperAdminSubscriptionManagerModal({
                   <input
                     type="text"
                     value={payerName}
-                    onChange={e => setPayerName(e.target.value)}
+                    onChange={e => { payerDirtyRef.current = true; setPayerName(e.target.value); }}
                     placeholder="Nome completo ou empresa"
                     className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
                   />
@@ -896,7 +1029,7 @@ export function SuperAdminSubscriptionManagerModal({
                   <input
                     type="email"
                     value={payerEmail}
-                    onChange={e => setPayerEmail(e.target.value)}
+                    onChange={e => { payerDirtyRef.current = true; setPayerEmail(e.target.value); }}
                     placeholder="financeiro@restaurante.com"
                     className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
                   />
@@ -906,7 +1039,7 @@ export function SuperAdminSubscriptionManagerModal({
                   <input
                     type="text"
                     value={payerCpfCnpj}
-                    onChange={e => setPayerCpfCnpj(e.target.value)}
+                    onChange={e => { payerDirtyRef.current = true; setPayerCpfCnpj(e.target.value); }}
                     placeholder={detail.payerReadiness.hasTaxId ? `Salvo (${detail.payerReadiness.taxIdMasked || '***'}) — digite para trocar` : '000.000.000-00 ou CNPJ'}
                     className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-card px-2.5"
                   />
@@ -943,8 +1076,8 @@ export function SuperAdminSubscriptionManagerModal({
                     <button
                       type="button"
                       disabled={busy || !detail.payerReadiness.hasEmail || !detail.payerReadiness.hasTaxId}
-                      onClick={() => void syncAsaas(true, true)}
-                      className="sa-btn-secondary min-h-9 px-3 text-xs cursor-pointer"
+                      onClick={() => setPendingDestructiveAction({ kind: 'replace_asaas_subscription' })}
+                      className="sa-btn-secondary min-h-9 px-3 text-xs cursor-pointer disabled:opacity-50"
                     >
                       Recriar assinatura no Asaas
                     </button>
@@ -1218,7 +1351,7 @@ export function SuperAdminSubscriptionManagerModal({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <strong>Pré-visualização do impacto</strong>
                     <span className="font-semibold tabular-nums">
-                      Valor previsto: {formatCurrency(Number(preview.after.expectedAmount))} · Vencimento {fmtDate(preview.after.subscription.nextDueAt)}
+                      Valor previsto: {fmtMoney(preview.after.expectedAmount)} · Vencimento {fmtDate(preview.after.subscription.nextDueAt)}
                     </span>
                   </div>
                   {preview.warnings.length > 0 && (
@@ -1405,8 +1538,8 @@ export function SuperAdminSubscriptionManagerModal({
                               <button
                                 type="button"
                                 disabled={busy}
-                                onClick={() => void cancelInvoice(inv.id)}
-                                className="rounded border border-rose-500/40 px-2 py-1 text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                                onClick={() => setPendingDestructiveAction({ kind: 'cancel_invoice', invoiceId: inv.id })}
+                                className="rounded border border-rose-500/40 px-2 py-1 text-rose-500 hover:bg-rose-500/10 cursor-pointer disabled:opacity-50"
                               >
                                 Cancelar não paga
                               </button>
@@ -1434,8 +1567,8 @@ export function SuperAdminSubscriptionManagerModal({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void transitionLifecycle('suspend')}
-                  className="min-h-9 inline-flex items-center gap-1 rounded-lg border border-amber-500/40 px-2.5 font-semibold text-amber-600 dark:text-amber-300 cursor-pointer"
+                  onClick={() => setPendingDestructiveAction({ kind: 'suspend' })}
+                  className="min-h-9 inline-flex items-center gap-1 rounded-lg border border-amber-500/40 px-2.5 font-semibold text-amber-600 dark:text-amber-300 cursor-pointer disabled:opacity-50"
                 >
                   <Pause className="h-3.5 w-3.5" /> Suspender
                 </button>
@@ -1443,15 +1576,15 @@ export function SuperAdminSubscriptionManagerModal({
                   type="button"
                   disabled={busy}
                   onClick={() => setConfirmPastDueOpen(prev => !prev)}
-                  className="min-h-9 inline-flex items-center gap-1 rounded-lg border border-amber-500/40 px-2.5 font-semibold text-amber-600 dark:text-amber-300 cursor-pointer"
+                  className="min-h-9 inline-flex items-center gap-1 rounded-lg border border-amber-500/40 px-2.5 font-semibold text-amber-600 dark:text-amber-300 cursor-pointer disabled:opacity-50"
                 >
                   <ShieldAlert className="h-3.5 w-3.5" /> Marcar como atrasada
                 </button>
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void transitionLifecycle('cancel')}
-                  className="min-h-9 inline-flex items-center gap-1 rounded-lg border border-rose-500/40 px-2.5 font-semibold text-rose-500 cursor-pointer"
+                  onClick={() => setPendingDestructiveAction({ kind: 'cancel_subscription' })}
+                  className="min-h-9 inline-flex items-center gap-1 rounded-lg border border-rose-500/40 px-2.5 font-semibold text-rose-500 cursor-pointer disabled:opacity-50"
                 >
                   <Ban className="h-3.5 w-3.5" /> Cancelar assinatura
                 </button>
@@ -1461,13 +1594,65 @@ export function SuperAdminSubscriptionManagerModal({
               </span>
             </div>
 
+            {pendingDestructiveAction && (
+              <div
+                role="alert"
+                data-testid="subscription-destructive-confirm"
+                className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 text-xs space-y-2"
+              >
+                <strong className="block text-sm text-rose-600 dark:text-rose-300">
+                  {pendingDestructiveAction.kind === 'cancel_subscription'
+                    ? 'Confirmar cancelamento da assinatura'
+                    : pendingDestructiveAction.kind === 'suspend'
+                      ? 'Confirmar suspensão da assinatura'
+                      : pendingDestructiveAction.kind === 'cancel_invoice'
+                        ? `Confirmar cancelamento da fatura ${pendingDestructiveAction.invoiceId}`
+                        : 'Confirmar recriação da assinatura recorrente no Asaas'}
+                </strong>
+                <p className="text-koma-muted">
+                  {pendingDestructiveAction.kind === 'cancel_subscription'
+                    ? 'Esta ação interrompe a assinatura e registra trilha auditável. Verifique o motivo preenchido antes de confirmar.'
+                    : pendingDestructiveAction.kind === 'suspend'
+                      ? 'Esta ação suspende a assinatura do restaurante e registra trilha auditável.'
+                      : pendingDestructiveAction.kind === 'cancel_invoice'
+                        ? 'Esta ação cancela a fatura em aberto (e envia DELETE no Asaas se aplicável).'
+                        : 'Esta ação substitui a assinatura recorrente atual vinculada no Asaas.'}
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const action = pendingDestructiveAction;
+                      setPendingDestructiveAction(null);
+                      if (action.kind === 'cancel_subscription') void transitionLifecycle('cancel');
+                      else if (action.kind === 'suspend') void transitionLifecycle('suspend');
+                      else if (action.kind === 'cancel_invoice') void cancelInvoice(action.invoiceId);
+                      else if (action.kind === 'replace_asaas_subscription') void syncAsaas(true, true);
+                    }}
+                    className="sa-btn-danger min-h-9 px-3 text-xs cursor-pointer disabled:opacity-50"
+                  >
+                    Confirmar ação
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setPendingDestructiveAction(null)}
+                    className="sa-btn-secondary min-h-9 px-3 text-xs cursor-pointer disabled:opacity-50"
+                  >
+                    Voltar
+                  </button>
+                </div>
+              </div>
+            )}
+
             {confirmPastDueOpen && (
               <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs space-y-2">
                 <strong className="block text-sm">Pré-visualização — Marcar mensalidade como atrasada</strong>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   <div><span className="text-koma-muted block">Restaurante</span><strong>{detail.restaurant.name} (#{detail.restaurant.id})</strong></div>
                   <div><span className="text-koma-muted block">Plano / Benefício</span><strong>{detail.resolvedPrice?.planLabel || detail.restaurant.plan}</strong></div>
-                  <div><span className="text-koma-muted block">Valor devido</span><strong>{detail.resolvedPrice ? formatCurrency(Number(detail.resolvedPrice.amount)) : '—'}</strong></div>
+                  <div><span className="text-koma-muted block">Valor devido</span><strong>{detail.resolvedPrice ? fmtMoney(detail.resolvedPrice.amount) : '—'}</strong></div>
                   <div><span className="text-koma-muted block">Vencimento / Carência</span><strong>{detail.subscription?.nextDueAt?.fortalezaDate || '—'} · {graceDays} dia(s)</strong></div>
                   <div><span className="text-koma-muted block">Meio / Fatura anterior</span><strong>{paymentMethod} · {detail.invoices.length ? `${detail.invoices[0].period} (${detail.invoices[0].status})` : 'Nenhuma'}</strong></div>
                   <div><span className="text-koma-muted block">Impacto operacional</span><strong>{delinquencyBlockEnabled ? 'Exibe aviso e aplica carência' : 'Exibe aviso sem bloqueio'}</strong></div>

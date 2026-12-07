@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { API_BASE_URL } from '../../config/api';
 import {
   LEGAL_SOURCE_BLOB_SHA,
@@ -48,6 +48,36 @@ export default function PendingContractOfferForm({ token, pendingOffer, onAccept
   const [offerPowers, setOfferPowers] = useState(false);
   const [offerBusy, setOfferBusy] = useState(false);
   const [offerError, setOfferError] = useState('');
+  const submitInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+  const dirtyRef = useRef({ partyName: false, email: false, phone: false, repName: false });
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!dirtyRef.current.partyName && pendingOffer.prefill?.contractingPartyName) {
+      setOfferPartyName(prev => prev || pendingOffer.prefill?.contractingPartyName || '');
+    }
+    if (!dirtyRef.current.email && pendingOffer.prefill?.email) {
+      setOfferEmail(prev => prev || pendingOffer.prefill?.email || '');
+    }
+    if (!dirtyRef.current.phone && pendingOffer.prefill?.phone) {
+      setOfferPhone(prev => prev || pendingOffer.prefill?.phone || '');
+    }
+    if (!dirtyRef.current.repName && pendingOffer.prefill?.representativeName) {
+      setOfferRepName(prev => prev || pendingOffer.prefill?.representativeName || '');
+    }
+  }, [
+    pendingOffer.prefill?.contractingPartyName,
+    pendingOffer.prefill?.email,
+    pendingOffer.prefill?.phone,
+    pendingOffer.prefill?.representativeName,
+  ]);
 
   const legalDocs = useMemo(() => contractLegalBundle(), []);
   const offerTaxKind = taxIdKind(offerTaxId);
@@ -59,7 +89,7 @@ export default function PendingContractOfferForm({ token, pendingOffer, onAccept
 
   const submitSelfContractAccept = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token || offerBusy) return;
+    if (!token || offerBusy || submitInFlightRef.current) return;
     setOfferError('');
     if (offerTaxKind === null) {
       setOfferError('Informe um CPF ou CNPJ válido.');
@@ -76,6 +106,7 @@ export default function PendingContractOfferForm({ token, pendingOffer, onAccept
       setOfferError('Confirme a declaração de poderes e aceite os documentos.');
       return;
     }
+    submitInFlightRef.current = true;
     setOfferBusy(true);
     try {
       const requestId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -113,9 +144,12 @@ export default function PendingContractOfferForm({ token, pendingOffer, onAccept
       }
       await onAccepted(data.message || `Contrato aceito (${data.protocol}).`);
     } catch (err) {
-      setOfferError(err instanceof Error ? err.message : 'Erro ao confirmar aceite contratual.');
+      if (mountedRef.current) {
+        setOfferError(err instanceof Error ? err.message : 'Erro ao confirmar aceite contratual.');
+      }
     } finally {
-      setOfferBusy(false);
+      submitInFlightRef.current = false;
+      if (mountedRef.current) setOfferBusy(false);
     }
   };
 
@@ -145,7 +179,7 @@ export default function PendingContractOfferForm({ token, pendingOffer, onAccept
       <div className="grid gap-2.5 sm:grid-cols-2">
         <label className="block">
           <span className="block text-koma-muted mb-1">Nome completo ou Razão Social</span>
-          <input type="text" required value={offerPartyName} onChange={e => setOfferPartyName(e.target.value)} className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
+          <input type="text" required value={offerPartyName} onChange={e => { dirtyRef.current.partyName = true; setOfferPartyName(e.target.value); }} className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
         </label>
         <label className="block">
           <span className="block text-koma-muted mb-1">CPF ou CNPJ</span>
@@ -153,11 +187,11 @@ export default function PendingContractOfferForm({ token, pendingOffer, onAccept
         </label>
         <label className="block">
           <span className="block text-koma-muted mb-1">E-mail</span>
-          <input type="email" required value={offerEmail} onChange={e => setOfferEmail(e.target.value)} className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
+          <input type="email" required value={offerEmail} onChange={e => { dirtyRef.current.email = true; setOfferEmail(e.target.value); }} className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
         </label>
         <label className="block">
           <span className="block text-koma-muted mb-1">WhatsApp</span>
-          <input type="tel" required value={offerPhone} onChange={e => setOfferPhone(e.target.value)} className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
+          <input type="tel" required value={offerPhone} onChange={e => { dirtyRef.current.phone = true; setOfferPhone(e.target.value); }} className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
         </label>
       </div>
       {offerTaxKind === 'cpf' && (
@@ -170,7 +204,7 @@ export default function PendingContractOfferForm({ token, pendingOffer, onAccept
         <div className="grid gap-2.5 sm:grid-cols-2">
           <label className="block">
             <span className="block text-koma-muted mb-1">Nome do representante legal</span>
-            <input type="text" required value={offerRepName} onChange={e => setOfferRepName(e.target.value)} className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
+            <input type="text" required value={offerRepName} onChange={e => { dirtyRef.current.repName = true; setOfferRepName(e.target.value); }} className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
           </label>
           <label className="block">
             <span className="block text-koma-muted mb-1">CPF do representante</span>
