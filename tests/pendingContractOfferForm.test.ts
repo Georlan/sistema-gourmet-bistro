@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import PendingContractOfferForm from '../src/components/assinatura/PendingContractOfferForm';
@@ -40,4 +41,17 @@ test('pending contract renders the current legal bundle including bullet-only se
     }
   }
   assert.match(html, /Confirmar aceite contratual/);
+});
+
+test('SubscriptionControl wraps lazy PendingContractOfferForm in FeatureErrorBoundary and hides 7 dias grátis after trial ends', () => {
+  const source = readFileSync(
+    new URL('../src/components/assinatura/SubscriptionControl.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(source, /React\.lazy\(\(\) => import\('\.\/PendingContractOfferForm'\)\)/);
+  assert.match(
+    source,
+    /<FeatureErrorBoundary label="Revisão de contrato">[\s\S]*?<Suspense[\s\S]*?<PendingContractOfferForm[\s\S]*?<\/Suspense>[\s\S]*?<\/FeatureErrorBoundary>/,
+  );
+  assert.match(source, /!pendingOffer\?\.trialEnded[\s\S]*?new Date\(subscription\.trialEndsAt\)\.getTime\(\) > Date\.now\(\)/);
 });
