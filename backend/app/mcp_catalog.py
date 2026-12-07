@@ -35,6 +35,8 @@ CORE_TOOL_SPECS: tuple[MCPToolSpec, ...] = (
     MCPToolSpec("ops_get_payment_diagnostics", "payments", "v2", requires_db=True),
     MCPToolSpec("ops_get_operations_floor_diagnostics", "operations", "v2", requires_db=True),
     MCPToolSpec("ops_get_release_status", "engineering", "v2", requires_db=True),
+    MCPToolSpec("ops_list_knowledge_topics", "knowledge", "v2", requires_db=False),
+    MCPToolSpec("ops_query_knowledge", "knowledge", "v2", requires_db=False),
 )
 
 

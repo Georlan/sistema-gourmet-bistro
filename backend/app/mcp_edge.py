@@ -29,6 +29,13 @@ from .mcp_db_guard import (
     run_protected_db_read,
 )
 from .mcp_health import build_in_memory_system_health
+from .mcp_knowledge import (
+    DEFAULT_KNOWLEDGE_MAX_CHARS,
+    build_prompt_messages,
+    list_knowledge_topics,
+    query_knowledge,
+    read_knowledge_resource,
+)
 from .mcp_operational_intelligence import (
     build_guided_support_diagnosis,
     get_operations_floor_diagnostics,
@@ -1022,6 +1029,110 @@ def _product_server(resource: str):
                 tool_name="ops_get_release_status",
                 information_source=["postgresql_readonly_rls"],
             )
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def ops_list_knowledge_topics() -> dict[str, Any]:
+        """Lista os 11 tópicos oficiais de conhecimento institucional do KÔMA filtrados pelo papel do operador."""
+        logger.info('{"event":"tool_call","tool":"ops_list_knowledge_topics"}')
+        if denied := authorize_mcp_tool("ops_list_knowledge_topics"):
+            return _with_veracity(denied, tool_name="ops_list_knowledge_topics", information_source=["mcp_rbac"], db_queries_override=0)
+        payload = list_knowledge_topics()
+        return _with_veracity(
+            payload,
+            tool_name="ops_list_knowledge_topics",
+            information_source=["versioned_repo_knowledge_index"],
+            verification_status="confirmed",
+            db_queries_override=0,
+            next_verification="Use ops_query_knowledge(topic=..., query=...) para consultar trechos paginados.",
+        )
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def ops_query_knowledge(
+        topic: str | None = None,
+        query: str | None = None,
+        offset: int = 0,
+        limit: int = 5,
+        max_chars: int = DEFAULT_KNOWLEDGE_MAX_CHARS,
+    ) -> dict[str, Any]:
+        """Busca seletiva e paginada na documentação oficial, decisões e skills do KÔMA (<= 6000 chars)."""
+        logger.info('{"event":"tool_call","tool":"ops_query_knowledge"}')
+        if denied := authorize_mcp_tool("ops_query_knowledge"):
+            return _with_veracity(denied, tool_name="ops_query_knowledge", information_source=["mcp_rbac"], db_queries_override=0)
+        payload = query_knowledge(
+            topic=topic,
+            query=query,
+            offset=offset,
+            limit=limit,
+            max_chars=max_chars,
+        )
+        if payload.get("status") == "permission_denied":
+            status = "permission_denied"
+        elif payload.get("status") == "no_data" or (
+            payload.get("pagination", {}).get("total_matched", 0) == 0 and not payload.get("error")
+        ):
+            status = "no_data_in_coverage"
+        elif payload.get("error"):
+            status = "not_verified"
+        else:
+            status = "confirmed"
+        return _with_veracity(
+            payload,
+            tool_name="ops_query_knowledge",
+            information_source=["versioned_repo_knowledge_index"],
+            verification_status=status,
+            db_queries_override=0,
+        )
+
+    @server.resource(
+        "koma://knowledge/catalog",
+        name="koma_knowledge_catalog",
+        title="KÔMA Institutional Knowledge Catalog",
+        description="Catálogo filtrado por RBAC dos 11 tópicos institucionais do KÔMA.",
+        mime_type="application/json",
+    )
+    async def koma_knowledge_catalog_resource() -> str:
+        if denied := authorize_mcp_tool("ops_list_knowledge_topics"):
+            return json.dumps(denied, ensure_ascii=False)
+        return read_knowledge_resource("catalog")
+
+    @server.resource(
+        "koma://knowledge/{topic}",
+        name="koma_knowledge_topic",
+        title="KÔMA Institutional Knowledge Topic",
+        description="Trechos versionados, decisões e skills do tópico solicitado (somente referência não executável).",
+        mime_type="application/json",
+    )
+    async def koma_knowledge_topic_resource(topic: str) -> str:
+        if denied := authorize_mcp_tool("ops_query_knowledge"):
+            return json.dumps(denied, ensure_ascii=False)
+        return read_knowledge_resource(topic)
+
+    @server.prompt(
+        name="koma_executive_briefing",
+        title="Briefing Executivo do KÔMA",
+        description="Roteiro para contextualizar um agente em conversa sem histórico.",
+    )
+    def koma_executive_briefing_prompt() -> str:
+        return build_prompt_messages("koma_executive_briefing")
+
+    @server.prompt(
+        name="koma_restaurant_triage",
+        title="Triagem Operacional de Restaurante",
+        description="Sequência guiada para diagnosticar prontidão, caixa, cozinha e impressão de um tenant.",
+    )
+    def koma_restaurant_triage_prompt(tenant_id: str = "1", area: str = "geral") -> str:
+        return build_prompt_messages("koma_restaurant_triage", {"tenant_id": tenant_id, "area": area})
+
+    @server.prompt(
+        name="koma_pix_investigation",
+        title="Investigação Pix vs Assinatura Asaas",
+        description="Diagnóstico de pagamentos de consumidores separado do billing SaaS Asaas.",
+    )
+    def koma_pix_investigation_prompt(tenant_id: str = "1", order_reference: str = "") -> str:
+        return build_prompt_messages(
+            "koma_pix_investigation",
+            {"tenant_id": tenant_id, "order_reference": order_reference},
+        )
 
     host = urlsplit(resource).netloc
     return server.streamable_http_app(
