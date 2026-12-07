@@ -29,6 +29,12 @@ CORE_TOOL_SPECS: tuple[MCPToolSpec, ...] = (
     MCPToolSpec("ops_verify_tenant_deprovision", "deprovision", "v1", requires_db=True),
     MCPToolSpec("ops_get_catalog_modifier_anomalies", "catalog", "v1", requires_db=True),
     MCPToolSpec("ops_read_journey", "journey", "v1", requires_db=True),
+    MCPToolSpec("ops_get_overview", "overview", "v2", requires_db=True),
+    MCPToolSpec("ops_get_restaurant_360", "tenants", "v2", requires_db=True),
+    MCPToolSpec("ops_trace_order", "orders", "v2", requires_db=True),
+    MCPToolSpec("ops_get_payment_diagnostics", "payments", "v2", requires_db=True),
+    MCPToolSpec("ops_get_operations_floor_diagnostics", "operations", "v2", requires_db=True),
+    MCPToolSpec("ops_get_release_status", "engineering", "v2", requires_db=True),
 )
 
 

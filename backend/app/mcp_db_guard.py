@@ -161,7 +161,7 @@ async def run_protected_db_read(
     total_timeout_seconds: float = DEFAULT_TOTAL_TIMEOUT_SECONDS,
     statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
     query_budget: int = DEFAULT_QUERY_BUDGET,
-    session_factory: Callable[[], Session] = SessionLocal,
+    session_factory: Callable[[], Session] | None = None,
 ) -> T:
     """Execute a bounded, fail-fast, read-only DB query preserving the main operational pool."""
     scoped_key = build_scoped_cache_key(cache_key)
@@ -225,7 +225,8 @@ async def run_protected_db_read(
         query_count_holder = [0]
 
         def _run_sync() -> T:
-            db = session_factory()
+            factory = session_factory or SessionLocal
+            db = factory()
             bind = db.get_bind()
             worker_tid = threading.get_ident()
             listener_target = getattr(bind, "engine", bind) if bind is not None else None
