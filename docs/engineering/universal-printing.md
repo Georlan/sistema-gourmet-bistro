@@ -377,3 +377,9 @@ tentativa e entrega confirmada pelo transporte. A evidência do papel é separad
 Imprimir no máximo uma via curta de teste físico se autorizada. Checar a fila
 de falhas e o caminho do suporte em modo de leitura, sem reinviar via incerta
 nem alterar o roteamento dos setores.
+
+A falha fica acionável por até seis horas desde a criação do trabalho,
+padrão do limite operacional da fila. Depois, aparece como arquivada no
+histórico disponível e não pode ser reenviada pela fila. Os metadados seguem
+a retenção técnica já existente. Resultado de transporte incerto nunca gera
+um novo envio automático.
