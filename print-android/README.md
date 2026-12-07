@@ -26,13 +26,15 @@ gradle -p print-android test :app:assembleDebug --no-daemon
 ```
 
 
-## Instalação rápida no restaurante (v1.1.0)
+## Instalação rápida no restaurante
 
 1. Ligue a impressora e pareie com o Android em Configurações → Bluetooth.
    O app trabalha com dispositivos pareados e não exige busca/localização.
-2. Instale o APK e abra KÔMA Print. No Android 12+, permita Dispositivos próximos.
-3. No Caixa KÔMA da loja, abra Configurações → Impressão → Conectar celular.
-   Confirme o nome da loja no app; não digite tokens manualmente.
+2. No Chrome do celular, abra Caixa → Configurações → Impressão e baixe o APK oficial.
+   Toque em **Abrir** no download do próprio Chrome e confirme **Instalar** no Android.
+3. Volte à mesma tela do Caixa e toque em **Já instalei · Conectar**, depois em
+   **Abrir KÔMA Print**. Confirme o nome da loja no app; não é necessário digitar
+   código nem ID. No Android 12+, permita Dispositivos próximos quando solicitado.
 4. Em Impressora Bluetooth, escolha a impressora de 58 mm. Se houver mais
    de uma, toque em Salvar impressora escolhida.
 5. Toque em Imprimir Teste 58 mm e confira fisicamente o papel.
@@ -55,8 +57,11 @@ sem nova instalação.
 ### Instalar e atualizar fora de lojas
 
 Em **Caixa → Configurações → Impressão**, no Android, baixe o APK oficial,
-abra o arquivo e confirme a instalação do sistema. Autorize a origem somente
-se o Android pedir. Depois, vincule a loja, abra o app e confira o papel.
+toque em **Abrir** no aviso de download (ou em **Downloads** do próprio
+Chrome) e confirme a instalação do sistema. Se aparecer **Abrir com**, escolha
+**Instalador do pacote**. Autorize a origem somente se o Android pedir.
+O botão **Abrir** do instalador abre o aplicativo sem identificar a loja;
+volte ao Caixa e use o botão de vínculo para que o app receba esse contexto.
 Em atualizações, use o mesmo arquivo e **não desinstale o anterior**. Android
 aceita a atualização sobre o mesmo pacote e certificado, com versão nova.
 Se a assinatura não coincidir (inclusive um APK antigo de debug), o sistema
@@ -94,8 +99,15 @@ minutos, sem registrar dispositivo. O app consulta a loja e só cria o agente
 após a confirmação. Fechar ou cancelar antes de confirmar não deixa fila nem
 agente pendente. O primeiro celular que confirma consome o código; o mesmo
 aparelho pode repetir se perder a resposta, sem criar outra instalação. Não
-compartilhe esse link. O app já vinculado mantém sua configuração e não troca
-de loja automaticamente. O Caixa conserva o caminho antigo enquanto não houver
+compartilhe esse link. Em um Android novo, reinstalado ou sem sinal recente,
+o Caixa oferece **Conectar à loja no KÔMA Print**, não uma abertura genérica:
+prepara primeiro o vínculo da loja autenticada e, após o toque que o Android
+usa para abrir o app, o próprio app confirma o nome no servidor e espera a
+confirmação do operador. O Caixa mantém o vínculo anterior até receber sinal
+do novo aparelho; o código nunca vai para o armazenamento do navegador. Em uma
+sessão ativa, o atalho de retomada leva o ID da loja como referência, não como
+credencial. O app já vinculado mantém sua configuração e recusa outra loja.
+Vincular um aparelho e escolher uma térmica não transfere a fila principal. O Caixa conserva o caminho antigo enquanto não houver
 um APK compatível oficialmente fixado. As instalações em uso não precisam
 refazer vínculo. Um novo vínculo só fica disponível após validar a release
 oficial; o Caixa não cria mais uma instalação legada como alternativa. O
