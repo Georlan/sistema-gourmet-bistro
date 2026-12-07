@@ -15,6 +15,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, text
 
+from ..application.printing.failure_lifecycle import actionable_print_failure, print_retry_cutoff
 from ..database import SessionLocal, tenant_session_scope
 from ..models import (
     ExternalIssueLink,
@@ -728,7 +729,7 @@ async def get_restaurant_print_status(
                 db.query(func.count(PrintJob.id))
                 .filter(
                     PrintJob.restaurante_id == restaurant_id,
-                    PrintJob.status == "failed",
+                    actionable_print_failure(print_retry_cutoff(now)),
                 )
                 .scalar()
                 or 0
