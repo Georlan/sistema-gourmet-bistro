@@ -13,6 +13,7 @@ from typing import Any
 
 import httpx
 
+from .mcp_observability import record_oauth_introspection
 from .mcp_profiles import VALID_MCP_ROLES, MCPPrincipal
 
 logger = logging.getLogger("koma.mcp.auth")
@@ -133,11 +134,18 @@ class OperatorAccess:
 
         def decision(status: int, reason: str, principal: MCPPrincipal | None = None) -> tuple[int, MCPPrincipal | None]:
             # Fixed categories only: never log tokens, subjects, URLs or claims.
+            duration_ms = round((time.perf_counter() - started) * 1000, 2)
             logger.info(json.dumps({
                 "event": "mcp_introspection", "status": status, "reason": reason,
                 "request_id": request_id,
-                "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+                "duration_ms": duration_ms,
             }))
+            record_oauth_introspection(
+                status=status,
+                reason=reason,
+                duration_ms=duration_ms,
+                request_id=request_id,
+            )
             return status, principal
 
         try:

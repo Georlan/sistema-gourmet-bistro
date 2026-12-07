@@ -387,6 +387,7 @@ async def add_request_tenant_context(request: Request, call_next):
         or request.url.path == "/api/provisioning/express"
         or request.url.path == "/api/provisioning/tenants"
         or request.url.path.startswith("/api/provisioning/tenants/")
+        or request.url.path.startswith("/api/provisioning/agent-coordination/")
     ):
         return await call_next(request)
 
