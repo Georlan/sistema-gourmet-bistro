@@ -413,6 +413,14 @@ class PrintingApplicationService:
 
         origin_label = cls._origin_label(lancamento)
         is_online_order = origin_label == "CARDÁPIO ONLINE"
+        prepaid_platform_fee = 0.0
+        if is_online_order:
+            from ...services.courier_order_projection import load_external_order_sources
+            sources = load_external_order_sources(db, intent.restaurant_id, [comanda.id])
+            source = sources.get(comanda.id, {})
+            if source.get("channel") == "ifood":
+                origin_label = "iFood"
+                prepaid_platform_fee = source.get("prepaid_platform_fee", 0.0)
         customer_name = str(comanda.identificador or "").strip() or None
         is_delivery = cls._is_delivery_type(comanda.tipo)
         is_pickup = cls._is_pickup_type(comanda.tipo)
@@ -489,6 +497,7 @@ class PrintingApplicationService:
                     if is_delivery and is_primary
                     else 0.0
                 ),
+                prepaid_platform_fee=prepaid_platform_fee if is_primary else 0.0,
                 coupon_discount=(
                     float(comanda.valor_desconto_cupom or 0.0)
                     if is_primary

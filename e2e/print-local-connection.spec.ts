@@ -379,12 +379,13 @@ test('history finds a real monitor entry, filters its state and explains duplica
   });
   const reprint = page.getByRole('button',{name:'Reimprimir',exact:true});
   await reprint.click();
+  await page.getByRole('alertdialog').getByRole('button', {name:'Cancelar', exact:true}).click();
   expect(calls).toEqual([]);
-  page.once('dialog', dialog => dialog.accept());
   await reprint.click();
+  await page.getByRole('alertdialog').getByRole('button', {name:'Confirmar', exact:true}).click();
   await expect(page.getByText('Segunda via solicitada. Veja o andamento na fila acima.',{exact:true})).toBeVisible();
-  page.once('dialog', dialog => dialog.accept());
   await reprint.click();
+  await page.getByRole('alertdialog').getByRole('button', {name:'Confirmar', exact:true}).click();
   await expect(page.getByText('Essa impressão já foi solicitada. Nenhuma cópia extra foi enviada.',{exact:true})).toBeVisible();
   expect(calls).toEqual(['POST','POST']);
   await expect(page.getByRole('region', { name: 'Impressões de hoje' })).toBeVisible();
@@ -487,9 +488,10 @@ test('queue shows pending jobs and retries only the selected failed document', a
   await expect(page.getByText('A fila local da impressora não aceitou o cupom.', { exact: false })).toHaveCount(0);
   await capture(page, 'painel-fila-operacao');
   await recover.click();
+  await page.getByRole('alertdialog').getByRole('button', {name:'Cancelar', exact:true}).click();
   expect(calls).toEqual([]);
-  page.once('dialog', dialog => dialog.accept());
   await recover.click();
+  await page.getByRole('alertdialog').getByRole('button', {name:'Confirmar', exact:true}).click();
   await expect(page.getByText('1 impressão voltou para a fila.')).toBeVisible();
   expect(calls).toEqual([{ job_ids: [job.id] }]);
   expect(writes.filter(url => url.endsWith('/retry-batch'))).toHaveLength(1);
@@ -848,18 +850,15 @@ for (const outcome of ['accepted', 'response lost', 'conflict'] as const) {
     await page.getByText('Trocar de computador', { exact: true }).click();
     await expect(page.getByRole('button', { name: 'Transferir para other-linux' })).toHaveCount(0);
     const transfer = page.getByRole('button', { name: `Transferir para ${localId}` });
-    page.once('dialog', dialog => dialog.dismiss());
     await transfer.click();
+    const confirmation = page.getByRole('alertdialog', {name:'Substituir computador principal?'});
+    await confirmation.getByRole('button', {name:'Cancelar'}).click();
     expect(transfers).toHaveLength(0);
-    page.once('dialog', async dialog => {
-      expect(dialog.message()).toContain(replacementOrigin);
-      expect(dialog.message()).toContain(localId);
-      expect(dialog.message()).toContain('2 via(s)');
-      expect(dialog.message()).toContain('agente antigo está parado');
-      expect(dialog.message()).toContain('nenhuma outra rota');
-      await dialog.accept();
-    });
     await transfer.click();
+    for (const detail of [replacementOrigin, localId, '2 via(s)', 'agente antigo está parado', 'nenhuma outra rota']) {
+      await expect(confirmation).toContainText(detail);
+    }
+    await confirmation.getByRole('button', {name:'Substituir principal'}).click();
     await expect.poll(() => readsAfterAttempt).toBeGreaterThan(0);
     if (outcome === 'conflict') await expect(page.getByRole('alert')).toContainText('destinos configurados');
     else {

@@ -89,8 +89,8 @@ test('Caixa reuses its live queue reader: 75ms WS coalescing, no overlap or clea
       status: 'created', new_job_id: 'live-test-copy', idempotency_key: 'print-live-copy',
     }});
   });
-  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: 'Reimprimir', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
   await expect(queue).toContainText('4 em aberto');
   expect(posts).toBe(1);
   expect(reads).toBe(start + 3);

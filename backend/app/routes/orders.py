@@ -266,6 +266,8 @@ def atualizar_status_delivery(
     target_status = normalize_to_order_status(target)
     ext_sources = load_external_order_sources(db, rid, [comanda.id])
     ext_info = ext_sources.get(comanda.id)
+    if target_status in {OrderStatus.REJECTED, OrderStatus.CANCELLED} and ext_info and ext_info.get("channel") == "ifood":
+        raise HTTPException(409, "Solicite o cancelamento com um motivo autorizado pelo iFood.")
     is_marketplace_delivery = bool(ext_info and ext_info.get("delivered_by") == "marketplace")
 
     # Trânsito de delivery deve sempre possuir entregador próprio, exceto quando

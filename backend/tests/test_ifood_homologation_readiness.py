@@ -216,6 +216,8 @@ def sim_env():
             "rid": rest.id,
             "merchant_uuid": merchant_uuid,
             "prod_id": prod.id,
+            "category_id": cat.id,
+            "group_id": grp.id,
             "opt_id": opt.id,
             "ing_id": ing.id,
             "motoboy_id": motoboy.id,
@@ -588,7 +590,7 @@ def test_outbound_requires_authorized_cancellation_code_and_holds_ambiguous_post
         ]
 
 
-def test_food_platform_fee_replay_in_cashier(sim_env):
+def test_food_platform_fee_replay_in_cashier(sim_env, monkeypatch):
     from pathlib import Path
     from app.models import Pagamento
     from app.services.ifood_inbox import store_ifood_events
@@ -603,14 +605,28 @@ def test_food_platform_fee_replay_in_cashier(sim_env):
         "orderId": raw["id"], "merchantId": str(merchant), "createdAt": raw["createdAt"],
     })
     links = []
-    for item in raw["items"]:
-        product = (uuid.UUID(item["id"]),)
-        links.append(IfoodCatalogLink(product, sim_env["prod_id"]))
-        for option in item.get("options", []):
-            path = (*product, uuid.UUID(option["id"]))
-            links.append(IfoodCatalogLink(path, sim_env["opt_id"]))
-            for child in option.get("customizations", []):
-                links.append(IfoodCatalogLink((*path, uuid.UUID(child["id"])), sim_env["opt_id"]))
+    with SessionLocal(restaurante_id=rid) as db:
+        category = sim_env["category_id"]
+        group = sim_env["group_id"]
+        for index, item in enumerate(raw["items"], start=1):
+            product = (uuid.UUID(item["id"]),)
+            pid = str(uuid.uuid4())
+            db.add(Produto(id=pid, restaurante_id=rid, categoria_id=category, nome=f"Lanche {index}",
+                           preco=item["unitPrice"], ativo=True))
+            db.flush()
+            db.add(ProdutoGrupoModificador(restaurante_id=rid, produto_id=pid, grupo_id=group))
+            links.append(IfoodCatalogLink(product, pid))
+            for number, option in enumerate(item.get("options", []), start=1):
+                path = (*product, uuid.UUID(option["id"]))
+                entries = [(path, option, f"Extra {number}")]
+                for sub, child in enumerate(option.get("customizations", []), start=1):
+                    entries.append(((*path, uuid.UUID(child["id"])), child, f"Escolha {number}.{sub}"))
+                for key, entry, label in entries:
+                    oid = str(uuid.uuid4())
+                    db.add(OpcaoModificador(id=oid, restaurante_id=rid, grupo_id=group, nome=label,
+                                            preco_adicional=entry["unitPrice"], ativo=True))
+                    links.append(IfoodCatalogLink(key, oid))
+        db.commit()
     mapping = IfoodCatalogMapping(rid, merchant, tuple(links))
 
     def fetch(provider, mid, oid):
@@ -665,3 +681,69 @@ def test_food_platform_fee_replay_in_cashier(sim_env):
     assert check["delivery_taxa"] == 5
     assert check["online_payment_status"] == "approved"
     assert sum(item["preco_unit"] for item in check["itens"]) == 21
+
+    text = json.dumps(check["itens"], ensure_ascii=False)
+    for name in ["Lanche 1", "Lanche 2", "Extra 1", "Extra 2", "Extra 3", "Extra 4",
+                 "Escolha 4.1", "Escolha 4.2", "Escolha 4.3"]:
+        assert name in text
+
+    client, headers = sim_env["client"], sim_env["headers"]
+    assert client.put(f"/comandas/{check['id']}/delivery/status?status_novo=aceito", headers=headers).status_code == 200
+    kitchen = client.get("/comandas/detalhes/todos", headers=headers)
+    assert kitchen.status_code == 200
+    projection = next(row for row in kitchen.json() if row["id"] == check["id"])
+    with SessionLocal(restaurante_id=rid) as db:
+        tickets = db.query(PrintJob).filter_by(restaurante_id=rid, document_type="producao").all()
+        from app.application.printing.comanda_renderer import _clean_esc_text
+        raw_ticket = " ".join(ticket.payload_text for ticket in tickets)
+        printed = " ".join(_clean_esc_text(raw_ticket.replace(r"\x00", chr(0))).lower().split())
+        assert "total do pedido: r$ 27,00" in printed
+        assert "taxa de serviço ifood: r$ 1,00" in printed
+        assert "origem: ifood" in printed
+        assert "não cobrar" in printed
+    for name in ["Lanche 1", "Lanche 2", "Extra 1", "Extra 2", "Extra 3", "Extra 4",
+                 "Escolha 4.1", "Escolha 4.2", "Escolha 4.3"]:
+        assert name in json.dumps(projection["itens"], ensure_ascii=False)
+        assert name.lower() in printed
+
+    from app.services import ifood_cancellation
+    from app.services.outbox.dispatcher import dispatch_single_outbox_event
+    calls = []
+
+    def transport(request):
+        if request.url.path.endswith("/oauth/token"):
+            return httpx.Response(200, json={"accessToken": "fixture", "type": "Bearer", "expiresIn": 3600})
+        if request.url.path.endswith("/cancellationReasons"):
+            return httpx.Response(200, json=[{"cancelCodeId": "503", "description": "Item indisponível"}])
+        assert request.url.path.endswith("/requestCancellation")
+        calls.append(json.loads(request.content))
+        return httpx.Response(202)
+
+    api = IfoodAPI(httpx.Client(transport=httpx.MockTransport(transport)), IfoodApplicationCredentials("id", "fixture"))
+    monkeypatch.setattr(ifood_cancellation, "application_api", lambda: api)
+    endpoint = f"/comandas/{check['id']}/ifood/cancelamento"
+    client, headers = sim_env["client"], sim_env["headers"]
+    assert client.get(endpoint, headers=headers).json()["reasons"][0]["code"] == "503"
+    for _ in range(2):
+        assert client.post(endpoint, headers=headers, json={"code": "503"}).status_code == 202
+    assert client.get(endpoint, headers=headers).json()["pending"]
+    with SessionLocal(restaurante_id=rid) as db:
+        row = db.query(IntegrationOutbox).filter_by(restaurante_id=rid, event_name=ifood_cancellation.EVENT).one()
+        for _ in range(2):
+            assert dispatch_single_outbox_event(db, row)
+        assert not db.get(Comanda, check["id"]).fechada
+    assert calls == [{"cancellationCode": "503", "reason": "Item indisponível"}]
+
+    cancelled = parse_ifood_event({
+        "id": str(uuid.uuid4()), "code": "CAN", "fullCode": "CANCELLED", "orderId": raw["id"],
+        "merchantId": str(merchant), "createdAt": "2026-01-01T13:00:00Z",
+    })
+    with SessionLocal(restaurante_id=rid) as db:
+        assert store_ifood_events(db, restaurant_id=rid, events=[cancelled]) == 1
+        db.commit()
+    assert run_inbox_cycle(SessionLocal, details_fetcher=fetch, worker_id="cancel")[rid][0].status == "completed"
+    with SessionLocal(restaurante_id=rid) as db:
+        ref = db.query(ExternalOrderReference).filter_by(restaurante_id=rid).one()
+        sync = ref.raw_payload["external_sync"]
+        assert sync["external_status"] == "cancelled"
+        assert sync["commands"]["request_cancellation"] == {"status": "confirmed", "event_id": cancelled.event_id}
