@@ -36,6 +36,7 @@ def _query_external_references(db, restaurant_id, check_ids, *, launch_ids=None,
         columns.append(ExternalOrderReference.raw_payload['platform_fee']['value'].as_float().label('platform_fee'))
         columns.append(ExternalOrderReference.raw_payload['delivered_by'].as_string().label('delivered_by'))
         columns.append(ExternalOrderReference.raw_payload.label('raw_payload'))
+        columns.append(ExternalOrderReference.raw_payload['schedule'].label('schedule'))
     return (
         db.query(*columns)
         .outerjoin(
@@ -78,6 +79,7 @@ def load_external_order_sources(db, restaurant_id, check_ids, *, launch_ids=None
             'outbound_status': sync.get('outbound_status'),
             'last_error': sync.get('last_error'),
             'platform_fee': getattr(row, 'platform_fee', None),
+            'schedule': row.schedule if row.provider == 'ifood' else None,
         })
     result = {}
     for cid, entries in grouped.items():
@@ -86,6 +88,7 @@ def load_external_order_sources(db, restaurant_id, check_ids, *, launch_ids=None
         sync_statuses = [e['outbound_status'] for e in entries if e.get('outbound_status')]
         errors = [e['last_error'] for e in entries if e.get('last_error')]
         result[cid] = {
+            **({'ifood_schedule': entries[0]['schedule']} if len(entries) == 1 and entries[0]['schedule'] else {}),
             **({'prepaid_platform_fee': entries[0]['platform_fee']} if len(entries) == 1 and entries[0]['platform_fee'] else {}),
             'channel': next(iter(channels)) if len(channels) == 1 else 'external',
             'delivered_by': next(iter(delivery_owners)) if len(delivery_owners) == 1 else None,

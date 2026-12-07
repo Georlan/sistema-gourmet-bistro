@@ -543,6 +543,8 @@ class ComandaDetail(ComandaResponse):
     online_payment_status: Optional[str] = None
     confirmed_payment_method: Optional[str] = None
     scheduled_for: Optional[datetime] = None
+    scheduled_window_ends_at: Optional[datetime] = None
+    ifood_preparation_starts_at: Optional[datetime] = None
     source: ExternalOrderSource | None = None
     delivered_by: Optional[str] = None
     pending_external_confirm: bool = False

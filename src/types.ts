@@ -104,6 +104,7 @@ export interface Order {
   identificador?: string;
   statusComanda?: 'aguardando_pagamento' | null; // Adicionado para compatibilidade com o fluxo do caixa
   deliveryStatus?: 'pendente' | 'aceito' | 'producao' | 'pronto' | 'transito' | 'finalizado' | 'recusado' | null;
+  ifoodPreparationStartsAt?: string | null;
   /** Dados de fulfillment preservados no snapshot compartilhado para hidratar o Caixa sem uma segunda leitura bloqueante. */
   deliveryTax?: number;
   discountTotal?: number;

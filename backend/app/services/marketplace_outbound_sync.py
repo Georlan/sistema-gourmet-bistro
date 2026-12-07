@@ -131,6 +131,23 @@ class MarketplaceOutboundSyncService:
         if command == "request_cancellation" and not cancellation_code:
             return {"handled": False, "reason": "cancellation_code_required"}
 
+        from ..domain.orders.errors import OrderValidationError
+        from ..domain.orders.types import OrderStatus
+        from .ifood_schedule import IfoodScheduleWindow
+
+        timed_targets = {
+            "start_preparation": OrderStatus.PREPARING,
+            "ready_to_pickup": OrderStatus.READY,
+            "dispatch": OrderStatus.DISPATCHED,
+        }
+        if command in timed_targets:
+            try:
+                schedule = IfoodScheduleWindow.from_metadata(meta)
+                if schedule:
+                    schedule.require_transition_time(timed_targets[command])
+            except OrderValidationError:
+                raise IfoodAPIError(command, "ifood_schedule_not_due_or_invalid", status=409) from None
+
         order_uuid = UUID(str(ref.external_order_id))
         cls._record_sync_state(db, ref, outbound_command=command, outbound_status="sending")
         db.commit()

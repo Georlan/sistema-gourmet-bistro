@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Optional, Tuple
 from sqlalchemy.exc import IntegrityError
@@ -154,7 +155,9 @@ class MarketplaceOrderIntake:
     customer: Optional[CustomerInput] = None
     external_display_id: Optional[str] = None
     event_id: Optional[str] = None
-    scheduled_for: Optional[Any] = None
+    scheduled_for: datetime | None = None
+    preparation_starts_at: datetime | None = None
+    scheduled_window_ends_at: datetime | None = None
     await_manual_acceptance: bool = True
     onboarding_test: bool = False
 
@@ -200,6 +203,11 @@ def _compact_external_metadata(intake: MarketplaceOrderIntake) -> dict[str, Any]
         "event_id": intake.event_id,
         "delivered_by": intake.logistics.delivered_by,
         "capabilities": caps.to_metadata(),
+        **({"schedule": {
+            "preparation_starts_at": intake.preparation_starts_at.isoformat(),
+            "starts_at": intake.scheduled_for.isoformat() if intake.scheduled_for else None,
+            "ends_at": intake.scheduled_window_ends_at.isoformat() if intake.scheduled_window_ends_at else None,
+        }} if intake.preparation_starts_at else {}),
         "payment_status": intake.payment.status,
         "customer_total": float(to_money_decimal(intake.payment.customer_total)),
         "delivery_fee": float(to_money_decimal(intake.payment.delivery_fee)),
@@ -271,11 +279,13 @@ class MarketplaceIngressService:
             raise OrderValidationError(
                 "marketplace_auto_accept_not_supported: mantenha aceite manual até a unificação de estoque, impressão e notificação."
             )
-        if intake.scheduled_for is not None:
-            raise OrderValidationError(
-                "scheduled_orders_not_supported_for_marketplace: pedidos agendados de marketplace ainda não são suportados no PDV."
-            )
         provider_clean = _normalize_slug(intake.provider)
+        if any((intake.scheduled_for, intake.preparation_starts_at, intake.scheduled_window_ends_at)):
+            from ...services.ifood_schedule import IfoodScheduleWindow
+
+            IfoodScheduleWindow.from_intake(
+                provider_clean, intake.preparation_starts_at, intake.scheduled_for, intake.scheduled_window_ends_at,
+            )
         external_order_id_clean = str(intake.external_order_id).strip()
         if not provider_clean or not external_order_id_clean:
             raise OrderValidationError("Identidade externa (provider e external_order_id) é obrigatória.")

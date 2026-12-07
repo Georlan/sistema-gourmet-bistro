@@ -360,3 +360,16 @@ test('entrega concluída pelo entregador permanece em fechamento para recebiment
   assert.equal(action.label, 'Receber pagamento');
   assert.equal(action.isAllowed, true);
 });
+
+test('aceite do iFood agendado não habilita preparo antes do horário', () => {
+  const prep = '2026-12-07T22:15:00Z';
+  const order = { id: 'scheduled-ifood', status: 'aceito', modalidade: 'retirada', ifoodPreparationStartsAt: prep };
+  const due = Date.parse(prep);
+  const early = getDigitalOrderActionCapability(order, { nowTimestamp: due - 1 });
+  assert.equal(early.action, 'start_preparation');
+  assert.equal(early.isAllowed, false);
+  assert.equal(getDigitalOrderActionCapability(order, { nowTimestamp: due }).targetStatus, 'producao');
+  assert.equal(getDigitalOrderActionCapability(order, { nowTimestamp: due }).isAllowed, true);
+  assert.equal(getDigitalOrderActionCapability({ ...order, status: 'pendente' }).targetStatus, 'aceito');
+  assert.equal(getDigitalOrderActionCapability({ ...order, ifoodPreparationStartsAt: null }).targetStatus, 'pronto');
+});

@@ -33,6 +33,7 @@ export interface DeliveryOrderView {
   confirmedPaymentMethod?: string | null;
   onlinePaymentStatus?: string | null;
   scheduledFor?: string | null;
+  ifoodPreparationStartsAt?: string | null;
   changeFor?: number | null;
   motoboyId?: number | null;
   criadoEm: string;

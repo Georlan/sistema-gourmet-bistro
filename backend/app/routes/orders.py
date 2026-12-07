@@ -309,7 +309,9 @@ def atualizar_status_delivery(
         else []
     )
 
-    printing_failed = transition.first_accept and not _try_first_accept_print(
+    scheduled_ifood = bool(ext_info and ext_info.get("ifood_schedule"))
+    print_now = target_status == OrderStatus.PREPARING if scheduled_ifood else transition.first_accept
+    printing_failed = print_now and not _try_first_accept_print(
         db,
         PrintIntent(
             restaurant_id=rid,

@@ -48,3 +48,19 @@ Base para as rotas de saída: `https://merchant-api.ifood.com.br`. Cada módulo 
 - Finalidade e necessidade dos dados precisam ser definidas por campo e fluxo. Identidade e endereço de entrega, localização, CPF, código de entrega, localizador e informações financeiras não vão a logs, monitoramento terceirizado, caches de suporte, CRM de marketing ou fixtures. Preservar dados autorizados somente no caminho que deles necessita. O uso para marketing e outras finalidades fica fora da autorização contratual atual. [Termos iFood, §§9.4–9.9](https://developer.ifood.com.br/pt-BR/terms-of-use/developer/) · [LGPD, arts. 6 e 46](https://planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709compilado.htm)
 - Antes de produção, confirmar papéis de tratamento e subcontratados por finalidade, documentar autorização escrita exigida pelo iFood para terceiro que processe dados compartilhados, e definir retenção e exclusão orientadas por iFood e obrigações legais aplicáveis. Os termos não fixam nesta cláusula uma janela universal de retenção. [Termos iFood, §§9.5, 9.7 e 9.8](https://developer.ifood.com.br/pt-BR/terms-of-use/developer/) · [LGPD, arts. 15 e 16](https://planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709compilado.htm)
 - Incluir o fluxo de incidente contratual no runbook. Os termos pedem aviso ao iFood pelo Portal em até 24 h com dados mínimos do incidente. Tratar as notificações próprias da LGPD como obrigação distinta, conforme o papel e o caso. [Termos iFood, §9.10](https://developer.ifood.com.br/pt-BR/terms-of-use/developer/) · [LGPD, art. 48](https://planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709compilado.htm)
+
+### Agendados no Caixa (rodada de homologação Food)
+
+O pedido iFood com horário de preparo válido entra numa única comanda, com janela
+prometida e início do preparo em campos separados da referência externa. O operador
+pode confirmar o pedido quando chega; o Caixa só libera **Iniciar preparo** no
+horário informado e o KDS não exibe o agendado confirmado antes desse comando.
+O aceite não dispara a via de produção nem consome estoque nesse recorte: ambos
+ficam no início do preparo. O backend também bloqueia prontidão e expedição
+prematuras, incluindo a saída de integração. O agendamento do cardápio próprio
+não é reaproveitado nem alterado.
+
+Regência: [pedidos agendados](https://developer.ifood.com.br/en-US/docs/food/guides/modules/order/scheduled-orders).
+A aprovação no portal e a ativação em loja real são marcos distintos; esta
+rodada não libera integração comercial. A validação física de impressão e as
+demais modalidades não decorrem do aceite Food.

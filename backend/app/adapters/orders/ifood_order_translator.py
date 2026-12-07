@@ -108,10 +108,7 @@ class IfoodOrderTranslator:
             raise OrderValidationError(
                 "dine_in_not_supported_for_marketplace: pedidos DINE_IN do iFood ainda não são suportados no PDV."
             )
-        if order.order_timing == "SCHEDULED":
-            raise OrderValidationError(
-                "scheduled_orders_not_supported_for_marketplace: pedidos agendados de marketplace ainda não são suportados no PDV."
-            )
+        scheduled = order.order_timing == "SCHEDULED"
         platform_fee = _prepaid_platform_fee(order)
         if (order.payments.prepaid > Decimal("0.00") and order.payments.pending > Decimal("0.00")) or (len(order.payments.methods) > 1 and not platform_fee):
             raise OrderValidationError(
@@ -232,6 +229,9 @@ class IfoodOrderTranslator:
             logistics=logistics,
             items=tuple(intake_items),
             payment=payment,
+            scheduled_for=order.schedule.starts_at if scheduled and order.schedule else None,
+            preparation_starts_at=order.scheduled_preparation_starts_at if scheduled else None,
+            scheduled_window_ends_at=order.schedule.ends_at if scheduled and order.schedule else None,
             await_manual_acceptance=True,
             onboarding_test=False,
         )

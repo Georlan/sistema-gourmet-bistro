@@ -1275,7 +1275,7 @@ export function useCashierOrders({
     const capability = getDigitalOrderActionCapability(order, {
       isPendingMutation: false,
     });
-    if (!capability.isAllowed || capability.action !== 'mark_ready') return;
+    if (!capability.isAllowed || (capability.action !== 'mark_ready' && capability.action !== 'start_preparation')) return;
     await handleUpdateDeliveryStatus(order.id, capability.targetStatus!);
   };
 
@@ -1303,7 +1303,10 @@ export function useCashierOrders({
     }
 
     if (!['aceito', 'producao'].includes(currentStatus)) return;
-    const updated = await handleUpdateDeliveryStatus(selectedKanbanOrder.id, 'pronto');
+    const detailOrder = deliveryOrders.find((o) => String(o.id) === String(selectedKanbanOrder.id));
+    const capability = detailOrder ? getDigitalOrderActionCapability(detailOrder) : null;
+    if (capability && !capability.isAllowed) return;
+    const updated = await handleUpdateDeliveryStatus(selectedKanbanOrder.id, capability?.targetStatus ?? 'pronto');
     if (updated) setSelectedKanbanOrder(null);
   };
 

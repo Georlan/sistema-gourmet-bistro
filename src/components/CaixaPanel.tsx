@@ -592,7 +592,7 @@ export function CaixaPanel({
   const activeKitchenItems = useMemo(() => orders.flatMap((order) =>
     order.itens
       .filter((item) => item.status === 'preparando' || item.status === 'pronto')
-      .filter(() => isKdsKitchenOrderEligible(order.deliveryStatus))
+      .filter(() => isKdsKitchenOrderEligible(order.deliveryStatus, order.ifoodPreparationStartsAt))
       .map((item) => ({
         ...item,
         orderId: order.id,

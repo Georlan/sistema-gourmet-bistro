@@ -155,6 +155,7 @@ export function projectApiComandaToDeliveryView(c: any): DeliveryOrderView | nul
     confirmedPaymentMethod: c?.confirmed_payment_method || null,
     onlinePaymentStatus: c?.online_payment_status || null,
     scheduledFor: c?.scheduled_for || null,
+    ifoodPreparationStartsAt: c?.ifood_preparation_starts_at || null,
     changeFor: c?.delivery_troco_para == null ? null : Number(c.delivery_troco_para),
     motoboyId: c?.motoboy_id ?? null,
     criadoEm: parsedTime === '—' ? '12:00' : parsedTime,
@@ -204,6 +205,7 @@ export function reconcileDeliveryOrderAfterStatus(
   const identityAwareIncoming = {
     ...incoming,
     scheduledFor: incoming.scheduledFor ?? previous.scheduledFor,
+    ifoodPreparationStartsAt: incoming.ifoodPreparationStartsAt ?? previous.ifoodPreparationStartsAt,
     partner: incoming.partner ?? previous.partner,
     sourceChannel: incoming.sourceChannel ?? previous.sourceChannel,
     pendingExternalConfirm: incoming.pendingExternalConfirm ?? previous.pendingExternalConfirm,
