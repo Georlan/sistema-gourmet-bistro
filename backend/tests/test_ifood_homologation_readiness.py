@@ -687,6 +687,25 @@ def test_food_platform_fee_replay_in_cashier(sim_env, monkeypatch):
                  "Escolha 4.1", "Escolha 4.2", "Escolha 4.3"]:
         assert name in text
 
+    client, headers = sim_env["client"], sim_env["headers"]
+    assert client.put(f"/comandas/{check['id']}/delivery/status?status_novo=aceito", headers=headers).status_code == 200
+    kitchen = client.get("/comandas/detalhes/todos", headers=headers)
+    assert kitchen.status_code == 200
+    projection = next(row for row in kitchen.json() if row["id"] == check["id"])
+    with SessionLocal(restaurante_id=rid) as db:
+        tickets = db.query(PrintJob).filter_by(restaurante_id=rid, document_type="producao").all()
+        from app.application.printing.comanda_renderer import _clean_esc_text
+        raw_ticket = " ".join(ticket.payload_text for ticket in tickets)
+        printed = " ".join(_clean_esc_text(raw_ticket.replace(r"\x00", chr(0))).lower().split())
+        assert "total do pedido: r$ 27,00" in printed
+        assert "taxa de serviço ifood: r$ 1,00" in printed
+        assert "origem: ifood" in printed
+        assert "não cobrar" in printed
+    for name in ["Lanche 1", "Lanche 2", "Extra 1", "Extra 2", "Extra 3", "Extra 4",
+                 "Escolha 4.1", "Escolha 4.2", "Escolha 4.3"]:
+        assert name in json.dumps(projection["itens"], ensure_ascii=False)
+        assert name.lower() in printed
+
     from app.services import ifood_cancellation
     from app.services.outbox.dispatcher import dispatch_single_outbox_event
     calls = []

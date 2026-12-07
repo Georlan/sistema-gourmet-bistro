@@ -41,6 +41,7 @@ class ComandaVariant:
     payment_method: Optional[str] = None
     change_for: Optional[float] = None
     delivery_fee: float = 0.0
+    prepaid_platform_fee: float = 0.0
     coupon_discount: float = 0.0
     cashback_discount: float = 0.0
     online_payment_status: Optional[str] = None
@@ -69,6 +70,7 @@ def _payment_method_label(method: Optional[str], *, online_status: Optional[str]
         "dinheiro": "DINHEIRO",
         "cartao credito": "CARTÃO DE CRÉDITO",
         "credito": "CARTÃO DE CRÉDITO",
+        "credit": "CARTÃO DE CRÉDITO",
         "cartao de credito": "CARTÃO DE CRÉDITO",
         "cartao debito": "CARTÃO DE DÉBITO",
         "debito": "CARTÃO DE DÉBITO",
@@ -592,7 +594,7 @@ def _replace_total(
     cashback_discount = max(float(variant.cashback_discount or 0.0), 0.0)
     order_total = max(
         0.0,
-        items_total + delivery_fee - coupon_discount - cashback_discount,
+        items_total + delivery_fee + variant.prepaid_platform_fee - coupon_discount - cashback_discount,
     )
 
     if variant.show_financial_breakdown:
@@ -601,6 +603,7 @@ def _replace_total(
         detailed_breakdown = bool(
             _order_type_label(order_type) == "DELIVERY"
             or delivery_fee > 0
+            or variant.prepaid_platform_fee > 0
             or coupon_discount > 0
             or cashback_discount > 0
         )
@@ -612,6 +615,8 @@ def _replace_total(
             charge_lines.append(
                 split_justified("TAXA DE ENTREGA:", _format_brl(delivery_fee), width)
             )
+        if variant.prepaid_platform_fee > 0:
+            charge_lines.append(split_justified("TAXA DE SERVIÇO IFOOD:", _format_brl(variant.prepaid_platform_fee), width))
         if coupon_discount > 0:
             charge_lines.append(
                 split_justified(
