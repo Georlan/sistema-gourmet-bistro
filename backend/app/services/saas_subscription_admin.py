@@ -12,7 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ..database import SessionLocal
-from ..models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog
+from ..models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog, Usuario
 from ..saas_billing_models import SaaSCommercialGrant, SaaSSubscription
 from ..subscription import (
     ANNUAL_DISCOUNT_RATE,
