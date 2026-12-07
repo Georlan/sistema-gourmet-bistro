@@ -953,6 +953,83 @@ def _sync_contract_subscription_and_asaas(
     }
 
 
+def _record_post_accept_charge_failure(
+    db: Session,
+    *,
+    tenant_id: int,
+    actor: str,
+    error_detail: str,
+) -> None:
+    try:
+        if db.in_transaction():
+            db.rollback()
+        db.add(
+            SuperAdminAuditLog(
+                restaurante_id=tenant_id,
+                actor=actor,
+                action="SAAS_AUTO_BILLING_POST_ACCEPT_FAILED",
+                reason="Aceite contratual preservado; emissão automática da cobrança vencida falhou e ficou pendente.",
+                after_data={"error": str(error_detail or "unknown")[:240]},
+            )
+        )
+        db.commit()
+    except Exception:
+        if db.in_transaction():
+            db.rollback()
+
+
+def _try_emit_due_charge_after_contract_acceptance(
+    db: Session,
+    *,
+    tenant_id: int,
+    subscription: SaaSSubscription | None,
+    now: datetime.datetime,
+    actor: str,
+) -> dict[str, Any] | None:
+    """Emite cobrança vencida imediatamente após o aceite se o trial já acabou e a loja é elegível."""
+    if subscription is None or subscription.trial_started_at is None:
+        return None
+    if str(subscription.provider or "").strip().lower() != "asaas":
+        return None
+    if str(subscription.status or "").strip().lower() not in {"trialing", "active", "past_due"}:
+        return None
+
+    from ..services.saas_asaas import default_saas_asaas_service
+    from ..services.saas_asaas_billing import process_auto_billing_for_tenant
+
+    if not default_saas_asaas_service.is_configured():
+        return {"action": "skipped", "reason": "asaas_not_configured"}
+
+    try:
+        res = process_auto_billing_for_tenant(db, tenant_id, now=now, dry_run=False)
+    except Exception as exc:
+        _record_post_accept_charge_failure(
+            db,
+            tenant_id=tenant_id,
+            actor=actor,
+            error_detail=str(exc),
+        )
+        return {"action": "deferred", "reason": "provider_error"}
+
+    action = str(res.get("action") or "")
+    if action == "emitted_or_reused":
+        return {
+            "action": "emitted",
+            "invoiceId": res.get("invoiceId"),
+            "period": res.get("period"),
+            "paymentId": res.get("paymentId"),
+        }
+    if action in {"error", "failed"}:
+        _record_post_accept_charge_failure(
+            db,
+            tenant_id=tenant_id,
+            actor=actor,
+            error_detail=str(res.get("reason") or action),
+        )
+        return {"action": "deferred", "reason": "provider_error"}
+    return {"action": action or "skipped", "reason": res.get("reason")}
+
+
 @router.get("/invite")
 def get_contract_invite(
     request: Request,
@@ -1232,6 +1309,16 @@ def accept_contract_invite(
                         except Exception:
                             db.rollback()
 
+            auto_charge_result = None
+            if not auto_released:
+                auto_charge_result = _try_emit_due_charge_after_contract_acceptance(
+                    db,
+                    tenant_id=tenant_id,
+                    subscription=sync_result["subscription"],
+                    now=now,
+                    actor=f"contract_invite:{invite.id}",
+                )
+
             return {
                 "protocol": protocol,
                 "acceptedAt": now.isoformat(),
@@ -1248,6 +1335,7 @@ def accept_contract_invite(
                 "autoReleased": auto_released,
                 "trialStarted": trial_started,
                 "releasePendingReason": release_pending_reason,
+                "autoCharge": auto_charge_result,
                 "receipt": receipt,
                 "message": "Contrato aceito e vinculado ao restaurante com sucesso.",
             }
@@ -1498,6 +1586,16 @@ def accept_contract_self_service_for_preparation_tenant(
                 except Exception:
                     db.rollback()
 
+        auto_charge_result = None
+        if not should_auto_start_trial:
+            auto_charge_result = _try_emit_due_charge_after_contract_acceptance(
+                db,
+                tenant_id=tenant_id,
+                subscription=target_subscription,
+                now=now,
+                actor=f"self_accept:{current_user.id}",
+            )
+
         return {
             "protocol": protocol,
             "acceptedAt": now.isoformat(),
@@ -1516,6 +1614,7 @@ def accept_contract_self_service_for_preparation_tenant(
             "payerSynced": bool(provider_customer_id) and not asaas_sync_pending,
             "asaasSyncPending": asaas_sync_pending,
             "providerCustomerId": provider_customer_id,
+            "autoCharge": auto_charge_result,
             "receipt": receipt,
             "message": (
                 "Contrato vinculado e seus 7 dias grátis já começaram. Seu restaurante está liberado para vendas."
