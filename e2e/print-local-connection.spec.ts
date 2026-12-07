@@ -330,6 +330,7 @@ test('Android distinguishes multiple bonded printers from the current selection 
   await expect(printers.getByText('Pareada no Android', { exact:true })).toHaveCount(2);
   await expect(printers.getByText('Selecionada no app', { exact:true })).toHaveCount(0);
   await expect(printers.getByText('Pronta para imprimir', { exact:true })).toHaveCount(0);
+  await printers.scrollIntoViewIfNeeded();
   await capture(page, 'android-multiplas-pareadas', false);
   selected = true;
   await page.evaluate(() => window.dispatchEvent(new Event('koma_print_monitor_refresh')));
@@ -590,17 +591,24 @@ test('queue shows pending jobs and retries only the selected failed document', a
 });
 
 test('archived failures remain filterable history without retry controls or queue alerts', async ({ page }) => {
+  await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 16; Galaxy) Chrome/145.0 Mobile', 5);
   const { writes } = await setup(page, 'denied');
+  const archived = {
+    id:'old-failure', reference:'Comanda antiga', source_type:'order', document_type:'producao',
+    agent_id:localId, status:'failed', display_status:'failed_archived', created_at:new Date().toISOString(),
+    destination:'COZINHA', can_retry:false, can_reprint:false,
+  };
   await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {
     ...monitor,
+    restaurante_id:42,
     summary: { ...monitor.summary, failed: 0, failed_today: 1 },
-    history_jobs: [{
-      id:'old-failure', reference:'Comanda antiga', source_type:'order', document_type:'producao',
-      status:'failed', display_status:'failed_archived', created_at:new Date().toISOString(),
-      destination:'COZINHA', can_retry:false, can_reprint:false,
-    }],
+    history_jobs:[archived], jobs:[archived],
   } }));
+  await page.evaluate(id => localStorage.setItem('koma_print_mobile_agent_id:42', id), localId);
   await page.reload();
+  const panel = page.getByRole('region', { name:'Monitor de impressão' });
+  await expect(panel.getByRole('heading', { name:'Impressora pareada' })).toBeVisible();
+  await expect(panel.getByText('O último envio falhou', { exact:true })).toHaveCount(0);
   const queue = page.getByRole('region', { name:'Fila de impressão' });
   const history = page.getByRole('region', { name:'Impressões de hoje' });
   await expect(queue.getByText('Nenhum trabalho aguardando', { exact:true })).toBeVisible();

@@ -1175,7 +1175,7 @@ function ScopedPrintMonitorPanel({
         title: 'Há impressões aguardando',
         detail: 'Confira os trabalhos em atraso na fila.',
       };
-      if (latestJob?.status === 'failed') return {
+      if (latestJob?.status === 'failed' && latestJob.display_status !== 'failed_archived') return {
         tone: 'danger',
         title: 'O último envio falhou',
         detail: 'Confira a impressora e se a via saiu antes de tentar novamente.',
@@ -1240,7 +1240,7 @@ function ScopedPrintMonitorPanel({
         detail: 'Confira os trabalhos em atraso na fila.'
       };
     }
-    if (latestJob?.status === 'failed') {
+    if (latestJob?.status === 'failed' && latestJob.display_status !== 'failed_archived') {
       return {
         tone: 'danger',
         title: 'O último envio falhou',
