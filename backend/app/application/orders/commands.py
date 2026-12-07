@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 import math
 from typing import Optional, Tuple
@@ -273,6 +274,7 @@ class CreateOrderCommand:
     whatsapp_status_opt_in: bool = False
     expected_total_cents: Optional[int] = None
     checkout_review: CheckoutReview | None = None
+    scheduled_for: Optional[datetime] = None
 
     def __post_init__(self) -> None:
         if self.restaurant_id <= 0:

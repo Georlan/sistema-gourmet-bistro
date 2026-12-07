@@ -20,6 +20,7 @@ from typing import Any, Optional, Tuple
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ...domain.orders.channel_capabilities import resolve_channel_capabilities
 from ...domain.orders.errors import OrderValidationError
 from ...domain.orders.pricing import to_money_decimal
 from ...domain.orders.state_machine import OrderStateMachine
@@ -187,11 +188,14 @@ def _resolve_order_channel(provider: str) -> OrderChannel:
 
 def _compact_external_metadata(intake: MarketplaceOrderIntake) -> dict[str, Any]:
     """Extrai apenas metadados operacionais compactos (sem payload bruto ilimitado)."""
+    provider_clean = _normalize_slug(intake.provider)
+    caps = resolve_channel_capabilities(provider_clean, delivered_by=intake.logistics.delivered_by)
     return {
         "merchant_id": str(intake.merchant_id).strip(),
         "external_display_id": intake.external_display_id,
         "event_id": intake.event_id,
         "delivered_by": intake.logistics.delivered_by,
+        "capabilities": caps.to_metadata(),
         "payment_status": intake.payment.status,
         "customer_total": float(to_money_decimal(intake.payment.customer_total)),
         "delivery_fee": float(to_money_decimal(intake.payment.delivery_fee)),
@@ -300,6 +304,15 @@ class MarketplaceIngressService:
             if item.product_id is None or str(item.product_id).strip() == "":
                 raise UnmappedMarketplaceItemError(
                     f"Item externo '{item.external_item_id}' sem de-para para produto local."
+                )
+            for mod_id in item.modifier_ids:
+                if mod_id is None or str(mod_id).strip() == "":
+                    raise UnmappedMarketplaceItemError(
+                        f"Adicional do item externo '{item.external_item_id}' sem de-para para modificador local."
+                    )
+            if item.modifier_ids and item.modifier_prices is not None and len(item.modifier_prices) != len(item.modifier_ids):
+                raise UnmappedMarketplaceItemError(
+                    f"Adicionais do item externo '{item.external_item_id}' com preços incompatíveis."
                 )
             cmd_items.append(
                 OrderItemInput(

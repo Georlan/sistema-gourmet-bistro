@@ -492,6 +492,16 @@ class OrderApplicationService:
 
         # O mínimo depende do preço efetivo da oferta, que pode ser maior ou
         # menor que a soma avulsa. Validar componentes agora e o mínimo depois.
+        if cmd.external_pricing is not None:
+            from ...domain.orders.channel_capabilities import resolve_channel_capabilities
+
+            caps = resolve_channel_capabilities(
+                cmd.external_reference.provider if cmd.external_reference else cmd.channel,
+                delivered_by=cmd.external_pricing.delivered_by,
+            )
+            if not caps.requires_customer_phone_for_delivery:
+                val_context = replace(val_context, require_delivery_phone=False)
+
         validated_input = OrderValidationService.validate(
             replace(val_context, minimum_delivery_subtotal=Decimal("0.00"))
             if (cmd.promotion_id or cmd.external_pricing is not None) else val_context

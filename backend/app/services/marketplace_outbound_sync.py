@@ -8,6 +8,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from ..adapters.orders.ifood_api import IfoodAPI, IfoodAPIError
+from ..domain.orders.channel_capabilities import resolve_channel_capabilities
 from ..models import ExternalOrderReference, Lancamento
 
 
@@ -21,8 +22,10 @@ _EVENT_TO_OUTBOUND_COMMAND: dict[str, str] = {
 }
 
 
-class IfoodOutboundSyncService:
-    """Envia transições locais (aceite, preparo, pronto, despacho, cancelamento) ao iFood."""
+class MarketplaceOutboundSyncService:
+    """Envia transições locais (aceite, preparo, pronto, despacho, cancelamento) ao canal externo."""
+
+    default_provider: Optional[str] = None
 
     @classmethod
     def find_external_reference(
@@ -31,6 +34,7 @@ class IfoodOutboundSyncService:
         *,
         restaurant_id: int,
         snapshot: dict[str, Any],
+        provider: Optional[str] = None,
     ) -> Optional[ExternalOrderReference]:
         payload = snapshot.get("payload") if isinstance(snapshot.get("payload"), dict) else {}
         candidates = [
@@ -52,13 +56,15 @@ class IfoodOutboundSyncService:
             .all()
         ]
         all_ids = list(dict.fromkeys(lookup_ids + launch_ids))
+        query = db.query(ExternalOrderReference).filter(
+            ExternalOrderReference.restaurante_id == restaurant_id,
+            ExternalOrderReference.internal_order_id.in_(all_ids),
+        )
+        effective_provider = (provider or cls.default_provider or "").strip().lower()
+        if effective_provider:
+            query = query.filter(ExternalOrderReference.provider == effective_provider)
         return (
-            db.query(ExternalOrderReference)
-            .filter(
-                ExternalOrderReference.restaurante_id == restaurant_id,
-                ExternalOrderReference.provider == "ifood",
-                ExternalOrderReference.internal_order_id.in_(all_ids),
-            )
+            query
             .with_for_update()
             .populate_existing()
             .first()
@@ -84,18 +90,22 @@ class IfoodOutboundSyncService:
 
         payload = snapshot.get("payload")
         payload = payload if isinstance(payload, dict) else {}
-        if payload.get("external_origin") == "ifood":
-            return {"handled": True, "skipped": True, "reason": "external_origin"}
-
         rid = int(snapshot["restaurante_id"])
         ref = cls.find_external_reference(db, restaurant_id=rid, snapshot=snapshot)
         if ref is None:
-            return {"handled": False, "reason": "not_ifood_order"}
+            return {"handled": False, "reason": "not_external_order" if not cls.default_provider else f"not_{cls.default_provider}_order"}
+
+        provider_clean = str(ref.provider or "").strip().lower()
+        if payload.get("external_origin") == provider_clean:
+            return {"handled": True, "skipped": True, "reason": "external_origin"}
 
         meta = dict(ref.raw_payload) if isinstance(ref.raw_payload, dict) else {}
         delivered_by = meta.get("delivered_by")
-        if command == "dispatch" and delivered_by != "merchant":
+        caps = resolve_channel_capabilities(provider_clean, delivered_by=delivered_by)
+        if command == "dispatch" and not caps.supports_outbound_dispatch:
             return {"handled": True, "skipped": True, "reason": "not_merchant_delivery"}
+        if command == "request_cancellation" and not caps.supports_outbound_cancel:
+            return {"handled": False, "reason": "unsupported_outbound_cancel"}
 
         sync = meta.get("external_sync") or {}
         commands = sync.get("commands") or {}
@@ -179,3 +189,9 @@ class IfoodOutboundSyncService:
         meta["external_sync"] = sync
         ref.raw_payload = meta
         db.add(ref)
+
+
+class IfoodOutboundSyncService(MarketplaceOutboundSyncService):
+    """Especialização compatível para o provedor iFood."""
+
+    default_provider = "ifood"
