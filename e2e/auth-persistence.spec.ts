@@ -345,8 +345,8 @@ test('duas abas de Caixa em restaurantes diferentes e uma de Garçom isolam toke
     if ((test.info().project.use.viewport?.width ?? 1366) < 1024) await tabs[index].getByRole('button',{name:'Abrir menu principal'}).click();
     await tabs[index].getByRole('button',{name:'Equipe',exact:true}).click();
     await expect(tabs[index].getByRole('heading',{name:`Pessoa Teste ${index}`})).toBeVisible();
-    tabs[index].once('dialog',dialog=>dialog.accept());
     await tabs[index].getByRole('button',{name:`Remover Pessoa Teste ${index} da equipe`}).click();
+    await tabs[index].getByRole('button',{name:'Confirmar', exact:true}).click();
     await expect(tabs[index].getByRole('heading',{name:`Pessoa Teste ${index}`})).toHaveCount(0);
   }
   expect(mutations).toEqual(['isolated-token-0','isolated-token-1']);
