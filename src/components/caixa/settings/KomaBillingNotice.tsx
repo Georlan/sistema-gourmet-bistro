@@ -241,12 +241,12 @@ export function KomaBillingNotice({
         <Icon className="mt-0.5 h-5 w-5 shrink-0 text-koma-secondary" aria-hidden="true" />
         <div className="min-w-0">
           <strong className="block">
-            {billing.can_manage_billing !== false && (billing.status === 'overdue' || billing.status === 'restricted') && !refundedPaidCycleRestrictsSales(billing)
+            {billing.can_manage_billing !== false && (billing.status === 'overdue' || billing.status === 'restricted') && !refundedPaidCycleRestrictsSales(billing) && !billing.contract_acceptance_pending
               ? `Mensalidade pendente${currencyLabel(billing.open_total || billing.expected_amount) ? ` · ${currencyLabel(billing.open_total || billing.expected_amount)}` : ''}`
               : billingNoticeTitle(billing)}
           </strong>
           <p className="mt-1 text-xs text-koma-muted">
-            {billing.can_manage_billing !== false && (billing.status === 'overdue' || billing.status === 'restricted') && !refundedPaidCycleRestrictsSales(billing)
+            {billing.can_manage_billing !== false && (billing.status === 'overdue' || billing.status === 'restricted') && !refundedPaidCycleRestrictsSales(billing) && !billing.contract_acceptance_pending
               ? `Escolha como pagar. ${billingNoticeDescription(billing)}`
               : billingNoticeDescription(billing)}
           </p>
@@ -266,7 +266,17 @@ export function KomaBillingNotice({
           )}
           <button
             type="button"
-            onClick={() => onOpenBilling(Boolean(billing.invoice_id))}
+            onClick={() => {
+              if (billing.contract_acceptance_pending) {
+                try {
+                  window.sessionStorage.setItem('koma_open_contract_offer', '1');
+                } catch {
+                  /* Ignore storage errors in restricted contexts. */
+                }
+                window.dispatchEvent(new CustomEvent('koma:open-contract-offer'));
+              }
+              onOpenBilling(Boolean(billing.invoice_id));
+            }}
             className="min-h-11 rounded-lg border border-koma-border bg-koma-raised px-4 text-xs font-bold hover:border-koma-border-strong cursor-pointer"
           >
             {isConfirmed
