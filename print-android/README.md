@@ -60,6 +60,11 @@ Em **Caixa → Configurações → Impressão**, no Android, baixe o APK oficial
 toque em **Abrir** no aviso de download (ou em **Downloads** do próprio
 Chrome) e confirme a instalação do sistema. Se aparecer **Abrir com**, escolha
 **Instalador do pacote**. Autorize a origem somente se o Android pedir.
+Se tocar no APK não abrir nada, feche e reabra o Chrome e toque no mesmo
+arquivo em Downloads (ou Transferências). No Galaxy de QA, o mesmo arquivo
+assinado e íntegro abriu depois de reiniciar o Chrome, sem limpar dados ou
+mudar permissões. Não há evidência de que seja necessário mudar flags do
+Chrome ou desativar Play Protect.
 O botão **Abrir** do instalador abre o aplicativo sem identificar a loja;
 volte ao Caixa e use o botão de vínculo para que o app receba esse contexto.
 Em atualizações, use o mesmo arquivo e **não desinstale o anterior**. Android
