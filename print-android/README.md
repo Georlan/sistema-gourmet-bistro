@@ -125,3 +125,20 @@ pode mudar entre runners do GitHub e impedir atualização sobre outra build.
 Não desinstale um agente com trabalhos pendentes: reconcilie a fila antes de
 reinstalar e reconfigurar. A distribuição final precisa de assinatura de
 release persistente controlada pelo projeto.
+
+### Bancada móvel isolada
+
+`gradle -p print-android -PkomaPrintQa=true :app:assembleDebug` gera somente o
+APK de bancada **KÔMA Print QA Mobile** (`br.com.koma.print.app.qa.mobile`),
+com `koma-print-qa://pair` e `koma-print-qa://start`. Não substitui o app
+operacional ou instalações anteriores de QA. O binário aceita vínculo somente
+com `http://127.0.0.1:4286` via encaminhamento USB autorizado, com dados
+sintéticos, sem credenciais reais e sem transporte de papel. Sem o servidor
+local, a tela pode ser revisada, mas o vínculo não é simulado como confirmado.
+O certificado desse APK é o debug da bancada e não serve para a distribuição
+oficial.
+
+A versão oficial 1.4.4 (código 9) mantém pacote, esquema e requisitos de
+assinatura estáveis. A tela informa separadamente a loja vinculada, o
+pareamento Bluetooth e a execução do serviço. Um sinal recebido do servidor
+não confirma conexão física nem a saída de uma via.

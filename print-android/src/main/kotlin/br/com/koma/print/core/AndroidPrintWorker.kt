@@ -62,7 +62,7 @@ class AndroidPrintWorker(
             rawPrinters.firstOrNull { it.normalizedAddress == normalizedPreferred }
         } else {
             // Sem escolha prévia, seleção automática só quando for inequívoca.
-            rawPrinters.singleOrNull()
+            rawPrinters.singleOrNull()?.takeIf { it.eligibleForAutomaticSelection }
         }
 
         return rawPrinters.map { printer ->
