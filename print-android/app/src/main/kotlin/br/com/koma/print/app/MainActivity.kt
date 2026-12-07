@@ -33,6 +33,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import br.com.koma.print.core.BluetoothPrinterDevice
+import br.com.koma.print.core.PrintResumeContext
+import br.com.koma.print.core.printResumeContext
 import br.com.koma.print.core.EscPos58Renderer
 import br.com.koma.print.core.JdkPrintAgentHttpTransport
 import br.com.koma.print.core.KomaPrintAgentClient
@@ -229,6 +231,25 @@ class MainActivity : Activity() {
                 .show()
         } else if (scheme == BuildConfig.PRINT_DEEP_LINK_SCHEME && host == "start") {
             intent.data = null
+            val cfg = store.load()
+            val tenant = data.getQueryParameters("tenant")
+            val context = if (tenant.size > 1) PrintResumeContext.INVALID_CONTEXT else
+                printResumeContext(tenant.firstOrNull(), cfg.restauranteId.takeIf { cfg.isConfigured })
+            when (context) {
+                PrintResumeContext.RESUME_EXISTING -> Unit
+                PrintResumeContext.NEEDS_BINDING -> {
+                    toast("Para identificar a loja, volte à impressão do Caixa e toque em Conectar.")
+                    return
+                }
+                PrintResumeContext.DIFFERENT_STORE -> {
+                    toast("Este celular está vinculado a outra loja. O vínculo não foi alterado.")
+                    return
+                }
+                PrintResumeContext.INVALID_CONTEXT -> {
+                    toast("Não foi possível reconhecer a loja. Abra pelo Caixa KÔMA.")
+                    return
+                }
+            }
             refreshPairedPrinters()
             startAutomaticPrintingIfReady()
             refreshUiFromStore()
@@ -242,8 +263,11 @@ class MainActivity : Activity() {
 
     private fun inspectTemporaryPairing(backend: String, tenant: Int, code: String) {
         if (temporaryPairingInProgress || manualLoginInProgress) return
-        if (store.load().hasSavedBinding) {
-            toast("Este celular já está vinculado. O vínculo atual foi mantido.")
+        val currentBinding = store.load()
+        if (currentBinding.hasSavedBinding) {
+            toast(if (currentBinding.restauranteId == tenant)
+                "Este celular já está vinculado a esta loja." else
+                "Este celular está vinculado a outra loja. O vínculo não foi alterado.")
             return
         }
         temporaryPairingInProgress = true

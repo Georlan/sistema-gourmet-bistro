@@ -94,8 +94,15 @@ minutos, sem registrar dispositivo. O app consulta a loja e só cria o agente
 após a confirmação. Fechar ou cancelar antes de confirmar não deixa fila nem
 agente pendente. O primeiro celular que confirma consome o código; o mesmo
 aparelho pode repetir se perder a resposta, sem criar outra instalação. Não
-compartilhe esse link. O app já vinculado mantém sua configuração e não troca
-de loja automaticamente. O Caixa conserva o caminho antigo enquanto não houver
+compartilhe esse link. Em um Android novo, reinstalado ou sem sinal recente,
+o Caixa oferece **Conectar à loja no KÔMA Print**, não uma abertura genérica:
+prepara primeiro o vínculo da loja autenticada e, após o toque que o Android
+usa para abrir o app, o próprio app confirma o nome no servidor e espera a
+confirmação do operador. O Caixa mantém o vínculo anterior até receber sinal
+do novo aparelho; o código nunca vai para o armazenamento do navegador. Em uma
+sessão ativa, o atalho de retomada leva o ID da loja como referência, não como
+credencial. O app já vinculado mantém sua configuração e recusa outra loja.
+Vincular um aparelho e escolher uma térmica não transfere a fila principal. O Caixa conserva o caminho antigo enquanto não houver
 um APK compatível oficialmente fixado. As instalações em uso não precisam
 refazer vínculo. Um novo vínculo só fica disponível após validar a release
 oficial; o Caixa não cria mais uma instalação legada como alternativa. O
