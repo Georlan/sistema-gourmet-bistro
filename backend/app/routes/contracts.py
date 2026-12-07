@@ -395,15 +395,15 @@ def _build_contract_acceptance_record(
     snapshots = _validate_legal_bundle(bundle_proxy)  # type: ignore[arg-type]
     hashes = {key: _document_hash(value) for key, value in snapshots.items()}
 
+    now = datetime.datetime.now(datetime.timezone.utc)
     try:
-        provider = get_legal_provider_identity()
+        provider = get_legal_provider_identity(at=now)
     except RuntimeError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Identificação jurídica do prestador ainda não está configurada para emitir o comprovante.",
         ) from exc
 
-    now = datetime.datetime.now(datetime.timezone.utc)
     local_now = now.astimezone(ZoneInfo("America/Fortaleza"))
     protocol = _protocol(now)
     acceptance_id = str(uuid.uuid4())
@@ -441,12 +441,7 @@ def _build_contract_acceptance_record(
         "protocol": protocol,
         "acceptedAtUtc": now.isoformat(),
         "acceptedAtBrasilia": local_now.isoformat(),
-        "provider": {
-            "name": provider.name,
-            "taxId": provider.tax_id,
-            "address": provider.address,
-            "location": provider.location,
-        },
+        "provider": provider.receipt_snapshot(),
         "contractingParty": {
             "name": _clean_text(contracting_party_name),
             "taxId": contracting_tax_id,

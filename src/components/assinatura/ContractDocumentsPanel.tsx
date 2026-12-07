@@ -32,6 +32,9 @@ type ContractReceipt = {
   provider: {
     name: string;
     taxId: string;
+    taxIdKind?: 'cpf' | 'cnpj';
+    tradeName?: string;
+    representative?: { name: string; role: string };
     address: string;
     location: string;
   };
@@ -310,7 +313,9 @@ export const ContractDocumentsPanel: React.FC = () => {
 
   <h2>Prestador</h2>
   <p><strong>${escapeHtml(receipt.provider.name)}</strong></p>
-  <p>CPF: ${escapeHtml(receipt.provider.taxId)}</p>
+  ${receipt.provider.tradeName ? `<p>Nome comercial: ${escapeHtml(receipt.provider.tradeName)}</p>` : ''}
+  ${receipt.provider.representative ? `<p>Representante: ${escapeHtml(receipt.provider.representative.name)} · ${escapeHtml(receipt.provider.representative.role)}</p>` : ''}
+  <p>${receipt.provider.taxIdKind === 'cnpj' ? 'CNPJ' : 'CPF'}: ${escapeHtml(receipt.provider.taxId)}</p>
   <p>${escapeHtml(receipt.provider.address)} · ${escapeHtml(receipt.provider.location)}</p>
 
   <h2>Contratante</h2>
@@ -620,7 +625,11 @@ export const ContractDocumentsPanel: React.FC = () => {
       <section className="rounded-3xl border border-koma-border bg-koma-panel p-5 text-xs text-koma-subtle shadow-sm">
         <h4 className="font-serif text-sm font-bold text-koma-foreground">Prestador registrado no comprovante</h4>
         <p className="mt-2 font-bold text-koma-foreground">{receipt.provider.name}</p>
-        <p className="mt-1">CPF: {receipt.provider.taxId}</p>
+        {receipt.provider.tradeName && <p className="mt-1">Nome comercial: {receipt.provider.tradeName}</p>}
+        {receipt.provider.representative && (
+          <p className="mt-1">Representante: {receipt.provider.representative.name} · {receipt.provider.representative.role}</p>
+        )}
+        <p className="mt-1">{receipt.provider.taxIdKind === 'cnpj' ? 'CNPJ' : 'CPF'}: {receipt.provider.taxId}</p>
         <p className="mt-1">{receipt.provider.address} · {receipt.provider.location}</p>
       </section>
 

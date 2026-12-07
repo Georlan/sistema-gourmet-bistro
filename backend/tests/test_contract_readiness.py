@@ -68,3 +68,18 @@ def test_contract_readiness_router_is_composed_into_runtime():
     composition = Path("backend/app/routes/__init__.py").read_text(encoding="utf-8")
     assert "from .contract_readiness import router as _contract_readiness_router" in composition
     assert "_root_router.router.include_router(_contract_readiness_router)" in composition
+
+
+def test_readiness_rejects_pj_toggle_with_pf_bundle_without_disclosing_data(monkeypatch):
+    monkeypatch.setenv("KOMA_LEGAL_PROVIDER_PJ_ENABLED", "true")
+    monkeypatch.setenv("KOMA_LEGAL_PROVIDER_PJ_NAME", "Pessoa Jurídica de Teste")
+    monkeypatch.setenv("KOMA_LEGAL_PROVIDER_PJ_TAX_ID", "12ABC34501DE35")
+
+    with _client() as client:
+        response = client.get("/api/contracts/readiness")
+
+    assert response.status_code == 200
+    assert response.json()["ready"] is False
+    assert response.json()["providerIdentityConfigured"] is False
+    assert "Pessoa Jurídica de Teste" not in response.text
+    assert "12ABC34501DE35" not in response.text
