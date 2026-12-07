@@ -1514,11 +1514,15 @@ def converter_delivery_para_retirada(
 
 
 def _completed_fulfillment_query(db: Session):
-    """Load the history DTO relationships in batches before serialization."""
+    """Um pedido cancelado pode estar fechado, mas não configura entrega/retirada concluída."""
     return db.query(Comanda).options(
         joinedload(Comanda.criada_por),
         selectinload(Comanda.itens).joinedload(Item.produto),
         selectinload(Comanda.lancamentos).selectinload(Lancamento.itens).joinedload(Item.produto),
+    ).filter(
+        func.coalesce(func.lower(Comanda.delivery_status), "").not_in(
+            ("recusado", "rejected", "cancelado", "canceled", "cancelled"),
+        )
     )
 
 
