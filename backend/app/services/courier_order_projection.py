@@ -65,6 +65,29 @@ def load_courier_references(db, restaurant_id, check_ids):
     return dict(result)
 
 
+_OUTBOUND_PRIORITY = ("needs_reconciliation", "failed", "sending", "pending_external_confirm")
+_PENDING_OUTBOUND = {"sending", "pending_external_confirm", "needs_reconciliation"}
+
+
+def _outbound_sync_statuses(sync):
+    commands = sync.get("commands")
+    commands = commands if isinstance(commands, dict) else {}
+    statuses = {
+        state["status"] for state in commands.values()
+        if isinstance(state, dict) and isinstance(state.get("status"), str)
+    }
+    # Preserve legacy summaries, but do not let a stale summary override a
+    # newer status for the same command.
+    last_command = sync.get("outbound_command")
+    tracked = commands.get(last_command) if isinstance(last_command, str) else None
+    use_summary = not isinstance(tracked, dict) or not isinstance(tracked.get("status"), str)
+    summary = sync.get("outbound_status")
+    if use_summary and isinstance(summary, str):
+        statuses.add(summary)
+    latest = tracked["status"] if not use_summary else summary if isinstance(summary, str) else None
+    return statuses, latest, use_summary and bool(sync.get("last_error"))
+
+
 def load_external_order_sources(db, restaurant_id, check_ids, *, launch_ids=None):
     """Projeta canal e responsabilidade logística a partir de ExternalOrderReference."""
     rows = _query_external_references(db, restaurant_id, check_ids, launch_ids=launch_ids, with_delivered_by=True)
@@ -73,11 +96,13 @@ def load_external_order_sources(db, restaurant_id, check_ids, *, launch_ids=None
         target_id = row.comanda_id or row.internal_order_id
         raw = row.raw_payload if isinstance(getattr(row, 'raw_payload', None), dict) else {}
         sync = raw.get('external_sync') if isinstance(raw.get('external_sync'), dict) else {}
+        statuses, latest, legacy_error = _outbound_sync_statuses(sync)
         grouped[target_id].append({
             'provider': row.provider,
             'delivered_by': row.delivered_by,
-            'outbound_status': sync.get('outbound_status'),
-            'last_error': sync.get('last_error'),
+            'outbound_status': latest,
+            'sync_statuses': statuses,
+            'legacy_sync_error': legacy_error,
             'platform_fee': getattr(row, 'platform_fee', None),
             'schedule': row.schedule if row.provider == 'ifood' else None,
         })
@@ -85,16 +110,17 @@ def load_external_order_sources(db, restaurant_id, check_ids, *, launch_ids=None
     for cid, entries in grouped.items():
         channels = {e['provider'] for e in entries if e.get('provider')}
         delivery_owners = {e['delivered_by'] for e in entries if e['delivered_by'] in ('merchant', 'marketplace', 'pickup')}
-        sync_statuses = [e['outbound_status'] for e in entries if e.get('outbound_status')]
-        errors = [e['last_error'] for e in entries if e.get('last_error')]
+        sync_statuses = set().union(*(e['sync_statuses'] for e in entries))
+        latest = next((e['outbound_status'] for e in reversed(entries) if e['outbound_status']), None)
+        actionable = next((status for status in _OUTBOUND_PRIORITY if status in sync_statuses), latest)
         result[cid] = {
             **({'ifood_schedule': entries[0]['schedule']} if len(entries) == 1 and entries[0]['schedule'] else {}),
             **({'prepaid_platform_fee': entries[0]['platform_fee']} if len(entries) == 1 and entries[0]['platform_fee'] else {}),
             'channel': next(iter(channels)) if len(channels) == 1 else 'external',
             'delivered_by': next(iter(delivery_owners)) if len(delivery_owners) == 1 else None,
-            'outbound_status': sync_statuses[-1] if sync_statuses else None,
-            'pending_external_confirm': any(s in {'sending', 'pending_external_confirm', 'needs_reconciliation'} for s in sync_statuses),
-            'has_sync_divergence': any(s in {'needs_reconciliation', 'failed'} for s in sync_statuses) or bool(errors),
+            'outbound_status': actionable,
+            'pending_external_confirm': bool(sync_statuses & _PENDING_OUTBOUND),
+            'has_sync_divergence': bool(sync_statuses & {'needs_reconciliation', 'failed'}) or any(e['legacy_sync_error'] for e in entries),
         }
     return result
 

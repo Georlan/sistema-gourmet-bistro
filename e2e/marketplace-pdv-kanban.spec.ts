@@ -472,6 +472,42 @@ with SessionLocal() as db:
     // 3. Exercise Ready -> Dispatch/Finalize in the UI
     // 3a. Pickup (iFood prepaid): Pronto para retirada -> Finalizar pedido
     const pickupCard = pickupLane.locator('.orders-card', { hasText: 'Ana Retirada iFood' });
+    const recordSync = (command: string, status: string) => runPython(`
+import sys
+from app.database import SessionLocal
+from app.models import ExternalOrderReference
+from app.services.marketplace_outbound_sync import MarketplaceOutboundSyncService
+
+with SessionLocal(restaurante_id=1) as db:
+    ref = db.query(ExternalOrderReference).filter_by(
+        restaurante_id=1, provider="ifood", merchant_id="merchant_A", external_order_id="ord-ifood-pickup-1",
+    ).one()
+    MarketplaceOutboundSyncService._record_sync_state(
+        db, ref, outbound_command=sys.argv[1], outbound_status=sys.argv[2],
+    )
+    db.commit()
+`, [command, status]);
+    const refreshDigitalOrders = async () => {
+      const response = page.waitForResponse(res => res.url().includes('/comandas/delivery/ativos') && res.ok());
+      await page.evaluate(() => window.dispatchEvent(new Event('koma_orders_updated')));
+      await response;
+    };
+
+    recordSync('confirm', 'needs_reconciliation');
+    recordSync('start_preparation', 'pending_external_confirm');
+    await refreshDigitalOrders();
+    await pickupCard.click();
+    const divergence = page.locator('[data-sync="divergence"]');
+    const pending = page.locator('[data-sync="pending"]');
+    await expect(divergence).toHaveText('Divergência externa');
+    recordSync('confirm', 'confirmed');
+    await refreshDigitalOrders();
+    await expect(divergence).toHaveCount(0);
+    await expect(pending).toHaveText('Confirmação externa pendente');
+    recordSync('start_preparation', 'confirmed');
+    await refreshDigitalOrders();
+    await expect(pending).toHaveCount(0);
+    await page.getByRole('button', { name: 'Fechar detalhes' }).click();
     await pickupCard.getByRole('button', { name: 'Pronto para retirada', exact: true }).click();
     const pickupFinishBtn = pickupLane.locator('.orders-card', { hasText: 'Ana Retirada iFood' }).getByRole('button', { name: /Entregar|Finalizar|Concluir|Fechar/i });
     await expect(pickupFinishBtn).toBeVisible();
