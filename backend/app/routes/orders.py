@@ -387,6 +387,12 @@ def atribuir_entregador_delivery(
     if raw_motoboy_id in {None, "", 0, "0"}:
         motoboy_id = None
     else:
+        ext_info = load_external_order_sources(db, rid, [comanda.id]).get(comanda.id)
+        if ext_info and ext_info.get("delivered_by") == "marketplace":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Entrega operada pelo parceiro externo não aceita atribuição de entregador local.",
+            )
         try:
             motoboy_id = int(raw_motoboy_id)
         except (TypeError, ValueError) as exc:
