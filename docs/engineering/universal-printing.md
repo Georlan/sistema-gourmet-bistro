@@ -357,3 +357,23 @@ Não instalar APK anterior sobre um diário com `ENVIO_INCERTO`: versões antiga
 não conhecem esse estágio. Pausar o agente, preservar os arquivos e conferir os
 trabalhos incertos antes de qualquer recuperação assistida. Não alterar o app
 operacional do fundador como parte da bancada QA.
+
+## Validação de entrega no Android
+
+A jornada tem quatro marcos independentes: APK baixado, instalado pelo
+Android, aplicativo vinculado à loja e impressora apta ao envio. A confirmação
+do primeiro não prova os demais. Em caso de atualização, conferir pacote,
+assinatura e `versionCode` antes de instruir qualquer reinstalação; nunca
+desinstalar o aplicativo operacional para contornar uma recusa do Android.
+No Chrome, o fim do download não abre o instalador automaticamente: o operador
+precisa abrir o arquivo e seguir a confirmação do sistema. Gestos explícitos
+para abrir o app instalado preservam o fallback quando o navegador não entrega
+o vínculo.
+
+Para validar a experiência, conferir em ambiente isolado uma instalação limpa,
+a tentativa de abrir um APK anterior a uma versão já instalada, vínculo da loja
+no aplicativo, Bluetooth sem pareamento, impressora pareada disponível para
+tentativa e entrega confirmada pelo transporte. A evidência do papel é separada.
+Imprimir no máximo uma via curta de teste físico se autorizada. Checar a fila
+de falhas e o caminho do suporte em modo de leitura, sem reinviar via incerta
+nem alterar o roteamento dos setores.
