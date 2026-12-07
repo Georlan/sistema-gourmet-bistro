@@ -497,6 +497,30 @@ class KomaPrintAndroidCoreTest {
     }
 
     @Test
+    fun `bonded idle printer stays dispatchable without broadcasting a live connection`() {
+        val journal = FilePrintJournal(Files.createTempDirectory("koma-bonded-idle").resolve("journal.properties"))
+        val physical = FakeBluetoothSppTransport()
+        val idle = physical.listPairedSppPrinters().single().copy(connected = false)
+        val bluetooth = object : BluetoothSppTransport by physical {
+            override fun listPairedSppPrinters() = listOf(idle)
+        }
+        val http = FakePrintAgentHttpTransport(
+            claimedJobsJson = """[{"id":"job-bonded","restaurante_id":2002,"payload_text":"QA","idempotency_key":"key-bonded"}]""",
+        )
+        val client = KomaPrintAgentClient(http, agentTokenProvider = { "token" }, agentVersion = "1.4.5-android")
+        val worker = AndroidPrintWorker(client, bluetooth, journal)
+        val outcome = worker.runCycle()
+        val diagnostics = http.heartbeatBodies.single()
+        assertTrue(diagnostics.contains("\"paired\":true"))
+        assertTrue(diagnostics.contains("\"connected\":false"))
+        assertTrue(diagnostics.contains("\"available\":false"))
+        assertTrue(diagnostics.contains("\"present\":false"))
+        assertTrue(diagnostics.contains("\"dispatchable\":true"))
+        assertEquals(1, outcome.printedAndSentCount)
+        assertEquals(1, physical.sentPayloads.size)
+    }
+
+    @Test
     fun `unknown bonded device does not claim jobs until deliberately selected`() {
         val journal = FilePrintJournal(Files.createTempDirectory("koma-unknown-printer").resolve("journal.properties"))
         val physical = FakeBluetoothSppTransport()

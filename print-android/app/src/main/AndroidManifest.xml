@@ -28,6 +28,8 @@
     <application
         android:allowBackup="false"
         android:label="${printLabel}"
+        android:icon="${printIcon}"
+        android:roundIcon="${printIcon}"
         android:supportsRtl="true"
         android:usesCleartextTraffic="false">
         <activity

@@ -379,10 +379,10 @@ class KomaPrintForegroundService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "KÔMA Print Automático (Bluetooth 58mm)",
+            "Impressão automática",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Mantém a impressora térmica Bluetooth 58mm conectada com o celular bloqueado."
+            description = "Mantém a impressão Bluetooth disponível quando o celular está bloqueado."
             setShowBadge(false)
         }
         nm.createNotificationChannel(channel)

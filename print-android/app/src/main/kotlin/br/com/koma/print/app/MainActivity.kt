@@ -2,8 +2,12 @@ package br.com.koma.print.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -16,11 +20,13 @@ import android.provider.Settings
 import android.text.InputType
 import android.util.Log
 import android.view.View
+import android.view.Gravity
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -32,6 +38,7 @@ import br.com.koma.print.core.KomaPrintAgentClient
 import br.com.koma.print.core.OemCompatibilityPolicy
 import br.com.koma.print.core.OperatorPrintAction
 import br.com.koma.print.core.operatorPrintSetup
+import java.io.Closeable
 import br.com.koma.print.core.PairingRejectedException
 
 /** Tela do operador, com três estados distintos e uma ação por vez. */
@@ -68,6 +75,16 @@ class MainActivity : Activity() {
     private var bluetoothPermissionAsked = false
     private var nextAction = OperatorPrintAction.LINK_STORE
     private var pairedPrinters: List<BluetoothPrinterDevice> = emptyList()
+    private var socketSubscription: Closeable? = null
+    private val bluetoothEvents = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            // Broadcast only invalidates the snapshot; it never asserts a
+            // bond or connection itself.
+            refreshPairedPrinters()
+            if (startAfterSetup) startAutomaticPrintingIfReady()
+            refreshUiFromStore()
+        }
+    }
     private val preferencesChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (store.isServiceStatusKey(key)) startRequested = false
         refreshUiFromStore()
@@ -100,12 +117,28 @@ class MainActivity : Activity() {
         handleIncomingIntent(intent)
     }
 
+    @Suppress("DEPRECATION")
     override fun onStart() {
         super.onStart()
         store.observe(preferencesChanged)
+        socketSubscription = btAdapter.observeSocketChanges {
+            runOnUiThread { if (socketSubscription != null) refreshUiFromStore() }
+        }
+        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED).apply {
+            addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            // Bluetooth broadcasts may be sent by a privileged non-system UID.
+            registerReceiver(bluetoothEvents, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            registerReceiver(bluetoothEvents, filter)
+        }
     }
 
     override fun onStop() {
+        unregisterReceiver(bluetoothEvents)
+        socketSubscription?.close()
+        socketSubscription = null
         store.removeObserver(preferencesChanged)
         super.onStop()
     }
@@ -315,7 +348,17 @@ class MainActivity : Activity() {
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.parseColor("#F8FAFC"))
         }
-        root.addView(title)
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            val brandIcon = ImageView(this@MainActivity).apply {
+                setImageResource(applicationInfo.icon)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            addView(brandIcon, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(12) })
+            addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        root.addView(titleRow)
         val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(10), dp(16), dp(14))
@@ -433,7 +476,9 @@ class MainActivity : Activity() {
         printerStatusView.text = when {
             !bluetoothPermission -> "Permissão necessária"
             !bluetoothOn -> "Bluetooth desligado"
-            printer != null -> "${printer.name} · Pareada"
+            printer?.paired == true && btAdapter.isSocketConnected(printer.normalizedAddress) ->
+                "${printer.name} · Conectada"
+            printer?.paired == true -> "${printer.name} · Pareada"
             cfg.preferredPrinterName.isNotBlank() -> "${cfg.preferredPrinterName} · Não encontrada"
             else -> "Nenhuma impressora selecionada"
         }

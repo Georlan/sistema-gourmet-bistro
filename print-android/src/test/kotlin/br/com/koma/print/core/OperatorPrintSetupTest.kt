@@ -42,6 +42,15 @@ class OperatorPrintSetupTest {
     }
 
     @Test
+    fun staleSavedDeviceWithoutConfirmedBondIsNotPresentedAsAPairedPrinter() {
+        val noBond = first.copy(paired = false, connected = false)
+        val setup = operatorPrintSetup(true, true, true, listOf(noBond), first.normalizedAddress, false)
+        assertNull(setup.printer)
+        assertNull(setup.printerToRemember)
+        assertEquals(OperatorPrintAction.PAIR_PRINTER, setup.nextAction)
+    }
+
+    @Test
     fun pausingDoesNotLoseChosenPrinterAndNoSocketDoesNotBlockOnDemandPrinting() {
         val candidates = listOf(first, second)
         val stopped = operatorPrintSetup(true, true, true, candidates, first.normalizedAddress, false)

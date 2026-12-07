@@ -138,7 +138,14 @@ local, a tela pode ser revisada, mas o vínculo não é simulado como confirmado
 O certificado desse APK é o debug da bancada e não serve para a distribuição
 oficial.
 
-A versão oficial 1.4.4 (código 9) mantém pacote, esquema e requisitos de
-assinatura estáveis. A tela informa separadamente a loja vinculada, o
-pareamento Bluetooth e a execução do serviço. Um sinal recebido do servidor
-não confirma conexão física nem a saída de uma via.
+A atualização 1.4.5 (código 10) mantém o pacote, o esquema e os requisitos
+de assinatura da distribuição oficial. O ícone adaptativo reutiliza a cloche
+e o K de `public/koma-logo-on-light.svg`, com área segura para máscaras do
+Android. A bancada é identificada pelo nome e pelo fundo separado do ícone.
+
+A partir desta versão, **Pareada** significa um vínculo confirmado pelo
+Android. **Conectada** aparece apenas enquanto o app observa um socket RFCOMM
+aberto para aquela impressora; o socket fecha depois de cada tentativa. Uma
+impressora pareada pode estar apta a receber a próxima tentativa mesmo sem
+conexão naquele instante (`dispatchable: true`). O sinal do agente e o envio
+dos bytes não confirmam saída de papel.
