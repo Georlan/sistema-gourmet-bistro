@@ -28,11 +28,24 @@ Referência normativa: https://www.bcb.gov.br/content/estabilidadefinanceira/pix
 
 ## 3. Operação
 
+No cardápio, o pedido por Pix manual não exige e-mail. O formulário também
+não envia um e-mail de perfil já preenchido automaticamente para esse modo.
+Se a loja tiver WhatsApp válido, o comprovante pode ser anexado pelo cliente
+logo na tela do QR ou ao reabrir o Pix em Pedidos. Abrir o WhatsApp não
+envia mensagem nem marca “Já paguei” automaticamente.
+
+No Caixa, `Conferir Pix` recebe a pendência independentemente do WhatsApp.
+Confirmar o extrato registra o recebimento, não o fechamento da comanda:
+o pedido aprovado fica no Kanban enquanto estiver aberto. Se o aceite
+automático não estiver ligado, aceite pelo fluxo normal de Novos pedidos.
+`Aceitar sem confirmar Pix` leva ao preparo sem registrar pagamento; a
+conferência continua pendente até a operação confirmá-la.
+
 A intenção financeira permanece `pending` até o recebimento ser conferido. A comanda nasce com `online_payment_status=pending` e não entra na operação automaticamente. O operador com `caixa:operar` pode (a) confirmar recebimento visto no extrato ou (b) explicitamente `release-unpaid` para entrar no Kanban, preservando a intenção pendente e a comanda marcada `pending_released` (nunca paga). O painel do Caixa mantém o pedido visível em ambos os casos, inclusive sem clique de "Já paguei". O polling de 15 segundos pausa em aba oculta e é desmontado ao sair.
 
 `POST /payments/direct-pix/{intent_id}/confirm` exige `caixa:operar`, tenant autenticado, valor integral e declaração explícita de conferência do extrato. O identificador bancário é **opcional**: quando o banco não o exibe, o recibo preserva `bank_reference=NULL`; não é inventado EndToEndId ou referência de banco. Referência fornecida continua limitada a 6–32 caracteres, única por tenant e nunca é o TXID do QR. O recibo registra operador, horário, valor/taxa, pedido e intenção; a confirmação é manual, não uma verificação automática. Usa lock e `apply_provider_snapshot_in_session`, com pagamento aprovado, itens pagos, outbox e autoaceite transacional e idempotente.
 
-`POST /payments/direct-pix/{intent_id}/release-unpaid` exige `caixa:operar` e confirmação explícita de risco operacional: publica o pedido no Kanban e audita operador/horário, mantendo `intent.status=pending`, sem criar `Pagamento`, sem baixar como pago nem fazer autoaceite. A publicação única por pedido é reutilizada pelo caminho de aprovação: se o Pix for confirmado depois, só os efeitos financeiros se aplicam; não duplica `OrderCreated`, avisos, impressão ou estoque. Links do WhatsApp contêm somente a referência natural do pedido para contato e **nunca autorizam mudança de status**. Na UI, a ação `Liberar preparo · conferir depois` envia a confirmação de risco diretamente ao backend; não exige etapa intermediária nem identificador bancário.
+`POST /payments/direct-pix/{intent_id}/release-unpaid` exige `caixa:operar` e confirmação explícita de risco operacional: publica o pedido no Kanban e audita operador/horário, mantendo `intent.status=pending`, sem criar `Pagamento`, sem baixar como pago nem fazer autoaceite. A publicação única por pedido é reutilizada pelo caminho de aprovação: se o Pix for confirmado depois, só os efeitos financeiros se aplicam; não duplica `OrderCreated`, avisos, impressão ou estoque. Links do WhatsApp contêm somente a referência natural do pedido para contato e **nunca autorizam mudança de status**. Na UI, a ação `Aceitar sem confirmar Pix` envia a confirmação de risco diretamente ao backend; não exige etapa intermediária nem identificador bancário.
 
 `POST .../{intent_id}/cancel` exige declaração de ausência de recebimento. Não cancela Pix aprovado. Fechar caixa com Pix direto pendente exige resolvê-lo primeiro; nenhuma chamada ao Mercado Pago tenta conciliar uma transferência direta.
 

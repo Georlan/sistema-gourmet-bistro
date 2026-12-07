@@ -1,6 +1,7 @@
 import "../accountInvitation.css";
 import PixCopyCode from "./PixCopyCode";
 import { DirectPixCustomerConfirm } from "./DirectPixCustomerConfirm";
+import { ManualPixReceiptContact } from "./ManualPixReceiptContact";
 import { OrderItemComposition } from "../../components/shared/OrderItemComposition";
 import { cardapioCompositionSource } from "../orderItems";
 import { QRCodeSVG } from 'qrcode.react';
@@ -76,6 +77,7 @@ const beginCheckoutDiagnostic = createCheckoutDiagnostics(signal => trackAnalyti
 
 interface CreatedOrder {
   comanda_id: string;
+  restaurante_id: number;
   numero_pedido: string | number;
   total?: number;
   fulfillment?: CardapioFulfillment;
@@ -412,7 +414,7 @@ export default function CardapioDigital({
       forma_pagamento: paymentMethodDetail === "pix" ? "online" : "na_entrega",
       forma_pagamento_detalhe: paymentMethodDetail,
       cliente_documento: paymentMethodDetail === "pix" ? customerDocument : undefined,
-      cliente_email: paymentMethodDetail === "pix" ? customerEmail?.trim().toLowerCase() : undefined,
+      cliente_email: paymentMethodDetail === "pix" && !activeBrand.pixDirect ? customerEmail?.trim().toLowerCase() : undefined,
       troco_para: paymentMethodDetail === "dinheiro" ? trocoPara : undefined,
       bairro: deliveryMethod === "delivery" ? bairro?.trim() || undefined : undefined,
       cupom_codigo: cupomCodigo?.trim().toUpperCase() || undefined,
@@ -476,6 +478,7 @@ export default function CardapioDigital({
 
       const simulatedPayload: CreatedOrder = {
         comanda_id: simComandaId,
+        restaurante_id: targetRestauranteId,
         numero_pedido: simOrderNumber,
         total: estimatedTotal,
         fulfillment: deliveryMethod,
@@ -747,6 +750,7 @@ export default function CardapioDigital({
       });
       const createdPayload: CreatedOrder = {
         comanda_id: comandaId,
+        restaurante_id: targetRestauranteId,
         numero_pedido: numeroPedido,
         total: orderTotal,
         fulfillment: deliveryMethod,
@@ -941,6 +945,11 @@ export default function CardapioDigital({
                   {!createdOrder.pagamento.qr_code_base64 && createdOrder.pagamento.qr_code && <QRCodeSVG value={createdOrder.pagamento.qr_code} size={208} level="M" marginSize={4} className="mx-auto rounded-xl bg-white p-2" />}
                   {createdOrder.pagamento.qr_code_base64 && <img className="mx-auto h-52 w-52 rounded-xl bg-white p-2" src={`data:image/png;base64,${createdOrder.pagamento.qr_code_base64}`} alt="QR Code Pix do pedido" />}
                   {createdOrder.pagamento.qr_code && <PixCopyCode code={createdOrder.pagamento.qr_code} />}
+                  <ManualPixReceiptContact
+                    order={createdOrder}
+                    phone={activeBrand.phone}
+                    restaurantId={activeBrand.id}
+                  />
                   <DirectPixCustomerConfirm
                     order={{
                       id: createdOrder.comanda_id,
