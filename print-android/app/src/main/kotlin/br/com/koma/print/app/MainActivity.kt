@@ -80,14 +80,21 @@ class MainActivity : Activity() {
         btAdapter = AndroidBluetoothSppAdapter(this)
         startAfterSetup = savedInstanceState?.getBoolean("startAfterSetup") ?: false
         bluetoothPermissionAsked = getPreferences(MODE_PRIVATE).getBoolean("bluetoothPermissionAsked", false)
+        setContentView(buildContentView())
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false)
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            window.insetsController?.setSystemBarsAppearance(0,
-                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+            // PhoneWindow's controller can dereference a missing decor during
+            // startup. Use the view controller only when it has been attached.
+            val decor = window.decorView
+            decor.post {
+                if (decor.isAttachedToWindow) {
+                    decor.windowInsetsController?.setSystemBarsAppearance(0,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+                }
+            }
         }
-        setContentView(buildContentView())
         refreshPairedPrinters()
         refreshUiFromStore()
         handleIncomingIntent(intent)
