@@ -350,7 +350,7 @@ with SessionLocal() as db:
     if (dbDir) fs.rmSync(dbDir, { recursive: true, force: true });
   });
 
-  test('ingests iFood/Keeta orders, accepts, advances Kanban lifecycle, blocks replay, and measures latency', async ({ page }, testInfo) => {
+  test('ingests iFood/Keeta orders, accepts, advances Kanban lifecycle, blocks replay, and measures latency', async ({ page }) => {
     // Route all frontend API calls (http://127.0.0.1:8000/**) to our real FastAPI backend (http://127.0.0.1:18765/**)
     await page.route('http://127.0.0.1:8000/**', async route => {
       const req = route.request();
@@ -485,8 +485,9 @@ with SessionLocal() as db:
     await expect(pickupLane.locator('.orders-card', { hasText: 'Ana Retirada iFood' })).toHaveCount(0, { timeout: 10_000 });
 
     // 3b. Delivery Keeta (merchant, collect_on_delivery): Marcar como pronto -> select motoboy -> Despachar -> Fechar e pagar
-    if (testInfo.project.use.isMobile) {
-      await page.getByRole('tab', { name: /^Entregas/ }).click();
+    const deliveryTab = page.getByRole('tab', { name: /^Entregas/ });
+    if (await deliveryTab.isVisible()) {
+      await deliveryTab.click();
     }
     const keetaCard = deliveryLane.locator('.orders-card', { hasText: 'Bruno Entrega Keeta' });
     await keetaCard.getByRole('button', { name: 'Marcar como pronto', exact: true }).click();

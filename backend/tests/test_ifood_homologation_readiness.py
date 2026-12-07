@@ -753,7 +753,8 @@ def test_food_platform_fee_replay_in_cashier(sim_env, monkeypatch):
         assert sync["commands"]["request_cancellation"] == {"status": "confirmed", "event_id": cancelled.event_id}
 
 
-def test_pilot_ingests_one_approved_merchant_and_dispatches_from_real_outbox(sim_env, monkeypatch):
+@pytest.mark.parametrize("response_status", [202, 409, 502])
+def test_pilot_ingests_one_approved_merchant_and_dispatches_from_real_outbox(sim_env, monkeypatch, response_status):
     from app.services.ifood_pilot import IfoodPilotConfig, run_ifood_pilot_cycle
     from app.services.outbox.dispatcher import dispatch_single_outbox_event
 
@@ -762,6 +763,8 @@ def test_pilot_ingests_one_approved_merchant_and_dispatches_from_real_outbox(sim
     placed_id, unmatched_event = str(uuid.uuid4()), str(uuid.uuid4())
     other_merchant = uuid.uuid4()
     posts = []
+    remote_status = "PLACED"
+    reads = []
 
     def payload(mid, oid, eid):
         return {"id": eid, "code": "PLC", "fullCode": "PLACED", "orderId": str(oid),
@@ -782,10 +785,12 @@ def test_pilot_ingests_one_approved_merchant_and_dispatches_from_real_outbox(sim
             assert json.loads(request.content) == [{"id": placed_id}]
             return httpx.Response(202)
         if request.method == "GET" and url.endswith(str(order_id)):
-            return httpx.Response(200, json=_build_ifood_order_payload(order_id=order_id, merchant_uuid=merchant))
+            reads.append(remote_status)
+            detail = _build_ifood_order_payload(order_id=order_id, merchant_uuid=merchant)
+            return httpx.Response(200, json={**detail, "orderStatus": remote_status})
         if request.method == "POST" and url.endswith(f"{order_id}/confirm"):
             posts.append(url)
-            return httpx.Response(202)
+            return httpx.Response(response_status)
         raise AssertionError(f"Rota externa inesperada: {url}")
 
     monkeypatch.setenv("KOMA_IFOOD_PILOT_ENABLED", "1")
@@ -809,7 +814,21 @@ def test_pilot_ingests_one_approved_merchant_and_dispatches_from_real_outbox(sim
             record = db.query(IntegrationOutbox).filter_by(
                 aggregate_id=ref.internal_order_id, event_name="koma.order.accepted",
             ).one()
-            assert dispatch_single_outbox_event(db, record)
+            if response_status != 202:
+                assert not dispatch_single_outbox_event(db, record)
+                assert record.status == "failed"
+                assert not dispatch_single_outbox_event(db, record)
+                assert record.status == "failed"
+                assert reads == ["PLACED", "PLACED"]
+                assert len(posts) == 1
+                remote_status = "CONFIRMED"
+                assert dispatch_single_outbox_event(db, record)
+                assert reads == ["PLACED", "PLACED", "CONFIRMED"]
+                assert record.status == "delivered"
+                db.refresh(ref)
+                assert ref.raw_payload["external_sync"]["commands"]["confirm"]["status"] == "confirmed"
+            else:
+                assert dispatch_single_outbox_event(db, record)
             assert dispatch_single_outbox_event(db, record)  # replay is inert
             assert len(posts) == 1
             db.query(MarketplaceMerchantBinding).filter_by(restaurante_id=rid, provider="ifood").update({"active": False})

@@ -497,8 +497,39 @@ def dispatch_single_claimed_snapshot(
                                 return True
                         else:
                             _require_only_binding(db, pilot)
+                            command, expected_statuses = (
+                                ("request_cancellation", {"CANCELLED", "CANCELLATION_REQUESTED"})
+                                if dedicated else _MARKETPLACE_OUTBOUND_EVENTS[event_name]
+                            )
+                            meta = ref.raw_payload if isinstance(ref.raw_payload, dict) else {}
+                            command_state = ((meta.get("external_sync") or {}).get("commands") or {}).get(command, {})
+                            api = application_api()
+                            if command_state.get("status") in {"sending", "needs_reconciliation"}:
+                                def fetch_status(_provider: str, external_order_id: str) -> str:
+                                    detail = api.get_order(uuid.UUID(external_order_id), merchant_id=pilot.merchant_id)
+                                    status = str(detail.get("orderStatus") or detail.get("status") or "").strip().upper()
+                                    return status if status in expected_statuses else ""
+
+                                try:
+                                    reconciled = IfoodOutboundSyncService.reconcile_pending_command(
+                                        db, ref=ref, command=command, fetch_external_status=fetch_status,
+                                        expected_external_statuses=expected_statuses,
+                                    )
+                                except (IfoodAPIError, httpx.RequestError, ValueError):
+                                    db.rollback()
+                                    reconciled = None
+                                if reconciled == "confirmed":
+                                    settle_outbox_event(
+                                        db, outbox_id, status="delivered", response_status_code=200, worker_id=worker_id,
+                                    )
+                                    return True
+                                _settle_dispatch_failure(
+                                    db, snapshot, RuntimeError("iFood: confirmação externa inconclusiva"),
+                                    force_retry=True,
+                                )
+                                return False
                             db.rollback()
-                            result = IfoodOutboundSyncService.dispatch_snapshot(db, snapshot=snapshot, api=application_api())
+                            result = IfoodOutboundSyncService.dispatch_snapshot(db, snapshot=snapshot, api=api)
                             if not result.get("handled"):
                                 raise IfoodAPIError("outbound", result["reason"], status=409)
                             settle_outbox_event(
@@ -517,7 +548,12 @@ def dispatch_single_claimed_snapshot(
                 return False
             except IfoodAPIError as exc:
                 db.rollback()
-                if exc.status in {400, 403, 404, 409, 422}:
+                ambiguous_mutation = exc.operation in {
+                    "confirm", "start_preparation", "ready_to_pickup", "dispatch", "request_cancellation",
+                } and (exc.status is None or exc.status >= 500 or exc.status == 409)
+                if ambiguous_mutation and exc.reason != "ifood_schedule_not_due_or_invalid":
+                    _settle_dispatch_failure(db, snapshot, exc, response_status_code=exc.status, force_retry=True)
+                elif exc.status in {400, 403, 404, 409, 422}:
                     settle_outbox_event(db, outbox_id, status="dead_letter", last_error=str(exc), worker_id=worker_id)
                 else:
                     _settle_dispatch_failure(db, snapshot, exc, response_status_code=exc.status)
