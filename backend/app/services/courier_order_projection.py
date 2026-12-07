@@ -34,6 +34,7 @@ def _query_external_references(db, restaurant_id, check_ids, *, launch_ids=None,
     ]
     if with_delivered_by:
         columns.append(ExternalOrderReference.raw_payload['delivered_by'].as_string().label('delivered_by'))
+        columns.append(ExternalOrderReference.raw_payload.label('raw_payload'))
     return (
         db.query(*columns)
         .outerjoin(
@@ -68,17 +69,26 @@ def load_external_order_sources(db, restaurant_id, check_ids, *, launch_ids=None
     grouped = defaultdict(list)
     for row in rows:
         target_id = row.comanda_id or row.internal_order_id
+        raw = row.raw_payload if isinstance(getattr(row, 'raw_payload', None), dict) else {}
+        sync = raw.get('external_sync') if isinstance(raw.get('external_sync'), dict) else {}
         grouped[target_id].append({
             'provider': row.provider,
             'delivered_by': row.delivered_by,
+            'outbound_status': sync.get('outbound_status'),
+            'last_error': sync.get('last_error'),
         })
     result = {}
     for cid, entries in grouped.items():
         channels = {e['provider'] for e in entries if e.get('provider')}
         delivery_owners = {e['delivered_by'] for e in entries if e['delivered_by'] in ('merchant', 'marketplace', 'pickup')}
+        sync_statuses = [e['outbound_status'] for e in entries if e.get('outbound_status')]
+        errors = [e['last_error'] for e in entries if e.get('last_error')]
         result[cid] = {
             'channel': next(iter(channels)) if len(channels) == 1 else 'external',
             'delivered_by': next(iter(delivery_owners)) if len(delivery_owners) == 1 else None,
+            'outbound_status': sync_statuses[-1] if sync_statuses else None,
+            'pending_external_confirm': any(s in {'sending', 'pending_external_confirm', 'needs_reconciliation'} for s in sync_statuses),
+            'has_sync_divergence': any(s in {'needs_reconciliation', 'failed'} for s in sync_statuses) or bool(errors),
         }
     return result
 

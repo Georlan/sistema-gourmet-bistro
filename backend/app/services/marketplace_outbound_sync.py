@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import datetime
-from typing import Any, Optional
+import json
+import logging
+from typing import Any, Callable, Optional
 from uuid import UUID
 from sqlalchemy.orm import Session
 
 from ..adapters.orders.ifood_api import IfoodAPI, IfoodAPIError
 from ..domain.orders.channel_capabilities import resolve_channel_capabilities
 from ..models import ExternalOrderReference, Lancamento
+
+logger = logging.getLogger("koma.marketplace.outbound")
 
 
 _EVENT_TO_OUTBOUND_COMMAND: dict[str, str] = {
@@ -166,7 +170,56 @@ class MarketplaceOutboundSyncService:
             last_error=None,
         )
         db.commit()
+        logger.info(json.dumps({
+            "event": "marketplace_outbound",
+            "restaurante_id": rid,
+            "channel": provider_clean,
+            "order_id": str(ref.internal_order_id),
+            "phase": "outbound_sync",
+            "command": command,
+            "result": "pending_external_confirm",
+        }, ensure_ascii=False))
         return {"handled": True, "command": command, "external_order_id": str(order_uuid)}
+
+    @classmethod
+    def reconcile_pending_command(
+        cls,
+        db: Session,
+        *,
+        ref: ExternalOrderReference,
+        command: str,
+        fetch_external_status: Callable[[str, str], str],
+        expected_external_statuses: set[str],
+    ) -> str:
+        """Consulta o estado externo antes de reenviar uma mutação incerta."""
+        meta = dict(ref.raw_payload) if isinstance(ref.raw_payload, dict) else {}
+        sync = meta.get("external_sync") or {}
+        commands = sync.get("commands") or {}
+        current_state = (commands.get(command) or {}).get("status")
+        if current_state not in {"sending", "needs_reconciliation"}:
+            return str(current_state or "none")
+
+        remote_status = str(fetch_external_status(ref.provider, ref.external_order_id) or "").strip().upper()
+        if remote_status in {s.upper() for s in expected_external_statuses}:
+            cls._record_sync_state(
+                db,
+                ref,
+                outbound_command=command,
+                outbound_status="confirmed",
+                last_error=None,
+            )
+            db.commit()
+            return "confirmed"
+
+        cls._record_sync_state(
+            db,
+            ref,
+            outbound_command=command,
+            outbound_status="failed",
+            last_error=f"reconciled_remote_status:{remote_status}",
+        )
+        db.commit()
+        return "failed"
 
     @staticmethod
     def _record_sync_state(
