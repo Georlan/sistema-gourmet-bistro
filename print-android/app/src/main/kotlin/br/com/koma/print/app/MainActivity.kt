@@ -12,6 +12,7 @@ import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -362,7 +363,11 @@ class MainActivity : Activity() {
         val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(10), dp(16), dp(14))
-            setBackgroundColor(Color.parseColor("#1E293B"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1E293B"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#35475C"))
+            }
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                 topMargin = dp(14)
                 bottomMargin = dp(14)
@@ -735,7 +740,7 @@ class MainActivity : Activity() {
         text = title
         textSize = 15f
         setTypeface(typeface, Typeface.BOLD)
-        setTextColor(Color.parseColor("#38BDF8"))
+        setTextColor(Color.parseColor("#A7F3D0"))
         setPadding(0, dp(14), 0, dp(6))
     }
 
