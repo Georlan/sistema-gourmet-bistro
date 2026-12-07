@@ -21,6 +21,7 @@ from .mcp_ops_queries import (
     get_catalog_modifier_anomalies,
     get_checkout_outcomes,
     get_print_flow_summary,
+    get_restaurant_billing_and_contract_summary,
     get_restaurant_readiness_summary,
     list_restaurants_operational_summary,
     preview_restaurant_provisioning_readonly,
@@ -184,6 +185,35 @@ def _product_server(resource: str):
             return await run_protected_db_read(
                 f"restaurant_readiness:{tenant_id}",
                 lambda db: get_restaurant_readiness_summary(db, tenant_id),
+            )
+        except MCPBusyError:
+            return {
+                "status": "unknown",
+                "error": {"code": "BUSY", "message": "Database read slot busy.", "retryable": True},
+            }
+        except MCPQueryTimeoutError:
+            return {
+                "status": "unknown",
+                "error": {"code": "TIMEOUT", "message": "Database read timed out.", "retryable": True},
+            }
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def ops_get_restaurant_billing_and_contract(tenant_id: int) -> dict[str, Any]:
+        """Consulta situação contratual, trial, faturas e divergências de um restaurante em READ ONLY sem PII."""
+        logger.info('{"event":"tool_call","tool":"ops_get_restaurant_billing_and_contract"}')
+        if isinstance(tenant_id, bool) or not isinstance(tenant_id, int) or tenant_id <= 0:
+            return {
+                "status": "unknown",
+                "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "tenant_id must be a positive integer.",
+                    "retryable": False,
+                },
+            }
+        try:
+            return await run_protected_db_read(
+                f"restaurant_billing:{tenant_id}",
+                lambda db: get_restaurant_billing_and_contract_summary(db, tenant_id),
             )
         except MCPBusyError:
             return {

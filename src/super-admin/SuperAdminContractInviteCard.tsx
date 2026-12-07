@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
-import { Check, Copy, ExternalLink, FileSignature, MessageCircle } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Check, Copy, ExternalLink, FileSignature, Mail, MessageCircle, RefreshCw } from "lucide-react";
+import { superAdminFetch } from "./superAdminApi";
 
 export interface ContractInviteGenerateInput {
   billing_cycle: "mensal" | "anual";
@@ -14,13 +15,57 @@ export interface ContractInviteGeneratedResult {
   expiresAt?: string | null;
 }
 
+interface ContractOfferStatusPayload {
+  offerStatus: "not_configured" | "awaiting_acceptance" | "invite_queued" | "invite_sent" | "send_failed" | "accepted";
+  asaasSyncStatus: "not_applicable" | "asaas_sync_pending" | "asaas_customer_linked";
+  providerCustomerId?: string | null;
+  recipientEmail?: string | null;
+  recipientName?: string | null;
+  protocol?: string | null;
+  acceptedAt?: string | null;
+  lastSentAt?: string | null;
+  lastQueuedAt?: string | null;
+  lastError?: string | null;
+  reminders?: { sent24h?: boolean; sent72h?: boolean };
+  history?: Array<{ id: string; status: string; createdAt?: string | null; sentAt?: string | null; lastError?: string | null }>;
+}
+
+const OFFER_STATUS_LABEL: Record<ContractOfferStatusPayload["offerStatus"], string> = {
+  not_configured: "Oferta não configurada",
+  awaiting_acceptance: "Aguardando aceite",
+  invite_queued: "Convite enfileirado",
+  invite_sent: "Convite enviado",
+  send_failed: "Falha de envio",
+  accepted: "Contrato aceito",
+};
+
+const ASAAS_STATUS_LABEL: Record<ContractOfferStatusPayload["asaasSyncStatus"], string> = {
+  not_applicable: "Asaas não aplicável",
+  asaas_sync_pending: "Sincronização Asaas pendente",
+  asaas_customer_linked: "Cliente Asaas vinculado",
+};
+
 interface SuperAdminContractInviteCardProps {
   tenantId: string;
   tenantName: string;
   tenantPlan: string;
   configurationComplete: boolean;
+  hasLinkedContract?: boolean;
   ctaLabel?: string;
+  canManageCommercial?: boolean;
+  operatorPermissions?: readonly string[] | null;
   onGenerateInvite: (input: ContractInviteGenerateInput) => Promise<ContractInviteGeneratedResult>;
+}
+
+export function canManageContractInvite(
+  canManageCommercial?: boolean,
+  operatorPermissions?: readonly string[] | null,
+): boolean {
+  if (typeof canManageCommercial === "boolean") return canManageCommercial;
+  if (Array.isArray(operatorPermissions)) {
+    return operatorPermissions.includes("*") || operatorPermissions.includes("commercial:manage");
+  }
+  return true;
 }
 
 const FIXED_FEE_PLANS = new Set(["pro", "premium"]);
@@ -30,9 +75,13 @@ export function SuperAdminContractInviteCard({
   tenantName,
   tenantPlan,
   configurationComplete,
+  hasLinkedContract = false,
   ctaLabel = "Gerar link único de aceite",
+  canManageCommercial,
+  operatorPermissions,
   onGenerateInvite,
 }: SuperAdminContractInviteCardProps) {
+  const canManage = canManageContractInvite(canManageCommercial, operatorPermissions);
   const requiresPaymentForAutoRelease = FIXED_FEE_PLANS.has(String(tenantPlan || "").trim().toLowerCase());
   const [billingCycle, setBillingCycle] = useState<"mensal" | "anual">("mensal");
   const [paymentMethodType, setPaymentMethodType] = useState<"pix" | "">(
@@ -43,12 +92,137 @@ export function SuperAdminContractInviteCard({
   const [error, setError] = useState<string | null>(null);
   const [generated, setGenerated] = useState<ContractInviteGeneratedResult | null>(null);
   const [copiedKey, setCopiedKey] = useState<"link" | "whatsapp" | null>(null);
+  const [offerStatus, setOfferStatus] = useState<ContractOfferStatusPayload | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [statusRefreshing, setStatusRefreshing] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [sendEmailInput, setSendEmailInput] = useState("");
+  const [sendNameInput, setSendNameInput] = useState("");
+  const [sendBusy, setSendBusy] = useState(false);
+  const [sendMessage, setSendMessage] = useState<string | null>(null);
+
+  const offerStatusSeqRef = useRef(0);
+  const offerStatusAbortRef = useRef<AbortController | null>(null);
+  const hasOfferStatusRef = useRef(false);
+  const emailDirtyRef = useRef(false);
+  const nameDirtyRef = useRef(false);
+  const sendInFlightRef = useRef(false);
+  const generateInFlightRef = useRef(false);
+
+  const loadOfferStatus = useCallback(async (options?: { background?: boolean }) => {
+    offerStatusAbortRef.current?.abort();
+    const controller = new AbortController();
+    offerStatusAbortRef.current = controller;
+    const seq = ++offerStatusSeqRef.current;
+
+    if (hasOfferStatusRef.current || options?.background) {
+      setStatusRefreshing(true);
+    } else {
+      setStatusLoading(true);
+    }
+
+    try {
+      const res = await superAdminFetch(`/api/super-admin/contracts/offer-status/${encodeURIComponent(tenantId)}`, {
+        signal: controller.signal,
+      });
+      if (seq !== offerStatusSeqRef.current || controller.signal.aborted) return;
+      if (!res.ok) {
+        setStatusError("Status da oferta contratual indisponível no momento.");
+        return;
+      }
+      const data = (await res.json()) as ContractOfferStatusPayload;
+      if (seq !== offerStatusSeqRef.current || controller.signal.aborted) return;
+      hasOfferStatusRef.current = true;
+      setOfferStatus(data);
+      setStatusError(null);
+      if (!emailDirtyRef.current) {
+        setSendEmailInput(data.recipientEmail || "");
+      }
+      if (!nameDirtyRef.current) {
+        setSendNameInput(data.recipientName || "");
+      }
+    } catch {
+      if (seq !== offerStatusSeqRef.current || controller.signal.aborted) return;
+      setStatusError("Status da oferta contratual indisponível no momento.");
+    } finally {
+      if (seq === offerStatusSeqRef.current) {
+        setStatusLoading(false);
+        setStatusRefreshing(false);
+      }
+    }
+  }, [tenantId]);
 
   useEffect(() => {
+    offerStatusAbortRef.current?.abort();
+    offerStatusSeqRef.current += 1;
+    hasOfferStatusRef.current = false;
+    emailDirtyRef.current = false;
+    nameDirtyRef.current = false;
+    setOfferStatus(null);
+    setStatusError(null);
+    setSendEmailInput("");
+    setSendNameInput("");
     setError(null);
     setGenerated(null);
     setCopiedKey(null);
-  }, [tenantId]);
+    setSendMessage(null);
+    void loadOfferStatus();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void loadOfferStatus({ background: true });
+      }
+    };
+    const handleCentralSync = (event: Event) => {
+      const detail = (event as CustomEvent<{ scopes?: string[]; scope?: string }>).detail;
+      const scopes = Array.isArray(detail?.scopes) ? detail.scopes : detail?.scope ? [detail.scope] : ["all"];
+      if (scopes.some(s => s === "all" || s === "billing" || s === "tenants")) {
+        void loadOfferStatus({ background: true });
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("koma:super-admin-sync", handleCentralSync);
+    return () => {
+      offerStatusSeqRef.current += 1;
+      offerStatusAbortRef.current?.abort();
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("koma:super-admin-sync", handleCentralSync);
+    };
+  }, [tenantId, loadOfferStatus]);
+
+  const handleSendOrResendOffer = async () => {
+    if (!canManage || sendBusy || sendInFlightRef.current) return;
+    sendInFlightRef.current = true;
+    setSendBusy(true);
+    setError(null);
+    setSendMessage(null);
+    try {
+      const res = await superAdminFetch(`/api/super-admin/contracts/offer/${encodeURIComponent(tenantId)}/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipient_email: sendEmailInput.trim() || null,
+          recipient_name: sendNameInput.trim() || null,
+          reason: "Reenvio/atualização de destinatário da oferta contratual pelo Restaurante 360",
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(body?.detail || "Não foi possível enfileirar o envio.");
+      }
+      hasOfferStatusRef.current = true;
+      emailDirtyRef.current = false;
+      nameDirtyRef.current = false;
+      setOfferStatus(body as ContractOfferStatusPayload);
+      setStatusError(null);
+      setSendMessage("Comunicação enfileirada para envio automático por e-mail.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao enfileirar comunicação.");
+    } finally {
+      sendInFlightRef.current = false;
+      setSendBusy(false);
+    }
+  };
 
   const handlePaymentMethodChange = (next: "pix" | "") => {
     setPaymentMethodType(next);
@@ -65,7 +239,8 @@ export function SuperAdminContractInviteCard({
   };
 
   const handleGenerate = async () => {
-    if (busy) return;
+    if (!canManage || busy || generateInFlightRef.current) return;
+    generateInFlightRef.current = true;
     setBusy(true);
     setError(null);
     setCopiedKey(null);
@@ -76,9 +251,11 @@ export function SuperAdminContractInviteCard({
         auto_release_on_accept: autoReleaseOnAccept,
       });
       setGenerated(result);
+      void loadOfferStatus({ background: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Não foi possível gerar o link de aceite.");
     } finally {
+      generateInFlightRef.current = false;
       setBusy(false);
     }
   };
@@ -95,12 +272,121 @@ export function SuperAdminContractInviteCard({
 
   return (
     <div className="space-y-3 rounded-xl border border-zinc-800 bg-koma-page p-4 text-xs text-koma-muted">
+      {statusLoading && !offerStatus && (
+        <div role="status" className="rounded-lg border border-zinc-800 bg-koma-card p-3 text-[11px] text-koma-muted">
+          Carregando status da oferta contratual…
+        </div>
+      )}
+      {!statusLoading && statusError && !offerStatus && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-koma-card p-3 text-[11px] text-amber-300">
+          <span>{statusError}</span>
+          <button
+            type="button"
+            onClick={() => void loadOfferStatus()}
+            className="inline-flex items-center gap-1 rounded border border-zinc-700 px-2 py-1 text-[11px] font-semibold text-koma-foreground hover:border-[#00b894] cursor-pointer"
+          >
+            <RefreshCw className="h-3 w-3" /> Tentar novamente
+          </button>
+        </div>
+      )}
+      {offerStatus && (
+        <div className="rounded-lg border border-zinc-800 bg-koma-card p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Mail className="h-4 w-4 text-[#00b894]" />
+              <span className="font-bold text-koma-foreground">{OFFER_STATUS_LABEL[offerStatus.offerStatus]}</span>
+              {offerStatus.asaasSyncStatus !== "not_applicable" && (
+                <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                  offerStatus.asaasSyncStatus === "asaas_customer_linked"
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                    : "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                }`}>
+                  {ASAAS_STATUS_LABEL[offerStatus.asaasSyncStatus]}
+                  {offerStatus.providerCustomerId ? ` (${offerStatus.providerCustomerId})` : ""}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={statusRefreshing}
+              onClick={() => void loadOfferStatus({ background: true })}
+              className="inline-flex items-center gap-1 text-[11px] text-koma-muted hover:text-koma-foreground cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3 w-3 ${statusRefreshing ? "animate-spin" : ""}`} />
+              {statusRefreshing ? "Atualizando…" : "Atualizar"}
+            </button>
+          </div>
+          {statusError && (
+            <p role="status" className="text-[11px] text-amber-300">
+              {statusError} Mantendo último estado confirmado.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
+            {offerStatus.protocol && <span>Protocolo: <strong className="text-koma-foreground">{offerStatus.protocol}</strong></span>}
+            {offerStatus.acceptedAt && <span>Aceito em: {new Date(offerStatus.acceptedAt).toLocaleString("pt-BR")}</span>}
+            {offerStatus.lastSentAt && <span>Último envio: {new Date(offerStatus.lastSentAt).toLocaleString("pt-BR")}</span>}
+            {offerStatus.lastError && <span className="text-rose-400">Erro: {offerStatus.lastError}</span>}
+            <span>Lembretes: 24h ({offerStatus.reminders?.sent24h ? "enviado" : "pendente"}) · 72h ({offerStatus.reminders?.sent72h ? "enviado" : "pendente"})</span>
+          </div>
+          {!hasLinkedContract && offerStatus.offerStatus !== "accepted" && canManage && (
+            <div className="grid gap-2 pt-1 sm:grid-cols-[1fr_1fr_auto]">
+              <input
+                type="text"
+                placeholder="Nome do responsável"
+                value={sendNameInput}
+                onChange={e => { nameDirtyRef.current = true; setSendNameInput(e.target.value); }}
+                className="min-h-9 rounded-lg border border-zinc-700 bg-koma-page px-2.5 text-xs text-koma-foreground"
+              />
+              <input
+                type="email"
+                placeholder="E-mail autorizado"
+                value={sendEmailInput}
+                onChange={e => { emailDirtyRef.current = true; setSendEmailInput(e.target.value); }}
+                className="min-h-9 rounded-lg border border-zinc-700 bg-koma-page px-2.5 text-xs text-koma-foreground"
+              />
+              <button
+                type="button"
+                disabled={sendBusy}
+                onClick={() => void handleSendOrResendOffer()}
+                className="min-h-9 rounded-lg border border-zinc-700 bg-koma-page px-3 font-semibold text-koma-foreground hover:border-[#00b894] cursor-pointer disabled:opacity-50"
+              >
+                {sendBusy ? "Enviando..." : offerStatus.offerStatus === "invite_sent" || offerStatus.offerStatus === "send_failed" ? "Reenviar e-mail" : "Enviar por e-mail"}
+              </button>
+            </div>
+          )}
+          {sendMessage && <p className="text-[11px] font-semibold text-emerald-400">{sendMessage}</p>}
+          {offerStatus.history && offerStatus.history.length > 0 && (
+            <details className="text-[11px]">
+              <summary className="cursor-pointer text-koma-muted">Histórico de envios ({offerStatus.history.length})</summary>
+              <ul className="mt-1 space-y-1 text-[10px]">
+                {offerStatus.history.map(item => (
+                  <li key={item.id} className="font-mono">
+                    {item.status} · {item.id} {item.sentAt ? `· ${new Date(item.sentAt).toLocaleString("pt-BR")}` : ""} {item.lastError ? `· ${item.lastError}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+
+      {!hasLinkedContract && !canManage && (
+        <p
+          role="status"
+          data-testid="contract-invite-readonly-notice"
+          className="rounded-lg border border-zinc-800 bg-koma-card px-3 py-2 text-[11px] text-koma-muted"
+        >
+          Visualização somente leitura: seu perfil não possui permissão comercial para enviar ou gerar convites de aceite.
+        </p>
+      )}
+
+      {!hasLinkedContract && canManage && (<>
       <div className="flex items-start gap-2">
         <FileSignature className="mt-0.5 h-4 w-4 shrink-0 text-[#00b894]" />
         <div>
-          <p className="font-bold text-koma-foreground">Enviar aceite contratual pós-homologação</p>
+          <p className="font-bold text-koma-foreground">Link único de aceite (alternativa de suporte)</p>
           <p className="mt-0.5 leading-relaxed">
-            O link já nasce vinculado ao tenant #{tenantId}, encerra eventual janela QA ao ser aceito sem apagar o cardápio e pode liberar a operação comercial automaticamente.
+            O envio normal ocorre por e-mail e direto no painel do restaurante. Use o link abaixo apenas como alternativa de suporte.
           </p>
         </div>
       </div>
@@ -217,6 +503,7 @@ export function SuperAdminContractInviteCard({
           </div>
         </div>
       )}
+      </>)}
     </div>
   );
 }

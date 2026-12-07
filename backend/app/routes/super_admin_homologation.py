@@ -326,12 +326,16 @@ def get_homologation_readiness(
             ),
             _check(
                 "manual-release",
-                "Liberação manual pelo SuperAdmin",
-                bool(settings.KOMA_SAAS_MANUAL_RELEASE_REQUIRED),
+                "Política de ativação do trial",
+                bool(settings.KOMA_SAAS_MANUAL_RELEASE_REQUIRED) if is_homologation else True,
                 (
                     "Configurada: pagamento fica em awaiting_release"
                     if settings.KOMA_SAAS_MANUAL_RELEASE_REQUIRED
-                    else "Bloqueado: defina KOMA_SAAS_MANUAL_RELEASE_REQUIRED=true"
+                    else (
+                        "Bloqueado: defina KOMA_SAAS_MANUAL_RELEASE_REQUIRED=true"
+                        if is_homologation
+                        else "Pronta: trial automático de 7 dias após aceite e implantação essencial"
+                    )
                 ),
                 scope="payment",
             ),

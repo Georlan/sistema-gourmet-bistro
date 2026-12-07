@@ -14,6 +14,7 @@ from ..services.billing_service import (
     resolve_tenant_subscription_price,
 )
 from ..services.saas_asaas import SaasAsaasError, default_saas_asaas_service
+from ..services.saas_asaas_billing import derive_invoice_operator_state
 from ..services.saas_billing_policy import (
     is_recurring_trial_payment_method,
     is_trial_eligible_payment_method,
@@ -32,11 +33,119 @@ def administrator(user=Depends(get_current_user)):
     return user
 
 
+def _build_pending_contract_offer(db, user, sub: SaaSSubscription | None):
+    from ..contract_models import RestaurantContractAcceptance
+    from ..models import Restaurante
+    from ..saas_billing_models import SaaSCommercialGrant
+    from ..subscription import subscription_annual_total, subscription_monthly_price
+
+    tenant_id = int(user.restaurante_id)
+    has_contract = (
+        db.query(RestaurantContractAcceptance.id)
+        .filter(RestaurantContractAcceptance.restaurante_id == tenant_id)
+        .first()
+        is not None
+    )
+    if has_contract:
+        return None
+
+    rest = db.query(Restaurante).filter(Restaurante.id == tenant_id).one_or_none()
+    if rest is None:
+        return None
+    if sub is None and str(rest.billing_mode or "").lower() != "subscription":
+        return None
+
+    plan_slug = str(rest.plano or "pocket").strip().lower() or "pocket"
+    raw_cycle = str(getattr(sub, "billing_cycle", None) or "mensal").strip().lower()
+    cycle_pt = "anual" if raw_cycle in {"annual", "anual"} else "mensal"
+
+    grant = (
+        db.query(SaaSCommercialGrant)
+        .filter(SaaSCommercialGrant.restaurante_id == tenant_id, SaaSCommercialGrant.active.is_(True))
+        .order_by(SaaSCommercialGrant.id.desc())
+        .first()
+    )
+    is_founder = grant is not None
+    if grant is not None and grant.fixed_monthly_price is not None:
+        monthly_val = float(grant.fixed_monthly_price)
+        expected_amount = f"{monthly_val * 12:.2f}" if cycle_pt == "anual" else f"{monthly_val:.2f}"
+        plan_label = "KÔMA Founders"
+    else:
+        expected_amount = (
+            f"{subscription_annual_total(plan_slug):.2f}"
+            if cycle_pt == "anual"
+            else f"{subscription_monthly_price(plan_slug):.2f}"
+        )
+        plan_label = f"Kôma {plan_slug.title()}"
+
+    is_admin = str(getattr(user, "cargo", "") or "").strip().lower() == "admin"
+    is_qa = getattr(user, "qa_access_expires_at", None) is not None
+    is_support = bool(getattr(user, "is_support_mode", False))
+    can_accept = is_admin and not is_qa and not is_support
+    blocked_reason = (
+        "Modo Suporte não pode aceitar termos contratuais."
+        if is_support
+        else "Usuário QA provisório não pode aceitar contrato comercial."
+        if is_qa
+        else "Somente o administrador do restaurante pode aceitar o contrato."
+        if not is_admin
+        else None
+    )
+
+    raw_email = (getattr(sub, "payer_email", None) or getattr(user, "email", None) or "").strip()
+    safe_email = "" if raw_email.lower().endswith("@koma.invalid") else raw_email
+    raw_socials = getattr(rest, "socials", None) or {}
+    if isinstance(raw_socials, str):
+        import json as _json
+        try:
+            raw_socials = _json.loads(raw_socials)
+        except Exception:
+            raw_socials = {}
+    whatsapp = str(raw_socials.get("whatsapp") or "").strip() if isinstance(raw_socials, dict) else ""
+    phone = whatsapp or str(getattr(user, "telefone", None) or "").strip()
+
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    trial_end_dt = getattr(sub, "trial_ends_at", None) if sub is not None else None
+    if trial_end_dt is not None and trial_end_dt.tzinfo is None:
+        trial_end_dt = trial_end_dt.replace(tzinfo=dt.timezone.utc)
+    trial_ended = bool(
+        sub is not None
+        and (
+            str(getattr(sub, "status", "") or "").lower() == "past_due"
+            or (trial_end_dt is not None and trial_end_dt < now_utc)
+        )
+    )
+
+    return {
+        "required": True,
+        "plan": plan_slug,
+        "planLabel": plan_label,
+        "billingCycle": cycle_pt,
+        "expectedAmount": expected_amount,
+        "isFounder": is_founder,
+        "trialEnded": trial_ended,
+        "trialDays": 7,
+        "paymentMethodType": str(getattr(sub, "payment_method_type", None) or "pix") if sub is not None else "pix",
+        "billingDueDay": getattr(sub, "billing_due_day", None) if sub is not None else None,
+        "nextDueAt": (sub.current_period_end or sub.trial_ends_at) if sub is not None else None,
+        "canAccept": can_accept,
+        "blockedReason": blocked_reason,
+        "prefill": {
+            "restaurantName": str(rest.nome or "").strip(),
+            "contractingPartyName": str(getattr(sub, "payer_name", None) or getattr(user, "nome", None) or "").strip(),
+            "representativeName": str(getattr(user, "nome", None) or getattr(sub, "payer_name", None) or "").strip(),
+            "email": safe_email,
+            "phone": phone,
+        },
+    }
+
+
 @router.get('')
 def current_subscription(user=Depends(administrator), db=Depends(get_db)):
     sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == user.restaurante_id).one_or_none()
+    pending_offer = _build_pending_contract_offer(db, user, sub)
     if sub is None:
-        return {'subscription': None}
+        return {'subscription': None, 'pendingContractOffer': pending_offer}
     normalized_status = str(sub.status or '').strip().lower()
     trial_starts_after_setup = (
         sub.trial_started_at is None
@@ -70,6 +179,7 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
     )
     next_due_at = sub.current_period_end or sub.trial_ends_at
     return {
+        'pendingContractOffer': pending_offer,
         'subscription': {
             'status': 'onboarding' if trial_starts_after_setup else sub.status,
             'provider': sub.provider,
@@ -96,6 +206,7 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
             'planLabel': resolved_price.plan_label if resolved_price else None,
             'expectedAmount': str(resolved_price.amount) if resolved_price else None,
             'isFounder': bool(resolved_price.is_founder) if resolved_price else False,
+            'hasPayerTaxId': bool(getattr(sub, 'payer_tax_id_encrypted', None) or getattr(sub, 'provider_customer_id', None)),
             'priceConflict': price_conflict,
             'currentInvoice': (
                 {
@@ -114,8 +225,16 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
                     'fees': str(latest_invoice.fees or 0),
                     'subscriptionAmount': str(latest_invoice.subscription_amount or 0),
                     'amount': str(latest_invoice.fees + latest_invoice.subscription_amount),
+                    'grossAmount': str(latest_invoice.gross_amount) if latest_invoice.gross_amount is not None else None,
+                    'providerFeeAmount': (
+                        str(latest_invoice.provider_fee_amount)
+                        if latest_invoice.provider_fee_amount is not None
+                        else None
+                    ),
+                    'netAmount': str(latest_invoice.net_amount) if latest_invoice.net_amount is not None else None,
                     'dueAt': latest_invoice.due_at,
                     'paidAt': latest_invoice.paid_at,
+                    **derive_invoice_operator_state(latest_invoice, price_conflict=price_conflict),
                 }
                 if latest_invoice is not None
                 else None

@@ -1,3 +1,4 @@
+import { useActionDialog } from './shared/useActionDialog';
 import { MesaPrintActions } from './mesas/MesaPrintActions';
 import { findRepeatedDraft, planWaiterRepeat, type RepeatConfiguration } from '../domain/waiterRepeatItem';
 import { WaiterServiceArtwork } from './mesas/WaiterServiceArtwork';
@@ -18,6 +19,7 @@ import type { CatalogCategory } from '../catalog/catalog';
 import { MesaConsumptionPanel } from './mesas/MesaConsumptionPanel';
 import { MesaTransferMergePanel } from './mesas/MesaTransferMergePanel';
 import { MesaPrintDialogs } from './mesas/MesaPrintDialogs';
+import { ActionConfirmationDialog } from './shared/ActionConfirmationDialog';
 
 interface MesaDetailsModalProps {
   table: Table;
@@ -156,6 +158,8 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
   const [isPrintingDirect, setIsPrintingDirect] = useState<boolean>(false);
   const [directPrintToast, setDirectPrintToast] = useState<string>('');
   const [confirmClear, setConfirmClear] = useState<boolean>(false);
+  const actionDialog = useActionDialog(table.id);
+  const [cancelTarget, setCancelTarget] = useState<Pick<OrderItem, 'id' | 'nome'> | null>(null);
   const [editingItem, setEditingItem] = useState<any>(null);
   const [expandedOrders, setExpandedOrders] = useState<Record<string, boolean>>({});
   const canTransferTables = activeRole !== 'garcom'
@@ -244,7 +248,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
       setTimeout(() => setDirectPrintToast(''), 3000);
     } catch (e) {
       console.error(e);
-      alert(apenasValores
+      actionDialog.notify(apenasValores
         ? 'Erro ao enviar impressão de fechamento'
         : 'Erro ao enviar reimpressão da mesa');
     } finally {
@@ -275,7 +279,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
       }, 1500);
     } catch (err) {
       console.error("Error printing receipt:", err);
-      alert(apenasValores ? "Erro ao enviar impressão de fechamento" : "Erro ao enviar reimpressão da mesa");
+      actionDialog.notify(apenasValores ? "Erro ao enviar impressão de fechamento" : "Erro ao enviar reimpressão da mesa");
     }
   };
 
@@ -290,7 +294,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
       }, 1500);
     } catch (err) {
       console.error("Error reprinting kitchen launch:", err);
-      alert("Erro ao enviar reimpressão para a cozinha");
+      actionDialog.notify("Erro ao enviar reimpressão para a cozinha");
     }
   };
 
@@ -445,7 +449,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
               onDeliverItem={onDeliverItem}
               onServeLaunch={serveLaunch}
               servingLaunches={servingLaunches}
-              onCancelItem={onCancelItem}
+              onCancelItem={setCancelTarget}
               onRepeatItem={canRepeatItems ? handleRepeatItem : undefined}
               repeatProducts={liveProdutos}
               repeatCatalogReady={catalogReady}
@@ -517,6 +521,20 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
           </div>
         )}
       </div>
+
+      {actionDialog.dialog}
+      {cancelTarget && <ActionConfirmationDialog
+        title="Cancelar item?"
+        confirmLabel="Cancelar item"
+        cancelLabel="Manter item"
+        onCancel={() => setCancelTarget(null)}
+        onConfirm={() => {
+          onCancelItem(cancelTarget.id);
+          setCancelTarget(null);
+        }}
+      >
+        <p>O item <strong className="text-koma-foreground">{cancelTarget.nome}</strong> será cancelado. Os demais itens da comanda serão mantidos.</p>
+      </ActionConfirmationDialog>}
 
       {hasPrinting && <MesaPrintDialogs
         table={table}

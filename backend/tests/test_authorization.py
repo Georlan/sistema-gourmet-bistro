@@ -1568,18 +1568,20 @@ def test_cashier_cannot_correct_items_with_an_online_charge(payment_status):
 
 
 def test_cashier_item_correction_preserves_lifecycle_and_refreshes_affected_consumers_once():
-    from unittest.mock import patch
+    from unittest.mock import patch, AsyncMock
     _seed_cashier_item_correction()
     client = TestClient(app)
     headers = get_auth_headers(client, 'caixa', '123')
-    with patch('app.services.courier_realtime.queue_courier_refresh') as courier, patch('app.services.order_chat_service.queue_order_tracking_refresh') as tracking:
-        response = client.put('/comandas/itens/cash-correction-1/cancelar', headers=headers)
+    with patch('app.services.courier_realtime.queue_courier_refresh') as courier, patch('app.services.order_chat_service.queue_order_tracking_refresh') as tracking, patch('app.routes.orders_core.manager.broadcast', new_callable=AsyncMock) as broadcast:
+        response = client.put('/comandas/itens/cash-correction-1/cancelar', headers=headers, json={'client_request_id': 'cancel-test-origin'})
         assert response.status_code == 200, response.text
         assert response.json()['status'] == 'cancelado'
         assert courier.call_args.args[1:] == (1, 71)
         assert tracking.call_args.args[1:] == (1, 'cash-correction')
         repeated = client.put('/comandas/itens/cash-correction-1/cancelar', headers=headers)
         assert repeated.status_code == 200
+        broadcast.assert_awaited_once()
+        assert broadcast.call_args.args == ({'event': 'tables_updated', 'detail': {'type': 'item_cancelled', 'comanda_id': 'cash-correction', 'client_request_id': 'cancel-test-origin'}}, 1)
         courier.assert_called_once()
         tracking.assert_called_once()
     with TestingSessionLocal() as db:

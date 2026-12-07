@@ -1,0 +1,37 @@
+{
+  "date": "2026-12-06",
+  "mainConsulted": "c919be204e7d70205f1af4ce12851b20998ceccd",
+  "fixes": [
+    {
+      "pr": 1732,
+      "merge": "0abe8bb3f3f318c08719c884ea50f2c408b3c808",
+      "localE2E": 98
+    },
+    {
+      "pr": 1733,
+      "merge": "e5595ba171f124f2635412da43749d28e53c2308",
+      "localE2E": 104,
+      "localBackend": 92
+    },
+    {
+      "pr": 1734,
+      "merge": "682c6f7f1290d2a033c5545279d58735ddc25e2f",
+      "localE2E": 106,
+      "localBackend": 92
+    },
+    {
+      "pr": 1736,
+      "merge": "c919be204e7d70205f1af4ce12851b20998ceccd",
+      "localE2E": 16
+    }
+  ],
+  "frontendObserved": "c919be204e7d70205f1af4ce12851b20998ceccd",
+  "backendObserved": "e5595ba171f124f2635412da43749d28e53c2308",
+  "ci": "required checks green on each final PR SHA",
+  "productionSmoke": "GET/OPTIONS only, passed for each cycle",
+  "physical": "local Galaxy USB plus desktop; not production homologation",
+  "pendingIssue": 1737,
+  "hfApprovedBench": 10,
+  "hfPending": 18,
+  "phase6Released": false
+}

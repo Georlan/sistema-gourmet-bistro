@@ -53,7 +53,7 @@ interface MesaConsumptionPanelProps {
   onDeliverItem?: (checkId: string, itemId: string) => void;
   servingLaunches?: ReadonlySet<string>;
   onServeLaunch?: (launchId: string, checkId: string, tableId: number, itemIds: string[]) => Promise<void>;
-  onCancelItem: (itemId: string) => void;
+  onCancelItem: (item: Pick<OrderItem, 'id' | 'nome'>) => void;
   onRepeatItem?: (item: OrderItem) => void;
   repeatProducts?: Product[];
   repeatCatalogReady?: boolean;
@@ -576,11 +576,7 @@ export function MesaConsumptionPanel({
                                 <button
                                   type="button"
                                   id={`cancel-item-btn-${item.id}`}
-                                  onClick={() => {
-                                    if (confirm(`Tem certeza que deseja cancelar "${item.nome}"?`)) {
-                                      onCancelItem(item.id);
-                                    }
-                                  }}
+                                  onClick={() => onCancelItem({ id: item.id, nome: item.nome })}
                                   className="p-1 text-koma-subtle hover:text-red-400 transition-colors cursor-pointer"
                                   title="Cancelar este item"
                                   aria-label={`Cancelar ${item.nome}`}

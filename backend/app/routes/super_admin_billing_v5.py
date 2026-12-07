@@ -23,6 +23,7 @@ from ..services.billing_service import (
 from ..services.direct_pix_billing import billing_summary, utc
 from ..services.saas_asaas import default_saas_asaas_service
 from ..services.saas_asaas_billing import (
+    notify_saas_billing_realtime,
     reconcile_asaas_invoice_status,
     reconcile_asaas_payment_event,
 )
@@ -427,6 +428,13 @@ def super_admin_reconcile_invoice(
                     after_data=result,
                 )
             )
+            notify_saas_billing_realtime(
+                restaurant_id,
+                event_type="admin_reconcile",
+                invoice_id=invoice_id,
+                status=str(result.get("status")) if isinstance(result, dict) and result.get("status") else None,
+                db=db,
+            )
             db.commit()
             return result
 
@@ -504,6 +512,7 @@ class SuperAdminEmitInvoicePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     force_early: bool = False
+    allow_reissue: bool = False
     reason: str = Field(min_length=5, max_length=500)
 
 
@@ -577,13 +586,15 @@ def super_admin_apply_restaurant_subscription(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return preview_or_apply_subscription_config(
+            result = preview_or_apply_subscription_config(
                 db,
                 restaurant_id,
                 payload.model_dump(),
                 actor=actor,
                 apply=True,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type="subscription_updated")
+    return result
 
 
 @router.post("/restaurants/{restaurant_id}/subscription/emit-invoice")
@@ -595,13 +606,16 @@ def super_admin_emit_restaurant_invoice(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return emit_restaurant_eligible_invoice(
+            result = emit_restaurant_eligible_invoice(
                 db,
                 restaurant_id,
                 actor=actor,
                 reason=payload.reason,
                 force_early=payload.force_early,
+                allow_reissue=payload.allow_reissue,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type="invoice_emitted")
+    return result
 
 
 @router.post("/restaurants/{restaurant_id}/invoices/{invoice_id}/cancel")
@@ -614,13 +628,15 @@ def super_admin_cancel_restaurant_invoice(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return cancel_unpaid_restaurant_invoice(
+            result = cancel_unpaid_restaurant_invoice(
                 db,
                 restaurant_id,
                 invoice_id,
                 actor=actor,
                 reason=payload.reason,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type="invoice_canceled", invoice_id=invoice_id)
+    return result
 
 
 @router.post("/restaurants/{restaurant_id}/subscription/lifecycle")
@@ -632,7 +648,7 @@ def super_admin_transition_restaurant_subscription(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return transition_subscription_lifecycle(
+            result = transition_subscription_lifecycle(
                 db,
                 restaurant_id,
                 action=payload.action,
@@ -641,6 +657,8 @@ def super_admin_transition_restaurant_subscription(
                 grace_days=payload.grace_days,
                 emit_charge=payload.emit_charge,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type=f"lifecycle_{payload.action}")
+    return result
 
 
 @router.post("/restaurants/{restaurant_id}/subscription/confirm-external-payment")
@@ -652,7 +670,7 @@ def super_admin_confirm_external_payment(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return confirm_external_manual_payment(
+            result = confirm_external_manual_payment(
                 db,
                 restaurant_id,
                 amount=payload.amount,
@@ -661,6 +679,8 @@ def super_admin_confirm_external_payment(
                 actor=actor,
                 reason=payload.reason,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type="external_payment_confirmed")
+    return result
 
 
 @router.put("/restaurants/{restaurant_id}/payer")
@@ -672,7 +692,7 @@ def super_admin_update_subscription_payer(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return update_subscription_payer(
+            result = update_subscription_payer(
                 db,
                 restaurant_id,
                 payer_name=payload.payer_name,
@@ -681,6 +701,8 @@ def super_admin_update_subscription_payer(
                 actor=actor,
                 reason=payload.reason,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type="payer_updated")
+    return result
 
 
 @router.post("/restaurants/{restaurant_id}/subscription/sync-asaas")
@@ -692,7 +714,7 @@ def super_admin_sync_subscription_with_asaas(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return sync_subscription_with_asaas(
+            result = sync_subscription_with_asaas(
                 db,
                 restaurant_id,
                 create_recurring_subscription=payload.create_recurring_subscription,
@@ -700,6 +722,8 @@ def super_admin_sync_subscription_with_asaas(
                 actor=actor,
                 reason=payload.reason,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type="asaas_synced")
+    return result
 
 
 class SuperAdminPullAsaasPayload(BaseModel):
@@ -719,7 +743,7 @@ def super_admin_pull_subscription_from_asaas(
     actor = str(admin.get("user") or admin.get("email") or "superadmin")
     with SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
-            return pull_subscription_from_asaas(
+            result = pull_subscription_from_asaas(
                 db,
                 restaurant_id,
                 provider_customer_id=payload.provider_customer_id,
@@ -727,3 +751,379 @@ def super_admin_pull_subscription_from_asaas(
                 actor=actor,
                 reason=payload.reason,
             )
+    notify_saas_billing_realtime(restaurant_id, event_type="asaas_pulled")
+    return result
+
+
+agent_mcp_router = APIRouter(prefix="/api/mcp/billing", tags=["MCP Agentes KÔMA"])
+
+
+class SuperAdminMcpRpcPayload(BaseModel):
+    jsonrpc: str = "2.0"
+    id: str | int | None = None
+    method: str = Field(min_length=1, max_length=64)
+    params: dict = Field(default_factory=dict)
+
+
+def _execute_billing_mcp_rpc(payload: SuperAdminMcpRpcPayload, admin: dict) -> dict[str, Any]:
+    """Executa MCP administrativo com permissões granulares, limites para agentes e auditoria."""
+    perms = set(admin.get("permissions") or ())
+    has_full_manage = "billing:manage" in perms
+    role = str(admin.get("sa_role") or admin.get("role") or "operator")
+    actor = f"mcp_admin:{role}:{admin.get('username') or admin.get('user') or admin.get('email') or 'operator'}"
+    method = payload.method.strip()
+    if method == "tools/list":
+        return {
+            "jsonrpc": "2.0",
+            "id": payload.id,
+            "result": {
+                "tools": [
+                    {
+                        "name": "admin_get_billing_status",
+                        "description": "Consulta somente leitura da situação contratual, assinatura, faturas e política de acesso.",
+                        "requiredPermission": "billing:regularize:preview",
+                        "annotations": {"readOnlyHint": True},
+                    },
+                    {
+                        "name": "admin_extend_trial",
+                        "description": "Pré-visualiza ou aplica extensão do período grátis em dias (limite 30d em 30d para agentes).",
+                        "requiredPermission": "billing:trial:extend",
+                        "annotations": {"readOnlyHint": False},
+                    },
+                    {
+                        "name": "admin_grant_operational_release",
+                        "description": "Concede liberação operacional temporária sem quitar a mensalidade (limite 7d em 30d para agentes).",
+                        "requiredPermission": "billing:operation:release",
+                        "annotations": {"readOnlyHint": False},
+                    },
+                    {
+                        "name": "admin_adjust_due_date",
+                        "description": "Pré-visualiza ou ajusta o dia recorrente / próximo vencimento.",
+                        "requiredPermission": "billing:due_date:adjust",
+                        "annotations": {"readOnlyHint": False},
+                    },
+                    {
+                        "name": "admin_regularize_billing",
+                        "description": "Pré-visualiza (apply=false) ou aplica regularização (sync_asaas exige billing:asaas:sync; reconcile exige billing:invoice:reconcile; emit_invoice exige billing:manage + confirm_impact).",
+                        "requiredPermission": "billing:regularize:preview",
+                        "annotations": {"readOnlyHint": False},
+                    },
+                ]
+            },
+        }
+
+    if method != "tools/call":
+        raise HTTPException(400, f"Método MCP não suportado: {method}")
+
+    tool_name = str((payload.params or {}).get("name") or "").strip()
+    args = dict((payload.params or {}).get("arguments") or {})
+    tenant_id = args.get("tenant_id")
+    if isinstance(tenant_id, bool) or not isinstance(tenant_id, int) or tenant_id <= 0:
+        raise HTTPException(422, "tenant_id deve ser um inteiro positivo.")
+    reason = str(args.get("reason") or "").strip()
+    if len(reason) < 5:
+        raise HTTPException(422, "reason obrigatório com pelo menos 5 caracteres.")
+
+    with SessionLocal() as db:
+        with tenant_session_scope(db, tenant_id):
+            if tool_name == "admin_get_billing_status":
+                if not (has_full_manage or "billing:read" in perms or "billing:regularize:preview" in perms):
+                    raise HTTPException(403, "Permissão insuficiente: requer billing:regularize:preview.")
+                from ..models import Restaurante
+                from ..saas_billing_models import SaaSSubscription
+                from .super_admin_contracts import _build_contract_offer_status
+
+                rest = db.query(Restaurante).filter(Restaurante.id == tenant_id).one_or_none()
+                if rest is None:
+                    raise HTTPException(404, "Restaurante não encontrado.")
+                sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == tenant_id).one_or_none()
+                invoices = (
+                    db.query(DirectPixFeeInvoice)
+                    .filter(DirectPixFeeInvoice.restaurante_id == tenant_id)
+                    .order_by(DirectPixFeeInvoice.id.desc())
+                    .limit(5)
+                    .all()
+                )
+                contract_status = _build_contract_offer_status(db, tenant_id)
+                result = {
+                    "tenantId": tenant_id,
+                    "restaurantName": rest.nome,
+                    "plan": rest.plano,
+                    "contract": contract_status,
+                    "subscription": {
+                        "status": sub.status if sub else None,
+                        "provider": sub.provider if sub else None,
+                        "providerCustomerId": sub.provider_customer_id if sub else None,
+                        "billingCycle": sub.billing_cycle if sub else None,
+                        "billingDueDay": getattr(sub, "billing_due_day", None) if sub else None,
+                        "delinquencyBlockEnabled": bool(getattr(sub, "delinquency_block_enabled", True)) if sub else None,
+                    } if sub else None,
+                    "invoices": [
+                        {
+                            "id": str(inv.id),
+                            "competence": getattr(inv, "competence", None),
+                            "status": inv.status,
+                            "providerStatus": getattr(inv, "provider_status", None),
+                            "providerPaymentId": getattr(inv, "provider_payment_id", None),
+                            "amountCents": getattr(inv, "amount_cents", None),
+                            "dueAt": inv.due_at.isoformat() if getattr(inv, "due_at", None) else None,
+                        }
+                        for inv in invoices
+                    ],
+                }
+            elif tool_name == "admin_extend_trial":
+                if not (has_full_manage or "billing:trial:extend" in perms):
+                    raise HTTPException(403, "Permissão insuficiente: requer billing:trial:extend.")
+                extra_days = int(args.get("extra_days") or 0)
+                max_days = 60 if has_full_manage else 30
+                if extra_days <= 0 or extra_days > max_days:
+                    raise HTTPException(422, f"extra_days deve estar entre 1 e {max_days}.")
+                apply_change = bool(args.get("apply", False))
+                if apply_change and not has_full_manage:
+                    from datetime import datetime, timedelta, timezone
+                    from ..models import SuperAdminAuditLog
+
+                    cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+                    recent = (
+                        db.query(SuperAdminAuditLog)
+                        .filter(
+                            SuperAdminAuditLog.restaurante_id == tenant_id,
+                            SuperAdminAuditLog.actor.like("mcp_admin:%"),
+                            SuperAdminAuditLog.created_at >= cutoff,
+                        )
+                        .all()
+                    )
+                    used_days = sum(
+                        int((row.after_data or {}).get("extend_trial_days") or 0)
+                        for row in recent
+                    )
+                    if used_days + extra_days > 30:
+                        raise HTTPException(
+                            409,
+                            f"Limite acumulado de extensão de trial por agente excedido ({used_days}/30 dias nos últimos 30 dias).",
+                        )
+                result = preview_or_apply_subscription_config(
+                    db,
+                    tenant_id,
+                    {"extend_free_days": extra_days, "reason": reason},
+                    apply=apply_change,
+                    actor=actor,
+                )
+                if apply_change and not has_full_manage:
+                    from ..models import SuperAdminAuditLog
+
+                    db.add(
+                        SuperAdminAuditLog(
+                            restaurante_id=tenant_id,
+                            actor=actor,
+                            action="MCP_TRIAL_EXTENDED",
+                            reason=reason,
+                            after_data={"extend_trial_days": extra_days},
+                        )
+                    )
+                    db.commit()
+            elif tool_name == "admin_grant_operational_release":
+                if not (has_full_manage or "billing:operation:release" in perms):
+                    raise HTTPException(403, "Permissão insuficiente: requer billing:operation:release.")
+                grace_days = int(args.get("grace_days") or 1)
+                max_grace = 30 if has_full_manage else 7
+                if grace_days <= 0 or grace_days > max_grace:
+                    raise HTTPException(422, f"grace_days deve estar entre 1 e {max_grace}.")
+                if not has_full_manage:
+                    from datetime import datetime, timedelta, timezone
+                    from ..models import SuperAdminAuditLog
+
+                    cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+                    recent = (
+                        db.query(SuperAdminAuditLog)
+                        .filter(
+                            SuperAdminAuditLog.restaurante_id == tenant_id,
+                            SuperAdminAuditLog.action == "MCP_OPERATIONAL_RELEASE",
+                            SuperAdminAuditLog.created_at >= cutoff,
+                        )
+                        .all()
+                    )
+                    used_grace = sum(
+                        int((row.after_data or {}).get("grace_days") or 0)
+                        for row in recent
+                    )
+                    if used_grace + grace_days > 7:
+                        raise HTTPException(
+                            409,
+                            f"Limite acumulado de liberação operacional por agente excedido ({used_grace}/7 dias nos últimos 30 dias).",
+                        )
+                result = transition_subscription_lifecycle(
+                    db,
+                    tenant_id,
+                    action="reactivate",
+                    grace_days=grace_days,
+                    emit_charge=False,
+                    actor=actor,
+                    reason=reason,
+                )
+                from ..models import SuperAdminAuditLog
+
+                db.add(
+                    SuperAdminAuditLog(
+                        restaurante_id=tenant_id,
+                        actor=actor,
+                        action="MCP_OPERATIONAL_RELEASE",
+                        reason=reason,
+                        after_data={"grace_days": grace_days},
+                    )
+                )
+                notify_saas_billing_realtime(
+                    tenant_id,
+                    event_type="mcp:admin_grant_operational_release",
+                    db=db,
+                )
+                db.commit()
+            elif tool_name == "admin_adjust_due_date":
+                if not (has_full_manage or "billing:due_date:adjust" in perms):
+                    raise HTTPException(403, "Permissão insuficiente: requer billing:due_date:adjust.")
+                changes: dict = {"reason": reason}
+                if args.get("billing_due_day") is not None:
+                    changes["billing_due_day"] = int(args["billing_due_day"])
+                if args.get("next_due_date"):
+                    changes["next_due_date"] = str(args["next_due_date"])
+                if len(changes) == 1:
+                    raise HTTPException(422, "Informe billing_due_day ou next_due_date.")
+                result = preview_or_apply_subscription_config(
+                    db,
+                    tenant_id,
+                    changes,
+                    apply=bool(args.get("apply", False)),
+                    actor=actor,
+                )
+            elif tool_name == "admin_regularize_billing":
+                action = str(args.get("action") or "").strip().lower()
+                if action == "emit_invoice":
+                    if not has_full_manage:
+                        raise HTTPException(403, "Emissão financeira via MCP exige permissão billing:manage.")
+                    if not bool(args.get("confirm_impact", False)):
+                        raise HTTPException(409, "Emissão financeira via MCP exige confirm_impact=true.")
+                    result = emit_restaurant_eligible_invoice(
+                        db,
+                        tenant_id,
+                        allow_early=bool(args.get("allow_early", False)),
+                        allow_reissue=bool(args.get("allow_reissue", False)),
+                        actor=actor,
+                        reason=reason,
+                    )
+                elif action == "sync_asaas":
+                    apply_change = bool(args.get("apply", False))
+                    if not apply_change:
+                        if not (has_full_manage or "billing:regularize:preview" in perms or "billing:asaas:sync" in perms):
+                            raise HTTPException(403, "Permissão insuficiente: requer billing:regularize:preview.")
+                        from ..saas_billing_models import SaaSSubscription
+
+                        sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == tenant_id).one_or_none()
+                        result = {
+                            "preview": True,
+                            "action": "sync_asaas",
+                            "tenantId": tenant_id,
+                            "provider": sub.provider if sub else None,
+                            "providerCustomerId": sub.provider_customer_id if sub else None,
+                            "needsCustomerSync": bool(sub and not sub.provider_customer_id),
+                        }
+                    else:
+                        if not (has_full_manage or "billing:asaas:sync" in perms):
+                            raise HTTPException(403, "Permissão insuficiente para mutação: requer billing:asaas:sync.")
+                        result = sync_subscription_with_asaas(
+                            db,
+                            tenant_id,
+                            create_recurring_subscription=bool(args.get("create_recurring_subscription", False)) if has_full_manage else False,
+                            actor=actor,
+                            reason=reason,
+                        )
+                elif action == "reconcile":
+                    apply_change = bool(args.get("apply", False))
+                    if not apply_change:
+                        if not (has_full_manage or "billing:regularize:preview" in perms or "billing:invoice:reconcile" in perms):
+                            raise HTTPException(403, "Permissão insuficiente: requer billing:regularize:preview.")
+                        invs = (
+                            db.query(DirectPixFeeInvoice)
+                            .filter(DirectPixFeeInvoice.restaurante_id == tenant_id)
+                            .order_by(DirectPixFeeInvoice.id.desc())
+                            .limit(5)
+                            .all()
+                        )
+                        result = {
+                            "preview": True,
+                            "action": "reconcile",
+                            "tenantId": tenant_id,
+                            "invoices": [
+                                {
+                                    "id": str(inv.id),
+                                    "status": inv.status,
+                                    "providerStatus": getattr(inv, "provider_status", None),
+                                    "providerPaymentId": getattr(inv, "provider_payment_id", None),
+                                }
+                                for inv in invs
+                            ],
+                        }
+                    else:
+                        if not (has_full_manage or "billing:invoice:reconcile" in perms):
+                            raise HTTPException(403, "Permissão insuficiente para mutação: requer billing:invoice:reconcile.")
+                        result = reconcile_asaas_invoice_status(
+                            db,
+                            restaurant_id=tenant_id,
+                            invoice_id=args.get("invoice_id"),
+                            refresh_settled=bool(args.get("refresh_settled", False)),
+                        )
+                        from ..models import SuperAdminAuditLog
+
+                        db.add(
+                            SuperAdminAuditLog(
+                                restaurante_id=tenant_id,
+                                actor=actor,
+                                action="MCP_INVOICE_RECONCILED",
+                                reason=reason,
+                                after_data={"invoice_id": args.get("invoice_id"), "refresh_settled": bool(args.get("refresh_settled", False))},
+                            )
+                        )
+                        notify_saas_billing_realtime(
+                            tenant_id,
+                            event_type="mcp:admin_regularize_billing",
+                            invoice_id=str(args.get("invoice_id")) if args.get("invoice_id") else None,
+                            db=db,
+                        )
+                        db.commit()
+                else:
+                    raise HTTPException(422, f"Ação de regularização inválida: {action}")
+            else:
+                raise HTTPException(404, f"Ferramenta MCP desconhecida: {tool_name}")
+
+    already_queued_in_tx = (
+        tool_name == "admin_grant_operational_release"
+        or (
+            tool_name == "admin_regularize_billing"
+            and str(args.get("action") or "").strip().lower() == "reconcile"
+            and bool(args.get("apply", False))
+        )
+    )
+    if not already_queued_in_tx and (
+        tool_name in {"admin_extend_trial", "admin_adjust_due_date", "admin_regularize_billing"}
+        and (bool(args.get("apply", False)) or str(args.get("action") or "").strip().lower() == "emit_invoice")
+    ):
+        notify_saas_billing_realtime(tenant_id, event_type=f"mcp:{tool_name}")
+
+    return {"jsonrpc": "2.0", "id": payload.id, "result": {"structuredContent": result}}
+
+
+@router.post("/mcp")
+def super_admin_billing_mcp_rpc(
+    payload: SuperAdminMcpRpcPayload,
+    admin: dict = Depends(require_super_admin_permission("billing:manage")),
+):
+    """Endpoint MCP administrativo completo (Super Admin com billing:manage)."""
+    return _execute_billing_mcp_rpc(payload, admin)
+
+
+@agent_mcp_router.post("")
+def delegated_agent_billing_mcp_rpc(
+    payload: SuperAdminMcpRpcPayload,
+    admin: dict = Depends(require_super_admin_permission("billing:regularize:preview")),
+):
+    """Endpoint MCP delegado para agentes autorizados (permissões granulares, limites e auditoria)."""
+    return _execute_billing_mcp_rpc(payload, admin)

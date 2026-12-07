@@ -1,7 +1,8 @@
 import React, { FormEvent, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, FileText, Lock, ShieldCheck } from 'lucide-react';
-import { KOMA_WORDMARK_ON_DARK_SRC } from '../brand/komaBrand';
+import { KOMA_WORDMARK_ON_DARK_SRC, KOMA_WORDMARK_ON_LIGHT_SRC } from '../brand/komaBrand';
 import { API_BASE_URL } from '../config/api';
+import { KOMA_THEME_CHANGED_EVENT, readKomaTheme, type KomaTheme } from '../config/theme';
 import {
   LEGAL_SOURCE_BLOB_SHA,
   LEGAL_SOURCE_COMMIT,
@@ -57,6 +58,15 @@ export function ContractInviteAcceptPage({ token }: { token: string | null }) {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [accepted, setAccepted] = useState<AcceptedResult | null>(null);
+  const [theme, setTheme] = useState<KomaTheme>(() =>
+    typeof window !== 'undefined' ? readKomaTheme() : 'dark',
+  );
+
+  useEffect(() => {
+    const syncTheme = () => setTheme(readKomaTheme());
+    window.addEventListener(KOMA_THEME_CHANGED_EVENT, syncTheme);
+    return () => window.removeEventListener(KOMA_THEME_CHANGED_EVENT, syncTheme);
+  }, []);
 
   const bundle = useMemo(() => contractLegalBundle(), []);
   const legalDocs = useMemo(
@@ -168,9 +178,13 @@ export function ContractInviteAcceptPage({ token }: { token: string | null }) {
   return (
     <div className="min-h-screen bg-koma-page text-koma-foreground px-4 py-8">
       <div className="mx-auto max-w-xl space-y-6">
-        <header className="flex items-center justify-between border-b border-zinc-800 pb-4">
-          <img src={KOMA_WORDMARK_ON_DARK_SRC} alt="KÔMA" className="h-7 w-auto" />
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-700 bg-koma-card px-3 py-1 text-[11px] font-semibold text-koma-muted">
+        <header className="flex items-center justify-between border-b border-koma-border pb-4">
+          <img
+            src={theme === 'light' ? KOMA_WORDMARK_ON_LIGHT_SRC : KOMA_WORDMARK_ON_DARK_SRC}
+            alt="KÔMA"
+            className="h-7 w-auto"
+          />
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-koma-border bg-koma-card px-3 py-1 text-[11px] font-semibold text-koma-muted">
             <Lock className="h-3.5 w-3.5 text-koma-accent" />
             Link único de aceite
           </span>

@@ -34,6 +34,7 @@ from .saas_asaas_billing import (
     _cycle_billing_type,
     _resolve_auto_billing_payer,
     advance_paid_period_preserving_anchor,
+    derive_invoice_operator_state,
     ensure_asaas_invoice_charge,
     is_subscription_eligible_for_auto_billing,
     parse_asaas_subscription_reference,
@@ -167,12 +168,22 @@ def _snapshot_subscription(
     }
 
 
-def _serialize_invoice(invoice: DirectPixFeeInvoice) -> dict[str, Any]:
+def _serialize_invoice(
+    invoice: DirectPixFeeInvoice,
+    *,
+    price_conflict: str | None = None,
+    has_disputed_webhook: bool = False,
+) -> dict[str, Any]:
     payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
     total = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(
         Decimal("0.01")
     )
     refunded_at = payload.get("refundedAt")
+    op_state = derive_invoice_operator_state(
+        invoice,
+        price_conflict=price_conflict,
+        has_disputed_webhook=has_disputed_webhook,
+    )
     return {
         "id": invoice.id,
         "period": invoice.period,
@@ -198,6 +209,7 @@ def _serialize_invoice(invoice: DirectPixFeeInvoice) -> dict[str, Any]:
         "confirmedAt": _format_date_pair(invoice.confirmed_at),
         "refundedAt": refunded_at,
         "createdAt": _format_date_pair(invoice.created_at),
+        **op_state,
     }
 
 
@@ -312,6 +324,74 @@ def get_restaurant_subscription_detail(
             last_paid_invoice.paid_at if last_paid_invoice is not None else None
         )
 
+    serialized_invoices = [_serialize_invoice(inv, price_conflict=price_conflict) for inv in invoices]
+    latest_inv = invoices[0] if invoices else None
+    latest_inv_serialized = serialized_invoices[0] if serialized_invoices else None
+
+    operational_states: list[dict[str, str]] = []
+    if terms is not None:
+        operational_states.append({"key": "contract", "label": "Contrato aceito", "tone": "emerald"})
+    else:
+        operational_states.append({"key": "contract", "label": "Aguardando contrato", "tone": "amber"})
+
+    if sub is not None and str(sub.provider or "").lower() == "asaas":
+        if sub.provider_customer_id:
+            operational_states.append({"key": "asaas", "label": "Asaas vinculado", "tone": "emerald"})
+        else:
+            operational_states.append({"key": "asaas", "label": "Sincronização Asaas pendente", "tone": "amber"})
+
+    if sub is not None:
+        sub_st = str(sub.status or "").lower()
+        t_end = utc(sub.trial_ends_at)
+        if sub_st == "onboarding" and sub.trial_started_at is None:
+            operational_states.append({"key": "trial", "label": "Em preparação", "tone": "neutral"})
+        elif sub_st == "trialing" and (t_end is None or now < t_end):
+            operational_states.append({"key": "trial", "label": "Em período gratuito", "tone": "emerald"})
+        elif t_end is not None and now >= t_end:
+            operational_states.append({"key": "trial", "label": "Trial encerrado", "tone": "neutral"})
+
+    if latest_inv_serialized is not None:
+        op_st = str(latest_inv_serialized.get("operatorStatus") or "")
+        if op_st == "divergência":
+            operational_states.append({"key": "finance", "label": "Divergência financeira", "tone": "rose"})
+        elif op_st == "estorno em andamento":
+            operational_states.append({"key": "finance", "label": "Estorno em andamento", "tone": "amber"})
+        elif op_st == "pago":
+            operational_states.append({"key": "finance", "label": "Mensalidade paga", "tone": "emerald"})
+        elif op_st == "pendente":
+            operational_states.append({"key": "finance", "label": "Mensalidade pendente", "tone": "amber"})
+
+    restricted_now = bool(summary and not summary.get("new_sales_allowed", True))
+    grace_dt = utc(getattr(sub, "grace_until", None)) if sub is not None else None
+    has_unpaid_past_due = bool(
+        sub is not None
+        and (
+            str(sub.status or "").lower() == "past_due"
+            or (latest_inv is not None and latest_inv.status == "open")
+        )
+    )
+    admin_release_banner: str | None = None
+    if has_unpaid_past_due and not restricted_now:
+        if grace_dt is not None and grace_dt > now:
+            ddmm = grace_dt.astimezone(FORTALEZA_TZ).strftime("%d/%m")
+            admin_release_banner = f"Operação liberada administrativamente até {ddmm} — mensalidade continua pendente."
+            operational_states.append({"key": "operation", "label": "Operação liberada administrativamente", "tone": "amber"})
+        elif sub is not None and not bool(getattr(sub, "delinquency_block_enabled", True)):
+            admin_release_banner = "Operação liberada administrativamente (restrição desativada) — mensalidade continua pendente."
+            operational_states.append({"key": "operation", "label": "Operação liberada administrativamente", "tone": "amber"})
+    elif restricted_now:
+        operational_states.append({"key": "operation", "label": "Operação restringida", "tone": "rose"})
+
+    next_action = (
+        latest_inv_serialized["operatorNextStep"]
+        if latest_inv_serialized and latest_inv_serialized.get("operatorNextStep")
+        else (
+            "Enviar/aguardar aceite contratual do proprietário."
+            if terms is None
+            else "Acompanhar próximo vencimento."
+        )
+    )
+
     return {
         "timezone": "America/Fortaleza",
         "restaurant": snapshot["restaurant"],
@@ -349,6 +429,9 @@ def get_restaurant_subscription_detail(
         "pricingBreakdown": pricing_breakdown,
         "origin": "landing" if terms is not None else "administrativa",
         "priceConflict": price_conflict,
+        "operationalStates": operational_states,
+        "nextAction": next_action,
+        "adminReleaseBanner": admin_release_banner,
         "subscription": snapshot["subscription"],
         "billingSummary": summary,
         "workerReadiness": {
@@ -356,7 +439,7 @@ def get_restaurant_subscription_detail(
             "reason": worker_reason,
             "meta": safe_worker_meta,
         },
-        "invoices": [_serialize_invoice(inv) for inv in invoices],
+        "invoices": serialized_invoices,
         "auditLogs": [
             {
                 "id": row.id,
@@ -822,6 +905,37 @@ def preview_or_apply_subscription_config(
             after_data=after_preview,
         )
     )
+    if getattr(rest, "account_type", "real") == "real" and target_status in {"onboarding", "trialing", "active", "past_due"}:
+        from ..contract_models import RestaurantContractAcceptance
+        from .signup_notifications import enqueue_contract_offer, is_deliverable_contract_email
+
+        has_contract = (
+            db.query(RestaurantContractAcceptance.id)
+            .filter(RestaurantContractAcceptance.restaurante_id == restaurant_id)
+            .first()
+            is not None
+        )
+        if not has_contract:
+            admin_user = (
+                db.query(Usuario)
+                .filter(Usuario.restaurante_id == restaurant_id, Usuario.cargo == "admin", Usuario.status == "ativo")
+                .order_by(Usuario.id.asc())
+                .first()
+            )
+            offer_email = (getattr(sub, "payer_email", None) or getattr(admin_user, "email", None) or "").strip()
+            if is_deliverable_contract_email(offer_email):
+                enqueue_contract_offer(
+                    db,
+                    tenant_id=restaurant_id,
+                    restaurant_name=rest.nome,
+                    representative_name=(getattr(sub, "payer_name", None) or getattr(admin_user, "nome", None) or "Responsável"),
+                    email=offer_email,
+                    plan_label="KÔMA Founders" if is_founder else f"Kôma {plan_code.title()}",
+                    amount_label=f"R$ {after_preview.get('expectedAmount')}" if after_preview.get("expectedAmount") else "",
+                    billing_cycle="anual" if cycle == "annual" else "mensal",
+                    has_password=bool(admin_user and admin_user.senha_hash),
+                    activation_token=getattr(admin_user, "token_convite", None) if admin_user else None,
+                )
     db.commit()
 
     return {
@@ -840,6 +954,7 @@ def emit_restaurant_eligible_invoice(
     actor: str,
     reason: str,
     force_early: bool = False,
+    allow_reissue: bool = False,
     now: dt.datetime | None = None,
     asaas_service: SaasAsaasService | None = None,
 ) -> dict[str, Any]:
@@ -910,7 +1025,7 @@ def emit_restaurant_eligible_invoice(
         payer_cpf_cnpj=tax_id,
         billing_type=billing_type,
         allow_early=force_early or (emission_at is not None and now >= emission_at),
-        allow_reissue=False,
+        allow_reissue=allow_reissue,
         now=now,
         asaas_service=asaas_service,
     )
@@ -980,7 +1095,7 @@ def cancel_unpaid_restaurant_invoice(
                     409,
                     "Cobrança já confirmada/recebida no Asaas; execute conciliação em vez de cancelar.",
                 )
-            if remote_status != "DELETED":
+            if remote_status != "DELETED" and not bool(remote.get("deleted")):
                 try:
                     asaas.cancel_payment(pid)
                 except SaasAsaasError as exc:
@@ -1478,7 +1593,7 @@ def sync_subscription_with_asaas(
 
     try:
         customer = asaas.ensure_customer(
-            external_reference=f"koma-tenant-{restaurant_id}",
+            tenant_id=restaurant_id,
             name=payer_name,
             email=payer_email,
             cpf_cnpj=tax_id,
@@ -1486,7 +1601,7 @@ def sync_subscription_with_asaas(
     except SaasAsaasError as exc:
         raise HTTPException(502, f"Falha ao sincronizar cliente no Asaas: {exc}") from exc
 
-    customer_id = str(customer.get("id") or "").strip()
+    customer_id = str(getattr(customer, "customer_id", "") or "").strip()
     if not customer_id:
         raise HTTPException(502, "Asaas não retornou o identificador do cliente.")
     sub.provider_customer_id = customer_id

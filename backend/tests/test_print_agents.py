@@ -28,6 +28,22 @@ engine = create_engine(
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
+def test_uncertain_transport_failure_is_terminal_without_consuming_retry_budget():
+    with TestingSessionLocal() as db:
+        agent = db.query(PrintAgentToken).filter_by(id="a1").one()
+        job = db.query(PrintJob).filter_by(id="job-1001").one()
+        job.status = "claimed"
+        job.agent_id = agent.agent_id
+        job.attempts = 0
+        db.commit()
+        result = print_agents_route.fail_job(
+            job.id, print_agents_route.FailJobRequest(error="Conferir papel", failure_kind="transport_uncertain"),
+            BackgroundTasks(), agent, db,
+        )
+        assert result["status"] == "failed"
+        assert result["attempts"] == 1
+
+
 @pytest.mark.parametrize("action", ["complete", "complete-batch", "fail", "retryable-fail"])
 def test_print_ack_releases_request_connection_before_background_tasks(action):
     with TestingSessionLocal() as db:

@@ -15,7 +15,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import or_, text
+from sqlalchemy import event, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -50,6 +50,120 @@ _MONEY_QUANTUM = Decimal("0.01")
 _TERMINAL_ASAAS_STATUSES = {"DELETED", "REFUNDED", "CHARGEBACK_REQUESTED"}
 _CONFIRMED_ASAAS_STATUSES = {"CONFIRMED", "RECEIVED", "RECEIVED_IN_CASH"}
 _ACTIVE_ASAAS_STATUSES = {"PENDING", "OVERDUE", "AWAITING_RISK_ANALYSIS", "DUNNING_REQUESTED"}
+
+
+def _is_payment_deleted(payment: dict[str, Any] | None) -> bool:
+    if not isinstance(payment, dict):
+        return False
+    return bool(payment.get("deleted")) or str(payment.get("status") or "").upper() == "DELETED"
+
+
+def _get_payment_conflict(invoice: DirectPixFeeInvoice) -> dict[str, Any] | None:
+    payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+    conflict = payload.get("asaas_conflict")
+    return conflict if isinstance(conflict, dict) and conflict.get("reason") else None
+
+
+def derive_invoice_operator_state(
+    invoice: DirectPixFeeInvoice,
+    *,
+    price_conflict: str | None = None,
+    has_disputed_webhook: bool = False,
+) -> dict[str, Any]:
+    """Deriva estado legível (pendente, pago, estorno em andamento, divergência) e próximo passo."""
+    payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+    conflict = _get_payment_conflict(invoice)
+    refund_state_raw = payload.get("asaas_refund_state") if isinstance(payload.get("asaas_refund_state"), dict) else {}
+    refund_status = str(refund_state_raw.get("status") or "").strip().lower()
+    if not refund_status:
+        if invoice.status == "refunded":
+            refund_status = "refunded"
+        elif _money(payload.get("asaas_settled_partial_refund_total")) is not None:
+            refund_status = "partial"
+        else:
+            refund_status = "none"
+
+    refunded_total = refund_state_raw.get("refundedTotal") or payload.get("asaas_settled_partial_refund_total")
+    inv_status = str(invoice.status or "open").strip().lower()
+
+    if conflict is not None or price_conflict or has_disputed_webhook or refund_status == "denied":
+        if conflict is not None:
+            next_step = (
+                "Conflito de cobrança: uma cobrança anterior foi restaurada após substituição. "
+                "Revise no Super Admin antes de reemitir."
+            )
+            reason = str(conflict.get("reason") or "payment_conflict")
+        elif price_conflict:
+            next_step = "Divergência de valor contratual/Founders. Revise no Super Admin antes de cobrar."
+            reason = "price_conflict"
+        elif refund_status == "denied":
+            next_step = "Estorno recusado pelo provedor. Verifique o extrato e a cobrança no Super Admin."
+            reason = "refund_denied"
+        else:
+            next_step = "Divergência detectada na conciliação do webhook. Revise os eventos no Super Admin."
+            reason = "webhook_disputed"
+        return {
+            "operatorStatus": "divergência",
+            "operatorNextStep": next_step,
+            "refundState": refund_status,
+            "hasConflict": True,
+            "conflictReason": reason,
+            "refundedTotal": str(refunded_total) if refunded_total is not None else None,
+        }
+
+    if refund_status == "in_progress":
+        return {
+            "operatorStatus": "estorno em andamento",
+            "operatorNextStep": "Estorno em processamento no Asaas. Aguarde a confirmação final sem alterar o acesso.",
+            "refundState": "in_progress",
+            "hasConflict": False,
+            "conflictReason": None,
+            "refundedTotal": str(refunded_total) if refunded_total is not None else None,
+        }
+
+    if inv_status == "refunded":
+        return {
+            "operatorStatus": "estornada",
+            "operatorNextStep": "Estorno integral concluído e conciliado.",
+            "refundState": "refunded",
+            "hasConflict": False,
+            "conflictReason": None,
+            "refundedTotal": str(refunded_total) if refunded_total is not None else None,
+        }
+
+    if inv_status == "paid":
+        next_step = (
+            f"Cobrança liquidada com estorno parcial conciliado (R$ {refunded_total})."
+            if refund_status == "partial" and refunded_total
+            else "Cobrança liquidada e conciliada."
+        )
+        return {
+            "operatorStatus": "pago",
+            "operatorNextStep": next_step,
+            "refundState": refund_status,
+            "hasConflict": False,
+            "conflictReason": None,
+            "refundedTotal": str(refunded_total) if refunded_total is not None else None,
+        }
+
+    if inv_status == "canceled":
+        return {
+            "operatorStatus": "cancelada",
+            "operatorNextStep": "Cobrança cancelada/removida no provedor. Reemita se a competência ainda for devida.",
+            "refundState": refund_status,
+            "hasConflict": False,
+            "conflictReason": None,
+            "refundedTotal": str(refunded_total) if refunded_total is not None else None,
+        }
+
+    return {
+        "operatorStatus": "pendente",
+        "operatorNextStep": "Aguardando pagamento ou confirmação do Asaas. Use 'Verificar confirmação' se já foi pago.",
+        "refundState": refund_status,
+        "hasConflict": False,
+        "conflictReason": None,
+        "refundedTotal": str(refunded_total) if refunded_total is not None else None,
+    }
 
 _TENANT_CHARGE_LOCKS_GUARD = threading.Lock()
 _TENANT_CHARGE_LOCKS: dict[int, threading.RLock] = {}
@@ -611,6 +725,11 @@ def _ensure_asaas_invoice_charge_locked(
 
     if invoice.status == "refunded":
         raise HTTPException(409, "Ciclo estornado no Asaas; reemissão exige revisão administrativa.")
+    if _get_payment_conflict(invoice) is not None:
+        raise HTTPException(
+            409,
+            "Conflito de cobrança detectado para esta competência (cobrança anterior restaurada após substituição). Revise antes de emitir novamente.",
+        )
 
     _check_no_active_mp_conflict(db, subscription=subscription, invoice=invoice)
     if invoice.provider == "manual_pix" or str(invoice.provider_payment_id or "").startswith("manual-"):
@@ -647,9 +766,10 @@ def _ensure_asaas_invoice_charge_locked(
 
     if existing_payment is not None:
         ext_status = str(existing_payment.get("status") or "").upper()
+        ext_deleted = _is_payment_deleted(existing_payment)
         if ext_status in {"REFUNDED", "CHARGEBACK_REQUESTED"}:
             raise HTTPException(409, "Cobrança anterior estornada ou contestada; revise antes de reemitir.")
-        if ext_status in _CONFIRMED_ASAAS_STATUSES:
+        if not ext_deleted and ext_status in _CONFIRMED_ASAAS_STATUSES:
             _apply_asaas_settlement(
                 db,
                 invoice=invoice,
@@ -658,6 +778,13 @@ def _ensure_asaas_invoice_charge_locked(
                 event_type="PAYMENT_CONFIRMED" if ext_status == "CONFIRMED" else "PAYMENT_RECEIVED",
                 asaas=asaas,
             )
+            notify_saas_billing_realtime(
+                restaurant_id,
+                event_type="invoice_settled",
+                invoice_id=str(invoice.id),
+                status=str(invoice.status),
+                db=db,
+            )
             db.commit()
             return _charge_response_payload(
                 invoice=invoice,
@@ -665,7 +792,7 @@ def _ensure_asaas_invoice_charge_locked(
                 plan_label=resolved_price.plan_label,
                 is_founder=resolved_price.is_founder,
             )
-        if ext_status in _ACTIVE_ASAAS_STATUSES:
+        if not ext_deleted and ext_status in _ACTIVE_ASAAS_STATUSES:
             invoice.provider_payment_id = str(existing_payment["id"])
             invoice.provider_customer_id = str(existing_payment.get("customer") or invoice.provider_customer_id or "") or None
             invoice.hosted_invoice_url = str(existing_payment.get("invoiceUrl") or invoice.hosted_invoice_url or "") or None
@@ -684,17 +811,36 @@ def _ensure_asaas_invoice_charge_locked(
                 pix_qr=pix_qr,
             )
             invoice.payment_payload = response
+            notify_saas_billing_realtime(
+                restaurant_id,
+                event_type="invoice_emitted",
+                invoice_id=str(invoice.id),
+                status=str(invoice.status),
+                db=db,
+            )
             db.commit()
             return response
         if not allow_reissue:
             raise HTTPException(409, "Cobrança anterior exige revisão antes da reemissão automática.")
-        if ext_status in _TERMINAL_ASAAS_STATUSES and invoice.provider_payment_id:
-            invoice.previous_payment_ids = [*(invoice.previous_payment_ids or []), invoice.provider_payment_id]
+        if (ext_deleted or ext_status in _TERMINAL_ASAAS_STATUSES) and invoice.provider_payment_id:
+            prev_ids = list(invoice.previous_payment_ids or [])
+            if invoice.provider_payment_id not in prev_ids:
+                prev_ids.append(invoice.provider_payment_id)
+            invoice.previous_payment_ids = prev_ids
             invoice.payment_attempt = (invoice.payment_attempt or 0) + 1
             invoice.provider_payment_id = None
             invoice.provider_status = None
             invoice.payment_payload = None
+            if invoice.status == "canceled":
+                invoice.status = "open"
             db.flush()
+    elif invoice.status == "canceled":
+        if not allow_reissue:
+            raise HTTPException(409, "Cobrança anterior cancelada; revise antes da reemissão.")
+        invoice.status = "open"
+        invoice.provider_status = None
+        invoice.payment_payload = None
+        db.flush()
 
     customer_id = (
         invoice.provider_customer_id
@@ -769,6 +915,13 @@ def _ensure_asaas_invoice_charge_locked(
     if subscription.provider == "asaas" and not subscription.provider_customer_id:
         subscription.provider_customer_id = customer_id
     subscription.updated_at = now
+    notify_saas_billing_realtime(
+        restaurant_id,
+        event_type="invoice_reissued" if allow_reissue and (invoice.payment_attempt or 0) > 0 else "invoice_emitted",
+        invoice_id=str(invoice.id),
+        status=str(invoice.status),
+        db=db,
+    )
     db.commit()
     return response_payload
 
@@ -849,7 +1002,16 @@ def _record_partial_asaas_refund(db: Session, invoice: DirectPixFeeInvoice, paym
         return "no_new_completed_partial_refund"
 
     payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
-    invoice.payment_payload = {**payload, "asaas_settled_partial_refund_total": str(total)}
+    invoice.payment_payload = {
+        **payload,
+        "asaas_settled_partial_refund_total": str(total),
+        "asaas_refund_state": {
+            "status": "partial",
+            "eventType": "PAYMENT_PARTIALLY_REFUNDED",
+            "refundedTotal": str(total),
+            "updatedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+        },
+    }
     db.add(
         SuperAdminAuditLog(
             restaurante_id=invoice.restaurante_id,
@@ -948,6 +1110,14 @@ def _record_full_asaas_refund(
         return False
     invoice.status = "refunded"
     invoice.provider_status = "REFUNDED"
+    payload = dict(invoice.payment_payload) if isinstance(invoice.payment_payload, dict) else {}
+    payload["asaas_refund_state"] = {
+        "status": "refunded",
+        "eventType": "PAYMENT_REFUNDED",
+        "refundedTotal": str(gross),
+        "updatedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+    }
+    invoice.payment_payload = payload
     db.add(
         SuperAdminAuditLog(
             restaurante_id=invoice.restaurante_id,
@@ -972,6 +1142,112 @@ def _record_full_asaas_refund(
         )
     )
     return True
+
+
+_SAAS_BILLING_SA_AFTER_COMMIT_KEY = "saas_billing_super_admin_after_commit"
+_SAAS_BILLING_SA_SAVEPOINTS_KEY = "saas_billing_super_admin_savepoints"
+
+
+@event.listens_for(Session, "after_commit")
+def _flush_saas_billing_super_admin_after_commit(session: Session) -> None:
+    if session.in_nested_transaction():
+        return
+    pending = session.info.pop(_SAAS_BILLING_SA_AFTER_COMMIT_KEY, [])
+    if not pending:
+        return
+    try:
+        from ..websocket_manager import manager
+
+        for scope, reason in pending:
+            manager.broadcast_super_admin_sync(scope, reason=reason)
+    except Exception as exc:  # pragma: no cover - defensive realtime notification
+        logger.warning("SaaS billing super admin after-commit notify skipped: %s", type(exc).__name__)
+
+
+@event.listens_for(Session, "after_transaction_create")
+def _snapshot_saas_billing_super_admin_savepoint(session: Session, transaction) -> None:
+    if transaction.nested:
+        session.info.setdefault(_SAAS_BILLING_SA_SAVEPOINTS_KEY, {})[transaction] = list(
+            session.info.get(_SAAS_BILLING_SA_AFTER_COMMIT_KEY, [])
+        )
+
+
+@event.listens_for(Session, "after_rollback")
+def _discard_saas_billing_super_admin_on_rollback(session: Session) -> None:
+    nested = session.get_nested_transaction()
+    snapshots = session.info.get(_SAAS_BILLING_SA_SAVEPOINTS_KEY, {})
+    if nested in snapshots:
+        session.info[_SAAS_BILLING_SA_AFTER_COMMIT_KEY] = list(snapshots[nested])
+        return
+    session.info.pop(_SAAS_BILLING_SA_AFTER_COMMIT_KEY, None)
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _clean_saas_billing_super_admin_notifications(session: Session, transaction) -> None:
+    session.info.get(_SAAS_BILLING_SA_SAVEPOINTS_KEY, {}).pop(transaction, None)
+    if transaction.parent is None:
+        session.info.pop(_SAAS_BILLING_SA_AFTER_COMMIT_KEY, None)
+        session.info.pop(_SAAS_BILLING_SA_SAVEPOINTS_KEY, None)
+
+
+def _build_billing_realtime_payload(
+    *,
+    event_type: str,
+    invoice_id: str | None = None,
+    status: str | None = None,
+) -> dict[str, Any]:
+    """Monta payload mínimo e sanitizado (zero PII, CPF/CNPJ, e-mail ou QR Code)."""
+    safe_event_type = str(event_type or "billing_updated").strip()[:64]
+    safe_invoice_id = str(invoice_id).strip()[:64] if invoice_id else None
+    safe_status = str(status).strip()[:32] if status else None
+    return {
+        "event": "billing_updated",
+        "event_type": safe_event_type,
+        "invoice_id": safe_invoice_id,
+        "status": safe_status,
+    }
+
+
+def notify_saas_billing_realtime(
+    restaurant_id: int | None,
+    *,
+    event_type: str,
+    invoice_id: str | None = None,
+    status: str | None = None,
+    db: Session | None = None,
+) -> None:
+    """Agenda/dispara broadcast WebSocket para painel operacional e KÔMA Central.
+
+    Quando `db` é informado, enfileira via `manager.queue_committed_broadcast` e
+    hook `after_commit` (garantindo ZERO broadcast se ocorrer rollback).
+    Sem `db`, mantém fallback síncrono imediato via `broadcast_sync`.
+    """
+    try:
+        from ..websocket_manager import manager
+
+        valid_tenant = (
+            isinstance(restaurant_id, int)
+            and not isinstance(restaurant_id, bool)
+            and restaurant_id > 0
+        )
+        payload = _build_billing_realtime_payload(
+            event_type=event_type,
+            invoice_id=invoice_id,
+            status=status,
+        )
+        sa_reason = f"billing:{payload['event_type']}:{int(restaurant_id) if valid_tenant else 0}"
+
+        if db is not None and hasattr(db, "info"):
+            if valid_tenant:
+                manager.queue_committed_broadcast(db, payload, int(restaurant_id))
+            db.info.setdefault(_SAAS_BILLING_SA_AFTER_COMMIT_KEY, []).append(("billing", sa_reason))
+            return
+
+        if valid_tenant:
+            manager.broadcast_sync(payload, int(restaurant_id))
+        manager.broadcast_super_admin_sync("billing", reason=sa_reason)
+    except Exception as exc:  # pragma: no cover - defensive realtime notification
+        logger.warning("SaaS billing realtime notify skipped: %s", type(exc).__name__)
 
 
 def reconcile_asaas_invoice_status(
@@ -1034,17 +1310,57 @@ def reconcile_asaas_invoice_status(
         raise HTTPException(502, f"Falha ao consultar cobrança no Asaas: {exc}") from exc
 
     verified_status = str(verified.get("status") or "").upper()
-    if verified_status not in _CONFIRMED_ASAAS_STATUSES:
+    verified_deleted = _is_payment_deleted(verified)
+    if verified_status not in _CONFIRMED_ASAAS_STATUSES and not verified_deleted:
         _validate_asaas_invoice_charge(invoice, subscription, asaas.normalize_payment(verified))
     if verified_status == "REFUNDED":
         changed = _record_full_asaas_refund(db, invoice, subscription, verified)
         if changed is None:
             raise HTTPException(409, "Detalhamento do estorno Asaas diverge do total da fatura.")
+        if changed:
+            notify_saas_billing_realtime(
+                int(invoice.restaurante_id),
+                event_type="invoice_refunded",
+                invoice_id=str(invoice.id),
+                status=str(invoice.status),
+                db=db,
+            )
         db.commit()
         return {"status": "refunded", "invoiceId": invoice.id, "providerStatus": verified_status, "reconciled": changed}
 
     if invoice.status == "refunded":
         return terminal_refund
+
+    if verified_deleted:
+        if invoice.status == "paid":
+            return {
+                "status": "approved",
+                "invoiceId": invoice.id,
+                "reconciled": False,
+                "paidAt": invoice.paid_at.isoformat() if invoice.paid_at else None,
+                "paidUntil": utc(subscription.current_period_end).isoformat() if subscription.current_period_end else None,
+                "hostedInvoiceUrl": invoice.hosted_invoice_url,
+            }
+        reconciled = invoice.status != "canceled" or invoice.provider_status != "DELETED"
+        if invoice.provider == "asaas":
+            invoice.provider_status = "DELETED"
+            invoice.status = "canceled"
+            if reconciled:
+                notify_saas_billing_realtime(
+                    int(invoice.restaurante_id),
+                    event_type="invoice_canceled",
+                    invoice_id=str(invoice.id),
+                    status=str(invoice.status),
+                    db=db,
+                )
+                db.commit()
+        return {
+            "status": "canceled",
+            "invoiceId": invoice.id,
+            "providerStatus": "DELETED",
+            "reconciled": reconciled,
+            "hostedInvoiceUrl": invoice.hosted_invoice_url,
+        }
 
     if verified_status in _CONFIRMED_ASAAS_STATUSES:
         settled = _apply_asaas_settlement(
@@ -1058,6 +1374,14 @@ def reconcile_asaas_invoice_status(
         if verified.get("refunds"):
             reason = _record_partial_asaas_refund(db, invoice, verified)
             settled = settled or reason == "payment_partially_refunded"
+        if settled:
+            notify_saas_billing_realtime(
+                int(invoice.restaurante_id),
+                event_type="invoice_settled",
+                invoice_id=str(invoice.id),
+                status=str(invoice.status),
+                db=db,
+            )
         db.commit()
         return {
             "status": "approved",
@@ -1073,6 +1397,13 @@ def reconcile_asaas_invoice_status(
     if refresh_settled and invoice.status == "paid" and verified.get("refunds"):
         reason = _record_partial_asaas_refund(db, invoice, verified)
         if reason == "payment_partially_refunded":
+            notify_saas_billing_realtime(
+                int(invoice.restaurante_id),
+                event_type="invoice_partially_refunded",
+                invoice_id=str(invoice.id),
+                status=str(invoice.status),
+                db=db,
+            )
             db.commit()
             return {
                 "status": "approved", "invoiceId": invoice.id,
@@ -1083,6 +1414,13 @@ def reconcile_asaas_invoice_status(
     if invoice.status != "paid" and invoice.provider == "asaas":
         if invoice.provider_status != verified_status:
             invoice.provider_status = verified_status
+            notify_saas_billing_realtime(
+                int(invoice.restaurante_id),
+                event_type="invoice_overdue" if verified_status == "OVERDUE" else "invoice_status_updated",
+                invoice_id=str(invoice.id),
+                status=verified_status.lower(),
+                db=db,
+            )
             db.commit()
     return {
         "status": "overdue" if verified_status == "OVERDUE" else "pending",
@@ -1156,6 +1494,17 @@ def reconcile_asaas_payment_event(
         if invoice_id is not None:
             inbox.invoice_id = invoice_id
         inbox.processed_at = dt.datetime.now(dt.timezone.utc)
+        if restaurant_id is not None and (
+            status_val in {"processed", "disputed"}
+            or clean_event_type in {"PAYMENT_REFUND_IN_PROGRESS", "PAYMENT_REFUND_DENIED"}
+        ):
+            notify_saas_billing_realtime(
+                int(restaurant_id),
+                event_type=clean_event_type,
+                invoice_id=str(invoice_id) if invoice_id is not None else None,
+                status=status_val,
+                db=db,
+            )
         db.commit()
 
     if not payment_id:
@@ -1269,6 +1618,38 @@ def reconcile_asaas_payment_event(
             return {"status": "received", "reconciled": False, "reason": "invoice_or_subscription_not_found"}
 
         if invoice.provider_payment_id and str(invoice.provider_payment_id) != payment_id:
+            prev_ids = [str(item) for item in (invoice.previous_payment_ids or []) if item]
+            if (
+                payment_id in prev_ids
+                and clean_event_type in {"PAYMENT_RESTORED", "PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"}
+                and not _is_payment_deleted(verified)
+            ):
+                payload = dict(invoice.payment_payload) if isinstance(invoice.payment_payload, dict) else {}
+                conflict_info = {
+                    "reason": "restored_superseded_payment",
+                    "conflicting_payment_id": payment_id,
+                    "active_payment_id": invoice.provider_payment_id,
+                    "event_type": clean_event_type,
+                    "provider_status": str(verified.get("status") or "").upper(),
+                    "detected_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                }
+                payload["asaas_conflict"] = conflict_info
+                invoice.payment_payload = payload
+                db.add(
+                    SuperAdminAuditLog(
+                        restaurante_id=restaurant_id,
+                        actor="gateway:asaas",
+                        action="SAAS_ASAAS_PAYMENT_CONFLICT",
+                        reason=(
+                            f"Cobrança anterior {payment_id} restaurada/movimentada após emissão substituta "
+                            f"{invoice.provider_payment_id}; novas emissões bloqueadas para a competência {invoice.period}."
+                        ),
+                        before_data={"invoice_id": invoice.id, "active_payment_id": invoice.provider_payment_id},
+                        after_data=conflict_info,
+                    )
+                )
+                _finish_event("disputed", "restored_superseded_payment", restaurant_id=restaurant_id, invoice_id=invoice.id)
+                return {"status": "received", "reconciled": False, "reason": "restored_superseded_payment", "conflict": True}
             _finish_event("ignored", "stale_payment_id", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": False, "reason": "stale_payment_id"}
 
@@ -1295,7 +1676,12 @@ def reconcile_asaas_payment_event(
 
         verified_status = str(verified.get("status") or "").upper()
         if invoice.status == "refunded" and clean_event_type in {
-            "PAYMENT_CONFIRMED", "PAYMENT_RECEIVED", "PAYMENT_OVERDUE", "PAYMENT_PARTIALLY_REFUNDED",
+            "PAYMENT_CONFIRMED",
+            "PAYMENT_RECEIVED",
+            "PAYMENT_OVERDUE",
+            "PAYMENT_PARTIALLY_REFUNDED",
+            "PAYMENT_REFUND_IN_PROGRESS",
+            "PAYMENT_REFUND_DENIED",
         }:
             _finish_event("ignored", "event_after_refund", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": False, "reason": "event_after_refund"}
@@ -1312,12 +1698,19 @@ def reconcile_asaas_payment_event(
             return {"status": "received", "reconciled": False, "reason": "superseded_status"}
 
         if clean_event_type in {"PAYMENT_REFUND_IN_PROGRESS", "PAYMENT_REFUND_DENIED"}:
-            # In-flight/failed refunds are recorded in the inbox, never posted as cash movements.
+            # In-flight/failed refunds are recorded in the inbox and non-financial metadata, never posted as cash movements.
+            payload = dict(invoice.payment_payload) if isinstance(invoice.payment_payload, dict) else {}
+            payload["asaas_refund_state"] = {
+                "status": "in_progress" if clean_event_type == "PAYMENT_REFUND_IN_PROGRESS" else "denied",
+                "eventType": clean_event_type,
+                "updatedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+            }
+            invoice.payment_payload = payload
             reason = clean_event_type.lower()
             _finish_event("ignored", reason, restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": False, "reason": reason}
 
-        if invoice.status != "refunded" and clean_event_type != "PAYMENT_REFUNDED":
+        if invoice.status not in {"refunded", "canceled"} and clean_event_type not in {"PAYMENT_REFUNDED", "PAYMENT_DELETED"}:
             invoice.provider_status = verified_status
             if verified.get("invoiceUrl"):
                 invoice.hosted_invoice_url = str(verified["invoiceUrl"])
@@ -1363,6 +1756,64 @@ def reconcile_asaas_payment_event(
                 inbox_status = "disputed"
             _finish_event(inbox_status, reason, restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": reconciled, "reason": reason, "event": clean_event_type}
+
+        if clean_event_type == "PAYMENT_DELETED":
+            if not _is_payment_deleted(verified):
+                _finish_event("ignored", "superseded_status", restaurant_id=restaurant_id, invoice_id=invoice.id)
+                return {"status": "received", "reconciled": False, "reason": "superseded_status"}
+            if invoice.status in {"paid", "refunded"}:
+                _finish_event("ignored", "deleted_after_settled", restaurant_id=restaurant_id, invoice_id=invoice.id)
+                return {"status": "received", "reconciled": False, "reason": "deleted_after_settled"}
+            was_canceled = invoice.status == "canceled"
+            invoice.provider_status = "DELETED"
+            invoice.status = "canceled"
+            if not was_canceled:
+                db.add(
+                    SuperAdminAuditLog(
+                        restaurante_id=restaurant_id,
+                        actor="gateway:asaas",
+                        action="SAAS_ASAAS_PAYMENT_DELETED",
+                        reason=f"Cobrança {payment_id} removida/cancelada no Asaas via webhook PAYMENT_DELETED",
+                        before_data={"invoice_id": invoice.id, "status": "open"},
+                        after_data={
+                            "invoice_id": invoice.id,
+                            "provider_payment_id": payment_id,
+                            "provider_status": "DELETED",
+                            "status": "canceled",
+                        },
+                    )
+                )
+            _finish_event("processed", "payment_deleted", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": True, "event": clean_event_type}
+
+        if clean_event_type == "PAYMENT_RESTORED":
+            if _is_payment_deleted(verified) or verified_status not in (_ACTIVE_ASAAS_STATUSES | _CONFIRMED_ASAAS_STATUSES):
+                _finish_event("ignored", "superseded_status", restaurant_id=restaurant_id, invoice_id=invoice.id)
+                return {"status": "received", "reconciled": False, "reason": "superseded_status"}
+            if invoice.status in {"paid", "refunded"}:
+                _finish_event("ignored", "restored_after_settled", restaurant_id=restaurant_id, invoice_id=invoice.id)
+                return {"status": "received", "reconciled": False, "reason": "restored_after_settled"}
+            was_canceled = invoice.status == "canceled"
+            invoice.provider_status = verified_status
+            invoice.status = "open"
+            if was_canceled:
+                db.add(
+                    SuperAdminAuditLog(
+                        restaurante_id=restaurant_id,
+                        actor="gateway:asaas",
+                        action="SAAS_ASAAS_PAYMENT_RESTORED",
+                        reason=f"Cobrança {payment_id} restaurada no Asaas via webhook PAYMENT_RESTORED (competência {invoice.period})",
+                        before_data={"invoice_id": invoice.id, "status": "canceled"},
+                        after_data={
+                            "invoice_id": invoice.id,
+                            "provider_payment_id": payment_id,
+                            "provider_status": verified_status,
+                            "status": "open",
+                        },
+                    )
+                )
+            _finish_event("processed", "payment_restored", restaurant_id=restaurant_id, invoice_id=invoice.id)
+            return {"status": "received", "reconciled": True, "event": clean_event_type}
 
         if "CHARGEBACK" in clean_event_type:
             db.add(
@@ -1474,6 +1925,12 @@ def migrate_tenant_to_asaas(
             before_data=before,
             after_data=after,
         )
+    )
+    notify_saas_billing_realtime(
+        restaurant_id,
+        event_type="provider_migrated_asaas",
+        status=str(subscription.status),
+        db=db,
     )
     db.commit()
     return {
@@ -1961,6 +2418,13 @@ def reconcile_asaas_subscription_event(
         inbox.processing_status = status
         inbox.processing_reason = reason[:255]
         inbox.processed_at = dt.datetime.now(dt.timezone.utc)
+        if restaurant_id is not None and status == "processed":
+            notify_saas_billing_realtime(
+                int(restaurant_id),
+                event_type=clean_event_type,
+                status=status,
+                db=db,
+            )
         db.commit()
 
     verified: dict[str, Any] | None = None
@@ -2167,6 +2631,13 @@ def grant_temporary_operational_release(
                 "release_until": release_until.isoformat(),
             },
         )
+    )
+    notify_saas_billing_realtime(
+        restaurant_id,
+        event_type="temporary_release_granted",
+        invoice_id=str(invoice_id),
+        status=str(sub.status),
+        db=db,
     )
     db.commit()
     return {"granted": True, "releaseUntil": release_until.isoformat()}

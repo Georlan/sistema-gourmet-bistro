@@ -31,6 +31,12 @@ Não integrar com falhas relevantes abertas nem com validações necessárias pe
 
 `Main Push Safety Gate` roda a cada push em `main`: typecheck, testes unitários e build frontend; head Alembic único e smoke crítico backend. Esse workflow é uma verificação pós-merge, não a suíte backend completa.
 
+## Convergência de release e saúde da versão servida
+
+- **Production deploy convergence** roda em pushes da `main` e verifica a publicação do SHA do Cloudflare Pages pelo `/meta.json`. Exige o mesmo SHA completo na API somente se o diff de todo o push tocar `backend/`, correspondente à raiz e ao watch path `/backend/**` configurados no Railway. Se esse filtro mudar no Railway, atualize o detector no mesmo ciclo operacional. Um push só de docs/frontend não exige uma nova API.
+- O gate espera até 10 minutos pela convergência e depois roda o smoke completo. Reconfere uma única vez, após 15 segundos, apenas se um asset referenciado no HTML retornou 404. A segunda falha continua vermelha; contrato, CORS, MIME e ausência de fallback SPA indevido não têm exceção.
+- **Production smoke (non-destructive)** roda separadamente, por cron ou manual, sem exigir um SHA recém-publicado. Mede a saúde da versão servida. Ambos usam somente GET/OPTIONS e não implantam nem reexecutam deploy.
+
 Após deploy, confira o commit ativo na API e o deployment Railway. Execute `node scripts/production-smoke.mjs`; quando validar uma publicação específica, forneça `KOMA_EXPECTED_API_SHA` (40 caracteres) e `KOMA_EXPECTED_FRONTEND_SHA`. Um smoke verde sem conferir o SHA prova saúde da versão servida, não que a nova versão foi publicada.
 
 ## Eficiência sem regressão: contrato de mudança

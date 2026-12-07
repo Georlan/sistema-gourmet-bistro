@@ -1,3 +1,4 @@
+import { useActionDialog } from '../../shared/useActionDialog';
 import { lazy, Suspense } from 'react';
 import { Product } from '../../../types';
 import { ContagemEstoqueModal } from '../../estoque/ContagemEstoqueModal';
@@ -45,6 +46,7 @@ export default function CashierInventory({
   apiProdutos,
   isLoading,
 }: Props) {
+  const actionDialog = useActionDialog(authHeaders.Authorization);
   const {
     estoqueInsumos,
     notasEntrada,
@@ -115,7 +117,7 @@ export default function CashierInventory({
     setAjusteJustificativa,
     handleSaveInsumo,
     handleAjustarEstoque,
-  } = useCashierIngredientEditor({ apiBaseUrl, authHeaders, refreshInventory });
+  } = useCashierIngredientEditor({ apiBaseUrl, authHeaders, refreshInventory, showToast });
 
   const {
     showNewDistModal,
@@ -134,10 +136,11 @@ export default function CashierInventory({
     setDistFormLeadTime,
     handleSaveDistribuidor,
     handleDeleteDistribuidor,
-  } = useCashierSupplierEditor({ apiBaseUrl, authHeaders, refreshInventory });
+  } = useCashierSupplierEditor({ apiBaseUrl, authHeaders, refreshInventory, showToast, ask: actionDialog.ask });
 
   return (
     <>
+      {actionDialog.dialog}
       {activeTab === 'estoque' && activeSubTab === 'insumos' && (
         <div className="space-y-4">
           <OperationalBanner
@@ -386,6 +389,7 @@ export default function CashierInventory({
         </Suspense>
       )}
       <CashierIngredientDialogs
+        showToast={showToast}
         showNewInsumoModal={showNewInsumoModal}
         setShowNewInsumoModal={setShowNewInsumoModal}
         insumoFormNome={insumoFormNome}
@@ -405,6 +409,7 @@ export default function CashierInventory({
       />
 
       <CashierStockAdjustmentDialog
+        showToast={showToast}
         showAjusteInsumoModal={showAjusteInsumoModal}
         selectedInsumo={selectedInsumo}
         setShowAjusteInsumoModal={setShowAjusteInsumoModal}

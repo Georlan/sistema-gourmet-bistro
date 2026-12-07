@@ -1,3 +1,4 @@
+import { userMessage } from '../../shared/useActionDialog';
 import '../../shared/operationalWorkspace.css';
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 
@@ -632,7 +633,7 @@ export default function CashierCustomers({
         return true;
       } else {
         const err = await res.json();
-        showToast(err.detail || 'Falha ao atualizar cliente.', 'error');
+        showToast(userMessage(err.detail, 'Falha ao atualizar cliente.'), 'error');
       }
     } catch (e) {
       console.error(e);
@@ -668,7 +669,7 @@ export default function CashierCustomers({
         return true;
       } else {
         const err = await res.json();
-        showToast(err.detail || 'Erro ao cadastrar cliente.', 'error');
+        showToast(userMessage(err.detail, 'Erro ao cadastrar cliente.'), 'error');
       }
     } catch (e) {
       console.error(e);
@@ -1681,7 +1682,7 @@ export default function CashierCustomers({
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!crmFormNome.trim() || !crmFormTelefone.trim()) {
-                  alert('Preencha todos os campos!');
+                  showToast('Informe o nome e o telefone do cliente.', 'error');
                   return;
                 }
                 const newSaldo = hasLoyalty
@@ -1802,7 +1803,7 @@ export default function CashierCustomers({
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!newCrmNome.trim() || !newCrmTelefone.trim()) {
-                  alert('Preencha todos os campos!');
+                  showToast('Informe o nome e o telefone do cliente.', 'error');
                   return;
                 }
                 const created = await handleCreateClient(

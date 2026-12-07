@@ -1,0 +1,72 @@
+name: Production deploy convergence
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - '.github/workflows/production-deploy-gate.yml'
+      - '.github/workflows/production-smoke.yml'
+      - 'scripts/production-smoke.mjs'
+      - 'tests/production-deploy-gate.test.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy-convergence-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fixture:
+    name: Release gate synthetic tests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: node --test tests/production-deploy-gate.test.mjs
+
+  deploy:
+    name: Wait for expected release and verify production contract
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    env:
+      KOMA_FRONTEND_URL: ${{ vars.KOMA_PRODUCTION_FRONTEND_URL || 'https://app.komafood.com.br' }}
+      KOMA_API_URL: ${{ vars.KOMA_PRODUCTION_API_URL || 'https://sistema-gourmet-bistro-production.up.railway.app' }}
+      KOMA_FRONTEND_DEPLOY_WAIT_MS: '600000'
+      KOMA_EXPECTED_FRONTEND_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Determine whether Railway should deploy
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Mirrors the production service watchPaths (/backend/**), relative to the Git root.
+          # Compare the entire push, including multi-commit and squash pushes.
+          [[ "$BEFORE_SHA" =~ ^[a-f0-9]{40}$ && "$AFTER_SHA" =~ ^[a-f0-9]{40}$ ]]
+          git fetch --no-tags --depth=1 origin "$BEFORE_SHA"
+          if git diff --quiet --no-ext-diff "$BEFORE_SHA" "$AFTER_SHA" -- backend/; then
+            echo "Railway: no deploy expected for this push"
+          else
+            result=$?
+            if [ "$result" -ne 1 ]; then exit "$result"; fi
+            echo "KOMA_EXPECTED_API_SHA=$AFTER_SHA" >> "$GITHUB_ENV"
+            echo "Railway: deploy expected for $AFTER_SHA"
+          fi
+
+      - name: Verify releases and run strict smoke
+        run: node scripts/production-smoke.mjs --deploy-gate

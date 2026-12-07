@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, CreditCard, ShieldAlert } from 'lucide-react';
 import { authFetch } from '../../../utils/authRequest';
 
@@ -23,6 +23,7 @@ export type Billing = {
   recently_confirmed?: boolean;
   gateway_error?: boolean;
   delinquency_block_suppressed?: boolean;
+  contract_acceptance_pending?: boolean;
 };
 
 const dateLabel = (value?: string | null) =>
@@ -31,7 +32,7 @@ const dateLabel = (value?: string | null) =>
 const currencyLabel = (value?: string | null) => {
   if (!value) return '';
   const num = Number(value);
-  if (!Number.isFinite(num)) return '';
+  if (!Number.isFinite(num) || num <= 0) return '';
   return num.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 };
 
@@ -47,6 +48,9 @@ export function billingNoticeTitle(billing: Billing): string {
     return 'Falha temporária ao consultar o provedor de cobrança';
   }
   if (billing.status === 'restricted') {
+    if (billing.contract_acceptance_pending && billing.can_manage_billing !== false) {
+      return 'Regularize sua assinatura';
+    }
     return billing.can_manage_billing === false
       ? 'Novas vendas temporariamente restringidas'
       : 'Regularize a fatura para liberar novas vendas';
@@ -68,6 +72,9 @@ export function billingNoticeTitle(billing: Billing): string {
   }
   if (billing.payment_state === 'pending' && billing.invoice_id) {
     return 'Cobrança da assinatura aguardando pagamento';
+  }
+  if (billing.contract_acceptance_pending) {
+    return 'Seu contrato está disponível.';
   }
   return 'Sua fatura KÔMA está próxima do vencimento';
 }
@@ -92,6 +99,13 @@ export function billingNoticeDescription(billing: Billing): string {
   const planPrefix = billing.plan_label
     ? `${billing.plan_label}${billing.expected_amount ? ` — ${currencyLabel(billing.expected_amount)}` : ''}. `
     : '';
+
+  if (billing.contract_acceptance_pending && (billing.status === 'overdue' || billing.status === 'restricted')) {
+    return 'Seu período gratuito terminou. Revise e aceite o contrato para continuar.';
+  }
+  if (billing.contract_acceptance_pending && !['due_soon', 'overdue', 'restricted'].includes(billing.status)) {
+    return `${planPrefix}Revise suas condições comerciais e aceite para começar a operar.`;
+  }
 
   if (billing.last_trial_day && billing.status !== 'restricted') {
     return `${planPrefix}Consulte sua próxima cobrança em Meu Plano.`;
@@ -130,7 +144,8 @@ export function shouldRenderBillingNotice(billing: Billing | null): boolean {
       billing.gateway_error ||
       billing.payment_state === 'pending' ||
       billing.payment_state === 'processing' ||
-      (billing.payment_state === 'confirmed' && billing.recently_confirmed),
+      (billing.payment_state === 'confirmed' && billing.recently_confirmed) ||
+      billing.contract_acceptance_pending,
   );
 }
 
@@ -144,14 +159,25 @@ export function KomaBillingNotice({
   onOpenBilling: (consolidated: boolean) => void;
 }) {
   const [billing, setBilling] = useState<Billing | null>(null);
+  const requestSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++requestSeqRef.current;
+
     try {
       const response = await authFetch(`${apiBaseUrl}/payments/direct-pix/billing-status`, {
         headers: authHeaders,
+        signal: controller.signal,
       });
+      if (seq !== requestSeqRef.current || controller.signal.aborted) return;
       if (response.ok) {
-        setBilling(await response.json());
+        const data = (await response.json()) as Billing;
+        if (seq !== requestSeqRef.current || controller.signal.aborted) return;
+        setBilling(data);
       } else if (response.status >= 500) {
         setBilling(prev =>
           prev
@@ -160,7 +186,7 @@ export function KomaBillingNotice({
                 status: 'current',
                 open_total: null,
                 due_at: null,
-                new_sales_allowed: true,
+                new_sales_allowed: false,
                 invoice_id: null,
                 can_manage_billing: true,
                 gateway_error: true,
@@ -176,7 +202,7 @@ export function KomaBillingNotice({
   useEffect(() => {
     void load();
     const refresh = () => {
-      if (!document.hidden) void load();
+      if (document.visibilityState === 'visible') void load();
     };
     const handleBillingUpdated = () => {
       void load();
@@ -185,6 +211,8 @@ export function KomaBillingNotice({
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('koma:billing-updated', handleBillingUpdated);
     return () => {
+      requestSeqRef.current += 1;
+      abortRef.current?.abort();
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('koma:billing-updated', handleBillingUpdated);
@@ -226,12 +254,12 @@ export function KomaBillingNotice({
         <Icon className="mt-0.5 h-5 w-5 shrink-0 text-koma-secondary" aria-hidden="true" />
         <div className="min-w-0">
           <strong className="block">
-            {billing.can_manage_billing !== false && (billing.status === 'overdue' || billing.status === 'restricted') && !refundedPaidCycleRestrictsSales(billing)
+            {billing.can_manage_billing !== false && (billing.status === 'overdue' || billing.status === 'restricted') && !refundedPaidCycleRestrictsSales(billing) && !billing.contract_acceptance_pending
               ? `Mensalidade pendente${currencyLabel(billing.open_total || billing.expected_amount) ? ` · ${currencyLabel(billing.open_total || billing.expected_amount)}` : ''}`
               : billingNoticeTitle(billing)}
           </strong>
           <p className="mt-1 text-xs text-koma-muted">
-            {billing.can_manage_billing !== false && (billing.status === 'overdue' || billing.status === 'restricted') && !refundedPaidCycleRestrictsSales(billing)
+            {billing.can_manage_billing !== false && (billing.status === 'overdue' || billing.status === 'restricted') && !refundedPaidCycleRestrictsSales(billing) && !billing.contract_acceptance_pending
               ? `Escolha como pagar. ${billingNoticeDescription(billing)}`
               : billingNoticeDescription(billing)}
           </p>
@@ -251,14 +279,28 @@ export function KomaBillingNotice({
           )}
           <button
             type="button"
-            onClick={() => onOpenBilling(Boolean(billing.invoice_id))}
+            onClick={() => {
+              if (billing.contract_acceptance_pending) {
+                try {
+                  window.sessionStorage.setItem('koma_open_contract_offer', '1');
+                } catch {
+                  /* Ignore storage errors in restricted contexts. */
+                }
+                window.dispatchEvent(new CustomEvent('koma:open-contract-offer'));
+              }
+              onOpenBilling(Boolean(billing.invoice_id));
+            }}
             className="min-h-11 rounded-lg border border-koma-border bg-koma-raised px-4 text-xs font-bold hover:border-koma-border-strong cursor-pointer"
           >
             {isConfirmed
               ? 'Ver Meu Plano'
-              : billing.status === 'overdue' || billing.status === 'restricted'
-                ? 'Regularizar assinatura'
-                : 'Ir para Meu Plano'}
+              : billing.contract_acceptance_pending && (billing.status === 'overdue' || billing.status === 'restricted')
+                ? 'Revisar e aceitar contrato'
+                : billing.status === 'overdue' || billing.status === 'restricted'
+                  ? 'Regularizar assinatura'
+                  : billing.contract_acceptance_pending
+                    ? 'Revisar contrato'
+                    : 'Ir para Meu Plano'}
           </button>
         </div>
       )}

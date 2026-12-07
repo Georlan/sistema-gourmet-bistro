@@ -52,6 +52,15 @@ test('checkout da mesa exige itens e método explícitos', async ({ page }) => {
   await expect(valueInput).toHaveValue('160,00');
   await expect(submitButton).toHaveText(/Receber saldo total · R\$\s*160,00/);
 
+  // Dinheiro acima do saldo representa quitação com troco, não recebimento parcial.
+  await dinheiro.click();
+  await valueInput.fill('200,00');
+  await valueInput.evaluate(element => element.blur());
+  await expect(page.getByText('Troco devido:', { exact: true })).toBeVisible();
+  await expect(submitButton).toHaveText(/Receber saldo total · R\$\s*160,00/);
+  expect(state.actions.filter((action) => /pagar/.test(action.path))).toEqual([]);
+  await page.getByRole('button', { name: 'Usar saldo total', exact: true }).click();
+
   // Selecionar item pronto atualiza valor e botão principal
   const itemRow = page.locator('text=Prato da segunda rodada').first();
   await itemRow.click();

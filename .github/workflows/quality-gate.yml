@@ -112,7 +112,7 @@ jobs:
       - name: Cache node_modules
         id: node_modules_cache
         if: steps.backend_paths.outputs.frontend == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: node_modules
           key: node-modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
@@ -176,7 +176,7 @@ jobs:
           steps.backend_paths.outputs.alembic == 'true' ||
           steps.backend_paths.outputs.orders_payments_inventory == 'true' ||
           steps.backend_paths.outputs.changed_tests != ''
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: /tmp/koma-ci-venv
           key: py-venv-${{ runner.os }}-py3.13.15-${{ hashFiles('backend/constraints.txt', 'backend/requirements.txt', 'backend/requirements-dev.txt') }}
@@ -222,6 +222,7 @@ jobs:
           backend/tests/test_saas_asaas_billing_v5.py
           backend/tests/test_saas_billing_worker_rollback.py
           backend/tests/test_asaas_sandbox_preflight.py
+          backend/tests/test_super_admin_asaas_payer_sync.py
           backend/tests/test_saas_tariff_revisions.py
           backend/tests/test_super_admin_contract_activation.py
           backend/tests/test_plan_entitlements.py

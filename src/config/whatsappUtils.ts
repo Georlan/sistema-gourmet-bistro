@@ -36,10 +36,10 @@ export function buildWhatsAppContactUrl(value?: string | null): string {
 /**
  * Abre uma conversa somente após uma ação explícita do cliente.
  */
-export function openWhatsAppMessage(phone?: string | null, text?: string): boolean {
+export function openWhatsAppMessage(phone?: string | null, text?: string, onError?: (message: string) => void): boolean {
   const cleanPhone = formatWhatsAppPhone(phone);
   if (!cleanPhone) {
-    alert('Número de WhatsApp inválido ou não informado.');
+    onError?.('Número de WhatsApp inválido ou não informado.');
     return false;
   }
   const url = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text || '')}`;

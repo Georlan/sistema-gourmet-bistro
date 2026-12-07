@@ -58,10 +58,19 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = (props) => {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [props.onClose]);
 
+  // Persisted labels depend on check/launch membership, not status, totals,
+  // payments or the parent allocating another orders array. New launches and
+  // transfers still change this key, including within the same financial check.
+  const familyMembershipKey = JSON.stringify(orders.map(order => ({
+    checkId: getOrderCheckId(order),
+    launchIds: [...new Set(order.itens.map(item => item.lancamentoId || ''))].sort(),
+  })).sort((left, right) => left.checkId.localeCompare(right.checkId)));
+  const familyAuthToken = currentAuthToken();
+
   React.useEffect(() => {
     let cancelled = false;
-    const token = currentAuthToken();
-    if (!token || !table?.id || orders.length === 0) {
+    const token = familyAuthToken;
+    if (!token || !table?.id || familyMembershipKey === '[]') {
       setLaunchIdentities({});
       return () => { cancelled = true; };
     }
@@ -81,7 +90,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = (props) => {
 
     void loadFamilies();
     return () => { cancelled = true; };
-  }, [orders, table?.id]);
+  }, [familyMembershipKey, familyAuthToken, table?.id]);
 
   const launchToComanda = React.useMemo(() => {
     const mapping = new Map<string, string>();

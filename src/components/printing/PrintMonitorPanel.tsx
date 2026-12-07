@@ -1,3 +1,4 @@
+import { useActionDialog, userMessage } from '../shared/useActionDialog';
 import { canReplaceSource, readyReplacement, confirmComputerReplacement, confirmedReplacement, transferComputerPrimary } from './computerReplacement';
 import { useIdleReconciliation } from '../caixa/realtime/useIdleReconciliation';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -368,6 +369,7 @@ function ScopedPrintMonitorPanel({
   setupSlot,
   connectionScope,
 }: PrintMonitorPanelProps & { connectionScope: string }) {
+  const actionDialog = useActionDialog(connectionScope);
   const clientNavigator = typeof navigator === 'undefined' ? undefined
     : navigator as Navigator & { userAgentData?: { platform?: string } };
   const isAndroidClient = Boolean(clientNavigator
@@ -889,7 +891,7 @@ function ScopedPrintMonitorPanel({
 
   const requestReprint = async (job: PrintJobHistory) => {
     const label = job.reference || friendlyDocumentType(job.document_type);
-    const confirmed = window.confirm(printActionRequests.isUnconfirmed(job.id)
+    const confirmed = await actionDialog.ask(printActionRequests.isUnconfirmed(job.id)
       ? `A resposta anterior para ${label} não chegou. Conferir a mesma solicitação sem gerar uma nova via?`
       : `Reimprimir ${label} de ${formatDate(job.created_at)}?`);
     if (!confirmed) return;
@@ -910,7 +912,7 @@ function ScopedPrintMonitorPanel({
       if (!response.ok && response.status >= 400 && response.status < 500) {
         definitive = true;
         if (activeScopeRef.current === connectionScope) {
-          setReprintFeedback(data?.detail || 'Não foi possível solicitar a reimpressão.');
+          setReprintFeedback(userMessage(data?.detail, 'Não foi possível solicitar a reimpressão.'));
         }
         return;
       }
@@ -986,7 +988,7 @@ function ScopedPrintMonitorPanel({
     if (!monitorData || !restaurantPrimary || !replacementCandidates.some(agent => agent.agent_id === targetId)
       || error || transferInFlight.current || attemptedSnapshot === monitorData) return;
     const previousId = restaurantPrimary.agent_id;
-    if (!confirmComputerReplacement(previousId, targetId, monitorData.summary.pending)) return;
+    if (!await confirmComputerReplacement(previousId, targetId, monitorData.summary.pending, actionDialog.ask)) return;
 
     transferInFlight.current = true;
     setSettingPrimaryAgentId(targetId);
@@ -1032,7 +1034,7 @@ function ScopedPrintMonitorPanel({
     const label = targets.length === 1
       ? targets[0].reference || friendlyDocumentType(targets[0].document_type)
       : `${targets.length} impressões com falha`;
-    if (!window.confirm(
+    if (!await actionDialog.ask(
       `Tentar novamente: ${label}? Confira primeiro se a via saiu no papel. O KÔMA não tem como confirmar isso; tentar de novo pode gerar outra cópia.`,
     )) return;
     jobIds.forEach(jobId => recoveringJobIdsRef.current.add(jobId));
@@ -1296,6 +1298,7 @@ function ScopedPrintMonitorPanel({
 
   return (
     <div className="min-w-0 space-y-3 sm:space-y-4" data-print-workspace>
+      {actionDialog.dialog}
         <section aria-label="Monitor de impressão" className="rounded-2xl border border-koma-border bg-koma-panel">
           <div className="flex min-w-0 flex-col gap-3 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <div className="flex min-w-0 items-start gap-3">

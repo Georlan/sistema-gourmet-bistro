@@ -139,17 +139,35 @@ def ensure_trial_started_after_onboarding(
     existing_trial = db.execute(
         select(restaurant_trials).where(restaurant_trials.c.restaurante_id == restaurante_id)
     ).mappings().one_or_none()
-    if existing_trial is None:
-        db.execute(
-            restaurant_trials.insert().values(
-                restaurante_id=restaurante_id,
-                trial_started_at=now,
-                trial_ends_at=trial_ends_at,
-                trial_status="active",
-                created_at=now,
-                updated_at=now,
-            )
+    if existing_trial is not None:
+        hist_start = _as_utc(existing_trial.get("trial_started_at")) if existing_trial.get("trial_started_at") else None
+        hist_end = _as_utc(existing_trial.get("trial_ends_at")) if existing_trial.get("trial_ends_at") else None
+        if hist_start is not None:
+            subscription.trial_started_at = hist_start
+        if hist_end is not None:
+            subscription.trial_ends_at = hist_end
+        if subscription.current_period_start is None and hist_start is not None:
+            subscription.current_period_start = hist_start
+        if subscription.current_period_end is None and hist_end is not None:
+            subscription.current_period_end = hist_end
+        subscription.status = "active" if (hist_end is not None and now < hist_end) else "past_due"
+        subscription.updated_at = now
+        return {
+            "status": subscription.status,
+            "trial_started_at": subscription.trial_started_at,
+            "trial_ends_at": subscription.trial_ends_at,
+        }
+
+    db.execute(
+        restaurant_trials.insert().values(
+            restaurante_id=restaurante_id,
+            trial_started_at=now,
+            trial_ends_at=trial_ends_at,
+            trial_status="active",
+            created_at=now,
+            updated_at=now,
         )
+    )
 
     previous_status = local_status
     subscription.status = "trialing"
@@ -179,6 +197,13 @@ def ensure_trial_started_after_onboarding(
                 "provider_recurring": is_recurring_trial_payment_method(subscription.payment_method_type),
             },
         )
+    )
+    from .saas_asaas_billing import notify_saas_billing_realtime
+    notify_saas_billing_realtime(
+        restaurante_id,
+        event_type="trial_started",
+        status="trialing",
+        db=db,
     )
     db.commit()
 

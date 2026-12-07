@@ -1,3 +1,4 @@
+import { useActionDialog } from '../components/shared/useActionDialog';
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, MessageCircle, RefreshCw } from "lucide-react";
 import { superAdminErrorMessage, superAdminFetch } from "./superAdminApi";
@@ -59,6 +60,7 @@ function optionalDate(value?: string | null) {
 }
 
 export function SuperAdminWhatsAppPanel() {
+  const actionDialog = useActionDialog();
   const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -116,7 +118,7 @@ export function SuperAdminWhatsAppPanel() {
     const current = channel === "operator"
       ? tenant.permissions?.operator_allowed === true
       : tenant.permissions?.customer_allowed === true;
-    if (!window.confirm(`${current ? "Suspender" : "Autorizar"} avisos de ${channel === "operator" ? "comandas" : "clientes"} para ${tenant.restaurant_name}?`)) return;
+    if (!await actionDialog.ask(`${current ? "Suspender" : "Autorizar"} avisos de ${channel === "operator" ? "comandas" : "clientes"} para ${tenant.restaurant_name}?`)) return;
     setBusyId(tenant.restaurant_id);
     setError(null);
     try {
@@ -143,6 +145,7 @@ export function SuperAdminWhatsAppPanel() {
 
   return (
     <section className="space-y-4 rounded-xl border border-koma-border bg-koma-card p-4 sm:p-5" aria-label="Controle central WhatsApp">
+      {actionDialog.dialog}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-base font-bold text-koma-foreground">
@@ -151,11 +154,11 @@ export function SuperAdminWhatsAppPanel() {
           <p className="mt-1 text-xs text-koma-muted">Liberação por restaurante, fila e aceites HTTP. Aceite HTTP não comprova entrega ao telefone. Nenhum disparo ocorre neste painel.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={loading} onClick={() => void refresh(false, offset)}
+          <button type="button" style={{ minWidth: 44, minHeight: 44 }} disabled={loading} onClick={() => void refresh(false, offset)}
             className="rounded-lg border border-koma-border px-3 py-2 text-xs font-semibold disabled:opacity-50">
             <RefreshCw className="mr-1 inline h-3.5 w-3.5" /> Atualizar dados
           </button>
-          <button type="button" disabled={loading} onClick={() => void refresh(true, offset)}
+          <button type="button" style={{ minWidth: 44, minHeight: 44 }} disabled={loading} onClick={() => void refresh(true, offset)}
             className="rounded-lg border border-koma-border px-3 py-2 text-xs font-semibold disabled:opacity-50">
             Verificar sessão
           </button>
@@ -171,7 +174,7 @@ export function SuperAdminWhatsAppPanel() {
             <strong>{data.sender.state === "suspended" ? "Envios suspensos — reconecte o WhatsApp do KÔMA" : data.sender.state === "configured" ? "Configurado" : "Desligado / indisponível"}</strong>
             {data.sender.state === 'suspended' && <div role="status" className="mt-2">
               <p>Os pedidos continuam no painel. Após reconectar, retome apenas os novos avisos.</p>
-              <button type="button" disabled={loading} onClick={() => void resumeSender()}
+              <button type="button" style={{ minWidth: 44, minHeight: 44 }} disabled={loading} onClick={() => void resumeSender()}
                 className="mt-2 min-h-11 rounded-lg border border-koma-border px-3 py-2 disabled:opacity-50">
                 Verificar conexão e retomar
               </button>
@@ -215,7 +218,7 @@ export function SuperAdminWhatsAppPanel() {
                 <div>
                   <p>Comandas: <strong>{tenant.permissions?.operator_effective ? "Disponível" : tenant.permissions?.operator_allowed ? "Permitido, aguardando cadastro/canal" : "Não autorizado"}</strong></p>
                   <p className="text-koma-muted">Destino cadastrado: {tenant.permissions?.operator_registered ? "Sim" : "Não"}</p>
-                  <button type="button" disabled={busyId !== null || loading || !tenant.permissions}
+                  <button type="button" style={{ minWidth: 44, minHeight: 44 }} disabled={busyId !== null || loading || !tenant.permissions}
                     onClick={() => void change(tenant, "operator")}
                     className="mt-2 rounded-lg border border-koma-border px-3 py-2 font-semibold disabled:opacity-50">
                     {tenant.permissions?.operator_allowed ? "Suspender comandas" : "Autorizar comandas"}
@@ -224,7 +227,7 @@ export function SuperAdminWhatsAppPanel() {
                 <div>
                   <p>Avisos ao cliente: <strong>{tenant.permissions?.customer_effective ? "Ativos" : tenant.permissions?.customer_allowed ? "Permitidos, exigem autorização da loja" : "Não autorizados"}</strong></p>
                   <p className="text-koma-muted">Permissão da loja: {tenant.permissions?.customer_requested ? "Sim" : "Não"}</p>
-                  <button type="button" disabled={busyId !== null || loading || !tenant.permissions}
+                  <button type="button" style={{ minWidth: 44, minHeight: 44 }} disabled={busyId !== null || loading || !tenant.permissions}
                     onClick={() => void change(tenant, "customer")}
                     className="mt-2 rounded-lg border border-koma-border px-3 py-2 font-semibold disabled:opacity-50">
                     {tenant.permissions?.customer_allowed ? "Suspender avisos" : "Autorizar avisos"}
@@ -245,8 +248,8 @@ export function SuperAdminWhatsAppPanel() {
         <div className="flex items-center justify-between text-xs text-koma-muted">
           <span>Mostrando {data.tenants.length} de {data.total_restaurants} restaurantes · {optionalDate(data.checked_at)}</span>
           <div className="flex gap-2">
-            <button type="button" disabled={loading || offset === 0} onClick={() => void refresh(false, Math.max(0, offset - 25))} className="rounded border border-koma-border px-2 py-1 disabled:opacity-40">Anterior</button>
-            <button type="button" disabled={loading || offset + data.page_limit >= data.total_restaurants} onClick={() => void refresh(false, offset + 25)} className="rounded border border-koma-border px-2 py-1 disabled:opacity-40">Próxima</button>
+            <button type="button" style={{ minWidth: 44, minHeight: 44 }} disabled={loading || offset === 0} onClick={() => void refresh(false, Math.max(0, offset - 25))} className="rounded border border-koma-border px-2 py-1 disabled:opacity-40">Anterior</button>
+            <button type="button" style={{ minWidth: 44, minHeight: 44 }} disabled={loading || offset + data.page_limit >= data.total_restaurants} onClick={() => void refresh(false, offset + 25)} className="rounded border border-koma-border px-2 py-1 disabled:opacity-40">Próxima</button>
           </div>
         </div>
       </>}

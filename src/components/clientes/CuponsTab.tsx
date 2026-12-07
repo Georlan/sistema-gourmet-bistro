@@ -1,3 +1,4 @@
+import { useActionDialog } from '../shared/useActionDialog';
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Ticket, Plus, Edit3, CheckCircle2, XCircle, 
@@ -30,6 +31,7 @@ interface CuponsTabProps {
 }
 
 export default function CuponsTab({ apiBaseUrl, authHeaders, onShowNotification, onUseCupomInCampaign }: CuponsTabProps) {
+  const actionDialog = useActionDialog(authHeaders.Authorization);
   const [cupons, setCupons] = useState<CupomData[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -160,7 +162,7 @@ export default function CuponsTab({ apiBaseUrl, authHeaders, onShowNotification,
   };
 
   const handleDeactivateCupom = async (id: string) => {
-    if (!confirm('Desativar este cupom? O histórico e os usos serão preservados e ele poderá ser reativado pela edição.')) return;
+    if (!await actionDialog.ask('Desativar este cupom? O histórico e os usos serão preservados e ele poderá ser reativado pela edição.')) return;
     try {
       const res = await fetch(`${apiBaseUrl}/caixa/cupons/${id}`, {
         method: 'DELETE',
@@ -185,6 +187,7 @@ export default function CuponsTab({ apiBaseUrl, authHeaders, onShowNotification,
 
   return (
     <div className="space-y-6">
+      {actionDialog.dialog}
       {/* Header com métricas e busca */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-koma-card border border-koma-border p-5 rounded-2xl">
         <div>
@@ -276,7 +279,7 @@ export default function CuponsTab({ apiBaseUrl, authHeaders, onShowNotification,
                       onClick={() => handleDeactivateCupom(cupom.id)}
                       className="p-1.5 text-koma-muted hover:text-rose-400 rounded-lg hover:bg-rose-500/10"
                       title="Desativar"
-                      aria-label={`Desativar cupom ${cupom.codigo}`}
+                      aria-label={`Desativar cupom ${cupom.codigo}`} style={{ minWidth: 44, minHeight: 44 }}
                     >
                       <XCircle className="w-4 h-4" />
                     </button>

@@ -21,6 +21,7 @@ import br.com.koma.print.core.FilePrintJournal
 import br.com.koma.print.core.JdkPrintAgentHttpTransport
 import br.com.koma.print.core.KomaPrintAgentClient
 import br.com.koma.print.core.nextIdlePollIntervalMs
+import br.com.koma.print.core.bluetoothReconnectDelayMs
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
 
@@ -110,6 +111,8 @@ class KomaPrintForegroundService : Service() {
         var wakeup: AndroidPrintWakeup? = null
         var consecutiveErrors = 0
         var consecutiveEmptyCycles = 0
+        var bluetoothFailures = 0
+        var bluetoothRetryAt = 0L
 
         try {
             while (running.get() && !Thread.currentThread().isInterrupted) {
@@ -138,7 +141,7 @@ class KomaPrintForegroundService : Service() {
                 }
                 val now = SystemClock.elapsedRealtime()
                 val shouldSendHeartbeat = now >= nextHeartbeat
-                val shouldClaim = forcedClaim || now >= nextClaim
+                val shouldClaim = (forcedClaim || now >= nextClaim) && now >= bluetoothRetryAt
                 forcedClaim = false
                 var errorSleep: Long? = null
                 withCycleWakeLock {
@@ -167,12 +170,22 @@ class KomaPrintForegroundService : Service() {
                             store.recordBackendContact()
                         }
                         consecutiveErrors = 0
+                        if (outcome.waitingForBluetooth) {
+                            bluetoothFailures = (bluetoothFailures + 1).coerceAtMost(3)
+                            bluetoothRetryAt = SystemClock.elapsedRealtime() + bluetoothReconnectDelayMs(bluetoothFailures)
+                            nextClaim = bluetoothRetryAt
+                        } else if (outcome.printedAndSentCount > 0) {
+                            bluetoothFailures = 0
+                            bluetoothRetryAt = 0L
+                        }
 
                         val statusText = when {
                             !outcome.printerDispatchable ->
                                 "Aguardando impressora Bluetooth (${cfg.preferredPrinterName.ifBlank { "Kapbom KA-1445" }})"
+                            outcome.waitingForBluetooth ->
+                                "Impressora indisponível; pedidos preservados. Reconexão automática em ${bluetoothReconnectDelayMs(bluetoothFailures) / 1000}s."
                             outcome.failedJobId != null ->
-                                "Reconectando Bluetooth: ${outcome.failureReason ?: "falha temporária"}"
+                                "Conferência necessária: ${outcome.failureReason ?: "envio incerto"}"
                             outcome.printedAndSentCount > 0 ->
                                 "Enviado(s) ${outcome.printedAndSentCount} pedido(s) para ${cfg.preferredPrinterName}"
                             else ->
@@ -188,6 +201,7 @@ class KomaPrintForegroundService : Service() {
                             }
 
                             val sleepNextMs = when {
+                                outcome.waitingForBluetooth -> bluetoothReconnectDelayMs(bluetoothFailures)
                                 outcome.failedJobId != null -> ERROR_BASE_BACKOFF_MS
                                 outcome.claimedCount >= 5 -> FAST_BATCH_FOLLOWUP_MS
                                 outcome.claimedCount > 0 || outcome.executedCommandId != null -> IDLE_POLL_INTERVAL_MS
