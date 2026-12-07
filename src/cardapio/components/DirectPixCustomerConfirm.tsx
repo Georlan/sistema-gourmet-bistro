@@ -41,11 +41,11 @@ export function DirectPixCustomerConfirm({order,apiBaseUrl=API_BASE_URL,onReport
     <p className="text-center text-xs leading-relaxed text-[var(--km-muted,var(--koma-text-muted))]">
       {pagamento.preparo_liberado_sem_confirmacao
         ? 'Pedido liberado para preparo. Pix ainda pendente.'
-        : 'O restaurante já recebeu seu pedido. Você pode fechar esta tela.'}
+        : 'Você pode fechar esta tela. O restaurante confirma o Pix após conferir no banco.'}
     </p>
     {alreadyReported
       ? <p role="status" data-testid="direct-pix-customer-reported-banner" className="flex min-h-10 items-center justify-center gap-2 rounded-xl border border-[var(--km-line,var(--koma-border-default))] bg-[var(--km-raised,var(--koma-surface-raised))] px-3 py-2 text-xs font-semibold text-[var(--km-ink,var(--koma-text-primary))]"><Clock3 size={15} aria-hidden="true"/> Restaurante avisado · aguardando conferência</p>
-      : canReport&&<button type="button" disabled={busy} data-testid="direct-pix-customer-report-btn" onClick={()=>void report()} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-[var(--km-line,var(--koma-border-default))] bg-[var(--km-raised,var(--koma-surface-raised))] px-4 py-3 text-sm font-semibold text-[var(--km-ink,var(--koma-text-primary))] transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--km-focus,var(--koma-focus-ring))] disabled:cursor-not-allowed disabled:opacity-50">{busy?<><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true"/>Avisando…</> : <><Bell className="h-4 w-4" aria-hidden="true"/>Já paguei</>}</button>}
+      : canReport&&<button type="button" disabled={busy} data-testid="direct-pix-customer-report-btn" onClick={()=>void report()} className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-[var(--km-line,var(--koma-border-default))] bg-[var(--km-raised,var(--koma-surface-raised))] px-4 py-3 text-sm font-semibold text-[var(--km-ink,var(--koma-text-primary))] transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--km-focus,var(--koma-focus-ring))] disabled:cursor-not-allowed disabled:opacity-50">{busy?<><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true"/>Avisando…</> : <><Bell className="h-4 w-4" aria-hidden="true"/>Avisar que já paguei</>}</button>}
     {error&&<p role="alert" className="text-center text-xs text-[var(--km-alert-text,var(--koma-text-primary))]">{error}</p>}
   </div>;
 }

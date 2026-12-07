@@ -967,7 +967,7 @@ export default function CardapioDigital({
                     }}
                   />
                   {createdOrder.pagamento.ticket_url && <a href={createdOrder.pagamento.ticket_url} target="_blank" rel="noreferrer" className="mt-2 flex h-11 w-full items-center justify-center rounded-xl border border-[var(--km-line)] bg-[var(--km-raised)] text-xs font-bold text-[var(--km-ink)]">Abrir pagamento</a>}
-                  <p className="mt-2 text-[11px] leading-relaxed text-[var(--km-muted)]">{createdOrder.pagamento.confirmacao_manual ? "O restaurante confirmará o recebimento. Você pode acompanhar o pedido neste cardápio." : "A confirmação é automática. Você pode acompanhar o pedido neste cardápio."}</p>
+                  {!createdOrder.pagamento.confirmacao_manual && <p className="mt-2 text-[11px] leading-relaxed text-[var(--km-muted)]">A confirmação é automática. Você pode acompanhar o pedido neste cardápio.</p>}
                 </div>
               )}
 
