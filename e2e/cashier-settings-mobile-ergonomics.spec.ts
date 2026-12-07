@@ -250,7 +250,7 @@ test('configurações usam somente a navegação canônica vertical + horizontal
   await expect.poll(() => page.evaluate(() => localStorage.getItem('koma_font_size'))).toBe('padrao');
 
   await navigateHorizontal(page, 'Impressão');
-  await expect(page.getByRole('heading', { name: 'Estado atual', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Monitor de impressão', exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 
   await navigateHorizontal(page, 'Atendimento');

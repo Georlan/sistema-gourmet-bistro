@@ -664,7 +664,7 @@
     flex: 1 1 auto;
     justify-content: center;
     text-align: center;
-    min-height: 34px;
+    min-height: 2.75rem;
     padding: 3px 10px;
     font-size: .78rem;
   }
