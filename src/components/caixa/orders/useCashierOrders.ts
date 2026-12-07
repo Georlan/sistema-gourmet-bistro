@@ -62,6 +62,7 @@ export function useCashierOrders({
   const [cancelConsumptionTarget, setCancelConsumptionTarget] = useState<{
     scope: 'order' | 'table' | 'digital';
     intent?: 'reject' | 'cancel';
+    ifood?: boolean;
     mesaId: number;
     orderId?: string;
     comandas: number;
@@ -126,6 +127,7 @@ export function useCashierOrders({
     setCancelConsumptionTarget({
       scope: isDigitalOrder ? 'digital' : 'order',
       intent: isDigitalOrder ? intent : 'cancel',
+      ifood: isDigitalOrder && (order.partner === 'ifood' || order.sourceChannel === 'ifood'),
       mesaId,
       orderId: isDigitalOrder ? String(order.id || order.comandaId || '') : undefined,
       comandas: isDigitalOrder ? 1 : comandaIds.size,
@@ -904,6 +906,7 @@ export function useCashierOrders({
       modalidade: order.modalidade,
       deliveryStatus: order.status,
       canal: order.canal,
+      partner: order.partner,
       telefone: order.telefone,
       endereco: order.endereco,
       paymentMethod: order.paymentMethod,

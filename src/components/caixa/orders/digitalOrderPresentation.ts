@@ -106,7 +106,7 @@ export function getDigitalOrderPaymentMethodLabel(raw: string | null | undefined
   if (value === 'dinheiro') return 'Dinheiro';
   if (value === 'cartao' || value === 'cartão') return 'Cartão';
   if (value === 'cartao_debito' || value === 'cartão de débito') return 'Cartão de débito';
-  if (value === 'cartao_credito' || value === 'cartão de crédito') return 'Cartão de crédito';
+  if (value === 'credit' || value === 'cartao_credito' || value === 'cartão de crédito') return 'Cartão de crédito';
   return value.replaceAll('_', ' ').replace(/^./, (letter) => letter.toLocaleUpperCase('pt-BR'));
 }
 

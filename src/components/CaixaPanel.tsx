@@ -1433,6 +1433,8 @@ export function CaixaPanel({
         {Boolean(cancelConsumptionTarget) && (
           <React.Suspense fallback={null}>
             <CashierCancelConsumptionDialog
+              apiBaseUrl={apiBaseUrl}
+              authorization={authHeaders.Authorization}
               cancelConsumptionTarget={cancelConsumptionTarget}
               setCancelConsumptionTarget={setCancelConsumptionTarget}
               isCancellingTable={isCancellingTable}
