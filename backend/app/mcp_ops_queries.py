@@ -945,7 +945,7 @@ def get_restaurant_billing_and_contract_summary(
     from .services.direct_pix_billing import billing_summary
     from .services.saas_asaas_billing import derive_invoice_operator_state
 
-    ref_now = now or datetime.now(UTC)
+    ref_now = _as_utc(now) or datetime.now(UTC)
     rest = db.query(Restaurante).filter(Restaurante.id == int(tenant_id)).one_or_none()
     if rest is None:
         return {
@@ -979,6 +979,28 @@ def get_restaurant_billing_and_contract_summary(
                 "status": inv.status,
                 "provider": inv.provider,
                 "providerStatus": inv.provider_status,
+                "dueAt": _as_utc(inv.due_at).isoformat() if getattr(inv, "due_at", None) else None,
+                "paidAt": _as_utc(inv.paid_at).isoformat() if getattr(inv, "paid_at", None) else None,
+                "subscriptionAmount": (
+                    f"{float(inv.subscription_amount):.2f}"
+                    if getattr(inv, "subscription_amount", None) is not None
+                    else None
+                ),
+                "grossAmount": (
+                    f"{float(inv.gross_amount):.2f}"
+                    if getattr(inv, "gross_amount", None) is not None
+                    else None
+                ),
+                "providerFeeAmount": (
+                    f"{float(inv.provider_fee_amount):.2f}"
+                    if getattr(inv, "provider_fee_amount", None) is not None
+                    else None
+                ),
+                "netAmount": (
+                    f"{float(inv.net_amount):.2f}"
+                    if getattr(inv, "net_amount", None) is not None
+                    else None
+                ),
                 "operatorStatus": op_state["operatorStatus"],
                 "operatorNextStep": op_state["operatorNextStep"],
                 "hasConflict": op_state["hasConflict"],
@@ -1000,6 +1022,10 @@ def get_restaurant_billing_and_contract_summary(
         "tenant_id": int(tenant_id),
         "plan": rest.plano,
         "saas_status": rest.saas_status,
+        "saas_billing_provider_canonical": "asaas",
+        "billing_domain_note": (
+            "Assinatura SaaS KÔMA utiliza Asaas/manual_pix; não confundir com pagamentos de pedidos dos consumidores."
+        ),
         "contract": (
             {
                 "accepted": True,
@@ -1012,11 +1038,25 @@ def get_restaurant_billing_and_contract_summary(
             else {"accepted": False}
         ),
         "is_founder": bool(grant is not None and grant.active),
+        "founder_grant": (
+            {
+                "cohort_code": grant.cohort_code,
+                "fixed_monthly_price": f"{float(grant.fixed_monthly_price):.2f}",
+                "free_addon_licenses": bool(grant.free_addon_licenses),
+                "granted_at": _as_utc(grant.granted_at).isoformat() if grant.granted_at else None,
+            }
+            if grant is not None and grant.active
+            else None
+        ),
         "subscription": (
             {
                 "status": sub.status,
                 "provider": sub.provider,
+                "billing_cycle": sub.billing_cycle,
+                "billing_due_day": sub.billing_due_day,
+                "payment_method_type": sub.payment_method_type,
                 "asaas_customer_linked": bool(sub.provider_customer_id),
+                "asaas_subscription_linked": bool(sub.provider_subscription_id),
                 "trial_started_at": _as_utc(sub.trial_started_at).isoformat() if sub.trial_started_at else None,
                 "trial_ends_at": _as_utc(sub.trial_ends_at).isoformat() if sub.trial_ends_at else None,
                 "first_charge_eligible_at": (
@@ -1024,7 +1064,23 @@ def get_restaurant_billing_and_contract_summary(
                     if getattr(sub, "first_charge_eligible_at", None)
                     else None
                 ),
+                "next_emission_at": (
+                    _as_utc(sub.next_emission_at).isoformat()
+                    if getattr(sub, "next_emission_at", None)
+                    else None
+                ),
                 "current_period_end": _as_utc(sub.current_period_end).isoformat() if sub.current_period_end else None,
+                "grace_until": _as_utc(sub.grace_until).isoformat() if getattr(sub, "grace_until", None) else None,
+                "asaas_refunded_period_start": (
+                    _as_utc(sub.asaas_refunded_period_start).isoformat()
+                    if getattr(sub, "asaas_refunded_period_start", None)
+                    else None
+                ),
+                "asaas_refunded_period_end": (
+                    _as_utc(sub.asaas_refunded_period_end).isoformat()
+                    if getattr(sub, "asaas_refunded_period_end", None)
+                    else None
+                ),
                 "delinquency_block_enabled": bool(getattr(sub, "delinquency_block_enabled", True)),
             }
             if sub is not None
