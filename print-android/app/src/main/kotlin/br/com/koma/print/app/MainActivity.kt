@@ -4,7 +4,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.content.SharedPreferences
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -15,12 +16,13 @@ import android.provider.Settings
 import android.text.InputType
 import android.util.Log
 import android.view.View
-import android.widget.ArrayAdapter
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import br.com.koma.print.core.BluetoothPrinterDevice
@@ -28,39 +30,28 @@ import br.com.koma.print.core.EscPos58Renderer
 import br.com.koma.print.core.JdkPrintAgentHttpTransport
 import br.com.koma.print.core.KomaPrintAgentClient
 import br.com.koma.print.core.OemCompatibilityPolicy
+import br.com.koma.print.core.OperatorPrintAction
+import br.com.koma.print.core.operatorPrintSetup
 import br.com.koma.print.core.PairingRejectedException
 
-/**
- * Tela principal simplificada do operador KÔMA Print Android (Android 8.0+ / API 26+).
- *
- * Experiência sem digitação:
- * 1. Conexão automática via Deep Link (`koma-print://connect?...`) acionado pelo Caixa Web ou QR Code.
- * 2. Reconhecimento automático da impressora térmica Bluetooth (Kapbom KA-1445 58mm).
- * 3. Operação contínua em segundo plano com tela bloqueada (`KomaPrintForegroundService`).
- * 4. Botão de 1 toque para forçar reconexão Bluetooth e imprimir teste físico 58 mm.
- */
+/** Tela do operador, com três estados distintos e uma ação por vez. */
 class MainActivity : Activity() {
     private lateinit var store: AgentPreferencesStore
     private lateinit var btAdapter: AndroidBluetoothSppAdapter
-
-    // Componentes principais de UI
-    private lateinit var connectionCard: LinearLayout
     private lateinit var connectionTitleView: TextView
-    private lateinit var connectionDetailView: TextView
-    private lateinit var disconnectButton: Button
-
-    private lateinit var printerSpinner: Spinner
     private lateinit var printerStatusView: TextView
-
     private lateinit var serviceStatusView: TextView
-    private lateinit var batteryStatusView: TextView
-    private lateinit var startServiceBtn: Button
-    private lateinit var stopServiceBtn: Button
-    private lateinit var batteryExemptionBtn: Button
+    private lateinit var nextActionButton: Button
+    private lateinit var diagnosticsView: TextView
+    private lateinit var disconnectButton: Button
+    private lateinit var changePrinterButton: Button
+    private lateinit var testPrintButton: Button
+    private lateinit var stopServiceButton: Button
+    private lateinit var batteryExemptionButton: Button
 
-    // Seção avançada recolhível (fallback manual)
     private lateinit var advancedSection: LinearLayout
-    private lateinit var toggleAdvancedBtn: Button
+    private lateinit var toggleAdvancedButton: Button
+    private lateinit var manualSetup: LinearLayout
     private lateinit var backendUrlInput: EditText
     private lateinit var restauranteIdInput: EditText
     private lateinit var restaurantNameInput: EditText
@@ -69,20 +60,52 @@ class MainActivity : Activity() {
     private lateinit var passwordInput: EditText
 
     private var temporaryPairingInProgress = false
-
+    private var manualLoginInProgress = false
+    private var startAfterSetup = false
+    private var startRequested = false
+    private var startRequestFailed = false
+    private var selfTestInProgress = false
+    private var bluetoothPermissionAsked = false
+    private var nextAction = OperatorPrintAction.LINK_STORE
     private var pairedPrinters: List<BluetoothPrinterDevice> = emptyList()
+    private val preferencesChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (store.isServiceStatusKey(key)) startRequested = false
+        refreshUiFromStore()
+    }
 
+    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = AgentPreferencesStore(this)
         btAdapter = AndroidBluetoothSppAdapter(this)
-
+        startAfterSetup = savedInstanceState?.getBoolean("startAfterSetup") ?: false
+        bluetoothPermissionAsked = getPreferences(MODE_PRIVATE).getBoolean("bluetoothPermissionAsked", false)
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            window.insetsController?.setSystemBarsAppearance(0,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
+        }
         setContentView(buildContentView())
-        requestMissingRuntimePermissions()
         refreshPairedPrinters()
         refreshUiFromStore()
-
         handleIncomingIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        store.observe(preferencesChanged)
+    }
+
+    override fun onStop() {
+        store.removeObserver(preferencesChanged)
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("startAfterSetup", startAfterSetup)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -93,7 +116,9 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        startRequested = false
         refreshPairedPrinters()
+        if (startAfterSetup) startAutomaticPrintingIfReady()
         refreshUiFromStore()
     }
 
@@ -104,19 +129,30 @@ class MainActivity : Activity() {
 
         Log.i(TAG, "handleIncomingIntent: scheme=$scheme host=$host")
 
-        if (scheme == "koma-print" && host == "pair") {
+        if (scheme == BuildConfig.PRINT_DEEP_LINK_SCHEME && host == "pair") {
             intent.data = null
             val backend = data.getQueryParameter("backend").orEmpty().trimEnd('/')
             val tenant = data.getQueryParameter("tenant")?.toIntOrNull()
             val code = data.getQueryParameter("code").orEmpty()
-            if (tenant == null || tenant <= 0 || code.length !in 40..1500 ||
-                !(backend == STORE_BACKEND || BuildConfig.DEBUG && isSecureBackendUrl(backend))
-            ) {
+            val backendAllowed = if (BuildConfig.KOMA_PRINT_QA) {
+                printBackendAllowed(backend)
+            } else {
+                backend == STORE_BACKEND || BuildConfig.DEBUG && isSecureBackendUrl(backend)
+            }
+            if (tenant == null || tenant <= 0 || code.length !in 40..1500 || !backendAllowed) {
                 toast("Vínculo inválido. Gere outro no Caixa KÔMA.")
                 return
             }
             inspectTemporaryPairing(backend, tenant, code)
-        } else if (scheme == "koma-print" && host == "connect") {
+        } else if (scheme == BuildConfig.PRINT_DEEP_LINK_SCHEME && host == "connect" && !BuildConfig.KOMA_PRINT_QA) {
+            // Preserve old links for installs that still need recovery, but
+            // never let one overwrite a configured store.
+            intent.data = null
+            if (store.load().hasSavedBinding) {
+                toast("Este celular já está vinculado. O vínculo atual foi mantido.")
+                return
+            }
+            if (temporaryPairingInProgress || manualLoginInProgress) return
             val backendUrl = data.getQueryParameter("backend")
                 ?.takeIf { it.isNotBlank() } ?: "https://sistema-gourmet-bistro-production.up.railway.app"
             val tenantId = data.getQueryParameter("tenant")?.toIntOrNull()
@@ -133,10 +169,12 @@ class MainActivity : Activity() {
                 return
             }
 
+            temporaryPairingInProgress = true
             AlertDialog.Builder(this)
-                .setTitle("Conectar ao KÔMA")
-                .setMessage("Deseja conectar este celular como impressora do restaurante:\n\n• $restaurantName (Loja #$tenantId)\n• Agente: $agentId\n• Servidor: $backendUrl")
-                .setPositiveButton("Confirmar Conexão") { _, _ ->
+                .setTitle("Vincular ao KÔMA")
+                .setMessage("Confirme a loja: $restaurantName.")
+                .setPositiveButton("Vincular este celular") { _, _ ->
+                    temporaryPairingInProgress = false
                     confirmConnection(
                         backendUrl = backendUrl,
                         tenantId = tenantId,
@@ -145,17 +183,13 @@ class MainActivity : Activity() {
                         token = token,
                     )
                 }
-                .setNegativeButton("Cancelar", null)
+                .setNegativeButton("Cancelar") { _, _ -> temporaryPairingInProgress = false }
+                .setOnCancelListener { temporaryPairingInProgress = false }
                 .show()
-        } else if (scheme == "koma-print" && host == "start") {
-            if (store.load().isConfigured && btAdapter.hasBluetoothPermission()) {
-                runCatching { KomaPrintForegroundService.startService(this) }
-                    .onSuccess { toast("Impressão automática ativada.") }
-                    .onFailure { toast("Não foi possível iniciar. Abra o app para verificar.") }
-            } else {
-                requestMissingRuntimePermissions()
-                toast("Vincule o restaurante e autorize Dispositivos próximos.")
-            }
+        } else if (scheme == BuildConfig.PRINT_DEEP_LINK_SCHEME && host == "start") {
+            intent.data = null
+            refreshPairedPrinters()
+            startAutomaticPrintingIfReady()
             refreshUiFromStore()
         }
     }
@@ -166,8 +200,8 @@ class MainActivity : Activity() {
     )
 
     private fun inspectTemporaryPairing(backend: String, tenant: Int, code: String) {
-        if (temporaryPairingInProgress) return
-        if (store.load().isConfigured) {
+        if (temporaryPairingInProgress || manualLoginInProgress) return
+        if (store.load().hasSavedBinding) {
             toast("Este celular já está vinculado. O vínculo atual foi mantido.")
             return
         }
@@ -193,7 +227,7 @@ class MainActivity : Activity() {
     }
 
     private fun redeemTemporaryPairing(backend: String, tenant: Int, code: String) {
-        if (store.load().isConfigured) {
+        if (store.load().hasSavedBinding) {
             temporaryPairingInProgress = false
             toast("O vínculo atual foi mantido.")
             return
@@ -204,9 +238,7 @@ class MainActivity : Activity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 temporaryPairingInProgress = false
                 result.onSuccess {
-                    if (!store.load().isConfigured) {
-                        confirmConnection(backend, it.restauranteId, it.restaurantName, it.agentId, it.agentToken)
-                    }
+                    confirmConnection(backend, it.restauranteId, it.restaurantName, it.agentId, it.agentToken)
                 }.onFailure { err ->
                     if (err is PairingRejectedException && err.statusCode in 400..499) {
                         toast("Vínculo expirado ou já utilizado. Volte ao Caixa.")
@@ -235,6 +267,7 @@ class MainActivity : Activity() {
         agentId: String,
         token: String,
     ) {
+        if (store.load().hasSavedBinding) return
         store.saveCredentials(
             backendUrl = backendUrl,
             agentId = agentId,
@@ -242,372 +275,311 @@ class MainActivity : Activity() {
             restauranteId = tenantId,
             restaurantName = restaurantName,
         )
-        store.updateLastStatus("Conectado ao restaurante $restaurantName (#$tenantId).")
-        Log.i(TAG, "Conexão confirmada com sucesso: $restaurantName (#$tenantId), agent=$agentId")
-
-        if (btAdapter.hasBluetoothPermission()) {
-            runCatching { KomaPrintForegroundService.startService(this) }
-                .onFailure {
-                    store.setAutoStartEnabled(false)
-                    store.updateLastStatus("Vinculado; toque em Ativar impressão automática.")
-                }
-        } else {
-            store.setAutoStartEnabled(false)
-            requestMissingRuntimePermissions()
-        }
+        store.updateLastStatus("Loja vinculada.")
+        startRequestFailed = false
+        startAfterSetup = true
+        refreshPairedPrinters()
+        startAutomaticPrintingIfReady()
         refreshUiFromStore()
-        toast("Loja $restaurantName vinculada. Confira a impressora e faça um teste.")
     }
 
     private fun buildContentView(): ScrollView {
         val scroll = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#0F172A"))
+            clipToPadding = false
+            if (Build.VERSION.SDK_INT >= 30) {
+                setOnApplyWindowInsetsListener { view, insets ->
+                    val safe = insets.getInsets(
+                        WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime(),
+                    )
+                    view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                    insets
+                }
+            }
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val pad = dp(16)
+            val pad = dp(20)
             setPadding(pad, pad, pad, pad)
         }
-
-        // Cabeçalho
         val title = TextView(this).apply {
-            text = "KÔMA Print Bluetooth"
-            textSize = 22f
+            text = applicationInfo.loadLabel(packageManager)
+            textSize = 24f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.parseColor("#F8FAFC"))
         }
-        val subtitle = TextView(this).apply {
-            text = "Pedidos automáticos • Térmica Bluetooth 58 mm e 80 mm"
-            textSize = 13f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, dp(4), 0, dp(14))
-        }
         root.addView(title)
-        root.addView(subtitle)
-
-        // 1. Card de Conexão com o Restaurante
-        connectionCard = LinearLayout(this).apply {
+        val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val pad = dp(14)
-            setPadding(pad, pad, pad, pad)
+            setPadding(dp(16), dp(10), dp(16), dp(14))
             setBackgroundColor(Color.parseColor("#1E293B"))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(14)
+                bottomMargin = dp(14)
+            }
         }
-        connectionTitleView = TextView(this).apply {
-            textSize = 16f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor("#10B981"))
+        root.addView(statusCard)
+        fun statusRow(label: String): TextView {
+            statusCard.addView(sectionHeader(label))
+            return TextView(this).apply {
+                textSize = 16f
+                setTextColor(Color.parseColor("#F8FAFC"))
+                statusCard.addView(this)
+            }
         }
-        connectionDetailView = TextView(this).apply {
-            textSize = 13f
+        connectionTitleView = statusRow("Loja")
+        printerStatusView = statusRow("Impressora")
+        serviceStatusView = statusRow("Impressão automática")
+        nextActionButton = actionButton("", "#047857", ::runNextAction)
+        root.addView(nextActionButton)
+
+        toggleAdvancedButton = actionButton("Mais opções", "#1E293B") {
+            val open = advancedSection.visibility != View.VISIBLE
+            advancedSection.visibility = if (open) View.VISIBLE else View.GONE
+            toggleAdvancedButton.text = if (open) "Menos opções" else "Mais opções"
+        }
+        root.addView(toggleAdvancedButton)
+        advancedSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        root.addView(advancedSection)
+        diagnosticsView = TextView(this).apply {
+            textSize = 14f
             setTextColor(Color.parseColor("#CBD5E1"))
-            setPadding(0, dp(4), 0, dp(8))
         }
-        disconnectButton = actionButton("Desconectar Loja", "#EF4444") {
+        advancedSection.addView(diagnosticsView)
+        changePrinterButton = actionButton("Trocar impressora", "#334155", ::choosePrinter)
+        advancedSection.addView(changePrinterButton)
+        testPrintButton = actionButton("Imprimir uma via de teste", "#334155", ::runDirectSelfTestPrint)
+        advancedSection.addView(testPrintButton)
+        stopServiceButton = actionButton("Pausar impressão automática", "#334155") {
+            startAfterSetup = false
+            startRequested = false
+            KomaPrintForegroundService.stopService(this)
+        }
+        advancedSection.addView(stopServiceButton)
+        batteryExemptionButton = actionButton("Ajustar bateria", "#334155", ::requestBatteryOptimizationExemption)
+        advancedSection.addView(batteryExemptionButton)
+        if (Build.VERSION.SDK_INT >= 33) {
+            advancedSection.addView(actionButton("Notificações do Android", "#334155") {
+                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            })
+        }
+
+        disconnectButton = actionButton("Desvincular loja", "#B91C1C") {
             AlertDialog.Builder(this)
-                .setTitle("Desconectar do Restaurante?")
-                .setMessage("O celular deixará de receber pedidos de impressão deste caixa até ser reconectado.")
-                .setPositiveButton("Desconectar") { _, _ ->
+                .setTitle("Desvincular esta loja?")
+                .setMessage("Este celular deixará de receber impressões da loja. Confira a fila no Caixa primeiro.")
+                .setPositiveButton("Desvincular") { _, _ ->
+                    startAfterSetup = false
+                    startRequested = false
                     KomaPrintForegroundService.stopService(this)
                     store.clearCredentials()
-                    toast("Celular desconectado.")
                     refreshUiFromStore()
                 }
                 .setNegativeButton("Cancelar", null)
                 .show()
         }
-        connectionCard.addView(connectionTitleView)
-        connectionCard.addView(connectionDetailView)
-        connectionCard.addView(disconnectButton)
-        root.addView(connectionCard)
+        advancedSection.addView(disconnectButton)
 
-        // 2. Impressora Térmica Bluetooth (58mm)
-        root.addView(sectionHeader("Impressora Térmica Bluetooth"))
-        printerSpinner = Spinner(this).apply {
-            setBackgroundColor(Color.parseColor("#FFFFFF"))
-        }
-        root.addView(printerSpinner)
-
-        printerStatusView = TextView(this).apply {
-            textSize = 12f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, dp(4), 0, dp(8))
-        }
-        root.addView(printerStatusView)
-
-        val btButtonsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(4), 0, dp(12))
-        }
-        val testPrintBtn = actionButton("Imprimir Teste", "#0284C7") {
-            runDirectSelfTestPrint()
-        }
-        val refreshBtBtn = actionButton("Atualizar Pareadas", "#334155") {
-            requestMissingRuntimePermissions()
-            refreshPairedPrinters()
-        }
-        btButtonsRow.addView(
-            testPrintBtn,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f).apply {
-                rightMargin = dp(6)
-            },
-        )
-        btButtonsRow.addView(
-            refreshBtBtn,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f),
-        )
-        root.addView(btButtonsRow)
-
-        root.addView(actionButton("Abrir Bluetooth para parear", "#475569") {
-            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-        })
-        root.addView(actionButton("Salvar impressora escolhida", "#0F766E") {
-            val selected = saveSelectedPrinterPreference()
-            if (selected == null) {
-                toast("Pareie uma impressora nas configurações Bluetooth primeiro.")
-            } else {
-                toast("Impressora selecionada: " + selected.name)
-                refreshPairedPrinters()
-            }
-        })
-
-        // 3. Operação em Segundo Plano (Tela Bloqueada)
-        root.addView(sectionHeader("Operação em Segundo Plano (Tela Bloqueada)"))
-        serviceStatusView = TextView(this).apply {
-            textSize = 14f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor("#10B981"))
-            setPadding(0, 0, 0, dp(4))
-        }
-        root.addView(serviceStatusView)
-
-        batteryStatusView = TextView(this).apply {
-            textSize = 13f
-            setTextColor(Color.parseColor("#CBD5E1"))
-            setPadding(0, 0, 0, dp(8))
-        }
-        root.addView(batteryStatusView)
-
-        batteryExemptionBtn = actionButton("Liberar Bateria do Fabricante (Sem Restrições)", "#D97706") {
-            requestBatteryOptimizationExemption()
-        }
-        // Ajuste de bateria é opcional: fica em Avançado, não bloqueia o onboarding.
-        val serviceRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(8), 0, dp(16))
-        }
-        startServiceBtn = actionButton("Ativar impressão automática", "#059669") {
-            if (!btAdapter.hasBluetoothPermission()) {
-                requestMissingRuntimePermissions()
-                toast("Autorize Dispositivos próximos para imprimir por Bluetooth.")
-            } else if (!store.load().isConfigured) {
-                toast("Vincule primeiro o restaurante pelo Caixa KÔMA.")
-            } else {
-                saveSelectedPrinterPreference()
-                runCatching { KomaPrintForegroundService.startService(this) }
-                    .onSuccess { toast("Impressão automática ativada.") }
-                    .onFailure {
-                        store.setAutoStartEnabled(false)
-                        toast("Não foi possível iniciar o serviço. Verifique as permissões.")
-                    }
-                refreshUiFromStore()
-            }
-        }
-        stopServiceBtn = actionButton("Pausar Serviço", "#64748B") {
-            KomaPrintForegroundService.stopService(this)
-            toast("Serviço pausado.")
-            refreshUiFromStore()
-        }
-        serviceRow.addView(
-            startServiceBtn,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                rightMargin = dp(6)
-            },
-        )
-        serviceRow.addView(
-            stopServiceBtn,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        root.addView(serviceRow)
-
-        // 4. Configuração Avançada (Recolhida por padrão)
-        toggleAdvancedBtn = actionButton("Configuração Manual (Avançada) ▼", "#1E293B") {
-            val isVisible = advancedSection.visibility == View.VISIBLE
-            advancedSection.visibility = if (isVisible) View.GONE else View.VISIBLE
-            toggleAdvancedBtn.text = if (isVisible) "Configuração Manual (Avançada) ▼" else "Ocultar Configuração Manual ▲"
-        }
-        root.addView(toggleAdvancedBtn)
-
-        advancedSection = LinearLayout(this).apply {
+        manualSetup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        advancedSection.addView(manualSetup)
+        val manualFields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            val pad = dp(12)
-            setPadding(pad, pad, pad, pad)
-            setBackgroundColor(Color.parseColor("#1E293B"))
         }
-        advancedSection.addView(sectionHeader("Bateria (opcional)"))
-        advancedSection.addView(batteryExemptionBtn)
-
-        backendUrlInput = labeledInput(advancedSection, "URL da API KÔMA", "https://sistema-gourmet-bistro-production.up.railway.app")
-        restauranteIdInput = labeledInput(advancedSection, "ID do Restaurante", "", InputType.TYPE_CLASS_NUMBER)
-        restaurantNameInput = labeledInput(advancedSection, "Nome da loja", "Restaurante KÔMA")
-        agentIdInput = labeledInput(advancedSection, "Identificador deste Celular (Agent ID)", store.stableDeviceId())
-        usernameInput = labeledInput(advancedSection, "E-mail / Usuário Operador KÔMA", "")
-        passwordInput = labeledInput(
-            advancedSection,
-            "Senha do Operador KÔMA",
-            "",
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
-        )
-
-        val manualLoginBtn = actionButton("Login e Vinculação Manual", "#16A34A") {
-            performManualLoginAndRegister()
-        }
-        advancedSection.addView(manualLoginBtn)
-        root.addView(advancedSection)
-
+        manualSetup.addView(actionButton("Configuração manual", "#334155") {
+            manualFields.visibility = if (manualFields.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        })
+        manualSetup.addView(manualFields)
+        val cfg = store.load()
+        backendUrlInput = labeledInput(manualFields, "URL da API KÔMA", cfg.backendUrl)
+        restauranteIdInput = labeledInput(manualFields, "ID da loja", cfg.restauranteId.takeIf { it > 0 }?.toString().orEmpty(), InputType.TYPE_CLASS_NUMBER)
+        restaurantNameInput = labeledInput(manualFields, "Nome da loja", cfg.restaurantName)
+        agentIdInput = labeledInput(manualFields, "ID deste celular", cfg.agentId.ifBlank { store.stableDeviceId() })
+        usernameInput = labeledInput(manualFields, "Usuário do KÔMA", "")
+        passwordInput = labeledInput(manualFields, "Senha do KÔMA", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        manualFields.addView(actionButton("Vincular manualmente", "#047857", ::performManualLoginAndRegister))
         scroll.addView(root)
         return scroll
     }
 
     private fun refreshUiFromStore() {
         val cfg = store.load()
-        val batteryOk = isIgnoringBatteryOptimizations()
-
-        if (cfg.isConfigured) {
-            connectionTitleView.text = "● Vinculado: ${cfg.restaurantName} (#${cfg.restauranteId})"
-            connectionTitleView.setTextColor(Color.parseColor("#10B981"))
-            connectionDetailView.text = "Agente: ${cfg.agentId}\nServidor: ${cfg.backendUrl}\nStatus: ${cfg.lastStatusSummary}"
-            disconnectButton.visibility = View.VISIBLE
-        } else {
-            connectionTitleView.text = "● Aguardando Conexão do Caixa"
-            connectionTitleView.setTextColor(Color.parseColor("#F59E0B"))
-            connectionDetailView.text = "No Caixa do restaurante, acesse Configurações -> Impressão e clique em 'Conectar Celular' para vincular com 1 toque."
-            disconnectButton.visibility = View.GONE
+        val running = KomaPrintForegroundService.isWorkerRunning()
+        val bindingBlockedInQa = cfg.hasSavedBinding && !cfg.isConfigured
+        val bluetoothPermission = btAdapter.hasBluetoothPermission()
+        val bluetoothOn = btAdapter.isBluetoothEnabled()
+        val setup = operatorPrintSetup(
+            cfg.isConfigured, bluetoothPermission, bluetoothOn, pairedPrinters,
+            cfg.preferredPrinterAddress, cfg.autoStartEnabled && running,
+        )
+        nextAction = setup.nextAction
+        val printer = setup.printer
+        connectionTitleView.text = when {
+            bindingBlockedInQa -> "${cfg.restaurantName} · Fora desta bancada"
+            cfg.isConfigured -> cfg.restaurantName
+            else -> "Nenhuma loja vinculada"
         }
-
-        backendUrlInput.setText(cfg.backendUrl)
-        restauranteIdInput.setText(cfg.restauranteId.toString())
-        restaurantNameInput.setText(cfg.restaurantName)
-        agentIdInput.setText(cfg.agentId)
-
-        if (cfg.autoStartEnabled && cfg.isConfigured) {
-            val lastContact = cfg.lastBackendContactEpochMs
-            val recentlyOnline = lastContact > 0L &&
-                (System.currentTimeMillis() - lastContact) in 0L..120_000L
-            serviceStatusView.text = if (recentlyOnline) {
-                "● KÔMA online • monitorando pedidos"
-            } else {
-                "○ Iniciado • aguardando resposta do KÔMA"
-            }
-            serviceStatusView.setTextColor(Color.parseColor(if (recentlyOnline) "#10B981" else "#F59E0B"))
-            startServiceBtn.visibility = View.GONE
-            stopServiceBtn.visibility = View.VISIBLE
-        } else {
-            serviceStatusView.text = "○ Impressão automática pausada"
-            serviceStatusView.setTextColor(Color.parseColor("#94A3B8"))
-            startServiceBtn.visibility = View.VISIBLE
-            stopServiceBtn.visibility = View.GONE
+        printerStatusView.text = when {
+            !bluetoothPermission -> "Permissão necessária"
+            !bluetoothOn -> "Bluetooth desligado"
+            printer != null -> "${printer.name} · Pareada"
+            cfg.preferredPrinterName.isNotBlank() -> "${cfg.preferredPrinterName} · Não encontrada"
+            else -> "Nenhuma impressora selecionada"
         }
-
-        if (batteryOk) {
-            batteryStatusView.text = "✓ Bateria sem restrições extras."
-            batteryStatusView.setTextColor(Color.parseColor("#CBD5E1"))
-            batteryExemptionBtn.visibility = View.GONE
-        } else {
-            batteryStatusView.text = "Se os pedidos pararem com a tela bloqueada, veja Bateria em Avançado."
-            batteryStatusView.setTextColor(Color.parseColor("#94A3B8"))
-            batteryExemptionBtn.visibility = View.VISIBLE
+        val recentlyOnline = cfg.lastBackendContactEpochMs > 0 &&
+            (System.currentTimeMillis() - cfg.lastBackendContactEpochMs) in 0L..120_000L
+        serviceStatusView.text = when {
+            startRequested -> "Iniciando…"
+            startRequestFailed -> "Não foi possível ativar"
+            !cfg.isConfigured || !cfg.autoStartEnabled -> "Desativada"
+            !running -> "Não está em execução"
+            !recentlyOnline -> "Aguardando resposta do KÔMA"
+            BuildConfig.KOMA_PRINT_QA -> "Bancada ativa · Sem imprimir"
+            !bluetoothOn || printer?.dispatchable != true -> "Ativa · Aguardando impressora"
+            else -> "Ativa · Monitorando pedidos"
         }
+        nextActionButton.text = when (nextAction) {
+            OperatorPrintAction.LINK_STORE -> "Vincular ao KÔMA"
+            OperatorPrintAction.ALLOW_BLUETOOTH -> "Permitir Bluetooth"
+            OperatorPrintAction.TURN_ON_BLUETOOTH -> "Ativar Bluetooth"
+            OperatorPrintAction.PAIR_PRINTER -> "Parear impressora"
+            OperatorPrintAction.CHOOSE_PRINTER -> "Escolher impressora"
+            OperatorPrintAction.TURN_ON_PRINTING -> "Ativar impressão automática"
+            OperatorPrintAction.RETURN_TO_KOMA -> "Voltar"
+        }
+        nextActionButton.isEnabled = !startRequested
+        nextActionButton.visibility = if (bindingBlockedInQa) View.GONE else View.VISIBLE
+        diagnosticsView.text = if (bindingBlockedInQa) {
+            "Vínculo preservado. A versão QA não se comunica com o servidor registrado."
+        } else {
+            cfg.lastStatusSummary
+        }
+        disconnectButton.visibility = if (cfg.hasSavedBinding) View.VISIBLE else View.GONE
+        manualSetup.visibility = if (cfg.hasSavedBinding || BuildConfig.KOMA_PRINT_QA) View.GONE else View.VISIBLE
+        // No printer action can silently replace the preferred device.
+        changePrinterButton.visibility = if (bluetoothOn && printer != null) View.VISIBLE else View.GONE
+        testPrintButton.visibility = if (!BuildConfig.KOMA_PRINT_QA && bluetoothOn && printer?.dispatchable == true) View.VISIBLE else View.GONE
+        testPrintButton.isEnabled = !selfTestInProgress
+        stopServiceButton.visibility = if (cfg.isConfigured && (cfg.autoStartEnabled || running)) View.VISIBLE else View.GONE
+        batteryExemptionButton.visibility = if (isIgnoringBatteryOptimizations()) View.GONE else View.VISIBLE
     }
 
     private fun refreshPairedPrinters() {
         pairedPrinters = btAdapter.listPairedSppPrinters()
         val cfg = store.load()
-        val labels = if (pairedPrinters.isEmpty()) {
-            listOf("Nenhuma impressora Bluetooth pareada encontrada")
-        } else {
-            pairedPrinters.map { p ->
-                "${p.name} (${p.normalizedAddress}) • ${p.profile.paperWidthMm}mm/${p.profile.columns}col"
-            }
-        }
-        val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
-        printerSpinner.adapter = adapter
-
-        if (pairedPrinters.isNotEmpty()) {
-            val savedIndex = pairedPrinters.indexOfFirst {
-                it.normalizedAddress.equals(cfg.preferredPrinterAddress, ignoreCase = true)
-            }
-            if (savedIndex >= 0) {
-                printerSpinner.setSelection(savedIndex)
-                val chosen = pairedPrinters[savedIndex]
-                printerStatusView.text = "Escolhida: " + chosen.name + " • pronta para tentativa Bluetooth."
-            } else if (cfg.preferredPrinterAddress.isNotBlank()) {
-                printerSpinner.setSelection(0)
-                printerStatusView.text = "Impressora anterior não encontrada (" +
-                    cfg.preferredPrinterName + "). Pareie ou salve outra."
-            } else if (pairedPrinters.size == 1) {
-                val chosen = pairedPrinters.first()
-                printerSpinner.setSelection(0)
-                store.savePreferredPrinter(chosen.name, chosen.normalizedAddress)
-                printerStatusView.text = "Detectada: " + chosen.name + " • pronta para teste."
-            } else {
-                printerSpinner.setSelection(0)
-                printerStatusView.text = "Escolha a impressora e toque em Salvar impressora escolhida."
-            }
-        } else {
-            printerStatusView.text = if (!btAdapter.hasBluetoothPermission()) {
-                "Autorize Dispositivos próximos para ver as impressoras pareadas."
-            } else {
-                "Nenhuma impressora pareada. Use Abrir Bluetooth para parear."
-            }
+        operatorPrintSetup(cfg.isConfigured, btAdapter.hasBluetoothPermission(), btAdapter.isBluetoothEnabled(),
+            pairedPrinters, cfg.preferredPrinterAddress, false).printerToRemember?.let {
+            store.savePreferredPrinter(it.name, it.normalizedAddress)
         }
     }
 
-    private fun saveSelectedPrinterPreference(): BluetoothPrinterDevice? {
-        if (pairedPrinters.isEmpty()) return null
-        val idx = printerSpinner.selectedItemPosition.coerceIn(0, pairedPrinters.lastIndex)
-        val selected = pairedPrinters[idx]
-        store.savePreferredPrinter(selected.name, selected.normalizedAddress)
-        return selected
+    private fun runNextAction() {
+        when (nextAction) {
+            OperatorPrintAction.LINK_STORE -> AlertDialog.Builder(this)
+                .setTitle("Vincular ao KÔMA")
+                .setMessage("No Caixa, abra Configurações → Impressão e toque em Conectar impressora.")
+                .setPositiveButton("Entendi", null)
+                .show()
+            OperatorPrintAction.ALLOW_BLUETOOTH -> requestBluetoothPermission()
+            OperatorPrintAction.TURN_ON_BLUETOOTH, OperatorPrintAction.PAIR_PRINTER -> openBluetoothSettings()
+            OperatorPrintAction.CHOOSE_PRINTER -> choosePrinter()
+            OperatorPrintAction.TURN_ON_PRINTING -> {
+                refreshPairedPrinters()
+                startAutomaticPrintingIfReady()
+                refreshUiFromStore()
+            }
+            OperatorPrintAction.RETURN_TO_KOMA -> finish()
+        }
+    }
+
+    private fun openBluetoothSettings() = startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+
+    private fun choosePrinter() {
+        refreshPairedPrinters()
+        val candidates = pairedPrinters.filter { it.dispatchable }
+        if (candidates.isEmpty()) {
+            openBluetoothSettings()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Escolher impressora")
+            .setItems(candidates.map { "${it.name} · ${it.profile.paperWidthMm} mm" }.toTypedArray()) { _, index ->
+                val printer = candidates[index]
+                store.savePreferredPrinter(printer.name, printer.normalizedAddress)
+                if (startAfterSetup) startAutomaticPrintingIfReady()
+                refreshUiFromStore()
+            }
+            .setNeutralButton("Parear outra") { _, _ -> openBluetoothSettings() }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun startAutomaticPrintingIfReady() {
+        if (startRequested || KomaPrintForegroundService.isWorkerRunning()) return
+        val cfg = store.load()
+        val hasPermission = btAdapter.hasBluetoothPermission()
+        if (!cfg.isConfigured || !hasPermission) return
+        val setup = operatorPrintSetup(true, hasPermission, btAdapter.isBluetoothEnabled(),
+            pairedPrinters, cfg.preferredPrinterAddress, false)
+        // A new binding can report its genuine status before the operator
+        // pairs the hardware. The worker won't claim without an eligible target.
+        if (!startAfterSetup && setup.nextAction != OperatorPrintAction.TURN_ON_PRINTING) return
+        startAfterSetup = false
+        startRequested = true
+        startRequestFailed = false
+        runCatching { KomaPrintForegroundService.startService(this) }
+            .onFailure {
+                startRequested = false
+                startRequestFailed = true
+                toast("Não foi possível iniciar a impressão. Confira o Bluetooth e tente novamente.")
+            }
     }
 
     private fun runDirectSelfTestPrint() {
-        val target = saveSelectedPrinterPreference()
-        if (target == null) {
-            toast("Pareie a impressora Bluetooth nas configurações do Android primeiro.")
+        if (selfTestInProgress || BuildConfig.KOMA_PRINT_QA) return
+        refreshPairedPrinters()
+        val cfg = store.load()
+        val target = pairedPrinters.firstOrNull {
+            it.normalizedAddress.equals(cfg.preferredPrinterAddress, ignoreCase = true) && it.dispatchable
+        } ?: run {
+            toast("Selecione uma impressora nas configurações do KÔMA Print.")
+            refreshUiFromStore()
             return
         }
-        val cfg = store.load()
-        val restaurantName = cfg.restaurantName.ifBlank { "KOMA GOURMET" }
-        toast("Enviando teste ${target.profile.paperWidthMm}mm para ${target.name}...")
-        Log.i(TAG, "Disparando teste de impressão física ${target.profile.paperWidthMm}mm para ${target.name} (${target.normalizedAddress})")
-
+        selfTestInProgress = true
+        refreshUiFromStore()
         Thread {
-            val payload = EscPos58Renderer.buildSelfTestPayload(
-                restaurantName = restaurantName,
-                printerName = target.name,
-                printerAddress = target.normalizedAddress,
-                profile = target.profile,
-            )
-            val result = btAdapter.sendRawPayload(target, payload)
+            val result = runCatching {
+                val payload = EscPos58Renderer.buildSelfTestPayload(
+                    restaurantName = cfg.restaurantName,
+                    printerName = target.name,
+                    printerAddress = target.normalizedAddress,
+                    profile = target.profile,
+                )
+                btAdapter.sendRawPayload(target, payload)
+            }.getOrNull()
+            val message = when {
+                result?.success == true -> "Teste enviado. Confira se o papel saiu."
+                result?.definitelyNotSent == true -> "Teste não enviado. Confira o Bluetooth e a impressora."
+                else -> "Não foi possível confirmar o envio. Confira o papel antes de tentar novamente."
+            }
+            store.updateLastStatus(message)
             runOnUiThread {
-                if (result.success) {
-                    val msg = "Teste enviado à impressora. Confira se o papel saiu corretamente."
-                    store.updateLastStatus(msg)
-                    toast(msg)
-                    Log.i(TAG, msg)
-                } else {
-                    val msg = result.errorMessage ?: "Falha ao imprimir na ${target.name}."
-                    store.updateLastStatus(msg)
-                    toast(msg)
-                    Log.e(TAG, "Falha no teste: $msg")
+                selfTestInProgress = false
+                if (!isFinishing && !isDestroyed) {
+                    toast(message)
+                    refreshUiFromStore()
                 }
-                refreshUiFromStore()
             }
         }.start()
     }
 
     private fun performManualLoginAndRegister() {
+        if (BuildConfig.KOMA_PRINT_QA || manualLoginInProgress || temporaryPairingInProgress || store.load().hasSavedBinding) return
         val backendUrl = backendUrlInput.text?.toString()?.trim()?.trimEnd('/').orEmpty()
         val restauranteId = restauranteIdInput.text?.toString()?.trim()?.toIntOrNull()
         val restaurantName = restaurantNameInput.text?.toString()?.trim().orEmpty().ifBlank { "Restaurante KÔMA" }
@@ -622,8 +594,8 @@ class MainActivity : Activity() {
             return
         }
 
-        saveSelectedPrinterPreference()
-        toast("Vinculando agente $agentId ao KÔMA...")
+        manualLoginInProgress = true
+        toast("Vinculando ao KÔMA…")
 
         Thread {
             try {
@@ -635,32 +607,18 @@ class MainActivity : Activity() {
                     restauranteId = restauranteId,
                     requestedAgentId = agentId,
                 )
-                store.saveCredentials(
-                    backendUrl = backendUrl,
-                    agentId = credentials.agentId,
-                    agentToken = credentials.agentToken,
-                    restauranteId = credentials.restauranteId,
-                    restaurantName = restaurantName,
-                )
-                store.updateLastStatus("Agente ${credentials.agentId} vinculado ao Restaurante #${credentials.restauranteId}.")
                 runOnUiThread {
+                    manualLoginInProgress = false
                     passwordInput.setText("")
-                    if (btAdapter.hasBluetoothPermission()) {
-                        runCatching { KomaPrintForegroundService.startService(this) }
-                            .onFailure { store.setAutoStartEnabled(false) }
-                    } else {
-                        store.setAutoStartEnabled(false)
-                        requestMissingRuntimePermissions()
+                    if (!isFinishing && !isDestroyed) {
+                        confirmConnection(backendUrl, credentials.restauranteId, restaurantName, credentials.agentId, credentials.agentToken)
                     }
-                    refreshUiFromStore()
-                    toast("Celular vinculado. Confira a impressora e faça um teste.")
                 }
-            } catch (err: Throwable) {
+            } catch (_: Exception) {
                 runOnUiThread {
-                    val msg = "Erro ao vincular: ${err.message ?: "falha de rede"}"
-                    store.updateLastStatus(msg)
-                    refreshUiFromStore()
-                    toast(msg)
+                    manualLoginInProgress = false
+                    passwordInput.setText("")
+                    if (!isFinishing && !isDestroyed) toast("Não foi possível vincular. Confira os dados e a conexão.")
                 }
             }
         }.start()
@@ -681,22 +639,22 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_PERMISSIONS_CODE) {
             refreshPairedPrinters()
-            if (btAdapter.hasBluetoothPermission() && store.load().isConfigured &&
-                !store.load().autoStartEnabled
-            ) {
-                runCatching { KomaPrintForegroundService.startService(this) }
-                    .onFailure { store.setAutoStartEnabled(false) }
-            }
+            // A permission result must not resume a service paused by its operator.
+            if (startAfterSetup) startAutomaticPrintingIfReady()
             refreshUiFromStore()
         }
     }
 
-    private fun requestMissingRuntimePermissions() {
-        val needed = OemCompatibilityPolicy.requiredRuntimePermissions(Build.VERSION.SDK_INT)
-            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (needed.isNotEmpty()) {
-            requestPermissions(needed.toTypedArray(), REQUEST_PERMISSIONS_CODE)
+    private fun requestBluetoothPermission() {
+        val permission = OemCompatibilityPolicy.PERMISSION_BLUETOOTH_CONNECT
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || btAdapter.hasBluetoothPermission()) return
+        if (bluetoothPermissionAsked && !shouldShowRequestPermissionRationale(permission)) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            return
         }
+        bluetoothPermissionAsked = true
+        getPreferences(MODE_PRIVATE).edit().putBoolean("bluetoothPermissionAsked", true).apply()
+        requestPermissions(arrayOf(permission), REQUEST_PERMISSIONS_CODE)
     }
 
     private fun isIgnoringBatteryOptimizations(): Boolean {
@@ -759,7 +717,8 @@ class MainActivity : Activity() {
             text = label
             isAllCaps = false
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor(hexColor))
+            minHeight = dp(48)
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor(hexColor))
             setOnClickListener { onClick() }
         }
 

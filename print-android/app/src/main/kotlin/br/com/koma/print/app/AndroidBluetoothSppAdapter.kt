@@ -49,6 +49,10 @@ class AndroidBluetoothSppAdapter(
     }
 
     @SuppressLint("MissingPermission")
+    fun isBluetoothEnabled(): Boolean =
+        hasBluetoothPermission() && runCatching { bluetoothAdapter()?.isEnabled == true }.getOrDefault(false)
+
+    @SuppressLint("MissingPermission")
     override fun listPairedSppPrinters(): List<BluetoothPrinterDevice> {
         val adapter = bluetoothAdapter() ?: return emptyList()
         val btEnabled = runCatching { adapter.isEnabled }.getOrDefault(false)
@@ -73,6 +77,7 @@ class AndroidBluetoothSppAdapter(
                     bluetoothEnabled = btEnabled,
                     permissionGranted = true,
                     profile = profile,
+                    eligibleForAutomaticSelection = isRecognizedThermalPrinter(device),
                 )
             }
             .sortedWith(
@@ -97,6 +102,7 @@ class AndroidBluetoothSppAdapter(
                     bluetoothEnabled = btEnabled,
                     permissionGranted = true,
                     profile = PrinterPaperProfile.infer(name),
+                    eligibleForAutomaticSelection = false,
                 )
             }
         }
@@ -189,6 +195,16 @@ class AndroidBluetoothSppAdapter(
 
     @SuppressLint("MissingPermission")
     private fun isLikelyThermalPrinter(device: BluetoothDevice): Boolean {
+        if (isRecognizedThermalPrinter(device)) return true
+        // Preserve legacy candidates for explicit selection; a generic name
+        // is not evidence that the device is safe to select automatically.
+        if (runCatching { "bluetooth" in device.name.orEmpty().lowercase() }.getOrDefault(false)) return true
+        val majorClass = runCatching { device.bluetoothClass?.majorDeviceClass }.getOrNull()
+        return majorClass == BluetoothClass.Device.Major.UNCATEGORIZED
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun isRecognizedThermalPrinter(device: BluetoothDevice): Boolean {
         val name = runCatching { device.name.orEmpty() }.getOrDefault("")
         val inferred = PrinterPaperProfile.infer(name)
         if (inferred.paperWidthMm <= 58) return true
@@ -201,14 +217,12 @@ class AndroidBluetoothSppAdapter(
             "kapbom" in lower ||
             "ka-1445" in lower ||
             "ka1445" in lower ||
-            "bluetooth" in lower ||
             "58" in lower
         ) {
             return true
         }
         val majorClass = runCatching { device.bluetoothClass?.majorDeviceClass }.getOrNull()
-        return majorClass == BluetoothClass.Device.Major.IMAGING ||
-            majorClass == BluetoothClass.Device.Major.UNCATEGORIZED
+        return majorClass == BluetoothClass.Device.Major.IMAGING
     }
 
     companion object {

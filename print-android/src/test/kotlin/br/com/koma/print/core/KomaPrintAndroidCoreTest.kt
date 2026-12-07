@@ -497,6 +497,32 @@ class KomaPrintAndroidCoreTest {
     }
 
     @Test
+    fun `unknown bonded device does not claim jobs until deliberately selected`() {
+        val journal = FilePrintJournal(Files.createTempDirectory("koma-unknown-printer").resolve("journal.properties"))
+        val physical = FakeBluetoothSppTransport()
+        val unknown = physical.listPairedSppPrinters().single().copy(eligibleForAutomaticSelection = false)
+        val bluetooth = object : BluetoothSppTransport by physical {
+            override fun listPairedSppPrinters() = listOf(unknown)
+        }
+        val client = KomaPrintAgentClient(
+            FakePrintAgentHttpTransport(
+                claimedJobsJson = """[{"id":"job-known-choice","restaurante_id":2002,"payload_text":"QA","idempotency_key":"key-known-choice"}]""",
+            ),
+            agentTokenProvider = { "token" },
+        )
+        val worker = AndroidPrintWorker(client, bluetooth, journal)
+
+        val automatic = worker.runCycle(includeHeartbeat = false)
+        assertFalse(automatic.printerDispatchable)
+        assertEquals(0, automatic.claimedCount)
+        assertTrue(physical.sentPayloads.isEmpty())
+
+        val explicit = worker.runCycle(preferredPrinterAddress = unknown.normalizedAddress, includeHeartbeat = false)
+        assertEquals(1, explicit.printedAndSentCount)
+        assertEquals(1, physical.sentPayloads.size)
+    }
+
+    @Test
     fun `test print cannot overlap with background receipt on the same printer`() {
         val gate = BluetoothTransmissionGate()
         val entered = CountDownLatch(1)
