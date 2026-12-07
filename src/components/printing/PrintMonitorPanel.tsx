@@ -13,6 +13,7 @@ import { createPrintActionRequests, PRINT_ACTION_UNCONFIRMED } from '../../utils
 import { useLocalPrintAgent } from './useLocalPrintAgent';
 import { WindowsPrintDownload } from './WindowsPrintDownload';
 import { AndroidPrintSetup, readStoredMobileAgent } from './AndroidPrintSetup';
+import { isAndroidPrintClient } from './androidPrintLinks';
 import { PrintDestinationRouting } from './PrintDestinationRouting';
 
 interface DetectedPrinter {
@@ -173,7 +174,6 @@ interface PrintMonitorPanelProps {
   onTestPrint?: (agentId: string) => void | Promise<void>;
   testInProgress?: boolean;
   children?: React.ReactNode | ((context: { activePaperWidthMm?: number }) => React.ReactNode);
-  setupSlot?: React.ReactNode;
 }
 
 type DiagnosticTone = 'success' | 'warning' | 'danger' | 'neutral';
@@ -366,14 +366,12 @@ function ScopedPrintMonitorPanel({
   onTestPrint,
   testInProgress = false,
   children,
-  setupSlot,
   connectionScope,
 }: PrintMonitorPanelProps & { connectionScope: string }) {
   const actionDialog = useActionDialog(connectionScope);
   const clientNavigator = typeof navigator === 'undefined' ? undefined
     : navigator as Navigator & { userAgentData?: { platform?: string } };
-  const isAndroidClient = Boolean(clientNavigator
-    && (clientNavigator.userAgentData?.platform === 'Android' || /Android/i.test(clientNavigator.userAgent)));
+  const isAndroidClient = isAndroidPrintClient(clientNavigator);
   const isMobileClient = isAndroidClient || isMobileClientDevice();
   const isWindowsClient = Boolean(!isMobileClient && clientNavigator
     && !/Windows Phone/i.test(clientNavigator.userAgent)
@@ -1218,6 +1216,13 @@ function ScopedPrintMonitorPanel({
     }
     const firstReady = readyPrinters[0] || readyUsbPrinters[0] || null;
     const readyName = friendlyPrinterName(firstReady?.name || null);
+    // Android SPP can connect on demand; the last snapshot is not proof
+    // that a Bluetooth socket is open or that a receipt printed.
+    if (isAndroidClient) return {
+      tone: 'neutral',
+      title: firstReady ? `${readyName} configurada` : 'KÔMA Print conectado',
+      detail: 'Confira o papel ao enviar um teste.'
+    };
 
     return {
       tone: 'success',
@@ -1375,7 +1380,7 @@ function ScopedPrintMonitorPanel({
             restaurantId={monitorData?.restaurante_id}
             paired={Boolean(localAgentId)}
             online={hasOnlineAgent}
-            printerReady={hasFreshPrinterDiagnostics && hasDispatchablePrinter}
+            printerConfigured={hasFreshPrinterDiagnostics && hasDispatchablePrinter}
             onTestPrint={localAgentId && onTestPrint ? () => { void onTestPrint(localAgentId); } : undefined}
             testInProgress={testInProgress}
             installedVersion={localAgents.find(agent => agent.agent_id === localAgentId)?.printer_diagnostics?.agent_version}
@@ -1741,7 +1746,17 @@ function ScopedPrintMonitorPanel({
             </div>
           </section>
 
-          {setupSlot && <div className="empty:hidden px-4 pb-4 sm:px-5">{setupSlot}</div>}
+          {!isAndroidClient && <AndroidPrintSetup
+            key={monitorData?.restaurante_id ?? 'unidentified'}
+            apiBaseUrl={apiBaseUrl}
+            authHeaders={authHeaders}
+            restaurantId={monitorData?.restaurante_id}
+            paired={false}
+            online={false}
+            printerConfigured={false}
+            observedAgents={monitorData?.agents}
+            anotherAndroid
+          />}
           </div>
         </details>
         <div className="border-t border-koma-border">

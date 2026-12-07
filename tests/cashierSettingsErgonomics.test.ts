@@ -86,7 +86,8 @@ test('cashier printing settings prioritizes daily operation without the retired 
   assert.match(monitor, /aria-label="Monitor de impressão"/);
   assert.match(monitor, /Impressora principal do restaurante/);
   assert.match(monitor, /detail-print-v2\.svg/);
-  assert.ok(monitor.indexOf('Fila de impressão') < monitor.indexOf('{setupSlot}'));
+  assert.ok(monitor.indexOf('Fila de impressão') < monitor.indexOf('observedAgents={monitorData?.agents}'));
+  assert.doesNotMatch(printing, /print-agents\/register|koma-print:\/\/connect/);
   assert.doesNotMatch(monitor, /agente online · USB desconectado/);
   assert.doesNotMatch(monitor, /impressora física no USB/);
   assert.doesNotMatch(monitor, /sem surpresa na fila/);

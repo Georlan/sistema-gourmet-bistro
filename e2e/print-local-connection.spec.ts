@@ -182,17 +182,16 @@ test('Android guides installation at the top without probing a desktop bridge', 
   const { reads, writes } = await setup(page, 'prompt');
   const mobileSetup = page.getByRole('region', { name: mobilePrinterSetup });
   await expect(mobileSetup).toBeVisible();
-  await expect(mobileSetup.getByRole('button', { name: 'Já instalei. Vincular celular' })).toBeVisible();
+  await expect(mobileSetup.getByRole('button', { name: 'Conectar impressora', exact: true })).toBeVisible();
   const download = mobileSetup.getByRole('link', { name: 'Baixar APK oficial' });
+  await expect(download).toBeHidden();
+  await expect(page.getByText('Permita o acesso à impressora', { exact: true })).toHaveCount(0);
+  await mobileSetup.getByText('Instalação e ajuda', { exact: true }).click();
   await expect(download).toBeVisible();
   await expect(download).toHaveAttribute('href', /^https:\/\/github\.com\/Georlan\/koma-print-distribution\/releases\/download\/print-android-[0-9]+-[0-9a-f]{12}\/KOMA-Print-Android\.apk$/);
-  await expect(page.getByText('Permita o acesso à impressora', { exact: true })).toHaveCount(0);
-  await expect(mobileSetup.getByText(/Pareie a térmica/)).toBeHidden();
-  await mobileSetup.getByText('Ajuda para instalar e imprimir', { exact: true }).click();
-  await expect(mobileSetup.getByText(/Pareie a térmica/)).toBeVisible();
   expect(reads).toHaveLength(0);
   expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
-  await mobileSetup.getByText('Ajuda para instalar e imprimir', { exact: true }).click();
+  await mobileSetup.getByText('Instalação e ajuda', { exact: true }).click();
   await capture(page, 'android-compact');
 });
 
@@ -209,8 +208,7 @@ for (const wrongTenant of [false, true]) {
         restaurant_name: 'Loja de teste', code: 'synthetic_code_'.repeat(7), expires_in: 300, agent_id: 'android-bt-' + 'a'.repeat(32) } });
     });
     await page.reload();
-    await expect(page.getByRole('link', { name: 'Baixar APK oficial' })).toBeVisible();
-    const connect = page.getByRole('button', { name: 'Já instalei. Vincular celular' });
+    const connect = page.getByRole('button', { name: 'Conectar impressora', exact: true });
     await expect(connect).toBeEnabled();
     await connect.evaluate((button: HTMLButtonElement) => { button.click(); button.click(); });
     const launch = page.getByRole('link', { name: 'Abrir KÔMA Print' });
@@ -220,8 +218,10 @@ for (const wrongTenant of [false, true]) {
     } else {
       await expect(launch).toHaveAttribute('href', /^intent:\/\/pair\?.*tenant=42.*code=synthetic_code_/);
       const href = await launch.getAttribute('href');
+      expect(href).toContain('package=br.com.koma.print.app;');
       expect(href).not.toContain('agent_token');
       const fallback = decodeURIComponent(href?.match(/S\.browser_fallback_url=([^;]+)/)?.[1] ?? '');
+      expect(new URL(fallback).pathname).toBe('/conectar-impressora');
       expect(fallback).not.toContain('synthetic_code_');
       expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('synthetic_code_');
     }
@@ -240,7 +240,7 @@ test('Android disables new pairing if the official release cannot be verified', 
   const mobile = page.getByRole('region', { name: mobilePrinterSetup });
   await expect(mobile.getByText(/Não foi possível verificar a versão oficial/)).toBeVisible();
   await expect(mobile.getByRole('link', { name: 'Baixar APK oficial' })).toHaveCount(0);
-  const pair = mobile.getByRole('button', { name: 'Já instalei. Vincular celular' });
+  const pair = mobile.getByRole('button', { name: 'Conectar impressora', exact: true });
   await expect(pair).toBeDisabled();
   await pair.evaluate(button => { (button as HTMLButtonElement).click(); });
   expect(writes.filter(url => url.includes('/print-agents/'))).toHaveLength(0);
@@ -263,16 +263,14 @@ test('Android moves from this phone to the test receipt only on fresh local prin
   await page.evaluate(id => localStorage.setItem('koma_print_mobile_agent_id:42', id), localId);
   await page.reload();
   const mobile = page.getByRole('region', { name: mobilePrinterSetup });
-  const current = mobile.locator('[aria-current="step"]');
-  await expect(current).toContainText('Selecionar impressora');
-  await expect(mobile.getByText(/Dispositivos próximos/).first()).toBeVisible();
+  await expect(mobile.getByRole('status')).toContainText('ligue o Bluetooth');
   await expect(mobile.getByRole('link', { name: 'Abrir KÔMA Print' })).toHaveAttribute('href', /^intent:\/\/start/);
   await expect(mobile.getByRole('button', { name: 'Imprimir teste' })).toHaveCount(0);
 
   localPrinterReported = true;
   await page.evaluate(() => window.dispatchEvent(new Event('koma_print_monitor_refresh')));
-  await expect(current).toContainText('Imprimir teste');
-  await expect(mobile.getByText(/confira a via no papel/)).toBeVisible();
+  await expect(mobile.getByRole('status')).toContainText('O Bluetooth pode conectar só na hora do envio.');
+  await expect(mobile.getByText(/Impressora pronta/)).toHaveCount(0);
   const target: string[] = [];
   await page.route('**/impressao/teste?*', route => {
     target.push(new URL(route.request().url()).searchParams.get('agent_id') || '');
@@ -287,13 +285,38 @@ test('Android moves from this phone to the test receipt only on fresh local prin
 });
 
 
-test('iPad with desktop user agent keeps the iOS guidance', async ({ page }) => {
+test('iPad with desktop user agent generates only a temporary QR for another Android', async ({ page }) => {
   await emulatePrintDevice(page, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) Safari/605.1.15', 5);
-  await setup(page, 'denied');
+  const { writes } = await setup(page, 'denied');
+  await page.route('**/api/print-agents/monitor?*', route => route.fulfill({ json: {...monitor, restaurante_id: 42} }));
+  await page.route('**/api/print-agents/android-pairing', route => route.fulfill({ json: {
+    restaurante_id: 42, code: 'synthetic_code_'.repeat(7), expires_in: 300, agent_id: 'android-bt-' + 'a'.repeat(32),
+  } }));
+  await page.reload();
   await devicesDisclosure(page).click();
   const mobileSetup = page.getByRole('region', { name: mobilePrinterSetup });
-  await expect(mobileSetup.getByRole('note')).toContainText('iPhone / iPad');
-  await expect(mobileSetup.getByRole('button', { name: 'Conectar Celular', exact: true })).toBeVisible();
+  await expect(mobileSetup.getByText('Conectar outro Android')).toBeVisible();
+  await mobileSetup.getByRole('button', { name: 'Gerar QR Code' }).click();
+  await expect(mobileSetup.getByLabel('QR Code de vínculo temporário')).toBeVisible();
+  await expect(mobileSetup.getByRole('link', { name: 'Abrir KÔMA Print' })).toHaveCount(0);
+  expect(writes.filter(url => url.endsWith('/print-agents/android-pairing'))).toHaveLength(1);
+  expect(writes.some(url => url.endsWith('/print-agents/register'))).toBe(false);
+  expect(await page.evaluate(() => localStorage.getItem('koma_print_mobile_agent_id:42'))).toBeNull();
+});
+
+test('Android QR handoff uses configured backend, clears fragment and falls back to the printing tab', async ({ page }) => {
+  await emulatePrintDevice(page, 'Mozilla/5.0 (Linux; Android 16; Galaxy) Chrome/145.0 Mobile', 5);
+  const code = 'synthetic_code_'.repeat(7);
+  await page.goto('/conectar-impressora#tenant=42&code=' + code + '&backend=https://example.invalid');
+  const launch = page.getByRole('link', { name: 'Abrir KÔMA Print' });
+  await expect(launch).toHaveAttribute('href', /^intent:\/\/pair\?.*tenant=42.*code=synthetic_code_/);
+  expect(await launch.getAttribute('href')).not.toContain('example.invalid');
+  await expect(page).toHaveURL(/\/conectar-impressora$/);
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(code);
+  await page.reload();
+  await expect(launch).toHaveCount(0);
+  await expect(page.getByText(/Não foi possível confirmar a abertura/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Voltar à impressão no Caixa' })).toHaveAttribute('href', '/?go=config_impressao');
 });
 
 test('printing prioritizes status and queue, with optional settings collapsed', async ({ page }) => {
@@ -379,12 +402,16 @@ test('history finds a real monitor entry, filters its state and explains duplica
   });
   const reprint = page.getByRole('button',{name:'Reimprimir',exact:true});
   await reprint.click();
+  const confirmation = page.getByRole('alertdialog');
+  await expect(confirmation).toContainText('Pedido QA #42');
   expect(calls).toEqual([]);
-  page.once('dialog', dialog => dialog.accept());
+  await confirmation.getByRole('button', { name: 'Cancelar' }).click();
+  expect(calls).toEqual([]);
   await reprint.click();
+  await confirmation.getByRole('button', { name: 'Confirmar', exact: true }).click();
   await expect(page.getByText('Segunda via solicitada. Veja o andamento na fila acima.',{exact:true})).toBeVisible();
-  page.once('dialog', dialog => dialog.accept());
   await reprint.click();
+  await confirmation.getByRole('button', { name: 'Confirmar', exact: true }).click();
   await expect(page.getByText('Essa impressão já foi solicitada. Nenhuma cópia extra foi enviada.',{exact:true})).toBeVisible();
   expect(calls).toEqual(['POST','POST']);
   await expect(page.getByRole('region', { name: 'Impressões de hoje' })).toBeVisible();
@@ -487,9 +514,13 @@ test('queue shows pending jobs and retries only the selected failed document', a
   await expect(page.getByText('A fila local da impressora não aceitou o cupom.', { exact: false })).toHaveCount(0);
   await capture(page, 'painel-fila-operacao');
   await recover.click();
+  const confirmation = page.getByRole('alertdialog');
+  await expect(confirmation).toContainText('Comanda da cozinha QA #427');
   expect(calls).toEqual([]);
-  page.once('dialog', dialog => dialog.accept());
+  await confirmation.getByRole('button', { name: 'Cancelar' }).click();
+  expect(calls).toEqual([]);
   await recover.click();
+  await confirmation.getByRole('button', { name: 'Confirmar', exact: true }).click();
   await expect(page.getByText('1 impressão voltou para a fila.')).toBeVisible();
   expect(calls).toEqual([{ job_ids: [job.id] }]);
   expect(writes.filter(url => url.endsWith('/retry-batch'))).toHaveLength(1);
@@ -848,18 +879,15 @@ for (const outcome of ['accepted', 'response lost', 'conflict'] as const) {
     await page.getByText('Trocar de computador', { exact: true }).click();
     await expect(page.getByRole('button', { name: 'Transferir para other-linux' })).toHaveCount(0);
     const transfer = page.getByRole('button', { name: `Transferir para ${localId}` });
-    page.once('dialog', dialog => dialog.dismiss());
     await transfer.click();
+    const confirmation = page.getByRole('alertdialog');
+    await confirmation.getByRole('button', { name: 'Cancelar' }).click();
     expect(transfers).toHaveLength(0);
-    page.once('dialog', async dialog => {
-      expect(dialog.message()).toContain(replacementOrigin);
-      expect(dialog.message()).toContain(localId);
-      expect(dialog.message()).toContain('2 via(s)');
-      expect(dialog.message()).toContain('agente antigo está parado');
-      expect(dialog.message()).toContain('nenhuma outra rota');
-      await dialog.accept();
-    });
     await transfer.click();
+    for (const text of [replacementOrigin, localId, '2 via(s)', 'agente antigo está parado', 'nenhuma outra rota']) {
+      await expect(confirmation).toContainText(text);
+    }
+    await confirmation.getByRole('button', { name: 'Substituir principal', exact: true }).click();
     await expect.poll(() => readsAfterAttempt).toBeGreaterThan(0);
     if (outcome === 'conflict') await expect(page.getByRole('alert')).toContainText('destinos configurados');
     else {

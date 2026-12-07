@@ -175,6 +175,18 @@ test('unsubscribe aliases invoke the worker and suppress referrers without chang
 });
 
 
+test('Android printing handoff serves the SPA without redirects or referrers', async () => {
+  const routes = JSON.parse(readFileSync(new URL('../public/_routes.json', import.meta.url), 'utf8'));
+  assert.ok(routes.include.includes('/conectar-impressora'));
+  const { response, paths } = await serve('https://app.komafood.com.br/conectar-impressora');
+  assert.deepEqual(paths, ['/']);
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'operational shell');
+  assert.equal(response.headers.get('Referrer-Policy'), 'no-referrer');
+  assert.match(response.headers.get('Cache-Control')!, /no-store/);
+  assert.match(response.headers.get('X-Robots-Tag')!, /^noindex/);
+});
+
 test('WhatsApp and social crawlers receive the matching restaurant title and logo in server HTML', async () => {
   const configCalls: string[] = [];
   const worker = createSeoWorker({}, 'https://api.example.test', async (url: string, init: RequestInit) => {

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Smartphone } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
+import { androidPrintHandoff, androidPrintIntent } from './androidPrintLinks';
 import { snapshotFetch as fetch } from '../../utils/snapshotFetch';
 
-import { ANDROID_PRINT_PACKAGE, androidPrintDownloadUrl, androidPrintUpdateAvailable, verifyAndroidApk, resolveAndroidPrintRelease, type AndroidRelease } from './androidPrintRelease';
+import { androidPrintDownloadUrl, androidPrintUpdateAvailable, verifyAndroidApk, resolveAndroidPrintRelease, type AndroidRelease } from './androidPrintRelease';
 import publishedAndroidRelease from './androidPrintPublishedRelease.json';
 
 const releasePromise = resolveAndroidPrintRelease(
@@ -26,28 +28,26 @@ export function readStoredMobileAgent(restaurantId: number): string | null {
   }
 }
 
-function androidIntent(action: string, query?: URLSearchParams): string {
-  const fallback = new URL('/?view=caixa#koma-print-android-setup', window.location.origin).href;
-  return `intent://${action}${query ? '?' + query.toString() : ''}#Intent;scheme=koma-print;package=${ANDROID_PRINT_PACKAGE};S.browser_fallback_url=${encodeURIComponent(fallback)};end`;
-}
-
 const actionClass = 'inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold sm:w-auto';
 const secondaryClass = `${actionClass} border border-koma-border text-koma-foreground`;
 const primaryClass = `${actionClass} bg-[var(--koma-action-bg)] text-[var(--koma-action-text)] hover:brightness-95 disabled:opacity-50`;
 
-export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paired, online, printerReady, onTestPrint, testInProgress, installedVersion }: {
+export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paired, online, printerConfigured, anotherAndroid = false, observedAgents, onTestPrint, testInProgress, installedVersion }: {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   restaurantId?: number;
   paired: boolean;
   online: boolean;
-  printerReady: boolean;
+  printerConfigured: boolean;
+  anotherAndroid?: boolean;
+  observedAgents?: ReadonlyArray<{ agent_id: string; online: boolean; last_seen_at: string | null }>;
   onTestPrint?: () => void;
   testInProgress?: boolean;
   installedVersion?: string;
 }) {
   const [pending, setPending] = useState(false);
   const [link, setLink] = useState('');
+  const [pendingAgentId, setPendingAgentId] = useState<string | null>(null);
   const [linkExpiresAt, setLinkExpiresAt] = useState<number | null>(null);
   const [error, setError] = useState('');
   const inFlight = useRef<AbortController | null>(null);
@@ -59,8 +59,10 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
     void releasePromise.then(value => { if (active) setRelease(value); });
     return () => { active = false; inFlight.current?.abort(); inFlight.current = null; };
   }, []);
+  const confirmedRemote = Boolean(anotherAndroid && pendingAgentId && observedAgents?.some(agent =>
+    agent.agent_id === pendingAgentId && (agent.online || agent.last_seen_at)));
   useEffect(() => {
-    if (paired) {
+    if (paired || confirmedRemote) {
       setLink('');
       setLinkExpiresAt(null);
       setError('');
@@ -73,7 +75,7 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
       setError('O vínculo temporário expirou. Gere outro para conectar.');
     }, Math.max(0, linkExpiresAt - Date.now()));
     return () => window.clearTimeout(timeout);
-  }, [linkExpiresAt, paired]);
+  }, [linkExpiresAt, paired, confirmedRemote]);
   const releasePending = release === undefined;
   const temporary = !!release && release.version_code >= 5
     && androidPrintUpdateAvailable(release.version, '1.4.0') === false;
@@ -109,11 +111,14 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
       }
       try {
         // The browser only saves the ID; it counts as paired after a real heartbeat.
-        window.localStorage.setItem(mobileAgentKey(restaurantId), data.agent_id);
+        if (!anotherAndroid) window.localStorage.setItem(mobileAgentKey(restaurantId), data.agent_id);
       } catch { /* private browser still opens the Android app */ }
       const query = new URLSearchParams({ backend: apiBaseUrl, tenant: String(restaurantId), code: data.code });
       setLinkExpiresAt(Date.now() + data.expires_in * 1000);
-      setLink(androidIntent('pair', query));
+      if (anotherAndroid) setPendingAgentId(data.agent_id);
+      setLink(anotherAndroid
+        ? androidPrintHandoff(window.location.origin, restaurantId, data.code)
+        : androidPrintIntent(window.location.origin, 'pair', query));
     } catch {
       if (inFlight.current === request) setError('Não foi possível confirmar o vínculo. Confira a internet e tente novamente.');
     } finally {
@@ -125,56 +130,52 @@ export function AndroidPrintSetup({ apiBaseUrl, authHeaders, restaurantId, paire
     }
   }
 
-  const currentStep = !paired || !online ? 1 : !printerReady ? 2 : 3;
-  const steps = ['Vincular celular', 'Selecionar impressora', 'Imprimir teste'];
-  const hint = link && !paired ? 'Abra o app e confirme o nome da loja.'
-    : paired && online && printerReady ? 'Envie um teste curto e confira a via no papel.'
-    : paired && online ? 'No app, ligue o Bluetooth, permita Dispositivos próximos e escolha sua térmica.'
-    : paired ? 'Ainda não recebemos o sinal do celular. Abra o app e confira a internet.'
-    : 'Baixe o app oficial e vincule este celular à loja.';
+  const canTest = paired && online && printerConfigured && onTestPrint;
+  const hint = confirmedRemote ? 'O KÔMA Print do outro Android foi identificado. Confira a impressora na lista.'
+    : link && !paired ? (anotherAndroid ? 'Leia o QR Code com a câmera do Android e confirme a loja.' : 'Abra o KÔMA Print e confirme a loja.')
+    : paired && online && printerConfigured ? 'Impressora configurada. O Bluetooth pode conectar só na hora do envio.'
+    : paired && online ? 'No KÔMA Print, ligue o Bluetooth e escolha sua impressora.'
+    : paired ? 'KÔMA Print desconectado. Abra o app para conferir.'
+    : anotherAndroid ? 'Gere um vínculo temporário para outro Android.'
+    : 'Vincule este celular à loja para imprimir.';
 
   return (
-    <section id="koma-print-android-setup" aria-label="Configuração de impressão no celular"
+    <section id={anotherAndroid ? undefined : 'koma-print-android-setup'} aria-label="Configuração de impressão no celular"
       className="space-y-3 border-t border-koma-border px-3.5 py-3 sm:px-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h5 className="text-sm font-semibold text-koma-foreground">KÔMA Print para Android</h5>
-          <p className="mt-0.5 text-sm leading-snug text-koma-muted">
-            {hint}
-          </p>
+          <h5 className={anotherAndroid ? "text-sm font-semibold text-koma-foreground" : "sr-only"}>{anotherAndroid ? 'Conectar outro Android' : 'KÔMA Print para Android'}</h5>
+          <p className="mt-0.5 text-sm leading-snug text-koma-muted" role="status">{hint}</p>
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          {download && <a href={download} rel="noreferrer"
-            className={paired ? secondaryClass : primaryClass}>{update && !legacy ? 'Baixar atualização Android' : 'Baixar APK oficial'}</a>}
-          {printerReady && online && paired && onTestPrint && <button type="button" onClick={onTestPrint}
-            disabled={testInProgress} className={primaryClass}>
-            {testInProgress ? 'Enviando teste…' : 'Imprimir teste'}
-          </button>}
-          {(paired || link) ? <a href={paired ? androidIntent('start') : link}
-            className={printerReady && online && onTestPrint ? secondaryClass : primaryClass}
-            rel="noreferrer" referrerPolicy="no-referrer"><Smartphone size={16} aria-hidden="true" />Abrir KÔMA Print</a>
-            : <button type="button" onClick={() => void prepareLink()} disabled={pending || !restaurantId || !temporary}
-              className={download ? secondaryClass : primaryClass}>
-              <Smartphone size={16} aria-hidden="true" />
-              {pending ? 'Preparando vínculo…' : 'Já instalei. Vincular celular'}
-            </button>}
-        </div>
+        {canTest ? <button type="button" onClick={onTestPrint}
+          disabled={testInProgress} className={primaryClass}>
+          {testInProgress ? 'Enviando teste…' : 'Imprimir teste'}
+        </button> : (paired || (link && !anotherAndroid)) ? <a href={paired ? androidPrintIntent(window.location.origin, 'start') : link}
+          className={primaryClass} rel="noreferrer" referrerPolicy="no-referrer">
+          <Smartphone size={16} aria-hidden="true" />Abrir KÔMA Print
+        </a> : !link && <button type="button" onClick={() => void prepareLink()} disabled={pending || !restaurantId || !temporary}
+          className={primaryClass}>
+          <Smartphone size={16} aria-hidden="true" />
+          {pending ? 'Preparando vínculo…' : anotherAndroid ? 'Gerar QR Code' : 'Conectar impressora'}
+        </button>}
       </div>
-      <ol aria-label="Etapas da impressão Android" className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-        {steps.map((label, index) => (
-          <li key={label} aria-current={currentStep === index + 1 ? 'step' : undefined}
-            className={currentStep === index + 1 ? 'font-semibold text-koma-foreground' : 'text-koma-muted'}>
-            {index + 1}. {label}
-            {currentStep > index + 1 && <span className="sr-only"> (concluído)</span>}
-          </li>
-        ))}
-      </ol>
+      {anotherAndroid && link && !confirmedRemote && <div className="space-y-2">
+        <div className="inline-block max-w-full rounded-xl bg-white p-3">
+          <QRCodeSVG value={link} size={192} className="max-w-full" level="M" aria-label="QR Code de vínculo temporário" />
+        </div>
+        <p className="text-sm text-koma-muted">O vínculo expira em 5 minutos.</p>
+        <button type="button" className={secondaryClass} onClick={() => { setLink(''); setLinkExpiresAt(null); setPendingAgentId(null); }}>Fechar QR Code</button>
+      </div>}
       {!paired && !temporary && <p role="status" className="text-sm text-koma-muted">
         {releasePending ? 'Verificando a versão oficial…' : 'Não foi possível verificar a versão oficial. Recarregue a tela antes de vincular.'}
       </p>}
       {error && <p role="alert" className="text-sm koma-badge-danger rounded-lg px-3 py-2">{error}</p>}
       <details>
-        <summary className="cursor-pointer text-sm font-semibold text-koma-muted">Ajuda para instalar e imprimir</summary>
+        <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-koma-muted">Instalação e ajuda</summary>
+        {download && <a href={download} rel="noreferrer" className={secondaryClass}>
+          {update && !legacy ? 'Baixar atualização Android' : 'Baixar APK oficial'}
+        </a>}
+        {canTest && <a href={androidPrintIntent(window.location.origin, 'start')} rel="noreferrer" className={secondaryClass}>Abrir KÔMA Print</a>}
         <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-koma-muted">
           <li>{download ? 'Baixe o APK e abra o arquivo. Se o Android pedir, permita a instalação por esta fonte e confirme. Você pode desativar a permissão depois.' : 'Se você ainda não tem o app, use apenas o APK oficial do KÔMA quando estiver disponível. Não use APK de teste.'}</li>
           <li>Pareie a térmica nas configurações de Bluetooth do Android.</li>
