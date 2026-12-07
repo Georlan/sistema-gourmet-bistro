@@ -512,3 +512,65 @@ def test_conventional_pix_does_not_enable_card_boleto_or_pix_automatic():
     assert by_method["credit_card"]["available"] is False
     assert by_method["boleto"]["available"] is False
     assert by_method["pix_automatic"]["available"] is False
+
+
+def test_late_refund_in_progress_and_denied_after_terminal_refunded_are_ignored():
+    fake = _ClosureFakeAsaas()
+    with SessionLocal() as db:
+        _seed_tenant(db, TENANT_CLOSURE)
+        with tenant_session_scope(db, TENANT_CLOSURE):
+            charge = ensure_asaas_invoice_charge(
+                db,
+                restaurant_id=TENANT_CLOSURE,
+                payer_email=f"admin{TENANT_CLOSURE}@koma.test.br",
+                payer_cpf_cnpj=VALID_CPF,
+                asaas_service=fake,
+            )
+            pid = charge["paymentId"]
+            inv_id = charge["invoiceId"]
+
+            # 1) Liquida pagamento
+            fake.payments[pid]["status"] = "RECEIVED"
+            fake.payments[pid]["netValue"] = 99.11
+            reconcile_asaas_payment_event(
+                db,
+                event_id="evt_late_paid_1",
+                event_type="PAYMENT_RECEIVED",
+                payment_payload=fake.payments[pid],
+                asaas_service=fake,
+            )
+
+            # 2) Estorno integral terminal
+            fake.payments[pid]["status"] = "REFUNDED"
+            res_ref = reconcile_asaas_payment_event(
+                db,
+                event_id="evt_late_refunded_1",
+                event_type="PAYMENT_REFUNDED",
+                payment_payload=fake.payments[pid],
+                asaas_service=fake,
+            )
+            assert res_ref["reconciled"] is True
+            inv = db.query(DirectPixFeeInvoice).filter_by(id=inv_id).one()
+            assert inv.status == "refunded"
+
+            # 3) Eventos out-of-order atrasados (PAYMENT_REFUND_IN_PROGRESS e PAYMENT_REFUND_DENIED)
+            for evt_id, evt_type in [
+                ("evt_late_in_progress_after_ref", "PAYMENT_REFUND_IN_PROGRESS"),
+                ("evt_late_denied_after_ref", "PAYMENT_REFUND_DENIED"),
+            ]:
+                res_late = reconcile_asaas_payment_event(
+                    db,
+                    event_id=evt_id,
+                    event_type=evt_type,
+                    payment_payload=fake.payments[pid],
+                    asaas_service=fake,
+                )
+                assert res_late["reconciled"] is False
+                assert res_late["reason"] == "event_after_refund"
+
+            db.refresh(inv)
+            assert inv.status == "refunded"
+            op_state = derive_invoice_operator_state(inv)
+            assert op_state["operatorStatus"] == "estornada"
+            assert op_state["refundState"] == "refunded"
+            assert op_state["hasConflict"] is False

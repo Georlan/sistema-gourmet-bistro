@@ -881,7 +881,7 @@ def _execute_billing_mcp_rpc(payload: SuperAdminMcpRpcPayload, admin: dict) -> d
                 result = preview_or_apply_subscription_config(
                     db,
                     tenant_id,
-                    {"extendTrialDays": extra_days, "reason": reason},
+                    {"extend_free_days": extra_days, "reason": reason},
                     apply=apply_change,
                     actor=actor,
                 )
@@ -954,9 +954,9 @@ def _execute_billing_mcp_rpc(payload: SuperAdminMcpRpcPayload, admin: dict) -> d
                     raise HTTPException(403, "Permissão insuficiente: requer billing:due_date:adjust.")
                 changes: dict = {"reason": reason}
                 if args.get("billing_due_day") is not None:
-                    changes["billingDueDay"] = int(args["billing_due_day"])
+                    changes["billing_due_day"] = int(args["billing_due_day"])
                 if args.get("next_due_date"):
-                    changes["nextDueDate"] = str(args["next_due_date"])
+                    changes["next_due_date"] = str(args["next_due_date"])
                 if len(changes) == 1:
                     raise HTTPException(422, "Informe billing_due_day ou next_due_date.")
                 result = preview_or_apply_subscription_config(

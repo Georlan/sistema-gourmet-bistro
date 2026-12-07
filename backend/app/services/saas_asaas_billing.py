@@ -1501,7 +1501,12 @@ def reconcile_asaas_payment_event(
 
         verified_status = str(verified.get("status") or "").upper()
         if invoice.status == "refunded" and clean_event_type in {
-            "PAYMENT_CONFIRMED", "PAYMENT_RECEIVED", "PAYMENT_OVERDUE", "PAYMENT_PARTIALLY_REFUNDED",
+            "PAYMENT_CONFIRMED",
+            "PAYMENT_RECEIVED",
+            "PAYMENT_OVERDUE",
+            "PAYMENT_PARTIALLY_REFUNDED",
+            "PAYMENT_REFUND_IN_PROGRESS",
+            "PAYMENT_REFUND_DENIED",
         }:
             _finish_event("ignored", "event_after_refund", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": False, "reason": "event_after_refund"}
