@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -149,26 +150,20 @@ class KomaPrintAndroidCoreTest {
     }
 
     @Test
-    fun `buildSelfTestPayload adapts to 80mm printers with 48 columns and partial cut`() {
-        val profile80 = PrinterPaperProfile.infer("Elgin i9 Bluetooth 80mm")
-        assertEquals(80, profile80.paperWidthMm)
-        assertEquals(48, profile80.columns)
+    fun `self-test sends exactly two visible lines without cut or extra feed on 58mm`() {
+        val profile = PrinterPaperProfile.KAPBOM_KA1445_58MM
+        val expected = EscPos58Renderer.INITIALIZE + EscPos58Renderer.PORTUGUESE_CODE_PAGE +
+            "KOMA Print - Teste\nABC 0123456789\n\n".toByteArray(Charsets.US_ASCII)
+        assertContentEquals(expected, EscPos58Renderer.buildSelfTestPayload(profile))
+    }
 
-        val bytes = EscPos58Renderer.buildSelfTestPayload(
-            restaurantName = "RESTAURANTE TESTE",
-            printerName = "Elgin i9",
-            printerAddress = "AA:BB:CC:DD:EE:FF",
-            profile = profile80,
-        )
-        val cutSeq = EscPos58Renderer.PARTIAL_CUT
-        val hasCut = bytes.indices.any { idx ->
-            idx + cutSeq.size <= bytes.size &&
-                cutSeq.indices.all { offset -> bytes[idx + offset] == cutSeq[offset] }
-        }
-        assertTrue(hasCut, "Impressora 80mm com guilhotina deve receber corte parcial")
-        val text = String(bytes.drop(5).toByteArray(), java.nio.charset.Charset.forName("IBM860"))
-        assertTrue(text.contains("TESTE REAL KOMA 80MM"))
-        assertTrue(text.contains("PAPEL: 80mm (48 colunas)"))
+    @Test
+    fun `self-test uses PC860 and the 80mm feed without commanding its cutter`() {
+        val profile = PrinterPaperProfile.STANDARD_80MM
+        val expected = EscPos58Renderer.INITIALIZE + EscPos58Renderer.PORTUGUESE_CODE_PAGE +
+            "KÔMA Print - Teste\nABC 0123456789\n\n\n".toByteArray(java.nio.charset.Charset.forName("IBM860"))
+        assertTrue(profile.supportsCut, "O perfil normal permite corte; o teste não deve acioná-lo")
+        assertContentEquals(expected, EscPos58Renderer.buildSelfTestPayload(profile))
     }
 
     @Test

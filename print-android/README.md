@@ -148,4 +148,6 @@ Android. **Conectada** aparece apenas enquanto o app observa um socket RFCOMM
 aberto para aquela impressora; o socket fecha depois de cada tentativa. Uma
 impressora pareada pode estar apta a receber a próxima tentativa mesmo sem
 conexão naquele instante (`dispatchable: true`). O sinal do agente e o envio
-dos bytes não confirmam saída de papel.
+dos bytes não confirmam saída de papel. O teste nativo envia apenas a
+identificação KÔMA Print e a amostra ABC/dígitos, com o avanço previsto no
+perfil e sem corte. No perfil 58 mm ASCII, a identificação sai como KOMA.

@@ -611,12 +611,7 @@ class MainActivity : Activity() {
         refreshUiFromStore()
         Thread {
             val result = runCatching {
-                val payload = EscPos58Renderer.buildSelfTestPayload(
-                    restaurantName = cfg.restaurantName,
-                    printerName = target.name,
-                    printerAddress = target.normalizedAddress,
-                    profile = target.profile,
-                )
+                val payload = EscPos58Renderer.buildSelfTestPayload(target.profile)
                 btAdapter.sendRawPayload(target, payload)
             }.getOrNull()
             val message = when {

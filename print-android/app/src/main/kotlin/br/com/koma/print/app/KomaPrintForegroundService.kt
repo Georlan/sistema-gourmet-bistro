@@ -190,7 +190,6 @@ class KomaPrintForegroundService : Service() {
                             apiClient = apiClient,
                             bluetoothTransport = printerTransport,
                             journal = journal,
-                            restaurantDisplayName = cfg.restaurantName,
                         )
 
                         val outcome = worker.runCycle(
