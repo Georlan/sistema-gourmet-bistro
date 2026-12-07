@@ -537,9 +537,6 @@ class LancamentoResponse(BaseModel):
 
 class ExternalOrderSource(BaseModel):
     channel: str
-    pending_external_confirm: bool = False
-    has_sync_divergence: bool = False
-    outbound_status: Optional[str] = None
 
 
 class ComandaDetail(ComandaResponse):
@@ -548,6 +545,9 @@ class ComandaDetail(ComandaResponse):
     scheduled_for: Optional[datetime] = None
     source: ExternalOrderSource | None = None
     delivered_by: Optional[str] = None
+    pending_external_confirm: bool = False
+    has_sync_divergence: bool = False
+    outbound_status: Optional[str] = None
     itens: List[ItemResponse] = []
     lancamentos: List[LancamentoResponse] = []
     # Nested: garcom name (populated via SQLAlchemy relationship)

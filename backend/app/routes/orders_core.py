@@ -1313,13 +1313,11 @@ def _listar_delivery_operacional(db: Session, *, pending_only: bool) -> List[Com
     for detail in details:
         info = sources.get(detail.id)
         if info:
-            detail.source = ExternalOrderSource(
-                channel=info['channel'],
-                pending_external_confirm=bool(info.get('pending_external_confirm')),
-                has_sync_divergence=bool(info.get('has_sync_divergence')),
-                outbound_status=info.get('outbound_status'),
-            )
+            detail.source = ExternalOrderSource(channel=info['channel'])
             detail.delivered_by = info.get('delivered_by')
+            detail.pending_external_confirm = bool(info.get('pending_external_confirm'))
+            detail.has_sync_divergence = bool(info.get('has_sync_divergence'))
+            detail.outbound_status = info.get('outbound_status')
     return details
 
 

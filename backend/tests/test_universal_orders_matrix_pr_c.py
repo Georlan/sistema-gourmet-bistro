@@ -99,6 +99,8 @@ def test_reconcile_pending_command_queries_remote_state_before_resend(matrix_env
     )
 
     with SessionLocal() as db:
+        db.add(BindingModel(restaurante_id=rid, provider="ifood", merchant_id="m-disp", active=True))
+        db.flush()
         res = MarketplaceIngressService.ingest_order(db, intake, binding=binding, commit=True)
         ref = db.query(ExternalOrderReference).filter(
             ExternalOrderReference.restaurante_id == rid,
@@ -135,11 +137,12 @@ def test_reconcile_pending_command_queries_remote_state_before_resend(matrix_env
 
 def test_dispatcher_timeout_reconciles_without_resending_or_dead_letter(matrix_env):
     rid = matrix_env["rid_a"]
-    binding = MarketplaceMerchantBinding(provider="ifood", merchant_id="m-disp", restaurant_id=rid, active=True)
+    mid = f"m-disp-{uuid.uuid4().hex[:6]}"
+    binding = MarketplaceMerchantBinding(provider="ifood", merchant_id=mid, restaurant_id=rid, active=True)
     ext_uuid = str(uuid.uuid4())
     intake = MarketplaceOrderIntake(
         provider="ifood",
-        merchant_id="m-disp",
+        merchant_id=mid,
         external_order_id=ext_uuid,
         logistics=MarketplaceOrderLogistics(fulfillment=FulfillmentType.PICKUP, delivered_by="pickup"),
         items=(MarketplaceOrderItem(external_item_id="i1", product_id=matrix_env["prod_a"], quantity=Decimal("1"), unit_price=Decimal("30.00")),),
@@ -155,6 +158,8 @@ def test_dispatcher_timeout_reconciles_without_resending_or_dead_letter(matrix_e
             raise TimeoutError("read timeout após POST")
 
     with SessionLocal() as db:
+        db.add(BindingModel(restaurante_id=rid, provider="ifood", merchant_id=mid, active=True))
+        db.flush()
         res = MarketplaceIngressService.ingest_order(db, intake, binding=binding, commit=True)
         outbox_id = f"out-{uuid.uuid4().hex[:8]}"
         ev = IntegrationOutbox(
