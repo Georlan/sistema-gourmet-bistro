@@ -457,23 +457,71 @@ def dispatch_single_claimed_snapshot(
     if outbound_handled is not None:
         return outbound_handled
 
-    if snapshot.get("event_name") == "koma.ifood.cancellation_requested":
+    event_name = snapshot.get("event_name")
+    # Reuse the standard claim, retries and settlement. Disabled pilots and
+    # ordinary KÔMA orders keep the previous dispatch path.
+    if event_name in {
+        "koma.ifood.cancellation_requested", "koma.order.accepted",
+        "koma.order.preparing", "koma.order.ready", "koma.order.dispatched",
+        "koma.order.rejected", "koma.order.cancelled",
+    }:
         from ..ifood_cancellation import application_api
+        from ..ifood_pilot import IfoodPilotBlocked, IfoodPilotConfig, _require_only_binding
         from ..marketplace_outbound_sync import IfoodOutboundSyncService
         from ...adapters.orders.ifood_api import IfoodAPIError
-        with tenant_session_scope(db, int(rid)):
+
+        dedicated = event_name == "koma.ifood.cancellation_requested"
+        try:
+            pilot = IfoodPilotConfig.from_environment()
+        except IfoodPilotBlocked:
+            pilot = None
+        pilot_matches = pilot is not None and pilot.restaurant_id == rid
+        scope = tenant_session_scope(db, int(rid)) if dedicated or pilot_matches else nullcontext()
+        with scope:
             try:
-                result = IfoodOutboundSyncService.dispatch_snapshot(db, snapshot=snapshot, api=application_api())
-                if not result.get("handled"):
-                    raise IfoodAPIError("request_cancellation", result["reason"])
+                if pilot_matches and pilot is not None:
+                    ref = IfoodOutboundSyncService.find_external_reference(
+                        db, restaurant_id=rid, snapshot=snapshot,
+                    )
+                    if ref is not None:
+                        if ref.merchant_id != str(pilot.merchant_id):
+                            raise IfoodAPIError("outbound", "merchant_outside_pilot", status=409)
+                        payload = snapshot.get("payload") or {}
+                        if isinstance(payload, dict) and payload.get("external_origin") == "ifood":
+                            db.rollback()
+                            if dedicated:
+                                settle_outbox_event(
+                                    db, outbox_id, status="delivered",
+                                    response_status_code=204, worker_id=worker_id,
+                                )
+                                return True
+                        else:
+                            _require_only_binding(db, pilot)
+                            db.rollback()
+                            result = IfoodOutboundSyncService.dispatch_snapshot(db, snapshot=snapshot, api=application_api())
+                            if not result.get("handled"):
+                                raise IfoodAPIError("outbound", result["reason"], status=409)
+                            settle_outbox_event(
+                                db, outbox_id, status="delivered",
+                                response_status_code=202, worker_id=worker_id,
+                            )
+                            return True
+                    elif dedicated:
+                        raise IfoodAPIError("outbound", "ifood_reference_required", status=409)
+                elif dedicated:
+                    raise IfoodAPIError("outbound", "pilot_not_enabled_for_tenant", status=409)
+            except IfoodPilotBlocked:
+                db.rollback()
+                settle_outbox_event(db, outbox_id, status="dead_letter",
+                                    last_error="iFood: pilot_scope_blocked", worker_id=worker_id)
+                return False
             except IfoodAPIError as exc:
+                db.rollback()
                 if exc.status in {400, 403, 404, 409, 422}:
                     settle_outbox_event(db, outbox_id, status="dead_letter", last_error=str(exc), worker_id=worker_id)
                 else:
                     _settle_dispatch_failure(db, snapshot, exc, response_status_code=exc.status)
                 return False
-            settle_outbox_event(db, outbox_id, status="delivered", response_status_code=202, worker_id=worker_id)
-            return True
 
     if snapshot.get("event_name") == "koma.staff_push.order_created":
         try:

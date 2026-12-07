@@ -87,14 +87,16 @@ class IfoodAPI:
             raise IfoodAPIError("order", "merchant_mismatch")
         return payload
 
-    def poll_events(self, merchant_ids: Sequence[UUID]) -> list[object]:
+    def poll_events(self, merchant_ids: Sequence[UUID], *, signal_presence: bool = False) -> list[object]:
         """Read the raw event batch so the consumer can validate each entry."""
         if not 1 <= len(merchant_ids) <= 100 or not all(isinstance(mid, UUID) for mid in merchant_ids):
             raise ValueError("O polling iFood requer entre 1 e 100 lojas autorizadas.")
+        if signal_presence and len(merchant_ids) != 1:
+            raise ValueError("Sinalizar presença requer exatamente uma loja autorizada.")
         response = self._get_response(
             "/events/v1.0/events:polling", "polling",
             headers={"x-polling-merchants": ",".join(map(str, dict.fromkeys(merchant_ids)))},
-            params={"excludeHeartbeat": "true"},
+            params=None if signal_presence else {"excludeHeartbeat": "true"},
         )
         if response.status_code == 204:
             return []

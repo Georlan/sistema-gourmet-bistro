@@ -105,9 +105,6 @@ class MarketplaceOutboundSyncService:
             return {"handled": True, "skipped": True, "reason": "external_origin"}
 
         meta = dict(ref.raw_payload) if isinstance(ref.raw_payload, dict) else {}
-        if event_name == "koma.ifood.cancellation_requested":
-            from .ifood_cancellation import require_active_binding
-            require_active_binding(db, ref)
         delivered_by = meta.get("delivered_by")
         caps = resolve_channel_capabilities(provider_clean, delivered_by=delivered_by)
         if command == "dispatch" and not caps.supports_outbound_dispatch:
@@ -148,6 +145,10 @@ class MarketplaceOutboundSyncService:
             except OrderValidationError:
                 raise IfoodAPIError(command, "ifood_schedule_not_due_or_invalid", status=409) from None
 
+        # Revoking the tenant binding must stop every provider mutation, including
+        # pre-existing queued confirmations, preparation, ready and dispatch.
+        from .ifood_cancellation import require_active_binding
+        require_active_binding(db, ref)
         order_uuid = UUID(str(ref.external_order_id))
         cls._record_sync_state(db, ref, outbound_command=command, outbound_status="sending")
         db.commit()
