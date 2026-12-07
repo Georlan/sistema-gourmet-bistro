@@ -105,16 +105,38 @@ export async function reconcileKvSnapshot(entries, nowSec = Math.floor(Date.now(
   };
 }
 
-export async function importSnapshotIntoDurableStore(store, reconciledEntries, nowSec = Math.floor(Date.now() / 1000)) {
+export async function importSnapshotIntoDurableStore(
+  store,
+  reconciledEntries,
+  nowSec = Math.floor(Date.now() / 1000),
+  { atomic = true, hookPerEntry = null } = {},
+) {
   const reconciled = await reconcileKvSnapshot(reconciledEntries, nowSec);
-  for (const entry of reconciled.entries) {
-    const options = entry.expiration !== null ? { expiration: entry.expiration } : {};
-    await store.put(entry.key, entry.value, options);
+  if (atomic && typeof store.putBatch === 'function') {
+    await store.putBatch(reconciled.entries, hookPerEntry);
+  } else {
+    for (const entry of reconciled.entries) {
+      if (hookPerEntry) hookPerEntry(entry);
+      const options = entry.expiration !== null ? { expiration: entry.expiration } : {};
+      await store.put(entry.key, entry.value, options);
+    }
   }
   return {
     imported: reconciled.entries.length,
+    atomic: Boolean(atomic && typeof store.putBatch === 'function'),
     dropped: reconciled.dropped,
     manifest: reconciled.manifest,
+  };
+}
+
+export async function verifyParity(sourceEntries, targetEntries, nowSec = Math.floor(Date.now() / 1000)) {
+  const source = await reconcileKvSnapshot(sourceEntries, nowSec);
+  const target = await reconcileKvSnapshot(targetEntries, nowSec);
+  return {
+    ok: source.manifest.manifestSha256 === target.manifest.manifestSha256,
+    sourceManifest: source.manifest,
+    targetManifest: target.manifest,
+    dropped: source.dropped,
   };
 }
 

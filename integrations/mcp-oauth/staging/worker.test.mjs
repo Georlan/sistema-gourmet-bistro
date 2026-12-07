@@ -419,3 +419,106 @@ test('multi-operator profiles, multi-client isolation, individual revocation, an
   assert.ok(r3.headers.get('Retry-After'));
   assert.equal(r3.headers.get('WWW-Authenticate'), null);
 });
+
+test('Authorize and callback return structured HTML diagnostic error pages without leaking secrets', async t => {
+  const script = await build({
+    entryPoints: ['worker.mjs'],
+    bundle: true,
+    external: ['cloudflare:*'],
+    format: 'esm',
+    write: false,
+  });
+  const mf = new Miniflare({
+    workers: [{
+      config: {
+        name: 'auth-diag-test',
+        compatibilityDate: '2026-07-01',
+        compatibilityFlags: ['global_fetch_strictly_public'],
+        exports: { OAuthState: { type: 'durable-object', storage: 'sqlite' } },
+        manifest: {
+          mainModule: 'worker.mjs',
+          modules: { 'worker.mjs': { type: 'esm', contents: script.outputFiles[0].text } },
+        },
+        env: {
+          OAUTH_AUTHORITY: { type: 'text', value: 'durable-production' },
+          OAUTH_STATE: { type: 'durable-object', worker: 'auth-diag-test', exportName: 'OAuthState' },
+          ISSUER: { type: 'text', value: issuer },
+          RESOURCE: { type: 'text', value: resource },
+          MCP_CLIENT_ID: { type: 'text', value: client },
+          MCP_REDIRECT_URI: { type: 'text', value: callback },
+          GITHUB_OPERATOR_ID: { type: 'text', value: String(allowedId) },
+          GITHUB_CLIENT_ID: { type: 'text', value: 'fixture' },
+          GITHUB_CLIENT_SECRET: { type: 'text', value: 'super-secret-gh' },
+          INTROSPECTION_SECRET: { type: 'text', value: 'super-secret-introspect' },
+        },
+      },
+      dev: {
+        outboundService: {
+          type: 'fetcher',
+          handler: async req => {
+            if (req.url === client) {
+              return Response.json({
+                client_id: client,
+                client_name: 'ChatGPT',
+                redirect_uris: [callback],
+                token_endpoint_auth_method: 'none',
+                grant_types: ['authorization_code', 'refresh_token'],
+              });
+            }
+            return new Response('unexpected', { status: 500 });
+          },
+        },
+      },
+    }],
+  });
+  t.after(() => mf.dispose());
+
+  // 1. Direct visit without parameters -> 400 with clear code=missing_parameters
+  const direct = await mf.dispatchFetch(issuer + '/authorize');
+  assert.equal(direct.status, 400);
+  const directHtml = await direct.text();
+  assert.match(direct.headers.get('Content-Type'), /text\/html/);
+  assert.match(directHtml, /missing_parameters/);
+  assert.equal(directHtml.includes('super-secret'), false);
+
+  // 2. Unregistered client -> 403 unauthorized_client HTML
+  const badClient = await mf.dispatchFetch(issuer + '/authorize?' + new URLSearchParams({
+    response_type: 'code', client_id: 'https://unknown.example/client', redirect_uri: callback,
+    resource, scope, code_challenge_method: 'S256', code_challenge: s256('verifier-sample-1234567890'),
+  }));
+  assert.equal(badClient.status, 403);
+  assert.match(await badClient.text(), /unauthorized_client/);
+
+  // 3. Bad redirect_uri -> 400/403 (provider AuthorizationError when CIMD rejects or invalid_redirect_uri)
+  const badRedir = await mf.dispatchFetch(issuer + '/authorize?' + new URLSearchParams({
+    response_type: 'code', client_id: client, redirect_uri: 'https://evil.example.com/cb',
+    resource, scope, code_challenge_method: 'S256', code_challenge: s256('verifier-sample-1234567890'),
+  }));
+  assert.ok([400, 403].includes(badRedir.status));
+  const redirBody = await badRedir.text();
+  assert.match(redirBody, /Código diagnóstico:/);
+
+  // 4. POST /authorize without handle or cookie -> 400 diagnostic page
+  const missingHandle = await mf.dispatchFetch(issuer + '/authorize', {
+    method: 'POST',
+    body: new URLSearchParams({ decision: 'approve' }),
+  });
+  assert.equal(missingHandle.status, 400);
+  assert.match(await missingHandle.text(), /missing_consent_handle/);
+
+  const badHandle = await mf.dispatchFetch(issuer + '/authorize', {
+    method: 'POST',
+    body: new URLSearchParams({ decision: 'approve', handle: 'stale-or-missing-handle' }),
+  });
+  assert.equal(badHandle.status, 400);
+  const badHandleHtml = await badHandle.text();
+  assert.match(badHandleHtml, /oauth_invalid_request/);
+
+  // 5. Accept: application/json returns structured error JSON
+  const jsonDirect = await mf.dispatchFetch(issuer + '/authorize', {
+    headers: { Accept: 'application/json' },
+  });
+  assert.equal(jsonDirect.status, 400);
+  const jsonErr = await jsonDirect.json();
+  assert.equal(jsonErr.error, 'missing_parameters');
+});

@@ -127,4 +127,91 @@ test('KV -> Durable Object migration and reverse rollback preserve manifests and
   await importSnapshotIntoDurableStore(mockStore, reversed.entries);
   const reExported = await exportSnapshotFromDurableStore(mockStore);
   assert.equal(reExported.manifest.manifestSha256, imported.manifest.manifestSha256);
+
+  // Freeze returns 503 Retry-After on /token and /authorize while admin & introspection stay available
+  const freezeRes = await mf.dispatchFetch('https://issuer.example.com/admin/migration', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer fixture-migrate-secret', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'freeze', reason: 'cutover_window' }),
+  });
+  assert.equal(freezeRes.status, 200);
+  const frozenTokenRes = await mf.dispatchFetch('https://issuer.example.com/token', {
+    method: 'POST',
+    body: 'grant_type=refresh_token&refresh_token=any',
+  });
+  assert.equal(frozenTokenRes.status, 503);
+  assert.equal(frozenTokenRes.headers.get('Retry-After'), '5');
+
+  const unfreezeRes = await mf.dispatchFetch('https://issuer.example.com/admin/migration', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer fixture-migrate-secret', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'unfreeze' }),
+  });
+  assert.equal(unfreezeRes.status, 200);
+});
+
+test('DurableStore putBatch rolls back atomically on mid-batch failure inside Miniflare SQLite DO', async t => {
+  const script = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      contents: `
+        import { DurableStore } from './durable-store.mjs';
+        export class TestDO {
+          constructor(state) { this.store = new DurableStore(state.storage); }
+          async fetch(req) {
+            const url = new URL(req.url);
+            if (url.pathname === '/fail-batch') {
+              try {
+                await this.store.putBatch([
+                  { key: 'grant:1:a', value: 'v1', expiration: 9999999999 },
+                  { key: 'token:1:a:t1', value: 'v2', expiration: 9999999999 },
+                ], (entry) => {
+                  if (entry.key.startsWith('token:')) throw new Error('boom_mid_batch');
+                });
+                return Response.json({ rolledBack: false });
+              } catch {
+                const listed = await this.store.list({ prefix: 'grant:' });
+                return Response.json({ rolledBack: listed.keys.length === 0, count: listed.keys.length });
+              }
+            }
+            return new Response('ok');
+          }
+        }
+        export default {
+          fetch(req, env) {
+            const stub = env.TEST_DO.get(env.TEST_DO.idFromName('singleton'));
+            return stub.fetch(req);
+          }
+        };
+      `,
+    },
+    bundle: true,
+    external: ['cloudflare:*'],
+    format: 'esm',
+    write: false,
+  });
+
+  const mf = new Miniflare({
+    workers: [{
+      config: {
+        name: 'atomic-batch-test',
+        compatibilityDate: '2026-07-01',
+        exports: { TestDO: { type: 'durable-object', storage: 'sqlite' } },
+        manifest: {
+          mainModule: 'worker.mjs',
+          modules: { 'worker.mjs': { type: 'esm', contents: script.outputFiles[0].text } },
+        },
+        env: {
+          TEST_DO: { type: 'durable-object', worker: 'atomic-batch-test', exportName: 'TestDO' },
+        },
+      },
+    }],
+  });
+  t.after(() => mf.dispose());
+
+  const res = await mf.dispatchFetch('https://example.invalid/fail-batch');
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.rolledBack, true);
+  assert.equal(data.count, 0);
 });
