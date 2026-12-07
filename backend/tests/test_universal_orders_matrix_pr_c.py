@@ -135,13 +135,14 @@ def test_reconcile_pending_command_queries_remote_state_before_resend(matrix_env
         assert sources_after[res.order.check_id]["has_sync_divergence"] is False
 
 
-def test_dispatcher_timeout_reconciles_without_resending_or_dead_letter(matrix_env):
+@pytest.mark.parametrize("provider", ["ifood", "keeta"])
+def test_dispatcher_timeout_reconciles_without_resending_or_dead_letter(matrix_env, provider):
     rid = matrix_env["rid_a"]
-    mid = f"m-disp-{uuid.uuid4().hex[:6]}"
-    binding = MarketplaceMerchantBinding(provider="ifood", merchant_id=mid, restaurant_id=rid, active=True)
-    ext_uuid = str(uuid.uuid4())
+    mid = str(uuid.uuid4()) if provider == "ifood" else "SYNTHETIC-MERCHANT"
+    binding = MarketplaceMerchantBinding(provider=provider, merchant_id=mid, restaurant_id=rid, active=True)
+    ext_uuid = str(uuid.uuid4()) if provider == "ifood" else "KEETA-ORDER-41"
     intake = MarketplaceOrderIntake(
-        provider="ifood",
+        provider=provider,
         merchant_id=mid,
         external_order_id=ext_uuid,
         logistics=MarketplaceOrderLogistics(fulfillment=FulfillmentType.PICKUP, delivered_by="pickup"),
@@ -151,14 +152,20 @@ def test_dispatcher_timeout_reconciles_without_resending_or_dead_letter(matrix_e
     )
 
     confirm_calls: list[str] = []
+    status_reads = []
 
     class _TimeoutThenFailApi:
         def confirm_order(self, order_uuid):
             confirm_calls.append(str(order_uuid))
             raise TimeoutError("read timeout após POST")
 
+    class _ReconciliationApi(_TimeoutThenFailApi):
+        def get_order(self, order_id, **kwargs):
+            status_reads.append((order_id, kwargs))
+            return {"status": "CONFIRMED"}
+
     with SessionLocal() as db:
-        db.add(BindingModel(restaurante_id=rid, provider="ifood", merchant_id=mid, active=True))
+        db.add(BindingModel(restaurante_id=rid, provider=provider, merchant_id=mid, active=True))
         db.flush()
         res = MarketplaceIngressService.ingest_order(db, intake, binding=binding, commit=True)
         outbox_id = f"out-{uuid.uuid4().hex[:8]}"
@@ -233,13 +240,16 @@ def test_dispatcher_timeout_reconciles_without_resending_or_dead_letter(matrix_e
         ok_3 = dispatch_single_claimed_snapshot(
             db,
             snapshot,
-            marketplace_api_factory=lambda: _TimeoutThenFailApi(),
-            marketplace_status_fetcher=lambda _p, _o: "CONFIRMED",
+            marketplace_api_factory=lambda: _ReconciliationApi(),
         )
         assert ok_3 is True
         assert len(confirm_calls) == 1  # Nunca reenviou!
         db.refresh(ev)
         assert ev.status == "delivered"
+        assert status_reads == (
+            [(uuid.UUID(ext_uuid), {"merchant_id": uuid.UUID(mid)})]
+            if provider == "ifood" else [(ext_uuid, {})]
+        )
 
 
 def test_two_tenants_same_external_order_id_and_inactive_binding(matrix_env):
