@@ -873,3 +873,74 @@ def test_pilot_rejects_protected_tenants(rid):
 
     with pytest.raises(IfoodPilotBlocked, match="pilot_tenant_not_eligible"):
         IfoodPilotConfig(rid, uuid.uuid4(), True)
+
+
+@pytest.mark.parametrize("prepaid", [True, False])
+def test_verified_test_catalog_queue_recovers_exactly_once(sim_env, prepaid):
+    from app.services.ifood_catalog_linking import apply_batch_catalog_links, list_catalog_linking_state
+    from app.services.ifood_pilot import IfoodPilotBlocked, IfoodPilotConfig, run_ifood_pilot_cycle
+
+    rid, merchant = sim_env["rid"], sim_env["merchant_uuid"]
+    order, event = uuid.uuid4(), uuid.uuid4()
+    detail_reads = []
+
+    def transport(req):
+        path = req.url.path
+        if path.endswith("/oauth/token"):
+            return httpx.Response(200, json={"accessToken": "test-only", "type": "bearer", "expiresIn": 3600})
+        if path.endswith(":polling"):
+            return httpx.Response(200, json=[{"id": str(event), "code": "PLC", "fullCode": "PLACED",
+                                               "orderId": str(order), "merchantId": str(merchant),
+                                               "createdAt": "2026-12-05T14:00:00Z"}])
+        if path.endswith("/acknowledgment"):
+            return httpx.Response(202)
+        if req.method == "GET" and path.endswith(str(order)):
+            detail_reads.append(path)
+            return httpx.Response(200, json=_build_ifood_order_payload(
+                order_id=order, merchant_uuid=merchant, prepaid=prepaid,
+            ))
+        raise AssertionError("Rota externa fora da bancada autorizada")
+
+    with httpx.Client(transport=httpx.MockTransport(transport)) as client:
+        api = IfoodAPI(client, IfoodApplicationCredentials("test", "test-only"))
+        config = IfoodPilotConfig(rid, merchant, True, False)
+
+        def cycle():
+            return run_ifood_pilot_cycle(SessionLocal, config=config, mapping=None, api=api, worker_id="qa-catalog")
+
+        with pytest.raises(IfoodPilotBlocked, match="verified_test_binding_required"):
+            cycle()
+
+        with SessionLocal(restaurante_id=rid) as db:
+            binding = db.query(MarketplaceMerchantBinding).filter_by(merchant_id=str(merchant)).one()
+            binding.authorization_status = "authorized"
+            binding.authorized_modules = {"events": True, "order": True}
+            db.commit()
+
+        poll, outcomes = cycle()
+        assert poll.inserted == 1
+        assert len(outcomes) == 1 and outcomes[0].status == "needs_review"
+        with SessionLocal(restaurante_id=rid) as db:
+            pending = list_catalog_linking_state(db, restaurant_id=rid, merchant_id=str(merchant))["pending_items"]
+            assert len(pending) == 1 and pending[0]["external_path_key"] == str(PROD_EXT_UUID)
+            assert db.query(ExternalOrderReference).filter_by(external_order_id=str(order)).count() == 0
+            assert db.query(PrintJob).filter_by(restaurante_id=rid).count() == 0
+            apply_batch_catalog_links(db, restaurant_id=rid, merchant_id=str(merchant), entries=[
+                {"external_path_key": str(PROD_EXT_UUID), "local_id": sim_env["prod_id"]},
+                {"external_path_key": f"{PROD_EXT_UUID}/{OPT_EXT_UUID}", "local_id": sim_env["opt_id"]},
+            ])
+            db.commit()
+
+        poll, outcomes = cycle()
+        assert poll.duplicates == 1
+        assert len(outcomes) == 1 and outcomes[0].created
+        # O replay recebido do provedor não inicia outra busca nem duplica a comanda.
+        poll, outcomes = cycle()
+        assert poll.duplicates == 1 and not outcomes
+        assert len(detail_reads) == 2
+        with SessionLocal(restaurante_id=rid) as db:
+            ref = db.query(ExternalOrderReference).filter_by(external_order_id=str(order)).one()
+            assert list_catalog_linking_state(db, restaurant_id=rid, merchant_id=str(merchant))["pending_items"] == []
+            assert ref.internal_order_id
+            comanda = db.query(Comanda).filter_by(restaurante_id=rid).one()
+            assert comanda.delivery_forma_pagamento == ("credit" if prepaid else "cash")
