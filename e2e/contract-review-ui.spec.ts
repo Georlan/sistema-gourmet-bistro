@@ -34,6 +34,14 @@ function isExpectedMockWsError(text: string): boolean {
 }
 
 test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION, () => {
+  test.beforeEach(async ({ page }) => {
+    // Os fluxos de aceite e segunda via não dependem do CDN de fontes.
+    // Mantenha a suíte determinística quando o executor estiver offline.
+    await page.route('https://fonts.googleapis.com/**', (route) =>
+      route.fulfill({ contentType: 'text/css', body: '' }),
+    );
+  });
+
   test('Banner global -> Revisar contrato -> abrir/fechar 4 documentos reais -> fechar/reabrir + medições (claro e escuro)', async ({ page }, testInfo) => {
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
@@ -294,7 +302,7 @@ test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION
     await expect(panel).toContainText(/R\$\s*79,90/);
     await expect(panel).toContainText('Todo dia 30');
     await expect(panel).toContainText('Seu período gratuito terminou.');
-    await expect(panel).not.toContainText('7 dias grátis');
+    await expect(panel).not.toContainText('7 dias grátis', { useInnerText: true });
     await expect(panel).not.toContainText('Você tem 7 dias grátis');
 
     await page.screenshot({ path: evidencePath(testInfo, '04-id6-equivalente-light'), fullPage: false });
@@ -432,6 +440,7 @@ test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION
 
     // Now test Segunda Via de Contrato Aceito (ContractDocumentsPanel)
     const bundle = contractLegalBundle();
+    let corporateProvider = false;
     await mockCashierBackend(page);
     await seedCashierSession(page);
 
@@ -443,7 +452,15 @@ test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION
             protocol: 'KOMA-2026-QA-0007',
             acceptedAtUtc: '2026-12-06T20:00:00Z',
             acceptedAtBrasilia: '2026-12-06T17:00:00-03:00',
-            provider: {
+            provider: corporateProvider ? {
+              name: 'Prestador PJ QA',
+              taxId: '12ABC34501DE35',
+              taxIdKind: 'cnpj',
+              tradeName: 'Marca QA & Teste',
+              representative: { name: 'Representante QA', role: 'Administradora' },
+              address: 'Endereço sintético',
+              location: 'Brasil',
+            } : {
               name: 'KÔMA Tecnologia',
               taxId: '000.000.000-00',
               address: 'Recife/PE',
@@ -535,6 +552,41 @@ test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION
 
     await applyThemeRuntime(page, 'dark');
     await page.screenshot({ path: evidencePath(testInfo, '10-segunda-via-dark'), fullPage: false });
+
+    // Inspect the generated print HTML without printing or saving a file.
+    await page.evaluate(() => {
+      const qaWindow = window as Window & { __qaPrintedReceipt?: string };
+      window.open = () => ({
+        document: {
+          open: () => undefined,
+          write: (html: string) => { qaWindow.__qaPrintedReceipt = html; },
+          close: () => undefined,
+        },
+        focus: () => undefined,
+        print: () => undefined,
+      }) as unknown as Window;
+    });
+    const getPrintedReceipt = () =>
+      page.evaluate(() => (window as Window & { __qaPrintedReceipt?: string }).__qaPrintedReceipt);
+    const printButton = page.getByRole('button', { name: 'Imprimir / salvar PDF' });
+
+    // The historical PF snapshot has no taxIdKind and remains labelled CPF.
+    await expect(page.getByText('CPF: 000.000.000-00', { exact: true })).toBeVisible();
+    await printButton.click();
+    expect(await getPrintedReceipt()).toContain('CPF: 000.000.000-00');
+
+    // Load a separate synthetic PJ snapshot returned by the same API.
+    corporateProvider = true;
+    await page.getByRole('button', { name: 'Atualizar contrato' }).click();
+    await expect(page.getByText('CNPJ: 12ABC34501DE35', { exact: true })).toBeVisible();
+    await expect(page.getByText('Nome comercial: Marca QA & Teste', { exact: true })).toBeVisible();
+    await expect(page.getByText('Representante: Representante QA · Administradora', { exact: true })).toBeVisible();
+    await expect(page.getByText('CPF: 12ABC34501DE35', { exact: true })).toHaveCount(0);
+    await printButton.click();
+    const printedPj = await getPrintedReceipt();
+    expect(printedPj).toContain('CNPJ: 12ABC34501DE35');
+    expect(printedPj).not.toContain('CPF: 12ABC34501DE35');
+    expect(printedPj).toContain('Marca QA &amp; Teste');
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);

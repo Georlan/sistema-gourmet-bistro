@@ -670,3 +670,27 @@ def test_superadmin_cannot_manually_link_acceptance_owned_by_plan_change(plan_ch
     assert response.status_code == 409
     assert "mudança comercial canônica" in response.text
     assert _fee(Session) == Decimal("0.00")
+
+
+def test_plan_change_cannot_transfer_existing_pf_contract_to_pj(plan_change_env, monkeypatch):
+    from app.legal_config import LegalProviderIdentity
+    from app.services import plan_change_service
+
+    client, Session = plan_change_env
+    old_protocol, frozen = _seed_legacy_pro(client, Session)
+    monkeypatch.setattr(
+        plan_change_service, "get_legal_provider_identity",
+        lambda **_: LegalProviderIdentity(
+            name="Empresa Exemplo Ltda.", tax_id="11222333000181",
+            address="Endereço de teste", location="Teste/CE",
+            tax_id_kind="cnpj", identity_version="pj-v1",
+        ),
+    )
+    response = client.post("/api/subscription/plan-change/accept", json=_payload("premium"))
+    assert response.status_code == 409, response.text
+    assert "transição contratual supervisionada" in response.json()["detail"]
+    with Session() as db:
+        assert db.query(SaaSPlanChange).count() == 0
+        assert db.query(ContractAcceptance).count() == 1
+        old = db.query(ContractAcceptance).filter_by(protocol=old_protocol).one()
+        assert old.receipt_snapshot_encrypted == frozen

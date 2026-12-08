@@ -238,3 +238,67 @@ def test_explicit_blocks_for_unsupported_marketplace_features(contract_env):
         )
         with pytest.raises(InvalidFulfillmentDetailsError, match="modificador externo"):
             MarketplaceIngressService.ingest_order(db, intake_neg_mod, binding=base_binding, commit=False)
+
+
+def test_ifood_scheduled_accepts_now_but_only_prepares_at_provider_time(contract_env, monkeypatch):
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from app.application.orders.commands import AcceptOrderCommand, MarkOrderReadyCommand
+    from app.application.orders.service import OrderApplicationService
+    from app.models import Comanda, IntegrationOutbox
+    from app.services.ifood_schedule import IfoodScheduleWindow
+    from app.services.marketplace_outbound_sync import IfoodOutboundSyncService
+    from app.services.order_read_projection import project_check_details
+    from app.adapters.orders.ifood_api import IfoodAPIError
+
+    rid, product = contract_env["r1"], contract_env["p1"]
+    now = datetime.now(timezone.utc)
+    prep = now + timedelta(minutes=50)
+    target = prep + timedelta(minutes=20)
+    binding = MarketplaceMerchantBinding(provider="ifood", merchant_id="qa-window", restaurant_id=rid)
+    intake = MarketplaceOrderIntake(
+        provider="ifood", merchant_id="qa-window", external_order_id=str(uuid.uuid4()),
+        preparation_starts_at=prep, scheduled_for=target, scheduled_window_ends_at=target + timedelta(minutes=15),
+        logistics=MarketplaceOrderLogistics(fulfillment=FulfillmentType.PICKUP, delivered_by="pickup"),
+        items=(MarketplaceOrderItem(external_item_id="i1", product_id=product, quantity=Decimal("1"), unit_price=Decimal("25.00")),),
+        payment=MarketplaceOrderPayment(status="prepaid", customer_total=Decimal("25.00")),
+    )
+    with SessionLocal() as db:
+        created = MarketplaceIngressService.ingest_order(db, intake, binding=binding, commit=True)
+        replay = MarketplaceIngressService.ingest_order(db, intake, binding=binding, commit=True)
+        assert replay.deduplicated
+        assert replay.order.order_id == created.order.order_id
+        check = db.query(Comanda).filter_by(restaurante_id=rid, id=created.order.check_id).one()
+        projected = project_check_details(db, [check], rid)[0]
+        assert projected.scheduled_for == target
+        assert projected.ifood_preparation_starts_at == prep
+        assert check.online_payment_status == "approved"
+        cmd = {"restaurant_id": rid, "order_id": created.order.order_id}
+        accepted = OrderApplicationService.accept_order(db, AcceptOrderCommand(**cmd, start_preparation=False))
+        assert accepted.status == "aceito"
+        assert check.delivery_status == "aceito"
+        with pytest.raises(OrderValidationError, match="Aguarde"):
+            OrderApplicationService.accept_order(db, AcceptOrderCommand(**cmd, start_preparation=True))
+        with pytest.raises(OrderValidationError, match="Aguarde"):
+            OrderApplicationService.mark_order_ready(db, MarkOrderReadyCommand(**cmd))
+        assert check.delivery_status == "aceito"
+        calls = []
+        with pytest.raises(IfoodAPIError, match="ifood_schedule_not_due_or_invalid"):
+            IfoodOutboundSyncService.dispatch_snapshot(db, snapshot={
+                "event_name": "koma.order.preparing", "restaurante_id": rid,
+                "aggregate_id": created.order.order_id,
+            }, api=SimpleNamespace(start_preparation=lambda x: calls.append(x)))
+        assert calls == []
+        original = IfoodScheduleWindow.require_transition_time
+        monkeypatch.setattr(
+            IfoodScheduleWindow, "require_transition_time",
+            lambda self, status: original(self, status, now=prep),
+        )
+        cooking = OrderApplicationService.accept_order(db, AcceptOrderCommand(**cmd, start_preparation=True))
+        assert cooking.status == "producao"
+        names = {row.event_name for row in db.query(IntegrationOutbox).filter_by(
+            restaurante_id=rid, aggregate_id=str(created.order.order_id),
+        )}
+        assert {"koma.order.accepted", "koma.order.preparing"} <= names
+        with pytest.raises(OrderValidationError, match="janela"):
+            original(IfoodScheduleWindow(prep, target, target + timedelta(minutes=15)), OrderStatus.COMPLETED, now=prep)

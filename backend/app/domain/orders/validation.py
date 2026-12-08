@@ -111,6 +111,7 @@ class ValidationContext:
     apply_cashback: bool = False
     active_cardapio_id: str | None = None
     additional_cardapio_ids: tuple[str, ...] = ()
+    require_delivery_phone: bool = True
 
 
 @dataclass(frozen=True)
@@ -342,7 +343,7 @@ class OrderValidationService:
         if context.fulfillment == FulfillmentType.DELIVERY:
             if not context.delivery_address or not str(context.delivery_address).strip():
                 raise InvalidFulfillmentDetailsError("Endereço de entrega é obrigatório para pedidos delivery.")
-            if not context.delivery_phone or not str(context.delivery_phone).strip():
+            if context.require_delivery_phone and (not context.delivery_phone or not str(context.delivery_phone).strip()):
                 raise InvalidFulfillmentDetailsError("Telefone de contato é obrigatório para pedidos delivery.")
 
         is_delivery = context.fulfillment == FulfillmentType.DELIVERY

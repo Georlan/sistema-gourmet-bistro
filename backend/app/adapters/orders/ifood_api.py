@@ -87,14 +87,16 @@ class IfoodAPI:
             raise IfoodAPIError("order", "merchant_mismatch")
         return payload
 
-    def poll_events(self, merchant_ids: Sequence[UUID]) -> list[object]:
+    def poll_events(self, merchant_ids: Sequence[UUID], *, signal_presence: bool = False) -> list[object]:
         """Read the raw event batch so the consumer can validate each entry."""
         if not 1 <= len(merchant_ids) <= 100 or not all(isinstance(mid, UUID) for mid in merchant_ids):
             raise ValueError("O polling iFood requer entre 1 e 100 lojas autorizadas.")
+        if signal_presence and len(merchant_ids) != 1:
+            raise ValueError("Sinalizar presença requer exatamente uma loja autorizada.")
         response = self._get_response(
             "/events/v1.0/events:polling", "polling",
             headers={"x-polling-merchants": ",".join(map(str, dict.fromkeys(merchant_ids)))},
-            params={"excludeHeartbeat": "true"},
+            params=None if signal_presence else {"excludeHeartbeat": "true"},
         )
         if response.status_code == 204:
             return []
@@ -160,7 +162,7 @@ class IfoodAPI:
             raise IfoodAPIError("cancellation_reasons", "invalid_response")
         return [entry for entry in payload if isinstance(entry, dict)]
 
-    def request_cancellation(self, order_id: UUID, *, cancellation_code: str) -> None:
+    def request_cancellation(self, order_id: UUID, *, cancellation_code: str, reason: str | None = None) -> None:
         """Solicita cancelamento no iFood (POST /order/v1.0/orders/{id}/requestCancellation -> 202)."""
         if not isinstance(order_id, UUID):
             raise ValueError("Identificador de pedido iFood inválido.")
@@ -169,7 +171,7 @@ class IfoodAPI:
         self._post(
             f"/order/v1.0/orders/{order_id}/requestCancellation",
             "request_cancellation",
-            json={"reason": cancellation_code.strip()},
+            json={"cancellationCode": cancellation_code.strip(), "reason": (reason or cancellation_code).strip()},
             expected_status=202,
         )
 

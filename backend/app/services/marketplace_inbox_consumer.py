@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import json
+import logging
+import math
 from typing import Any, Callable, Optional
 
 import httpx
@@ -17,6 +20,10 @@ from sqlalchemy import and_, case, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
+logger = logging.getLogger("koma.marketplace.inbox")
+
+from ..adapters.orders.ifood_event_payload import IfoodOrderEvent
+from ..adapters.orders.ifood_status import IfoodOrderStatus, IfoodStatusDecision, IfoodStatusSnapshot, decide_ifood_status
 from ..adapters.orders.ifood_api import IfoodAPIError
 from ..adapters.orders.provider_adapter import resolve_external_reference
 from ..application.orders.marketplace_ingress import (
@@ -44,6 +51,7 @@ DetailsFetcher = Callable[[str, str, str], Optional[MarketplaceOrderIntake]]
 _STATUS_EVENT_MAP: dict[str, OrderStatus] = {
     "CONFIRMED": OrderStatus.ACCEPTED,
     "SEPARATION_STARTED": OrderStatus.PREPARING,
+    "PREPARATION_STARTED": OrderStatus.PREPARING,
     "READY_TO_PICKUP": OrderStatus.READY,
     "DISPATCHED": OrderStatus.DISPATCHED,
     "CONCLUDED": OrderStatus.COMPLETED,
@@ -120,6 +128,149 @@ def _require_tenant_scope(db: Session, restaurant_id: int) -> int:
 def _format_error(exc: Exception) -> str:
     msg = str(exc).strip() or type(exc).__name__
     return f"{type(exc).__name__}: {msg}"[:1000]
+
+
+def _normalize_error_code(exc: Exception) -> str:
+    if isinstance(exc, UnmappedMarketplaceItemError):
+        return "unmapped_item"
+    if isinstance(exc, UnauthorizedMarketplaceMerchantError):
+        return "unauthorized_binding"
+    if isinstance(exc, OrderValidationError):
+        return "validation_error"
+    if isinstance(exc, IntegrityError):
+        return "integrity_conflict"
+    if isinstance(exc, IfoodAPIError):
+        if exc.status == 429:
+            return "transient_rate_limit"
+        if exc.status is not None and exc.status >= 500:
+            return "transient_upstream_5xx"
+        if exc.status is None:
+            return "transient_network"
+        return f"provider_http_{exc.status}"
+    if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        return "transient_timeout"
+    if isinstance(exc, (httpx.NetworkError, ConnectionError, OperationalError, MarketplaceTransientError)):
+        return "transient_network"
+    return "unexpected_error"
+
+
+def _ms_between(start: Optional[datetime], end: datetime) -> Optional[float]:
+    if start is None:
+        return None
+    s = start.replace(tzinfo=timezone.utc) if start.tzinfo is None else start.astimezone(timezone.utc)
+    e = end.replace(tzinfo=timezone.utc) if end.tzinfo is None else end.astimezone(timezone.utc)
+    return round(max(0.0, (e - s).total_seconds() * 1000.0), 2)
+
+
+def _emit_inbox_log(
+    *,
+    restaurant_id: int,
+    channel: str,
+    merchant_id: str,
+    event_id: str,
+    order_id: str,
+    phase: str,
+    attempt: int,
+    result: str,
+    normalized_error: Optional[str] = None,
+    lag_ms: Optional[float] = None,
+    queue_age_ms: Optional[float] = None,
+    operator_id: Optional[str | int] = None,
+) -> None:
+    payload = {
+        "event": "marketplace_inbox",
+        "restaurante_id": int(restaurant_id),
+        "channel": str(channel),
+        "merchant_id": str(merchant_id),
+        "event_id": str(event_id),
+        "order_id": str(order_id),
+        "phase": phase,
+        "attempt": int(attempt),
+        "result": result,
+        "normalized_error": normalized_error,
+        "lag_ms": lag_ms,
+        "queue_age_ms": queue_age_ms,
+    }
+    if operator_id is not None:
+        payload["operator_id"] = str(operator_id)
+    logger.info(json.dumps(payload, ensure_ascii=False))
+
+
+def _percentile_ms(values: list[float], pct: float) -> Optional[float]:
+    if not values:
+        return None
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, max(0, math.ceil((pct / 100.0) * len(ordered)) - 1))
+    return round(ordered[idx], 2)
+
+
+def summarize_inbox_metrics(
+    db: Session,
+    *,
+    restaurant_id: int,
+    window_hours: int = 24,
+    limit: int = 500,
+    now: Optional[datetime] = None,
+) -> dict[str, Any]:
+    """Calcula métricas sanitizadas da fila inbox para um tenant dentro de uma janela."""
+    _require_tenant_scope(db, restaurant_id)
+    now_utc = _utc_now(now)
+    bounded_hours = max(1, int(window_hours))
+    bounded_limit = max(1, min(2000, int(limit)))
+    window_start = now_utc - timedelta(hours=bounded_hours)
+    rows = (
+        db.query(IfoodInboxEvent)
+        .filter(
+            IfoodInboxEvent.restaurante_id == int(restaurant_id),
+            IfoodInboxEvent.received_at >= window_start,
+        )
+        .order_by(IfoodInboxEvent.received_at.desc())
+        .limit(bounded_limit)
+        .all()
+    )
+
+    backlog_ages: list[float] = []
+    persist_to_processed: list[float] = []
+    counts = {"pending": 0, "processing": 0, "completed": 0, "needs_review": 0, "dead_letter": 0}
+    total_attempts = 0
+    retries_count = 0
+
+    for row in rows:
+        status = str(row.processing_status or "pending")
+        counts[status] = counts.get(status, 0) + 1
+        attempts = int(row.attempts or 0)
+        total_attempts += attempts
+        if attempts > 1:
+            retries_count += attempts - 1
+        if status in {"pending", "processing"}:
+            age = _ms_between(row.received_at, now_utc)
+            if age is not None:
+                backlog_ages.append(age)
+        # completed_at mede o fim do processamento da inbox (não visibilidade no Caixa).
+        if status == "completed" and row.completed_at is not None:
+            proc = _ms_between(row.received_at, row.completed_at)
+            if proc is not None:
+                persist_to_processed.append(proc)
+
+    return {
+        "restaurant_id": int(restaurant_id),
+        "window_hours": bounded_hours,
+        "sampled_count": len(rows),
+        "backlog_count": counts["pending"] + counts["processing"],
+        "pending_count": counts["pending"],
+        "processing_count": counts["processing"],
+        "completed_count": counts["completed"],
+        "needs_review_count": counts["needs_review"],
+        "dead_letter_count": counts["dead_letter"],
+        "retries_count": retries_count,
+        "total_attempts": total_attempts,
+        "queue_age_p50_ms": _percentile_ms(backlog_ages, 50),
+        "queue_age_p95_ms": _percentile_ms(backlog_ages, 95),
+        "queue_age_p99_ms": _percentile_ms(backlog_ages, 99),
+        "persist_to_processed_p50_ms": _percentile_ms(persist_to_processed, 50),
+        "persist_to_processed_p95_ms": _percentile_ms(persist_to_processed, 95),
+        "persist_to_processed_p99_ms": _percentile_ms(persist_to_processed, 99),
+    }
 
 
 def _is_transient_error(exc: Exception) -> bool:
@@ -405,6 +556,8 @@ def _handle_failure(
         db.rollback()
 
     err_msg = _format_error(exc)
+    norm_err = _normalize_error_code(exc)
+    lag_ms = _ms_between(event.occurred_at, now_utc)
     if _is_transient_error(exc):
         if event.attempts >= max_attempts:
             updated = _finalize_inbox_event(
@@ -426,6 +579,18 @@ def _handle_failure(
                     error=err_msg,
                 )
             db.commit()
+            _emit_inbox_log(
+                restaurant_id=event.restaurante_id,
+                channel="marketplace",
+                merchant_id=event.merchant_id,
+                event_id=event.event_id,
+                order_id=event.order_id,
+                phase="apply",
+                attempt=event.attempts,
+                result="dead_letter",
+                normalized_error=norm_err,
+                lag_ms=lag_ms,
+            )
             return InboxEventProcessResult(
                 restaurante_id=event.restaurante_id,
                 merchant_id=event.merchant_id,
@@ -459,6 +624,18 @@ def _handle_failure(
                 error=err_msg,
             )
         db.commit()
+        _emit_inbox_log(
+            restaurant_id=event.restaurante_id,
+            channel="marketplace",
+            merchant_id=event.merchant_id,
+            event_id=event.event_id,
+            order_id=event.order_id,
+            phase="apply",
+            attempt=event.attempts,
+            result="retry_scheduled",
+            normalized_error=norm_err,
+            lag_ms=lag_ms,
+        )
         return InboxEventProcessResult(
             restaurante_id=event.restaurante_id,
             merchant_id=event.merchant_id,
@@ -487,6 +664,18 @@ def _handle_failure(
             error=err_msg,
         )
     db.commit()
+    _emit_inbox_log(
+        restaurant_id=event.restaurante_id,
+        channel="marketplace",
+        merchant_id=event.merchant_id,
+        event_id=event.event_id,
+        order_id=event.order_id,
+        phase="apply",
+        attempt=event.attempts,
+        result="needs_review",
+        normalized_error=norm_err,
+        lag_ms=lag_ms,
+    )
     return InboxEventProcessResult(
         restaurante_id=event.restaurante_id,
         merchant_id=event.merchant_id,
@@ -495,6 +684,38 @@ def _handle_failure(
         status="needs_review",
         error=err_msg,
     )
+
+
+def _confirm_ifood_event(db: Session, event: ClaimedInboxEvent) -> bool:
+    ref = resolve_external_reference(db, event.restaurante_id, "ifood", event.order_id, merchant_id=event.merchant_id)
+    if ref is None:
+        raise MarketplaceTransientError("O pedido do evento de status ainda não foi importado.")
+    db.refresh(ref, with_for_update=True)
+    meta = dict(ref.raw_payload or {})
+    sync = dict(meta.get("external_sync") or {})
+    status = IfoodOrderStatus(str(sync.get("external_status") or "placed").upper())
+    previous_time = sync.get("external_confirmed_at")
+    previous = IfoodStatusSnapshot(status, datetime.fromisoformat(previous_time) if previous_time
+                                   else datetime.min.replace(tzinfo=timezone.utc))
+    incoming = IfoodOrderEvent(event.event_id, event.merchant_id, event.order_id, event.code,
+                               event.full_code, _utc_now(event.occurred_at), None, None)
+    decision, snapshot = decide_ifood_status(previous, incoming)
+    if decision == IfoodStatusDecision.RECONCILE:
+        raise OrderValidationError("ifood_external_status_conflict")
+    command = {"CONFIRMED": "confirm", "PREPARATION_STARTED": "start_preparation",
+               "SEPARATION_STARTED": "start_preparation", "READY_TO_PICKUP": "ready_to_pickup",
+               "DISPATCHED": "dispatch", "CANCELLED": "request_cancellation"}.get(event.full_code)
+    commands = dict(sync.get("commands") or {})
+    if command in commands:
+        commands[command] = {"status": "confirmed", "event_id": event.event_id}
+        sync["commands"] = commands
+        if sync.get("outbound_command") == command:
+            sync.update(outbound_status="confirmed", last_error=None)
+    if decision == IfoodStatusDecision.ADVANCE:
+        sync.update(external_status=snapshot.status.value.lower(), external_event_id=event.event_id,
+                    external_confirmed_at=snapshot.occurred_at.isoformat())
+    ref.raw_payload = {**meta, "external_sync": sync}
+    return decision == IfoodStatusDecision.ADVANCE
 
 
 def process_claimed_event(
@@ -577,7 +798,7 @@ def process_claimed_event(
             )
             created = result.created
             deduplicated = result.deduplicated
-        elif target_status is not None:
+        elif target_status is not None and (provider_clean != "ifood" or _confirm_ifood_event(db, event)):
             status_res = MarketplaceIngressService.apply_external_status(
                 db,
                 provider=provider_clean,
@@ -611,6 +832,17 @@ def process_claimed_event(
             )
 
         db.commit()
+        _emit_inbox_log(
+            restaurant_id=event.restaurante_id,
+            channel=provider_clean,
+            merchant_id=event.merchant_id,
+            event_id=event.event_id,
+            order_id=event.order_id,
+            phase="apply",
+            attempt=event.attempts,
+            result="deduplicated" if deduplicated else "completed",
+            lag_ms=_ms_between(event.occurred_at, now_utc),
+        )
         return InboxEventProcessResult(
             restaurante_id=event.restaurante_id,
             merchant_id=event.merchant_id,
@@ -769,9 +1001,11 @@ def reprocess_inbox_event(
     restaurant_id: int,
     merchant_id: str,
     event_id: str,
+    operator_id: Optional[str | int] = None,
+    reason: Optional[str] = None,
     commit: bool = True,
 ) -> bool:
-    """Reabilita um evento em ``needs_review`` ou ``dead_letter`` para novo processamento."""
+    """Reabilita um evento em ``needs_review`` ou ``dead_letter`` com auditoria explícita."""
     _require_tenant_scope(db, restaurant_id)
     res = db.execute(
         update(IfoodInboxEvent)
@@ -793,4 +1027,17 @@ def reprocess_inbox_event(
     )
     if commit:
         db.commit()
+    if res.rowcount == 1:
+        _emit_inbox_log(
+            restaurant_id=int(restaurant_id),
+            channel="marketplace",
+            merchant_id=str(merchant_id).strip(),
+            event_id=str(event_id).strip(),
+            order_id="reprocess",
+            phase="reprocess",
+            attempt=0,
+            result="requeued",
+            normalized_error=str(reason or "manual_reprocess")[:120],
+            operator_id=operator_id,
+        )
     return res.rowcount == 1

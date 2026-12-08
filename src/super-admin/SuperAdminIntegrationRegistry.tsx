@@ -5,6 +5,7 @@ import {
   BarChart2,
   CheckCircle2,
   Clock,
+  Cpu,
   ExternalLink,
   GitBranch,
   Globe,
@@ -35,6 +36,34 @@ interface IntegrationRegistryResponse {
   checked_at: string;
 }
 
+interface McpHealthOverviewResponse {
+  catalog_version: string;
+  registered_tools_count: number;
+  self_health?: {
+    status: string;
+    introspection?: {
+      total: number;
+      consecutive_503_streak: number;
+      p95_ms: number;
+    };
+    tools?: {
+      total_calls: number;
+      cache_hit_ratio: number;
+    };
+  };
+  coordination?: {
+    active_claims_count: number;
+    active_claims?: Array<{
+      claim_id: string;
+      actor: string;
+      area: string;
+      scope: string;
+      tenant_id: number | null;
+      expires_at: string | null;
+    }>;
+  };
+}
+
 const serviceIcons: Record<string, React.ComponentType<{ className?: string }>> = {
   linear: Layers,
   posthog: BarChart2,
@@ -42,10 +71,12 @@ const serviceIcons: Record<string, React.ComponentType<{ className?: string }>> 
   railway: Server,
   cloudflare: Globe,
   resend: Mail,
+  koma_mcp: Cpu,
 };
 
 export function SuperAdminIntegrationRegistry() {
   const [services, setServices] = useState<IntegrationServiceItem[]>([]);
+  const [mcpHealth, setMcpHealth] = useState<McpHealthOverviewResponse | null>(null);
   const [lastChecked, setLastChecked] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -61,6 +92,15 @@ export function SuperAdminIntegrationRegistry() {
       const data: IntegrationRegistryResponse = await response.json();
       setServices(data.services || []);
       setLastChecked(data.checked_at || null);
+      try {
+        const mcpRes = await superAdminFetch("/api/super-admin/integrations/mcp-health");
+        if (mcpRes.ok) {
+          const mcpData: McpHealthOverviewResponse = await mcpRes.json();
+          setMcpHealth(mcpData);
+        }
+      } catch {
+        // Telemetria detalhada do MCP é opcional para perfis sem platform:health:read.
+      }
     } catch (err) {
       setServices([]);
       setLastChecked(null);
@@ -175,7 +215,7 @@ export function SuperAdminIntegrationRegistry() {
                     <div>
                       <h3 className="text-sm font-bold text-koma-foreground">{item.name}</h3>
                       <span className="text-[10px] uppercase tracking-wider text-koma-muted">
-                        {({ control_plane: "Engenharia", product_analytics: "Análise de produto", code_ci: "Código e publicação", runtime_infra: "Hospedagem", edge_dns: "Domínios", transactional_email: "E-mails" } as Record<string, string>)[item.category] || item.category}
+                        {({ control_plane: "Engenharia", product_analytics: "Análise de produto", code_ci: "Código e publicação", runtime_infra: "Hospedagem", edge_dns: "Domínios", transactional_email: "E-mails", agent_infra: "Infraestrutura de agentes" } as Record<string, string>)[item.category] || item.category}
                       </span>
                     </div>
                   </div>
@@ -219,6 +259,65 @@ export function SuperAdminIntegrationRegistry() {
           );
         })}
       </div>
+
+      {mcpHealth && (
+        <div className="rounded-2xl border border-koma-border bg-koma-card p-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-koma-border bg-koma-page" style={{ color: "var(--koma-accent-text)" }}>
+                <Cpu className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div>
+                <h3 className="font-display text-sm font-bold text-koma-foreground">KÔMA MCP V2 · Auto-observabilidade e Coordenação</h3>
+                <p className="text-[11px] text-koma-muted">
+                  Catálogo {mcpHealth.catalog_version} · {mcpHealth.registered_tools_count} ferramentas registradas · sem PII
+                </p>
+              </div>
+            </div>
+            <span className="sa-tabular inline-flex items-center gap-1.5 rounded-full border border-koma-border bg-koma-page px-3 py-1 text-[11px] font-medium text-koma-secondary">
+              Claims ativos de agentes: {mcpHealth.coordination?.active_claims_count ?? 0}
+            </span>
+          </div>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-koma-border bg-koma-page p-3 text-xs">
+              <span className="text-[11px] text-koma-muted">Introspecções OAuth</span>
+              <p className="sa-tabular mt-1 font-mono text-sm font-bold text-koma-foreground">
+                {mcpHealth.self_health?.introspection?.total ?? 0} (p95 {mcpHealth.self_health?.introspection?.p95_ms ?? 0} ms)
+              </p>
+            </div>
+            <div className="rounded-xl border border-koma-border bg-koma-page p-3 text-xs">
+              <span className="text-[11px] text-koma-muted">Chamadas MCP / Cache</span>
+              <p className="sa-tabular mt-1 font-mono text-sm font-bold text-koma-foreground">
+                {mcpHealth.self_health?.tools?.total_calls ?? 0} ({Math.round((mcpHealth.self_health?.tools?.cache_hit_ratio ?? 0) * 100)}% hit)
+              </p>
+            </div>
+            <div className="rounded-xl border border-koma-border bg-koma-page p-3 text-xs">
+              <span className="text-[11px] text-koma-muted">Sequência 503 OAuth</span>
+              <p className="sa-tabular mt-1 font-mono text-sm font-bold text-koma-foreground">
+                {mcpHealth.self_health?.introspection?.consecutive_503_streak ?? 0}
+              </p>
+            </div>
+          </div>
+
+          {(mcpHealth.coordination?.active_claims?.length ?? 0) > 0 && (
+            <div className="mt-4 space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-koma-muted">Frentes ativas declaradas</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {mcpHealth.coordination!.active_claims!.slice(0, 6).map((claim) => (
+                  <div key={claim.claim_id} className="rounded-xl border border-koma-border bg-koma-page px-3 py-2 text-[11px]">
+                    <div className="flex items-center justify-between gap-2 font-medium text-koma-foreground">
+                      <span>{claim.area} · {claim.scope}</span>
+                      <span className="text-koma-muted">{claim.tenant_id ? `Loja #${claim.tenant_id}` : "Plataforma"}</span>
+                    </div>
+                    <p className="mt-0.5 text-koma-secondary">{claim.actor}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

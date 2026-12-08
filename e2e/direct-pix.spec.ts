@@ -31,6 +31,7 @@ test('Pix recebido exige conferência bancária e nunca código de pedido',async
   await page.route('**/payments/direct-pix/pending',route=>route.fulfill({json:[]}));
   await confirm.click();
   await expect(panel).toContainText('Nenhum Pix pendente.');
+  await expect(panel.getByRole('status')).toContainText('O pedido segue no Kanban até ser fechado.');
   await panel.getByRole('button',{name:'Fechar conferência Pix'}).click();
   await expect(panel).toBeHidden();
   expect(bodies).toEqual([
@@ -84,12 +85,12 @@ test('operador libera no Kanban sem simular recebimento e confirma o Pix posteri
   await page.getByRole('button',{name:/Conferir Pix/}).click();
   const panel=page.getByRole('dialog',{name:/Pix manual/});
   await panel.getByRole('button',{name:/#47 · Cliente teste/}).click();
-  await expect(panel).toContainText('Entra no Kanban. O Pix continua pendente.');
-  await panel.getByRole('button',{name:'Liberar preparo · conferir depois'}).click();
+  await expect(panel).toContainText('O pedido vai para o preparo no Kanban. O Pix continua pendente.');
+  await panel.getByRole('button',{name:'Aceitar sem confirmar Pix'}).click();
   expect(releasePayload).toEqual({acknowledge_payment_pending:true});
   expect(confirmations).toBe(0);
   await expect(panel.getByText('Na operação · Pix pendente')).toBeVisible();
-  await expect(panel.getByRole('button',{name:'Liberar preparo · conferir depois'})).toHaveCount(0);
+  await expect(panel.getByRole('button',{name:'Aceitar sem confirmar Pix'})).toHaveCount(0);
   await panel.getByLabel('Conferi o Pix na conta bancária').check();
   await panel.getByRole('button',{name:'Confirmar Pix recebido'}).click();
   expect(confirmations).toBe(1);
@@ -228,9 +229,29 @@ test('Pix manual já existente mantém QR reaberto e confirmação única',async
   await consumer.getByRole('button',{name:'Revisar pedido',exact:true}).click();
   await consumer.getByRole('button',{name:'Enviar pedido',exact:true}).click();
   await expect(consumer.getByText('Aguardando pagamento',{exact:true}).first()).toBeVisible();
-  await expect(consumer.getByText('O restaurante conferirá o recebimento',{exact:false})).toBeVisible();
   const manualNotice=consumer.getByTestId('direct-pix-customer-confirm');
   await expect(manualNotice).toContainText('Você pode fechar esta tela.');
+  await expect(consumer.getByText(/após conferir no banco/)).toHaveCount(1);
+  await expect(manualNotice.getByRole('button', { name: 'Avisar que já paguei' })).toBeVisible();
+  const initialReceipt = consumer.getByRole('link', { name: 'Enviar comprovante no WhatsApp' });
+  await expect(initialReceipt).toBeVisible();
+  await expect(initialReceipt).toHaveAttribute('href', /wa\.me\/5588999616937\?text=/);
+  const initialReceiptUrl = new URL((await initialReceipt.getAttribute('href'))!);
+  expect(initialReceiptUrl.searchParams.get('text')).toContain('pedido #47');
+  expect(initialReceiptUrl.href).not.toContain('journey-tracking-token');
+  await context.route('https://wa.me/**', route => route.fulfill({
+    contentType:'text/html; charset=utf-8',
+    body:'<title>WhatsApp de teste</title><main>Nenhuma mensagem enviada.</main>',
+  }));
+  await initialReceipt.scrollIntoViewIfNeeded();
+  expect((await initialReceipt.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  const [receiptPopup]=await Promise.all([consumer.waitForEvent('popup'),initialReceipt.click()]);
+  await expect(receiptPopup.getByRole('main')).toContainText('Nenhuma mensagem enviada.');
+  expect(new URL(receiptPopup.url()).href).toBe(initialReceiptUrl.href);
+  await receiptPopup.close();
+  expect(customerReported).toBe(false);
+  await expect(initialReceipt).toBeVisible();
+  await test.info().attach('pix-primeiro-qr-whatsapp',{body:await consumer.screenshot(),contentType:'image/png'});
   await expect(manualNotice).not.toContainText('Seu código');
   await expect(manualNotice.getByRole('button',{name:'Copiar',exact:true})).toHaveCount(0);
 
@@ -272,7 +293,7 @@ test('Pix manual já existente mantém QR reaberto e confirmação única',async
   await expect(reopened.locator('svg[role="img"]')).toBeVisible();
   await expect(reopened.getByRole('link',{name:'Enviar comprovante no WhatsApp'})).toHaveAttribute('href', /wa\.me\/5588999616937\?text=/);
   await expect(reopened).not.toContainText('A confirmação do pagamento é automática');
-  await reopened.getByRole('button',{name:/Já paguei/}).click();
+  await reopened.getByRole('button',{name:'Avisar que já paguei'}).click();
   await expect(reopened.getByText('Restaurante avisado')).toBeVisible();
   expect(customerReported).toBe(true);
   await test.info().attach('pix-reaberto-manual',{body:await consumer.screenshot(),contentType:'image/png'});

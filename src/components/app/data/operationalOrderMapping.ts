@@ -112,6 +112,7 @@ export function mapBackendComandaToOperationalOrder({
     identificador,
     statusComanda: comanda.status_comanda || null,
     deliveryStatus: comanda.delivery_status || null,
+    ifoodPreparationStartsAt: comanda.ifood_preparation_starts_at ?? null,
     deliveryTax: Number(comanda.delivery_taxa) || 0,
     discountTotal:
       (Number(comanda.valor_desconto_cupom) || 0) +

@@ -195,3 +195,20 @@ def test_finished_jobs_allow_retirement_and_foreign_jobs_do_not_block_it(transit
     db.flush()
     assert_no_inflight_print_jobs(db, restaurante_id=71, token=rows.old)
     assert replace(db, rows)["transferred_primary"] is True
+
+
+def test_archived_failure_does_not_block_replacement_or_change_diagnosis(transition_db):
+    from app.application.printing.failure_lifecycle import print_retry_cutoff
+
+    db, rows = transition_db
+    stored = job(db, status="failed", endpoint="usb-fixture", claimed=True)
+    old = print_retry_cutoff(rows.now) - dt.timedelta(seconds=1)
+    stored.created_at = old
+    stored.claimed_at = old
+    stored.last_error = "Sem confirmação do envio"
+    db.flush()
+    assert_no_inflight_print_jobs(db, restaurante_id=71, token=rows.old)
+    assert replace(db, rows)["transferred_primary"] is True
+    assert stored.status == "failed"
+    assert stored.last_error == "Sem confirmação do envio"
+    assert stored.printer_endpoint_id == "usb-fixture"

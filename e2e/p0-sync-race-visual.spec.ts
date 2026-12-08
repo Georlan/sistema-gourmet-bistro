@@ -30,6 +30,7 @@ test('SubscriptionControl + KomaBillingNotice: out-of-order HTTP, clique duplo, 
 
   let allowFresh = false;
   let chargePostCount = 0;
+  const invoiceId = 'inv-p0-race-1';
   let releaseFirstSub!: () => void;
   const firstSubGate = new Promise<void>(resolve => {
     releaseFirstSub = resolve;
@@ -88,6 +89,17 @@ test('SubscriptionControl + KomaBillingNotice: out-of-order HTTP, clique duplo, 
           planLabel: 'KÔMA Founders',
           expectedAmount: '79.90',
           isFounder: true,
+          // A current subscription can have a pending invoice for its next cycle.
+          // Without it, the correct post-payment action is “Próxima cobrança”.
+          paymentState: 'pending',
+          currentInvoice: {
+            id: invoiceId,
+            period: '2026-12',
+            status: 'open',
+            provider: 'asaas',
+            amount: '79.90',
+            dueAt: '2026-12-30T02:59:59+00:00',
+          },
         },
       },
     });
@@ -115,7 +127,7 @@ test('SubscriptionControl + KomaBillingNotice: out-of-order HTTP, clique duplo, 
     await chargeGate;
     return route.fulfill({
       json: {
-        invoiceId: 'inv-p0-race-1',
+        invoiceId,
         status: 'pending',
         provider: 'asaas',
         hostedInvoiceUrl: 'https://sandbox.asaas.com/i/pay_p0_race_1',
@@ -150,9 +162,13 @@ test('SubscriptionControl + KomaBillingNotice: out-of-order HTTP, clique duplo, 
   await expect(page.getByTestId('subscription-control-panel')).not.toContainText('PLANO ANTIGO STALE');
   await expect(page.getByTestId('subscription-control-panel')).not.toContainText('R$ 0,00');
 
-  // Double-click protection on "Ver ou pagar cobrança" while first POST is in flight
-  const payBtn = page.getByRole('button', { name: /Ver ou pagar cobrança|Gerando cobrança/i });
+  // Wait for the first POST, held by chargeGate, before simulating another click.
+  const payBtn = page.getByTestId('subscription-pay-or-view-btn');
+  await expect(payBtn).toHaveAccessibleName('Ver ou pagar cobrança');
   await payBtn.click();
+  await expect.poll(() => chargePostCount).toBe(1);
+  await expect(payBtn).toBeDisabled();
+  await expect(payBtn).toHaveAccessibleName('Gerando cobrança…');
   await payBtn.dispatchEvent('click');
   releaseCharge();
   await expect(page.getByLabel('Pix Copia e Cola')).toBeVisible();
