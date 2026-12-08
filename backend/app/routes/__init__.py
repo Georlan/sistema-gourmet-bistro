@@ -125,3 +125,5 @@ _root_router.router.include_router(_customer_crm_router)
 
 from .ifood_cancellation import router as _ifood_cancellation_router
 _root_router.router.include_router(_ifood_cancellation_router)
+from .ifood_channel_settings import router as _ifood_channel_settings_router
+_root_router.router.include_router(_ifood_channel_settings_router)

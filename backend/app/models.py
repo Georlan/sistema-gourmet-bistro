@@ -2332,6 +2332,12 @@ class MarketplaceMerchantBinding(Base):
     merchant_id = Column(String(128), nullable=False)
     active = Column(Boolean, nullable=False, default=True)
     auto_accept = Column(Boolean, nullable=False, default=False)
+    environment = Column(String(16), nullable=False, default="test", server_default="test")
+    merchant_name = Column(String(160), nullable=True)
+    authorization_status = Column(String(32), nullable=False, default="pending", server_default="pending")
+    authorized_modules = Column(JSON, nullable=True)
+    last_event_at = Column(DateTime(timezone=True), nullable=True)
+    last_sync_error = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
 
@@ -2344,6 +2350,41 @@ class MarketplaceMerchantBinding(Base):
             unique=True,
             sqlite_where=text("active = 1"),
             postgresql_where=text("active IS TRUE"),
+        ),
+    )
+
+
+class MarketplacePaymentMapping(Base):
+    """De-para por loja e canal de formas de recebimento externas para internas."""
+
+    __tablename__ = "marketplace_payment_mappings"
+
+    id = Column(String(64), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(
+        Integer,
+        ForeignKey("restaurantes.id", ondelete="CASCADE"),
+        default=lambda: current_restaurante_id.get(),
+        nullable=False,
+    )
+    provider = Column(String(32), nullable=False, default="ifood")
+    bucket = Column(String(24), nullable=False)  # "prepaid" | "collect_on_delivery" | "review"
+    external_method = Column(String(64), nullable=False)
+    external_brand = Column(String(64), nullable=False, default="")
+    internal_method = Column(String(64), nullable=True)
+    internal_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index("ix_marketplace_payment_mappings_tenant_provider", "restaurante_id", "provider", "bucket"),
+        Index(
+            "uq_marketplace_payment_mapping_key",
+            "restaurante_id",
+            "provider",
+            "bucket",
+            "external_method",
+            "external_brand",
+            unique=True,
         ),
     )
 
