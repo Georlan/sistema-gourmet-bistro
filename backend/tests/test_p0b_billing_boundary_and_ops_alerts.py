@@ -401,14 +401,24 @@ def test_01_10_controlled_failure_delivers_zero_pii_alert_to_configured_webhook(
         monkeypatch.setenv("KOMA_OPS_SLACK_WEBHOOK_URL", f"http://127.0.0.1:{port}/slack-ops")
         monkeypatch.delenv("KOMA_OPS_AGENT_CENTRAL_WEBHOOK_URL", raising=False)
 
+        from app.routes import saas_asaas_webhook
+
+        saas_asaas_webhook._WEBHOOK_ALERT_LAST_SENT.clear()
         client = TestClient(app)
-        # 1. Falha controlada: webhook Asaas rejeitado por token inválido
+        # 1. Falha controlada: webhook Asaas rejeitado por token inválido (fora do event loop + rate-limited)
         res = client.post(
             "/api/integrations/saas-billing/asaas/webhook",
             headers={"asaas-access-token": "whsec_attacker_leak_check"},
             json={"id": "evt_invalid_0110", "event": "PAYMENT_RECEIVED"},
         )
         assert res.status_code == 401
+        assert len(received) == 1
+        res_repeat = client.post(
+            "/api/integrations/saas-billing/asaas/webhook",
+            headers={"asaas-access-token": "whsec_attacker_leak_check"},
+            json={"id": "evt_invalid_0110_repeat", "event": "PAYMENT_RECEIVED"},
+        )
+        assert res_repeat.status_code == 401
         assert len(received) == 1
         evt = received[0]["koma_event"]
         assert evt["event_type"] == "SAAS_WEBHOOK_INVALID_CREDENTIALS"
