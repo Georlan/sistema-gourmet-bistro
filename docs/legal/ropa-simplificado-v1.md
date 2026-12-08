@@ -93,10 +93,11 @@ Documento interno inspirado no modelo simplificado da ANPD para agentes de trata
 - **Dados:** contato, conteúdo da solicitação, identificadores necessários para localizar conta/pedido e evidências de atendimento.
 - **Finalidades:** suporte, resolução de incidente, exercício de direitos LGPD, reclamação e defesa de direitos.
 - **Bases:** execução de contrato; obrigação legal; exercício regular de direitos; legítimo interesse compatível.
-- **Compartilhamentos:** WhatsApp/Meta no canal atual e infraestrutura KÔMA quando a informação é registrada internamente.
+- **Compartilhamentos:** WhatsApp/Meta no canal atual, e-mail institucional (`komaservicess@gmail.com`) e infraestrutura KÔMA quando a informação é registrada internamente.
 - **Transferência internacional:** sim.
 - **Retenção:** pelo período necessário à resolução, auditoria e eventual defesa de direitos; evitar copiar dados excessivos para canais informais.
 - **Segurança:** verificar identidade antes de entregar dados, não solicitar senhas/tokens, redigir dados excessivos em screenshots.
+- **Transição PJ:** preparar atualização do controlador para `KOMA INOVA SIMPLES (I.S.)` (`234-8`) na virada coordenada, preservando aceites e registros históricos.
 
 ## Revisão
 
