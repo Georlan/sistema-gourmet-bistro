@@ -536,6 +536,7 @@ export function CaixaOrdersWorkspaceView({
       isPendingMutation: isMutating,
       selectedCourierId,
       couriersLoaded: couriers.loadState === 'loaded',
+      nowTimestamp,
     });
     const buttonText = capability.label;
     const tableBlockLabel = getDigitalOrderTableBlockLabel(order);
@@ -615,6 +616,11 @@ export function CaixaOrdersWorkspaceView({
           )}
           <span className="orders-card__chip">{getDigitalOrderPaymentSummary(order)}</span>
         </div>
+        {order.ifoodPreparationStartsAt && (
+          <p className="text-xs font-semibold orders-payment-note">
+            Preparo a partir de {formatBackendDateTime(order.ifoodPreparationStartsAt)}
+          </p>
+        )}
         {order.scheduledFor && (
           <p className="text-sm font-bold orders-payment-note">
             Agendado para {formatBackendDateTime(order.scheduledFor)}
@@ -781,6 +787,7 @@ export function CaixaOrdersWorkspaceView({
       isPendingMutation: isMutating,
       selectedCourierId,
       couriersLoaded: couriers.loadState === 'loaded',
+      nowTimestamp,
     });
     const badgeText = deliveryStatusLabel(order.status, order.modalidade);
     const tableBlockLabel = getDigitalOrderTableBlockLabel(order);
@@ -864,6 +871,11 @@ export function CaixaOrdersWorkspaceView({
           )}
           <span className="orders-card__chip">{getDigitalOrderPaymentSummary(order)}</span>
         </div>
+        {order.ifoodPreparationStartsAt && (
+          <p className="text-xs font-semibold orders-payment-note">
+            Preparo a partir de {formatBackendDateTime(order.ifoodPreparationStartsAt)}
+          </p>
+        )}
         {order.scheduledFor && (
           <p className="text-sm font-bold orders-payment-note">
             Agendado para {formatBackendDateTime(order.scheduledFor)}
@@ -1120,6 +1132,11 @@ export function CaixaOrdersWorkspaceView({
                       </div>
                       <strong className="orders-pending-total">{formatCurrency(order.total)}</strong>
                     </div>
+                    {order.ifoodPreparationStartsAt && (
+                      <p className="text-xs font-semibold orders-payment-note">
+                        Preparo a partir de {formatBackendDateTime(order.ifoodPreparationStartsAt)}
+                      </p>
+                    )}
                     {order.scheduledFor && (
                       <p className="text-sm font-bold orders-payment-note">
                         Agendado para {formatBackendDateTime(order.scheduledFor)}

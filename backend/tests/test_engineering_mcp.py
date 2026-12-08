@@ -1,12 +1,14 @@
 import time
 from contextlib import asynccontextmanager
+from datetime import UTC
 from types import SimpleNamespace
 
 import httpx
 import pytest
-from app.database import Base, SessionLocal, engine
+from app.database import Base, engine
 from app.main import app as koma
 from app.mcp_auth import READ_SCOPE
+from app.mcp_catalog import CORE_TOOL_SPECS
 from app.mcp_db_guard import (
     MCPBusyError,
     MCPQueryTimeoutError,
@@ -172,7 +174,8 @@ def test_catalog_and_health_need_no_db(enabled, issuer):
     event.listen(engine, "checkout", forbid_checkout)
     try:
         tools = rpc(enabled, "tools/list").json()["result"]["tools"]
-        assert [t["name"] for t in tools] == [
+        names = [t["name"] for t in tools]
+        assert names[:11] == [
             TOOL,
             HEALTH_TOOL,
             CHECKOUT_TOOL,
@@ -185,6 +188,7 @@ def test_catalog_and_health_need_no_db(enabled, issuer):
             "ops_get_catalog_modifier_anomalies",
             "ops_read_journey",
         ]
+        assert names == [s.name for s in CORE_TOOL_SPECS]
         assert all(t["annotations"]["readOnlyHint"] for t in tools)
         result = rpc(enabled, "tools/call", name=TOOL, arguments={}).json()["result"]
         assert not result.get("isError")
@@ -209,7 +213,7 @@ def test_catalog_and_health_need_no_db(enabled, issuer):
 
 
 def test_in_memory_health_states_and_tenant_redaction(monkeypatch):
-    from datetime import datetime, timezone
+    from datetime import datetime
     from types import SimpleNamespace
 
     from app.database_diagnostics import PoolTelemetry
@@ -240,7 +244,7 @@ def test_in_memory_health_states_and_tenant_redaction(monkeypatch):
         )
         return SimpleNamespace(bus=bus, active_connections=active_connections or {})
 
-    fixed_now = datetime(2026, 11, 28, 17, 20, 0, tzinfo=timezone.utc)
+    fixed_now = datetime(2026, 11, 28, 17, 20, 0, tzinfo=UTC)
 
     # 1. Normal + zero tenant ID leakage
     pool_ok = _FakePool(4, 1)
@@ -466,14 +470,14 @@ def assert_mcp_ops_aggregates(db, now):
 
 
 def test_checkout_outcomes_and_print_flow_queries_and_pii_redaction(tmp_path):
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     db_file = tmp_path / "mcp_ops.db"
     local_engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
     Base.metadata.create_all(bind=local_engine)
     LocalSession = sessionmaker(bind=local_engine, autocommit=False, autoflush=False)
 
-    now = datetime(2026, 11, 28, 17, 30, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 28, 17, 30, 0, tzinfo=UTC)
     db = LocalSession()
     try:
         seed_mcp_ops_fixture(db, now)
@@ -590,7 +594,7 @@ def test_db_guard_concurrency_cache_timeout_and_readonly():
 
 
 def test_mcp_rpc_calls_new_phase1d_tools(enabled, issuer, monkeypatch):
-    import app.mcp_edge as mcp_edge
+    from app import mcp_edge
 
     clear_mcp_cache()
 
@@ -614,7 +618,7 @@ def test_mcp_rpc_calls_new_phase1d_tools(enabled, issuer, monkeypatch):
 
 
 def test_mcp_operational_restaurant_tools_and_pii_redaction(enabled, issuer, monkeypatch, tmp_path):
-    import app.mcp_edge as mcp_edge
+    from app import mcp_edge
 
     db_file = tmp_path / "mcp_restaurants.db"
     local_engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
@@ -1057,6 +1061,7 @@ def test_transient_auth_failure_has_no_login_challenge(enabled, monkeypatch):
 async def test_introspection_decisions_are_sanitized_and_not_cached(caplog):
     import json
     import logging
+
     from app.mcp_auth import OperatorAccess
 
     claims = {"active": True, "iss": ISSUER, "aud": RESOURCE, "client_id": "client",
@@ -1101,8 +1106,9 @@ async def test_explicit_clients_do_not_authorize_an_unlisted_client():
 
 @pytest.mark.anyio
 async def test_db_guard_coalesces_a_queued_identical_read():
-    import anyio
     import time as wall_time
+
+    import anyio
 
     clear_mcp_cache()
     executions = []

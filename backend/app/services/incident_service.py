@@ -4,9 +4,11 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel
-from sqlalchemy import inspect as sa_inspect, or_
+from sqlalchemy import and_, inspect as sa_inspect, or_
 from sqlalchemy.orm import Session
 
+from ..application.printing.diagnostics import TARGETED_TEST_PRINT_SOURCE_TYPES
+from ..application.printing.failure_lifecycle import actionable_print_failure, print_retry_cutoff
 from ..database import tenant_session_scope
 from ..models import (
     IntegrationOutbox,
@@ -368,11 +370,13 @@ def _diagnose_tenant_incidents(
             db.query(PrintJob)
             .filter(
                 PrintJob.restaurante_id.in_(tenant_ids),
+                ~PrintJob.source_type.in_(TARGETED_TEST_PRINT_SOURCE_TYPES),
                 or_(
-                    PrintJob.status == "failed",
-                    (
-                        (PrintJob.status == "pending")
-                        & (PrintJob.created_at <= print_stale_cutoff)
+                    actionable_print_failure(print_retry_cutoff(now_utc)),
+                    and_(
+                        PrintJob.status == "pending",
+                        PrintJob.created_at <= print_stale_cutoff,
+                        PrintJob.created_at >= print_retry_cutoff(now_utc),
                     ),
                 ),
             )
@@ -406,7 +410,7 @@ def _diagnose_tenant_incidents(
                             "agent_id": pj.agent_id,
                         },
                         detected_at=pj.created_at.isoformat() if pj.created_at else now_utc.isoformat(),
-                        recommended_action="Reenviar documento para a fila de impressão.",
+                        recommended_action="Confira se a via saiu no papel antes de reenviar o documento.",
                         action_available=True,
                         action_type="retry_print_job",
                         action_target_id=pj.id,
@@ -762,11 +766,21 @@ def execute_incident_action(
             .filter(
                 PrintJob.restaurante_id == tenant_id,
                 PrintJob.id == target_id,
+                ~PrintJob.source_type.in_(TARGETED_TEST_PRINT_SOURCE_TYPES),
+                or_(
+                    actionable_print_failure(print_retry_cutoff(now_utc)),
+                    and_(
+                        PrintJob.status == "pending",
+                        PrintJob.created_at >= print_retry_cutoff(now_utc),
+                        PrintJob.payload_text != "",
+                    ),
+                ),
             )
+            .with_for_update()
             .first()
         )
         if not job:
-            raise ValueError(f"Job de impressão '{target_id}' não encontrado.")
+            raise ValueError("O trabalho não existe ou já saiu da janela de recuperação.")
 
         old_status = job.status
         job.status = "pending"

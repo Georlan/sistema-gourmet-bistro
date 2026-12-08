@@ -213,3 +213,24 @@ def test_closed_history_batches_order_details(handoff, kind, history):
             close(db, handoff.add_order(db, index))
         db.commit()
     assert measure(9) <= single + 1
+
+
+@pytest.mark.parametrize(("kind", "history"), [("Retirada", "retiradas"), ("Delivery", "entregas")])
+def test_cancelled_is_not_displayed_as_delivered(handoff, kind, history):
+    from datetime import datetime, timezone
+
+    with SessionLocal() as db:
+        cancelled = db.get(Comanda, handoff.add_order(db, 7))
+        finished = db.get(Comanda, handoff.first)
+        for order, state in [(cancelled, "recusado"), (finished, "finalizado")]:
+            order.tipo = kind
+            order.delivery_status = state
+            order.fechada = True
+            order.fechado_em = datetime.now(timezone.utc)
+        db.commit()
+    token = create_access_token(subject=handoff.uid, restaurante_id=handoff.rid, role="admin")
+    result = handoff.client.get(
+        f"/comandas/delivery/{history}/concluidas-recentes", headers={"Authorization": f"Bearer {token}"},
+    )
+    assert result.status_code == 200, result.text
+    assert [row["id"] for row in result.json()] == [handoff.first]

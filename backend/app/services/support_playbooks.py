@@ -9,6 +9,8 @@ from typing import Any
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
 
+from ..application.printing.diagnostics import TARGETED_TEST_PRINT_SOURCE_TYPES
+from ..application.printing.failure_lifecycle import actionable_print_failure, print_retry_cutoff
 from ..central_control_models import ManagedDevice, SuperAdminIncidentState
 from ..integrations.sanitizer import sanitize_payload, sanitize_text
 from ..models import PrintAgentToken, PrintJob, Restaurante, SuperAdminAuditLog
@@ -438,13 +440,15 @@ def execute_support_playbook(
         }
 
     if playbook_key == "retry_failed_print_jobs":
+        cutoff = print_retry_cutoff(now)
         jobs_query = db.query(PrintJob).filter(
             PrintJob.restaurante_id == tenant_id,
-            PrintJob.status == "failed",
+            actionable_print_failure(cutoff),
+            ~PrintJob.source_type.in_(TARGETED_TEST_PRINT_SOURCE_TYPES),
         )
         if target_id:
             jobs_query = jobs_query.filter(PrintJob.id == target_id)
-        jobs = jobs_query.order_by(PrintJob.created_at.desc()).limit(25).all()
+        jobs = jobs_query.order_by(PrintJob.created_at.desc()).limit(25).with_for_update().all()
         retried_ids: list[str] = []
         for job in jobs:
             job.status = "pending"

@@ -56,6 +56,7 @@ from app.models import (
 )
 from app.security import create_access_token
 from app.services.courier_order_projection import courier_payment
+from app.services.marketplace_outbound_sync import MarketplaceOutboundSyncService
 from app.services.order_financials import open_balance, payable_total
 
 
@@ -633,6 +634,45 @@ def test_same_id_from_different_channels_stays_separate_at_the_cashier(pdv_env):
     response = pdv_env["client"].get("/comandas/delivery/pendentes", headers=pdv_env["headers"])
     assert response.status_code == 200
     assert {row["id"]: (row["source"]["channel"], row["delivered_by"]) for row in response.json()} == expected
+
+
+
+def test_cashier_reports_all_unresolved_marketplace_commands_until_reconciled(pdv_env):
+    rid, prod_id = pdv_env["rid"], pdv_env["prod_id"]
+    client, headers = pdv_env["client"], pdv_env["headers"]
+    intake = _ifood_pickup_intake(prod_id, "synthetic-cashier-sync")
+    with SessionLocal() as db:
+        result = MarketplaceIngressService.ingest_order(
+            db, intake, binding=MarketplaceMerchantBinding(intake.provider, intake.merchant_id, rid), commit=True,
+        )
+    check_id = result.order.check_id
+
+    def record(command, status, error=None):
+        with SessionLocal() as db:
+            ref = db.query(ExternalOrderReference).filter_by(
+                restaurante_id=rid, external_order_id=intake.external_order_id,
+            ).one()
+            MarketplaceOutboundSyncService._record_sync_state(
+                db, ref, outbound_command=command, outbound_status=status, last_error=error,
+            )
+            db.commit()
+
+    def snapshot(path):
+        response = client.get(path, headers=headers)
+        assert response.status_code == 200
+        row = next(row for row in response.json() if row["id"] == check_id)
+        assert row["source"] == {"channel": "ifood"}
+        return row["outbound_status"], row["pending_external_confirm"], row["has_sync_divergence"]
+
+    record("confirm", "needs_reconciliation", "synthetic_timeout")
+    assert snapshot("/comandas/delivery/pendentes") == ("needs_reconciliation", True, True)
+    assert client.put(f"/comandas/{check_id}/delivery/status?status_novo=aceito", headers=headers).status_code == 200
+    record("start_preparation", "pending_external_confirm")
+    assert snapshot("/comandas/delivery/ativos") == ("needs_reconciliation", True, True)
+    record("confirm", "confirmed")
+    assert snapshot("/comandas/delivery/ativos") == ("pending_external_confirm", True, False)
+    record("start_preparation", "confirmed")
+    assert snapshot("/comandas/delivery/ativos") == ("confirmed", False, False)
 
 
 def test_store_collision_is_not_replayed_or_updated_as_the_original_order(pdv_env):

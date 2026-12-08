@@ -9,15 +9,20 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
+from .. import database
 from ..database import SessionLocal, tenant_session_scope
-from ..models import Usuario
+from ..mcp_coordination import claim_agent_work, release_agent_work
 from ..mcp_ops_queries import (
     get_restaurant_readiness_summary,
     list_restaurants_operational_summary,
 )
+from ..models import Usuario
 from ..security import (
-    IPRateLimiter, _authenticated_user_from_token, create_access_token,
-    get_user_token_version, verify_password,
+    IPRateLimiter,
+    _authenticated_user_from_token,
+    create_access_token,
+    get_user_token_version,
+    verify_password,
 )
 from ..services.agent_auth import (
     AGENT_SCOPE_DEPROVISION_OFFBOARD,
@@ -471,5 +476,68 @@ def verify_deprovisioned_tenant_route(
     db: Session = SessionLocal()
     try:
         return verify_tenant_deprovisioned(db, tenant_id)
+    finally:
+        db.close()
+
+
+class AgentWorkClaimRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    scope: str = Field(min_length=2, max_length=120)
+    area: str = Field(min_length=2, max_length=64)
+    summary: str = Field(min_length=3, max_length=240)
+    tenant_id: int | None = Field(default=None, ge=1)
+    ttl_minutes: int = Field(default=60, ge=1, le=240)
+
+
+class AgentWorkReleaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    claim_id: str = Field(min_length=4, max_length=64)
+    outcome: str = Field(default="completed", min_length=2, max_length=40)
+    notes: str = Field(default="", max_length=240)
+
+
+@router.post("/agent-coordination/claims")
+def claim_agent_work_route(
+    payload: AgentWorkClaimRequest,
+    response: Response,
+    principal: dict[str, Any] = Depends(get_express_provisioning_principal),
+):
+    """Registra claim autenticado de trabalho entre agentes (bloqueia conflitos e tenant protegido ID 6)."""
+    require_agent_scope(principal, AGENT_SCOPE_PROVISION)
+    response.headers["Cache-Control"] = "no-store"
+    db: Session = database.SessionLocal()
+    try:
+        return claim_agent_work(
+            db,
+            actor=principal["actor"],
+            declared_actor=principal.get("declared_actor"),
+            scope=payload.scope,
+            area=payload.area,
+            summary=payload.summary,
+            tenant_id=payload.tenant_id,
+            ttl_minutes=payload.ttl_minutes,
+        )
+    finally:
+        db.close()
+
+
+@router.post("/agent-coordination/release")
+def release_agent_work_route(
+    payload: AgentWorkReleaseRequest,
+    response: Response,
+    principal: dict[str, Any] = Depends(get_express_provisioning_principal),
+):
+    """Libera claim de trabalho previamente registrado na coordenação entre agentes."""
+    require_agent_scope(principal, AGENT_SCOPE_PROVISION)
+    response.headers["Cache-Control"] = "no-store"
+    db: Session = database.SessionLocal()
+    try:
+        return release_agent_work(
+            db,
+            actor=principal["actor"],
+            claim_id=payload.claim_id,
+            outcome=payload.outcome,
+            notes=payload.notes,
+        )
     finally:
         db.close()

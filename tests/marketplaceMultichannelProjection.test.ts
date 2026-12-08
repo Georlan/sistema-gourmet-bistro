@@ -76,6 +76,22 @@ describe('Projeção multicanal no Kanban PDV', () => {
     assert.equal(reconciled.quantidadeItens, 1);
   });
 
+  it('mantém a pendência em payload compacto e limpa os avisos quando o servidor confirma', () => {
+    const base = { id: 'c-sync', tipo: 'Retirada', delivery_status: 'aceito', source: { channel: 'ifood' } };
+    const previous = projectApiComandaToDeliveryView({
+      ...base, pending_external_confirm: true, has_sync_divergence: true, outbound_status: 'needs_reconciliation',
+    });
+    const compact = projectApiComandaToDeliveryView(base);
+    assert.equal(reconcileDeliveryOrderAfterStatus(previous, compact).hasSyncDivergence, true);
+    const resolved = projectApiComandaToDeliveryView({
+      ...base, pending_external_confirm: false, has_sync_divergence: false, outbound_status: null,
+    });
+    const result = reconcileDeliveryOrderAfterStatus(previous, resolved);
+    assert.equal(result.pendingExternalConfirm, false);
+    assert.equal(result.hasSyncDivergence, false);
+    assert.equal(result.outboundStatus, null);
+  });
+
   it('dispensa entregador próprio quando entrega é operada pelo parceiro e exige na entrega própria', () => {
     const marketplaceCap = getDigitalOrderActionCapability(
       { id: '1', status: 'pronto', modalidade: 'delivery', deliveredBy: 'marketplace', pago: true },

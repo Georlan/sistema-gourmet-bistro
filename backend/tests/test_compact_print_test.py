@@ -82,6 +82,10 @@ def test_current_and_cached_clients_only_enqueue_two_short_lines(test_client, pa
         assert lines[0] == "KÔMA Print - Teste"
         assert 1 <= len(lines) <= 2
         assert max(map(len, lines)) <= 32
+        assert lines == ["KÔMA Print - Teste", "ABC 0123456789"]
+        # Cabe em 58 mm (32 colunas) e 80 mm (48 colunas) sem linhas em branco.
+        assert all(len(line.encode("cp850")) <= cols for cols in (32, 48) for line in lines)
+        assert job.payload_text.count("\n") == 2
         assert "\x1b" not in job.payload_text and "\x1d" not in job.payload_text
 
 

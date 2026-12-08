@@ -96,7 +96,7 @@ async function mockCashierWithOnlineOrder(page: Page) {
       body = deliveryStatus === 'pendente' ? [{ ...onlineOrder, delivery_status: deliveryStatus }] : [];
     } else if (pathname === '/comandas/c-online-e2e/delivery/status' && request.method() === 'PUT') {
       const next = url.searchParams.get('status_novo') || deliveryStatus;
-      if (next === 'producao') acceptCalls += 1;
+      if (next === 'aceito') acceptCalls += 1;
       deliveryStatus = next;
       body = { ...onlineOrder, delivery_status: deliveryStatus };
     } else if (pathname === '/mesas/') {
@@ -219,8 +219,12 @@ test('pedido do cardápio é aceito uma vez e surge no kanban com contexto útil
 
   // Ao abrir o checkout, o item não fica travado em 'em preparo' e permite baixa
   await checkoutButton.click();
-  await expect(page.getByText('CHECKOUT / CAIXA')).toBeVisible();
-  await expect(page.getByText('Pizza Margherita', { exact: true })).toBeVisible();
-  await expect(page.getByText(/Em preparo · avance na cozinha/i)).not.toBeVisible();
-  await expect(page.getByRole('button', { name: /(Receber itens selecionados|Receber saldo total)/i })).toBeEnabled();
+  const checkout = page.getByRole('dialog', { name: 'Receber pagamento' });
+  await expect(checkout).toBeVisible();
+  await expect(checkout.getByText('Pizza Margherita', { exact: true })).toBeVisible();
+  await expect(checkout.getByText(/Em preparo · avance na cozinha/i)).not.toBeVisible();
+  await expect(checkout.getByRole('button', { name: /(Receber itens selecionados|Receber saldo total)/i })).toBeEnabled();
+  await checkout.getByRole('button', { name: /Fechar.*pedido permanece na fila/i }).click();
+  await expect(checkout).toBeHidden();
+  await expect(closingColumn).toContainText('Ana Teste');
 });

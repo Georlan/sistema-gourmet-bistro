@@ -512,3 +512,64 @@ def test_incident_center_requires_superadmin():
         headers={"Authorization": f"Bearer {staff_token}"},
     )
     assert resp_forbidden.status_code == 403
+
+
+def test_print_support_cannot_reopen_archived_or_already_printed_jobs():
+    from app.application.printing.failure_lifecycle import print_retry_cutoff
+    from app.database import tenant_session_scope
+    from app.services.support_playbooks import execute_support_playbook
+
+    tenant_id = 9293
+    now = datetime.datetime.now(datetime.timezone.utc)
+    rows = [
+        ("archived-support-job", "failed", print_retry_cutoff(now) - datetime.timedelta(seconds=1)),
+        ("printed-support-job", "printed", now),
+        ("compacted-support-job", "failed", now),
+        ("active-support-job", "failed", now),
+    ]
+    with SessionLocal() as db:
+        db.add(Restaurante(id=tenant_id, nome="Print recovery fixture", plano="pocket"))
+        db.commit()
+        with tenant_session_scope(db, tenant_id):
+            db.add_all([
+                PrintJob(
+                    id=job, restaurante_id=tenant_id, document_type="producao",
+                    destination="COZINHA", source_type="pedido", source_id=job,
+                    payload_text="" if job == "compacted-support-job" else "Cupom",
+                    status=job_status, created_at=created, idempotency_key=job,
+                    last_error="Confira o papel.",
+                )
+                for job, job_status, created in rows
+            ])
+            db.commit()
+
+    try:
+        headers = _superadmin_headers()
+        incidents = client.get(f"/api/super-admin/incidents?source=impressao&tenant_id={tenant_id}", headers=headers)
+        assert incidents.status_code == 200, incidents.text
+        assert [entry["evidence"]["job_id"] for entry in incidents.json() if "job_id" in entry["evidence"]] == [
+            "active-support-job",
+        ]
+        for job, _, _ in rows[:3]:
+            retry = client.post("/api/super-admin/incidents/action", headers=headers, json={
+                "tenant_id": tenant_id, "action_type": "retry_print_job",
+                "target_id": job, "reason": "Conferência de bancada; não reabrir.",
+            })
+            assert retry.status_code == 400, retry.text
+
+        with SessionLocal() as db:
+            with tenant_session_scope(db, tenant_id):
+                result = execute_support_playbook(
+                    db, tenant_id=tenant_id, playbook_key="retry_failed_print_jobs",
+                    actor=SUPERADMIN_USERNAME, reason="Bancada sintética.",
+                )
+                assert result["changes"]["retried_job_ids"] == ["active-support-job"]
+                for job, job_status, _ in rows[:3]:
+                    assert db.get(PrintJob, job).status == job_status
+    finally:
+        with SessionLocal() as db:
+            with tenant_session_scope(db, tenant_id):
+                db.query(PrintJob).filter(PrintJob.restaurante_id == tenant_id).delete()
+                db.query(SuperAdminAuditLog).filter(SuperAdminAuditLog.restaurante_id == tenant_id).delete()
+                db.query(Restaurante).filter(Restaurante.id == tenant_id).delete()
+                db.commit()

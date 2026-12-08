@@ -266,3 +266,259 @@ for (const mode of ['legacy', 'durable-public', 'durable-jwt']) test(`OAuth life
   }
 
 });
+
+test('multi-operator profiles, multi-client isolation, individual revocation, and 429 rate limiting', async t => {
+  const script = await build({
+    entryPoints: ['worker.mjs'],
+    bundle: true,
+    external: ['cloudflare:*'],
+    format: 'esm',
+    write: false,
+  });
+  const clientA = 'https://client-a.example.com/oauth/metadata';
+  const callbackA = 'https://client-a.example.com/oauth/callback';
+  const clientB = 'https://client-b.example.com/oauth/metadata';
+  const callbackB = 'https://client-b.example.com/oauth/callback';
+  const opFounder = 73123;
+  const opSupport = 84201;
+  const serviceSecret = randomBytes(24).toString('hex');
+  let activeGithubUser = opFounder;
+  let challenge;
+
+  const options = {
+    workers: [{
+      config: {
+        name: 'multi-op-issuer',
+        compatibilityDate: '2026-07-01',
+        compatibilityFlags: ['global_fetch_strictly_public'],
+        exports: { OAuthState: { type: 'durable-object', storage: 'sqlite' } },
+        manifest: {
+          mainModule: 'worker.mjs',
+          modules: { 'worker.mjs': { type: 'esm', contents: script.outputFiles[0].text } },
+        },
+        env: {
+          OAUTH_AUTHORITY: { type: 'text', value: 'durable-production' },
+          OAUTH_STATE: { type: 'durable-object', worker: 'multi-op-issuer', exportName: 'OAuthState' },
+          ISSUER: { type: 'text', value: issuer },
+          RESOURCE: { type: 'text', value: resource },
+          MCP_CLIENTS_JSON: {
+            type: 'text',
+            value: JSON.stringify({ [clientA]: [callbackA], [clientB]: [callbackB] }),
+          },
+          GITHUB_OPERATORS_JSON: {
+            type: 'text',
+            value: JSON.stringify({
+              [String(opFounder)]: { role: 'founder', scopes: ['mcp:ops:read'], allowed_tenants: '*' },
+              [String(opSupport)]: { role: 'support', scopes: ['mcp:ops:read'], allowed_tenants: [3, 12] },
+            }),
+          },
+          GITHUB_CLIENT_ID: { type: 'text', value: 'fixture' },
+          GITHUB_CLIENT_SECRET: { type: 'text', value: 'fixture' },
+          INTROSPECTION_SECRET: { type: 'text', value: serviceSecret },
+          GRANT_IDLE_TTL_SECONDS: { type: 'text', value: '604800' },
+          GRANT_MAX_TTL_SECONDS: { type: 'text', value: '2592000' },
+          OAUTH_RATE_LIMIT_MAX: { type: 'text', value: '40' },
+        },
+      },
+      dev: {
+        outboundService: {
+          type: 'fetcher',
+          handler: async req => {
+            if (req.url === clientA) {
+              return Response.json({
+                client_id: clientA, client_name: 'Client A', redirect_uris: [callbackA],
+                token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'],
+              });
+            }
+            if (req.url === clientB) {
+              return Response.json({
+                client_id: clientB, client_name: 'Client B', redirect_uris: [callbackB],
+                token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'],
+              });
+            }
+            if (req.url === 'https://github.com/login/oauth/access_token') {
+              const body = new URLSearchParams(await req.text());
+              assert.equal(s256(body.get('code_verifier')), challenge);
+              return Response.json({ access_token: 'gh-token' });
+            }
+            assert.equal(req.url, 'https://api.github.com/user');
+            return Response.json({ id: activeGithubUser, type: 'User' });
+          },
+        },
+      },
+    }],
+  };
+
+  const mf = new Miniflare(options);
+  t.after(() => mf.dispose());
+  const dispatch = (path, init = {}) => mf.dispatchFetch(issuer + path, { redirect: 'manual', ...init });
+
+  async function issueFor(clientId, redirectUri, userId) {
+    activeGithubUser = userId;
+    const verifier = randomBytes(40).toString('base64url');
+    const authParams = new URLSearchParams({
+      response_type: 'code', client_id: clientId, redirect_uri: redirectUri,
+      state: 'st', resource, scope, code_challenge_method: 'S256', code_challenge: s256(verifier),
+    });
+    const page = await dispatch('/authorize?' + authParams);
+    assert.equal(page.status, 200);
+    const handle = (await page.text()).match(/name="handle" value="([^"]+)"/)[1];
+    const cookie = page.headers.getSetCookie()[0].split(';')[0];
+    const step = await dispatch('/authorize', {
+      method: 'POST', headers: { Cookie: cookie }, body: new URLSearchParams({ decision: 'approve', handle }),
+    });
+    const gh = new URL(step.headers.get('Location'));
+    challenge = gh.searchParams.get('code_challenge');
+    const cbHeaders = { Cookie: step.headers.getSetCookie().map(c => c.split(';')[0]).join('; ') };
+    const done = await dispatch('/github/callback?' + new URLSearchParams({ code: 'ok', state: gh.searchParams.get('state') }), { headers: cbHeaders });
+    const code = new URL(done.headers.get('Location')).searchParams.get('code');
+    const tok = await dispatch('/token', {
+      method: 'POST',
+      body: new URLSearchParams({
+        client_id: clientId, grant_type: 'authorization_code', redirect_uri: redirectUri, code, code_verifier: verifier, resource,
+      }),
+    });
+    assert.equal(tok.status, 200);
+    return tok.json();
+  }
+
+  const pairFounderA = await issueFor(clientA, callbackA, opFounder);
+  const pairSupportB = await issueFor(clientB, callbackB, opSupport);
+
+  const inspect = token => dispatch('/introspect', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + serviceSecret },
+    body: new URLSearchParams({ token }),
+  }).then(r => r.json());
+
+  const claimsA = await inspect(pairFounderA.access_token);
+  assert.equal(claimsA.active, true);
+  assert.equal(claimsA.role, 'founder');
+  assert.equal(claimsA.allowed_tenants, '*');
+
+  const claimsB = await inspect(pairSupportB.access_token);
+  assert.equal(claimsB.active, true);
+  assert.equal(claimsB.role, 'support');
+  assert.deepEqual(claimsB.allowed_tenants, [3, 12]);
+
+  // Revoking client B individually must keep client A active
+  options.workers[0].config.env.MCP_CLIENTS_JSON.value = JSON.stringify({ [clientA]: [callbackA] });
+  await mf.setOptions(options);
+  assert.equal((await inspect(pairFounderA.access_token)).active, true);
+  assert.equal((await inspect(pairSupportB.access_token)).active, false);
+
+  // Rate limit returns 429 with Retry-After and without WWW-Authenticate
+  options.workers[0].config.env.OAUTH_RATE_LIMIT_MAX.value = '2';
+  await mf.setOptions(options);
+  const r1 = await dispatch('/token', { method: 'POST', headers: { 'CF-Connecting-IP': '198.51.100.9' }, body: 'grant_type=refresh_token' });
+  const r2 = await dispatch('/token', { method: 'POST', headers: { 'CF-Connecting-IP': '198.51.100.9' }, body: 'grant_type=refresh_token' });
+  const r3 = await dispatch('/token', { method: 'POST', headers: { 'CF-Connecting-IP': '198.51.100.9' }, body: 'grant_type=refresh_token' });
+  assert.notEqual(r1.status, 429);
+  assert.notEqual(r2.status, 429);
+  assert.equal(r3.status, 429);
+  assert.ok(r3.headers.get('Retry-After'));
+  assert.equal(r3.headers.get('WWW-Authenticate'), null);
+});
+
+test('Authorize and callback return structured HTML diagnostic error pages without leaking secrets', async t => {
+  const script = await build({
+    entryPoints: ['worker.mjs'],
+    bundle: true,
+    external: ['cloudflare:*'],
+    format: 'esm',
+    write: false,
+  });
+  const mf = new Miniflare({
+    workers: [{
+      config: {
+        name: 'auth-diag-test',
+        compatibilityDate: '2026-07-01',
+        compatibilityFlags: ['global_fetch_strictly_public'],
+        exports: { OAuthState: { type: 'durable-object', storage: 'sqlite' } },
+        manifest: {
+          mainModule: 'worker.mjs',
+          modules: { 'worker.mjs': { type: 'esm', contents: script.outputFiles[0].text } },
+        },
+        env: {
+          OAUTH_AUTHORITY: { type: 'text', value: 'durable-production' },
+          OAUTH_STATE: { type: 'durable-object', worker: 'auth-diag-test', exportName: 'OAuthState' },
+          ISSUER: { type: 'text', value: issuer },
+          RESOURCE: { type: 'text', value: resource },
+          MCP_CLIENT_ID: { type: 'text', value: client },
+          MCP_REDIRECT_URI: { type: 'text', value: callback },
+          GITHUB_OPERATOR_ID: { type: 'text', value: String(allowedId) },
+          GITHUB_CLIENT_ID: { type: 'text', value: 'fixture' },
+          GITHUB_CLIENT_SECRET: { type: 'text', value: 'super-secret-gh' },
+          INTROSPECTION_SECRET: { type: 'text', value: 'super-secret-introspect' },
+        },
+      },
+      dev: {
+        outboundService: {
+          type: 'fetcher',
+          handler: async req => {
+            if (req.url === client) {
+              return Response.json({
+                client_id: client,
+                client_name: 'ChatGPT',
+                redirect_uris: [callback],
+                token_endpoint_auth_method: 'none',
+                grant_types: ['authorization_code', 'refresh_token'],
+              });
+            }
+            return new Response('unexpected', { status: 500 });
+          },
+        },
+      },
+    }],
+  });
+  t.after(() => mf.dispose());
+
+  // 1. Direct visit without parameters -> 400 with clear code=missing_parameters
+  const direct = await mf.dispatchFetch(issuer + '/authorize');
+  assert.equal(direct.status, 400);
+  const directHtml = await direct.text();
+  assert.match(direct.headers.get('Content-Type'), /text\/html/);
+  assert.match(directHtml, /missing_parameters/);
+  assert.equal(directHtml.includes('super-secret'), false);
+
+  // 2. Unregistered client -> 403 unauthorized_client HTML
+  const badClient = await mf.dispatchFetch(issuer + '/authorize?' + new URLSearchParams({
+    response_type: 'code', client_id: 'https://unknown.example/client', redirect_uri: callback,
+    resource, scope, code_challenge_method: 'S256', code_challenge: s256('verifier-sample-1234567890'),
+  }));
+  assert.equal(badClient.status, 403);
+  assert.match(await badClient.text(), /unauthorized_client/);
+
+  // 3. Bad redirect_uri -> 400/403 (provider AuthorizationError when CIMD rejects or invalid_redirect_uri)
+  const badRedir = await mf.dispatchFetch(issuer + '/authorize?' + new URLSearchParams({
+    response_type: 'code', client_id: client, redirect_uri: 'https://evil.example.com/cb',
+    resource, scope, code_challenge_method: 'S256', code_challenge: s256('verifier-sample-1234567890'),
+  }));
+  assert.ok([400, 403].includes(badRedir.status));
+  const redirBody = await badRedir.text();
+  assert.match(redirBody, /Código diagnóstico:/);
+
+  // 4. POST /authorize without handle or cookie -> 400 diagnostic page
+  const missingHandle = await mf.dispatchFetch(issuer + '/authorize', {
+    method: 'POST',
+    body: new URLSearchParams({ decision: 'approve' }),
+  });
+  assert.equal(missingHandle.status, 400);
+  assert.match(await missingHandle.text(), /missing_consent_handle/);
+
+  const badHandle = await mf.dispatchFetch(issuer + '/authorize', {
+    method: 'POST',
+    body: new URLSearchParams({ decision: 'approve', handle: 'stale-or-missing-handle' }),
+  });
+  assert.equal(badHandle.status, 400);
+  const badHandleHtml = await badHandle.text();
+  assert.match(badHandleHtml, /oauth_invalid_request/);
+
+  // 5. Accept: application/json returns structured error JSON
+  const jsonDirect = await mf.dispatchFetch(issuer + '/authorize', {
+    headers: { Accept: 'application/json' },
+  });
+  assert.equal(jsonDirect.status, 400);
+  const jsonErr = await jsonDirect.json();
+  assert.equal(jsonErr.error, 'missing_parameters');
+});

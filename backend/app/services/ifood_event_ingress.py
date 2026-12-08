@@ -46,12 +46,15 @@ class IfoodEventIngress:
         self._session_factory = session_factory
         self._active_merchants = {str(merchant_id): tenant for merchant_id, tenant in active_merchants.items()}
 
-    def poll(self, api: IfoodAPI) -> IfoodPollingResult:
+    def poll(self, api: IfoodAPI, *, signal_presence: bool = False) -> IfoodPollingResult:
         """Run one bounded polling cycle. Scheduling and backoff belong to the caller."""
         if not self._active_merchants:
             return IfoodPollingResult()
 
-        batch = api.poll_events([UUID(merchant_id) for merchant_id in self._active_merchants])
+        merchant_ids = [UUID(merchant_id) for merchant_id in self._active_merchants]
+        if signal_presence and len(merchant_ids) != 1:
+            raise ValueError("Sinalizar presença requer exatamente uma loja autorizada.")
+        batch = api.poll_events(merchant_ids, signal_presence=True) if signal_presence else api.poll_events(merchant_ids)
         tenants: dict[int, list[IfoodOrderEvent]] = defaultdict(list)
         rejected = 0
         for payload in batch:

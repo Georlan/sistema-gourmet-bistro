@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { clientAllowed, authorizedClients } from './clients.mjs';
 import { grantProperties, lifetime, renewalLifetime } from './lifetime.mjs';
+import { authorizedOperators, operatorAllowed, operatorProfile } from './operators.mjs';
 
 test('explicit clients preserve exact redirect and never authorize a fetched client implicitly', () => {
   const env = { MCP_CLIENTS_JSON: JSON.stringify({ one: ['https://one.example/callback'], two: ['https://two.example/callback'] }) };
@@ -31,4 +32,31 @@ test('finite idle renewal never moves the absolute authorization deadline', () =
   } finally { Date.now = originalNow; }
   assert.throws(() => lifetime({ GRANT_MAX_TTL_SECONDS: 'Infinity' }));
   assert.throws(() => lifetime({ GRANT_IDLE_TTL_SECONDS: '7200' }));
+});
+
+test('multi-operator registry validates immutable IDs, roles, scopes, and tenant bounds', () => {
+  const legacyEnv = { GITHUB_OPERATOR_ID: '129700145' };
+  assert.deepEqual(operatorProfile(legacyEnv, '129700145'), {
+    role: 'founder',
+    scopes: ['mcp:ops:read'],
+    allowedTenants: '*',
+  });
+  assert.equal(operatorAllowed(legacyEnv, '999'), false);
+
+  const multiEnv = {
+    GITHUB_OPERATORS_JSON: JSON.stringify({
+      '129700145': { role: 'founder', scopes: ['mcp:ops:read'], allowed_tenants: '*' },
+      '777': { role: 'support', scopes: ['mcp:ops:read'], allowed_tenants: [3, 12] },
+    }),
+  };
+  assert.equal(operatorAllowed(multiEnv, '777', 'mcp:ops:read'), true);
+  assert.deepEqual(operatorProfile(multiEnv, '777'), {
+    role: 'support',
+    scopes: ['mcp:ops:read'],
+    allowedTenants: [3, 12],
+  });
+  assert.equal(operatorAllowed(multiEnv, '777', 'mcp:ops:write'), false);
+  assert.equal(operatorAllowed(multiEnv, '__proto__'), false);
+  assert.throws(() => authorizedOperators({ GITHUB_OPERATORS_JSON: '{"1":{"role":"root"}}' }));
+  assert.throws(() => authorizedOperators({ GITHUB_OPERATORS_JSON: '{"1":{"role":"support","allowed_tenants":[0]}}' }));
 });

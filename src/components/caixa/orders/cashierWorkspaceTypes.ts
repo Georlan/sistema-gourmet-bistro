@@ -10,6 +10,7 @@ export interface DeliveryOrderView {
   total: number;
   subtotal?: number;
   deliveryFee?: number;
+  prepaidPlatformFee?: number;
   discountAmount?: number;
   amountPaid?: number;
   amountDue?: number;
@@ -18,6 +19,9 @@ export interface DeliveryOrderView {
   partner?: 'ifood' | '99food' | 'keeta';
   sourceChannel?: string;
   deliveredBy?: 'marketplace' | 'merchant' | 'pickup';
+  pendingExternalConfirm?: boolean;
+  hasSyncDivergence?: boolean;
+  outboundStatus?: string | null;
   origemOperacional: 'smartpos' | 'cardapio' | 'caixa' | 'garcom' | 'desconhecida';
   isQuickSale: boolean;
   quantidadeItens: number;
@@ -29,6 +33,7 @@ export interface DeliveryOrderView {
   confirmedPaymentMethod?: string | null;
   onlinePaymentStatus?: string | null;
   scheduledFor?: string | null;
+  ifoodPreparationStartsAt?: string | null;
   changeFor?: number | null;
   motoboyId?: number | null;
   criadoEm: string;

@@ -16,6 +16,9 @@ import android.util.Log
 import br.com.koma.print.core.AgentRevokedException
 import br.com.koma.print.core.AndroidPrintWorker
 import br.com.koma.print.core.AndroidPrintWakeup
+import br.com.koma.print.core.BluetoothPrinterDevice
+import br.com.koma.print.core.BluetoothSppTransport
+import br.com.koma.print.core.SppTransmissionResult
 import br.com.koma.print.core.androidPrintClaimIntervalMs
 import br.com.koma.print.core.FilePrintJournal
 import br.com.koma.print.core.JdkPrintAgentHttpTransport
@@ -58,8 +61,13 @@ class KomaPrintForegroundService : Service() {
             return START_NOT_STICKY
         }
 
+        val config = store.load()
+        if (!config.isConfigured || (intent == null && !config.autoStartEnabled)) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         try {
-            promoteToForeground("KÔMA Print • monitorando pedidos")
+            promoteToForeground("Iniciando KÔMA Print…")
         } catch (err: RuntimeException) {
             store.setAutoStartEnabled(false)
             store.updateLastStatus("Permissão do Android não permite ativar impressão. Abra o app.")
@@ -89,20 +97,43 @@ class KomaPrintForegroundService : Service() {
         )
         thread.isDaemon = true
         workerThread = thread
+        activeWorker = thread
         thread.start()
     }
 
     private fun stopForegroundLoop() {
         running.set(false)
-        workerThread?.interrupt()
+        workerThread?.let {
+            it.interrupt()
+            if (activeWorker === it) activeWorker = null
+        }
         workerThread = null
     }
 
     private fun runAgentLoop() {
         val store = AgentPreferencesStore(this)
-        val journalPath = filesDir.toPath().resolve("koma_print_journal.properties")
+        val journalPath = filesDir.toPath().resolve(
+            if (BuildConfig.KOMA_PRINT_QA) "koma_print_qa_loopback_journal.properties"
+            else "koma_print_journal.properties",
+        )
         val journal = FilePrintJournal(storageFile = journalPath)
         val btAdapter = AndroidBluetoothSppAdapter(this)
+        val printerTransport: BluetoothSppTransport = if (BuildConfig.KOMA_PRINT_QA) {
+            object : BluetoothSppTransport by btAdapter {
+                override fun sendRawPayload(
+                    device: BluetoothPrinterDevice,
+                    payload: ByteArray,
+                    onWriteStarting: () -> Unit,
+                ) = SppTransmissionResult(
+                    success = false,
+                    definitelyNotSent = true,
+                    errorCode = "qa_print_disabled",
+                    errorMessage = "Envio físico indisponível nesta bancada QA.",
+                )
+            }
+        } else {
+            btAdapter
+        }
 
         var nextHeartbeat = 0L
         var nextClaim = 0L
@@ -146,7 +177,10 @@ class KomaPrintForegroundService : Service() {
                 var errorSleep: Long? = null
                 withCycleWakeLock {
                     try {
-                        val transport = JdkPrintAgentHttpTransport(baseUrl = cfg.backendUrl)
+                        val transport = JdkPrintAgentHttpTransport(
+                            baseUrl = cfg.backendUrl,
+                            followRedirects = !BuildConfig.KOMA_PRINT_QA,
+                        )
                         val apiClient = KomaPrintAgentClient(
                             transport = transport,
                             agentTokenProvider = { cfg.agentToken },
@@ -154,16 +188,15 @@ class KomaPrintForegroundService : Service() {
                         )
                         val worker = AndroidPrintWorker(
                             apiClient = apiClient,
-                            bluetoothTransport = btAdapter,
+                            bluetoothTransport = printerTransport,
                             journal = journal,
-                            restaurantDisplayName = cfg.restaurantName,
                         )
 
                         val outcome = worker.runCycle(
                             preferredPrinterAddress = cfg.preferredPrinterAddress,
                             batchLimit = 5,
                             includeHeartbeat = shouldSendHeartbeat,
-                            claimJobs = shouldClaim,
+                            claimJobs = shouldClaim && !BuildConfig.KOMA_PRINT_QA,
                         )
                         if (shouldSendHeartbeat) {
                             nextHeartbeat = SystemClock.elapsedRealtime() + HEARTBEAT_INTERVAL_MS
@@ -189,7 +222,7 @@ class KomaPrintForegroundService : Service() {
                             outcome.printedAndSentCount > 0 ->
                                 "Enviado(s) ${outcome.printedAndSentCount} pedido(s) para ${cfg.preferredPrinterName}"
                             else ->
-                                "Pronto (${cfg.preferredPrinterName}) • monitorando fila KÔMA"
+                                "Monitorando pedidos. A impressora é acionada quando há trabalho."
                         }
                         updateStatusAndNotification(store, statusText)
 
@@ -333,7 +366,7 @@ class KomaPrintForegroundService : Service() {
         val pendingIntent = PendingIntent.getActivity(this, 0, openIntent, pendingFlags)
 
         return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("KÔMA Print 58mm • Automático")
+            .setContentTitle(applicationInfo.loadLabel(packageManager))
             .setContentText(contentText)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentIntent(pendingIntent)
@@ -345,10 +378,10 @@ class KomaPrintForegroundService : Service() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "KÔMA Print Automático (Bluetooth 58mm)",
+            "Impressão automática",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Mantém a impressora térmica Bluetooth 58mm conectada com o celular bloqueado."
+            description = "Mantém a impressão Bluetooth disponível quando o celular está bloqueado."
             setShowBadge(false)
         }
         nm.createNotificationChannel(channel)
@@ -356,6 +389,12 @@ class KomaPrintForegroundService : Service() {
 
     companion object {
         private const val TAG = "KomaPrintService"
+
+        @Volatile
+        private var activeWorker: Thread? = null
+
+        fun isWorkerRunning(): Boolean = activeWorker?.isAlive == true
+
         const val ACTION_START = "br.com.koma.print.app.action.START"
         const val ACTION_STOP = "br.com.koma.print.app.action.STOP"
         private const val CHANNEL_ID = "koma_print_foreground_channel"

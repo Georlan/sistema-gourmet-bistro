@@ -47,6 +47,7 @@ export function DirectPixPendingPanel({apiBaseUrl,authHeaders,onRefreshOrders}:P
   const [notReceived,setNotReceived]=useState(false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
+  const [resolvedMessage,setResolvedMessage]=useState('');
   const refreshPendingRef=useRef<(()=>void)|null>(null);
 
   useEffect(()=>{
@@ -92,12 +93,12 @@ export function DirectPixPendingPanel({apiBaseUrl,authHeaders,onRefreshOrders}:P
   },[load]);
 
   const select=(row:Pending)=>{
-    setSelected(row);setChecked(false);setNotReceived(false);setError('');
+    setSelected(row);setChecked(false);setNotReceived(false);setError('');setResolvedMessage('');
   };
 
   async function resolve(action:Resolution) {
     if(!selected||busy)return;
-    setBusy(true);setError('');
+    setBusy(true);setError('');setResolvedMessage('');
     try {
       const body=action==='confirm'
         ? {received_amount:selected.amount,bank_reference:null,checked_bank_statement:checked}
@@ -111,6 +112,7 @@ export function DirectPixPendingPanel({apiBaseUrl,authHeaders,onRefreshOrders}:P
       if(action==='release-unpaid'){
         setSelected(current=>current?{...current,released_unpaid:true}:null);
       } else {
+        if(action==='confirm') setResolvedMessage('Pix confirmado. O pedido segue no Kanban até ser fechado.');
         setSelected(null);setChecked(false);setNotReceived(false);
       }
       refreshPendingRef.current?.();onRefreshOrders();
@@ -120,7 +122,7 @@ export function DirectPixPendingPanel({apiBaseUrl,authHeaders,onRefreshOrders}:P
 
   if(!rows.length&&!selected&&!open)return null;
   return <>
-    <button ref={triggerRef} type="button" className="orders-new-orders orders-pix-conference" aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpen(true)}>
+    <button ref={triggerRef} type="button" className="orders-new-orders orders-pix-conference" aria-haspopup="dialog" aria-expanded={open} onClick={()=>{setResolvedMessage('');setOpen(true);}}>
       <QrCode size={14} aria-hidden="true"/><span>Conferir Pix</span><span className="orders-new-orders__count">{rows.length}</span>
     </button>
     {createPortal(<dialog ref={dialogRef} aria-labelledby="pix-conference-title"
@@ -131,10 +133,11 @@ export function DirectPixPendingPanel({apiBaseUrl,authHeaders,onRefreshOrders}:P
       <section className="pix-conference__panel">
         <header className="pix-conference__header">
           <div><h2 id="pix-conference-title">Pix manual <span className="pix-conference__count">{rows.length}</span></h2>
-            <p>Confira os recebimentos na conta bancária.</p></div>
+            <p>Você pode confirmar o recebimento no banco ou aceitar o pedido com o Pix pendente.</p></div>
           <button type="button" autoFocus disabled={busy} aria-label="Fechar conferência Pix" className="pix-conference__close" onClick={()=>setOpen(false)}><X size={20}/></button>
         </header>
         <div className="pix-conference__body">
+          {resolvedMessage&&<p role="status" className="pix-conference__notice">{resolvedMessage}</p>}
           {!rows.length&&<p className="pix-conference__empty">Nenhum Pix pendente.</p>}
           {rows.length>1&&!selected&&<p className="pix-conference__hint">Selecione um pedido para conferir o Pix.</p>}
           <div className="pix-conference__list">{rows.map(row=>{
@@ -168,9 +171,9 @@ export function DirectPixPendingPanel({apiBaseUrl,authHeaders,onRefreshOrders}:P
               ? <p className="pix-conference__notice">Pedido liberado para preparo. Pix ainda pendente.</p>
               : <div className="pix-conference__release">
                   <button type="button" disabled={busy} onClick={()=>void resolve('release-unpaid')} className="pix-conference__secondary">
-                    Liberar preparo · conferir depois
+                    Aceitar sem confirmar Pix
                   </button>
-                  <p className="pix-conference__help">Entra no Kanban. O Pix continua pendente.</p>
+                  <p className="pix-conference__help">O pedido vai para o preparo no Kanban. O Pix continua pendente.</p>
                 </div>}
             <details className="pix-conference__cancel">
               <summary className="pix-conference__summary">Cancelar pedido</summary>

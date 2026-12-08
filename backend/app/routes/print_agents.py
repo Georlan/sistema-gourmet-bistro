@@ -36,6 +36,11 @@ from ..application.printing.diagnostics import (
     RETIRED_TEST_PRINT_SOURCE_TYPES,
     TARGETED_TEST_PRINT_SOURCE_TYPES,
 )
+from ..application.printing.failure_lifecycle import (
+    PRINT_JOB_MAX_UNRESOLVED_AGE_SECONDS,
+    actionable_print_failure,
+    print_retry_cutoff,
+)
 from ..application.printing.paper_profile import supported_explicit_endpoint_paper_width
 from ..database import (
     SessionLocal,
@@ -389,10 +394,6 @@ PRINT_JOB_TOMBSTONE_LIMIT = _positive_int_env(
     "KOMA_PRINT_DEDUP_MAX_TOMBSTONES",
     1000,
 )
-PRINT_JOB_MAX_UNRESOLVED_AGE_SECONDS = _positive_int_env(
-    "KOMA_PRINT_MAX_UNRESOLVED_AGE_SECONDS",
-    6 * 60 * 60,
-)
 PRINT_HISTORY_TIMEZONE = OPERATIONAL_TIMEZONE
 
 ORDER_REFERENCE_PATTERNS = (
@@ -497,11 +498,11 @@ def _run_print_history_maintenance(
     now: datetime.datetime,
 ) -> None:
     """
-    Mantém somente os 20 cupons recentes do dia com conteúdo reimprimível.
+    Mantém os 20 cupons recentes do dia e falhas ainda recuperáveis.
 
-    Registros mais antigos viram tombstones leves para preservar a chave de
-    idempotência. Tombstones terminais expiram depois do período técnico
-    configurado; pedidos ainda pendentes nunca são removidos ou compactados.
+    Registros antigos viram tombstones leves para preservar a chave de
+    idempotência e o erro de falhas. O prazo técnico dos tombstones é
+    independente da janela operacional. Não compacta trabalhos ativos.
     """
     tenant_token = current_restaurante_id.set(restaurante_id)
     db = SessionLocal(restaurante_id=restaurante_id)
@@ -527,6 +528,8 @@ def _run_print_history_maintenance(
             PrintJob.restaurante_id == restaurante_id,
             PrintJob.status.in_(TERMINAL_JOB_STATUSES),
             PrintJob.payload_text != "",
+            or_(PrintJob.status != "failed", PrintJob.created_at < print_retry_cutoff(now),
+                PrintJob.created_at.is_(None)),
         )
         if keep_ids:
             compact_query = compact_query.filter(
@@ -535,7 +538,7 @@ def _run_print_history_maintenance(
         compacted = compact_query.update(
             {
                 "payload_text": "",
-                "last_error": None,
+                "last_error": case((PrintJob.status == "failed", PrintJob.last_error), else_=None),
             },
             synchronize_session=False,
         )
@@ -1858,6 +1861,7 @@ def get_print_monitor(
     delay_cutoff = now - datetime.timedelta(
         seconds=PRINT_DELAY_THRESHOLD_SECONDS
     )
+    retry_cutoff = print_retry_cutoff(now)
 
     agents = (
         db.query(PrintAgentToken)
@@ -1907,16 +1911,22 @@ def get_print_monitor(
             if oldest_unresolved is None or created_utc < oldest_unresolved:
                 oldest_unresolved = created_utc
 
-    failed_today = (
-        db.query(func.count(PrintJob.id))
+    actionable_failure = actionable_print_failure(retry_cutoff)
+    failed_on_history_day = and_(
+        PrintJob.created_at >= day_start,
+        PrintJob.created_at < day_end,
+    )
+    active_failures, failed_today = (
+        db.query(
+            func.count(case((actionable_failure, PrintJob.id))),
+            func.count(case((failed_on_history_day, PrintJob.id))),
+        )
         .filter(
             PrintJob.restaurante_id == rest_id,
             PrintJob.status == "failed",
-            PrintJob.created_at >= day_start,
-            PrintJob.created_at < day_end,
+            or_(actionable_failure, failed_on_history_day),
         )
-        .scalar()
-        or 0
+        .one()
     )
 
     history_jobs = (
@@ -1949,11 +1959,16 @@ def get_print_monitor(
         db.query(PrintJob)
         .filter(
             PrintJob.restaurante_id == rest_id,
-            PrintJob.status.in_(
-                (*UNRESOLVED_JOB_STATUSES, "failed")
+            or_(
+                PrintJob.status.in_(UNRESOLVED_JOB_STATUSES),
+                actionable_failure,
             ),
         )
-        .order_by(PrintJob.created_at.asc(), PrintJob.id.asc())
+        .order_by(
+            case((PrintJob.status == "failed", 1), else_=0),
+            PrintJob.created_at.asc(),
+            PrintJob.id.asc(),
+        )
         .limit(PRINT_QUEUE_VISIBLE_LIMIT)
         .all()
     )
@@ -2070,6 +2085,7 @@ def get_print_monitor(
         accepted_by_spooler = job.status == "printed"
         reference = _print_job_reference(job)
         origin = _print_job_origin(job)
+        recovery_window_open = created_at is not None and created_at >= retry_cutoff
 
         return {
                 "id": job.id,
@@ -2086,6 +2102,8 @@ def get_print_monitor(
                 "display_status": (
                     "spooler_accepted"
                     if accepted_by_spooler
+                    else "failed_archived"
+                    if job.status == "failed" and (not recovery_window_open or not job.payload_text)
                     else "expired"
                     if (
                         job.status == "cancelled"
@@ -2110,10 +2128,12 @@ def get_print_monitor(
                 "can_reprint": (
                     job.status in {"printed", "spooler_accepted", "failed", "cancelled"}
                     and bool(job.payload_text)
+                    and (job.status != "failed" or recovery_window_open)
                     and job.source_type not in TARGETED_TEST_PRINT_SOURCE_TYPES
                 ),
                 "can_retry": (
                     job.status == "failed"
+                    and recovery_window_open
                     and bool(job.payload_text)
                     and job.source_type not in RETIRED_TEST_PRINT_SOURCE_TYPES
                     and (job.source_type not in TARGETED_TEST_PRINT_SOURCE_TYPES
@@ -2152,6 +2172,7 @@ def get_print_monitor(
         "command_timeout_seconds": AGENT_COMMAND_TIMEOUT_SECONDS,
         "delay_threshold_seconds": PRINT_DELAY_THRESHOLD_SECONDS,
         "max_unresolved_age_seconds": PRINT_JOB_MAX_UNRESOLVED_AGE_SECONDS,
+        "failed_retry_window_seconds": PRINT_JOB_MAX_UNRESOLVED_AGE_SECONDS,
         "expired_jobs": expired_jobs,
         "physical_completion_tracking": False,
         "agents": agent_payload,
@@ -2180,7 +2201,8 @@ def get_print_monitor(
             "pending": status_counts.get("pending", 0),
             "claimed": status_counts.get("claimed", 0),
             "printing": status_counts.get("printing", 0),
-            "failed": failed_today,
+            "failed": active_failures,
+            "failed_today": failed_today,
             "delayed": delayed_count,
             "oldest_unresolved_seconds": _age_seconds(
                 oldest_unresolved,
@@ -2783,8 +2805,8 @@ def replace_destination_routes(
         or_(
             PrintJob.status.in_(UNRESOLVED_JOB_STATUSES),
             and_(
-                PrintJob.status == "failed", PrintJob.printer_endpoint_id.is_not(None),
-                PrintJob.claimed_at.is_not(None),
+                actionable_print_failure(print_retry_cutoff(datetime.datetime.now(datetime.timezone.utc))),
+                PrintJob.printer_endpoint_id.is_not(None), PrintJob.claimed_at.is_not(None),
             ),
         ),
     ).first()
@@ -3114,8 +3136,8 @@ def transfer_primary_agent(
         or_(
             PrintJob.status.in_(UNRESOLVED_JOB_STATUSES),
             and_(
-                PrintJob.status == "failed", PrintJob.printer_endpoint_id.is_not(None),
-                PrintJob.claimed_at.is_not(None),
+                actionable_print_failure(print_retry_cutoff(now)),
+                PrintJob.printer_endpoint_id.is_not(None), PrintJob.claimed_at.is_not(None),
             ),
         ),
     ).first()
@@ -4174,10 +4196,11 @@ def fail_job(
             detail="Operação negada: o job pertence a outro agente"
         )
 
-    # Uma falha atrasada não pode reabrir um sucesso já confirmado.
-    if job.status == "printed":
+    # Um callback atrasado/repetido nunca reabre um terminal nem consome
+    # uma nova tentativa sem nova reserva. Preserve o primeiro diagnóstico.
+    if job.status not in ("claimed", "printing"):
         response = {
-            "status": "printed",
+            "status": job.status,
             "job_id": job.id,
             "attempts": job.attempts,
             "max_attempts": MAX_ATTEMPTS,
@@ -4189,7 +4212,16 @@ def fail_job(
     job.last_error = req.error[:500] if req.error else "Erro desconhecido"
 
 
-    if req.failure_kind == "transport_uncertain" or job.printer_endpoint_id or job.attempts >= MAX_ATTEMPTS:
+    now = datetime.datetime.now(datetime.timezone.utc)
+    created_at = _as_utc(job.created_at)
+    if (
+        req.failure_kind == "transport_uncertain"
+        or created_at is None
+        or created_at < print_retry_cutoff(now)
+        or job.status == "printing"
+        or job.printer_endpoint_id
+        or job.attempts >= MAX_ATTEMPTS
+    ):
         job.status = "failed"
     else:
         # Libera para tentativa futura
@@ -4210,11 +4242,7 @@ def fail_job(
         restaurante_id,
     )
     if response["status"] == "failed":
-        _schedule_print_history_maintenance(
-            background_tasks,
-            restaurante_id,
-            datetime.datetime.now(datetime.timezone.utc),
-        )
+        _schedule_print_history_maintenance(background_tasks, restaurante_id, now)
 
     return response
 
@@ -4243,7 +4271,7 @@ def retry_failed_jobs(
         .filter(
             PrintJob.restaurante_id == rest_id,
             PrintJob.id.in_(unique_ids),
-            PrintJob.status == "failed",
+            actionable_print_failure(print_retry_cutoff(datetime.datetime.now(datetime.timezone.utc))),
             ~PrintJob.source_type.in_(RETIRED_TEST_PRINT_SOURCE_TYPES),
             or_(
                 ~PrintJob.source_type.in_(TARGETED_TEST_PRINT_SOURCE_TYPES),
@@ -4254,7 +4282,6 @@ def retry_failed_jobs(
                 PrintJob.printer_route_agent_id.is_(None),
                 ~PrintJob.printer_route_agent_id.in_(retired_test_agents),
             ),
-            PrintJob.payload_text != "",
         )
         .order_by(PrintJob.id)
         .with_for_update()
@@ -4326,7 +4353,12 @@ def request_reprint(
         timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S%f")
         new_idempotency_key = f"reprint:{original_job.id}:{timestamp}"
 
-    if not original_job.payload_text:
+    created_at = _as_utc(original_job.created_at)
+    if not original_job.payload_text or (
+        original_job.status == "failed" and (
+            created_at is None or created_at < print_retry_cutoff(datetime.datetime.now(datetime.timezone.utc))
+        )
+    ):
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
             detail=(

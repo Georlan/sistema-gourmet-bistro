@@ -188,7 +188,9 @@ test('react initialization and error tracking are configured cleanly in main and
 
   // React initialization in main.tsx
   assert.match(main, /initAnalytics\(\)/);
-  assert.match(main, /<AnalyticsProvider disabled=\{isWhatsAppPrivateRoute\}>/);
+  assert.match(main, /<AnalyticsProvider disabled=\{isPrivateUtilityRoute\}>/);
+  assert.match(main, /const isPrivateUtilityRoute = \[.*ANDROID_PRINT_HANDOFF_PATH/);
+  assert.match(main, /if \(!isPrivateUtilityRoute\) \{\s*initAnalytics\(\)/);
 
   // Error tracking in AppRecoveryBoundary
   assert.match(recovery, /captureAnalyticsException\(error,\s*\{\s*source:\s*['"]AppRecoveryBoundary['"]\s*\}\)/);
