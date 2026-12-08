@@ -179,6 +179,47 @@ type CapabilitySnapshot = {
   effective: Record<string, boolean>;
 };
 
+type BillingSnapshot = {
+  subscription: {
+    status: string;
+    nextDueAt?: { fortalezaDate?: string | null; utc?: string | null } | null;
+    currentPeriodEnd?: { fortalezaDate?: string | null; utc?: string | null } | null;
+    lastPaidAt?: { fortalezaDate?: string | null; utc?: string | null } | null;
+  } | null;
+  invoices?: Array<{
+    id: string;
+    period: string;
+    status: string;
+    totalAmount?: string | null;
+    dueAt?: { fortalezaDate?: string | null; utc?: string | null } | null;
+    paidAt?: { fortalezaDate?: string | null; utc?: string | null } | null;
+  }>;
+};
+
+function formatFortalezaBrDate(value?: string | null): string {
+  if (!value) return "—";
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (match) return `${match[3]}/${match[2]}/${match[1]}`;
+  return formatDate(value);
+}
+
+function billingStatusLabel(status?: string | null): string {
+  if (status === "active") return "Ativa";
+  if (status === "past_due") return "Em atraso";
+  if (status === "trialing") return "Período grátis";
+  if (status === "paused") return "Pausada";
+  if (status === "canceled") return "Cancelada";
+  return status || "Não configurada";
+}
+
+function latestInvoiceStatusLabel(status?: string | null): string {
+  if (status === "paid") return "Fatura quitada";
+  if (status === "open") return "Fatura em aberto";
+  if (status === "refunded") return "Fatura estornada";
+  if (status === "canceled" || status === "void") return "Fatura cancelada";
+  return status || "Sem fatura";
+}
+
 type AccessDetail = {
   totalUsers: number;
   activeUsers: number;
@@ -332,6 +373,8 @@ export function SuperAdminRestaurant360({
   const [incidentsAvailable, setIncidentsAvailable] = useState(false);
   const [capabilities, setCapabilities] = useState<CapabilitySnapshot | null>(null);
   const [capabilitiesAvailable, setCapabilitiesAvailable] = useState(false);
+  const [billingSnapshot, setBillingSnapshot] = useState<BillingSnapshot | null>(null);
+  const [billingAvailable, setBillingAvailable] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -534,6 +577,17 @@ export function SuperAdminRestaurant360({
         }
         return body as CapabilitySnapshot;
       }),
+      canViewBilling
+        ? superAdminFetch("/api/super-admin/billing/restaurants/" + encodeURIComponent(String(tenant.id)) + "/subscription", {
+            signal: controller.signal,
+          }).then(async response => {
+            const body = await response.json();
+            if (!response.ok || !body || typeof body !== "object") {
+              throw new Error(body?.detail || "Assinatura KÔMA indisponível.");
+            }
+            return body as BillingSnapshot;
+          })
+        : Promise.resolve(null),
     ]);
 
     if (request !== mainRequest.current || controller.signal.aborted) return;
@@ -583,11 +637,21 @@ export function SuperAdminRestaurant360({
       nextErrors.push("Recursos: " + superAdminErrorMessage(results[4].reason));
     }
 
+    if (results[5].status === "fulfilled" && results[5].value) {
+      setBillingSnapshot(results[5].value as BillingSnapshot);
+      setBillingAvailable(true);
+    } else if (!canViewBilling || results[5].status === "rejected") {
+      if (!preserveExisting) {
+        setBillingSnapshot(null);
+        setBillingAvailable(false);
+      }
+    }
+
     hasLoadedTenantRef.current = true;
     setErrors(nextErrors);
     setLoading(false);
     setRefreshing(false);
-  }, [tenant.id, loadAnalytics, loadIssues, loadPrintStatus]);
+  }, [tenant.id, canViewBilling, loadAnalytics, loadIssues, loadPrintStatus]);
 
   useEffect(() => {
     mainAbort.current?.abort();
@@ -608,6 +672,8 @@ export function SuperAdminRestaurant360({
     setIncidentsAvailable(false);
     setCapabilities(null);
     setCapabilitiesAvailable(false);
+    setBillingSnapshot(null);
+    setBillingAvailable(false);
     setLinkedIssues([]);
     setPrintStatus(null);
     setAnalytics(null);
@@ -1307,6 +1373,40 @@ export function SuperAdminRestaurant360({
               <p className="mt-1 text-[11px] text-koma-muted">Recebimento dos clientes do restaurante</p>
             </div>
           </div>
+
+          {canViewBilling && (
+            <div
+              className="rounded-xl border border-koma-border bg-koma-card p-4"
+              data-testid="restaurant-360-billing-summary"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-bold uppercase text-koma-muted">Assinatura KÔMA</span>
+                  <strong className="mt-1 block text-base text-koma-foreground">
+                    {loading && !billingSnapshot
+                      ? "Carregando…"
+                      : !billingAvailable
+                        ? "Indisponível"
+                        : `${billingStatusLabel(billingSnapshot?.subscription?.status)} · ${latestInvoiceStatusLabel(billingSnapshot?.invoices?.[0]?.status)}`}
+                  </strong>
+                  <p className="mt-1 text-[11px] text-koma-muted">
+                    {billingSnapshot?.subscription?.nextDueAt?.fortalezaDate
+                      ? `Próximo vencimento: ${formatFortalezaBrDate(billingSnapshot.subscription.nextDueAt.fortalezaDate)}`
+                      : billingSnapshot?.subscription?.currentPeriodEnd?.fortalezaDate
+                        ? `Ciclo vigente até ${formatFortalezaBrDate(billingSnapshot.subscription.currentPeriodEnd.fortalezaDate)}`
+                        : "Cobrança SaaS do restaurante"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSubscriptionManagerOpen(true)}
+                  className="sa-btn-secondary text-xs"
+                >
+                  Gerenciar assinatura
+                </button>
+              </div>
+            </div>
+          )}
 
           <div
             className="rounded-xl border border-zinc-800 bg-koma-card p-4"
