@@ -19,12 +19,20 @@ from ..adapters.orders.ifood_catalog_mapping import (
 from ..adapters.orders.ifood_order_payload import IfoodOrder
 from ..models import (
     Categoria,
+    IfoodInboxEvent,
     MarketplaceCatalogLink,
     MarketplaceCatalogPendingItem,
     MarketplaceMerchantBinding,
     OpcaoModificador,
     Produto,
 )
+
+
+class IfoodCatalogLinkPending(ValueError):
+    """Durable operator follow-up in the explicit iFood test pilot."""
+
+    def __init__(self, path_key: str):
+        super().__init__(path_key)
 
 
 def _utc_now() -> datetime:
@@ -127,10 +135,11 @@ def resolve_order_or_queue_pending(
     order: IfoodOrder,
     restaurant_id: int,
     provider: str = "ifood",
+    mapping: IfoodCatalogMapping | None = None,
 ):
     """Tenta resolver o pedido via resolve_ifood_catalog; se faltar vínculo, registra na fila."""
     merchant_str = str(order.merchant_id)
-    mapping = load_catalog_mapping_for_merchant(
+    mapping = mapping if mapping is not None else load_catalog_mapping_for_merchant(
         db, restaurant_id=restaurant_id, merchant_id=merchant_str, provider=provider,
     )
     try:
@@ -469,6 +478,14 @@ def apply_batch_catalog_links(
     if allow_overwrite:
         resolved_paths.extend(c["external_path_key"] for c in preview["conflicts"])
     if resolved_paths:
+        if provider == "ifood":
+            db.query(IfoodInboxEvent).filter(
+                IfoodInboxEvent.restaurante_id == restaurant_id,
+                IfoodInboxEvent.merchant_id == clean_merchant,
+                IfoodInboxEvent.processing_status == "needs_review",
+                IfoodInboxEvent.last_error.in_([f"IfoodCatalogLinkPending: {path}" for path in resolved_paths]),
+            ).update({"processing_status": "pending", "next_attempt_at": now, "last_error": None},
+                     synchronize_session=False)
         db.query(MarketplaceCatalogPendingItem).filter(
             MarketplaceCatalogPendingItem.restaurante_id == restaurant_id,
             MarketplaceCatalogPendingItem.provider == provider,

@@ -35,7 +35,10 @@ def load_mapping(path: Path, config: IfoodPilotConfig) -> IfoodCatalogMapping:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--catalog", type=Path, required=True)
+    catalog = parser.add_mutually_exclusive_group(required=True)
+    catalog.add_argument("--catalog", type=Path)
+    catalog.add_argument("--catalogo-da-bancada", action="store_true",
+                         help="Usa somente vínculos do banco de uma loja de teste previamente verificada.")
     parser.add_argument("--lock-file", type=Path, required=True,
                         help="Path on the only authorized worker host; share among local invocations.")
     parser.add_argument("--cycles", type=int, default=1, choices=range(1, 61), metavar="1..60")
@@ -44,7 +47,7 @@ def main() -> int:
         cfg = IfoodPilotConfig.from_environment()
         if cfg is None:
             raise IfoodPilotBlocked("pilot_not_enabled")
-        mapping = load_mapping(args.catalog, cfg)
+        mapping = load_mapping(args.catalog, cfg) if args.catalog else None
         validate_postgres_runtime_role()
         with args.lock_file.open("a") as lock_file:
             fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
