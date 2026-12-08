@@ -553,8 +553,16 @@ def preview_authorized_catalog_import(
     existing_items: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
 
+    seen_paths: set[str] = set()
     for raw in items:
         path_key = _normalize_path_key(raw.get("external_path_key", ""))
+        if path_key in seen_paths:
+            conflicts.append({"external_path_key": path_key, "reason": "duplicate_in_batch"})
+            continue
+        seen_paths.add(path_key)
+        if _infer_kind(path_key) != "product":
+            conflicts.append({"external_path_key": path_key, "reason": "modifier_path_requires_manual_link"})
+            continue
         name = " ".join(str(raw.get("name") or "").strip().split())
         price = float(raw.get("price") or 0.0)
         if not name:
@@ -607,6 +615,9 @@ def apply_authorized_catalog_import(
     )
     if preview["conflicts"]:
         raise ValueError("Importação bloqueada: existem conflitos na prévia que exigem decisão manual.")
+
+    if not preview["new"]:
+        return {"created": 0, "skipped_existing": len(preview["existing"]), "conflicts": 0}
 
     clean_merchant = str(merchant_id).strip()
     now = _utc_now()

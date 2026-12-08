@@ -286,6 +286,26 @@ def test_authorized_catalog_import_blocks_unauthorized_and_prevents_duplicates(c
     assert len(r_prev.json()["new"]) == 1
     assert len(r_prev.json()["conflicts"]) == 1
 
+    path = import_items[0]["external_path_key"]
+    bad_batch = [
+        import_items[0],
+        {**import_items[0], "external_path_key": path.upper()},
+        {"external_path_key": f"{path}/{uuid.uuid4()}", "name": "Bacon"},
+        {"external_path_key": f"{path}/{uuid.uuid4()}/{uuid.uuid4()}", "name": "Ponto"},
+    ]
+    bad_payload = {"merchant_id": merchant_a, "items": bad_batch}
+    bad_preview = client.post(
+        "/api/integracoes/canais/ifood/catalogo/importar/previa", json=bad_payload, headers=headers_a,
+    )
+    assert bad_preview.status_code == 200
+    assert [conflict["reason"] for conflict in bad_preview.json()["conflicts"]] == [
+        "duplicate_in_batch", "modifier_path_requires_manual_link", "modifier_path_requires_manual_link",
+    ]
+    rejected = client.post(
+        "/api/integracoes/canais/ifood/catalogo/importar/aplicar", json=bad_payload, headers=headers_a,
+    )
+    assert rejected.status_code == 422
+
     # 4. Importar apenas o item sem conflito e repetir é idempotente (não duplica)
     clean_item = [import_items[0]]
     r_imp1 = client.post(

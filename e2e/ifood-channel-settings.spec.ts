@@ -14,7 +14,7 @@ test('organiza o iFood por tarefa, permite recuperar uma falha e confirma a desc
     internal_methods: [{ id: 'ifood_online', label: 'iFood online', active: true }, { id: 'inativa', label: 'Forma antiga', active: false }],
   };
   await page.route('**/api/integracoes/canais/ifood', route => route.fulfill({ json: data }));
-  await page.route('**/api/integracoes/canais/ifood/catalogo/pendencias', route => {
+  await page.route('**/api/integracoes/canais/ifood/catalogo/pendencias?merchant_id=*', route => {
     pendingQueries++;
     return pendingQueries === 1 ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: { pending_items: [], local_products: [], local_modifiers: [] } });
   });
@@ -58,7 +58,12 @@ test('organiza o iFood por tarefa, permite recuperar uma falha e confirma a desc
   await page.getByRole('button', { name: 'Manter conexão' }).click();
   expect(disconnects).toBe(0);
   await page.getByRole('button', { name: 'Desconectar loja' }).click();
+  const pendingQueriesBeforeDisconnect = pendingQueries;
   await page.getByRole('button', { name: 'Confirmar desconexão' }).click();
   await expect(page.getByText('Não conectado', { exact: true })).toBeVisible();
   expect(disconnects).toBe(1);
+  await nav.getByRole('button', { name: 'Produtos' }).click();
+  await expect(page.getByText(/A fila está disponível apenas para uma loja de teste autorizada/)).toBeVisible();
+  await expect(page.getByText('Nenhum produto ou complemento pendente', { exact: false })).toHaveCount(0);
+  expect(pendingQueries).toBe(pendingQueriesBeforeDisconnect);
 });

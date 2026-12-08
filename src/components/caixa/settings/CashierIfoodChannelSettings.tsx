@@ -61,6 +61,12 @@ interface IfoodSettingsPayload {
   internal_methods: InternalMethodOption[];
 }
 
+function hasTestCatalogQueue(connection: IfoodSettingsPayload['connection'] | undefined): connection is IfoodSettingsPayload['connection'] & { merchant_id: string } {
+  return !!connection?.merchant_id && connection.environment === 'test'
+    && connection.authorization_status === 'authorized'
+    && connection.authorized_modules?.events === true && connection.authorized_modules?.order === true;
+}
+
 const CONNECTION_BADGE: Record<ConnectionState, { label: string; toneClass: string }> = {
   nao_conectado: {
     label: 'Não conectado',
@@ -149,8 +155,16 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       setMerchantName(payload.connection.merchant_name || '');
       setEnvironment(payload.connection.environment || 'test');
 
+      if (!hasTestCatalogQueue(payload.connection)) {
+        setCatalogPending([]);
+        setCatalogProducts([]);
+        setCatalogModifiers([]);
+        setSelectedLocalByPath({});
+        return;
+      }
       try {
-        const catResp = await fetch(`${apiBaseUrl}/api/integracoes/canais/ifood/catalogo/pendencias`, {
+        const merchant = encodeURIComponent(payload.connection.merchant_id);
+        const catResp = await fetch(`${apiBaseUrl}/api/integracoes/canais/ifood/catalogo/pendencias?merchant_id=${merchant}`, {
           headers: authHeaders,
         });
         if (!catResp.ok) throw new Error('Catálogo indisponível');
@@ -309,6 +323,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
   }
 
   const conn = data?.connection;
+  const showTestCatalogQueue = hasTestCatalogQueue(conn);
   const badge = CONNECTION_BADGE[conn?.state || 'nao_conectado'];
   const bucketRows = data?.payment_mappings[activeBucket] || [];
 
@@ -329,7 +344,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
           <button key={id} type="button" aria-pressed={section === id}
             onClick={() => { setSection(id); setConfirmDisconnect(false); setFeedback(null); setError(null); }}
             className={`min-h-11 max-w-full rounded-xl border px-3 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus)] ${section === id ? 'border-transparent bg-[var(--koma-action-bg)] text-[var(--koma-action-text)]' : 'border-koma-border bg-koma-panel text-koma-foreground'}`}>
-            {label}{id === 'catalog' && !catalogError && catalogPending.length > 0 ? ` (${catalogPending.length})` : ''}
+            {label}{id === 'catalog' && showTestCatalogQueue && !catalogError && catalogPending.length > 0 ? ` (${catalogPending.length})` : ''}
           </button>
         ))}
       </nav>
@@ -573,7 +588,11 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
           </div>
         )}
 
-        {catalogError ? (
+        {!showTestCatalogQueue ? (
+          <p className="rounded-xl border border-koma-border bg-koma-surface p-3 text-xs text-koma-muted">
+            A fila está disponível apenas para uma loja de teste autorizada. Ainda não recebe pedidos de produção.
+          </p>
+        ) : catalogError ? (
           <div className="rounded-xl border border-koma-border bg-koma-surface p-3">
             <p role="alert" className="text-sm text-koma-foreground">Não foi possível consultar as pendências.</p>
             <button type="button" disabled={loading} onClick={() => void loadSettings()} className="min-h-11 text-sm font-semibold underline">
