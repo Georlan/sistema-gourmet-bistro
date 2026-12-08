@@ -12,7 +12,7 @@ from sqlalchemy import func
 
 from ..contract_models import ContractAcceptance, RestaurantContractAcceptance
 from ..database import SessionLocal, tenant_session_scope
-from ..legal_config import LEGAL_VERSION
+from ..legal_config import LEGAL_VERSION, get_legal_provider_identity
 from ..models import Cliente, Lancamento, Restaurante, SuperAdminAuditLog
 from ..services.super_admin_rbac import require_super_admin_permission
 
@@ -63,22 +63,72 @@ _SUPPLIERS_DPA: tuple[dict[str, str], ...] = (
     },
 )
 
-_CONTROLS_STATUS: dict[str, list[dict[str, str]]] = {
-    "proven": [
-        {"id": "rls_isolation", "label": "Isolamento multitenant via tenant_session_scope e RLS", "evidence": "Testes sintéticos entre dois restaurantes"},
-        {"id": "immutable_audit", "label": "Auditoria administrativa imutável (SuperAdminAuditLog)", "evidence": "Bloqueio ORM before_update"},
-        {"id": "chat_retention", "label": "Expurgo automático de chat de pedidos (30 dias)", "evidence": "order_chat_retention.py"},
-        {"id": "image_grace", "label": "Retenção de imagens órfãs (7 dias)", "evidence": "product_image_lifecycle.py"},
-        {"id": "contract_snapshots", "label": "Evidência append-only de aceites contratuais (v3.8)", "evidence": "ContractAcceptance + hashes"},
-    ],
-    "pending": [
-        {"id": "asaas_pj", "label": "Conversão Asaas PJ e nova chave Pix empresarial", "evidence": "Em análise cadastral no Asaas"},
-        {"id": "simples_nacional", "label": "Deferimento Simples Nacional (Proc. 13031.566402/2026-02)", "evidence": "Em triagem na RFB"},
-        {"id": "legal_39", "label": "Publicação e ativação coordenada da Legal 3.9", "evidence": "Minuta consolidada em revisão"},
-        {"id": "dpa_archive", "label": "Arquivamento formal de DPAs assinados por fornecedor", "evidence": "Mapeado no ROPA v1"},
-        {"id": "full_subject_erasure", "label": "Fluxo automatizado de eliminação completa por titular consumidor", "evidence": "Atendimento manual auditado no canal oficial"},
-    ],
-}
+def _build_controls_status(
+    *,
+    tenant_count: int,
+    audit_count: int,
+    acceptances_count: int,
+    order_chat_days: int,
+    provider_kind: str,
+    legal_version: str,
+) -> dict[str, list[dict[str, str]]]:
+    proven: list[dict[str, str]] = [
+        {
+            "id": "rls_isolation",
+            "label": "Isolamento multitenant via tenant_session_scope e RLS",
+            "evidence": f"{tenant_count} estabelecimento(s) sob escopo isolado",
+        },
+        {
+            "id": "immutable_audit",
+            "label": "Auditoria administrativa imutável (SuperAdminAuditLog)",
+            "evidence": f"{audit_count} registro(s) auditáveis acumulados",
+        },
+        {
+            "id": "chat_retention",
+            "label": f"Expurgo automático de chat de pedidos ({order_chat_days} dias)",
+            "evidence": "order_chat_retention.py / ORDER_CHAT_RETENTION_DAYS",
+        },
+        {
+            "id": "image_grace",
+            "label": "Retenção de imagens órfãs (7 dias)",
+            "evidence": "product_image_lifecycle.py",
+        },
+        {
+            "id": "contract_snapshots",
+            "label": f"Evidência append-only de aceites contratuais (v{legal_version})",
+            "evidence": f"{acceptances_count} aceite(s) preservados em ContractAcceptance",
+        },
+    ]
+    pending: list[dict[str, str]] = [
+        {
+            "id": "simples_nacional",
+            "label": "Deferimento Simples Nacional (Proc. 13031.566402/2026-02)",
+            "evidence": "Em triagem na RFB (não deferido)",
+        },
+        {
+            "id": "dpa_archive",
+            "label": "Arquivamento formal de DPAs assinados por fornecedor",
+            "evidence": "Mapeado no ROPA v1",
+        },
+        {
+            "id": "full_subject_erasure",
+            "label": "Fluxo automatizado de eliminação completa por titular consumidor",
+            "evidence": "Atendimento manual auditado no canal oficial",
+        },
+    ]
+    if provider_kind == "cnpj":
+        proven.append({
+            "id": "provider_pj",
+            "label": "Prestador empresarial (CNPJ) ativo no runtime",
+            "evidence": f"taxIdKind=cnpj (v{legal_version})",
+        })
+    else:
+        pending.insert(0, {
+            "id": "provider_pj",
+            "label": "Conversão Asaas PJ, nova chave Pix e ativação do prestador CNPJ",
+            "evidence": f"taxIdKind={provider_kind} preservado (v{legal_version})",
+        })
+    return {"proven": proven, "pending": pending}
 
 
 class LgpdSubjectRequestPayload(BaseModel):
@@ -125,6 +175,13 @@ def get_lgpd_overview(
     db = SessionLocal()
     try:
         tenant_count = int(db.query(func.count(Restaurante.id)).scalar() or 0)
+        audit_count = int(db.query(func.count(SuperAdminAuditLog.id)).scalar() or 0)
+        acceptances_count = int(db.query(func.count(ContractAcceptance.id)).scalar() or 0)
+        order_chat_days = int(os.getenv("ORDER_CHAT_RETENTION_DAYS", "30"))
+        try:
+            provider_kind = get_legal_provider_identity().tax_id_kind
+        except RuntimeError:
+            provider_kind = "unconfigured"
         request_rows = (
             db.query(SuperAdminAuditLog)
             .filter(SuperAdminAuditLog.action == "lgpd_subject_request")
@@ -165,11 +222,18 @@ def get_lgpd_overview(
                 "activeTenants": tenant_count,
             },
             "retentionPolicies": {
-                "orderChatDays": int(os.getenv("ORDER_CHAT_RETENTION_DAYS", "30")),
+                "orderChatDays": order_chat_days,
                 "productImageGraceDays": 7,
                 "contractEvidenceYears": 5,
             },
-            "controlsStatus": _CONTROLS_STATUS,
+            "controlsStatus": _build_controls_status(
+                tenant_count=tenant_count,
+                audit_count=audit_count,
+                acceptances_count=acceptances_count,
+                order_chat_days=order_chat_days,
+                provider_kind=provider_kind,
+                legal_version=LEGAL_VERSION,
+            ),
             "suppliersDpa": list(_SUPPLIERS_DPA),
             "recentRequests": [
                 {
