@@ -109,6 +109,8 @@ data class BluetoothPrinterDevice(
     val bluetoothEnabled: Boolean = true,
     val permissionGranted: Boolean = true,
     val profile: PrinterPaperProfile = PrinterPaperProfile.infer(name),
+    // An unfamiliar device may be selected deliberately, never by default.
+    val eligibleForAutomaticSelection: Boolean = true,
 ) {
     val normalizedAddress: String = normalizeMacAddress(address)
     val uri: String = "bluetooth://$normalizedAddress"

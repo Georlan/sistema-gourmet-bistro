@@ -225,6 +225,9 @@ def reject_online_order(
         )
         if current_order is None:
             raise HTTPException(status_code=404, detail="Pedido não encontrado.")
+        from ..services.ifood_cancellation import order_reference
+        if order_reference(db, rid, comanda_id):
+            raise HTTPException(409, "Solicite o cancelamento com um motivo autorizado pelo iFood.")
         current_status = normalize_to_order_status(current_order.delivery_status)
         if current_status != OrderStatus.PENDING:
             raise HTTPException(

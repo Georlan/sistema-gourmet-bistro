@@ -1,6 +1,7 @@
 package br.com.koma.print.app
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Base64
 import java.security.SecureRandom
 import java.util.UUID
@@ -17,16 +18,36 @@ data class AgentLocalConfig(
     val lastStatusSummary: String,
     val lastBackendContactEpochMs: Long,
 ) {
-    val isConfigured: Boolean
+    val hasSavedBinding: Boolean
         get() = backendUrl.isNotBlank() && agentId.isNotBlank() && agentToken.isNotBlank() &&
             restauranteId > 0
+
+    val isConfigured: Boolean
+        get() = hasSavedBinding && printBackendAllowed(backendUrl)
 }
+
+internal const val QA_PRINT_BACKEND = "http://127.0.0.1:4286"
+
+internal fun printBackendAllowed(origin: String): Boolean =
+    !BuildConfig.KOMA_PRINT_QA || origin.trim().trimEnd('/') == QA_PRINT_BACKEND
 
 class AgentPreferencesStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    fun observe(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun removeObserver(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun isServiceStatusKey(key: String?): Boolean = key == KEY_LAST_STATUS || key == KEY_AUTO_START
+
     fun load(): AgentLocalConfig = AgentLocalConfig(
-        backendUrl = prefs.getString(KEY_BACKEND_URL, DEFAULT_BACKEND_URL).orEmpty().ifBlank { DEFAULT_BACKEND_URL },
+        backendUrl = prefs.getString(KEY_BACKEND_URL, null).orEmpty().ifBlank {
+            if (BuildConfig.KOMA_PRINT_QA) QA_PRINT_BACKEND else DEFAULT_BACKEND_URL
+        },
         agentId = prefs.getString(KEY_AGENT_ID, "").orEmpty(),
         agentToken = prefs.getString(KEY_AGENT_TOKEN, "").orEmpty(),
         restauranteId = prefs.getInt(KEY_RESTAURANTE_ID, 0),

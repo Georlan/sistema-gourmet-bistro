@@ -25,6 +25,7 @@ const TenantSuspensionBoundary = React.lazy(
 import { SupportCodeNotice } from "./components/app/SupportCodeNotice";
 import { installSupportCodeObserver } from "./utils/supportCode";
 import { AnalyticsProvider, initAnalytics } from "./analytics";
+import { ANDROID_PRINT_HANDOFF_PATH } from "./components/printing/androidPrintLinks";
 import { canonicalOperationalQuery } from "./utils/operationalCallbackParams";
 import { capturePendingDeepLink, isContextualSupportPath, parseDeepLinkGoSyntax, parseSupportPath } from "./utils/deepLinkStorage";
 
@@ -65,7 +66,7 @@ function isPublicCommercialRoute(): boolean {
 
 function isOperationalUtilityRoute(): boolean {
   const pathname = window.location.pathname;
-  return (pathname === "/whatsapp/avisos" || pathname === "/w/a" || pathname === "/w/c")
+  return pathname === ANDROID_PRINT_HANDOFF_PATH || (pathname === "/whatsapp/avisos" || pathname === "/w/a" || pathname === "/w/c")
     || pathname === "/recuperar-senha"
     || pathname === "/confirmar-cadastro"
     || pathname.startsWith("/ferramentas/simulador-impressao")
@@ -149,7 +150,8 @@ function bypassTenantSuspensionBoundary(): boolean {
   const pathname = window.location.pathname;
   const resolved = resolveKomaHost();
 
-  return pathname === "/w/a"
+  return pathname === ANDROID_PRINT_HANDOFF_PATH
+    || pathname === "/w/a"
     || pathname === "/w/c"
     || pathname === "/whatsapp/avisos"
     || pathname === "/recuperar-senha"
@@ -211,8 +213,8 @@ if ("serviceWorker" in navigator) {
   }, { once: true });
 }
 
-const isWhatsAppPrivateRoute = ["/whatsapp/avisos", "/w/a", "/w/c"].includes(window.location.pathname);
-if (!isWhatsAppPrivateRoute) {
+const isPrivateUtilityRoute = ["/whatsapp/avisos", "/w/a", "/w/c", ANDROID_PRINT_HANDOFF_PATH].includes(window.location.pathname);
+if (!isPrivateUtilityRoute) {
   initAnalytics();
 }
 
@@ -298,7 +300,9 @@ if (isPublicMenuEntry) {
 }
 
 const RootApp = React.lazy(
-  pathname === "/w/c"
+  pathname === ANDROID_PRINT_HANDOFF_PATH
+    ? () => import("./components/printing/AndroidPrintHandoffPage")
+    : pathname === "/w/c"
     ? () => import("./cardapio/WhatsAppConsentPage")
     : (pathname === "/whatsapp/avisos" || pathname === "/w/a" || pathname === "/w/c")
     ? () => import("./cardapio/WhatsAppOptOutPage")
@@ -371,7 +375,7 @@ async function mountApplication() {
   );
   ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <AnalyticsProvider disabled={isWhatsAppPrivateRoute}>
+    <AnalyticsProvider disabled={isPrivateUtilityRoute}>
       <AppRecoveryBoundary>
         {bypassTenantSuspensionBoundary() ? (
           appTree

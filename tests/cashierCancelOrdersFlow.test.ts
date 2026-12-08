@@ -196,6 +196,7 @@ test('pedidos digitais de Delivery e Retirada são classificados como digital me
 
 test('CashierCancelConsumptionDialog exibe mensagens canônicas para escopos order, table e digital', () => {
   const orderMarkup = renderToStaticMarkup(createElement(CashierCancelConsumptionDialog, {
+    apiBaseUrl: "/api", authorization: "Bearer fixture",
     cancelConsumptionTarget: {
       scope: 'order',
       mesaId: 1,
@@ -216,6 +217,7 @@ test('CashierCancelConsumptionDialog exibe mensagens canônicas para escopos ord
   assert.match(orderMarkup, /R\$\s*89,70/);
 
   const tableMarkup = renderToStaticMarkup(createElement(CashierCancelConsumptionDialog, {
+    apiBaseUrl: "/api", authorization: "Bearer fixture",
     cancelConsumptionTarget: {
       scope: 'table',
       mesaId: 1,
@@ -234,6 +236,7 @@ test('CashierCancelConsumptionDialog exibe mensagens canônicas para escopos ord
   assert.match(tableMarkup, /Todos os pedidos da mesa serão cancelados/);
 
   const digitalMarkup = renderToStaticMarkup(createElement(CashierCancelConsumptionDialog, {
+    apiBaseUrl: "/api", authorization: "Bearer fixture",
     cancelConsumptionTarget: {
       scope: 'digital',
       intent: 'cancel',
@@ -254,6 +257,7 @@ test('CashierCancelConsumptionDialog exibe mensagens canônicas para escopos ord
   assert.match(digitalMarkup, /O pedido sairá da operação ativa\./);
 
   const rejectMarkup = renderToStaticMarkup(createElement(CashierCancelConsumptionDialog, {
+    apiBaseUrl: "/api", authorization: "Bearer fixture",
     cancelConsumptionTarget: {
       scope: 'digital',
       intent: 'reject',

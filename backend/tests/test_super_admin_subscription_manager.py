@@ -34,6 +34,7 @@ from app.services.saas_subscription_admin import (
     preview_or_apply_subscription_config,
     transition_subscription_lifecycle,
 )
+from app.signup_models import SignupNotification
 from app.super_admin_finance_models import FinanceBase
 
 API_KEY = "$aact_hmlg_test_sub_mgr_123456"
@@ -146,6 +147,11 @@ class FakeAsaasAdminBackend:
 def _cleanup_all():
     with SessionLocal() as db:
         for tid in TENANT_IDS:
+            db.query(SignupNotification).filter(
+                (SignupNotification.id.like(f"contract-offer-{tid}:%"))
+                | (SignupNotification.id.like(f"contract-offer-{tid}-%"))
+            ).delete(synchronize_session=False)
+            db.commit()
             with tenant_session_scope(db, tid):
                 db.query(SuperAdminAuditLog).filter_by(restaurante_id=tid).delete()
                 db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tid).delete()
@@ -161,6 +167,7 @@ def _cleanup_all():
 def clean_env_and_db(monkeypatch):
     ContractEvidenceBase.metadata.create_all(bind=engine)
     FinanceBase.metadata.create_all(bind=engine)
+    SignupNotification.__table__.create(bind=engine, checkfirst=True)
     monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
     monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED", "true")
     monkeypatch.setenv("KOMA_SAAS_ASAAS_ENV", "sandbox")
@@ -900,4 +907,62 @@ def test_delinquency_block_control_per_tenant_and_external_day30_payment():
     with SessionLocal() as db:
         with tenant_session_scope(db, tid):
             assert resolve_tenant_entitlement(db, tid).allowed is False
+
+
+def test_apply_subscription_config_on_real_tenant_without_contract_queries_usuario(monkeypatch):
+    """Regressão: aplicar configuração em loja real sem contrato não pode falhar com NameError de Usuario."""
+    tid = TENANT_IDS[0]
+    with SessionLocal() as db:
+        with tenant_session_scope(db, tid):
+            rest = db.query(Restaurante).filter_by(id=tid).one()
+            rest.account_type = "real"
+            user = db.query(Usuario).filter_by(restaurante_id=tid, cargo="admin").one()
+            user.email = "dona.real@komacaseira.com.br"
+            user.senha_hash = "hashed-pwd"
+            db.add(
+                SaaSSubscription(
+                    restaurante_id=tid,
+                    provider="manual_pix",
+                    payment_method_type="pix",
+                    status="active",
+                    billing_cycle="monthly",
+                    billing_due_day=30,
+                    trial_started_at=dt.datetime(2026, 11, 24, 3, 0, tzinfo=dt.timezone.utc),
+                    trial_ends_at=dt.datetime(2026, 12, 1, 3, 0, tzinfo=dt.timezone.utc),
+                    first_charge_eligible_at=dt.datetime(2026, 12, 30, 3, 0, tzinfo=dt.timezone.utc),
+                    current_period_end=dt.datetime(2026, 12, 30, 3, 0, tzinfo=dt.timezone.utc),
+                    grace_days=5,
+                    delinquency_block_enabled=False,
+                )
+            )
+            db.commit()
+
+    app.dependency_overrides[get_current_admin] = lambda: {"user": "founder@koma"}
+    client = TestClient(app)
+    res = client.put(
+        f"/api/super-admin/billing/restaurants/{tid}/subscription",
+        json={
+            "plan": "pocket",
+            "is_founder": True,
+            "provider": "manual_pix",
+            "payment_method_type": "pix",
+            "status": "active",
+            "first_charge_eligible_date": "2026-12-01",
+            "next_due_date": "2026-12-01",
+            "billing_due_day": 30,
+            "grace_days": 15,
+            "delinquency_block_enabled": False,
+            "reason": "Ajuste sem contrato em loja real para regressão Usuario",
+        },
+    )
+    assert res.status_code == 200, res.text
+    detail_sub = res.json()["detail"]["subscription"]
+    assert detail_sub["firstChargeEligibleAt"]["fortalezaDate"] == "2026-12-01"
+    assert detail_sub["nextDueAt"]["fortalezaDate"] == "2026-12-01"
+    assert detail_sub["graceDays"] == 15
+    assert detail_sub["delinquencyBlockEnabled"] is False
+
+    with SessionLocal() as db:
+        notif = db.query(SignupNotification).filter_by(id=f"contract-offer-{tid}:contract-offer:email").one_or_none()
+        assert notif is not None
 

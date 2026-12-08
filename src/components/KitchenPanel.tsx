@@ -13,7 +13,7 @@ export function KitchenPanel({ orders, onFinishPreparation, onFinishPreparationB
   onRefreshOrders?: () => void | Promise<unknown>;
 }) {
   const items = useMemo<KdsKitchenItem[]>(() => orders
-    .filter(order => isKdsKitchenOrderEligible(order.deliveryStatus))
+    .filter(order => isKdsKitchenOrderEligible(order.deliveryStatus, order.ifoodPreparationStartsAt))
     .flatMap(order => order.itens
       .filter(item => item.status === 'preparando' || item.status === 'pronto')
       .map(item => ({

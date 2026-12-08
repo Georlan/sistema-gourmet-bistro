@@ -172,6 +172,10 @@ export function createSeoWorker(securityHeaders = {}, apiBaseUrl = PUBLIC_API_BA
         // Serve the operational shell without redirecting or dropping the
         // destination. The browser still performs all authorization.
         response = await env.ASSETS.fetch(new Request(new URL('/', url.origin), request));
+      } else if (url.pathname === '/conectar-impressora' && (request.method === 'GET' || request.method === 'HEAD')) {
+        // Serve the shell without redirecting; the browser consumes the
+        // temporary fragment without forwarding it to the worker or API.
+        response = await env.ASSETS.fetch(new Request(new URL('/', url.origin), request));
       } else if (landing && (request.method === 'GET' || request.method === 'HEAD')) {
         const assetUrl = new URL('/seo-landing', url.origin);
         response = await env.ASSETS.fetch(new Request(assetUrl, request));
@@ -206,14 +210,15 @@ export function createSeoWorker(securityHeaders = {}, apiBaseUrl = PUBLIC_API_BA
         if (policy) headers.set('Content-Security-Policy', withPublicLandingAnalyticsCsp(policy));
       }
       headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
-      if (url.pathname === '/w/a' || url.pathname === '/whatsapp/avisos') {
+      const privateUtility = ['/w/a', '/whatsapp/avisos', '/conectar-impressora'].includes(url.pathname);
+      if (privateUtility) {
         headers.set('Referrer-Policy', 'no-referrer');
         headers.set('X-Robots-Tag', 'noindex, nofollow');
       }
       // Public legal documents remain accessible, but their generic SPA shell
       // must not compete with the canonical marketing landing in brand search.
       const publicLegalPage = brandHost && /^\/legal(?:\/|$)/.test(url.pathname);
-      if (privateHost || publicLegalPage || (brandHost && LANDING_PATHS.has(url.pathname) && !landing) || response.status === 404) {
+      if (!privateUtility && (privateHost || publicLegalPage || (brandHost && LANDING_PATHS.has(url.pathname) && !landing) || response.status === 404)) {
         headers.set('X-Robots-Tag', 'noindex');
       } else if (landing) {
         headers.set('X-Robots-Tag', 'index, follow, max-image-preview:large');

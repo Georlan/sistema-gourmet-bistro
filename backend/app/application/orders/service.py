@@ -492,6 +492,16 @@ class OrderApplicationService:
 
         # O mínimo depende do preço efetivo da oferta, que pode ser maior ou
         # menor que a soma avulsa. Validar componentes agora e o mínimo depois.
+        if cmd.external_pricing is not None:
+            from ...domain.orders.channel_capabilities import resolve_channel_capabilities
+
+            caps = resolve_channel_capabilities(
+                cmd.external_reference.provider if cmd.external_reference else cmd.channel,
+                delivered_by=cmd.external_pricing.delivered_by,
+            )
+            if not caps.requires_customer_phone_for_delivery:
+                val_context = replace(val_context, require_delivery_phone=False)
+
         validated_input = OrderValidationService.validate(
             replace(val_context, minimum_delivery_subtotal=Decimal("0.00"))
             if (cmd.promotion_id or cmd.external_pricing is not None) else val_context
@@ -825,7 +835,7 @@ class OrderApplicationService:
                     service_fee=quote.service_fee,
                     total=new_total,
                 )
-            if cmd.external_pricing.customer_total is None or quote.total != cmd.external_pricing.customer_total:
+            if cmd.external_pricing.customer_total is None or quote.total + cmd.external_pricing.prepaid_platform_fee != cmd.external_pricing.customer_total:
                 raise OrderValidationError("O total calculado diverge do total informado pelo canal externo.")
 
         if review is not None:
@@ -1092,6 +1102,18 @@ class OrderApplicationService:
             item_modifiers_by_item_id=item_modifiers_by_item_id,
         )
 
+    @staticmethod
+    def _ifood_schedule(db: Session, restaurant_id: int, comanda: Comanda, lancamento: Lancamento | None):
+        # A identidade canônica informa se vale buscar; a referência, com escopo
+        # de tenant, é a fonte de verdade para o horário do marketplace.
+        if lancamento and not str(lancamento.idempotency_key or "").startswith("ext:ifood:"):
+            return None
+        from ...services.ifood_schedule import ifood_schedule_for_check
+
+        return ifood_schedule_for_check(
+            db, restaurant_id, comanda.id, launch_id=lancamento.id if lancamento else None,
+        )
+
     @classmethod
     def accept_order(
         cls,
@@ -1110,6 +1132,12 @@ class OrderApplicationService:
         )
         fulfillment = normalize_to_fulfillment(comanda.tipo)
 
+        schedule = cls._ifood_schedule(db, cmd.restaurant_id, comanda, lancamento)
+        if schedule:
+            schedule.require_transition_time(OrderStatus.PREPARING if cmd.start_preparation else OrderStatus.ACCEPTED)
+        if schedule and cmd.start_preparation and current_status != OrderStatus.ACCEPTED:
+            raise OrderValidationError("Confirme o pedido agendado do iFood antes de iniciar o preparo.")
+
         OrderStateMachine.validate_transition(
             current_status=current_status,
             target_status=OrderStatus.PREPARING if cmd.start_preparation else OrderStatus.ACCEPTED,
@@ -1124,7 +1152,8 @@ class OrderApplicationService:
         target_items = [it for it in comanda.itens if it.lancamento_id == lancamento.id] if lancamento else comanda.itens
         is_qa_order = bool(getattr(comanda, "onboarding_test", False))
         if not is_qa_order:
-            consumir_estoque_dos_itens(db, target_items, liberar_pendente=True)
+            if not schedule or cmd.start_preparation:
+                consumir_estoque_dos_itens(db, target_items, liberar_pendente=True)
             eid = cls._event_identity_kwargs(db, lancamento, comanda)
             event = (
                 OrderPreparing(
@@ -1179,6 +1208,12 @@ class OrderApplicationService:
             lancamento.status if lancamento and lancamento.status else comanda.delivery_status
         )
         fulfillment = normalize_to_fulfillment(comanda.tipo)
+
+        schedule = cls._ifood_schedule(db, cmd.restaurant_id, comanda, lancamento)
+        if schedule:
+            schedule.require_transition_time(OrderStatus.READY)
+        if schedule and current_status != OrderStatus.PREPARING:
+            raise OrderValidationError("Inicie o preparo do pedido agendado no Caixa antes de marcar como pronto.")
 
         OrderStateMachine.validate_transition(
             current_status=current_status,
@@ -1462,11 +1497,24 @@ class OrderApplicationService:
         )
         fulfillment = normalize_to_fulfillment(comanda.tipo)
 
+        schedule = cls._ifood_schedule(db, cmd.restaurant_id, comanda, lancamento)
+        if schedule:
+            schedule.require_transition_time(OrderStatus.DISPATCHED)
+
         OrderStateMachine.validate_transition(
             current_status=current_status,
             target_status=OrderStatus.DISPATCHED,
             fulfillment=fulfillment,
         )
+
+        if cmd.courier_id is not None and not db.info.get("order_outbox_external_origin"):
+            from ...services.courier_order_projection import load_external_order_sources
+
+            ext_info = load_external_order_sources(db, cmd.restaurant_id, [comanda.id]).get(comanda.id)
+            if ext_info and ext_info.get("delivered_by") == "marketplace":
+                raise OrderValidationError(
+                    "Entrega operada pelo parceiro externo não aceita vínculo de entregador local."
+                )
 
         if lancamento and lancamento.status in ("pendente", "producao"):
             lancamento.status = "pronto"
@@ -1537,6 +1585,10 @@ class OrderApplicationService:
             # persistido na Comanda. Isso também preserva comandas legadas cujo
             # lote individual permaneceu em um estado anterior.
             current_status = aggregate_status
+
+        schedule = cls._ifood_schedule(db, cmd.restaurant_id, comanda, lancamento)
+        if schedule:
+            schedule.require_transition_time(OrderStatus.COMPLETED)
 
         OrderStateMachine.validate_transition(
             current_status=current_status,

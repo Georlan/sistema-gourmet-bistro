@@ -3,7 +3,7 @@ import { OrderItemComposition } from '../../shared/OrderItemComposition';
 import { itemCompositionPresentation, itemCompositionSignature, type CompositionSource } from '../../../domain/orderItemComposition';
 import React from 'react';
 import clsx from 'clsx';
-import { X, Check, Trash2, Smartphone } from 'lucide-react';
+import { X, Check, Trash2, Smartphone, Clock, AlertTriangle } from 'lucide-react';
 import type { Table } from '../../../types';
 import type { TableOrderContext as Context } from '../../../domain/tableReadModel';
 import { TableOrderContext } from '../../shared/TableOrderContext';
@@ -59,6 +59,7 @@ export interface KanbanDetailOrder {
   readonly total?: number;
   readonly subtotal?: number;
   readonly deliveryFee?: number;
+  readonly prepaidPlatformFee?: number;
   readonly discountAmount?: number;
   readonly amountPaid?: number;
   readonly amountDue?: number;
@@ -77,6 +78,8 @@ export interface KanbanDetailOrder {
   readonly contextoSalao?: boolean;
   readonly tableContext?: Context;
   readonly courierAssignment?: KanbanCourierAssignment;
+  readonly pendingExternalConfirm?: boolean;
+  readonly hasSyncDivergence?: boolean;
 }
 
 export interface KanbanOrderDetailsProps {
@@ -152,18 +155,19 @@ export function computeOrderPriceBreakdown(
     ? Math.round(Number(order.subtotal) * 100) / 100
     : sumOfItems;
   const total = Math.round(
-    Number(order?.total ?? (itemsSubtotal + Number(order?.deliveryFee || 0) - Number(order?.discountAmount || 0))) * 100,
+    Number(order?.total ?? (itemsSubtotal + Number(order?.deliveryFee || 0) + (order?.prepaidPlatformFee || 0) - Number(order?.discountAmount || 0))) * 100,
   ) / 100;
+  const platformFee = order?.prepaidPlatformFee || 0;
   const explicitFee = Number(order?.deliveryFee || 0);
   const explicitDiscount = Number(order?.discountAmount || 0);
   const inferredDeliveryFee = explicitFee > 0
     ? Math.round(explicitFee * 100) / 100
-    : isDelivery && total > itemsSubtotal + 0.009
-      ? Math.round((total - itemsSubtotal + explicitDiscount) * 100) / 100
+    : isDelivery && total > itemsSubtotal + platformFee + 0.009
+      ? Math.round((total - itemsSubtotal - platformFee + explicitDiscount) * 100) / 100
       : 0;
   const discountAmount = explicitDiscount > 0
     ? Math.round(explicitDiscount * 100) / 100
-    : Math.max(0, Math.round((itemsSubtotal + inferredDeliveryFee - total) * 100) / 100);
+    : Math.max(0, Math.round((itemsSubtotal + inferredDeliveryFee + platformFee - total) * 100) / 100);
 
   return {
     totalUnits: activeItems.length,
@@ -317,6 +321,18 @@ export function KanbanOrderDetails({
               {restaurantConfig?.nome && <span>· {String(restaurantConfig.nome)}</span>}
               <span aria-hidden="true">•</span>
               <strong>{deliveryStatusLabel(selectedKanbanOrder.deliveryStatus, selectedKanbanOrder.modalidade)}</strong>
+              {selectedKanbanOrder.hasSyncDivergence && (
+                <span className="orders-card__chip" data-sync="divergence">
+                  <AlertTriangle size={14} aria-hidden="true" />
+                  <span>Divergência externa</span>
+                </span>
+              )}
+              {!selectedKanbanOrder.hasSyncDivergence && selectedKanbanOrder.pendingExternalConfirm && (
+                <span className="orders-card__chip" data-sync="pending">
+                  <Clock size={14} aria-hidden="true" />
+                  <span>Confirmação externa pendente</span>
+                </span>
+              )}
             </div>
           </div>
           <div className="orders-detail-modal__hero-side">
@@ -411,6 +427,12 @@ export function KanbanOrderDetails({
               <div className="kd-price-breakdown__row is-discount">
                 <span>Desconto</span>
                 <strong>- {formatCurrency(discountAmount)}</strong>
+              </div>
+            )}
+            {!!selectedKanbanOrder.prepaidPlatformFee && (
+              <div className="kd-price-breakdown__row">
+                <span>Taxa de serviço iFood (pré-paga)</span>
+                <strong>{formatCurrency(selectedKanbanOrder.prepaidPlatformFee)}</strong>
               </div>
             )}
             <div className="kd-price-breakdown__row is-total">

@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
+from ..application.printing.failure_lifecycle import actionable_print_failure, print_retry_cutoff
 from ..central_control_models import ManagedDevice, RemoteDeviceCommand
 from ..models import PrintAgentToken, PrintJob
 
@@ -37,12 +38,13 @@ def assert_no_inflight_print_jobs(
     ).populate_existing().with_for_update().one_or_none()
     if locked is None:
         raise RemoteCommandError("print_agent_not_found", "Agente não encontrado neste restaurante.", status_code=404)
+    active_failure = actionable_print_failure(print_retry_cutoff(dt.datetime.now(dt.timezone.utc)))
     in_flight = db.query(PrintJob.id).filter(
         PrintJob.restaurante_id == restaurante_id,
         or_(PrintJob.agent_id == locked.agent_id, PrintJob.printer_route_agent_id == locked.agent_id),
         or_(
             PrintJob.status.in_(("claimed", "printing")),
-            and_(PrintJob.status == "failed", PrintJob.printer_endpoint_id.is_not(None), PrintJob.claimed_at.is_not(None)),
+            and_(active_failure, PrintJob.printer_endpoint_id.is_not(None), PrintJob.claimed_at.is_not(None)),
         ),
     ).first()
     if in_flight:
@@ -152,12 +154,13 @@ def transition_print_agent_replacement(
     if not _agent_printer_state(target, now)["printer_dispatchable"]:
         reject("replacement_printer_unverified", "Conecte e confira a impressora do substituto antes da troca.")
 
+    active_failure = actionable_print_failure(print_retry_cutoff(now))
     assigned = db.query(PrintJob.id).filter(
         PrintJob.restaurante_id == restaurante_id,
         or_(PrintJob.agent_id == previous.agent_id, PrintJob.printer_route_agent_id == previous.agent_id),
         or_(
             PrintJob.status.in_(UNRESOLVED_JOB_STATUSES),
-            and_(PrintJob.status == "failed", PrintJob.printer_endpoint_id.is_not(None), PrintJob.claimed_at.is_not(None)),
+            and_(active_failure, PrintJob.printer_endpoint_id.is_not(None), PrintJob.claimed_at.is_not(None)),
         ),
     ).first()
     if assigned:

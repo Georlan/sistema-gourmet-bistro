@@ -6,7 +6,7 @@ function digest(value) {
   return crypto.subtle.digest('SHA-256', encoder.encode(value));
 }
 
-export async function introspect(request, env, server, isAuthorized = () => true) {
+export async function introspect(request, env, server, isAuthorized = () => true, extraClaims = () => ({})) {
   if (request.method !== 'POST') {
     return new Response(null, { status: 405, headers: { ...noStore, Allow: 'POST' } });
   }
@@ -22,6 +22,7 @@ export async function introspect(request, env, server, isAuthorized = () => true
   const grant = typeof token === 'string' && await server.validateToken(env.RESOURCE, token, env);
   if (!grant || !isAuthorized(grant)) return Response.json({ active: false }, { headers: noStore });
 
+  const additional = extraClaims(grant) || {};
   return Response.json({
     active: true,
     iss: env.ISSUER,
@@ -30,5 +31,6 @@ export async function introspect(request, env, server, isAuthorized = () => true
     client_id: grant.clientId,
     exp: grant.expiresAt,
     scope: grant.scope.join(' '),
+    ...additional,
   }, { headers: noStore });
 }

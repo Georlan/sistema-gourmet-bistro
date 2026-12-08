@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import os
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.pool import QueuePool
@@ -47,19 +47,23 @@ def _db_pool_flow(target_engine: Any) -> dict[str, Any]:
     pool_size = int(metrics.get("pool_size") or 0)
     checked_out = int(metrics.get("checked_out") or 0)
     wait_timeouts_total = int(metrics.get("wait_timeouts_total") or 0)
+    recent_timeouts = int(metrics.get("wait_timeouts_recent_15m", wait_timeouts_total) or 0)
     wait_ms = metrics.get("wait_ms")
     wait_p95 = float(wait_ms.get("p95") or 0.0) if isinstance(wait_ms, dict) else 0.0
 
     degraded = (
-        wait_timeouts_total > 0
+        recent_timeouts > 0
         or (pool_size > 0 and checked_out >= pool_size)
         or wait_p95 >= 500.0
     )
-    return {
+    flow_payload: dict[str, Any] = {
         "status": "degraded" if degraded else "normal",
         "source": "sqlalchemy_queue_pool_telemetry",
         "metrics": metrics,
     }
+    if not degraded and wait_timeouts_total > 0:
+        flow_payload["historical_timeouts_only"] = True
+    return flow_payload
 
 
 def _realtime_websocket_flow(ws_manager: Any, target_engine: Any) -> dict[str, Any]:
@@ -151,7 +155,7 @@ def build_in_memory_system_health(
     else:
         resolved_outbox_worker = outbox_worker
 
-    observed_at = (now or datetime.now(timezone.utc)).isoformat()
+    observed_at = (now or datetime.now(UTC)).isoformat()
     flows = {
         "db_pool": _db_pool_flow(resolved_engine),
         "realtime_websocket": _realtime_websocket_flow(resolved_ws_manager, resolved_engine),

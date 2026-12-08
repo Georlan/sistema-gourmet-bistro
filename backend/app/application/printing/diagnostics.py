@@ -11,4 +11,4 @@ TARGETED_TEST_PRINT_SOURCE_TYPES = (
 def render_compact_print_test() -> str:
     # No synthetic order, branding footer, forced cut, or paper feed. The agent
     # applies the locally configured character set, line width and cut policy.
-    return "KÔMA Print - Teste\n0123456789 ABCDEFGHIJ\n"
+    return "KÔMA Print - Teste\nABC 0123456789\n"

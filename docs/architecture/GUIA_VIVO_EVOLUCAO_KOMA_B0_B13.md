@@ -947,3 +947,7 @@ A [Saída 06](../engineering/homologacao-fisica-etapa-5/SAIDA-06-HOMOLOGACAO-POR
 A [Saída 07](../engineering/homologacao-fisica-etapa-5/SAIDA-07-DEPENDENCIAS-FINAIS.md) confirma WebAPK de QA instalado no Galaxy, sem substituir a instalação operacional. Depois da aprovação do fallback da PWA (HF22), o uso com uma mão no Galaxy (HF15) e a conferência da via térmica de QA (HF20) elevaram a matriz para **17/28 aprovados em bancada**. A virada real, a retomada após bloqueio e as lacunas de equipamentos e telemetria permanecem abertas.
 
 A [Saída 08](../engineering/homologacao-fisica-etapa-5/SAIDA-08-HISTORICO-E-RECURSOS-DISPONIVEIS.md) recupera histórico POS80/G250 e PagBank e consolida instalação do APK oficial em emulador, concorrência dos agentes em PG17 e telemetria local correlacionada. Esses recortes não mudam as **17/28 aprovações de bancada**. App operacional, virada agendada e bloqueio da Etapa 6 preservados.
+
+### Infraestrutura KÔMA MCP V2 (07/12/2026)
+
+Os PRs `#1777`, `#1779`, `#1782`, `#1784` e o fechamento em B0/B1/B13 consolidaram no backend `21` ferramentas MCP READ ONLY zero-PII com envelope padronizado de `veracity`, camada seletiva de conhecimento institucional (`backend/mcp-knowledge-index.json`, Resources e Prompts), auto-observabilidade, coordenação auditada entre agentes e visibilidade na Central 360°. Essa evolução de infraestrutura de diagnóstico não altera as pontuações percentuais da auditoria B0–B13 nem libera o cutover do Worker `koma-mcp-oauth-staging` sem autorização expressa do fundador.

@@ -1,0 +1,156 @@
+{
+  "orderType": "DELIVERY",
+  "orderTiming": "IMMEDIATE",
+  "category": "FOOD",
+  "isTest": true,
+  "salesChannel": "IFOOD",
+  "total": {
+    "additionalFees": 1.0,
+    "subTotal": 21.0,
+    "deliveryFee": 5.0,
+    "benefits": 0,
+    "orderAmount": 27.0
+  },
+  "id": "00000000-0000-0000-0000-000000000001",
+  "displayId": "1001",
+  "merchant": {
+    "id": "00000000-0000-0000-0000-000000000002"
+  },
+  "createdAt": "2026-01-01T12:00:00Z",
+  "items": [
+    {
+      "index": 1,
+      "price": 5.0,
+      "unitPrice": 5.0,
+      "quantity": 1,
+      "optionsPrice": 0,
+      "customizationPrice": 0,
+      "totalPrice": 5.0,
+      "id": "00000000-0000-0000-0000-000000000003",
+      "name": "Item de teste",
+      "uniqueId": "00000000-0000-0000-0000-000000000004"
+    },
+    {
+      "index": 2,
+      "price": 5.0,
+      "unitPrice": 5.0,
+      "quantity": 1,
+      "optionsPrice": 8.0,
+      "customizationPrice": 3.0,
+      "totalPrice": 16.0,
+      "id": "00000000-0000-0000-0000-000000000005",
+      "name": "Item de teste",
+      "uniqueId": "00000000-0000-0000-0000-000000000006",
+      "options": [
+        {
+          "index": 3,
+          "price": 2.0,
+          "unitPrice": 2.0,
+          "quantity": 1,
+          "id": "00000000-0000-0000-0000-000000000007",
+          "name": "Item de teste"
+        },
+        {
+          "index": 4,
+          "price": 2.0,
+          "unitPrice": 2.0,
+          "quantity": 1,
+          "id": "00000000-0000-0000-0000-000000000008",
+          "name": "Item de teste"
+        },
+        {
+          "index": 5,
+          "price": 2.0,
+          "unitPrice": 2.0,
+          "quantity": 1,
+          "id": "00000000-0000-0000-0000-000000000009",
+          "name": "Item de teste"
+        },
+        {
+          "index": 6,
+          "price": 2.0,
+          "unitPrice": 2.0,
+          "quantity": 1,
+          "id": "00000000-0000-0000-0000-00000000000a",
+          "name": "Item de teste",
+          "customizations": [
+            {
+              "price": 1.0,
+              "unitPrice": 1.0,
+              "quantity": 1,
+              "id": "00000000-0000-0000-0000-00000000000b",
+              "name": "Item de teste"
+            },
+            {
+              "price": 1.0,
+              "unitPrice": 1.0,
+              "quantity": 1,
+              "id": "00000000-0000-0000-0000-00000000000c",
+              "name": "Item de teste"
+            },
+            {
+              "price": 1.0,
+              "unitPrice": 1.0,
+              "quantity": 1,
+              "id": "00000000-0000-0000-0000-00000000000d",
+              "name": "Item de teste"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "delivery": {
+    "deliveredBy": "MERCHANT",
+    "mode": "DEFAULT",
+    "deliveryAddress": {
+      "streetName": "Rua Teste",
+      "streetNumber": "1",
+      "neighborhood": "Centro",
+      "city": "Cidade Teste",
+      "state": "CE",
+      "coordinates": {
+        "latitude": 0,
+        "longitude": 0
+      }
+    }
+  },
+  "customer": {
+    "name": "Cliente Teste",
+    "phone": {
+      "number": "11999999999"
+    }
+  },
+  "additionalFees": [
+    {
+      "type": "SMALL_ORDER_FEE_35_PROMOTIONS",
+      "value": 1.0,
+      "liabilities": [
+        {
+          "name": "IFOOD",
+          "percentage": 100.0
+        }
+      ]
+    }
+  ],
+  "payments": {
+    "prepaid": 27.0,
+    "pending": 0,
+    "methods": [
+      {
+        "type": "ONLINE",
+        "method": "CREDIT",
+        "currency": "BRL",
+        "value": 17.0,
+        "prepaid": true
+      },
+      {
+        "type": "ONLINE",
+        "method": "CREDIT",
+        "currency": "BRL",
+        "value": 10.0,
+        "prepaid": true
+      }
+    ]
+  }
+}
