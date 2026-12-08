@@ -19,5 +19,7 @@
 2. Proibida a exportação de dados pessoais para dispositivos particulares ou ferramentas não homologadas. Incidentes devem ser comunicados imediatamente ao canal institucional de privacidade.
 3. No desligamento, todos os acessos são revogados e eventuais cópias locais eliminadas.
 
-## 5. Foro
-Foro da Comarca de **Limoeiro do Norte/CE**.
+## 5. Assinatura Eletrônica (Gov.br) e Foro
+As partes concordam em assinar eletronicamente o presente instrumento por meio da plataforma gratuita **Assinatura Eletrônica Gov.br** (conta Prata ou Ouro, assinatura eletrônica avançada nos termos da Lei nº 14.063/2020), reconhecendo sua plena validade jurídica e força de título executivo entre particulares nos termos do art. 10, § 2º, da Medida Provisória nº 2.200-2/2001.
+
+Fica eleito o foro da Comarca de **Limoeiro do Norte/CE**.
