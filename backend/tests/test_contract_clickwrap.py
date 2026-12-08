@@ -678,3 +678,51 @@ def test_new_signed_contract_never_sends_marketplace_split_to_mercado_pago(
     assert captured[0]["transaction_amount"] == 100.0
     assert "application_fee" not in captured[0]
     assert "marketplace_fee" not in captured[0]
+
+
+def test_cnpj_acceptance_freezes_new_provider_and_preserves_pf_receipt(client_and_session, monkeypatch):
+    from app import legal_config
+
+    client, Session = client_and_session
+    pf = client.post("/api/contracts/accept", json=_payload())
+    assert pf.status_code == 201, pf.text
+    pf_receipt = pf.json()["receipt"]
+    assert pf_receipt["provider"]["taxIdKind"] == "cpf"
+    with Session() as db:
+        old = db.execute(select(ContractAcceptance)).scalar_one()
+        old_ciphertext = old.receipt_snapshot_encrypted
+        db.add(RestaurantContractAcceptance(
+            id=str(uuid.uuid4()), restaurante_id=989, acceptance_id=old.id,
+        ))
+        db.commit()
+
+    monkeypatch.setattr(legal_config, "PJ_APPROVED_LEGAL_BUNDLE", (
+        LEGAL_VERSION, LEGAL_SOURCE_COMMIT, LEGAL_SOURCE_BLOB_SHA,
+    ))
+    for key, value in {
+        "ENABLED": "true", "NAME": "Empresa Exemplo Ltda.", "TAX_ID": "12.ABC.345/01DE-35",
+        "ADDRESS": "Endereço de teste, 10", "LOCATION": "Teste/CE",
+        "IDENTITY_VERSION": "pj-v1", "EFFECTIVE_AT": "2020-01-01T00:00:00-03:00",
+    }.items():
+        monkeypatch.setenv(f"KOMA_LEGAL_PROVIDER_PJ_{key}", value)
+
+    pj = client.post("/api/contracts/accept", json=_payload())
+    assert pj.status_code == 201, pj.text
+    pj_receipt = pj.json()["receipt"]
+    assert pj_receipt["provider"]["taxIdKind"] == "cnpj"
+    assert pj_receipt["provider"]["taxId"] == "12ABC34501DE35"
+    assert pj_receipt["provider"]["name"] == "Empresa Exemplo Ltda."
+    assert pj_receipt["provider"]["identityVersion"] == "pj-v1"
+
+    token = current_restaurante_id.set(989)
+    try:
+        with Session() as db:
+            old = db.execute(select(ContractAcceptance).where(
+                ContractAcceptance.protocol == pf_receipt["protocol"]
+            )).scalar_one()
+            assert old.receipt_snapshot_encrypted == old_ciphertext
+            current = contracts.get_current_contract(db=db, current_user=SimpleNamespace(cargo="admin"))
+            assert current["receipt"] == pf_receipt
+            assert current["acceptedDocuments"] == _documents()
+    finally:
+        current_restaurante_id.reset(token)

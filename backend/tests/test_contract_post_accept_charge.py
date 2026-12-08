@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 from decimal import Decimal
 import uuid
 
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from app.contract_models import ContractAcceptance, ContractInvite, RestaurantContractAcceptance
+from app.crypt import decrypt_field
 from app.database import Base, SessionLocal, engine, tenant_session_scope
 from app.legal_config import LEGAL_SOURCE_BLOB_SHA, LEGAL_SOURCE_COMMIT, LEGAL_VERSION
 from app.main import app
@@ -246,6 +248,19 @@ def _accept_payload(tenant_id: int, *, token: str | None = None) -> dict:
     return payload
 
 
+def _assert_legal_receipt_remains_frozen_after_charge(body):
+    receipt = body["receipt"]
+    assert receipt["provider"]["taxIdKind"] == "cpf"
+    assert receipt["provider"]["taxId"] == VALID_CPF
+    assert receipt["commercial"]["billingAmount"] == "79.90"
+    with SessionLocal() as db:
+        acceptance = db.query(ContractAcceptance).filter_by(protocol=body["protocol"]).one()
+        stored = json.loads(decrypt_field(acceptance.receipt_snapshot_encrypted))
+        for key in ("provider", "commercial", "documents"):
+            assert stored[key] == receipt[key]
+        assert acceptance.terms_hash == receipt["documents"]["terms"]["hash"]
+
+
 def test_self_accept_emits_overdue_charge_immediately_without_blocking(monkeypatch):
     created_calls: list[dict] = []
     _patch_asaas_ok(monkeypatch, created_calls)
@@ -280,6 +295,7 @@ def test_self_accept_emits_overdue_charge_immediately_without_blocking(monkeypat
     assert body["autoCharge"]["action"] == "emitted"
     assert body["autoCharge"]["period"] == "2026-11"
     assert body["autoCharge"]["paymentId"] == "pay_post_1"
+    _assert_legal_receipt_remains_frozen_after_charge(body)
     assert len(created_calls) == 1
     assert Decimal(str(created_calls[0]["value"])) == Decimal("79.90")
 
@@ -348,6 +364,7 @@ def test_invite_accept_emits_overdue_charge_immediately_without_blocking(monkeyp
     assert body["autoCharge"]["action"] == "emitted"
     assert body["autoCharge"]["period"] == "2026-11"
     assert body["autoCharge"]["paymentId"] == "pay_post_1"
+    _assert_legal_receipt_remains_frozen_after_charge(body)
     assert len(created_calls) == 1
 
     with SessionLocal() as db:
@@ -446,6 +463,7 @@ def test_self_accept_succeeds_and_logs_audit_when_post_accept_charge_fails(monke
     assert res.status_code == 201, res.text
     body = res.json()
     assert body["autoCharge"] == {"action": "deferred", "reason": "provider_error"}
+    _assert_legal_receipt_remains_frozen_after_charge(body)
 
     with SessionLocal() as db:
         link = db.query(RestaurantContractAcceptance).filter_by(restaurante_id=TENANT_PROVIDER_FAIL).one()

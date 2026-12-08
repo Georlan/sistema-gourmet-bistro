@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -10,6 +10,7 @@ from sqlalchemy import and_, false, or_, text
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..tax_ids import is_valid_cnpj, is_valid_cpf, normalize_cnpj, normalize_cpf
 from ..subscription import ONLINE_ORDER_COMMISSION_ENABLED
 from ..models import Restaurante
 from ..saas_billing_models import SaaSBillingSetup, SaaSCommercialGrant, SaaSSubscription
@@ -53,6 +54,7 @@ class TenantCommercialTerms:
     marketplace_rate: Decimal
     legal_version: str
     pricing_version: str | None = None
+    provider_tax_id: str | None = field(default=None, repr=False)
 
 
 def _commercial_decimal(value: Any, *, field: str, allow_none: bool = False) -> Decimal | None:
@@ -155,6 +157,15 @@ def tenant_commercial_terms(
     if not protocol or not plan or not billing_cycle or not legal_version:
         raise RuntimeError("Comprovante contratual comercial está incompleto.")
 
+    provider = receipt.get("provider")
+    raw_tax_id = provider.get("taxId") if isinstance(provider, dict) else None
+    provider_tax_id = None
+    if isinstance(raw_tax_id, str):
+        if is_valid_cnpj(raw_tax_id):
+            provider_tax_id = normalize_cnpj(raw_tax_id)
+        elif is_valid_cpf(raw_tax_id):
+            provider_tax_id = normalize_cpf(raw_tax_id)
+
     return TenantCommercialTerms(
         protocol=protocol,
         plan=plan,
@@ -165,6 +176,7 @@ def tenant_commercial_terms(
         marketplace_rate=marketplace_rate,
         legal_version=legal_version,
         pricing_version=str(commercial.get("pricingVersion") or "").strip() or None,
+        provider_tax_id=provider_tax_id,
     )
 
 
