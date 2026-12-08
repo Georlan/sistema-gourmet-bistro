@@ -1,6 +1,8 @@
 """Rotas Asaas para cobrança SaaS KÔMA e recepção autenticada de webhooks."""
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -8,6 +10,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..security import get_current_user
 from ..services.http_limits import read_limited_json
+from ..services.sanitized_ops_notifier import notify_ops_channels
 from ..services.saas_asaas import (
     SAAS_ASAAS_WEBHOOK_PREFIX,
     SAAS_ASAAS_WEBHOOK_SUBPATH,
@@ -23,6 +26,7 @@ from ..services.saas_asaas_billing import (
 
 webhook_router = APIRouter(prefix=SAAS_ASAAS_WEBHOOK_PREFIX, tags=["SaaS Asaas Webhook"])
 subscription_asaas_router = APIRouter(prefix="/api/subscription/asaas", tags=["Assinatura Asaas"])
+logger = logging.getLogger("koma.routes.saas_asaas_webhook")
 
 
 def _administrator(user=Depends(get_current_user)):
@@ -92,14 +96,35 @@ async def asaas_saas_billing_webhook(
     payload = await read_limited_json(request, allow_empty=False)
     token = (asaas_access_token or request.headers.get("asaas-access-token") or "").strip()
     if not default_saas_asaas_service.verify_webhook_token(token):
+        logger.warning("Saas Asaas webhook rejected: invalid access token")
+        notify_ops_channels(
+            event_type="SAAS_WEBHOOK_INVALID_CREDENTIALS",
+            severity="warning",
+            summary="Webhook Asaas SaaS rejeitado por token de autenticação inválido.",
+            details={"path": SAAS_ASAAS_WEBHOOK_SUBPATH, "status_code": 401},
+        )
         raise HTTPException(401, "Token de autenticação do webhook Asaas inválido.")
 
     if not isinstance(payload, dict):
+        logger.warning("Saas Asaas webhook rejected: invalid JSON object")
+        notify_ops_channels(
+            event_type="SAAS_WEBHOOK_REJECTED",
+            severity="warning",
+            summary="Webhook Asaas SaaS rejeitado por payload inválido.",
+            details={"path": SAAS_ASAAS_WEBHOOK_SUBPATH, "status_code": 400},
+        )
         raise HTTPException(400, "Payload de webhook Asaas inválido.")
 
     event_id = str(payload.get("id") or "").strip()
     event_type = str(payload.get("event") or "").strip().upper()
     if not event_id or not event_type:
+        logger.warning("Saas Asaas webhook rejected: incomplete event")
+        notify_ops_channels(
+            event_type="SAAS_WEBHOOK_REJECTED",
+            severity="warning",
+            summary="Webhook Asaas SaaS rejeitado por evento incompleto.",
+            details={"status_code": 400, "has_event_id": bool(event_id), "has_event_type": bool(event_type)},
+        )
         raise HTTPException(400, "Evento Asaas incompleto.")
     if event_type.startswith("SUBSCRIPTION_"):
         sub_obj = payload.get("subscription")

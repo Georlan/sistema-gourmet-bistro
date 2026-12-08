@@ -971,6 +971,15 @@ def _record_post_accept_charge_failure(
     except Exception:
         if db.in_transaction():
             db.rollback()
+    from ..services.sanitized_ops_notifier import notify_ops_channels
+
+    notify_ops_channels(
+        event_type="SAAS_POST_ACCEPT_CHARGE_FAILED",
+        severity="warning",
+        tenant_id=tenant_id,
+        summary="Emissão automática pós-aceite contratual falhou e foi adiada.",
+        details={"actor": actor, "error": str(error_detail or "unknown")[:200]},
+    )
 
 
 def _try_emit_due_charge_after_contract_acceptance(
@@ -990,13 +999,27 @@ def _try_emit_due_charge_after_contract_acceptance(
         return None
 
     from ..services.saas_asaas import default_saas_asaas_service
-    from ..services.saas_asaas_billing import process_auto_billing_for_tenant
+    from ..services.saas_asaas_billing import (
+        is_auto_billing_enabled,
+        is_tenant_in_auto_billing_allowlist,
+        process_auto_billing_for_tenant,
+    )
 
     if not default_saas_asaas_service.is_configured():
         return {"action": "skipped", "reason": "asaas_not_configured"}
+    if not is_auto_billing_enabled():
+        return {"action": "skipped", "reason": "auto_billing_disabled"}
+    if not is_tenant_in_auto_billing_allowlist(tenant_id):
+        return {"action": "skipped", "reason": "tenant_not_in_allowlist"}
 
     try:
-        res = process_auto_billing_for_tenant(db, tenant_id, now=now, dry_run=False)
+        res = process_auto_billing_for_tenant(
+            db,
+            tenant_id,
+            now=now,
+            dry_run=False,
+            respect_auto_billing_gate=True,
+        )
     except Exception as exc:
         _record_post_accept_charge_failure(
             db,

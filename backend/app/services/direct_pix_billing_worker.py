@@ -127,9 +127,18 @@ def reconcile_tenant_invoices(db, tenant, *, now):
     for invoice_id in invoice_ids:
         try:
             reconcile_asaas_invoice_status(db, restaurant_id=tenant, invoice_id=invoice_id)
-        except Exception:
+        except Exception as exc:
             db.rollback()
             logger.warning('Asaas reconciliation deferred tenant=%s invoice=%s', tenant, invoice_id)
+            from .sanitized_ops_notifier import notify_ops_channels
+
+            notify_ops_channels(
+                event_type="SAAS_RECONCILIATION_DEFERRED",
+                severity="warning",
+                tenant_id=tenant,
+                summary="Conciliação Asaas adiada por falha ao consultar fatura.",
+                details={"invoice_id": invoice_id, "error": str(exc)[:180]},
+            )
         # Rotate through unresolved invoices even if a gateway request fails.
         invoice = db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tenant, id=invoice_id).with_for_update().one_or_none()
         if invoice is not None:
@@ -140,7 +149,7 @@ def reconcile_tenant_invoices(db, tenant, *, now):
 
 def sweep():
     from ..database import SessionLocal, tenant_session_scope
-    from .saas_asaas_billing import process_auto_billing_for_tenant
+    from .saas_asaas_billing import get_auto_billing_tenant_allowlist, process_auto_billing_for_tenant
 
     tenant_ids = {int(v.strip()) for v in os.getenv('DIRECT_PIX_BILLING_TENANT_IDS', '').split(',') if v.strip()}
     for tenant in sorted(tenant_ids):
@@ -158,7 +167,7 @@ def sweep():
         raw = os.getenv(name, '')
         return {int(v.strip()) for v in raw.split(',') if v.strip().isdigit() and int(v.strip()) > 0}
 
-    issuance_list = _configured_ids('KOMA_SAAS_AUTO_BILLING_TENANT_IDS')
+    issuance_list = get_auto_billing_tenant_allowlist()
     reconciliation_list = _configured_ids('KOMA_SAAS_ASAAS_RECONCILIATION_TENANT_IDS')
     can_issue = _auto_billing_enabled()
     if can_issue and not issuance_list:
