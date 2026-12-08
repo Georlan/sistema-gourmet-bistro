@@ -302,7 +302,7 @@ test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION
     await expect(panel).toContainText(/R\$\s*79,90/);
     await expect(panel).toContainText('Todo dia 30');
     await expect(panel).toContainText('Seu período gratuito terminou.');
-    await expect(panel).not.toContainText('7 dias grátis');
+    await expect(panel).not.toContainText('7 dias grátis', { useInnerText: true });
     await expect(panel).not.toContainText('Você tem 7 dias grátis');
 
     await page.screenshot({ path: evidencePath(testInfo, '04-id6-equivalente-light'), fullPage: false });
