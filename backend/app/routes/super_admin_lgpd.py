@@ -10,11 +10,12 @@ from fastapi import APIRouter, Depends, HTTPException, Path, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func
 
-from ..contract_models import ContractAcceptance, RestaurantContractAcceptance
 from ..database import SessionLocal, tenant_session_scope
 from ..legal_config import LEGAL_VERSION, get_legal_provider_identity
 from ..models import Cliente, Lancamento, Restaurante, SuperAdminAuditLog
 from ..services.super_admin_rbac import require_super_admin_permission
+from .super_admin import _discover_restaurant_ids
+from .super_admin_contracts import _list_acceptances
 
 router = APIRouter(prefix="/lgpd", tags=["SuperAdminLGPD"])
 
@@ -62,6 +63,7 @@ _SUPPLIERS_DPA: tuple[dict[str, str], ...] = (
         "transferMechanism": "Minimização de PII / Res. CD/ANPD nº 19/2024",
     },
 )
+
 
 def _build_controls_status(
     *,
@@ -164,7 +166,13 @@ class LgpdRequestStatusPayload(BaseModel):
 
 
 def _admin_actor(admin: dict[str, Any]) -> str:
-    return str(admin.get("email") or admin.get("username") or admin.get("sub") or "super_admin")
+    return str(
+        admin.get("email")
+        or admin.get("user")
+        or admin.get("username")
+        or admin.get("sub")
+        or "super_admin"
+    )
 
 
 @router.get("/overview")
@@ -174,27 +182,72 @@ def get_lgpd_overview(
     del admin
     db = SessionLocal()
     try:
-        tenant_count = int(db.query(func.count(Restaurante.id)).scalar() or 0)
-        audit_count = int(db.query(func.count(SuperAdminAuditLog.id)).scalar() or 0)
-        acceptances_count = int(db.query(func.count(ContractAcceptance.id)).scalar() or 0)
+        tenant_ids = _discover_restaurant_ids(db)
+        tenant_count = len(tenant_ids)
+        audit_count = 0
+        request_rows: list[SuperAdminAuditLog] = []
+        status_rows: list[SuperAdminAuditLog] = []
+        export_rows: list[SuperAdminAuditLog] = []
+
+        for tid in tenant_ids:
+            with tenant_session_scope(db, tid):
+                audit_count += int(
+                    db.query(func.count(SuperAdminAuditLog.id))
+                    .filter(SuperAdminAuditLog.restaurante_id == tid)
+                    .scalar()
+                    or 0
+                )
+                request_rows.extend(
+                    db.query(SuperAdminAuditLog)
+                    .filter(
+                        SuperAdminAuditLog.restaurante_id == tid,
+                        SuperAdminAuditLog.action == "lgpd_subject_request",
+                    )
+                    .order_by(SuperAdminAuditLog.created_at.desc(), SuperAdminAuditLog.id.desc())
+                    .limit(25)
+                    .all()
+                )
+                status_rows.extend(
+                    db.query(SuperAdminAuditLog)
+                    .filter(
+                        SuperAdminAuditLog.restaurante_id == tid,
+                        SuperAdminAuditLog.action == "lgpd_subject_request_status",
+                    )
+                    .order_by(SuperAdminAuditLog.created_at.asc(), SuperAdminAuditLog.id.asc())
+                    .all()
+                )
+                export_rows.extend(
+                    db.query(SuperAdminAuditLog)
+                    .filter(
+                        SuperAdminAuditLog.restaurante_id == tid,
+                        SuperAdminAuditLog.action == "lgpd_tenant_export",
+                    )
+                    .order_by(SuperAdminAuditLog.created_at.desc(), SuperAdminAuditLog.id.desc())
+                    .limit(10)
+                    .all()
+                )
+
+        request_rows.sort(
+            key=lambda r: (r.created_at or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc), r.id),
+            reverse=True,
+        )
+        request_rows = request_rows[:25]
+        export_rows.sort(
+            key=lambda r: (r.created_at or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc), r.id),
+            reverse=True,
+        )
+        export_rows = export_rows[:10]
+        status_rows.sort(
+            key=lambda r: (r.created_at or datetime.datetime.min.replace(tzinfo=datetime.timezone.utc), r.id),
+        )
+
+        acceptances_count = len(_list_acceptances(db, 200))
         order_chat_days = int(os.getenv("ORDER_CHAT_RETENTION_DAYS", "30"))
         try:
             provider_kind = get_legal_provider_identity().tax_id_kind
         except RuntimeError:
             provider_kind = "unconfigured"
-        request_rows = (
-            db.query(SuperAdminAuditLog)
-            .filter(SuperAdminAuditLog.action == "lgpd_subject_request")
-            .order_by(SuperAdminAuditLog.created_at.desc(), SuperAdminAuditLog.id.desc())
-            .limit(25)
-            .all()
-        )
-        status_rows = (
-            db.query(SuperAdminAuditLog)
-            .filter(SuperAdminAuditLog.action == "lgpd_subject_request_status")
-            .order_by(SuperAdminAuditLog.created_at.asc(), SuperAdminAuditLog.id.asc())
-            .all()
-        )
+
         latest_status_by_id: dict[int, tuple[str, str | None]] = {}
         history_count_by_id: dict[int, int] = {}
         for srow in status_rows:
@@ -206,14 +259,6 @@ def get_lgpd_overview(
                     srow.created_at.isoformat() if srow.created_at else None,
                 )
                 history_count_by_id[req_id] = history_count_by_id.get(req_id, 1) + 1
-
-        export_rows = (
-            db.query(SuperAdminAuditLog)
-            .filter(SuperAdminAuditLog.action == "lgpd_tenant_export")
-            .order_by(SuperAdminAuditLog.created_at.desc(), SuperAdminAuditLog.id.desc())
-            .limit(10)
-            .all()
-        )
 
         return {
             "legalVersion": LEGAL_VERSION,
@@ -273,31 +318,35 @@ def register_lgpd_subject_request(
 ) -> dict[str, Any]:
     db = SessionLocal()
     try:
-        tenant = db.query(Restaurante).filter(Restaurante.id == payload.tenant_id).first()
-        if not tenant:
+        if payload.tenant_id not in _discover_restaurant_ids(db):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Restaurante não encontrado.")
-        entry = SuperAdminAuditLog(
-            restaurante_id=payload.tenant_id,
-            actor=_admin_actor(admin),
-            action="lgpd_subject_request",
-            reason=payload.reason,
-            after_data={
-                "requestType": payload.request_type,
-                "subjectType": payload.subject_type,
+        with tenant_session_scope(db, payload.tenant_id):
+            tenant = db.query(Restaurante).filter(Restaurante.id == payload.tenant_id).first()
+            if not tenant:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Restaurante não encontrado.")
+            entry = SuperAdminAuditLog(
+                restaurante_id=payload.tenant_id,
+                actor=_admin_actor(admin),
+                action="lgpd_subject_request",
+                reason=payload.reason,
+                after_data={
+                    "requestType": payload.request_type,
+                    "subjectType": payload.subject_type,
+                    "status": "registered",
+                },
+            )
+            db.add(entry)
+            db.commit()
+            db.refresh(entry)
+            return {
+                "id": entry.id,
+                "tenantId": entry.restaurante_id,
+                "action": entry.action,
+                "actor": entry.actor,
                 "status": "registered",
-            },
-        )
-        db.add(entry)
-        db.commit()
-        db.refresh(entry)
-        return {
-            "id": entry.id,
-            "tenantId": entry.restaurante_id,
-            "action": entry.action,
-            "status": "registered",
-            "details": entry.after_data,
-            "createdAt": entry.created_at.isoformat() if entry.created_at else None,
-        }
+                "details": entry.after_data,
+                "createdAt": entry.created_at.isoformat() if entry.created_at else None,
+            }
     finally:
         db.close()
 
@@ -310,32 +359,35 @@ def update_lgpd_subject_request_status(
 ) -> dict[str, Any]:
     db = SessionLocal()
     try:
-        orig = (
-            db.query(SuperAdminAuditLog)
-            .filter(
-                SuperAdminAuditLog.id == request_id,
-                SuperAdminAuditLog.action == "lgpd_subject_request",
-            )
-            .first()
-        )
-        if not orig:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Solicitação LGPD não encontrada.")
-        update_log = SuperAdminAuditLog(
-            restaurante_id=orig.restaurante_id,
-            actor=_admin_actor(admin),
-            action="lgpd_subject_request_status",
-            reason=payload.note,
-            after_data={"requestId": request_id, "status": payload.status},
-        )
-        db.add(update_log)
-        db.commit()
-        db.refresh(update_log)
-        return {
-            "requestId": request_id,
-            "tenantId": orig.restaurante_id,
-            "status": payload.status,
-            "updatedAt": update_log.created_at.isoformat() if update_log.created_at else None,
-        }
+        for tid in _discover_restaurant_ids(db):
+            with tenant_session_scope(db, tid):
+                orig = (
+                    db.query(SuperAdminAuditLog)
+                    .filter(
+                        SuperAdminAuditLog.restaurante_id == tid,
+                        SuperAdminAuditLog.id == request_id,
+                        SuperAdminAuditLog.action == "lgpd_subject_request",
+                    )
+                    .first()
+                )
+                if orig:
+                    update_log = SuperAdminAuditLog(
+                        restaurante_id=orig.restaurante_id,
+                        actor=_admin_actor(admin),
+                        action="lgpd_subject_request_status",
+                        reason=payload.note,
+                        after_data={"requestId": request_id, "status": payload.status},
+                    )
+                    db.add(update_log)
+                    db.commit()
+                    db.refresh(update_log)
+                    return {
+                        "requestId": request_id,
+                        "tenantId": orig.restaurante_id,
+                        "status": payload.status,
+                        "updatedAt": update_log.created_at.isoformat() if update_log.created_at else None,
+                    }
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Solicitação LGPD não encontrada.")
     finally:
         db.close()
 
@@ -347,21 +399,17 @@ def export_tenant_lgpd_package(
 ) -> dict[str, Any]:
     db = SessionLocal()
     try:
-        tenant = db.query(Restaurante).filter(Restaurante.id == tenant_id).first()
-        if not tenant:
+        if tenant_id not in _discover_restaurant_ids(db):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Restaurante não encontrado.")
+        all_acceptances = _list_acceptances(db, 200)
+        tenant_acceptances = [
+            item for item in all_acceptances if item.get("linkedRestaurantId") == str(tenant_id)
+        ][:20]
+
         with tenant_session_scope(db, tenant_id):
-            acceptances = (
-                db.query(ContractAcceptance)
-                .join(
-                    RestaurantContractAcceptance,
-                    RestaurantContractAcceptance.acceptance_id == ContractAcceptance.id,
-                )
-                .filter(RestaurantContractAcceptance.restaurante_id == tenant_id)
-                .order_by(ContractAcceptance.accepted_at.desc())
-                .limit(20)
-                .all()
-            )
+            tenant = db.query(Restaurante).filter(Restaurante.id == tenant_id).first()
+            if not tenant:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Restaurante não encontrado.")
             customers_count = int(db.query(func.count(Cliente.id)).filter(Cliente.restaurante_id == tenant_id).scalar() or 0)
             orders_count = int(db.query(func.count(Lancamento.id)).filter(Lancamento.restaurante_id == tenant_id).scalar() or 0)
 
@@ -374,7 +422,7 @@ def export_tenant_lgpd_package(
                     "exportScope": "partial_administrative_summary",
                     "customersCount": customers_count,
                     "ordersCount": orders_count,
-                    "acceptancesCount": len(acceptances),
+                    "acceptancesCount": len(tenant_acceptances),
                 },
             )
             db.add(audit)
@@ -401,15 +449,14 @@ def export_tenant_lgpd_package(
                 },
                 "legalAcceptances": [
                     {
-                        "id": acc.id,
-                        "protocol": acc.protocol,
-                        "legalVersion": acc.legal_version,
-                        "plan": acc.plan,
-                        "billingCycle": acc.billing_cycle,
-                        "acceptedAt": acc.accepted_at.isoformat() if acc.accepted_at else None,
-                        "termsHash": acc.terms_hash,
+                        "id": acc.get("acceptanceId"),
+                        "protocol": acc.get("protocol"),
+                        "legalVersion": acc.get("legalVersion"),
+                        "plan": acc.get("plan"),
+                        "billingCycle": acc.get("billingCycle"),
+                        "acceptedAt": acc.get("acceptedAt"),
                     }
-                    for acc in acceptances
+                    for acc in tenant_acceptances
                 ],
             }
     finally:

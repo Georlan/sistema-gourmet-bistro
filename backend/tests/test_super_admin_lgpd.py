@@ -13,7 +13,15 @@ from app.models import Cliente, Comanda, Lancamento, Restaurante, Usuario
 from app.routes.super_admin import get_current_admin
 
 
-def _set_admin(role: str):
+def _set_admin(role: str, *, use_user_key: bool = False):
+    if use_user_key:
+        app.dependency_overrides[get_current_admin] = lambda: {
+            "user": "georlan-env-founder",
+            "role": role,
+            "sa_role": role,
+            "is_super_admin": True,
+        }
+        return
     app.dependency_overrides[get_current_admin] = lambda: {
         "sub": f"{role}-test",
         "email": f"{role}@test.local",
