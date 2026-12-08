@@ -61,6 +61,20 @@ O backend de produção já expõe o servidor MCP stateless oficial em:
 | `ops_get_restaurant_readiness` | `tenant_id` (`int > 0`) | Diagnóstico completo de prontidão de implantação: os 4 passos essenciais (`profile`, `hours`, `catalog`, `operations`), catálogo (incluindo grupos `meio_a_meio` e famílias), delivery, meios de pagamento e fila de impressão da loja. |
 | `ops_preview_restaurant_provisioning` | `structured_text?`, `name?`, `subdomain?`, `plan="pro"`, `operation_profile?`, `segment_preset?`, `menu_text?` | Executa parser determinístico + checagem de slug disponível em READ ONLY **sem gravar** e sem expor PII (`readyToProvision`, `missingFields`, `warnings`, `bootstrap`). |
 | `ops_verify_tenant_deprovision` | `tenant_id` (`int > 0`) | Audita tabelas operacionais residuais, assets de storage residuais, último `TENANT_STORAGE_CLEANUP`, logs preservados e `idReusePolicy`. |
+| `ops_get_catalog_modifier_anomalies` | `tenant_id?`, `limit` | Audita grupos obrigatórios de modificadores sem opções válidas suficientes (`unfeasible`), sem PII. |
+| `ops_read_journey` | `tenant_id`, `journey`, `area?`, `incident_time?`, `incident_ref?` | Jornadas `triage`, `qa_review`, `onboarding` ou `guided_support` (evidências, hipóteses, playbooks e deep-links `/ir/`). |
+| `ops_get_overview` | *(nenhum)* | Saúde consolidada de pool, outbox, impressão, checkout 60m, tenants e incidentes críticos. |
+| `ops_get_restaurant_360` | `tenant_id` | Diagnóstico 360° da loja (prontidão, política online, caixa, KDS, dispositivos, billing Asaas e alertas). |
+| `ops_trace_order` | `tenant_id`, `order_reference` | Reconstrói linha do tempo cronológica de uma comanda (`id` ou `#numero_pedido`) e aponta lacunas reais sem inventar eventos. |
+| `ops_get_payment_diagnostics` | `tenant_id`, `window_minutes?`, `order_reference?` | Diagnostica pagamentos dos consumidores (Pix, webhooks, divergências), separado do billing SaaS Asaas. |
+| `ops_get_operations_floor_diagnostics` | `tenant_id` | Turno de caixa (>24h), fila cozinha/KDS, produtos sem destino (`NENHUM`), insumos em falta/abaixo do mínimo e impressão/dispositivos. |
+| `ops_get_release_status` | *(nenhum)* | Cruza SHA publicado do backend, head Alembic, catálogo MCP, frontend `/meta.json` e `main` no GitHub. |
+| `ops_list_knowledge_topics` | *(nenhum)* | Lista os 11 tópicos institucionais versionados filtrados pelo perfil RBAC do operador. |
+| `ops_query_knowledge` | `topic?`, `query?`, `offset?`, `limit?`, `max_chars?` | Busca seletiva e paginada (teto `6000` chars) em documentação, decisões vigentes vs substituídas e skills oficiais. |
+| `ops_get_mcp_self_health` | *(nenhum)* | Auto-observabilidade do servidor MCP V2 (introspecções, latências p50/p95, cache hit ratio e streaks 503/DB). |
+| `ops_get_agent_coordination_board` | `tenant_id?`, `include_recent_released?` | Quadro READ ONLY de frentes ativas declaradas por agentes (`AGENT_WORK_CLAIM`). |
+
+Todas as respostas relevantes retornam envelope padronizado `veracity` (`confirmed`, `partially_verified`, `not_verified`, `no_data_in_coverage`, `source_unavailable`, `stale_data`, `source_divergence`, `permission_denied`) com as 9 travas anti-inferência (ex.: job concluído não comprova papel impresso; assinatura Asaas não se confunde com pagamento do consumidor). Clientes compatíveis também descobrem MCP Resources (`koma://knowledge/catalog`, `koma://knowledge/{topic}`) e Prompts (`koma_executive_briefing`, `koma_restaurant_triage`, `koma_pix_investigation`).
 
 ---
 
@@ -472,3 +486,9 @@ node scripts/koma-provision.mjs --input briefing.json --temporary-access --apply
 ```
 
 Para entregar, obtenha o nome e o e-mail controlado do dono e autorize o envio do convite. Use `node scripts/koma-provision.mjs --handoff ID --input proprietario.json --json` com um JSON que contenha `owner_name` e `owner_email`. A mesma credencial que criou a implantação ou um Super Admin pode executar a entrega. O KÔMA revoga a senha e as sessões provisórias, encerra o link privado de QA e enfileira o convite ao dono. O dono escolhe a própria senha pelo fluxo de ativação. A loja, o catálogo e o ID são preservados. Liberação comercial e trial seguem o fluxo de onboarding. Guarde o arquivo provisório só durante o teste.
+
+### 4.2 Coordenação entre agentes (`agent:provision`)
+
+- `POST /api/provisioning/agent-coordination/claims`: registra frente ativa (`scope`, `area`, `summary`, `tenant_id?`, `ttl_minutes <= 240`). Retorna `409 Conflict` se outro agente já possuir claim ativo no mesmo escopo/loja e `403` se `tenant_id=6`.
+- `POST /api/provisioning/agent-coordination/release`: encerra o claim (`claim_id`, `outcome`, `notes`).
+- Leitura pelos agentes via MCP (`ops_get_agent_coordination_board`) e painel em KÔMA Central (`/api/super-admin/integrations/mcp-health`).

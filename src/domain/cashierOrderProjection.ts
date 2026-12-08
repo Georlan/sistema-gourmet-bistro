@@ -380,7 +380,7 @@ function projectTableClosing(orders: Order[], salonTables: Table[], now: number)
 }
 
 export interface DigitalOrderActionCapability {
-  action: 'accept' | 'mark_ready' | 'dispatch' | 'finalize' | 'none';
+  action: 'accept' | 'start_preparation' | 'mark_ready' | 'dispatch' | 'finalize' | 'none';
   targetStatus?: 'aceito' | 'producao' | 'pronto' | 'transito' | 'finalizado';
   label: string;
   isAllowed: boolean;
@@ -393,6 +393,7 @@ export function getDigitalOrderActionCapability(
     status?: string;
     modalidade?: string;
     deliveredBy?: string;
+    ifoodPreparationStartsAt?: string | null;
     pago?: boolean;
     itens?: unknown;
   },
@@ -400,6 +401,7 @@ export function getDigitalOrderActionCapability(
     isPendingMutation?: boolean;
     selectedCourierId?: string;
     couriersLoaded?: boolean;
+    nowTimestamp?: number;
   }
 ): DigitalOrderActionCapability {
   const isPending = Boolean(options?.isPendingMutation);
@@ -414,6 +416,18 @@ export function getDigitalOrderActionCapability(
       label: isPending ? 'Aceitando…' : 'Aceitar pedido',
       isAllowed: !isPending,
       disabledReason: isPending ? 'Aceitando pedido…' : undefined,
+    };
+  }
+
+  if (status === 'aceito' && order.ifoodPreparationStartsAt) {
+    const start = Date.parse(order.ifoodPreparationStartsAt);
+    const canStart = Number.isFinite(start) && start <= (options?.nowTimestamp ?? Date.now());
+    return {
+      action: 'start_preparation',
+      targetStatus: 'producao',
+      label: isPending ? 'Iniciando preparo…' : 'Iniciar preparo',
+      isAllowed: canStart && !isPending,
+      disabledReason: canStart ? (isPending ? 'Avançando pedido…' : undefined) : 'Aguarde o horário de preparo',
     };
   }
 

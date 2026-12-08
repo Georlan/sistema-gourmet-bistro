@@ -226,3 +226,8 @@ Merge, migration e SHA servido são evidências separadas; consultar PRs e deplo
 
 - Baseline `57df2847` / API `61420d49`: retorno contextual e alias `/?go=` mantidos; rota pública de retomada respondeu HTTP 200 sem cookie. Isso não comprova sessão autenticada nem liberação geral.
 - Piloto D8 em Chrome na nuvem: seis destinos e alias legado abriram corretamente após lembrar a conta; fechar e reabrir abas retomou a sessão, e Sair voltou a exigir login. Aceite de rollout ainda exige evidência dos checks no candidato, saúde pós-publicação e reversão para o login convencional. Android/WhatsApp e iOS/PWA físicos continuam separados da evidência automatizada. Consulte o [runbook](../engineering/operator-browser-pilot.md).
+
+## KÔMA MCP V2 — continuidade, veracidade e conhecimento (07/12/2026)
+
+- **Entregas integradas:** PR `#1777` (OAuth V2 multi-operador/multi-cliente, KV->DO `migration.mjs`, paridade `CORE_TOOL_SPECS`), PR `#1779` (envelope `veracity`, janela móvel de 15 min para timeout do pool DB, singleflight/orçamento SQL e carga 5/10/20 agentes), PR `#1782` (6 jornadas consolidadas READ ONLY + Asaas em `ops_get_restaurant_billing_and_contract` + `guided_support`), PR `#1784` (índice institucional versionado em `backend/mcp-knowledge-index.json`, MCP Resources/Prompts e busca paginada segura) e PR de fechamento (auto-observabilidade, coordenação HTTP + board READ ONLY, registro na Central 360° e `scripts/mcp-continuity-soak.mjs`).
+- **Limites preservados:** `/mcp` permanece estritamente `SET LOCAL TRANSACTION READ ONLY` e zero PII; tenant `ID 6` segue protegido sem escritas sintéticas; Worker `koma-mcp-oauth-staging` (`b5876077`) não foi republicado e o cutover KV->DO aguarda autorização explícita do fundador.

@@ -27,11 +27,14 @@
 
     <application
         android:allowBackup="false"
-        android:label="KÔMA Print 58mm"
+        android:label="${printLabel}"
+        android:icon="${printIcon}"
+        android:roundIcon="${printIcon}"
         android:supportsRtl="true"
         android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"
+            android:theme="@android:style/Theme.Material.NoActionBar"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>
@@ -42,19 +45,19 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="koma-print" android:host="connect" />
+                <data android:scheme="${printScheme}" android:host="connect" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="koma-print" android:host="pair" />
+                <data android:scheme="${printScheme}" android:host="pair" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="koma-print" android:host="start" />
+                <data android:scheme="${printScheme}" android:host="start" />
             </intent-filter>
         </activity>
 

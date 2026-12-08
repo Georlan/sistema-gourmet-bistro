@@ -23,8 +23,9 @@ test('a Durable binding alone or alongside KV never switches the issuer', async 
     { OAUTH_STATE: forbidden },
     { OAUTH_STATE: forbidden, OAUTH_KV: {} },
     { OAUTH_AUTHORITY: 'isolated-durable', OAUTH_STATE: forbidden, OAUTH_KV: {} },
+    { OAUTH_AUTHORITY: 'durable-production', OAUTH_STATE: forbidden, OAUTH_KV: {} },
     { OAUTH_AUTHORITY: 'isolated-durable', OAUTH_KV: {} },
-    { OAUTH_AUTHORITY: 'durable-production', OAUTH_STATE: forbidden },
+    { OAUTH_AUTHORITY: 'unknown-mode', OAUTH_STATE: forbidden },
   ]) {
     const result = await dispatchOAuthAuthority(request(), { ...env, ISSUER }, async () => {
       legacyCalled++;
@@ -36,24 +37,26 @@ test('a Durable binding alone or alongside KV never switches the issuer', async 
   assert.equal(legacyCalled, 0);
 });
 
-test('an explicitly isolated issuer serves requests through the stable Durable authority', async () => {
-  let invoked = 0;
-  const OAUTH_STATE = {
-    idFromName(name) { assert.equal(name, 'issuer-v1'); return name; },
-    get(id) {
-      assert.equal(id, 'issuer-v1');
-      return { async fetch(req) {
-        invoked++;
-        assert.equal(new URL(req.url).pathname, '/.well-known/oauth-authorization-server');
-        return Response.json({ issuer: ISSUER });
-      } };
-    },
-  };
-  const res = await call(request('/.well-known/oauth-authorization-server'),
-    { ISSUER, OAUTH_AUTHORITY: 'isolated-durable', OAUTH_STATE });
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { issuer: ISSUER });
-  assert.equal(invoked, 1);
+test('explicitly configured durable modes serve requests through the stable Durable authority', async () => {
+  for (const mode of ['isolated-durable', 'durable-production']) {
+    let invoked = 0;
+    const OAUTH_STATE = {
+      idFromName(name) { assert.equal(name, 'issuer-v1'); return name; },
+      get(id) {
+        assert.equal(id, 'issuer-v1');
+        return { async fetch(req) {
+          invoked++;
+          assert.equal(new URL(req.url).pathname, '/.well-known/oauth-authorization-server');
+          return Response.json({ issuer: ISSUER });
+        } };
+      },
+    };
+    const res = await call(request('/.well-known/oauth-authorization-server'),
+      { ISSUER, OAUTH_AUTHORITY: mode, OAUTH_STATE });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { issuer: ISSUER });
+    assert.equal(invoked, 1);
+  }
 });
 
 test('transient unavailability does not signal revoked authorization and recovers without fallback', async () => {
@@ -76,7 +79,6 @@ test('transient unavailability does not signal revoked authorization and recover
   assert.equal((await dispatch()).response.status, 204);
   assert.equal(legacyCalled, 0);
 });
-
 
 test('an existing KV-only configuration remains valid without a new variable', async () => {
   let called = 0;

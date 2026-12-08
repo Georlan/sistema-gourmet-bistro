@@ -62,6 +62,7 @@ export function useCashierOrders({
   const [cancelConsumptionTarget, setCancelConsumptionTarget] = useState<{
     scope: 'order' | 'table' | 'digital';
     intent?: 'reject' | 'cancel';
+    ifood?: boolean;
     mesaId: number;
     orderId?: string;
     comandas: number;
@@ -126,6 +127,7 @@ export function useCashierOrders({
     setCancelConsumptionTarget({
       scope: isDigitalOrder ? 'digital' : 'order',
       intent: isDigitalOrder ? intent : 'cancel',
+      ifood: isDigitalOrder && (order.partner === 'ifood' || order.sourceChannel === 'ifood'),
       mesaId,
       orderId: isDigitalOrder ? String(order.id || order.comandaId || '') : undefined,
       comandas: isDigitalOrder ? 1 : comandaIds.size,
@@ -348,6 +350,16 @@ export function useCashierOrders({
       } };
     });
   }, [motoboys, motoboysLoadState]);
+  useEffect(() => {
+    setSelectedKanbanOrder((current: any) => {
+      if (!current?.marketplaceSyncDetail) return current;
+      const order = deliveryOrders.find((row) => String(row.id) === String(current.id));
+      if (!order || (current.pendingExternalConfirm === order.pendingExternalConfirm
+        && current.hasSyncDivergence === order.hasSyncDivergence)) return current;
+      return { ...current, pendingExternalConfirm: order.pendingExternalConfirm,
+        hasSyncDivergence: order.hasSyncDivergence };
+    });
+  }, [deliveryOrders]);
   const motoboysRequestRef = useRef(0);
 
   const [selectedMotoboys, setSelectedMotoboysState] = useState<Record<string, string>>(() => Object.fromEntries(deliveryOrders.map(order => [String(order.id), order.motoboyId ? String(order.motoboyId) : ''])));
@@ -891,6 +903,7 @@ export function useCashierOrders({
       itens: itemsMapped,
       total: order.total,
       subtotal: order.subtotal,
+      prepaidPlatformFee: order.prepaidPlatformFee,
       deliveryFee: Number((fullComanda as any)?.delivery_taxa ?? fullComanda?.deliveryTax ?? order.deliveryFee ?? 0),
       discountAmount: order.discountAmount ?? fullComandaDiscounts,
       amountPaid: order.amountPaid,
@@ -902,7 +915,11 @@ export function useCashierOrders({
       isQuickSale: order.isQuickSale,
       modalidade: order.modalidade,
       deliveryStatus: order.status,
+      marketplaceSyncDetail: Boolean(order.sourceChannel),
+      pendingExternalConfirm: order.pendingExternalConfirm,
+      hasSyncDivergence: order.hasSyncDivergence,
       canal: order.canal,
+      partner: order.partner,
       telefone: order.telefone,
       endereco: order.endereco,
       paymentMethod: order.paymentMethod,
@@ -1271,7 +1288,7 @@ export function useCashierOrders({
     const capability = getDigitalOrderActionCapability(order, {
       isPendingMutation: false,
     });
-    if (!capability.isAllowed || capability.action !== 'mark_ready') return;
+    if (!capability.isAllowed || (capability.action !== 'mark_ready' && capability.action !== 'start_preparation')) return;
     await handleUpdateDeliveryStatus(order.id, capability.targetStatus!);
   };
 
@@ -1299,7 +1316,10 @@ export function useCashierOrders({
     }
 
     if (!['aceito', 'producao'].includes(currentStatus)) return;
-    const updated = await handleUpdateDeliveryStatus(selectedKanbanOrder.id, 'pronto');
+    const detailOrder = deliveryOrders.find((o) => String(o.id) === String(selectedKanbanOrder.id));
+    const capability = detailOrder ? getDigitalOrderActionCapability(detailOrder) : null;
+    if (capability && !capability.isAllowed) return;
+    const updated = await handleUpdateDeliveryStatus(selectedKanbanOrder.id, capability?.targetStatus ?? 'pronto');
     if (updated) setSelectedKanbanOrder(null);
   };
 

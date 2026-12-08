@@ -80,6 +80,23 @@ def project_check_details(
     }
     if not launch_ids:
         return details
+    ifood_checks = [
+        check.id for check in checks if any(
+            str(launch.idempotency_key or "").startswith("ext:ifood:") for launch in check.lancamentos
+        )
+    ]
+    if ifood_checks:
+        from .courier_order_projection import load_external_order_sources
+        from .ifood_schedule import IfoodScheduleWindow
+
+        sources = load_external_order_sources(db, restaurante_id, ifood_checks)
+        for detail in details:
+            window = sources.get(detail.id, {}).get("ifood_schedule")
+            if window:
+                schedule = IfoodScheduleWindow.from_metadata({"schedule": window})
+                detail.scheduled_for = schedule.starts_at
+                detail.scheduled_window_ends_at = schedule.ends_at
+                detail.ifood_preparation_starts_at = schedule.preparation_starts_at
     launch_context = {
         row.id: row for row in db.query(
             Lancamento.id, Lancamento.timestamp, Lancamento.origem, Lancamento.idempotency_key,

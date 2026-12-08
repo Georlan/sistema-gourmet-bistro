@@ -270,15 +270,26 @@ def create_plan_change(
     if not is_valid_cpf(representative_tax_id):
         raise HTTPException(422, "CPF do representante inválido.")
 
+    now = datetime.datetime.now(datetime.timezone.utc)
     try:
-        provider = get_legal_provider_identity()
+        provider = get_legal_provider_identity(at=now)
     except RuntimeError as exc:
         raise HTTPException(
             503,
             "Identificação jurídica do prestador ainda não está configurada.",
         ) from exc
 
-    now = datetime.datetime.now(datetime.timezone.utc)
+    # Alteração de plano é financeira; não é consentimento para trocar a
+    # contraparte. Sob PJ, um recibo legado sem identidade também exige revisão.
+    if (
+        current_terms.provider_tax_id is not None
+        and current_terms.provider_tax_id != provider.tax_id
+    ) or (current_terms.provider_tax_id is None and provider.tax_id_kind == "cnpj"):
+        raise HTTPException(
+            409,
+            "A mudança de prestador exige uma transição contratual supervisionada.",
+        )
+
     local_now = now.astimezone(ZoneInfo("America/Fortaleza"))
     protocol = f"KOMA-CTR-{now:%Y%m%d}-{secrets.token_hex(6).upper()}"
     acceptance_id = str(uuid.uuid4())
@@ -296,12 +307,7 @@ def create_plan_change(
         "acceptedAtUtc": now.isoformat(),
         "acceptedAtBrasilia": local_now.isoformat(),
         "contractPurpose": "plan_change",
-        "provider": {
-            "name": provider.name,
-            "taxId": provider.tax_id,
-            "address": provider.address,
-            "location": provider.location,
-        },
+        "provider": provider.receipt_snapshot(),
         "contractingParty": {
             "name": _clean_text(payload.contracting_party_name),
             "taxId": contracting_tax_id,

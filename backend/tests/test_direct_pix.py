@@ -1059,7 +1059,8 @@ def test_customer_report_direct_pix_endpoints_idempotency_and_pending_order(monk
 def test_confirm_receipt_records_pix_but_waits_for_explicit_acceptance(db, monkeypatch):
     from app.application.orders.lifecycle import OrderLifecycleCoordinator
     from app.online_order_control_models import OnlineOrderOperationalAudit
-    from app.routes.orders_core import _operational_online_payment_filter
+    from fastapi import BackgroundTasks
+    from app.routes.orders_core import _operational_online_payment_filter, _listar_delivery_operacional, fechar_comanda
 
     intent, _ = order(db, monkeypatch)
     comanda = db.query(Comanda).filter(Comanda.id == intent.comanda_id).one()
@@ -1105,6 +1106,24 @@ def test_confirm_receipt_records_pix_but_waits_for_explicit_acceptance(db, monke
     assert transition.changed and transition.first_accept
     assert comanda.delivery_status == 'aceito'
     assert comanda.online_payment_status == 'approved'
+    assert db.query(Pagamento).count() == 1
+
+    def active_ids():
+        return {str(detail.id) for detail in _listar_delivery_operacional(db, pending_only=False)}
+
+    assert str(comanda.id) in active_ids()
+    operator = db.query(Usuario).filter_by(id='direct-pix-user').one()
+    with pytest.raises(HTTPException) as still_in_preparation:
+        fechar_comanda(comanda.id, BackgroundTasks(), db=db, current_garcom=operator)
+    assert still_in_preparation.value.status_code == 409
+    assert not comanda.fechada and str(comanda.id) in active_ids()
+    OrderLifecycleCoordinator.transition_check_status(
+        db, restaurant_id=comanda.restaurante_id, comanda_id=comanda.id,
+        target_status='pronto', operator_user_id=operator.id, commit=False,
+    )
+    assert str(comanda.id) in active_ids()
+    closed = fechar_comanda(comanda.id, BackgroundTasks(), db=db, current_garcom=operator)
+    assert closed.fechada and str(comanda.id) not in active_ids()
     assert db.query(Pagamento).count() == 1
 
 

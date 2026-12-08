@@ -17,7 +17,12 @@ import br.com.koma.print.core.BluetoothTransmissionGate
 import br.com.koma.print.core.OemCompatibilityPolicy
 import br.com.koma.print.core.PrinterPaperProfile
 import br.com.koma.print.core.SppSocketStrategy
+import br.com.koma.print.core.SppConnectionEvidence
 import br.com.koma.print.core.SppTransmissionResult
+import br.com.koma.print.core.connectSppWithDeadline
+import java.io.Closeable
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Implementação Android real de `BluetoothSppTransport` para impressoras térmicas
@@ -49,13 +54,21 @@ class AndroidBluetoothSppAdapter(
     }
 
     @SuppressLint("MissingPermission")
+    fun isBluetoothEnabled(): Boolean =
+        hasBluetoothPermission() && runCatching { bluetoothAdapter()?.isEnabled == true }.getOrDefault(false)
+
+    fun isSocketConnected(address: String): Boolean = socketEvidence.isConnected(address)
+
+    fun observeSocketChanges(listener: () -> Unit): Closeable = socketEvidence.observe(listener)
+
+    @SuppressLint("MissingPermission")
     override fun listPairedSppPrinters(): List<BluetoothPrinterDevice> {
         val adapter = bluetoothAdapter() ?: return emptyList()
+        if (!hasBluetoothPermission()) return emptyList()
         val btEnabled = runCatching { adapter.isEnabled }.getOrDefault(false)
-        val permGranted = hasBluetoothPermission()
-        if (!permGranted) return emptyList()
 
         val bonded = runCatching { adapter.bondedDevices.orEmpty() }.getOrDefault(emptySet())
+            .filter(::isBonded)
         val mapped = bonded
             .filter { isLikelyThermalPrinter(it) }
             .map { device ->
@@ -66,13 +79,14 @@ class AndroidBluetoothSppAdapter(
                     name = name,
                     address = device.address,
                     paired = true,
-                    connected = btEnabled,
+                    connected = btEnabled && isSocketConnected(device.address),
                     sppSupported = true,
                     configured = true,
                     isDefault = false,
                     bluetoothEnabled = btEnabled,
                     permissionGranted = true,
                     profile = profile,
+                    eligibleForAutomaticSelection = isRecognizedThermalPrinter(device),
                 )
             }
             .sortedWith(
@@ -90,13 +104,14 @@ class AndroidBluetoothSppAdapter(
                     name = name,
                     address = device.address,
                     paired = true,
-                    connected = btEnabled,
+                    connected = btEnabled && isSocketConnected(device.address),
                     sppSupported = true,
                     configured = true,
                     isDefault = idx == 0,
                     bluetoothEnabled = btEnabled,
                     permissionGranted = true,
                     profile = PrinterPaperProfile.infer(name),
+                    eligibleForAutomaticSelection = false,
                 )
             }
         }
@@ -158,19 +173,53 @@ class AndroidBluetoothSppAdapter(
             )
         }
 
+        if (!isBonded(remoteDevice)) {
+            return SppTransmissionResult(
+                success = false,
+                definitelyNotSent = true,
+                attempts = 0,
+                errorCode = "bluetooth_not_bonded",
+                errorMessage = "A impressora não está mais pareada. Pareie novamente no Android.",
+            )
+        }
+
         var socket: BluetoothSocket? = null
+        var liveObservation: Closeable? = null
         return reconnectPolicy.transmit(
             payload = payload,
             openOutput = { strategy ->
                 if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) {
                     runCatching { if (adapter.isDiscovering) adapter.cancelDiscovery() }
                 }
-                openSocket(remoteDevice, strategy).also { socket = it; it.connect() }.outputStream
+                check(isBonded(remoteDevice)) { "A impressora perdeu o pareamento." }
+                val opened = openSocket(remoteDevice, strategy).also { socket = it }
+                // Android documents that closing the socket aborts a blocking connect.
+                connectSppWithDeadline(
+                    scheduleAbort = { abort ->
+                        val future = connectDeadlines.schedule({ abort() }, SPP_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                        AutoCloseable { future.cancel(false) }
+                    },
+                    abortConnect = opened::close,
+                    connect = opened::connect,
+                )
+                val output = opened.outputStream
+                liveObservation = socketEvidence.opened(device.normalizedAddress) { opened.isConnected }
+                output
             },
-            close = { socket?.close(); socket = null },
+            close = {
+                liveObservation?.close()
+                liveObservation = null
+                val previous = socket
+                socket = null
+                previous?.close()
+            },
             onWriteStarting = onWriteStarting,
         )
     }
+
+    @SuppressLint("MissingPermission")
+    private fun isBonded(device: BluetoothDevice): Boolean =
+        runCatching { device.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
 
     @SuppressLint("MissingPermission")
     private fun openSocket(
@@ -189,6 +238,16 @@ class AndroidBluetoothSppAdapter(
 
     @SuppressLint("MissingPermission")
     private fun isLikelyThermalPrinter(device: BluetoothDevice): Boolean {
+        if (isRecognizedThermalPrinter(device)) return true
+        // Preserve legacy candidates for explicit selection; a generic name
+        // is not evidence that the device is safe to select automatically.
+        if (runCatching { "bluetooth" in device.name.orEmpty().lowercase() }.getOrDefault(false)) return true
+        val majorClass = runCatching { device.bluetoothClass?.majorDeviceClass }.getOrNull()
+        return majorClass == BluetoothClass.Device.Major.UNCATEGORIZED
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun isRecognizedThermalPrinter(device: BluetoothDevice): Boolean {
         val name = runCatching { device.name.orEmpty() }.getOrDefault("")
         val inferred = PrinterPaperProfile.infer(name)
         if (inferred.paperWidthMm <= 58) return true
@@ -201,20 +260,23 @@ class AndroidBluetoothSppAdapter(
             "kapbom" in lower ||
             "ka-1445" in lower ||
             "ka1445" in lower ||
-            "bluetooth" in lower ||
             "58" in lower
         ) {
             return true
         }
         val majorClass = runCatching { device.bluetoothClass?.majorDeviceClass }.getOrNull()
-        return majorClass == BluetoothClass.Device.Major.IMAGING ||
-            majorClass == BluetoothClass.Device.Major.UNCATEGORIZED
+        return majorClass == BluetoothClass.Device.Major.IMAGING
     }
 
     companion object {
+        private const val SPP_CONNECT_TIMEOUT_MS = 7_000L
+        private val connectDeadlines = ScheduledThreadPoolExecutor(1) { task ->
+            Thread(task, "koma-print-spp-deadline").apply { isDaemon = true }
+        }.apply { removeOnCancelPolicy = true }
         private const val TAG = "KomaPrintBT"
         // O serviço automático e o botão de teste criam adaptadores diferentes.
         // Compartilham uma única porta de transmissão por processo Android.
         private val sharedTransmissionGate = BluetoothTransmissionGate()
+        private val socketEvidence = SppConnectionEvidence()
     }
 }

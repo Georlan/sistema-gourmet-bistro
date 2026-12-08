@@ -325,3 +325,10 @@ validar interrupção entre gravações antes de qualquer corte. Rollback depois
 do corte precisa usar o mesmo estado atual do DO; nunca restaurar KV obsoleto.
 
 Fonte da limitação: [consistência no Cloudflare KV](https://developers.cloudflare.com/kv/concepts/how-kv-works/).
+
+## Checkpoint KÔMA MCP V2 (07/12/2026)
+
+- **Multi-operador / multi-cliente:** emissor DO (`worker.mjs`, `operators.mjs`, `authority.mjs`) suporta múltiplos operadores com perfil RBAC (`founder`, `engineering`, `support`, `onboarding`, `commercial`, `marketing`, `automation`) e lista configurável de clientes autorizados (`KOMA_MCP_CLIENT_IDS`), mantendo inatividade de `7 dias` e validade absoluta de `30 dias` (sem tokens eternos).
+- **Migração controlada KV -> DO SQLite:** `integrations/mcp-oauth/staging/migration.mjs` (validado por `migration.test.mjs`) exporta vínculos e revogações válidas para o Durable Object SQLite e suporta rollback preservando revogações sem invalidar operadores já consentidos.
+- **Cliente local:** `scripts/lib/mcp-oauth-client.mjs` executa renovação preemptiva com singleflight, backoffs em `429`/`503` e zero loops falsos de keep-alive.
+- **Isolamento de produção:** o Worker ativo `koma-mcp-oauth-staging` (`b5876077`) não foi alterado nem republicado nesta entrega; o cutover aguarda autorização explícita do fundador após conferência dos checks.

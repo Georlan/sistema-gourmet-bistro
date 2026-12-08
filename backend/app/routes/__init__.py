@@ -122,3 +122,10 @@ from .customer_crm import router as _customer_crm_router  # noqa: E402
 
 _root_router.router.include_router(_subscription_account_router)
 _root_router.router.include_router(_customer_crm_router)
+
+from .ifood_cancellation import router as _ifood_cancellation_router
+_root_router.router.include_router(_ifood_cancellation_router)
+from .ifood_channel_settings import router as _ifood_channel_settings_router
+_root_router.router.include_router(_ifood_channel_settings_router)
+from .ifood_catalog_linking import router as _ifood_catalog_linking_router
+_root_router.router.include_router(_ifood_catalog_linking_router)

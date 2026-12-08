@@ -552,49 +552,14 @@ object EscPos58Renderer {
         return INITIALIZE + PORTUGUESE_CODE_PAGE + body + feedBytes + cutBytes
     }
 
+    /**
+     * Short transport check only, not an example order. The paper profile
+     * keeps its normal charset and minimum feed, but the test never cuts it.
+     */
     fun buildSelfTestPayload(
-        restaurantName: String = "JE LANCHES",
-        printerName: String = "Kapbom KA-1445",
-        printerAddress: String = "00:00:00:00:00:00",
         profile: PrinterPaperProfile = PrinterPaperProfile.KAPBOM_KA1445_58MM,
-    ): ByteArray {
-        val width = profile.columns.coerceAtLeast(32)
-        val eq = "=".repeat(width)
-        val dash = "-".repeat(width)
-        val sampleText = buildString {
-            appendLine(eq)
-            appendLine(centerInWidth(restaurantName.take(width), width))
-            appendLine(centerInWidth("TESTE REAL KOMA ${profile.paperWidthMm}MM", width))
-            appendLine(eq)
-            appendLine("IMPRESSORA: $printerName")
-            appendLine("BLUETOOTH: $printerAddress")
-            appendLine("PAPEL: ${profile.paperWidthMm}mm (${profile.columns} colunas)")
-            appendLine(dash)
-            appendLine(compactPair("1x X-Burguer", "R$12,00", width).first())
-            appendLine(compactPair("  + Bacon", "R$ 2,00", width).first())
-            appendLine(compactPair("1x Suco Acerola 300ml", "R$ 5,00", width).first())
-            appendLine(dash)
-            appendLine(compactPair("TOTAL DO PEDIDO", "R$19,00", width).first())
-            appendLine("MODALIDADE: RETIRADA NA LOJA")
-            appendLine("PAGAMENTO: PIX / DINHEIRO")
-            appendLine(eq)
-            appendLine(centerInWidth("DOCUMENTO NAO FISCAL", width))
-            append("[CUT]")
-        }
-        return buildEscPosPayload(
-            payloadText = sampleText,
-            profile = profile,
-        )
-    }
-
-    fun buildKapbomSelfTestPayload(
-        restaurantName: String = "JE LANCHES",
-        printerName: String = "Kapbom KA-1445",
-        printerAddress: String = "00:00:00:00:00:00",
-    ): ByteArray = buildSelfTestPayload(
-        restaurantName = restaurantName,
-        printerName = printerName,
-        printerAddress = printerAddress,
-        profile = PrinterPaperProfile.KAPBOM_KA1445_58MM,
+    ): ByteArray = buildEscPosPayload(
+        payloadText = "KÔMA Print - Teste\nABC 0123456789",
+        profile = profile.copy(supportsCut = false),
     )
 }

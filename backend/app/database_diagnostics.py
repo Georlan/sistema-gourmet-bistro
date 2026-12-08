@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections import deque
 import json
 import logging
 import sys
 import threading
+from collections import deque
 from time import monotonic
 
 from sqlalchemy import event
@@ -75,6 +75,7 @@ class PoolTelemetry:
         self._lock = threading.Lock()
         self._wait_ms: deque[float] = deque(maxlen=max(16, int(window_size)))
         self._hold_ms: deque[float] = deque(maxlen=max(16, int(window_size)))
+        self._timeout_timestamps: deque[float] = deque(maxlen=max(16, int(window_size)))
         self.checkouts_total = 0
         self.wait_timeouts_total = 0
         self.slow_waits_total = 0
@@ -82,10 +83,12 @@ class PoolTelemetry:
 
     def record_wait(self, wait_ms: float, *, slow: bool = False, timed_out: bool = False) -> None:
         clamped = max(0.0, float(wait_ms))
+        now_mono = monotonic()
         with self._lock:
             self._wait_ms.append(clamped)
             if timed_out:
                 self.wait_timeouts_total += 1
+                self._timeout_timestamps.append(now_mono)
             else:
                 self.checkouts_total += 1
             if slow:
@@ -99,11 +102,19 @@ class PoolTelemetry:
                 self.slow_holds_total += 1
 
     def snapshot(self) -> dict[str, object]:
+        now_mono = monotonic()
+        recent_cutoff = now_mono - 900.0
         with self._lock:
             wait_summary = _summarize_window(self._wait_ms)
             hold_summary = _summarize_window(self._hold_ms)
             checkouts_total = self.checkouts_total
             wait_timeouts_total = self.wait_timeouts_total
+            wait_timeouts_recent_15m = sum(1 for ts in self._timeout_timestamps if ts >= recent_cutoff)
+            last_timeout_age_seconds = (
+                round(max(0.0, now_mono - self._timeout_timestamps[-1]), 2)
+                if self._timeout_timestamps
+                else None
+            )
             slow_waits_total = self.slow_waits_total
             slow_holds_total = self.slow_holds_total
         return {
@@ -113,6 +124,8 @@ class PoolTelemetry:
             "overflow": max(0, self._pool.overflow()),
             "checkouts_total": checkouts_total,
             "wait_timeouts_total": wait_timeouts_total,
+            "wait_timeouts_recent_15m": wait_timeouts_recent_15m,
+            "last_timeout_age_seconds": last_timeout_age_seconds,
             "slow_waits_total": slow_waits_total,
             "slow_holds_total": slow_holds_total,
             "wait_ms": wait_summary,

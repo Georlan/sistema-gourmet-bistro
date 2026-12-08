@@ -86,7 +86,8 @@ export function projectApiComandaToDeliveryView(c: any): DeliveryOrderView | nul
   const discounts =
     (Number(c?.valor_desconto_cupom) || 0) +
     (Number(c?.valor_desconto_cashback) || 0);
-  const total = Math.max(0, subtotal + (Number(c?.delivery_taxa) || 0) - discounts);
+  const platformFee = Number(c?.prepaid_platform_fee) || 0;
+  const total = Math.max(0, subtotal + (Number(c?.delivery_taxa) || 0) + platformFee - discounts);
   const { amountPaid, amountDue, pago } = digitalPaymentBalance(total, c?.valor_pago, c?.online_payment_status,
     status === 'finalizado', activeItems.length > 0 && activeItems.every((item: any) => Boolean(item?.pago)));
 
@@ -132,12 +133,16 @@ export function projectApiComandaToDeliveryView(c: any): DeliveryOrderView | nul
     total,
     subtotal,
     deliveryFee: Number(c?.delivery_taxa) || 0,
+    prepaidPlatformFee: c?.prepaid_platform_fee ?? undefined,
     discountAmount: discounts,
     amountPaid,
     amountDue,
     canal,
     ...(['ifood', '99food', 'keeta'].includes(c?.source?.channel) ? { partner: c.source.channel } : {}),
     ...(c?.source?.channel ? { sourceChannel: String(c.source.channel) } : {}),
+    ...(typeof c?.pending_external_confirm === 'boolean' ? { pendingExternalConfirm: c.pending_external_confirm } : {}),
+    ...(typeof c?.has_sync_divergence === 'boolean' ? { hasSyncDivergence: c.has_sync_divergence } : {}),
+    ...(c?.outbound_status === null || typeof c?.outbound_status === 'string' ? { outboundStatus: c.outbound_status } : {}),
     ...(['marketplace', 'merchant', 'pickup'].includes(c?.delivered_by) ? { deliveredBy: c.delivered_by } : {}),
     origemOperacional,
     isQuickSale,
@@ -150,6 +155,7 @@ export function projectApiComandaToDeliveryView(c: any): DeliveryOrderView | nul
     confirmedPaymentMethod: c?.confirmed_payment_method || null,
     onlinePaymentStatus: c?.online_payment_status || null,
     scheduledFor: c?.scheduled_for || null,
+    ifoodPreparationStartsAt: c?.ifood_preparation_starts_at || null,
     changeFor: c?.delivery_troco_para == null ? null : Number(c.delivery_troco_para),
     motoboyId: c?.motoboy_id ?? null,
     criadoEm: parsedTime === '—' ? '12:00' : parsedTime,
@@ -199,8 +205,13 @@ export function reconcileDeliveryOrderAfterStatus(
   const identityAwareIncoming = {
     ...incoming,
     scheduledFor: incoming.scheduledFor ?? previous.scheduledFor,
+    ifoodPreparationStartsAt: incoming.ifoodPreparationStartsAt ?? previous.ifoodPreparationStartsAt,
     partner: incoming.partner ?? previous.partner,
     sourceChannel: incoming.sourceChannel ?? previous.sourceChannel,
+    pendingExternalConfirm: incoming.pendingExternalConfirm ?? previous.pendingExternalConfirm,
+    hasSyncDivergence: incoming.hasSyncDivergence ?? previous.hasSyncDivergence,
+    outboundStatus: incoming.outboundStatus === undefined ? previous.outboundStatus : incoming.outboundStatus,
+    prepaidPlatformFee: incoming.prepaidPlatformFee ?? previous.prepaidPlatformFee,
     deliveredBy: incoming.deliveredBy ?? previous.deliveredBy,
     cliente: isPlaceholderCustomerName(incoming.cliente) && !isPlaceholderCustomerName(previous.cliente)
       ? previous.cliente : incoming.cliente,

@@ -11,7 +11,7 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.pool import QueuePool
 from sqlalchemy.orm import sessionmaker
 
-from app.database import Base, get_db, current_restaurante_id
+from app.database import Base, get_db, current_restaurante_id, tenant_session_scope
 from app.models import Restaurante, Usuario, PrintAgentToken, PrintJob
 from app.routes import print_agents as print_agents_route
 from app.routes.print_agents import hash_token
@@ -2518,7 +2518,8 @@ def test_generic_printer_readiness_across_transports():
     assert state["printer_dispatchable"] is True
 
 
-def test_idle_paired_bluetooth_can_claim_without_being_reported_connected():
+@pytest.mark.parametrize("platform", ["linux", "android"])
+def test_idle_paired_bluetooth_can_claim_without_being_reported_connected(platform):
     now = datetime.datetime.now(datetime.timezone.utc)
     tenant_token = current_restaurante_id.set(1)
     db = TestingSessionLocal()
@@ -2527,8 +2528,8 @@ def test_idle_paired_bluetooth_can_claim_without_being_reported_connected():
         agent.last_seen_at = now
         agent.diagnostics_updated_at = now
         agent.printer_diagnostics = {
-            "adapter": "linux",
-            "platform": "linux",
+            "adapter": "android_bluetooth_spp" if platform == "android" else "linux",
+            "platform": platform,
             "printers": [
                 {
                     "name": "KA-1445",
@@ -2547,6 +2548,10 @@ def test_idle_paired_bluetooth_can_claim_without_being_reported_connected():
             ],
         }
         db.commit()
+        state = print_agents_route._agent_printer_state(agent, now)
+        assert state["printer_dispatchable"] is True
+        assert state["physical_printer_present"] is False
+        assert state["printer_ready"] is False
     finally:
         db.close()
         current_restaurante_id.reset(tenant_token)
@@ -3058,9 +3063,33 @@ def test_destination_configuration_requires_exact_eligible_tenant_pair_and_cas()
     assert preserved.json()["revision"] == 2 and preserved.json()["routes"] == [route, added]
     assert next(row for row in preserved.json()["endpoints"] if row["agent_id"] == "qa-local")["eligible"] is False
 
+    with TestingSessionLocal() as db:
+        db.add(PrintJob(
+            id="unconfirmed-route-failure", restaurante_id=2, document_type="producao",
+            destination="BAR", source_type="pedido", source_id="prior-bar-order",
+            status="failed", payload_text="Cupom anterior", attempts=1,
+            idempotency_key="explicit:prior-bar-order", printer_route_agent_id="qa-local",
+            printer_endpoint_id="endpoint-local", created_at=now, claimed_at=now,
+            last_error="Confira o papel.",
+        ))
+        db.commit()
+    assert cli.put(url, headers=headers, json={"revision":2, "routes":[]}).status_code == 409
+    with TestingSessionLocal() as db:
+        with tenant_session_scope(db, 2):
+            old_failure = db.get(PrintJob, "unconfirmed-route-failure")
+            old = now - datetime.timedelta(seconds=print_agents_route.PRINT_JOB_MAX_UNRESOLVED_AGE_SECONDS + 1)
+            old_failure.created_at = old
+            old_failure.claimed_at = old
+            db.commit()
+
     removed = cli.put(url, headers=headers, json={"revision":2, "routes":[]})
     assert removed.status_code == 200, removed.text
     assert removed.json()["revision"] == 3 and removed.json()["routes"] == []
+    with TestingSessionLocal() as db:
+        with tenant_session_scope(db, 2):
+            old_failure = db.get(PrintJob, "unconfirmed-route-failure")
+            assert old_failure.status == "failed"
+            assert old_failure.printer_endpoint_id == "endpoint-local"
 
 
 def test_legacy_agent_endpoints_cannot_claim_explicit_route_even_on_same_installation():
@@ -3121,3 +3150,104 @@ def test_central_table_check_reuses_agent_transaction_with_single_pool_slot():
             assert print_agents_route._central_table_exists(db, "remote_device_commands") is False
     finally:
         engine.dispose()
+
+
+def test_archived_failures_do_not_hide_work_or_allow_recovery(print_history_noon):
+    now = print_history_noon
+    cutoff = now - datetime.timedelta(seconds=print_agents_route.PRINT_JOB_MAX_UNRESOLVED_AGE_SECONDS)
+    with TestingSessionLocal() as db:
+        with tenant_session_scope(db, 2):
+            db.query(PrintJob).filter_by(id="job-2001").update({"created_at": now})
+            db.commit()
+        for job_id, created_at, payload, tenant in (
+            ("old-failure", cutoff - datetime.timedelta(seconds=1), "Cupom", 2),
+            ("compacted-failure", now, "", 2),
+            ("recent-failure", now, "Cupom", 2),
+            ("other-failure", now, "Cupom", 1),
+        ):
+            db.add(PrintJob(
+                id=job_id, restaurante_id=tenant, document_type="producao",
+                destination="COZINHA", source_type="pedido", source_id=job_id,
+                payload_text=payload, status="failed", attempts=3,
+                last_error="Sem papel", idempotency_key=f"history:{job_id}",
+                created_at=created_at,
+            ))
+        db.commit()
+    headers = jwt_headers("2", 2, "admin")
+    client = TestClient(app)
+    res = client.get("/api/print-agents/monitor", headers=headers)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert [job["id"] for job in body["queue_jobs"]] == ["job-2001", "recent-failure"]
+    assert body["failed_retry_window_seconds"] == 6 * 60 * 60
+    assert body["summary"]["failed"] == 1
+    assert body["summary"]["failed_today"] == 3
+    history = {job["id"]: job for job in body["history_jobs"]}
+    for job_id in ("old-failure", "compacted-failure"):
+        assert history[job_id]["display_status"] == "failed_archived"
+        assert history[job_id]["last_error"] == "Sem papel"
+        assert history[job_id]["can_retry"] is False
+        assert history[job_id]["can_reprint"] is False
+    assert client.post("/api/print-agents/jobs/old-failure/reprint", headers=headers).status_code == 410
+    retry = client.post("/api/print-agents/jobs/retry-batch", headers=headers, json={
+        "job_ids": ["old-failure", "compacted-failure", "recent-failure", "other-failure"],
+    })
+    assert retry.status_code == 200, retry.text
+    assert retry.json() == {
+        "status": "queued", "retried_job_ids": ["recent-failure"],
+        "ignored_job_ids": ["old-failure", "compacted-failure", "other-failure"],
+    }
+    with TestingSessionLocal() as db:
+        assert db.get(PrintJob, "other-failure").status == "failed"
+        with tenant_session_scope(db, 2):
+            assert db.get(PrintJob, "old-failure").status == "failed"
+            assert db.get(PrintJob, "recent-failure").status == "pending"
+
+
+def test_print_history_keeps_recent_failures_over_midnight_and_old_diagnostics(print_history_noon):
+    # 00:15 operational time in Fortaleza, not a UTC date transition.
+    now = print_history_noon.replace(hour=3, minute=15)
+    rows = (
+        ("yesterday-active-failure", now - datetime.timedelta(minutes=30)),
+        ("yesterday-archived-failure", now - datetime.timedelta(hours=7)),
+    )
+    with TestingSessionLocal() as db:
+        for job_id, created_at in rows:
+            db.add(PrintJob(
+                id=job_id, restaurante_id=2, document_type="producao", destination="COZINHA",
+                source_type="pedido", source_id=job_id, payload_text="CUPOM",
+                status="failed", idempotency_key=f"history:{job_id}", last_error="Sem papel",
+                created_at=created_at, attempts=3,
+            ))
+        db.commit()
+    print_agents_route._run_print_history_maintenance(2, now)
+    with TestingSessionLocal() as db:
+        with tenant_session_scope(db, 2):
+            active = db.get(PrintJob, rows[0][0])
+            archived = db.get(PrintJob, rows[1][0])
+            assert active.payload_text == "CUPOM"
+            assert archived.status == "failed"
+            assert archived.payload_text == ""
+            assert archived.last_error == "Sem papel"
+            assert archived.idempotency_key == f"history:{rows[1][0]}"
+
+
+def test_repeated_post_transport_failure_remains_terminal_and_preserves_diagnosis():
+    with TestingSessionLocal() as db:
+        agent = db.get(PrintAgentToken, "a1")
+        job = db.get(PrintJob, "job-1001")
+        job.status = "printing"
+        job.agent_id = agent.agent_id
+        db.commit()
+        first = print_agents_route.fail_job(
+            job.id, print_agents_route.FailJobRequest(error="Confira o papel"),
+            BackgroundTasks(), agent, db,
+        )
+        retry = print_agents_route.fail_job(
+            job.id, print_agents_route.FailJobRequest(error="Resposta anterior perdida"),
+            BackgroundTasks(), agent, db,
+        )
+        assert first == retry
+        assert first["status"] == "failed"
+        assert first["attempts"] == 1
+        assert db.get(PrintJob, "job-1001").last_error == "Confira o papel"
