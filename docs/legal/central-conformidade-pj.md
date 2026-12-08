@@ -9,10 +9,10 @@ Documento de consolidação preparatória da transição **CPF → CNPJ** (`KOMA
 - **Conciliação PF × PJ:** receitas anteriores à virada coordenada permanecem conciliadas na apuração PF; receitas PJ iniciam somente após aprovação Asaas, nova chave Pix empresarial, aprovação Legal 3.9 e ativação controlada de `KOMA_LEGAL_PROVIDER_PJ_ENABLED`.
 
 ## 2. Propriedade Intelectual, Marcas (INPI) e Ativos
-- **INPI (pesquisa `08/12/2026`):**
-  - `KÔMA`/`KOMA`: sem registro exato em NCL 09 e 42; pedido `945165889` (`KOMA`, `10/09/2026`, NCL 35) em prazo de oposição — avaliar estratégia prioritária de depósito/oposição com especialista em PI.
-  - `KÔMI`/`KOMI`: único registro exato antigo (`815750099`) está `Arquivado`; livre de colidência exata em NCL 09, 35, 42 e 43.
-  - `KOMANDINHA`: 0 ocorrências em todas as classes (livre para depósito).
+- **INPI (pesquisa `08/12/2026`, RPI `2918`):**
+  - `KÔMA`/`KOMA`: sem registro exato em NCL 09 e 42 (software/SaaS). Dossiê do pedido `945165889` (`KOMA`, `M. A. ALIMENTOS LTDA`, `10/09/2026`, NCL 35, RPI `2912` de `27/10/2026`, prazo de oposição até `28/12/2026`): especificação restrita a comércio/padaria/supermercado de alimentos (sem software/tecnologia). Busca fonética `COMA`: pedido `945433417` (`02/10/2026`, NCL 35, em prazo de oposição) e zero ativos em NCL 09/42/43.
+  - `KÔMI`/`KOMI`: único registro exato antigo (`815750099`) está `Arquivado`; busca fonética `COMI` possui registros em vigor apenas em NCL 29 e 30 (`916681530`/`916681548`, alimentos), livre de colidência exata em NCL 09, 35, 42 e 43.
+  - `KOMANDINHA` / `COMANDINHA`: 0 ocorrências em todas as classes (livre para depósito).
 - **Código e artes:** repositórios sob conta `Georlan` (`sistema-gourmet-bistro`, `koma-print-distribution`, `koma-b2c`, `koma-workspace`, `koma-agent-qa-lab`) e ativos em `public/brand/` / `src/brand/komaBrand.ts`. Formalizar cessão/licença para a PJ antes da expansão de equipe.
 - **Domínio:** `komafood.com.br` ativo (registro `11/09/2026`, expiração `11/09/2027`); conferir titularidade documental junto ao Registro.br sem interromper DNS.
 
