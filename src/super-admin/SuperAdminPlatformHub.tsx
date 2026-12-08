@@ -1,12 +1,13 @@
 import React from "react";
-import { Activity, History, KeyRound, Settings, Shield } from "lucide-react";
+import { Activity, History, KeyRound, Settings, Shield, ShieldCheck } from "lucide-react";
 import { SuperAdminAuditTab } from "./SuperAdminAuditTab";
 import { SuperAdminIntegrationRegistry } from "./SuperAdminIntegrationRegistry";
+import { SuperAdminLgpdTab } from "./SuperAdminLgpdTab";
 import { SuperAdminOperationsTab } from "./SuperAdminOperationsTab";
 import { SuperAdminOperatorsTab } from "./SuperAdminOperatorsTab";
 import { SuperAdminSettingsTab } from "./SuperAdminSettingsTab";
 
-export type PlatformView = "health" | "integrations" | "operators" | "audit" | "settings";
+export type PlatformView = "health" | "integrations" | "operators" | "audit" | "lgpd" | "settings";
 
 interface SuperAdminPlatformHubProps {
   activeView: PlatformView;
@@ -18,6 +19,7 @@ const views = [
   { id: "integrations" as const, label: "Integrações", icon: Settings },
   { id: "operators" as const, label: "Operadores & RBAC", icon: Shield },
   { id: "audit" as const, label: "Auditoria", icon: History },
+  { id: "lgpd" as const, label: "LGPD & Privacidade", icon: ShieldCheck },
   { id: "settings" as const, label: "Configurações", icon: KeyRound },
 ];
 
@@ -73,6 +75,7 @@ export function SuperAdminPlatformHub({
       {activeView === "integrations" && <SuperAdminIntegrationRegistry />}
       {activeView === "operators" && <SuperAdminOperatorsTab />}
       {activeView === "audit" && <SuperAdminAuditTab />}
+      {activeView === "lgpd" && <SuperAdminLgpdTab />}
       {activeView === "settings" && <SuperAdminSettingsTab />}
     </div>
   );

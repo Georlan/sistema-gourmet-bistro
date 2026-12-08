@@ -35,6 +35,7 @@ _FOUNDER_ONLY_PERMISSIONS = frozenset({
     "platform:credentials:manage",
     "platform:infra:deploy",
     "platform:db:manage",
+    "lgpd:export",
 })
 
 _ENGINEERING_PERMISSIONS = frozenset({
@@ -70,6 +71,8 @@ _ENGINEERING_PERMISSIONS = frozenset({
     "reports:reliability",
     "reports:support",
     "reports:export",
+    "lgpd:read",
+    "lgpd:manage",
 })
 
 _SUPPORT_PERMISSIONS = frozenset({
@@ -100,6 +103,8 @@ _SUPPORT_PERMISSIONS = frozenset({
     "reports:operation",
     "reports:reliability",
     "reports:support",
+    "lgpd:read",
+    "lgpd:manage",
 })
 
 _FINANCE_PERMISSIONS = frozenset({
@@ -164,6 +169,8 @@ _AI_AGENT_PERMISSIONS = frozenset({
     "reports:operation",
     "reports:reliability",
     "reports:support",
+    "lgpd:read",
+    "lgpd:manage",
 })
 
 ALL_SUPER_ADMIN_PERMISSIONS: frozenset[str] = (
