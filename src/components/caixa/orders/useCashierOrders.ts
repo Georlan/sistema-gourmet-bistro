@@ -354,10 +354,19 @@ export function useCashierOrders({
     setSelectedKanbanOrder((current: any) => {
       if (!current?.marketplaceSyncDetail) return current;
       const order = deliveryOrders.find((row) => String(row.id) === String(current.id));
-      if (!order || (current.pendingExternalConfirm === order.pendingExternalConfirm
-        && current.hasSyncDivergence === order.hasSyncDivergence)) return current;
-      return { ...current, pendingExternalConfirm: order.pendingExternalConfirm,
-        hasSyncDivergence: order.hasSyncDivergence };
+      if (!order || (
+        current.pendingExternalConfirm === order.pendingExternalConfirm
+        && current.hasSyncDivergence === order.hasSyncDivergence
+        && current.paymentNeedsReview === order.paymentNeedsReview
+        && current.paymentReviewReason === order.paymentReviewReason
+      )) return current;
+      return {
+        ...current,
+        pendingExternalConfirm: order.pendingExternalConfirm,
+        hasSyncDivergence: order.hasSyncDivergence,
+        paymentNeedsReview: order.paymentNeedsReview,
+        paymentReviewReason: order.paymentReviewReason,
+      };
     });
   }, [deliveryOrders]);
   const motoboysRequestRef = useRef(0);
@@ -918,6 +927,8 @@ export function useCashierOrders({
       marketplaceSyncDetail: Boolean(order.sourceChannel),
       pendingExternalConfirm: order.pendingExternalConfirm,
       hasSyncDivergence: order.hasSyncDivergence,
+      paymentNeedsReview: order.paymentNeedsReview,
+      paymentReviewReason: order.paymentReviewReason,
       canal: order.canal,
       partner: order.partner,
       telefone: order.telefone,

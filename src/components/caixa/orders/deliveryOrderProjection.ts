@@ -143,6 +143,9 @@ export function projectApiComandaToDeliveryView(c: any): DeliveryOrderView | nul
     ...(typeof c?.pending_external_confirm === 'boolean' ? { pendingExternalConfirm: c.pending_external_confirm } : {}),
     ...(typeof c?.has_sync_divergence === 'boolean' ? { hasSyncDivergence: c.has_sync_divergence } : {}),
     ...(c?.outbound_status === null || typeof c?.outbound_status === 'string' ? { outboundStatus: c.outbound_status } : {}),
+    ...(typeof c?.payment_needs_review === 'boolean' ? { paymentNeedsReview: c.payment_needs_review } : {}),
+    ...(c?.payment_review_reason === null || typeof c?.payment_review_reason === 'string'
+      ? { paymentReviewReason: c.payment_review_reason } : {}),
     ...(['marketplace', 'merchant', 'pickup'].includes(c?.delivered_by) ? { deliveredBy: c.delivered_by } : {}),
     origemOperacional,
     isQuickSale,
@@ -211,6 +214,8 @@ export function reconcileDeliveryOrderAfterStatus(
     pendingExternalConfirm: incoming.pendingExternalConfirm ?? previous.pendingExternalConfirm,
     hasSyncDivergence: incoming.hasSyncDivergence ?? previous.hasSyncDivergence,
     outboundStatus: incoming.outboundStatus === undefined ? previous.outboundStatus : incoming.outboundStatus,
+    paymentNeedsReview: incoming.paymentNeedsReview ?? previous.paymentNeedsReview,
+    paymentReviewReason: incoming.paymentReviewReason === undefined ? previous.paymentReviewReason : incoming.paymentReviewReason,
     prepaidPlatformFee: incoming.prepaidPlatformFee ?? previous.prepaidPlatformFee,
     deliveredBy: incoming.deliveredBy ?? previous.deliveredBy,
     cliente: isPlaceholderCustomerName(incoming.cliente) && !isPlaceholderCustomerName(previous.cliente)

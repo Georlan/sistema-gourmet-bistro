@@ -96,6 +96,9 @@ def load_external_order_sources(db, restaurant_id, check_ids, *, launch_ids=None
         target_id = row.comanda_id or row.internal_order_id
         raw = row.raw_payload if isinstance(getattr(row, 'raw_payload', None), dict) else {}
         sync = raw.get('external_sync') if isinstance(raw.get('external_sync'), dict) else {}
+        pay_cls = raw.get('payment_classification') if isinstance(raw.get('payment_classification'), dict) else {}
+        pay_parts = pay_cls.get('parts') if isinstance(pay_cls.get('parts'), list) else []
+        review_reasons = [str(p.get('review_reason')) for p in pay_parts if isinstance(p, dict) and p.get('review_reason')]
         statuses, latest, legacy_error = _outbound_sync_statuses(sync)
         grouped[target_id].append({
             'provider': row.provider,
@@ -105,6 +108,8 @@ def load_external_order_sources(db, restaurant_id, check_ids, *, launch_ids=None
             'legacy_sync_error': legacy_error,
             'platform_fee': getattr(row, 'platform_fee', None),
             'schedule': row.schedule if row.provider == 'ifood' else None,
+            'payment_needs_review': bool(pay_cls.get('needs_review')),
+            'payment_review_reason': review_reasons[0] if review_reasons else None,
         })
     result = {}
     for cid, entries in grouped.items():
@@ -113,6 +118,7 @@ def load_external_order_sources(db, restaurant_id, check_ids, *, launch_ids=None
         sync_statuses = set().union(*(e['sync_statuses'] for e in entries))
         latest = next((e['outbound_status'] for e in reversed(entries) if e['outbound_status']), None)
         actionable = next((status for status in _OUTBOUND_PRIORITY if status in sync_statuses), latest)
+        pay_reasons = [e['payment_review_reason'] for e in entries if e.get('payment_review_reason')]
         result[cid] = {
             **({'ifood_schedule': entries[0]['schedule']} if len(entries) == 1 and entries[0]['schedule'] else {}),
             **({'prepaid_platform_fee': entries[0]['platform_fee']} if len(entries) == 1 and entries[0]['platform_fee'] else {}),
@@ -121,6 +127,8 @@ def load_external_order_sources(db, restaurant_id, check_ids, *, launch_ids=None
             'outbound_status': actionable,
             'pending_external_confirm': bool(sync_statuses & _PENDING_OUTBOUND),
             'has_sync_divergence': bool(sync_statuses & {'needs_reconciliation', 'failed'}) or any(e['legacy_sync_error'] for e in entries),
+            'payment_needs_review': any(e.get('payment_needs_review') for e in entries),
+            'payment_review_reason': pay_reasons[0] if pay_reasons else None,
         }
     return result
 

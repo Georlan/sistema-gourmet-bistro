@@ -22,6 +22,8 @@ export interface DeliveryOrderView {
   pendingExternalConfirm?: boolean;
   hasSyncDivergence?: boolean;
   outboundStatus?: string | null;
+  paymentNeedsReview?: boolean;
+  paymentReviewReason?: string | null;
   origemOperacional: 'smartpos' | 'cardapio' | 'caixa' | 'garcom' | 'desconhecida';
   isQuickSale: boolean;
   quantidadeItens: number;

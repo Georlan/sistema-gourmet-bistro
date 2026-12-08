@@ -551,6 +551,8 @@ class ComandaDetail(ComandaResponse):
     has_sync_divergence: bool = False
     outbound_status: Optional[str] = None
     prepaid_platform_fee: float | None = None
+    payment_needs_review: bool = False
+    payment_review_reason: Optional[str] = None
     itens: List[ItemResponse] = []
     lancamentos: List[LancamentoResponse] = []
     # Nested: garcom name (populated via SQLAlchemy relationship)

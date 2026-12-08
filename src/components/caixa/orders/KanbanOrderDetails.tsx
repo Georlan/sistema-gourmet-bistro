@@ -80,6 +80,8 @@ export interface KanbanDetailOrder {
   readonly courierAssignment?: KanbanCourierAssignment;
   readonly pendingExternalConfirm?: boolean;
   readonly hasSyncDivergence?: boolean;
+  readonly paymentNeedsReview?: boolean;
+  readonly paymentReviewReason?: string | null;
 }
 
 export interface KanbanOrderDetailsProps {
@@ -331,6 +333,12 @@ export function KanbanOrderDetails({
                 <span className="orders-card__chip" data-sync="pending">
                   <Clock size={14} aria-hidden="true" />
                   <span>Confirmação externa pendente</span>
+                </span>
+              )}
+              {selectedKanbanOrder.paymentNeedsReview && (
+                <span className="orders-card__chip" data-payment-review="true">
+                  <AlertTriangle size={14} aria-hidden="true" />
+                  <span>Recebimento para revisar</span>
                 </span>
               )}
             </div>

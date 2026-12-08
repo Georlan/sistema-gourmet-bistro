@@ -109,6 +109,7 @@ class MarketplaceOrderPayment:
     platform_fee_type: Optional[str] = None
     platform_fee_liability: Optional[str] = None
     platform_prepaid_parts: Tuple[Decimal, ...] = ()
+    methods: Tuple[dict[str, Any], ...] = ()
 
     def __post_init__(self) -> None:
         if self.status not in {"prepaid", "collect_on_delivery"}:
@@ -193,7 +194,11 @@ def _resolve_order_channel(provider: str) -> OrderChannel:
     return _PROVIDER_TO_CHANNEL.get(_normalize_slug(provider), OrderChannel.API)
 
 
-def _compact_external_metadata(intake: MarketplaceOrderIntake) -> dict[str, Any]:
+def _compact_external_metadata(
+    intake: MarketplaceOrderIntake,
+    *,
+    payment_classification: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
     """Extrai apenas metadados operacionais compactos (sem payload bruto ilimitado)."""
     provider_clean = _normalize_slug(intake.provider)
     caps = resolve_channel_capabilities(provider_clean, delivered_by=intake.logistics.delivered_by)
@@ -203,6 +208,7 @@ def _compact_external_metadata(intake: MarketplaceOrderIntake) -> dict[str, Any]
         "event_id": intake.event_id,
         "delivered_by": intake.logistics.delivered_by,
         "capabilities": caps.to_metadata(),
+        **({"payment_classification": payment_classification} if payment_classification is not None else {}),
         **({"schedule": {
             "preparation_starts_at": intake.preparation_starts_at.isoformat(),
             "starts_at": intake.scheduled_for.isoformat() if intake.scheduled_for else None,
@@ -398,6 +404,24 @@ class MarketplaceIngressService:
         )
 
         # 4. Executa criação + referência externa na mesma transação
+        payment_classification: Optional[dict[str, Any]] = None
+        if provider_clean == "ifood" or intake.payment.methods:
+            from ...services.ifood_channel_settings import classify_ifood_payment_for_display
+
+            raw_methods = list(intake.payment.methods) if intake.payment.methods else [
+                {
+                    "type": "ONLINE" if intake.payment.status == "prepaid" else "OFFLINE",
+                    "method": intake.payment.method,
+                    "brand": "",
+                    "value": float(to_money_decimal(intake.payment.customer_total)),
+                }
+            ]
+            payment_classification = classify_ifood_payment_for_display(
+                db,
+                restaurant_id=verified_binding.restaurant_id,
+                methods=raw_methods,
+            )
+
         try:
             with db.begin_nested() if commit else nullcontext():
                 order_dto = OrderApplicationService.create_order(db=db, cmd=cmd, commit=False)
@@ -408,7 +432,10 @@ class MarketplaceIngressService:
                     merchant_id=verified_binding.merchant_id,
                     external_order_id=external_order_id_clean,
                     internal_order_id=str(order_dto.order_id),
-                    raw_payload=_compact_external_metadata(intake),
+                    raw_payload=_compact_external_metadata(
+                        intake,
+                        payment_classification=payment_classification,
+                    ),
                 )
                 if broadcast and not intake.onboarding_test:
                     from ...websocket_manager import manager
