@@ -59,7 +59,7 @@
         "docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md",
         "docs/legal/b14-conformidade.md"
       ],
-      "chunk_count": 22
+      "chunk_count": 24
     },
     {
       "topic": "scale_up_tracker",
@@ -287,8 +287,8 @@
     },
     {
       "path": "docs/legal/b14-conformidade.md",
-      "sha256": "ccc64fcd2e0a14b5",
-      "bytes": 16703,
+      "sha256": "39a92feab62d50e7",
+      "bytes": 27689,
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md"
     },
     {
@@ -1328,7 +1328,7 @@
       "title": "B14 — Conformidade jurídica, regulatória e governança",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "ccc64fcd2e0a14b5",
+      "sha256": "39a92feab62d50e7",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1343,10 +1343,28 @@
     {
       "id": "guia_vivo_blocks:b14-conformidade:2",
       "topic": "guia_vivo_blocks",
+      "title": "Formalização do prestador SaaS — 07/12/2026",
+      "source_path": "docs/legal/b14-conformidade.md",
+      "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
+      "sha256": "39a92feab62d50e7",
+      "allowed_roles": [
+        "founder",
+        "engineering",
+        "support",
+        "onboarding",
+        "commercial",
+        "marketing",
+        "automation"
+      ],
+      "excerpt": "Baseline conferido: PDV `1232976`, contrato Business V4, Legal 3.8 publicada (#1653/#1654); KÔMI `364287f3`, produto consumidor distinto, sem alteração contratual nesta rodada. Este PR acompanha a transição, não muda prestador, configuração, contratos ou cobrança. Não registrar aqui documentos empresariais, contatos pessoais, comprovantes privados ou identificadores de conta.\n\n| Frente | Estado verificável | Evidência necessária para avançar |\n|---|---|---|\n| Cadastro empresarial | Comprovante da Receita e Certificado Inova Simples conferidos em fonte restrita: cadastro ativo desde 06/12/2026, natureza 234-8 (Empresa Simples de Inovação), CNAE principal 63.19-4/00 e nenhum CNAE secundário informado. A abertura não comprova opção tributária nem habilitação fiscal. | Preservar os dois comprovantes em pasta restrita; validar poderes de representação e situação tributária em separado. [Receita](https://www.gov.br/pt-br/servicos/consultar-cadastro-nacional-de-pessoas-juridicas) · [Manual Inova Simples](https://www.gov.br/empresas-e-negocios/pt-br/inova-simples/preciso-de-informacoes/manua [...]"
+    },
+    {
+      "id": "guia_vivo_blocks:b14-conformidade:3",
+      "topic": "guia_vivo_blocks",
       "title": "Decisão sobre a primeira cobrança",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "ccc64fcd2e0a14b5",
+      "sha256": "39a92feab62d50e7",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1359,12 +1377,12 @@
       "excerpt": "A seção 6 de Planos 3.7 excluía Pix avulso para novas assinaturas. A Legal 3.8 ativa formaliza a modalidade de Pix convencional por ciclo do Billing V5. O snapshot vigente e a proveniência frontend/backend estão em #1653 e #1654. A liberação do piloto ainda exige as evidências do Tracker, com os aceites históricos preservados. Uma autorização de Pix Automático deve identificar o pagador, a recorrência e sua revogação.\n\nUm restaurante histórico precisa de evidência própria de preço, início e última data gratuita. Para a condição informada de último dia grátis em 30/11/2026, a primeira cobrança é elegível **a partir de 01/12/2026 às 00h de Fortaleza**, após os demais requisitos da oferta. A ausência de vínculo eletrônico exige localizar a prova histórica ou formalizar legitimamente a condição. O registro de benefício comercial e o aceite pelo representante são atos distintos."
     },
     {
-      "id": "guia_vivo_blocks:b14-conformidade:3",
+      "id": "guia_vivo_blocks:b14-conformidade:4",
       "topic": "guia_vivo_blocks",
       "title": "Matriz de risco e evidência de saída",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "ccc64fcd2e0a14b5",
+      "sha256": "39a92feab62d50e7",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1377,12 +1395,12 @@
       "excerpt": "| Blocos | Risco e estado apurado | Dono | Evidência para encerrar |\n|---|---|---|---|\n| B0, B11, B12 | Dependência de infraestrutura e transferências. Supabase reportou região EUA. Instrumentos aplicáveis e expurgo de backups pendentes de comprovação. | Engenharia + privacidade | Relação serviço, fluxo, região, prazo, contrato assinado e mecanismo aplicável. Restaurar backup isolado e demonstrar reexecução das exclusões devidas. |\n| B1, B13 | O #1597 substituiu a associação de comandas por nome pelo vínculo de cliente no restaurante. Os testes cobrem homônimos, telefone, comanda sem vínculo e isolamento entre restaurantes. | Engenharia + operação | Acompanhar o tratamento de comandas históricas sem vínculo e registrar solicitação, identidade verificada, resposta, retenção justificada e encerramento. |\n| B2, B13 | Acessibilidade do contrato, checkout e exportação. Cobertura humana pendente. | Produto + QA | Percorrer com teclado, leitor de tela, zoom e contraste, incluindo erros e Pix copia e cola. Guardar versão, navegador, tecnologia assistiva e resultado. |\n| B3, B4, B7 | A políti [...]"
     },
     {
-      "id": "guia_vivo_blocks:b14-conformidade:4",
+      "id": "guia_vivo_blocks:b14-conformidade:5",
       "topic": "guia_vivo_blocks",
       "title": "Registro histórico da minuta que antecedeu a Legal 3.8 publicada",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "ccc64fcd2e0a14b5",
+      "sha256": "39a92feab62d50e7",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1395,12 +1413,12 @@
       "excerpt": "A tabela preserva as propostas iniciais comparadas aos oito documentos de `src/legal/legalContentV37.ts`. Consulte `src/legal/legalContentV38.ts` para o texto vigente e a atualização de 03/12 abaixo para a evidência de publicação. O pacote 3.7 e a prova individual de quem já contratou continuam preservados.\n\n| Documento 3.7 | Cláusula proposta ou decisão editorial para a próxima versão |\n|---|---|\n| Termos de Uso | Antes do aceite, o contratante poderá consultar [nome e CPF/CNPJ do prestador efetivo], endereço e canal eletrônico. O período grátis começa após implantação essencial e liberação aplicável. O cancelamento durante o teste impede a primeira cobrança automática. Quando houver relação de consumo, o canal de cancelamento também receberá o exercício do direito legal de arrependimento. Validar incidência e termo inicial com advogado. |\n| Planos | O Pix convencional depende de iniciativa do pagador em cada ciclo. A contratação informará preço-base, adicionais elegíveis, desconto, taxa absorvida ou repassada, número e valor de cada parcela, total, vencimentos e renovação. O descon [...]"
     },
     {
-      "id": "guia_vivo_blocks:b14-conformidade:5",
+      "id": "guia_vivo_blocks:b14-conformidade:6",
       "topic": "guia_vivo_blocks",
       "title": "Critério de liberação por funcionalidade",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "ccc64fcd2e0a14b5",
+      "sha256": "39a92feab62d50e7",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1413,12 +1431,12 @@
       "excerpt": "1. No PR, identificar público, canal, efeito financeiro ou pessoal, versão do catálogo e documentos afetados. Registrar fonte oficial e condicionantes de aplicação.\n2. Anexar o teste apropriado ao risco, com tenant sintético, versão testada, caso permitido, negativa, retentativa e reversão. Para cobrança, incluir eventos externos e extrato do Sandbox. Para acessibilidade, registrar a tarefa concluída com tecnologia assistiva.\n3. Registrar a decisão de quem pode tomá-la, a data, o escopo e a referência documental em local restrito. Manter segredos, CPF, comprovantes identificáveis e URLs de fatura fora do Git.\n4. No tracker, registrar separadamente código integrado, versão entregue por serviço, homologação operacional e aprovação da oferta. Se uma evidência essencial faltar, manter a modalidade indisponível e abrir a próxima tarefa com responsável e critério de saída."
     },
     {
-      "id": "guia_vivo_blocks:b14-conformidade:6",
+      "id": "guia_vivo_blocks:b14-conformidade:7",
       "topic": "guia_vivo_blocks",
       "title": "Referências oficiais",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "ccc64fcd2e0a14b5",
+      "sha256": "39a92feab62d50e7",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1431,12 +1449,12 @@
       "excerpt": "- Formação da oferta, identificação, cancelamento e arrependimento quando aplicáveis. [Decreto 7.962/2013](https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2013/decreto/d7962.htm) e [CDC](https://www.planalto.gov.br/ccivil_03/leis/l8078compilado.htm).\n- Diferenciação por prazo ou instrumento e divulgação de descontos. A tarifa contratada, o efeito tributário e o preço anterior exigem prova própria. [Lei 13.455/2017](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2017/lei/l13455.htm).\n- Tratamento de dados, direitos, registros e transferências. [LGPD](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm), [Marco Civil, art. 15](https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2014/lei/l12965.htm) e [ANPD sobre transferências](https://www.gov.br/anpd/pt-br/assuntos/assuntos-internacionais/transferencia-internacional-de-dados).\n- O prazo geral do controlador para incidente com risco ou dano relevante é de três dias úteis. Verificar regras específicas e eventual enquadramento de pequeno porte. Registrar separadamente o aviso contratual operador–controlador. [...]"
     },
     {
-      "id": "guia_vivo_blocks:b14-conformidade:7",
+      "id": "guia_vivo_blocks:b14-conformidade:8",
       "topic": "guia_vivo_blocks",
       "title": "Evidência Billing V5.4 em 30/11/2026",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "ccc64fcd2e0a14b5",
+      "sha256": "39a92feab62d50e7",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1449,12 +1467,12 @@
       "excerpt": "No Asaas Sandbox, uma fatura de R$ 5,00 emitida no painel foi paga via\nQR Pix dinâmico entre duas contas de teste. O estorno integral sintético de\nR$ 79,90 foi concluído no painel. A conciliação no KÔMA da mesma fatura\nemitida pelo seu backend ainda depende de homologação. A Legal 3.7 permanece\nvigente e a minuta 3.8 do PR #1602 requer revisão antes de publicação.\n\nTarifa padrão do provedor serve para formar preços. Promoções servem à\nprevisão e à apuração de custo. Repasse, informação prévia no checkout,\nefeitos do cancelamento e tratamento de acesso após estorno exigem validação\njurídica. A classificação contábil do bruto, tarifa, líquido e estorno em\nperíodos distintos exige validação contábil."
     },
     {
-      "id": "guia_vivo_blocks:b14-conformidade:8",
+      "id": "guia_vivo_blocks:b14-conformidade:9",
       "topic": "guia_vivo_blocks",
       "title": "Proposta para acesso após estorno — pendente de aprovação",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "ccc64fcd2e0a14b5",
+      "sha256": "39a92feab62d50e7",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1467,12 +1485,12 @@
       "excerpt": "Não usar estorno como cancelamento automático de plano ou retirada de dias\npagos. Estorno parcial não altera o acesso por si só. No integral ou em\nchargeback concluído, encaminhar para decisão auditada conforme o aceite e\na situação da assinatura; preservar consulta, exportação e suporte, não\nreabrir a fatura estornada por callback atrasado e não emitir nova cobrança\nautomaticamente. Produto, jurídico e financeiro devem aprovar a política,\na comunicação e o efeito por cenário antes da aplicação. Esta proposta não\naltera a Legal 3.7 nem dá vigência à minuta 3.8.\n\nSeparar estorno solicitado, em processamento, negado e concluído. Falha ou\npendência conserva o acesso vigente e não gera reversão financeira. No parcial\nconcluído, registrar o incremento estornado e o crédito original. No integral\nconcluído, registrar motivo, referência, valor, datas e decisão de acesso antes\nde mudar a assinatura. Preservar consulta e exportação durante eventual revisão.\nSubmeter o prazo de comunicação, a base contratual e o tratamento contábil de\ncada caso à aprovação antes do piloto."
     },
     {
-      "id": "guia_vivo_blocks:b14-conformidade:9",
+      "id": "guia_vivo_blocks:b14-conformidade:10",
       "topic": "guia_vivo_blocks",
       "title": "Evidência de bancada Billing V5.5 — 30/11/2026",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "ccc64fcd2e0a14b5",
+      "sha256": "39a92feab62d50e7",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1485,12 +1503,12 @@
       "excerpt": "A decisão do fundador autoriza preparar preço final superior em modalidades mais onerosas. Não autoriza publicação nem vigência de nova oferta. Pix mantém o preço-base com custo absorvido na preparação. Cartão não entra no piloto. A simulação de cartão mensal a 2,99% + R$ 0,49, antes do impacto fiscal, resulta em R$ 103,48 (Pocket), R$ 185,95 (Pro) e R$ 309,65 (Premium); confirmar tarifa permanente e tratamento fiscal antes de publicar. Não usar a tarifa de teste do Sandbox como comprovação de tarifa padrão.\n\n[O worker emitiu uma fatura sintética Pix de R$ 79,90 com QR dinâmico](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46534369887/job/142256480267), mas [o pagamento não completou no Sandbox](https://github.com/Georlan/sistema-gourmet-bistro/actions/runs/46534877754/job/142258230613). A Legal 3.7 continua vigente; a minuta 3.8 segue sem homologação de oferta, decisão final de acesso pós-estorno ou revisão contábil/jurídica formal. Não usar a evidência técnica isolada para abrir contratação Pix."
     },
     {
-      "id": "guia_vivo_blocks:b14-conformidade:10",
+      "id": "guia_vivo_blocks:b14-conformidade:11",
       "topic": "guia_vivo_blocks",
       "title": "Atualização de conformidade Billing V5.5 — 01/12/2026 (branch sincronizada com `79804b8e`)",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "ccc64fcd2e0a14b5",
+      "sha256": "39a92feab62d50e7",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1501,6 +1519,24 @@
         "automation"
       ],
       "excerpt": "- A direção comercial do fundador para a regra de acesso após estorno (`05.12`: parcial preserva o período; integral do ciclo vigente encerra a cobertura paga daquele ciclo; integral de ciclo anterior preserva ciclo posterior já pago; pendência/recusa preserva acesso; estorno não autoriza nova cobrança automática) está implementada no código do PR `#1584` (`20261201billrefund`, revalidada em PostgreSQL 17 descartável) e redigida na minuta Legal 3.8 (`#1602`).\n- A **Legal 3.7 permanece congelada e vigente** (`tests/legalVersionParity.test.ts` e `tests/legalPublicFlow.test.ts` aprovados após sincronização com `main`).\n- **Legal 3.8 ativada em `03/12/2026` (`#1653` `be7f6014` + `#1654` `9af2cb79`):** snapshot `src/legal/legalContentV38.ts` (`db431d6aa89a8d9173c066d5b5161105006f29e7`) formaliza Pix por ciclo com tarifa absorvida e regra pós-estorno `05.12`, mantendo `3.4`–`3.7` congelados (`tests/legalVersionParity.test.ts` e `tests/legalPublicFlow.test.ts` `27 passed`; `#1602` encerrado como superado). Prestador confirmado em CPF (`KOMA_LEGAL_PROVIDER_*` no Railway) e chave Pix `georlan [...]"
+    },
+    {
+      "id": "guia_vivo_blocks:b14-conformidade:12",
+      "topic": "guia_vivo_blocks",
+      "title": "Atualização de transição CPF → CNPJ — 08/12/2026",
+      "source_path": "docs/legal/b14-conformidade.md",
+      "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
+      "sha256": "39a92feab62d50e7",
+      "allowed_roles": [
+        "founder",
+        "engineering",
+        "support",
+        "onboarding",
+        "commercial",
+        "marketing",
+        "automation"
+      ],
+      "excerpt": "- **Engenharia (`#1725` e `#1766`):** `#1725` integrado em `main`; `#1766` sincronizado com `main` preservando o prestador PF por padrão (`KOMA_LEGAL_PROVIDER_PJ_ENABLED=false` e `PJ_APPROVED_LEGAL_BUNDLE=None`) até publicação jurídica e ativação coordenada.\n- **iFood (`koma-pdv`):** homologação aprovada em `07/12/2026` às `16h58` (Fortaleza) para os módulos `ORDER` e `EVENTS`. Chamado `37574237` resolvido: aba **Permissões** desbloqueada para solicitar autorização de loja (`Pedir autorização` habilitado); suporte registrou que não realiza revogação/reemissão de `clientSecret` exceto em situações excepcionais. A base técnica homologada (`#1749`/`#1755`) já foi integrada na `main` via `#1789` (`0c6f46d7`), mantendo o piloto desativado por padrão até autorização da loja e conferência de credencial.\n- **Asaas:** conta PF auditada (`Nível 3`, sem subcontas, sem cobranças pendentes/vencidas, sem estornos/chargebacks e sem assinaturas ativas; webhook `KOMA Billing V5` ativo; chave Pix PF dependente de substituição após conversão). Tela de conversão PF → PJ preparada e aguardando preenchime [...]"
     },
     {
       "id": "scale_up_tracker:scale-up-tracker:1",

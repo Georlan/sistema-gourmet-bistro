@@ -217,6 +217,15 @@ class IfoodOrderTranslator:
             marketplace_discount=to_money_decimal(marketplace_discount),
             merchant_payout_expected=payout_expected,
             change_for=change_for,
+            methods=tuple(
+                {
+                    "type": m.type,
+                    "method": m.method,
+                    "brand": "",
+                    "value": float(m.value),
+                }
+                for m in order.payments.methods
+            ),
         )
 
         return MarketplaceOrderIntake(

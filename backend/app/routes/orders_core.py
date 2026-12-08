@@ -1329,6 +1329,8 @@ def _listar_delivery_operacional(db: Session, *, pending_only: bool) -> List[Com
             detail.has_sync_divergence = bool(info.get('has_sync_divergence'))
             detail.outbound_status = info.get('outbound_status')
             detail.prepaid_platform_fee = info.get('prepaid_platform_fee')
+            detail.payment_needs_review = bool(info.get('payment_needs_review'))
+            detail.payment_review_reason = info.get('payment_review_reason')
     return details
 
 
