@@ -1,0 +1,638 @@
+"""Fila de pendências de vínculo de catálogo e prévia de importação autorizada."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from difflib import SequenceMatcher
+from typing import Any, Optional
+import uuid
+from uuid import UUID
+
+from sqlalchemy.orm import Session
+
+from ..adapters.orders.ifood_catalog_mapping import (
+    IfoodCatalogLink,
+    IfoodCatalogMapping,
+    IfoodCatalogMappingError,
+    resolve_ifood_catalog,
+)
+from ..adapters.orders.ifood_order_payload import IfoodOrder
+from ..models import (
+    Categoria,
+    MarketplaceCatalogLink,
+    MarketplaceCatalogPendingItem,
+    MarketplaceMerchantBinding,
+    OpcaoModificador,
+    Produto,
+)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _normalize_path_key(raw_path: str | tuple[UUID, ...]) -> str:
+    if isinstance(raw_path, tuple):
+        parts = [str(p) for p in raw_path]
+    else:
+        parts = [p.strip() for p in str(raw_path or "").split("/") if p.strip()]
+    if not 1 <= len(parts) <= 3:
+        raise ValueError("Caminho externo deve conter de 1 a 3 UUIDs.")
+    uuids = [str(UUID(part)) for part in parts]
+    return "/".join(uuids)
+
+
+def _infer_kind(path_key: str) -> str:
+    depth = len(path_key.split("/"))
+    if depth == 1:
+        return "product"
+    if depth == 2:
+        return "option"
+    return "customization"
+
+
+def _suggest_local_match(
+    *,
+    external_name: str,
+    external_code: Optional[str],
+    item_kind: str,
+    products: list[Produto],
+    modifiers: list[OpcaoModificador],
+) -> tuple[Optional[str], Optional[str], float]:
+    """Sugere candidato por SKU/nome/similaridade, nunca confirmando sozinho."""
+    candidates: list[tuple[str, str]] = (
+        [(str(p.id), str(p.nome or "")) for p in products]
+        if item_kind == "product"
+        else [(str(m.id), str(m.nome or "")) for m in modifiers]
+    )
+    clean_code = str(external_code or "").strip().casefold()
+    if clean_code:
+        for cid, cname in candidates:
+            if cid.strip().casefold() == clean_code:
+                return cid, "sku_id_match", 1.0
+
+    clean_name = " ".join(str(external_name or "").strip().casefold().split())
+    if not clean_name:
+        return None, None, 0.0
+
+    best_id: Optional[str] = None
+    best_score = 0.0
+    for cid, cname in candidates:
+        norm_cname = " ".join(cname.strip().casefold().split())
+        if norm_cname == clean_name:
+            return cid, "exact_name_suggestion", 1.0
+        score = SequenceMatcher(None, clean_name, norm_cname).ratio()
+        if score > best_score:
+            best_score = score
+            best_id = cid
+
+    if best_score >= 0.65 and best_id is not None:
+        return best_id, "similarity_suggestion", round(best_score, 2)
+    return None, None, 0.0
+
+
+def load_catalog_mapping_for_merchant(
+    db: Session,
+    *,
+    restaurant_id: int,
+    merchant_id: str,
+    provider: str = "ifood",
+) -> IfoodCatalogMapping:
+    rows = (
+        db.query(MarketplaceCatalogLink)
+        .filter(
+            MarketplaceCatalogLink.restaurante_id == restaurant_id,
+            MarketplaceCatalogLink.provider == provider,
+            MarketplaceCatalogLink.merchant_id == str(merchant_id).strip(),
+        )
+        .all()
+    )
+    links = tuple(
+        IfoodCatalogLink(
+            path=tuple(UUID(part) for part in row.external_path_key.split("/")),
+            local_id=row.local_id,
+        )
+        for row in rows
+    )
+    return IfoodCatalogMapping(
+        restaurant_id=restaurant_id,
+        merchant_id=UUID(str(merchant_id).strip()),
+        links=links,
+    )
+
+
+def resolve_order_or_queue_pending(
+    db: Session,
+    *,
+    order: IfoodOrder,
+    restaurant_id: int,
+    provider: str = "ifood",
+):
+    """Tenta resolver o pedido via resolve_ifood_catalog; se faltar vínculo, registra na fila."""
+    merchant_str = str(order.merchant_id)
+    mapping = load_catalog_mapping_for_merchant(
+        db, restaurant_id=restaurant_id, merchant_id=merchant_str, provider=provider,
+    )
+    try:
+        return resolve_ifood_catalog(order, mapping, restaurant_id=restaurant_id)
+    except IfoodCatalogMappingError as exc:
+        if exc.code in {"missing_link", "ambiguous_link"} and exc.path:
+            path_key = _normalize_path_key(exc.path)
+            ext_name = _find_name_in_order(order, exc.path)
+            ext_code = _find_code_in_order(order, exc.path)
+            record_pending_catalog_item(
+                db,
+                restaurant_id=restaurant_id,
+                merchant_id=merchant_str,
+                external_path_key=path_key,
+                external_name=ext_name,
+                external_code=ext_code,
+                external_order_id=str(order.id),
+                error_code=exc.code,
+                provider=provider,
+            )
+        raise
+
+
+def _find_name_in_order(order: IfoodOrder, path: tuple[UUID, ...]) -> str:
+    for item in order.items:
+        if len(path) == 1 and item.id == path[0]:
+            return item.name
+        if item.id == path[0]:
+            for opt in item.options:
+                if len(path) == 2 and opt.id == path[1]:
+                    return opt.name
+                if opt.id == path[1]:
+                    for cust in opt.customizations:
+                        if len(path) == 3 and cust.id == path[2]:
+                            return cust.name
+    return "Item externo sem descrição"
+
+
+def _find_code_in_order(order: IfoodOrder, path: tuple[UUID, ...]) -> Optional[str]:
+    for item in order.items:
+        if len(path) == 1 and item.id == path[0]:
+            return item.external_code
+        if item.id == path[0]:
+            for opt in item.options:
+                if len(path) == 2 and opt.id == path[1]:
+                    return opt.external_code
+                if opt.id == path[1]:
+                    for cust in opt.customizations:
+                        if len(path) == 3 and cust.id == path[2]:
+                            return cust.external_code
+    return None
+
+
+def record_pending_catalog_item(
+    db: Session,
+    *,
+    restaurant_id: int,
+    merchant_id: str,
+    external_path_key: str,
+    external_name: str,
+    external_code: Optional[str] = None,
+    external_order_id: Optional[str] = None,
+    error_code: str = "missing_link",
+    provider: str = "ifood",
+) -> MarketplaceCatalogPendingItem:
+    clean_path = _normalize_path_key(external_path_key)
+    clean_merchant = str(merchant_id).strip()
+    now = _utc_now()
+    row = (
+        db.query(MarketplaceCatalogPendingItem)
+        .filter(
+            MarketplaceCatalogPendingItem.restaurante_id == restaurant_id,
+            MarketplaceCatalogPendingItem.provider == provider,
+            MarketplaceCatalogPendingItem.merchant_id == clean_merchant,
+            MarketplaceCatalogPendingItem.external_path_key == clean_path,
+        )
+        .first()
+    )
+    if row is None:
+        row = MarketplaceCatalogPendingItem(
+            id=str(uuid.uuid4()),
+            restaurante_id=restaurant_id,
+            provider=provider,
+            merchant_id=clean_merchant,
+            external_path_key=clean_path,
+            item_kind=_infer_kind(clean_path),
+            external_order_id=external_order_id,
+            external_name=external_name[:200],
+            external_code=external_code,
+            error_code=error_code,
+            status="pending",
+            occurrences=1,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(row)
+    else:
+        row.occurrences = int(row.occurrences or 0) + 1
+        row.external_order_id = external_order_id or row.external_order_id
+        row.external_name = external_name[:200] or row.external_name
+        row.error_code = error_code
+        row.status = "pending"
+        row.updated_at = now
+    db.flush()
+    return row
+
+
+def list_catalog_linking_state(
+    db: Session,
+    *,
+    restaurant_id: int,
+    merchant_id: Optional[str] = None,
+    provider: str = "ifood",
+) -> dict[str, Any]:
+    products = (
+        db.query(Produto)
+        .filter(Produto.restaurante_id == restaurant_id, Produto.ativo.is_(True))
+        .order_by(Produto.nome.asc())
+        .all()
+    )
+    modifiers = (
+        db.query(OpcaoModificador)
+        .filter(OpcaoModificador.restaurante_id == restaurant_id, OpcaoModificador.ativo.is_(True))
+        .order_by(OpcaoModificador.nome.asc())
+        .all()
+    )
+
+    pending_q = db.query(MarketplaceCatalogPendingItem).filter(
+        MarketplaceCatalogPendingItem.restaurante_id == restaurant_id,
+        MarketplaceCatalogPendingItem.provider == provider,
+        MarketplaceCatalogPendingItem.status != "resolved",
+    )
+    links_q = db.query(MarketplaceCatalogLink).filter(
+        MarketplaceCatalogLink.restaurante_id == restaurant_id,
+        MarketplaceCatalogLink.provider == provider,
+    )
+    if merchant_id:
+        clean_mid = str(merchant_id).strip()
+        pending_q = pending_q.filter(MarketplaceCatalogPendingItem.merchant_id == clean_mid)
+        links_q = links_q.filter(MarketplaceCatalogLink.merchant_id == clean_mid)
+
+    pending_rows = pending_q.order_by(MarketplaceCatalogPendingItem.updated_at.desc()).all()
+    link_rows = links_q.order_by(MarketplaceCatalogLink.updated_at.desc()).all()
+
+    pending_payload = []
+    for row in pending_rows:
+        sug_id, sug_reason, sug_score = _suggest_local_match(
+            external_name=row.external_name,
+            external_code=row.external_code,
+            item_kind=row.item_kind,
+            products=products,
+            modifiers=modifiers,
+        )
+        pending_payload.append({
+            "id": row.id,
+            "merchant_id": row.merchant_id,
+            "external_path_key": row.external_path_key,
+            "item_kind": row.item_kind,
+            "external_order_id": row.external_order_id,
+            "external_name": row.external_name,
+            "external_code": row.external_code,
+            "error_code": row.error_code,
+            "status": row.status,
+            "occurrences": row.occurrences,
+            "suggested_local_id": sug_id,
+            "suggested_reason": sug_reason,
+            "suggested_score": sug_score,
+            "auto_confirmed": False,  # Sugestão nunca confirma sozinha
+        })
+
+    return {
+        "pending_items": pending_payload,
+        "links": [
+            {
+                "id": link.id,
+                "merchant_id": link.merchant_id,
+                "external_path_key": link.external_path_key,
+                "item_kind": link.item_kind,
+                "local_id": link.local_id,
+                "external_name": link.external_name,
+                "external_code": link.external_code,
+            }
+            for link in link_rows
+        ],
+        "local_products": [{"id": str(p.id), "nome": p.nome, "preco": float(p.preco or 0)} for p in products],
+        "local_modifiers": [{"id": str(m.id), "nome": m.nome, "preco": float(m.preco_adicional or 0)} for m in modifiers],
+    }
+
+
+def preview_batch_catalog_links(
+    db: Session,
+    *,
+    restaurant_id: int,
+    merchant_id: str,
+    entries: list[dict[str, Any]],
+    provider: str = "ifood",
+) -> dict[str, Any]:
+    clean_merchant = str(merchant_id or "").strip()
+    if not clean_merchant:
+        raise ValueError("merchant_id é obrigatório para prévia de vínculos.")
+
+    existing_links = {
+        row.external_path_key: row
+        for row in db.query(MarketplaceCatalogLink).filter(
+            MarketplaceCatalogLink.restaurante_id == restaurant_id,
+            MarketplaceCatalogLink.provider == provider,
+            MarketplaceCatalogLink.merchant_id == clean_merchant,
+        ).all()
+    }
+    valid_product_ids = {
+        str(r[0]) for r in db.query(Produto.id).filter(Produto.restaurante_id == restaurant_id).all()
+    }
+    valid_modifier_ids = {
+        str(r[0]) for r in db.query(OpcaoModificador.id).filter(OpcaoModificador.restaurante_id == restaurant_id).all()
+    }
+
+    to_create: list[dict[str, Any]] = []
+    unchanged: list[dict[str, Any]] = []
+    conflicts: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
+
+    for entry in entries:
+        try:
+            path_key = _normalize_path_key(entry.get("external_path_key", ""))
+        except ValueError as exc:
+            conflicts.append({"external_path_key": entry.get("external_path_key"), "reason": str(exc)})
+            continue
+
+        local_id = str(entry.get("local_id") or "").strip()
+        kind = _infer_kind(path_key)
+        if not local_id:
+            conflicts.append({"external_path_key": path_key, "reason": "local_id_required"})
+            continue
+        if kind == "product" and local_id not in valid_product_ids:
+            conflicts.append({"external_path_key": path_key, "local_id": local_id, "reason": "local_product_not_found"})
+            continue
+        if kind != "product" and local_id not in valid_modifier_ids:
+            conflicts.append({"external_path_key": path_key, "local_id": local_id, "reason": "local_modifier_not_found"})
+            continue
+        if path_key in seen_paths:
+            conflicts.append({"external_path_key": path_key, "local_id": local_id, "reason": "duplicate_in_batch"})
+            continue
+        seen_paths.add(path_key)
+
+        prev = existing_links.get(path_key)
+        if prev is not None:
+            if prev.local_id == local_id:
+                unchanged.append({"external_path_key": path_key, "local_id": local_id, "item_kind": kind})
+            else:
+                conflicts.append({
+                    "external_path_key": path_key,
+                    "local_id": local_id,
+                    "existing_local_id": prev.local_id,
+                    "reason": "already_linked_to_different_local_item",
+                })
+            continue
+
+        to_create.append({
+            "external_path_key": path_key,
+            "local_id": local_id,
+            "item_kind": kind,
+            "external_name": entry.get("external_name"),
+            "external_code": entry.get("external_code"),
+        })
+
+    return {"new": to_create, "existing": unchanged, "conflicts": conflicts}
+
+
+def apply_batch_catalog_links(
+    db: Session,
+    *,
+    restaurant_id: int,
+    merchant_id: str,
+    entries: list[dict[str, Any]],
+    operator_id: Optional[str | int] = None,
+    allow_overwrite: bool = False,
+    provider: str = "ifood",
+) -> dict[str, Any]:
+    preview = preview_batch_catalog_links(
+        db,
+        restaurant_id=restaurant_id,
+        merchant_id=merchant_id,
+        entries=entries,
+        provider=provider,
+    )
+    blocking = [
+        c for c in preview["conflicts"]
+        if not (allow_overwrite and c.get("reason") == "already_linked_to_different_local_item")
+    ]
+    if blocking:
+        raise ValueError(f"Conflitos encontrados na prévia ({len(blocking)}). Resolva antes de aplicar.")
+
+    clean_merchant = str(merchant_id).strip()
+    now = _utc_now()
+    applied = 0
+
+    for item in preview["new"]:
+        db.add(
+            MarketplaceCatalogLink(
+                id=str(uuid.uuid4()),
+                restaurante_id=restaurant_id,
+                provider=provider,
+                merchant_id=clean_merchant,
+                external_path_key=item["external_path_key"],
+                item_kind=item["item_kind"],
+                local_id=item["local_id"],
+                external_name=item.get("external_name"),
+                external_code=item.get("external_code"),
+                confirmed_by_operator_id=str(operator_id) if operator_id is not None else None,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        applied += 1
+
+    if allow_overwrite:
+        for conflict in preview["conflicts"]:
+            if conflict.get("reason") == "already_linked_to_different_local_item":
+                row = (
+                    db.query(MarketplaceCatalogLink)
+                    .filter(
+                        MarketplaceCatalogLink.restaurante_id == restaurant_id,
+                        MarketplaceCatalogLink.provider == provider,
+                        MarketplaceCatalogLink.merchant_id == clean_merchant,
+                        MarketplaceCatalogLink.external_path_key == conflict["external_path_key"],
+                    )
+                    .first()
+                )
+                if row is not None:
+                    row.local_id = conflict["local_id"]
+                    row.confirmed_by_operator_id = str(operator_id) if operator_id is not None else None
+                    row.updated_at = now
+                    applied += 1
+
+    resolved_paths = [i["external_path_key"] for i in preview["new"] + preview["existing"]]
+    if allow_overwrite:
+        resolved_paths.extend(c["external_path_key"] for c in preview["conflicts"])
+    if resolved_paths:
+        db.query(MarketplaceCatalogPendingItem).filter(
+            MarketplaceCatalogPendingItem.restaurante_id == restaurant_id,
+            MarketplaceCatalogPendingItem.provider == provider,
+            MarketplaceCatalogPendingItem.merchant_id == clean_merchant,
+            MarketplaceCatalogPendingItem.external_path_key.in_(resolved_paths),
+        ).update({"status": "resolved", "updated_at": now}, synchronize_session=False)
+
+    db.flush()
+    return {"applied": applied, "existing": len(preview["existing"]), "conflicts": 0}
+
+
+def _require_authorized_catalog_binding(
+    db: Session,
+    *,
+    restaurant_id: int,
+    merchant_id: str,
+    provider: str = "ifood",
+) -> MarketplaceMerchantBinding:
+    clean_merchant = str(merchant_id or "").strip()
+    binding = (
+        db.query(MarketplaceMerchantBinding)
+        .filter(
+            MarketplaceMerchantBinding.restaurante_id == restaurant_id,
+            MarketplaceMerchantBinding.provider == provider,
+            MarketplaceMerchantBinding.merchant_id == clean_merchant,
+            MarketplaceMerchantBinding.active.is_(True),
+        )
+        .first()
+    )
+    if binding is None or binding.authorization_status != "authorized":
+        raise PermissionError("Loja sem vínculo autorizado para importação de catálogo.")
+    modules = binding.authorized_modules if isinstance(binding.authorized_modules, dict) else {}
+    if not modules.get("catalog"):
+        raise PermissionError("Módulo Catalog não autorizado para esta loja no iFood.")
+    return binding
+
+
+def preview_authorized_catalog_import(
+    db: Session,
+    *,
+    restaurant_id: int,
+    merchant_id: str,
+    items: list[dict[str, Any]],
+    provider: str = "ifood",
+) -> dict[str, Any]:
+    """Gera prévia de novos, existentes e conflitos apenas com Catalog autorizado."""
+    _require_authorized_catalog_binding(
+        db, restaurant_id=restaurant_id, merchant_id=merchant_id, provider=provider,
+    )
+    clean_merchant = str(merchant_id).strip()
+    existing_links = {
+        row.external_path_key: row
+        for row in db.query(MarketplaceCatalogLink).filter(
+            MarketplaceCatalogLink.restaurante_id == restaurant_id,
+            MarketplaceCatalogLink.provider == provider,
+            MarketplaceCatalogLink.merchant_id == clean_merchant,
+        ).all()
+    }
+    products_by_name = {
+        " ".join(str(p.nome or "").strip().casefold().split()): p
+        for p in db.query(Produto).filter(Produto.restaurante_id == restaurant_id).all()
+    }
+
+    new_items: list[dict[str, Any]] = []
+    existing_items: list[dict[str, Any]] = []
+    conflicts: list[dict[str, Any]] = []
+
+    for raw in items:
+        path_key = _normalize_path_key(raw.get("external_path_key", ""))
+        name = " ".join(str(raw.get("name") or "").strip().split())
+        price = float(raw.get("price") or 0.0)
+        if not name:
+            conflicts.append({"external_path_key": path_key, "reason": "missing_name"})
+            continue
+
+        if path_key in existing_links:
+            existing_items.append({
+                "external_path_key": path_key,
+                "name": name,
+                "local_id": existing_links[path_key].local_id,
+            })
+            continue
+
+        norm_name = name.casefold()
+        if norm_name in products_by_name:
+            conflicts.append({
+                "external_path_key": path_key,
+                "name": name,
+                "existing_local_id": str(products_by_name[norm_name].id),
+                "reason": "local_product_same_name_exists",
+            })
+            continue
+
+        new_items.append({
+            "external_path_key": path_key,
+            "name": name,
+            "price": price,
+            "external_code": raw.get("external_code"),
+        })
+
+    return {"new": new_items, "existing": existing_items, "conflicts": conflicts}
+
+
+def apply_authorized_catalog_import(
+    db: Session,
+    *,
+    restaurant_id: int,
+    merchant_id: str,
+    items: list[dict[str, Any]],
+    operator_id: Optional[str | int] = None,
+    provider: str = "ifood",
+) -> dict[str, Any]:
+    preview = preview_authorized_catalog_import(
+        db,
+        restaurant_id=restaurant_id,
+        merchant_id=merchant_id,
+        items=items,
+        provider=provider,
+    )
+    if preview["conflicts"]:
+        raise ValueError("Importação bloqueada: existem conflitos na prévia que exigem decisão manual.")
+
+    clean_merchant = str(merchant_id).strip()
+    now = _utc_now()
+    cat = db.query(Categoria).filter(Categoria.restaurante_id == restaurant_id).first()
+    if cat is None:
+        cat = Categoria(id=f"cat-{uuid.uuid4().hex[:8]}", restaurante_id=restaurant_id, nome="Importados iFood")
+        db.add(cat)
+        db.flush()
+
+    created_count = 0
+    for item in preview["new"]:
+        prod_id = f"prod-{uuid.uuid4().hex[:10]}"
+        db.add(
+            Produto(
+                id=prod_id,
+                restaurante_id=restaurant_id,
+                categoria_id=cat.id,
+                nome=item["name"],
+                preco=item["price"],
+                ativo=True,
+            )
+        )
+        db.add(
+            MarketplaceCatalogLink(
+                id=str(uuid.uuid4()),
+                restaurante_id=restaurant_id,
+                provider=provider,
+                merchant_id=clean_merchant,
+                external_path_key=item["external_path_key"],
+                item_kind="product",
+                local_id=prod_id,
+                external_name=item["name"],
+                external_code=item.get("external_code"),
+                confirmed_by_operator_id=str(operator_id) if operator_id is not None else None,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        created_count += 1
+
+    db.flush()
+    return {
+        "created": created_count,
+        "skipped_existing": len(preview["existing"]),
+        "conflicts": 0,
+    }

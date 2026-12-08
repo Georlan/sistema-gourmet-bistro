@@ -96,6 +96,18 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
   const [merchantName, setMerchantName] = useState('');
   const [environment, setEnvironment] = useState<'test' | 'production'>('test');
   const [activeBucket, setActiveBucket] = useState<PaymentBucket>('prepaid');
+  const [catalogPending, setCatalogPending] = useState<Array<{
+    id: string;
+    merchant_id: string;
+    external_path_key: string;
+    item_kind: string;
+    external_name: string;
+    suggested_local_id: string | null;
+    suggested_reason: string | null;
+  }>>([]);
+  const [catalogProducts, setCatalogProducts] = useState<Array<{ id: string; nome: string }>>([]);
+  const [catalogModifiers, setCatalogModifiers] = useState<Array<{ id: string; nome: string }>>([]);
+  const [selectedLocalByPath, setSelectedLocalByPath] = useState<Record<string, string>>({});
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
@@ -113,6 +125,16 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       setMerchantId(payload.connection.merchant_id || '');
       setMerchantName(payload.connection.merchant_name || '');
       setEnvironment(payload.connection.environment || 'test');
+
+      const catResp = await fetch(`${apiBaseUrl}/api/integracoes/canais/ifood/catalogo/pendencias`, {
+        headers: authHeaders,
+      });
+      if (catResp.ok) {
+        const catBody = await catResp.json();
+        setCatalogPending(catBody.pending_items || []);
+        setCatalogProducts(catBody.local_products || []);
+        setCatalogModifiers(catBody.local_modifiers || []);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao carregar configurações do canal.');
     } finally {
@@ -209,6 +231,42 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       setFeedback('Regra de recebimento atualizada apenas para novos pedidos (histórico preservado).');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao atualizar recebimento.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleApplyCatalogLink = async (pendingItem: {
+    merchant_id: string;
+    external_path_key: string;
+    external_name: string;
+  }) => {
+    const chosenId = selectedLocalByPath[pendingItem.external_path_key];
+    if (!chosenId) return;
+    setSaving(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const resp = await fetch(`${apiBaseUrl}/api/integracoes/canais/ifood/catalogo/vinculos/aplicar`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          merchant_id: pendingItem.merchant_id,
+          entries: [{
+            external_path_key: pendingItem.external_path_key,
+            local_id: chosenId,
+            external_name: pendingItem.external_name,
+          }],
+        }),
+      });
+      const body = await resp.json().catch(() => null);
+      if (!resp.ok) {
+        throw new Error(body?.detail || 'Não foi possível aplicar vínculo de catálogo.');
+      }
+      setFeedback('Vínculo confirmado manualmente. Itens pendentes atualizados.');
+      await loadSettings();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao vincular item.');
     } finally {
       setSaving(false);
     }
@@ -458,6 +516,74 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
             ))
           )}
         </div>
+      </section>
+
+      <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5 space-y-4">
+        <div className="space-y-1">
+          <h3 className="text-base font-bold text-koma-foreground">Produtos e complementos sem vínculo</h3>
+          <p className="text-xs text-koma-muted">
+            Sugestões por nome ou SKU são apenas apoio e nunca são confirmadas sozinhas. Pedidos sem vínculo ficam retidos sem baixar estoque ou emitir fiscal.
+          </p>
+        </div>
+
+        {!conn?.authorized_modules?.catalog && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-koma-foreground">
+            Importação automática de catálogo bloqueada: módulo Catalog ainda não autorizado para esta loja.
+          </div>
+        )}
+
+        {catalogPending.length === 0 ? (
+          <div className="rounded-xl border border-koma-border bg-koma-surface px-3 py-3 text-xs text-koma-muted">
+            Nenhum produto ou complemento pendente de vínculo no momento.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {catalogPending.map((item) => {
+              const options = item.item_kind === 'product' ? catalogProducts : catalogModifiers;
+              return (
+                <div
+                  key={item.id}
+                  className="flex flex-col gap-3 rounded-xl border border-koma-border bg-koma-surface p-3 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="space-y-1">
+                    <div className="text-xs font-bold text-koma-foreground">
+                      {item.external_name} ({item.item_kind})
+                    </div>
+                    {item.suggested_local_id && (
+                      <div className="text-[11px] text-koma-muted">
+                        Sugestão ({item.suggested_reason}): confirme manualmente antes de aplicar.
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label={`Vincular ${item.external_name}`}
+                      value={selectedLocalByPath[item.external_path_key] || ''}
+                      onChange={(e) => setSelectedLocalByPath((prev) => ({
+                        ...prev,
+                        [item.external_path_key]: e.target.value,
+                      }))}
+                      className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs text-koma-foreground"
+                    >
+                      <option value="">Selecionar item do KÔMA</option>
+                      {options.map((opt) => (
+                        <option key={opt.id} value={opt.id}>{opt.nome}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={saving || !selectedLocalByPath[item.external_path_key]}
+                      onClick={() => void handleApplyCatalogLink(item)}
+                      className="inline-flex min-h-11 items-center rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-4 py-2 text-xs font-bold text-koma-foreground disabled:opacity-50"
+                    >
+                      Confirmar vínculo
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
     </div>
   );

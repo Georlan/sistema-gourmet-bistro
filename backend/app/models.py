@@ -2389,6 +2389,78 @@ class MarketplacePaymentMapping(Base):
     )
 
 
+class MarketplaceCatalogLink(Base):
+    """Vínculo explícito por loja/canal entre path externo e item local do KÔMA."""
+
+    __tablename__ = "marketplace_catalog_links"
+
+    id = Column(String(64), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(
+        Integer,
+        ForeignKey("restaurantes.id", ondelete="CASCADE"),
+        default=lambda: current_restaurante_id.get(),
+        nullable=False,
+    )
+    provider = Column(String(32), nullable=False, default="ifood")
+    merchant_id = Column(String(128), nullable=False)
+    external_path_key = Column(String(256), nullable=False)
+    item_kind = Column(String(24), nullable=False, default="product")
+    local_id = Column(String(64), nullable=False)
+    external_name = Column(String(200), nullable=True)
+    external_code = Column(String(128), nullable=True)
+    confirmed_by_operator_id = Column(String(64), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index(
+            "uq_marketplace_catalog_link_path",
+            "restaurante_id",
+            "provider",
+            "merchant_id",
+            "external_path_key",
+            unique=True,
+        ),
+    )
+
+
+class MarketplaceCatalogPendingItem(Base):
+    """Fila de itens/opções/complementos externos aguardando vínculo manual."""
+
+    __tablename__ = "marketplace_catalog_pending_items"
+
+    id = Column(String(64), primary_key=True, default=lambda: str(uuid.uuid4()))
+    restaurante_id = Column(
+        Integer,
+        ForeignKey("restaurantes.id", ondelete="CASCADE"),
+        default=lambda: current_restaurante_id.get(),
+        nullable=False,
+    )
+    provider = Column(String(32), nullable=False, default="ifood")
+    merchant_id = Column(String(128), nullable=False)
+    external_path_key = Column(String(256), nullable=False)
+    item_kind = Column(String(24), nullable=False, default="product")
+    external_order_id = Column(String(128), nullable=True)
+    external_name = Column(String(200), nullable=False)
+    external_code = Column(String(128), nullable=True)
+    error_code = Column(String(32), nullable=False, default="missing_link")
+    status = Column(String(24), nullable=False, default="pending")
+    occurrences = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.datetime.now(datetime.timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index(
+            "uq_marketplace_catalog_pending_path",
+            "restaurante_id",
+            "provider",
+            "merchant_id",
+            "external_path_key",
+            unique=True,
+        ),
+    )
+
+
 class IfoodInboxEvent(Base):
     """Envelope durável de pedido iFood sem payload ou dados de consumidor."""
 

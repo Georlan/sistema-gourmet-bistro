@@ -1,0 +1,306 @@
+"""Testes do PR 2: fila de produtos/complementos sem vínculo e prévia de importação."""
+
+from __future__ import annotations
+
+import uuid
+
+from fastapi.testclient import TestClient
+import pytest
+
+from app.adapters.orders.ifood_catalog_mapping import IfoodCatalogMappingError
+from app.adapters.orders.ifood_order_payload import parse_ifood_order
+from app.database import SessionLocal
+from app.main import app
+from app.models import (
+    Categoria,
+    Comanda,
+    GrupoModificador,
+    MarketplaceMerchantBinding,
+    OpcaoModificador,
+    PrintJob,
+    Produto,
+    Restaurante,
+    Usuario,
+)
+from app.security import create_access_token
+from app.services.ifood_catalog_linking import (
+    list_catalog_linking_state,
+    resolve_order_or_queue_pending,
+)
+
+
+@pytest.fixture()
+def catalog_env():
+    suffix = uuid.uuid4().hex[:6]
+    rid_a = 70_000 + 2 * int(suffix, 16)
+    rid_b = rid_a + 1
+    merchant_a = str(uuid.uuid4())
+    merchant_b = str(uuid.uuid4())
+
+    with SessionLocal() as db:
+        for rid, label, mid in ((rid_a, "A", merchant_a), (rid_b, "B", merchant_b)):
+            db.add(Restaurante(id=rid, nome=f"Catálogo iFood {label} {suffix}", plano="premium"))
+            db.flush()
+            user = Usuario(
+                restaurante_id=rid,
+                nome=f"Admin {label}",
+                email=f"cat-{label.lower()}-{suffix}@koma.local",
+                senha_hash="x",
+                role="admin",
+                cargo="admin",
+                status="ativo",
+            )
+            db.add(user)
+            cat = Categoria(id=f"cat-{label}-{suffix}", restaurante_id=rid, nome="Lanches")
+            db.add(cat)
+            db.flush()
+            db.add(
+                Produto(
+                    id=f"prod-{label}-{suffix}",
+                    restaurante_id=rid,
+                    categoria_id=cat.id,
+                    nome="X-Burger Especial",
+                    preco=32.0,
+                    ativo=True,
+                )
+            )
+            grp = GrupoModificador(id=f"grp-{label}-{suffix}", restaurante_id=rid, nome="Extras", tipo="opcional")
+            db.add(grp)
+            db.flush()
+            db.add(
+                OpcaoModificador(
+                    id=f"mod-{label}-{suffix}",
+                    restaurante_id=rid,
+                    grupo_id=grp.id,
+                    nome="Bacon Crocante",
+                    preco_adicional=6.0,
+                    ativo=True,
+                )
+            )
+            db.add(
+                MarketplaceMerchantBinding(
+                    id=str(uuid.uuid4()),
+                    restaurante_id=rid,
+                    provider="ifood",
+                    merchant_id=mid,
+                    active=True,
+                    authorization_status="authorized",
+                    authorized_modules={"events": True, "order": True, "catalog": False},
+                )
+            )
+        db.commit()
+        user_a = db.query(Usuario).filter(Usuario.restaurante_id == rid_a).one()
+        user_b = db.query(Usuario).filter(Usuario.restaurante_id == rid_b).one()
+        return {
+            "rid_a": rid_a,
+            "rid_b": rid_b,
+            "merchant_a": merchant_a,
+            "merchant_b": merchant_b,
+            "prod_a": f"prod-A-{suffix}",
+            "mod_a": f"mod-A-{suffix}",
+            "headers_a": {"Authorization": f"Bearer {create_access_token(str(user_a.id), rid_a, role='admin')}"},
+            "headers_b": {"Authorization": f"Bearer {create_access_token(str(user_b.id), rid_b, role='admin')}"},
+        }
+
+
+def _sample_ifood_order_json(*, merchant_id: str, order_id: str, item_id: str, option_id: str) -> dict:
+    return {
+        "id": order_id,
+        "displayId": "1042",
+        "isTest": True,
+        "category": "FOOD",
+        "salesChannel": "IFOOD",
+        "orderType": "TAKEOUT",
+        "orderTiming": "IMMEDIATE",
+        "createdAt": "2026-12-08T02:00:00Z",
+        "takeout": {"mode": "DEFAULT", "takeoutDateTime": "2026-12-08T02:15:00Z"},
+        "merchant": {"id": merchant_id, "name": "Loja Teste"},
+        "customer": {"id": str(uuid.uuid4()), "name": "Cliente Teste"},
+        "items": [
+            {
+                "id": item_id,
+                "uniqueId": str(uuid.uuid4()),
+                "index": 1,
+                "name": "X-Burger Especial",
+                "quantity": 1,
+                "unitPrice": 32.0,
+                "price": 32.0,
+                "optionsPrice": 6.0,
+                "totalPrice": 38.0,
+                "options": [
+                    {
+                        "id": option_id,
+                        "index": 1,
+                        "name": "Bacon Crocante",
+                        "quantity": 1,
+                        "unitPrice": 6.0,
+                        "price": 6.0,
+                    }
+                ],
+            }
+        ],
+        "total": {
+            "subTotal": 38.0,
+            "deliveryFee": 0.0,
+            "benefits": 0.0,
+            "additionalFees": 0.0,
+            "orderAmount": 38.0,
+        },
+        "payments": {
+            "prepaid": 38.0,
+            "pending": 0.0,
+            "methods": [{"value": 38.0, "currency": "BRL", "type": "ONLINE", "method": "PIX"}],
+        },
+    }
+
+
+def test_missing_link_queues_pending_item_with_suggestion_and_batch_preview_resolves(catalog_env):
+    client = TestClient(app)
+    rid_a = catalog_env["rid_a"]
+    merchant_a = catalog_env["merchant_a"]
+    headers_a = catalog_env["headers_a"]
+    headers_b = catalog_env["headers_b"]
+
+    order_id = str(uuid.uuid4())
+    item_uuid = str(uuid.uuid4())
+    option_uuid = str(uuid.uuid4())
+    raw_order = _sample_ifood_order_json(
+        merchant_id=merchant_a,
+        order_id=order_id,
+        item_id=item_uuid,
+        option_id=option_uuid,
+    )
+    parsed = parse_ifood_order(
+        raw_order,
+        expected_merchant_id=uuid.UUID(merchant_a),
+        expected_order_id=uuid.UUID(order_id),
+    )
+
+    # 1. Pedido sem vínculo falha fechado e grava pendência visível (sem comanda/estoque/impressão)
+    with SessionLocal() as db:
+        with pytest.raises(IfoodCatalogMappingError) as exc_info:
+            resolve_order_or_queue_pending(db, order=parsed, restaurant_id=rid_a)
+        assert exc_info.value.code == "missing_link"
+        db.commit()
+
+        assert db.query(Comanda).filter(Comanda.restaurante_id == rid_a).count() == 0
+        assert db.query(PrintJob).filter(PrintJob.restaurante_id == rid_a).count() == 0
+
+    # 2. Fila de pendências visível no tenant A (com sugestão por nome, auto_confirmed=False) e isolada do tenant B
+    r_queue_a = client.get("/api/integracoes/canais/ifood/catalogo/pendencias", headers=headers_a)
+    assert r_queue_a.status_code == 200
+    pending = r_queue_a.json()["pending_items"]
+    assert len(pending) == 1
+    assert pending[0]["external_path_key"] == item_uuid
+    assert pending[0]["suggested_local_id"] == catalog_env["prod_a"]
+    assert pending[0]["auto_confirmed"] is False
+
+    r_queue_b = client.get("/api/integracoes/canais/ifood/catalogo/pendencias", headers=headers_b)
+    assert r_queue_b.status_code == 200
+    assert r_queue_b.json()["pending_items"] == []
+
+    # 3. Prévia e aplicação em lote de produto + opção
+    entries = [
+        {"external_path_key": item_uuid, "local_id": catalog_env["prod_a"], "external_name": "X-Burger Especial"},
+        {"external_path_key": f"{item_uuid}/{option_uuid}", "local_id": catalog_env["mod_a"], "external_name": "Bacon Crocante"},
+    ]
+    r_prev = client.post(
+        "/api/integracoes/canais/ifood/catalogo/vinculos/previa",
+        json={"merchant_id": merchant_a, "entries": entries},
+        headers=headers_a,
+    )
+    assert r_prev.status_code == 200
+    assert len(r_prev.json()["new"]) == 2
+    assert r_prev.json()["conflicts"] == []
+
+    r_apply = client.post(
+        "/api/integracoes/canais/ifood/catalogo/vinculos/aplicar",
+        json={"merchant_id": merchant_a, "entries": entries},
+        headers=headers_a,
+    )
+    assert r_apply.status_code == 200
+    assert r_apply.json()["applied"] == 2
+
+    # 4. Conflito detectado ao tentar vincular o mesmo path a outro item sem overwrite
+    r_conflict = client.post(
+        "/api/integracoes/canais/ifood/catalogo/vinculos/previa",
+        json={
+            "merchant_id": merchant_a,
+            "entries": [{"external_path_key": f"{item_uuid}/{option_uuid}", "local_id": "outro-mod-inexistente"}],
+        },
+        headers=headers_a,
+    )
+    assert r_conflict.status_code == 200
+    assert len(r_conflict.json()["conflicts"]) == 1
+
+    # 5. Agora o resolvedor resolve o pedido sem falhas
+    with SessionLocal() as db:
+        resolved = resolve_order_or_queue_pending(db, order=parsed, restaurant_id=rid_a)
+        assert resolved.items[0].product_id == catalog_env["prod_a"]
+        assert resolved.items[0].options[0].modifier_id == catalog_env["mod_a"]
+
+
+def test_authorized_catalog_import_blocks_unauthorized_and_prevents_duplicates(catalog_env):
+    client = TestClient(app)
+    rid_a = catalog_env["rid_a"]
+    merchant_a = catalog_env["merchant_a"]
+    merchant_b = catalog_env["merchant_b"]
+    headers_a = catalog_env["headers_a"]
+
+    import_items = [
+        {"external_path_key": str(uuid.uuid4()), "name": "Refrigerante Lata", "price": 8.0},
+        {"external_path_key": str(uuid.uuid4()), "name": "X-Burger Especial", "price": 32.0},  # conflito por nome
+    ]
+
+    # 1. Bloqueado quando módulo catalog=False
+    r_forbidden = client.post(
+        "/api/integracoes/canais/ifood/catalogo/importar/previa",
+        json={"merchant_id": merchant_a, "items": import_items},
+        headers=headers_a,
+    )
+    assert r_forbidden.status_code == 403
+
+    # 2. Autoriza módulo catalog na loja A; tentativa em merchant_b (loja alheia) continua bloqueada
+    with SessionLocal() as db:
+        binding = db.query(MarketplaceMerchantBinding).filter(
+            MarketplaceMerchantBinding.restaurante_id == rid_a,
+            MarketplaceMerchantBinding.merchant_id == merchant_a,
+        ).one()
+        binding.authorized_modules = {"events": True, "order": True, "catalog": True}
+        db.commit()
+
+    r_other_store = client.post(
+        "/api/integracoes/canais/ifood/catalogo/importar/previa",
+        json={"merchant_id": merchant_b, "items": import_items},
+        headers=headers_a,
+    )
+    assert r_other_store.status_code == 403
+
+    # 3. Prévia identifica 1 novo e 1 conflito (sem sobrescrita silenciosa)
+    r_prev = client.post(
+        "/api/integracoes/canais/ifood/catalogo/importar/previa",
+        json={"merchant_id": merchant_a, "items": import_items},
+        headers=headers_a,
+    )
+    assert r_prev.status_code == 200
+    assert len(r_prev.json()["new"]) == 1
+    assert len(r_prev.json()["conflicts"]) == 1
+
+    # 4. Importar apenas o item sem conflito e repetir é idempotente (não duplica)
+    clean_item = [import_items[0]]
+    r_imp1 = client.post(
+        "/api/integracoes/canais/ifood/catalogo/importar/aplicar",
+        json={"merchant_id": merchant_a, "items": clean_item},
+        headers=headers_a,
+    )
+    assert r_imp1.status_code == 200
+    assert r_imp1.json()["created"] == 1
+
+    r_imp2 = client.post(
+        "/api/integracoes/canais/ifood/catalogo/importar/aplicar",
+        json={"merchant_id": merchant_a, "items": clean_item},
+        headers=headers_a,
+    )
+    assert r_imp2.status_code == 200
+    assert r_imp2.json()["created"] == 0
+    assert r_imp2.json()["skipped_existing"] == 1
