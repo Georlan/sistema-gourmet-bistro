@@ -186,17 +186,17 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
           merchant_id: merchantId.trim(),
           merchant_name: merchantName.trim() || null,
           environment,
-          authorization_status: data?.connection.authorization_status === 'authorized' ? 'authorized' : 'pending',
-          authorized_modules: data?.connection.authorized_modules,
-          auto_accept: false,
         }),
       });
       const body = await resp.json().catch(() => null);
       if (!resp.ok) {
         throw new Error(body?.detail || 'Não foi possível salvar o vínculo da loja.');
       }
-      setData(body as IfoodSettingsPayload);
-      setFeedback('Vínculo da loja salvo. Credenciais da aplicação permanecem protegidas no servidor.');
+      const updated = body as IfoodSettingsPayload;
+      setData(updated);
+      setFeedback(updated.connection.state === 'aguardando_autorizacao'
+        ? 'Solicitação registrada no KÔMA. Nenhuma autorização foi enviada ao iFood.'
+        : 'Dados locais da loja salvos.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao salvar conexão.');
     } finally {
@@ -343,7 +343,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
               <h3 className="text-base font-bold text-koma-foreground">Conexão iFood por loja</h3>
             </div>
             <p className="text-xs text-koma-muted">
-              A credencial da aplicação fica no servidor do KÔMA. Vincule apenas o ID da loja autorizada no Portal do Parceiro.
+              A credencial da aplicação fica no servidor do KÔMA. Registre o ID da loja aqui e confirme o acesso no Portal do Parceiro.
             </p>
           </div>
 
@@ -432,7 +432,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
                 disabled={saving || !merchantId.trim()}
                 className="inline-flex min-h-11 items-center rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-5 py-2 text-xs font-bold text-koma-foreground hover:opacity-90 disabled:opacity-50"
               >
-                {saving ? 'Salvando...' : 'Salvar vínculo da loja'}
+                {saving ? 'Salvando...' : 'Salvar dados da loja'}
               </button>
             </div>
           </div>
@@ -563,7 +563,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
         <div className="space-y-1">
           <h3 className="text-base font-bold text-koma-foreground">Produtos e complementos sem vínculo</h3>
           <p className="text-xs text-koma-muted">
-            Sugestões por nome ou SKU são apenas apoio e nunca são confirmadas sozinhas. Pedidos sem vínculo ficam retidos sem baixar estoque ou emitir fiscal.
+            Sugestões por nome ou SKU são apenas apoio e nunca são confirmadas sozinhas. Na bancada de teste, um item sem vínculo pausa a entrada do pedido sem baixar estoque nem emitir nota.
           </p>
         </div>
 

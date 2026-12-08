@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Optional
+from uuid import UUID
 import uuid
 
 from sqlalchemy.orm import Session
@@ -35,7 +36,6 @@ _DEFAULT_AUTHORIZED_MODULES = {
 
 _ALLOWED_BUCKETS = frozenset({"prepaid", "collect_on_delivery", "review"})
 _ALLOWED_ENVIRONMENTS = frozenset({"test", "production"})
-_ALLOWED_AUTH_STATUSES = frozenset({"not_connected", "pending", "authorized", "action_required"})
 
 
 def _utc_now(now: Optional[datetime] = None) -> datetime:
@@ -59,7 +59,11 @@ def _derive_connection_and_activity_state(
     last_event_at: Optional[datetime],
     now: datetime,
 ) -> tuple[str, str, Optional[str]]:
-    if binding is None or not binding.active:
+    if binding is None:
+        return "nao_conectado", "idle_no_orders", None
+    if not binding.active:
+        if binding.authorization_status == "pending":
+            return "aguardando_autorizacao", "idle_no_orders", None
         return "nao_conectado", "idle_no_orders", None
 
     modules = _normalize_modules(binding.authorized_modules)
@@ -175,20 +179,20 @@ def get_ifood_channel_settings(
         .first()
     )
 
-    latest_inbox_at = (
+    latest_inbox_at = None if not binding or not binding.active else (
         db.query(IfoodInboxEvent.received_at)
-        .filter(IfoodInboxEvent.restaurante_id == restaurant_id)
+        .filter(IfoodInboxEvent.restaurante_id == restaurant_id, IfoodInboxEvent.merchant_id == binding.merchant_id)
         .order_by(IfoodInboxEvent.received_at.desc())
         .limit(1)
         .scalar()
     )
-    effective_last_event = binding.last_event_at if (binding and binding.last_event_at) else latest_inbox_at
+    effective_last_event = (binding.last_event_at or latest_inbox_at) if binding and binding.active else None
     conn_state, activity_state, sync_error = _derive_connection_and_activity_state(
         binding,
         last_event_at=effective_last_event,
         now=now_utc,
     )
-    modules = _normalize_modules(binding.authorized_modules if binding else None)
+    modules = _normalize_modules(binding.authorized_modules if binding and binding.active else None)
 
     mappings = ensure_default_payment_mappings(db, restaurant_id, provider="ifood")
     db.flush()
@@ -199,8 +203,8 @@ def get_ifood_channel_settings(
         "connection": {
             "state": conn_state,
             "activity_state": activity_state,
-            "merchant_id": binding.merchant_id if binding and binding.active else None,
-            "merchant_name": binding.merchant_name if binding and binding.active else None,
+            "merchant_id": binding.merchant_id if binding and (binding.active or binding.authorization_status == "pending") else None,
+            "merchant_name": binding.merchant_name if binding and (binding.active or binding.authorization_status == "pending") else None,
             "environment": binding.environment if binding else "test",
             "authorization_status": binding.authorization_status if binding else "not_connected",
             "authorized_modules": modules,
@@ -223,78 +227,57 @@ def get_ifood_channel_settings(
     }
 
 
-def upsert_ifood_channel_connection(
+def save_ifood_connection_request(
     db: Session,
     *,
     restaurant_id: int,
     merchant_id: str,
     merchant_name: Optional[str] = None,
     environment: str = "test",
-    authorization_status: str = "pending",
-    authorized_modules: Optional[dict[str, bool]] = None,
-    auto_accept: bool = False,
-    last_sync_error: Optional[str] = None,
 ) -> MarketplaceMerchantBinding:
-    if auto_accept:
-        raise ValueError("Aceite automático não é permitido para o canal iFood.")
-    clean_merchant = str(merchant_id or "").strip()
-    if not clean_merchant:
-        raise ValueError("merchant_id da loja é obrigatório.")
-    clean_env = str(environment or "test").strip().lower()
-    if clean_env not in _ALLOWED_ENVIRONMENTS:
-        raise ValueError("Ambiente inválido: use 'test' ou 'production'.")
-    clean_auth = str(authorization_status or "pending").strip().lower()
-    if clean_auth not in _ALLOWED_AUTH_STATUSES:
-        raise ValueError("Status de autorização inválido.")
-    if clean_env == "production" and restaurant_id in {1, 6}:
+    """Loja registra uma intenção; a permissão nunca vem do formulário."""
+    try:
+        merchant = str(UUID(merchant_id.strip()))
+    except (ValueError, AttributeError):
+        raise ValueError("Informe o ID da loja no formato UUID.") from None
+    env = environment.strip().lower()
+    if env not in _ALLOWED_ENVIRONMENTS:
+        raise ValueError("Ambiente inválido.")
+    if env == "production" and restaurant_id in {1, 6}:
         raise ValueError("Tenant protegido não é elegível para ambiente de produção iFood.")
 
-    modules = _normalize_modules(authorized_modules)
-    if clean_env == "production" and clean_auth == "authorized" and not (modules["events"] and modules["order"]):
-        raise ValueError("Produção exige autorização efetiva dos módulos Events e Order.")
-
-    conflict = (
-        db.query(MarketplaceMerchantBinding)
-        .filter(
-            MarketplaceMerchantBinding.provider == "ifood",
-            MarketplaceMerchantBinding.merchant_id == clean_merchant,
-            MarketplaceMerchantBinding.active.is_(True),
-            MarketplaceMerchantBinding.restaurante_id != restaurant_id,
-        )
-        .first()
-    )
-    if conflict is not None:
-        raise ValueError("Este merchant_id já está vinculado a outro restaurante.")
-
-    now = _utc_now()
+    # Never move a verified binding, grant presence or change its authorization here.
     current = (
         db.query(MarketplaceMerchantBinding)
-        .filter(
-            MarketplaceMerchantBinding.restaurante_id == restaurant_id,
-            MarketplaceMerchantBinding.provider == "ifood",
-        )
+        .filter_by(restaurante_id=restaurant_id, provider="ifood")
         .order_by(MarketplaceMerchantBinding.active.desc(), MarketplaceMerchantBinding.updated_at.desc())
+        .with_for_update()
         .first()
     )
+    now = _utc_now()
+    name = (merchant_name or "").strip() or None
+    if current and current.active:
+        if current.merchant_id != merchant or current.environment != env:
+            raise ValueError("Desconecte a loja atual antes de solicitar outro vínculo ou ambiente.")
+        current.merchant_name = name
+        current.updated_at = now
+        db.flush()
+        return current
+
     if current is None:
         current = MarketplaceMerchantBinding(
-            id=str(uuid.uuid4()),
-            restaurante_id=restaurant_id,
-            provider="ifood",
-            merchant_id=clean_merchant,
-            created_at=now,
+            restaurante_id=restaurant_id, provider="ifood", merchant_id=merchant, created_at=now,
         )
         db.add(current)
-    else:
-        current.merchant_id = clean_merchant
-
-    current.active = True
+    current.merchant_id = merchant
+    current.merchant_name = name
+    current.environment = env
+    current.active = False
     current.auto_accept = False
-    current.merchant_name = str(merchant_name).strip() if merchant_name else None
-    current.environment = clean_env
-    current.authorization_status = clean_auth
-    current.authorized_modules = modules
-    current.last_sync_error = str(last_sync_error).strip() if last_sync_error else None
+    current.authorization_status = "pending"
+    current.authorized_modules = dict(_DEFAULT_AUTHORIZED_MODULES)
+    current.last_event_at = None
+    current.last_sync_error = None
     current.updated_at = now
     db.flush()
     return current
@@ -306,7 +289,7 @@ def disconnect_ifood_channel(db: Session, *, restaurant_id: int) -> bool:
         .filter(
             MarketplaceMerchantBinding.restaurante_id == restaurant_id,
             MarketplaceMerchantBinding.provider == "ifood",
-            MarketplaceMerchantBinding.active.is_(True),
+            (MarketplaceMerchantBinding.active.is_(True) | (MarketplaceMerchantBinding.authorization_status == "pending")),
         )
         .all()
     )

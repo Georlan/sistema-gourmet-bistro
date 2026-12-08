@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -18,13 +18,11 @@ router = APIRouter(prefix="/api/integracoes/canais/ifood", tags=["Integrações 
 
 
 class IfoodConnectionPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     merchant_id: str = Field(min_length=2, max_length=128)
     merchant_name: Optional[str] = Field(default=None, max_length=160)
     environment: str = Field(default="test")
-    authorization_status: str = Field(default="pending")
-    authorized_modules: Optional[dict[str, bool]] = None
-    auto_accept: bool = False
-    last_sync_error: Optional[str] = Field(default=None, max_length=500)
 
 
 class IfoodPaymentMappingPayload(BaseModel):
@@ -52,23 +50,19 @@ def save_ifood_connection(
 ):
     rid = require_tenant_id()
     try:
-        service.upsert_ifood_channel_connection(
+        service.save_ifood_connection_request(
             db,
             restaurant_id=rid,
             merchant_id=payload.merchant_id,
             merchant_name=payload.merchant_name,
             environment=payload.environment,
-            authorization_status=payload.authorization_status,
-            authorized_modules=payload.authorized_modules,
-            auto_accept=payload.auto_accept,
-            last_sync_error=payload.last_sync_error,
         )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Este merchant_id já está vinculado a outro restaurante.",
+            detail="Não foi possível salvar este vínculo. Confira a loja e o ambiente.",
         ) from exc
     except ValueError as exc:
         db.rollback()

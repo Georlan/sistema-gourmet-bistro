@@ -26,6 +26,7 @@ from app.models import (
     Categoria,
     Comanda,
     IfoodInboxEvent,
+    MarketplaceMerchantBinding as BindingRow,
     Produto,
     Restaurante,
     Usuario,
@@ -95,80 +96,47 @@ def test_connection_states_test_vs_prod_idle_vs_error_and_isolation(channel_env)
     assert "client_secret" not in str(body0).lower()
     assert "access_token" not in str(body0).lower()
 
-    # 2. Aceite automático proibido
-    r_auto = client.put(
+    result = client.put(
         "/api/integracoes/canais/ifood/conexao",
-        json={"merchant_id": merchant_uuid, "environment": "test", "auto_accept": True},
+        json={"merchant_id": merchant_uuid, "merchant_name": "Loja Teste A", "environment": "test"},
         headers=headers_a,
     )
-    assert r_auto.status_code == 422
+    assert result.status_code == 200
+    assert result.json()["connection"]["state"] == "aguardando_autorizacao"
+    assert result.json()["connection"]["merchant_id"] == merchant_uuid
+    assert not any(result.json()["connection"]["authorized_modules"].values())
 
-    # 3. Produção sem autorização Events + Order bloqueada
-    r_prod_fail = client.put(
-        "/api/integracoes/canais/ifood/conexao",
-        json={
-            "merchant_id": merchant_uuid,
-            "environment": "production",
-            "authorization_status": "authorized",
-            "authorized_modules": {"events": True, "order": False},
-        },
-        headers=headers_a,
-    )
-    assert r_prod_fail.status_code == 422
+    # A simulação de autorização vem da infraestrutura de teste, jamais do formulário.
+    with SessionLocal(restaurante_id=channel_env["rid_a"]) as db:
+        row = db.query(BindingRow).filter_by(merchant_id=merchant_uuid).one()
+        assert not row.active
+        assert not row.auto_accept
+        row.active = True
+        row.authorization_status = "authorized"
+        row.authorized_modules = {"events": True, "order": True}
+        db.commit()
 
-    # 4. Autorização apenas de teste -> aguardando_autorizacao -> conectado (idle_no_orders)
-    r_wait = client.put(
-        "/api/integracoes/canais/ifood/conexao",
-        json={
-            "merchant_id": merchant_uuid,
-            "merchant_name": "Loja Teste A",
-            "environment": "test",
-            "authorization_status": "pending",
-        },
-        headers=headers_a,
-    )
-    assert r_wait.status_code == 200
-    assert r_wait.json()["connection"]["state"] == "aguardando_autorizacao"
-
-    r_ok = client.put(
-        "/api/integracoes/canais/ifood/conexao",
-        json={
-            "merchant_id": merchant_uuid,
-            "merchant_name": "Loja Teste A",
-            "environment": "test",
-            "authorization_status": "authorized",
-            "authorized_modules": {"events": True, "order": True, "catalog": False},
-        },
-        headers=headers_a,
-    )
-    assert r_ok.status_code == 200
-    conn_ok = r_ok.json()["connection"]
+    conn_ok = client.get("/api/integracoes/canais/ifood", headers=headers_a).json()["connection"]
     assert conn_ok["state"] == "conectado"
     assert conn_ok["activity_state"] == "idle_no_orders"
-    assert any("catalog" in msg for msg in conn_ok["module_limitations"])
+    assert conn_ok["authorized_modules"]["catalog"] is False
 
-    # 5. Isolamento: loja B não pode vincular o mesmo merchant_id ativo
-    r_conflict = client.put(
+    updated = client.put(
         "/api/integracoes/canais/ifood/conexao",
-        json={"merchant_id": merchant_uuid, "environment": "test", "authorization_status": "pending"},
-        headers=headers_b,
-    )
-    assert r_conflict.status_code == 422
-
-    # 6. Falha de conexão separada de falta de movimento
-    r_err = client.put(
-        "/api/integracoes/canais/ifood/conexao",
-        json={
-            "merchant_id": merchant_uuid,
-            "environment": "test",
-            "authorization_status": "authorized",
-            "last_sync_error": "HTTP 403 no polling",
-        },
+        json={"merchant_id": merchant_uuid, "merchant_name": "Loja revisada", "environment": "test"},
         headers=headers_a,
     )
-    assert r_err.status_code == 200
-    assert r_err.json()["connection"]["state"] == "acao_necessaria"
-    assert r_err.json()["connection"]["activity_state"] == "error"
+    assert updated.status_code == 200
+    assert updated.json()["connection"]["authorized_modules"] == conn_ok["authorized_modules"]
+    assert client.get("/api/integracoes/canais/ifood", headers=headers_b).json()["connection"]["state"] == "nao_conectado"
+
+    with SessionLocal(restaurante_id=channel_env["rid_a"]) as db:
+        row = db.query(BindingRow).filter_by(merchant_id=merchant_uuid).one()
+        row.last_sync_error = "Falha de transporte em ambiente de teste"
+        db.commit()
+    conn_err = client.get("/api/integracoes/canais/ifood", headers=headers_a).json()["connection"]
+    assert conn_err["state"] == "acao_necessaria"
+    assert conn_err["activity_state"] == "error"
 
     # 7. Desconectar retorna a nao_conectado
     r_disc = client.post("/api/integracoes/canais/ifood/desconectar", headers=headers_a)
