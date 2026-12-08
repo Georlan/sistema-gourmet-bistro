@@ -1,4 +1,4 @@
-"""Controles operacionais de LGPD, solicitações de titulares e exportação auditada no Super Admin."""
+"""Controles operacionais de LGPD, acompanhamento de solicitações e resumo administrativo auditado."""
 
 from __future__ import annotations
 
@@ -63,6 +63,23 @@ _SUPPLIERS_DPA: tuple[dict[str, str], ...] = (
     },
 )
 
+_CONTROLS_STATUS: dict[str, list[dict[str, str]]] = {
+    "proven": [
+        {"id": "rls_isolation", "label": "Isolamento multitenant via tenant_session_scope e RLS", "evidence": "Testes sintéticos entre dois restaurantes"},
+        {"id": "immutable_audit", "label": "Auditoria administrativa imutável (SuperAdminAuditLog)", "evidence": "Bloqueio ORM before_update"},
+        {"id": "chat_retention", "label": "Expurgo automático de chat de pedidos (30 dias)", "evidence": "order_chat_retention.py"},
+        {"id": "image_grace", "label": "Retenção de imagens órfãs (7 dias)", "evidence": "product_image_lifecycle.py"},
+        {"id": "contract_snapshots", "label": "Evidência append-only de aceites contratuais (v3.8)", "evidence": "ContractAcceptance + hashes"},
+    ],
+    "pending": [
+        {"id": "asaas_pj", "label": "Conversão Asaas PJ e nova chave Pix empresarial", "evidence": "Em análise cadastral no Asaas"},
+        {"id": "simples_nacional", "label": "Deferimento Simples Nacional (Proc. 13031.566402/2026-02)", "evidence": "Em triagem na RFB"},
+        {"id": "legal_39", "label": "Publicação e ativação coordenada da Legal 3.9", "evidence": "Minuta consolidada em revisão"},
+        {"id": "dpa_archive", "label": "Arquivamento formal de DPAs assinados por fornecedor", "evidence": "Mapeado no ROPA v1"},
+        {"id": "full_subject_erasure", "label": "Fluxo automatizado de eliminação completa por titular consumidor", "evidence": "Atendimento manual auditado no canal oficial"},
+    ],
+}
+
 
 class LgpdSubjectRequestPayload(BaseModel):
     tenant_id: int = Field(gt=0)
@@ -81,25 +98,66 @@ class LgpdSubjectRequestPayload(BaseModel):
         return cleaned
 
 
+class LgpdRequestStatusPayload(BaseModel):
+    status: Literal["in_review", "completed", "rejected"]
+    note: str = Field(min_length=3, max_length=500)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("note")
+    @classmethod
+    def _clean_note(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 3:
+            raise ValueError("note deve ter ao menos 3 caracteres úteis")
+        return cleaned
+
+
 def _admin_actor(admin: dict[str, Any]) -> str:
     return str(admin.get("email") or admin.get("username") or admin.get("sub") or "super_admin")
 
 
 @router.get("/overview")
 def get_lgpd_overview(
-    admin: dict[str, Any] = Depends(require_super_admin_permission("audit:read")),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("lgpd:read")),
 ) -> dict[str, Any]:
     del admin
     db = SessionLocal()
     try:
         tenant_count = int(db.query(func.count(Restaurante.id)).scalar() or 0)
-        recent_rows = (
+        request_rows = (
             db.query(SuperAdminAuditLog)
-            .filter(SuperAdminAuditLog.action.in_(("lgpd_subject_request", "lgpd_tenant_export")))
+            .filter(SuperAdminAuditLog.action == "lgpd_subject_request")
             .order_by(SuperAdminAuditLog.created_at.desc(), SuperAdminAuditLog.id.desc())
             .limit(25)
             .all()
         )
+        status_rows = (
+            db.query(SuperAdminAuditLog)
+            .filter(SuperAdminAuditLog.action == "lgpd_subject_request_status")
+            .order_by(SuperAdminAuditLog.created_at.asc(), SuperAdminAuditLog.id.asc())
+            .all()
+        )
+        latest_status_by_id: dict[int, tuple[str, str | None]] = {}
+        history_count_by_id: dict[int, int] = {}
+        for srow in status_rows:
+            data = srow.after_data if isinstance(srow.after_data, dict) else {}
+            req_id = data.get("requestId")
+            if isinstance(req_id, int):
+                latest_status_by_id[req_id] = (
+                    str(data.get("status") or "registered"),
+                    srow.created_at.isoformat() if srow.created_at else None,
+                )
+                history_count_by_id[req_id] = history_count_by_id.get(req_id, 1) + 1
+
+        export_rows = (
+            db.query(SuperAdminAuditLog)
+            .filter(SuperAdminAuditLog.action == "lgpd_tenant_export")
+            .order_by(SuperAdminAuditLog.created_at.desc(), SuperAdminAuditLog.id.desc())
+            .limit(10)
+            .all()
+        )
+
         return {
             "legalVersion": LEGAL_VERSION,
             "isolation": {
@@ -111,6 +169,7 @@ def get_lgpd_overview(
                 "productImageGraceDays": 7,
                 "contractEvidenceYears": 5,
             },
+            "controlsStatus": _CONTROLS_STATUS,
             "suppliersDpa": list(_SUPPLIERS_DPA),
             "recentRequests": [
                 {
@@ -119,10 +178,24 @@ def get_lgpd_overview(
                     "actor": row.actor,
                     "action": row.action,
                     "reason": row.reason,
+                    "status": latest_status_by_id.get(row.id, ("registered", None))[0],
+                    "updatedAt": latest_status_by_id.get(row.id, (None, None))[1]
+                    or (row.created_at.isoformat() if row.created_at else None),
+                    "historyCount": history_count_by_id.get(row.id, 1),
                     "details": row.after_data,
                     "createdAt": row.created_at.isoformat() if row.created_at else None,
                 }
-                for row in recent_rows
+                for row in request_rows
+            ],
+            "recentExports": [
+                {
+                    "id": row.id,
+                    "tenantId": row.restaurante_id,
+                    "actor": row.actor,
+                    "details": row.after_data,
+                    "createdAt": row.created_at.isoformat() if row.created_at else None,
+                }
+                for row in export_rows
             ],
         }
     finally:
@@ -132,7 +205,7 @@ def get_lgpd_overview(
 @router.post("/requests", status_code=status.HTTP_201_CREATED)
 def register_lgpd_subject_request(
     payload: LgpdSubjectRequestPayload,
-    admin: dict[str, Any] = Depends(require_super_admin_permission("tenants:manage")),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("lgpd:manage")),
 ) -> dict[str, Any]:
     db = SessionLocal()
     try:
@@ -157,8 +230,47 @@ def register_lgpd_subject_request(
             "id": entry.id,
             "tenantId": entry.restaurante_id,
             "action": entry.action,
+            "status": "registered",
             "details": entry.after_data,
             "createdAt": entry.created_at.isoformat() if entry.created_at else None,
+        }
+    finally:
+        db.close()
+
+
+@router.patch("/requests/{request_id}")
+def update_lgpd_subject_request_status(
+    payload: LgpdRequestStatusPayload,
+    request_id: int = Path(..., gt=0),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("lgpd:manage")),
+) -> dict[str, Any]:
+    db = SessionLocal()
+    try:
+        orig = (
+            db.query(SuperAdminAuditLog)
+            .filter(
+                SuperAdminAuditLog.id == request_id,
+                SuperAdminAuditLog.action == "lgpd_subject_request",
+            )
+            .first()
+        )
+        if not orig:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Solicitação LGPD não encontrada.")
+        update_log = SuperAdminAuditLog(
+            restaurante_id=orig.restaurante_id,
+            actor=_admin_actor(admin),
+            action="lgpd_subject_request_status",
+            reason=payload.note,
+            after_data={"requestId": request_id, "status": payload.status},
+        )
+        db.add(update_log)
+        db.commit()
+        db.refresh(update_log)
+        return {
+            "requestId": request_id,
+            "tenantId": orig.restaurante_id,
+            "status": payload.status,
+            "updatedAt": update_log.created_at.isoformat() if update_log.created_at else None,
         }
     finally:
         db.close()
@@ -167,7 +279,7 @@ def register_lgpd_subject_request(
 @router.get("/export/{tenant_id}")
 def export_tenant_lgpd_package(
     tenant_id: int = Path(..., gt=0),
-    admin: dict[str, Any] = Depends(require_super_admin_permission("audit:read")),
+    admin: dict[str, Any] = Depends(require_super_admin_permission("lgpd:export")),
 ) -> dict[str, Any]:
     db = SessionLocal()
     try:
@@ -193,14 +305,26 @@ def export_tenant_lgpd_package(
                 restaurante_id=tenant_id,
                 actor=_admin_actor(admin),
                 action="lgpd_tenant_export",
-                reason="Exportação LGPD art. 18 via Super Admin",
-                after_data={"customersCount": customers_count, "ordersCount": orders_count},
+                reason="Resumo administrativo LGPD via Super Admin (não é dump integral do titular)",
+                after_data={
+                    "exportScope": "partial_administrative_summary",
+                    "customersCount": customers_count,
+                    "ordersCount": orders_count,
+                    "acceptancesCount": len(acceptances),
+                },
             )
             db.add(audit)
             db.commit()
 
             return {
                 "exportedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "exportScope": "partial_administrative_summary",
+                "isCompleteDataSubjectDump": False,
+                "scopeNote": (
+                    "Resumo administrativo parcial (dados cadastrais do estabelecimento, "
+                    "aceites contratuais vinculados e contagens operacionais). Não constitui "
+                    "exportação integral de dados pessoais de consumidores."
+                ),
                 "tenant": {
                     "id": tenant.id,
                     "nome": tenant.nome,

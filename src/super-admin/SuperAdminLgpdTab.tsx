@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { Download, FileCheck2, Globe, Lock, RefreshCw, ShieldCheck } from "lucide-react";
+import { CheckCircle2, Clock, Download, FileCheck2, Globe, Lock, RefreshCw, ShieldCheck } from "lucide-react";
 import { superAdminErrorMessage, superAdminFetch } from "./superAdminApi";
+
+interface ControlStatusItem {
+  id: string;
+  label: string;
+  evidence: string;
+}
 
 interface LgpdOverviewResponse {
   legalVersion: string;
@@ -12,6 +18,10 @@ interface LgpdOverviewResponse {
     orderChatDays: number;
     productImageGraceDays: number;
     contractEvidenceYears: number;
+  };
+  controlsStatus?: {
+    proven: ControlStatusItem[];
+    pending: ControlStatusItem[];
   };
   suppliersDpa: Array<{
     supplier: string;
@@ -26,8 +36,11 @@ interface LgpdOverviewResponse {
     actor: string;
     action: string;
     reason: string;
+    status?: string;
+    historyCount?: number;
     details?: { requestType?: string; subjectType?: string; status?: string } | null;
     createdAt?: string | null;
+    updatedAt?: string | null;
   }>;
 }
 
@@ -94,6 +107,32 @@ export function SuperAdminLgpdTab() {
     }
   };
 
+  const handleUpdateRequestStatus = async (
+    requestId: number,
+    nextStatus: "in_review" | "completed" | "rejected",
+  ) => {
+    setError(null);
+    try {
+      const note =
+        nextStatus === "in_review"
+          ? "Triagem iniciada no Super Admin"
+          : nextStatus === "completed"
+            ? "Atendimento concluído e registrado"
+            : "Solicitação indeferida após conferência";
+      const res = await superAdminFetch(`/api/super-admin/lgpd/requests/${requestId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus, note }),
+      });
+      if (!res.ok) {
+        throw new Error(await superAdminErrorMessage(res));
+      }
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao atualizar status da solicitação.");
+    }
+  };
+
   const handleExportTenant = async () => {
     const parsedId = Number(tenantId);
     if (!Number.isInteger(parsedId) || parsedId <= 0) {
@@ -112,13 +151,13 @@ export function SuperAdminLgpdTab() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `koma-lgpd-tenant-${parsedId}.json`;
+      link.download = `koma-lgpd-resumo-admin-${parsedId}.json`;
       link.click();
       URL.revokeObjectURL(url);
-      setExportMessage(`Pacote LGPD do restaurante #${parsedId} exportado com registro em auditoria.`);
+      setExportMessage(`Resumo administrativo LGPD do restaurante #${parsedId} exportado (não substitui dump integral de titulares).`);
       await loadOverview();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao exportar dados LGPD.");
+      setError(err instanceof Error ? err.message : "Erro ao exportar resumo LGPD.");
     }
   };
 
@@ -157,40 +196,75 @@ export function SuperAdminLgpdTab() {
       )}
 
       {data && (
-        <div className="grid gap-3 md:grid-cols-3">
-          <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
-            <div className="flex items-center gap-2 text-xs font-bold text-koma-foreground">
-              <Lock className="h-4 w-4 text-koma-accent" aria-hidden="true" />
-              Isolamento Multitenant
+        <>
+          <div className="grid gap-3 md:grid-cols-3">
+            <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
+              <div className="flex items-center gap-2 text-xs font-bold text-koma-foreground">
+                <Lock className="h-4 w-4 text-koma-accent" aria-hidden="true" />
+                Isolamento Multitenant
+              </div>
+              <p className="mt-2 text-xs text-koma-muted">
+                RLS e escopo por restaurante ativos ({data.isolation.activeTenants} estabelecimentos cadastrados).
+              </p>
             </div>
-            <p className="mt-2 text-xs text-koma-muted">
-              RLS e escopo por restaurante ativos ({data.isolation.activeTenants} estabelecimentos cadastrados).
-            </p>
-          </div>
-          <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
-            <div className="flex items-center gap-2 text-xs font-bold text-koma-foreground">
-              <FileCheck2 className="h-4 w-4 text-koma-accent" aria-hidden="true" />
-              Retenção e Exclusão
+            <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
+              <div className="flex items-center gap-2 text-xs font-bold text-koma-foreground">
+                <FileCheck2 className="h-4 w-4 text-koma-accent" aria-hidden="true" />
+                Retenção e Exclusão
+              </div>
+              <p className="mt-2 text-xs text-koma-muted">
+                Chat de pedidos: {data.retentionPolicies.orderChatDays} dias · Imagens órfãs: {data.retentionPolicies.productImageGraceDays} dias · Aceites/contratos: {data.retentionPolicies.contractEvidenceYears} anos.
+              </p>
             </div>
-            <p className="mt-2 text-xs text-koma-muted">
-              Chat de pedidos: {data.retentionPolicies.orderChatDays} dias · Imagens órfãs: {data.retentionPolicies.productImageGraceDays} dias · Aceites/contratos: {data.retentionPolicies.contractEvidenceYears} anos.
-            </p>
-          </div>
-          <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
-            <div className="flex items-center gap-2 text-xs font-bold text-koma-foreground">
-              <Globe className="h-4 w-4 text-koma-accent" aria-hidden="true" />
-              Fornecedores e Transferências
+            <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
+              <div className="flex items-center gap-2 text-xs font-bold text-koma-foreground">
+                <Globe className="h-4 w-4 text-koma-accent" aria-hidden="true" />
+                Fornecedores e Transferências
+              </div>
+              <p className="mt-2 text-xs text-koma-muted">
+                {data.suppliersDpa.length} fluxos mapeados com ROPA e Resolução CD/ANPD nº 19/2024.
+              </p>
             </div>
-            <p className="mt-2 text-xs text-koma-muted">
-              {data.suppliersDpa.length} fluxos mapeados com ROPA e Resolução CD/ANPD nº 19/2024.
-            </p>
           </div>
-        </div>
+
+          {data.controlsStatus && (
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
+                <h4 className="flex items-center gap-2 font-display text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                  Controles comprovados ({data.controlsStatus.proven.length})
+                </h4>
+                <ul className="mt-2 space-y-1.5 text-xs text-koma-muted">
+                  {data.controlsStatus.proven.map((item) => (
+                    <li key={item.id} className="rounded-lg border border-koma-border bg-koma-page px-3 py-1.5">
+                      <span className="font-semibold text-koma-foreground">{item.label}</span>
+                      <span className="block text-[11px] text-koma-muted">{item.evidence}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
+                <h4 className="flex items-center gap-2 font-display text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                  <Clock className="h-4 w-4" aria-hidden="true" />
+                  Controles pendentes ({data.controlsStatus.pending.length})
+                </h4>
+                <ul className="mt-2 space-y-1.5 text-xs text-koma-muted">
+                  {data.controlsStatus.pending.map((item) => (
+                    <li key={item.id} className="rounded-lg border border-koma-border bg-koma-page px-3 py-1.5">
+                      <span className="font-semibold text-koma-foreground">{item.label}</span>
+                      <span className="block text-[11px] text-koma-muted">{item.evidence}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <form onSubmit={(e) => void handleRegisterRequest(e)} className="space-y-3 rounded-2xl border border-koma-border bg-koma-card p-5">
-          <h4 className="font-display text-sm font-bold text-koma-foreground">Registrar solicitação de titular / Exportação art. 18</h4>
+          <h4 className="font-display text-sm font-bold text-koma-foreground">Registrar solicitação de titular / Resumo administrativo</h4>
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="block text-xs">
               <span className="mb-1 block text-koma-muted">Restaurante ID</span>
@@ -253,7 +327,7 @@ export function SuperAdminLgpdTab() {
               className="sa-focus-ring inline-flex min-h-10 items-center gap-2 rounded-xl border border-koma-border bg-koma-page px-4 py-2 text-xs font-semibold text-koma-foreground"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              Exportar pacote do restaurante
+              Exportar resumo administrativo LGPD
             </button>
           </div>
         </form>
@@ -278,20 +352,50 @@ export function SuperAdminLgpdTab() {
 
       {data && data.recentRequests.length > 0 && (
         <div className="rounded-2xl border border-koma-border bg-koma-card p-5">
-          <h4 className="font-display text-sm font-bold text-koma-foreground">Registros LGPD recentes na auditoria</h4>
+          <h4 className="font-display text-sm font-bold text-koma-foreground">Acompanhamento de solicitações LGPD</h4>
           <div className="mt-3 space-y-2">
             {data.recentRequests.map((item) => (
               <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-koma-border bg-koma-page px-3 py-2 text-xs">
                 <div>
-                  <span className="font-semibold text-koma-foreground">Restaurante #{item.tenantId}</span>
+                  <span className="font-semibold text-koma-foreground">#{item.id} · Restaurante #{item.tenantId}</span>
                   <span className="mx-2 text-koma-muted">·</span>
-                  <span className="text-koma-secondary">{item.action}</span>
+                  <span className="rounded-full border border-koma-border px-2 py-0.5 text-[10px] font-bold uppercase text-koma-foreground">
+                    {item.status || "registered"}
+                  </span>
                   {item.details?.requestType && (
                     <span className="ml-2 text-koma-muted">({item.details.requestType} / {item.details.subjectType})</span>
                   )}
                   <p className="mt-0.5 text-[11px] text-koma-muted">{item.reason}</p>
                 </div>
-                <span className="text-[11px] text-koma-muted">{item.createdAt ? item.createdAt.slice(0, 19).replace("T", " ") : ""}</span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {item.status !== "in_review" && item.status !== "completed" && item.status !== "rejected" && (
+                    <button
+                      type="button"
+                      onClick={() => void handleUpdateRequestStatus(item.id, "in_review")}
+                      className="rounded-lg border border-koma-border px-2 py-1 text-[11px] font-semibold text-koma-foreground hover:border-koma-border-strong"
+                    >
+                      Em análise
+                    </button>
+                  )}
+                  {item.status !== "completed" && item.status !== "rejected" && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handleUpdateRequestStatus(item.id, "completed")}
+                        className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                      >
+                        Concluir
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleUpdateRequestStatus(item.id, "rejected")}
+                        className="rounded-lg border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px] font-semibold text-red-700 dark:text-red-300"
+                      >
+                        Recusar
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             ))}
           </div>
