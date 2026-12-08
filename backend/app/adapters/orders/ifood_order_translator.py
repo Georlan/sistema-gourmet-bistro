@@ -221,7 +221,7 @@ class IfoodOrderTranslator:
                 {
                     "type": m.type,
                     "method": m.method,
-                    "brand": "",
+                    "brand": m.card.brand.strip() if m.card and m.card.brand else "",
                     "value": float(m.value),
                 }
                 for m in order.payments.methods

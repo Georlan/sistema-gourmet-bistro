@@ -147,6 +147,10 @@ class IfoodCashPayment(_IfoodPayload):
     change_for: Amount | None = Field(default=None, alias="changeFor")
 
 
+class IfoodCardPayment(_IfoodPayload):
+    brand: str | None = None
+
+
 class IfoodPaymentMethod(_IfoodPayload):
     value: Amount
     currency: Literal["BRL"]
@@ -154,6 +158,7 @@ class IfoodPaymentMethod(_IfoodPayload):
     method: Label
     prepaid: StrictBool | None = None
     cash: IfoodCashPayment | None = None
+    card: IfoodCardPayment | None = None
 
     @model_validator(mode="after")
     def _validate_prepaid(self) -> "IfoodPaymentMethod":

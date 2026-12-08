@@ -416,6 +416,48 @@ def test_ifood_unknown_method_and_inactive_mapping_flagged_for_review_in_caixa(q
     assert entry_inactive["payment_review_reason"] == "inactive_internal_method"
 
 
+def test_ifood_brand_specific_inactive_mapping_not_bypassed_by_generic(qa_ifood_env):
+    client = TestClient(app)
+    r_map = client.put(
+        "/api/integracoes/canais/ifood/recebimentos",
+        json={
+            "bucket": "prepaid",
+            "external_method": "CREDIT",
+            "external_brand": "VISA",
+            "internal_method": "ifood_online",
+            "internal_active": False,
+        },
+        headers=qa_ifood_env["headers"],
+    )
+    assert r_map.status_code == 200, r_map.text
+
+    order_id = uuid.uuid4()
+    raw_order = _build_raw_ifood_order(
+        order_id=order_id,
+        merchant_uuid=qa_ifood_env["merchant_uuid"],
+        prod_ext_uuid=qa_ifood_env["prod_ext_uuid"],
+        methods=[
+            {
+                "type": "ONLINE",
+                "method": "CREDIT",
+                "prepaid": True,
+                "value": 48.0,
+                "card": {"brand": "VISA"},
+            }
+        ],
+        prepaid=48.0,
+        pending=0.0,
+    )
+    with SessionLocal() as db:
+        res = _ingest_raw_order(db, qa_ifood_env, raw_order)
+        db.commit()
+        assert res.created is True
+
+    entry = _fetch_pending_entry(client, qa_ifood_env["headers"], res.order.check_id)
+    assert entry["payment_needs_review"] is True
+    assert entry["payment_review_reason"] == "inactive_internal_method"
+
+
 def test_ifood_replay_idempotency_and_mapping_change_preserves_history(qa_ifood_env):
     client = TestClient(app)
     order_id = uuid.uuid4()

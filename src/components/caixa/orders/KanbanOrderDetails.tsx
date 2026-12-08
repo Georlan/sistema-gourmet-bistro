@@ -81,6 +81,7 @@ export interface KanbanDetailOrder {
   readonly pendingExternalConfirm?: boolean;
   readonly hasSyncDivergence?: boolean;
   readonly paymentNeedsReview?: boolean;
+  readonly paymentReviewReason?: string | null;
 }
 
 export interface KanbanOrderDetailsProps {
