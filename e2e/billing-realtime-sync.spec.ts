@@ -137,13 +137,24 @@ async function wireBackendProxy(
   } else {
     await page.addInitScript(({ port }) => {
       const BrowserWebSocket = window.WebSocket;
+      const win = window as unknown as {
+        __komaTestSockets?: WebSocket[];
+        __komaBlockWs?: boolean;
+      };
+      win.__komaTestSockets = [];
+      win.__komaBlockWs = false;
       window.WebSocket = class extends BrowserWebSocket {
         constructor(url: string | URL, protocols?: string | string[]) {
+          if (win.__komaBlockWs) {
+            super('ws://127.0.0.1:1/blocked', protocols);
+            return;
+          }
           const endpoint = new URL(url, window.location.href);
           if (endpoint.hostname === '127.0.0.1' && endpoint.port === '8000') {
             endpoint.port = String(port);
           }
           super(endpoint, protocols);
+          win.__komaTestSockets?.push(this);
         }
       };
     }, { port: backendPort });
@@ -586,15 +597,12 @@ print(json.dumps({
       expect(msSession2A).toBeLessThanOrEqual(2000);
       expect(msSupportA).toBeLessThanOrEqual(2000);
 
-      // Verificar Central KÔMA (Restaurante 360) atualização automática
-      let msCentral = -1;
-      try {
-        await expect(pageCentral.locator('body')).toContainText(/10\/01\/2027|quitada|active/i, { timeout: 2000 });
-        msCentral = Date.now() - t0;
-      } catch {
-        msCentral = -1;
-      }
-      console.log(`[MEASURE WS CENTRAL 360] Central360=${msCentral >= 0 ? `${msCentral}ms` : 'NOT_UPDATED_WITHIN_2000ms'}`);
+      // Verificar Central KÔMA (Restaurante 360) atualização automática (assert estrito <= 2000ms)
+      await expect(pageCentral.getByTestId('restaurant-360-billing-summary')).toContainText(/Ativa.*Fatura quitada/i, { timeout: 2000 });
+      await expect(pageCentral.getByTestId('restaurant-360-billing-summary')).toContainText(/10\/01\/2027/i, { timeout: 2000 });
+      const msCentral = Date.now() - t0;
+      console.log(`[MEASURE WS CENTRAL 360] Central360=${msCentral}ms`);
+      expect(msCentral).toBeLessThanOrEqual(2000);
 
       await saveScreenshot(pageCaixaA, 'after-caixa-a.png', 'Caixa Loja A após PAYMENT_RECEIVED via WS');
       await saveScreenshot(pagePlanA, 'after-meu-plano-a.png', 'Meu Plano Loja A após PAYMENT_RECEIVED via WS (sem QR aberto)');
@@ -702,7 +710,7 @@ print(json.dumps({
     }
   });
 
-  test('3) Fallback sem WebSocket (<= 10000ms) sem QR aberto + reconexão WebSocket', async ({
+  test('3) Fallback sem WebSocket (<= 10000ms) em Meu Plano, KomaBillingNotice e Central 360 + reconexão WebSocket sem vazamento', async ({
     browser,
   }) => {
     const reopenRes = await fetch(`${BACKEND_ORIGIN}/__test/reopen-invoice/${seed.storeA.id}`, {
@@ -711,9 +719,16 @@ print(json.dumps({
     expect(reopenRes.ok).toBe(true);
 
     const ctxOffline = await browser.newContext();
+    const ctxNoticeOffline = await browser.newContext();
+    const ctxCentralOffline = await browser.newContext();
     try {
       const pageOffline = await ctxOffline.newPage();
+      const pageNoticeOffline = await ctxNoticeOffline.newPage();
+      const pageCentralOffline = await ctxCentralOffline.newPage();
+
       await wireBackendProxy(pageOffline, backendPort, { blockWs: true });
+      await wireBackendProxy(pageNoticeOffline, backendPort, { blockWs: true });
+      await wireBackendProxy(pageCentralOffline, backendPort, { blockWs: true });
 
       await seedTenantSession(pageOffline, {
         token: seed.storeA.token,
@@ -722,11 +737,38 @@ print(json.dumps({
         tab: 'assinatura_pix',
         subtab: 'meu_plano',
       });
+      await seedTenantSession(pageNoticeOffline, {
+        token: seed.storeA.token,
+        userId: seed.storeA.userId,
+        userName: seed.storeA.userName,
+        tab: 'operacao',
+      });
+      await pageCentralOffline.addInitScript((token) => {
+        sessionStorage.setItem('koma_super_admin_token', token);
+      }, seed.superAdminToken);
 
-      await pageOffline.goto('/?view=caixa');
+      await Promise.all([
+        pageOffline.goto('/?view=caixa'),
+        pageNoticeOffline.goto('/?view=caixa'),
+        pageCentralOffline.goto('/super-admin'),
+      ]);
+
       await expect(pageOffline.getByTestId('subscription-control-panel')).toBeVisible({ timeout: 15_000 });
       await expect(pageOffline.getByTestId('subscription-control-panel')).toContainText(/Pendente|Atrasada|Vencida/i);
       await expect(pageOffline.getByLabel('Pix Copia e Cola')).toHaveCount(0); // Sem QR aberto!
+      await expect(pageNoticeOffline.getByTestId('koma-billing-notice')).toBeVisible({ timeout: 15_000 });
+
+      const isCentralMobile = (pageCentralOffline.viewportSize()?.width ?? 1366) < 768;
+      if (isCentralMobile) {
+        await pageCentralOffline.getByRole('button', { name: 'Abrir menu lateral' }).click();
+      }
+      await pageCentralOffline.getByRole('button', { name: 'Restaurantes', exact: true }).click();
+      const rowA = isCentralMobile
+        ? pageCentralOffline.locator('div.rounded-xl, article').filter({ hasText: seed.storeA.name }).filter({ has: pageCentralOffline.getByRole('button', { name: /Abrir 360/i }) }).first()
+        : pageCentralOffline.locator('tr').filter({ hasText: seed.storeA.name }).first();
+      await expect(rowA).toBeVisible({ timeout: 15_000 });
+      await rowA.getByRole('button', { name: /Abrir 360/i }).first().click();
+      await expect(pageCentralOffline.getByTestId('restaurant-360-billing-summary')).toContainText(/Em atraso|Fatura em aberto/i, { timeout: 15_000 });
 
       const t0 = Date.now();
       const webhookRes = await fetch(`${BACKEND_ORIGIN}/api/integrations/saas-billing/asaas/webhook`, {
@@ -754,11 +796,118 @@ print(json.dumps({
       expect(webhookBody.reconciled).toBe(true);
 
       await expect(pageOffline.getByTestId('subscription-control-panel')).toContainText(/quitada|Cobrança liquidada e conciliada/i, { timeout: 10_000 });
-      const msFallback = Date.now() - t0;
-      console.log(`[MEASURE FALLBACK NO-WS] MeuPlanoA=${msFallback}ms`);
-      expect(msFallback).toBeLessThanOrEqual(10_000);
+      const msFallbackPlan = Date.now() - t0;
+
+      await expect(pageNoticeOffline.getByTestId('koma-billing-notice')).toContainText(/Pagamento da assinatura confirmado|Recebimento confirmado/i, { timeout: 10_000 });
+      const msFallbackNotice = Date.now() - t0;
+
+      await expect(pageCentralOffline.getByTestId('restaurant-360-billing-summary')).toContainText(/Ativa.*Fatura quitada/i, { timeout: 10_000 });
+      const msFallbackCentral = Date.now() - t0;
+
+      console.log(
+        `[MEASURE FALLBACK NO-WS] MeuPlanoA=${msFallbackPlan}ms | KomaBillingNotice=${msFallbackNotice}ms | Central360=${msFallbackCentral}ms`,
+      );
+      expect(msFallbackPlan).toBeLessThanOrEqual(10_000);
+      expect(msFallbackNotice).toBeLessThanOrEqual(10_000);
+      expect(msFallbackCentral).toBeLessThanOrEqual(10_000);
     } finally {
-      await ctxOffline.close();
+      await Promise.allSettled([
+        ctxOffline.close(),
+        ctxNoticeOffline.close(),
+        ctxCentralOffline.close(),
+      ]);
+    }
+
+    // 3B) Reconexão WebSocket real (queda de socket -> webhook offline -> reconexão -> convergência automática <= 5s, Loja B isolada)
+    const reopenRes2 = await fetch(`${BACKEND_ORIGIN}/__test/reopen-invoice/${seed.storeA.id}`, {
+      method: 'POST',
+    });
+    expect(reopenRes2.ok).toBe(true);
+
+    const ctxReconnectA = await browser.newContext();
+    const ctxReconnectB = await browser.newContext();
+    try {
+      const pageReconnectA = await ctxReconnectA.newPage();
+      const pageReconnectB = await ctxReconnectB.newPage();
+      await wireBackendProxy(pageReconnectA, backendPort);
+      const wsB = await wireBackendProxy(pageReconnectB, backendPort);
+
+      await seedTenantSession(pageReconnectA, {
+        token: seed.storeA.token,
+        userId: seed.storeA.userId,
+        userName: seed.storeA.userName,
+        tab: 'operacao',
+      });
+      await seedTenantSession(pageReconnectB, {
+        token: seed.storeB.token,
+        userId: seed.storeB.userId,
+        userName: seed.storeB.userName,
+        tab: 'operacao',
+      });
+
+      await Promise.all([
+        pageReconnectA.goto('/?view=caixa'),
+        pageReconnectB.goto('/?view=caixa'),
+      ]);
+      await expect(pageReconnectA.getByTestId('koma-billing-notice')).toBeVisible({ timeout: 15_000 });
+      await expect(pageReconnectA.getByTestId('koma-billing-notice')).toContainText(/Mensalidade pendente|venceu/i);
+      await expect(pageReconnectB.getByTestId('koma-billing-notice')).toBeVisible({ timeout: 15_000 });
+      await pageReconnectA.waitForTimeout(300);
+
+      // Derrubar WS da Loja A e bloquear reconexão temporariamente
+      await pageReconnectA.evaluate(() => {
+        const win = window as unknown as {
+          __komaTestSockets?: WebSocket[];
+          __komaBlockWs?: boolean;
+        };
+        win.__komaBlockWs = true;
+        for (const s of win.__komaTestSockets || []) {
+          try {
+            s.close();
+          } catch {
+            // ignore
+          }
+        }
+      });
+
+      // Disparar pagamento enquanto WS da Loja A está caído
+      const webhookRes2 = await fetch(`${BACKEND_ORIGIN}/api/integrations/saas-billing/asaas/webhook`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'asaas-access-token': WEBHOOK_TOKEN,
+        },
+        body: JSON.stringify({
+          id: `evt_rt_reconnect_${Date.now()}`,
+          event: 'PAYMENT_RECEIVED',
+          dateCreated: new Date().toISOString(),
+          payment: {
+            id: seed.storeA.paymentId,
+            status: 'RECEIVED',
+            billingType: 'PIX',
+            externalReference: `KOMA-SAAS-INV-${seed.storeA.id}-${seed.storeA.invoiceId}`,
+            value: 99.9,
+            netValue: 99.11,
+          },
+        }),
+      });
+      expect(webhookRes2.status).toBe(200);
+
+      // Liberar reconexão WebSocket da Loja A e medir convergência via ws_reconnect
+      const tReconnect0 = Date.now();
+      await pageReconnectA.evaluate(() => {
+        const win = window as unknown as { __komaBlockWs?: boolean };
+        win.__komaBlockWs = false;
+      });
+      await expect(pageReconnectA.getByTestId('koma-billing-notice')).toContainText(/Pagamento da assinatura confirmado|Recebimento confirmado/i, { timeout: 6000 });
+      const msReconnect = Date.now() - tReconnect0;
+      console.log(`[MEASURE WS RECONNECT] CaixaA=${msReconnect}ms`);
+
+      // Loja B permanece isolada
+      expect(wsB.wsBillingFrames.length).toBe(0);
+      await expect(pageReconnectB.getByTestId('koma-billing-notice')).not.toContainText(/Pagamento da assinatura confirmado|Recebimento confirmado/i);
+    } finally {
+      await Promise.allSettled([ctxReconnectA.close(), ctxReconnectB.close()]);
     }
   });
 });

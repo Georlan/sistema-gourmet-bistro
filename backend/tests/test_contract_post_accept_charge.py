@@ -89,6 +89,8 @@ def setup_db(monkeypatch):
     monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "true")
     monkeypatch.setenv("ENVIRONMENT", "test")
     monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED", "true")
+    monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_ENABLED", "true")
+    monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_TENANT_IDS", ",".join(str(t) for t in ALL_TENANTS))
     monkeypatch.setenv("KOMA_SAAS_ASAAS_ENV", "sandbox")
     monkeypatch.setenv("KOMA_SAAS_ASAAS_API_KEY", "$aact_hmlg_test_key_9761")
     monkeypatch.setenv("KOMA_SAAS_ASAAS_WEBHOOK_TOKEN", "whsec_test_post_accept_9761")

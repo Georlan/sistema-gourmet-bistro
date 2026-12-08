@@ -132,6 +132,22 @@ export function billingNoticeDescription(billing: Billing): string {
   return `${planPrefix}${amountPart}${duePart}${gracePart}${suffix}`;
 }
 
+export const BILLING_NOTICE_ACTIVE_POLL_INTERVAL_MS = 8_000;
+export const BILLING_NOTICE_IDLE_POLL_INTERVAL_MS = 15 * 60 * 1000;
+
+export function shouldPollPendingBillingNotice(billing: Billing | null): boolean {
+  if (!billing) return false;
+  return Boolean(
+    billing.payment_state === 'pending' ||
+      billing.payment_state === 'processing' ||
+      billing.status === 'overdue' ||
+      billing.status === 'restricted' ||
+      billing.status === 'due_soon' ||
+      billing.due_today ||
+      billing.contract_acceptance_pending,
+  );
+}
+
 export function shouldRenderBillingNotice(billing: Billing | null): boolean {
   if (!billing) return false;
   if (billing.can_manage_billing === false) {
@@ -161,12 +177,14 @@ export function KomaBillingNotice({
   const [billing, setBilling] = useState<Billing | null>(null);
   const requestSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef(false);
 
   const load = useCallback(async () => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const seq = ++requestSeqRef.current;
+    inFlightRef.current = true;
 
     try {
       const response = await authFetch(`${apiBaseUrl}/payments/direct-pix/billing-status`, {
@@ -196,8 +214,14 @@ export function KomaBillingNotice({
       }
     } catch {
       /* Preserve existing confirmed state without fabricating success. */
+    } finally {
+      if (seq === requestSeqRef.current) {
+        inFlightRef.current = false;
+      }
     }
   }, [apiBaseUrl, authHeaders]);
+
+  const pollingActive = shouldPollPendingBillingNotice(billing);
 
   useEffect(() => {
     void load();
@@ -207,17 +231,30 @@ export function KomaBillingNotice({
     const handleBillingUpdated = () => {
       void load();
     };
-    const timer = window.setInterval(refresh, 15 * 60 * 1000);
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('koma:billing-updated', handleBillingUpdated);
     return () => {
       requestSeqRef.current += 1;
       abortRef.current?.abort();
-      window.clearInterval(timer);
+      inFlightRef.current = false;
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('koma:billing-updated', handleBillingUpdated);
     };
   }, [load]);
+
+  useEffect(() => {
+    const intervalMs = pollingActive
+      ? BILLING_NOTICE_ACTIVE_POLL_INTERVAL_MS
+      : BILLING_NOTICE_IDLE_POLL_INTERVAL_MS;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && !inFlightRef.current) {
+        void load();
+      }
+    }, intervalMs);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [pollingActive, load]);
 
   if (!shouldRenderBillingNotice(billing) || !billing) return null;
 

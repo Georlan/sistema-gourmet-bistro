@@ -16,6 +16,7 @@ logger = logging.getLogger("koma.services.sanitized_ops_notifier")
 
 _CNPJ_RE = re.compile(r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}[-\s]?\d{2}\b")
 _AGENT_TOKEN_RE = re.compile(r"(?i)(x-agent-token|kpa_|secret|apikey|token)[=:\s]+[a-zA-Z0-9._\-]{8,}")
+_PROVIDER_SECRET_RE = re.compile(r"(?:\$aact_[a-zA-Z0-9_\-]{6,}|whsec_[a-zA-Z0-9_\-]{6,}|(?i:Bearer)\s+[a-zA-Z0-9._\-]{8,})")
 _URL_SECRET_RE = re.compile(r"(?i)([?&](?:token|key|secret|auth|signature|password)=)[^&\s]+")
 
 
@@ -25,6 +26,7 @@ def mask_operational_text(raw: str) -> str:
         return ""
     masked = sanitize_text(raw)
     masked = _CNPJ_RE.sub("[CNPJ_REDACTED]", masked)
+    masked = _PROVIDER_SECRET_RE.sub("[SECRET_REDACTED]", masked)
     masked = _AGENT_TOKEN_RE.sub(r"\1=[TOKEN_REDACTED]", masked)
     masked = _URL_SECRET_RE.sub(r"\1[REDACTED]", masked)
     return masked

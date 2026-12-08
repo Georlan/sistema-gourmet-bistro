@@ -325,10 +325,12 @@ export default function SuperAdminPanel() {
     let socket: WebSocket | null = null;
     let disposed = false;
     let denied = false;
+    let hasOpenedOnce = false;
     let attempt = 0;
     let retryTimer: number | null = null;
     let pingTimer: number | null = null;
     let syncTimer: number | null = null;
+    let fallbackTimer: number | null = null;
     let lastPong = Date.now();
     const pendingScopes = new Set<string>();
 
@@ -352,8 +354,25 @@ export default function SuperAdminPanel() {
       syncTimer = window.setTimeout(flushSync, 250);
     };
 
+    const stopFallbackPoll = () => {
+      if (fallbackTimer !== null) {
+        window.clearInterval(fallbackTimer);
+        fallbackTimer = null;
+      }
+    };
+
+    const startFallbackPoll = () => {
+      if (disposed || denied || fallbackTimer !== null) return;
+      fallbackTimer = window.setInterval(() => {
+        if (disposed || denied || document.visibilityState !== "visible") return;
+        scheduleSync("all");
+      }, 8_000);
+    };
+
     const scheduleReconnect = () => {
-      if (disposed || denied || retryTimer !== null) return;
+      if (disposed || denied) return;
+      startFallbackPoll();
+      if (retryTimer !== null) return;
       const delay = Math.min(30_000, 1000 * Math.pow(2, Math.min(attempt, 5)));
       attempt += 1;
       retryTimer = window.setTimeout(() => {
@@ -374,8 +393,14 @@ export default function SuperAdminPanel() {
       socket = current;
       current.onopen = () => {
         if (socket !== current) return;
+        stopFallbackPoll();
+        const isReconnect = hasOpenedOnce;
+        hasOpenedOnce = true;
         attempt = 0;
         lastPong = Date.now();
+        if (isReconnect) {
+          scheduleSync("all");
+        }
         pingTimer = window.setInterval(() => {
           if (socket !== current) return;
           if (Date.now() - lastPong > 75_000) {
@@ -409,6 +434,7 @@ export default function SuperAdminPanel() {
         }
         if (event.code === 1008) {
           denied = true;
+          stopFallbackPoll();
           return;
         }
         scheduleReconnect();
@@ -428,6 +454,7 @@ export default function SuperAdminPanel() {
 
     return () => {
       disposed = true;
+      stopFallbackPoll();
       if (syncTimer !== null) window.clearTimeout(syncTimer);
       if (retryTimer !== null) window.clearTimeout(retryTimer);
       if (pingTimer !== null) window.clearInterval(pingTimer);

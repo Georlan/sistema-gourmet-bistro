@@ -38,6 +38,7 @@ from .direct_pix_billing import (
 )
 from .saas_asaas import SaasAsaasError, SaasAsaasService, default_saas_asaas_service
 from .saas_mercadopago import SaasMercadoPagoError, default_saas_mp_service
+from .sanitized_ops_notifier import notify_ops_channels
 from .signup_notifications import enqueue_billing_owner
 
 logger = logging.getLogger("koma.saas_asaas_billing")
@@ -618,6 +619,12 @@ def _ensure_asaas_invoice_charge_locked(
     )
     if subscription is None:
         raise HTTPException(404, "Assinatura não encontrada.")
+    if str(restaurant.billing_mode or "").strip().lower() != "subscription":
+        raise HTTPException(409, "Restaurante não opera em modo de assinatura.")
+    if str(restaurant.saas_status or "").strip().lower() == "canceled":
+        raise HTTPException(409, "Restaurante cancelado; nenhuma nova cobrança pode ser emitida.")
+    if str(subscription.provider or "").strip().lower() != "asaas":
+        raise HTTPException(409, "Emissão Asaas disponível apenas quando o provedor da assinatura é Asaas.")
     if str(subscription.status or "").lower() == "canceled":
         raise HTTPException(409, "Assinatura cancelada; nenhuma nova cobrança pode ser emitida.")
     if str(subscription.provider or "").lower() == "asaas" and subscription.provider_subscription_id:
@@ -626,6 +633,8 @@ def _ensure_asaas_invoice_charge_locked(
             "Assinatura gerenciada por recorrência nativa no Asaas; "
             "não é permitido emitir cobrança avulsa concorrente.",
         )
+    if str(subscription.payment_method_type or "pix").strip().lower() != "pix":
+        raise HTTPException(409, "Modalidade da assinatura incompatível com emissão Pix avulsa no Asaas.")
 
     due_at = utc(subscription.current_period_end) or utc(subscription.trial_ends_at)
     if subscription.trial_started_at is None or str(subscription.status or "").lower() == "onboarding" or due_at is None:
@@ -683,6 +692,7 @@ def _ensure_asaas_invoice_charge_locked(
 
     if not resolved_price.contract_protocol:
         raise HTTPException(409, "É necessário vincular a condição comercial aceita antes de emitir a fatura.")
+    asaas._ensure_ready()
     invoice = ensure_subscription_invoice(
         db,
         restaurant_id=restaurant_id,
@@ -1307,6 +1317,14 @@ def reconcile_asaas_invoice_status(
     try:
         verified = asaas.get_payment(str(invoice.provider_payment_id))
     except SaasAsaasError as exc:
+        if exc.status_code in {401, 403}:
+            notify_ops_channels(
+                event_type="SAAS_PROVIDER_INVALID_CREDENTIALS",
+                severity="error",
+                tenant_id=restaurant_id,
+                summary="Credencial Asaas rejeitada ao reconciliar fatura SaaS.",
+                details={"status_code": exc.status_code, "invoice_id": invoice.id},
+            )
         raise HTTPException(502, f"Falha ao consultar cobrança no Asaas: {exc}") from exc
 
     verified_status = str(verified.get("status") or "").upper()
@@ -1504,6 +1522,32 @@ def reconcile_asaas_payment_event(
                 invoice_id=str(invoice_id) if invoice_id is not None else None,
                 status=status_val,
                 db=db,
+            )
+        if status_val in {"disputed", "failed"}:
+            alert_type = (
+                "SAAS_BILLING_WEBHOOK_DISPUTED"
+                if status_val == "disputed"
+                else "SAAS_BILLING_WEBHOOK_FAILED"
+            )
+            severity = "error" if reason == "restored_superseded_payment" or status_val == "failed" else "warning"
+            logger.warning(
+                "Saas Asaas webhook %s reason=%s tenant_id=%s event_type=%s",
+                status_val,
+                reason,
+                restaurant_id,
+                clean_event_type,
+            )
+            notify_ops_channels(
+                event_type=alert_type,
+                severity=severity,
+                tenant_id=int(restaurant_id) if restaurant_id is not None else None,
+                summary=f"Webhook Asaas {status_val}: {reason} ({clean_event_type}).",
+                details={
+                    "status": status_val,
+                    "reason": reason,
+                    "event_type": clean_event_type,
+                    "invoice_id": str(invoice_id) if invoice_id is not None else None,
+                },
             )
         db.commit()
 
@@ -2100,6 +2144,37 @@ def _cycle_billing_type(method: str) -> str:
     )
 
 
+def is_auto_billing_enabled() -> bool:
+    """Fonte única de verdade para saber se a emissão automática SaaS Asaas está habilitada."""
+    return (
+        os.getenv("KOMA_SAAS_ASAAS_ENABLED", "false").strip().lower() == "true"
+        and os.getenv("KOMA_SAAS_AUTO_BILLING_ENABLED", "false").strip().lower() == "true"
+    )
+
+
+def get_auto_billing_tenant_allowlist() -> set[int]:
+    """Lê a allowlist explícita de tenants autorizados para emissão automática."""
+    raw_allowlist = (
+        os.getenv("KOMA_SAAS_AUTO_BILLING_TENANT_IDS")
+        or getattr(settings, "KOMA_SAAS_AUTO_BILLING_TENANT_IDS", "")
+        or ""
+    )
+    return {
+        int(v.strip())
+        for v in raw_allowlist.split(",")
+        if v.strip().isdigit() and int(v.strip()) > 0
+    }
+
+
+def is_tenant_in_auto_billing_allowlist(
+    restaurant_id: int,
+    *,
+    allowlist: set[int] | None = None,
+) -> bool:
+    effective = allowlist if allowlist is not None else get_auto_billing_tenant_allowlist()
+    return int(restaurant_id) in effective
+
+
 def process_auto_billing_for_tenant(
     db: Session,
     restaurant_id: int,
@@ -2108,9 +2183,16 @@ def process_auto_billing_for_tenant(
     dry_run: bool = False,
     asaas_service: SaasAsaasService | None = None,
     max_retries: int = 2,
+    respect_auto_billing_gate: bool = True,
+    allowed_tenant_ids: set[int] | None = None,
 ) -> dict[str, Any]:
     """Executa emissão server-side idempotente de cobrança vencida para um único restaurante."""
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    if not dry_run and respect_auto_billing_gate:
+        if not is_auto_billing_enabled():
+            return {"restaurantId": restaurant_id, "action": "skipped", "reason": "auto_billing_disabled"}
+        if not is_tenant_in_auto_billing_allowlist(restaurant_id, allowlist=allowed_tenant_ids):
+            return {"restaurantId": restaurant_id, "action": "skipped", "reason": "tenant_not_in_allowlist"}
     sub = (
         db.query(SaaSSubscription)
         .filter(SaaSSubscription.restaurante_id == restaurant_id)
@@ -2130,6 +2212,13 @@ def process_auto_billing_for_tenant(
                 )
             )
             db.commit()
+            notify_ops_channels(
+                event_type="SAAS_BILLING_PRICE_DIVERGENCE",
+                severity="warning",
+                tenant_id=restaurant_id,
+                summary="Divergência de preço Founder bloqueou emissão automática.",
+                details={"reason": reason[:200]},
+            )
         return {"restaurantId": restaurant_id, "action": "skipped", "reason": reason}
 
     due_at: dt.datetime = meta["dueAt"]
@@ -2256,6 +2345,13 @@ def process_auto_billing_for_tenant(
                     )
                 )
                 db.commit()
+                notify_ops_channels(
+                    event_type="SAAS_AUTO_BILLING_REJECTED",
+                    severity="warning",
+                    tenant_id=restaurant_id,
+                    summary=f"Emissão automática SaaS rejeitada ({exc.status_code}).",
+                    details={"status_code": exc.status_code, "period": period_key},
+                )
                 return {
                     "restaurantId": restaurant_id,
                     "action": "failed",
@@ -2296,6 +2392,13 @@ def process_auto_billing_for_tenant(
         )
     )
     db.commit()
+    notify_ops_channels(
+        event_type="SAAS_AUTO_BILLING_TRANSIENT_ERROR",
+        severity="error",
+        tenant_id=restaurant_id,
+        summary="Falha transitória esgotada na emissão automática SaaS.",
+        details={"period": period_key, "error": str(last_exc)[:200]},
+    )
     return {
         "restaurantId": restaurant_id,
         "action": "error",
@@ -2334,14 +2437,12 @@ def emit_due_subscription_charges(
 ) -> dict[str, Any]:
     """Processa em lote (ou via allowlist) cobranças Asaas elegíveis no servidor."""
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    explicit_tenant_ids = tenant_ids is not None
     if tenant_ids is None:
-        raw_allowlist = (
-            os.getenv("KOMA_SAAS_AUTO_BILLING_TENANT_IDS")
-            or getattr(settings, "KOMA_SAAS_AUTO_BILLING_TENANT_IDS", "")
-            or ""
-        )
-        parsed = {int(v.strip()) for v in raw_allowlist.split(",") if v.strip().isdigit() and int(v.strip()) > 0}
-        tenant_ids = parsed or None
+        tenant_ids = get_auto_billing_tenant_allowlist() or None
+
+    if not dry_run and not explicit_tenant_ids and not is_auto_billing_enabled():
+        return {"at": now.isoformat(), "dryRun": False, "candidates": [], "results": [], "reason": "auto_billing_disabled"}
 
     if not dry_run and not tenant_ids:
         return {"at": now.isoformat(), "dryRun": False, "candidates": [], "results": [], "reason": "explicit_allowlist_required"}
@@ -2357,6 +2458,8 @@ def emit_due_subscription_charges(
                 dry_run=dry_run,
                 asaas_service=asaas_service,
                 max_retries=max_retries,
+                respect_auto_billing_gate=not explicit_tenant_ids,
+                allowed_tenant_ids=tenant_ids,
             )
         results.append(res)
 

@@ -1,6 +1,6 @@
-# Revisão Jurídica e Regulatória — Billing V5 (Base Legal 3.7 -> Minuta Legal 3.8)
+# Revisão Jurídica e Regulatória — Billing V5 (Base Legal 3.7 -> Legal 3.8 publicada)
 
-> **Estado:** Minuta técnica e matriz de revisão para validação jurídica/contábil antes da publicação formal da `LEGAL_VERSION = '3.8'`. A fachada `src/legal/legalContentV37.ts` (`29/11/2026`) permanece **congelada e inalterada** para preservar os aceites e provas já registrados.
+> **Estado:** A `LEGAL_VERSION = '3.8'` foi publicada em `03/12/2026` (`#1653`/`#1654`), e a `3.9` (identidade PJ) encontra-se como candidato não vigente via `#1769`. A fachada `src/legal/legalContentV37.ts` (`29/11/2026`) permanece **congelada e inalterada** para preservar os aceites e provas já registrados.
 
 ---
 
@@ -42,9 +42,9 @@ Pendências que exigem validação expressa de advogado/contador antes da public
 | ID B14 | Item regulatório / fiscal | Responsável sugerido | Decisão necessária antes de ativar |
 |---|---|---|---|
 | **B14-01** | Incidência tributária (ISS / Simples Nacional / NFSe) sobre eventual repasse de tarifa de cartão/boleto (`preco_final = (liquido + fixa) / (1 - pct)`): verificar se a base de cálculo fiscal incide sobre o valor bruto faturado ao cliente (tornando a fórmula insuficiente para garantir o líquido pós-imposto). | Contador | Confirmar alíquota efetiva de tributo sobre faturamento bruto vs. margem antes de habilitar repasse em cartão/boleto. |
-| **B14-02** | Formalização jurídica da Legal 3.8 (remoção textual final de referências MP SaaS, inclusão do Asaas no DPA/Suboperadores e cláusulas de Lei 13.455/2017 e Pix Automático). | Advogado + Fundador | Aprovar minuta antes de gerar nova `LEGAL_VERSION = '3.8'` e respectivo `LEGAL_SOURCE_COMMIT`/`BLOB_SHA`. |
-| **B14-03** | Enquadramento jurídico de pessoa física prestadora (`KOMA_LEGAL_PROVIDER_TAX_ID` CPF) vs. transição societária para CNPJ e impacto na NFSe/recebimento no Asaas. | Contador / Advogado | Validar limite de receita/emissão fiscal e eventual alteração de titularidade no Asaas antes de escalar base paga. |
-| **B14-04** | Regra final de transição de tenants históricos sem aceite V4/V5 (`ID 1`, `ID 6`, `ID 7`, `ID 8`, `ID 9`), preservando 30/11/2026 integralmente como dia gratuito no cenário informado para o ID 6. A primeira cobrança seria elegível a partir de 01/12/2026 às 00h de Fortaleza, condicionada à prova contratual, às validações e à autorização específica do fundador. | Fundador | Autorizar por escrito o cenário escolhido antes de aplicar `regularize_commercial_tenant.py` e ativar emissão real. |
+| **B14-02** | Formalização jurídica da Legal 3.8 (publicada em `03/12/2026` via `#1653`/`#1654`); revisão profissional pendente para ativação da Legal 3.9 (`#1769`, identidade PJ). | Advogado + Fundador | Aprovar revisão profissional da Legal 3.9 antes de habilitar `KOMA_LEGAL_PROVIDER_PJ_ENABLED=true`. |
+| **B14-03** | Enquadramento jurídico de pessoa física prestadora (`KOMA_LEGAL_PROVIDER_TAX_ID` CPF) vs. transição societária para CNPJ e impacto na NFSe/recebimento no Asaas. | Contador / Advogado | Validar limite de receita/emissão fiscal e concluir análise da conversão PJ no Asaas (`KOMA INOVA SIMPLES (I.S.)`) antes de escalar base paga. |
+| **B14-04** | Regra final de transição do ID 6 (`Quentinha Caseira`): grant Founders (`R$ 79,90`) e alinhamento gravados em `04/12/2026` com `first_charge_eligible_at=2026-12-01`, `next_emission_at=2026-12-01`, `billing_due_day=30`, `manual_pix`, bloqueio automático desligado e 0 faturas emitidas. | Fundador | Enviar e aguardar aceite contratual autorizado antes de emitir cobrança real. |
 
 ### Política comercial para validação
 

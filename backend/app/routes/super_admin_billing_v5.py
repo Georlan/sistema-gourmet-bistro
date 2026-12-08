@@ -767,6 +767,28 @@ class SuperAdminMcpRpcPayload(BaseModel):
 
 def _execute_billing_mcp_rpc(payload: SuperAdminMcpRpcPayload, admin: dict) -> dict[str, Any]:
     """Executa MCP administrativo com permissões granulares, limites para agentes e auditoria."""
+    try:
+        return _dispatch_billing_mcp_rpc(payload, admin)
+    except HTTPException as exc:
+        if exc.status_code in {401, 403, 409}:
+            from ..services.sanitized_ops_notifier import notify_ops_channels
+
+            args = payload.params.get("arguments") or {} if isinstance(payload.params, dict) else {}
+            raw_tid = args.get("tenant_id") or args.get("restaurant_id")
+            tid = int(raw_tid) if str(raw_tid or "").isdigit() else None
+            tool_name = str(payload.params.get("name") or payload.method) if isinstance(payload.params, dict) else payload.method
+            notify_ops_channels(
+                event_type="MCP_BILLING_ACTION_DENIED",
+                severity="warning",
+                tenant_id=tid,
+                summary=f"Ação MCP billing '{tool_name}' negada ou bloqueada ({exc.status_code}).",
+                details={"tool": str(tool_name), "status_code": exc.status_code},
+            )
+        raise
+
+
+def _dispatch_billing_mcp_rpc(payload: SuperAdminMcpRpcPayload, admin: dict) -> dict[str, Any]:
+    """Despacha chamadas MCP administrativas com permissões granulares e auditoria."""
     perms = set(admin.get("permissions") or ())
     has_full_manage = "billing:manage" in perms
     role = str(admin.get("sa_role") or admin.get("role") or "operator")

@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
+  BILLING_NOTICE_ACTIVE_POLL_INTERVAL_MS,
+  shouldPollPendingBillingNotice,
+} from '../src/components/caixa/settings/KomaBillingNotice';
+import {
   PENDING_BILLING_POLL_INTERVAL_MS,
   resolveSubscriptionPrimaryAction,
   shouldPollPendingBilling,
@@ -17,6 +21,8 @@ const subscriptionControl = readSource('../src/components/assinatura/Subscriptio
 const subscriptionManagerModal = readSource('../src/super-admin/SuperAdminSubscriptionManagerModal.tsx');
 const restaurant360 = readSource('../src/super-admin/SuperAdminRestaurant360.tsx');
 const contractInviteCard = readSource('../src/super-admin/SuperAdminContractInviteCard.tsx');
+const superAdminPanel = readSource('../src/super-admin/SuperAdminPanel.tsx');
+const komaBillingNotice = readSource('../src/components/caixa/settings/KomaBillingNotice.tsx');
 
 test('Fallback sem WS: App.tsx dispara koma:billing-updated com source ws_reconnect ao reconectar', () => {
   assert.match(
@@ -204,4 +210,35 @@ test('BUG-B6: SuperAdminRestaurant360 e SuperAdminContractInviteCard respeitam p
   assert.match(contractInviteCard, /data-testid="contract-invite-readonly-notice"/);
   assert.match(contractInviteCard, /if \(!canManage \|\| sendBusy \|\| sendInFlightRef\.current\) return;/);
   assert.match(contractInviteCard, /window\.addEventListener\("koma:super-admin-sync"/);
+});
+
+test('P0-C: KomaBillingNotice usa polling ativo <= 10s (8s) em pendência e SuperAdminPanel reconcilia no fallback/reconexão', () => {
+  assert.equal(BILLING_NOTICE_ACTIVE_POLL_INTERVAL_MS, 8000);
+  assert.equal(
+    shouldPollPendingBillingNotice({
+      status: 'overdue',
+      open_total: '99.90',
+      due_at: '2026-12-10T03:00:00Z',
+      new_sales_allowed: true,
+      invoice_id: 'inv-1',
+      payment_state: 'pending',
+    }),
+    true,
+  );
+  assert.equal(
+    shouldPollPendingBillingNotice({
+      status: 'current',
+      open_total: null,
+      due_at: null,
+      new_sales_allowed: true,
+      invoice_id: null,
+      payment_state: 'confirmed',
+      recently_confirmed: true,
+    }),
+    false,
+  );
+  assert.match(komaBillingNotice, /BILLING_NOTICE_ACTIVE_POLL_INTERVAL_MS/);
+  assert.match(superAdminPanel, /if \(isReconnect\) \{\s*scheduleSync\("all"\);/);
+  assert.match(superAdminPanel, /8_000/);
+  assert.match(restaurant360, /data-testid="restaurant-360-billing-summary"/);
 });
