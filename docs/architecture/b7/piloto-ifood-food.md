@@ -1,0 +1,26 @@
+# Piloto pós-homologação iFood Food
+
+**Não está ativado.** O painel do iFood informou 6 sucessos e 0 falhas para o aplicativo KÔMA PDV, nos módulos Events e Order. A homologação não concede dados de uma loja real nem muda o contrato comercial `connect_ifood`.
+
+## Antes de liberar
+
+1. Revogar/substituir qualquer segredo exposto antes de uso. Inserir o novo em um gerenciador de segredos do backend autorizado, não em chat, PR, argumentos do comando, arquivo de catálogo ou log. Não mudar o acesso de lojas que não fazem parte do piloto.
+2. No aplicativo centralizado, usar a aba Permissões do iFood, selecionar uma única loja piloto e só solicitar com autorização do responsável. A loja aprova no Portal do Parceiro. Obter novo token depois do aceite. IDs internos 1 e 6 não são aceitos pelo piloto.
+3. Confirmar autorização Events/Order no portal e vínculo persistido ativo para o par exato loja iFood/tenant KÔMA. O piloto exige aceite manual. Validar de-para de produto, adicional e customização com dados permitidos antes de receber pedidos. Não casar apenas por nome. Revisar um pedido com taxa de serviço e outro agendado; DINE_IN e pagamentos mistos incompatíveis ficam fora.
+4. Conferir revisão/CI e SHA real da implantação antes de ativar. Ajustar worker singleton só após autorização; o lock do launcher é **local** e não coordena réplicas ou hosts. Não iniciar dois pollers para o mesmo merchant. O worker atual de outbox precisa receber o mesmo escopo autorizado para enviar confirmações.
+
+## Controles
+
+- Estado padrão: `KOMA_IFOOD_PILOT_ENABLED` ausente, sem polling espontâneo e sem mutações do piloto no iFood.
+- Após aprovação específica: `KOMA_IFOOD_PILOT_ENABLED=1`, `KOMA_IFOOD_PILOT_RESTAURANT_ID`, `KOMA_IFOOD_PILOT_MERCHANT_ID`, além das credenciais privadas no backend. `KOMA_IFOOD_PILOT_PRESENCE=1` sinaliza a **única** loja; não ativar presença num diagnóstico. O polling/ACK em si também deixa de ser somente leitura.
+- Entrypoint interno: `python -m scripts.run_ifood_pilot --catalog <arquivo-validado> --lock-file <caminho-local-privado> --cycles 1` a partir de `backend/`. De 1 a 60 ciclos, em execução supervisionada, mínimo de 30 segundos entre inícios. Resposta de erro/429 encerra o processo; respeitar Retry-After antes de voltar e não repetir mutações de resultado desconhecido.
+- O arquivo de catálogo usa `restaurant_id`, `merchant_id` e `links` no formato `{ "path": ["<UUID produto>", "<UUID adicional opcional>"], "local_id": "<ID autorizado KÔMA>" }`. Nunca incluir chaves nem dados de consumidores.
+- Outbox existente faz o claim antes do envio; só reivindica o transporte oficial para referência iFood do par configurado. Eventos locais comuns seguem a rota anterior. Cancelamento explícito fora do piloto falha fechado. Revogar vínculo interrompe novos comandos do provedor; chamadas já em voo exigem conciliação manual.
+- Após resposta ambígua a uma mutação, a outbox consulta apenas o pedido da loja autorizada e não repete o POST. Se a API não confirmar o estado esperado, a pendência continua até um evento oficial ou uma consulta conclusiva. Não acione reenvio manual enquanto houver incerteza.
+- Confirme ACK após persistência, não confunda ACK com pedido aceito. Inspecione tempo de importação, deduplicação, backlog, rejeições, formas de entrega e eventos de conclusão/cancelamento. O total da venda e a taxa do iFood são distintos no Caixa.
+
+## Interromper e reconciliar
+
+Parar o worker, retirar o opt-in e inativar apenas o vínculo autorizado conforme procedimento operacional. Não apagar inbox, outbox ou pedidos. Conciliar requisições em voo e voltar ao fluxo oficial no Portal do Parceiro caso necessário. Só retomar com chave válida, vínculo conferido, fila reconciliada e horário acordado.
+
+Referências: [Autenticação centralizada](https://developer.ifood.com.br/en-US/docs/food/guides/modules/authentication/centralized), [Permissão da loja](https://developer.ifood.com.br/en-US/docs/getting-started/first-steps/request-access) e [contratos do KÔMA](contratos-ifood.md).

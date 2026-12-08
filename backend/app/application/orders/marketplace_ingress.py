@@ -15,11 +15,13 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Optional, Tuple
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ...domain.orders.channel_capabilities import resolve_channel_capabilities
 from ...domain.orders.errors import OrderValidationError
 from ...domain.orders.pricing import to_money_decimal
 from ...domain.orders.state_machine import OrderStateMachine
@@ -103,6 +105,10 @@ class MarketplaceOrderPayment:
     change_for: Optional[str] = None
     is_split_payment: bool = False
     payments_count: int = 1
+    prepaid_platform_fee: Decimal = Decimal("0.00")
+    platform_fee_type: Optional[str] = None
+    platform_fee_liability: Optional[str] = None
+    platform_prepaid_parts: Tuple[Decimal, ...] = ()
 
     def __post_init__(self) -> None:
         if self.status not in {"prepaid", "collect_on_delivery"}:
@@ -149,7 +155,9 @@ class MarketplaceOrderIntake:
     customer: Optional[CustomerInput] = None
     external_display_id: Optional[str] = None
     event_id: Optional[str] = None
-    scheduled_for: Optional[Any] = None
+    scheduled_for: datetime | None = None
+    preparation_starts_at: datetime | None = None
+    scheduled_window_ends_at: datetime | None = None
     await_manual_acceptance: bool = True
     onboarding_test: bool = False
 
@@ -187,11 +195,19 @@ def _resolve_order_channel(provider: str) -> OrderChannel:
 
 def _compact_external_metadata(intake: MarketplaceOrderIntake) -> dict[str, Any]:
     """Extrai apenas metadados operacionais compactos (sem payload bruto ilimitado)."""
+    provider_clean = _normalize_slug(intake.provider)
+    caps = resolve_channel_capabilities(provider_clean, delivered_by=intake.logistics.delivered_by)
     return {
         "merchant_id": str(intake.merchant_id).strip(),
         "external_display_id": intake.external_display_id,
         "event_id": intake.event_id,
         "delivered_by": intake.logistics.delivered_by,
+        "capabilities": caps.to_metadata(),
+        **({"schedule": {
+            "preparation_starts_at": intake.preparation_starts_at.isoformat(),
+            "starts_at": intake.scheduled_for.isoformat() if intake.scheduled_for else None,
+            "ends_at": intake.scheduled_window_ends_at.isoformat() if intake.scheduled_window_ends_at else None,
+        }} if intake.preparation_starts_at else {}),
         "payment_status": intake.payment.status,
         "customer_total": float(to_money_decimal(intake.payment.customer_total)),
         "delivery_fee": float(to_money_decimal(intake.payment.delivery_fee)),
@@ -202,6 +218,13 @@ def _compact_external_metadata(intake: MarketplaceOrderIntake) -> dict[str, Any]
             if intake.payment.merchant_payout_expected is not None
             else None
         ),
+        **({"platform_fee": {
+            "type": intake.payment.platform_fee_type,
+            "beneficiary": intake.provider,
+            "liabilities": [{"name": intake.payment.platform_fee_liability, "percentage": 100}],
+            "prepaid_parts": [float(value) for value in intake.payment.platform_prepaid_parts],
+            "value": float(intake.payment.prepaid_platform_fee),
+        }} if intake.payment.prepaid_platform_fee else {}),
         "external_sync": {
             "local_status": "pendente",
             "outbound_command": None,
@@ -256,11 +279,13 @@ class MarketplaceIngressService:
             raise OrderValidationError(
                 "marketplace_auto_accept_not_supported: mantenha aceite manual até a unificação de estoque, impressão e notificação."
             )
-        if intake.scheduled_for is not None:
-            raise OrderValidationError(
-                "scheduled_orders_not_supported_for_marketplace: pedidos agendados de marketplace ainda não são suportados no PDV."
-            )
         provider_clean = _normalize_slug(intake.provider)
+        if any((intake.scheduled_for, intake.preparation_starts_at, intake.scheduled_window_ends_at)):
+            from ...services.ifood_schedule import IfoodScheduleWindow
+
+            IfoodScheduleWindow.from_intake(
+                provider_clean, intake.preparation_starts_at, intake.scheduled_for, intake.scheduled_window_ends_at,
+            )
         external_order_id_clean = str(intake.external_order_id).strip()
         if not provider_clean or not external_order_id_clean:
             raise OrderValidationError("Identidade externa (provider e external_order_id) é obrigatória.")
@@ -301,6 +326,15 @@ class MarketplaceIngressService:
                 raise UnmappedMarketplaceItemError(
                     f"Item externo '{item.external_item_id}' sem de-para para produto local."
                 )
+            for mod_id in item.modifier_ids:
+                if mod_id is None or str(mod_id).strip() == "":
+                    raise UnmappedMarketplaceItemError(
+                        f"Adicional do item externo '{item.external_item_id}' sem de-para para modificador local."
+                    )
+            if item.modifier_ids and item.modifier_prices is not None and len(item.modifier_prices) != len(item.modifier_ids):
+                raise UnmappedMarketplaceItemError(
+                    f"Adicionais do item externo '{item.external_item_id}' com preços incompatíveis."
+                )
             cmd_items.append(
                 OrderItemInput(
                     product_id=item.product_id,
@@ -331,6 +365,7 @@ class MarketplaceIngressService:
         external_pricing = ExternalPricingSnapshot(
             delivery_fee=to_money_decimal(intake.payment.delivery_fee),
             service_fee=to_money_decimal(intake.payment.service_fee),
+            prepaid_platform_fee=intake.payment.prepaid_platform_fee,
             merchant_discount=to_money_decimal(intake.payment.merchant_discount),
             marketplace_discount=to_money_decimal(intake.payment.marketplace_discount),
             customer_total=to_money_decimal(intake.payment.customer_total),

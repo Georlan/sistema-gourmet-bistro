@@ -208,6 +208,7 @@ class DigitalOrderStatusResponse(ComandaResponse):
     impressao_primeira_via_falhou: bool = False
     source: ExternalOrderSource | None = None
     delivered_by: str | None = None
+    prepaid_platform_fee: float | None = None
 
 
 def _try_first_accept_print(db: Session, intent: PrintIntent) -> bool:
@@ -265,6 +266,8 @@ def atualizar_status_delivery(
     target_status = normalize_to_order_status(target)
     ext_sources = load_external_order_sources(db, rid, [comanda.id])
     ext_info = ext_sources.get(comanda.id)
+    if target_status in {OrderStatus.REJECTED, OrderStatus.CANCELLED} and ext_info and ext_info.get("channel") == "ifood":
+        raise HTTPException(409, "Solicite o cancelamento com um motivo autorizado pelo iFood.")
     is_marketplace_delivery = bool(ext_info and ext_info.get("delivered_by") == "marketplace")
 
     # Trânsito de delivery deve sempre possuir entregador próprio, exceto quando
@@ -306,7 +309,9 @@ def atualizar_status_delivery(
         else []
     )
 
-    printing_failed = transition.first_accept and not _try_first_accept_print(
+    scheduled_ifood = bool(ext_info and ext_info.get("ifood_schedule"))
+    print_now = target_status == OrderStatus.PREPARING if scheduled_ifood else transition.first_accept
+    printing_failed = print_now and not _try_first_accept_print(
         db,
         PrintIntent(
             restaurant_id=rid,
@@ -340,6 +345,7 @@ def atualizar_status_delivery(
     if ext_info:
         response_payload["source"] = {"channel": ext_info["channel"]}
         response_payload["delivered_by"] = ext_info.get("delivered_by")
+        response_payload["prepaid_platform_fee"] = ext_info.get("prepaid_platform_fee")
     return response_payload
 
 

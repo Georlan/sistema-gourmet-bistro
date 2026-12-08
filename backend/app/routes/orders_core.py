@@ -1026,6 +1026,13 @@ def _advance_kds_check_if_all_ready(
     return False
 
 
+def _require_ifood_preparation_started(db, rest_id, comanda):
+    from ..services.ifood_schedule import ifood_schedule_for_check
+
+    if comanda.delivery_status == "aceito" and ifood_schedule_for_check(db, rest_id, comanda.id):
+        raise HTTPException(status_code=409, detail="Inicie no Caixa o preparo do pedido agendado do iFood.")
+
+
 @router.put("/kds/itens/prontos", response_model=KdsBatchReadyResponse)
 def update_kds_items_ready(
     payload: KdsBatchReadyRequest,
@@ -1054,6 +1061,7 @@ def update_kds_items_ready(
         raise HTTPException(status_code=409, detail="Pedido indisponível para preparo.")
     if comanda.delivery_status in {"analise", "pendente", "recusado", "transito", "finalizado"}:
         raise HTTPException(status_code=409, detail="O pedido não está autorizado para preparo.")
+    _require_ifood_preparation_started(db, rest_id, comanda)
     items = db.query(Item).filter(
         Item.restaurante_id == rest_id, Item.id.in_(ids),
     ).order_by(Item.id).with_for_update().all()
@@ -1201,6 +1209,8 @@ def update_item_status(
     if user_role == "cozinha" and locked_check.delivery_status in {"pendente", "analise", "transito"}:
         raise HTTPException(status_code=409, detail="Pedido indisponível para preparo.")
 
+    _require_ifood_preparation_started(db, rest_id, locked_check)
+
     item = db.query(Item).filter(
         Item.restaurante_id == rest_id,
         Item.id == item_id,
@@ -1315,6 +1325,10 @@ def _listar_delivery_operacional(db: Session, *, pending_only: bool) -> List[Com
         if info:
             detail.source = ExternalOrderSource(channel=info['channel'])
             detail.delivered_by = info.get('delivered_by')
+            detail.pending_external_confirm = bool(info.get('pending_external_confirm'))
+            detail.has_sync_divergence = bool(info.get('has_sync_divergence'))
+            detail.outbound_status = info.get('outbound_status')
+            detail.prepaid_platform_fee = info.get('prepaid_platform_fee')
     return details
 
 
@@ -1500,11 +1514,15 @@ def converter_delivery_para_retirada(
 
 
 def _completed_fulfillment_query(db: Session):
-    """Load the history DTO relationships in batches before serialization."""
+    """Um pedido cancelado pode estar fechado, mas não configura entrega/retirada concluída."""
     return db.query(Comanda).options(
         joinedload(Comanda.criada_por),
         selectinload(Comanda.itens).joinedload(Item.produto),
         selectinload(Comanda.lancamentos).selectinload(Lancamento.itens).joinedload(Item.produto),
+    ).filter(
+        func.coalesce(func.lower(Comanda.delivery_status), "").not_in(
+            ("recusado", "rejected", "cancelado", "canceled", "cancelled"),
+        )
     )
 
 

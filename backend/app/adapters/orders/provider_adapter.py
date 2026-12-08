@@ -88,12 +88,47 @@ class MarketplaceProviderAdapter(abc.ABC):
         """Converte o payload bruto do provedor em (external_order_id, CreateOrderCommand)."""
         pass
 
+    def translate_to_intake(
+        self,
+        restaurant_id: int,
+        merchant_id: str,
+        raw_payload: dict[str, Any],
+    ) -> Any:
+        """Converte payload bruto no contrato canônico MarketplaceOrderIntake."""
+        raise NotImplementedError("Este adapter deve implementar translate_to_intake ou translate_to_command.")
+
+    def handle_external_intake(
+        self,
+        db: Session,
+        *,
+        binding: Any,
+        raw_payload: dict[str, Any],
+        commit: bool = True,
+        broadcast: bool = False,
+    ) -> Any:
+        """Processa um payload externo usando a fronteira canônica MarketplaceIngressService."""
+        from ...application.orders.marketplace_ingress import MarketplaceIngressService
+
+        intake = self.translate_to_intake(
+            binding.restaurant_id,
+            binding.merchant_id,
+            raw_payload,
+        )
+        return MarketplaceIngressService.ingest_order(
+            db,
+            intake,
+            binding=binding,
+            commit=commit,
+            broadcast=broadcast,
+        )
+
     def handle_external_order(
         self,
         db: Session,
         restaurant_id: int,
         raw_payload: dict[str, Any],
         *,
+        merchant_id: Optional[str] = None,
         commit: bool = True,
     ) -> OrderDTO:
         """Processa a chegada de um pedido externo com garantia de idempotência estrita."""
@@ -107,6 +142,7 @@ class MarketplaceProviderAdapter(abc.ABC):
             restaurant_id=restaurant_id,
             provider=provider_clean,
             external_order_id=external_order_id_clean,
+            merchant_id=merchant_id,
         )
         if existing_ref:
             # Retorna o pedido já existente sem re-executar validações ou estoque
@@ -128,6 +164,7 @@ class MarketplaceProviderAdapter(abc.ABC):
                     db=db,
                     restaurant_id=restaurant_id,
                     provider=provider_clean,
+                    merchant_id=merchant_id,
                     external_order_id=external_order_id_clean,
                     internal_order_id=str(order_dto.order_id),
                     raw_payload=raw_payload,
@@ -145,6 +182,7 @@ class MarketplaceProviderAdapter(abc.ABC):
                 restaurant_id=restaurant_id,
                 provider=provider_clean,
                 external_order_id=external_order_id_clean,
+                merchant_id=merchant_id,
             )
             if existing_ref:
                 order_dto = OrderApplicationService.get_order(

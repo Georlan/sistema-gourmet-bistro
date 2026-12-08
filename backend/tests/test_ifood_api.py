@@ -195,3 +195,18 @@ def test_order_response_cannot_cross_merchant_boundary():
         api = IfoodAPI(client, CREDENTIALS)
         with pytest.raises(IfoodAPIError, match="order: merchant_mismatch"):
             api.get_order(ORDER_ID, merchant_id=MERCHANT_ID)
+
+
+def test_polling_presence_requires_explicit_optin_and_a_single_merchant():
+    def handle(request):
+        if request.url.path == AUTH_PATH:
+            return token_response()
+        assert request.headers["x-polling-merchants"] == str(MERCHANT_ID)
+        assert "excludeHeartbeat" not in request.url.params
+        return httpx.Response(204)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        api = IfoodAPI(client, CREDENTIALS)
+        assert api.poll_events([MERCHANT_ID], signal_presence=True) == []
+        with pytest.raises(ValueError, match="exatamente uma loja"):
+            api.poll_events([MERCHANT_ID, ORDER_ID], signal_presence=True)

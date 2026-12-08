@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import datetime
-from typing import Any, Optional
+import json
+import logging
+from typing import Any, Callable, Optional
 from uuid import UUID
 from sqlalchemy.orm import Session
 
 from ..adapters.orders.ifood_api import IfoodAPI, IfoodAPIError
+from ..domain.orders.channel_capabilities import resolve_channel_capabilities
 from ..models import ExternalOrderReference, Lancamento
+
+logger = logging.getLogger("koma.marketplace.outbound")
 
 
 _EVENT_TO_OUTBOUND_COMMAND: dict[str, str] = {
@@ -16,13 +21,21 @@ _EVENT_TO_OUTBOUND_COMMAND: dict[str, str] = {
     "koma.order.preparing": "start_preparation",
     "koma.order.ready": "ready_to_pickup",
     "koma.order.dispatched": "dispatch",
+    "koma.ifood.cancellation_requested": "request_cancellation",
     "koma.order.rejected": "request_cancellation",
     "koma.order.cancelled": "request_cancellation",
 }
 
 
-class IfoodOutboundSyncService:
-    """Envia transições locais (aceite, preparo, pronto, despacho, cancelamento) ao iFood."""
+class MarketplaceOutboundSyncService:
+    """Envia transições locais (aceite, preparo, pronto, despacho, cancelamento) ao canal externo."""
+
+    default_provider: Optional[str] = None
+
+    @staticmethod
+    def _provider_order_id(external_order_id: str) -> str | UUID:
+        """Preserve opaque identifiers in the universal path."""
+        return external_order_id
 
     @classmethod
     def find_external_reference(
@@ -31,6 +44,7 @@ class IfoodOutboundSyncService:
         *,
         restaurant_id: int,
         snapshot: dict[str, Any],
+        provider: Optional[str] = None,
     ) -> Optional[ExternalOrderReference]:
         payload = snapshot.get("payload") if isinstance(snapshot.get("payload"), dict) else {}
         candidates = [
@@ -52,13 +66,15 @@ class IfoodOutboundSyncService:
             .all()
         ]
         all_ids = list(dict.fromkeys(lookup_ids + launch_ids))
+        query = db.query(ExternalOrderReference).filter(
+            ExternalOrderReference.restaurante_id == restaurant_id,
+            ExternalOrderReference.internal_order_id.in_(all_ids),
+        )
+        effective_provider = (provider or cls.default_provider or "").strip().lower()
+        if effective_provider:
+            query = query.filter(ExternalOrderReference.provider == effective_provider)
         return (
-            db.query(ExternalOrderReference)
-            .filter(
-                ExternalOrderReference.restaurante_id == restaurant_id,
-                ExternalOrderReference.provider == "ifood",
-                ExternalOrderReference.internal_order_id.in_(all_ids),
-            )
+            query
             .with_for_update()
             .populate_existing()
             .first()
@@ -84,18 +100,22 @@ class IfoodOutboundSyncService:
 
         payload = snapshot.get("payload")
         payload = payload if isinstance(payload, dict) else {}
-        if payload.get("external_origin") == "ifood":
-            return {"handled": True, "skipped": True, "reason": "external_origin"}
-
         rid = int(snapshot["restaurante_id"])
         ref = cls.find_external_reference(db, restaurant_id=rid, snapshot=snapshot)
         if ref is None:
-            return {"handled": False, "reason": "not_ifood_order"}
+            return {"handled": False, "reason": "not_external_order" if not cls.default_provider else f"not_{cls.default_provider}_order"}
+
+        provider_clean = str(ref.provider or "").strip().lower()
+        if payload.get("external_origin") == provider_clean:
+            return {"handled": True, "skipped": True, "reason": "external_origin"}
 
         meta = dict(ref.raw_payload) if isinstance(ref.raw_payload, dict) else {}
         delivered_by = meta.get("delivered_by")
-        if command == "dispatch" and delivered_by != "merchant":
+        caps = resolve_channel_capabilities(provider_clean, delivered_by=delivered_by)
+        if command == "dispatch" and not caps.supports_outbound_dispatch:
             return {"handled": True, "skipped": True, "reason": "not_merchant_delivery"}
+        if command == "request_cancellation" and not caps.supports_outbound_cancel:
+            return {"handled": False, "reason": "unsupported_outbound_cancel"}
 
         sync = meta.get("external_sync") or {}
         commands = sync.get("commands") or {}
@@ -113,25 +133,48 @@ class IfoodOutboundSyncService:
         if command == "request_cancellation" and not cancellation_code:
             return {"handled": False, "reason": "cancellation_code_required"}
 
-        order_uuid = UUID(str(ref.external_order_id))
+        if provider_clean == "ifood":
+            from ..domain.orders.errors import OrderValidationError
+            from ..domain.orders.types import OrderStatus
+            from .ifood_schedule import IfoodScheduleWindow
+
+            timed_targets = {
+                "start_preparation": OrderStatus.PREPARING,
+                "ready_to_pickup": OrderStatus.READY,
+                "dispatch": OrderStatus.DISPATCHED,
+            }
+            if command in timed_targets:
+                try:
+                    schedule = IfoodScheduleWindow.from_metadata(meta)
+                    if schedule:
+                        schedule.require_transition_time(timed_targets[command])
+                except OrderValidationError:
+                    raise IfoodAPIError(command, "ifood_schedule_not_due_or_invalid", status=409) from None
+
+            # Revoking the tenant binding must stop every provider mutation, including
+            # pre-existing queued confirmations, preparation, ready and dispatch.
+            from .ifood_cancellation import require_active_binding
+            require_active_binding(db, ref)
+        order_id = cls._provider_order_id(str(ref.external_order_id))
         cls._record_sync_state(db, ref, outbound_command=command, outbound_status="sending")
         db.commit()
 
         try:
             if command == "confirm":
-                api.confirm_order(order_uuid)
+                api.confirm_order(order_id)
             elif command == "start_preparation":
-                api.start_preparation(order_uuid)
+                api.start_preparation(order_id)
             elif command == "ready_to_pickup":
-                api.ready_to_pickup(order_uuid)
+                api.ready_to_pickup(order_id)
             elif command == "dispatch":
-                api.dispatch_order(order_uuid)
+                api.dispatch_order(order_id)
             elif command == "request_cancellation":
-                reasons = api.get_cancellation_reasons(order_uuid)
-                allowed_codes = {str(entry.get("code") or entry.get("cancelCodeId") or "") for entry in reasons}
+                reasons = api.get_cancellation_reasons(order_id)
+                allowed_codes = {str(entry.get("code") or entry.get("cancelCodeId") or ""): entry for entry in reasons}
                 if cancellation_code not in allowed_codes:
                     raise IfoodAPIError("cancellation_reasons", "invalid_cancellation_code", status=422)
-                api.request_cancellation(order_uuid, cancellation_code=cancellation_code)
+                api.request_cancellation(order_id, cancellation_code=cancellation_code,
+                                         reason=allowed_codes[cancellation_code].get("description"))
         except IfoodAPIError as exc:
             db.refresh(ref, with_for_update=True)
             ambiguous = exc.operation not in {"authentication", "cancellation_reasons"} and (
@@ -156,7 +199,58 @@ class IfoodOutboundSyncService:
             last_error=None,
         )
         db.commit()
-        return {"handled": True, "command": command, "external_order_id": str(order_uuid)}
+        logger.info(json.dumps({
+            "event": "marketplace_outbound",
+            "restaurante_id": rid,
+            "channel": provider_clean,
+            "order_id": str(ref.internal_order_id),
+            "phase": "outbound_sync",
+            "command": command,
+            "result": "pending_external_confirm",
+        }, ensure_ascii=False))
+        return {"handled": True, "command": command, "external_order_id": str(order_id)}
+
+    @classmethod
+    def reconcile_pending_command(
+        cls,
+        db: Session,
+        *,
+        ref: ExternalOrderReference,
+        command: str,
+        fetch_external_status: Callable[[str, str], str],
+        expected_external_statuses: set[str],
+    ) -> str:
+        """Consulta o estado externo antes de reenviar uma mutação incerta."""
+        meta = dict(ref.raw_payload) if isinstance(ref.raw_payload, dict) else {}
+        sync = meta.get("external_sync") or {}
+        commands = sync.get("commands") or {}
+        current_state = (commands.get(command) or {}).get("status")
+        if current_state not in {"sending", "needs_reconciliation"}:
+            return str(current_state or "none")
+
+        remote_status = str(fetch_external_status(ref.provider, ref.external_order_id) or "").strip().upper()
+        if remote_status in {s.upper() for s in expected_external_statuses}:
+            cls._record_sync_state(
+                db,
+                ref,
+                outbound_command=command,
+                outbound_status="confirmed",
+                last_error=None,
+            )
+            db.commit()
+            return "confirmed"
+
+        # Consulta inconclusiva ou estado remoto ainda anterior: mantém pendência
+        # para nova reconciliação sem converter em falha definitiva.
+        cls._record_sync_state(
+            db,
+            ref,
+            outbound_command=command,
+            outbound_status="needs_reconciliation",
+            last_error=f"reconciled_inconclusive:{remote_status or 'unknown'}",
+        )
+        db.commit()
+        return "needs_reconciliation"
 
     @staticmethod
     def _record_sync_state(
@@ -169,6 +263,8 @@ class IfoodOutboundSyncService:
     ) -> None:
         meta = dict(ref.raw_payload) if isinstance(ref.raw_payload, dict) else {}
         sync = dict(meta.get("external_sync") or {})
+        if (sync.get("commands", {}).get(outbound_command) or {}).get("status") == "confirmed":
+            return
         sync["outbound_command"] = outbound_command
         sync["outbound_status"] = outbound_status
         sync["last_error"] = last_error
@@ -179,3 +275,13 @@ class IfoodOutboundSyncService:
         meta["external_sync"] = sync
         ref.raw_payload = meta
         db.add(ref)
+
+
+class IfoodOutboundSyncService(MarketplaceOutboundSyncService):
+    """Especialização compatível para o provedor iFood."""
+
+    default_provider = "ifood"
+
+    @staticmethod
+    def _provider_order_id(external_order_id: str) -> UUID:
+        return UUID(external_order_id)
