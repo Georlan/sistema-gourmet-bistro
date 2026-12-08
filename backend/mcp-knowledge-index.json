@@ -227,8 +227,8 @@
     },
     {
       "path": "docs/architecture/direct-pix-online-payments.md",
-      "sha256": "0454f5f20c68178e",
-      "bytes": 14424,
+      "sha256": "1c54922c94c81cd9",
+      "bytes": 15254,
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/direct-pix-online-payments.md"
     },
     {
@@ -2580,7 +2580,7 @@
       "title": "Contrato de produto",
       "source_path": "docs/architecture/direct-pix-online-payments.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/direct-pix-online-payments.md",
-      "sha256": "0454f5f20c68178e",
+      "sha256": "1c54922c94c81cd9",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -2596,7 +2596,7 @@
       "title": "1. Dados e implantação",
       "source_path": "docs/architecture/direct-pix-online-payments.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/direct-pix-online-payments.md",
-      "sha256": "0454f5f20c68178e",
+      "sha256": "1c54922c94c81cd9",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -2612,7 +2612,7 @@
       "title": "2. Pix público",
       "source_path": "docs/architecture/direct-pix-online-payments.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/direct-pix-online-payments.md",
-      "sha256": "0454f5f20c68178e",
+      "sha256": "1c54922c94c81cd9",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -2628,7 +2628,7 @@
       "title": "3. Operação",
       "source_path": "docs/architecture/direct-pix-online-payments.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/direct-pix-online-payments.md",
-      "sha256": "0454f5f20c68178e",
+      "sha256": "1c54922c94c81cd9",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -2636,7 +2636,7 @@
         "onboarding",
         "automation"
       ],
-      "excerpt": "A intenção financeira permanece `pending` até o recebimento ser conferido. A comanda nasce com `online_payment_status=pending` e não entra na operação automaticamente. O operador com `caixa:operar` pode (a) confirmar recebimento visto no extrato ou (b) explicitamente `release-unpaid` para entrar no Kanban, preservando a intenção pendente e a comanda marcada `pending_released` (nunca paga). O painel do Caixa mantém o pedido visível em ambos os casos, inclusive sem clique de \"Já paguei\". O polling de 15 segundos pausa em aba oculta e é desmontado ao sair.\n\n`POST /payments/direct-pix/{intent_id}/confirm` exige `caixa:operar`, tenant autenticado, valor integral e declaração explícita de conferência do extrato. O identificador bancário é **opcional**: quando o banco não o exibe, o recibo preserva `bank_reference=NULL`; não é inventado EndToEndId ou referência de banco. Referência fornecida continua limitada a 6–32 caracteres, única por tenant e nunca é o TXID do QR. O recibo registra operador, horário, valor/taxa, pedido e intenção; a confirmação é manual, não uma verificação automática. [...]"
+      "excerpt": "No cardápio, o pedido por Pix manual não exige e-mail. O formulário também\nnão envia um e-mail de perfil já preenchido automaticamente para esse modo.\nSe a loja tiver WhatsApp válido, o comprovante pode ser anexado pelo cliente\nlogo na tela do QR ou ao reabrir o Pix em Pedidos. Abrir o WhatsApp não\nenvia mensagem nem marca “Avisar que já paguei” automaticamente.\n\nNo Caixa, `Conferir Pix` recebe a pendência independentemente do WhatsApp.\nConfirmar o extrato registra o recebimento, não o fechamento da comanda:\no pedido aprovado fica no Kanban enquanto estiver aberto. Se o aceite\nautomático não estiver ligado, aceite pelo fluxo normal de Novos pedidos.\n`Aceitar sem confirmar Pix` leva ao preparo sem registrar pagamento; a\nconferência continua pendente até a operação confirmá-la.\n\nA intenção financeira permanece `pending` até o recebimento ser conferido. A comanda nasce com `online_payment_status=pending` e não entra na operação automaticamente. O operador com `caixa:operar` pode (a) confirmar recebimento visto no extrato ou (b) explicitamente `release-unpaid` para entrar no Kanban, pres [...]"
     },
     {
       "id": "payment_architecture_flows:direct-pix-online-payments:5",
@@ -2644,7 +2644,7 @@
       "title": "4. Fechamento e recebimento SaaS",
       "source_path": "docs/architecture/direct-pix-online-payments.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/direct-pix-online-payments.md",
-      "sha256": "0454f5f20c68178e",
+      "sha256": "1c54922c94c81cd9",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -2660,7 +2660,7 @@
       "title": "5. Liberação segura",
       "source_path": "docs/architecture/direct-pix-online-payments.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/direct-pix-online-payments.md",
-      "sha256": "0454f5f20c68178e",
+      "sha256": "1c54922c94c81cd9",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -2676,7 +2676,7 @@
       "title": "Evolução de cobrança e apresentação — 08/10/2026",
       "source_path": "docs/architecture/direct-pix-online-payments.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/direct-pix-online-payments.md",
-      "sha256": "0454f5f20c68178e",
+      "sha256": "1c54922c94c81cd9",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -2692,7 +2692,7 @@
       "title": "Pendências de implantação externa",
       "source_path": "docs/architecture/direct-pix-online-payments.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/direct-pix-online-payments.md",
-      "sha256": "0454f5f20c68178e",
+      "sha256": "1c54922c94c81cd9",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -2708,7 +2708,7 @@
       "title": "Liberação administrativa de teste sem contrato",
       "source_path": "docs/architecture/direct-pix-online-payments.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/architecture/direct-pix-online-payments.md",
-      "sha256": "0454f5f20c68178e",
+      "sha256": "1c54922c94c81cd9",
       "allowed_roles": [
         "founder",
         "engineering",
