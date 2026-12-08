@@ -281,14 +281,14 @@
     },
     {
       "path": "docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
-      "bytes": 40135,
+      "sha256": "8240c60c7950becc",
+      "bytes": 41916,
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md"
     },
     {
       "path": "docs/legal/b14-conformidade.md",
-      "sha256": "39a92feab62d50e7",
-      "bytes": 27689,
+      "sha256": "e61d820064ad8d4d",
+      "bytes": 29423,
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md"
     },
     {
@@ -329,8 +329,8 @@
     },
     {
       "path": "docs/operations/scale-up-tracker.md",
-      "sha256": "ae839713cc7ea95f",
-      "bytes": 36386,
+      "sha256": "98804b8ab40fb5e3",
+      "bytes": 36437,
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md"
     },
     {
@@ -1328,7 +1328,7 @@
       "title": "B14 — Conformidade jurídica, regulatória e governança",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "39a92feab62d50e7",
+      "sha256": "e61d820064ad8d4d",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1346,7 +1346,7 @@
       "title": "Formalização do prestador SaaS — 07/12/2026",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "39a92feab62d50e7",
+      "sha256": "e61d820064ad8d4d",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1364,7 +1364,7 @@
       "title": "Decisão sobre a primeira cobrança",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "39a92feab62d50e7",
+      "sha256": "e61d820064ad8d4d",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1382,7 +1382,7 @@
       "title": "Matriz de risco e evidência de saída",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "39a92feab62d50e7",
+      "sha256": "e61d820064ad8d4d",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1400,7 +1400,7 @@
       "title": "Registro histórico da minuta que antecedeu a Legal 3.8 publicada",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "39a92feab62d50e7",
+      "sha256": "e61d820064ad8d4d",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1418,7 +1418,7 @@
       "title": "Critério de liberação por funcionalidade",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "39a92feab62d50e7",
+      "sha256": "e61d820064ad8d4d",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1436,7 +1436,7 @@
       "title": "Referências oficiais",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "39a92feab62d50e7",
+      "sha256": "e61d820064ad8d4d",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1454,7 +1454,7 @@
       "title": "Evidência Billing V5.4 em 30/11/2026",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "39a92feab62d50e7",
+      "sha256": "e61d820064ad8d4d",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1472,7 +1472,7 @@
       "title": "Proposta para acesso após estorno — pendente de aprovação",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "39a92feab62d50e7",
+      "sha256": "e61d820064ad8d4d",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1490,7 +1490,7 @@
       "title": "Evidência de bancada Billing V5.5 — 30/11/2026",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "39a92feab62d50e7",
+      "sha256": "e61d820064ad8d4d",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1508,7 +1508,7 @@
       "title": "Atualização de conformidade Billing V5.5 — 01/12/2026 (branch sincronizada com `79804b8e`)",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "39a92feab62d50e7",
+      "sha256": "e61d820064ad8d4d",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1526,7 +1526,7 @@
       "title": "Atualização de transição CPF → CNPJ — 08/12/2026",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "39a92feab62d50e7",
+      "sha256": "e61d820064ad8d4d",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1536,7 +1536,7 @@
         "marketing",
         "automation"
       ],
-      "excerpt": "- **Engenharia (`#1725` e `#1766`):** `#1725` integrado em `main`; `#1766` sincronizado com `main` preservando o prestador PF por padrão (`KOMA_LEGAL_PROVIDER_PJ_ENABLED=false` e `PJ_APPROVED_LEGAL_BUNDLE=None`) até publicação jurídica e ativação coordenada.\n- **iFood (`koma-pdv`):** homologação aprovada em `07/12/2026` às `16h58` (Fortaleza) para os módulos `ORDER` e `EVENTS`. Chamado `37574237` resolvido: aba **Permissões** desbloqueada para solicitar autorização de loja (`Pedir autorização` habilitado); suporte registrou que não realiza revogação/reemissão de `clientSecret` exceto em situações excepcionais. A base técnica homologada (`#1749`/`#1755`) já foi integrada na `main` via `#1789` (`0c6f46d7`), mantendo o piloto desativado por padrão até autorização da loja e conferência de credencial.\n- **Asaas:** conta PF auditada (`Nível 3`, sem subcontas, sem cobranças pendentes/vencidas, sem estornos/chargebacks e sem assinaturas ativas; webhook `KOMA Billing V5` ativo; chave Pix PF dependente de substituição após conversão). Tela de conversão PF → PJ preparada e aguardando preenchime [...]"
+      "excerpt": "- **Engenharia (`#1725` e `#1766`):** `#1725` e `#1766` integrados em `main`, preservando o prestador PF por padrão (`KOMA_LEGAL_PROVIDER_PJ_ENABLED=false` e `PJ_APPROVED_LEGAL_BUNDLE=None`) até publicação jurídica e ativação coordenada.\n- **iFood (`koma-pdv`):** homologação aprovada em `07/12/2026` às `16h58` (Fortaleza) para os módulos `ORDER` e `EVENTS`. Chamado `37574237` resolvido: aba **Permissões** desbloqueada para solicitar autorização de loja (`Pedir autorização` habilitado); suporte registrou que não realiza revogação/reemissão de `clientSecret` exceto em situações excepcionais. A base técnica homologada (`#1749`/`#1755`) já foi integrada na `main` via `#1789` (`0c6f46d7`), mantendo o piloto desativado por padrão até autorização da loja e conferência de credencial.\n- **Asaas:** conta PF auditada (`Nível 3`, sem subcontas, sem cobranças pendentes/vencidas, sem estornos/chargebacks e sem assinaturas ativas; webhook `KOMA Billing V5` ativo; chave Pix PF dependente de substituição após conversão). Tela de conversão PF → PJ preparada e aguardando preenchimento final de enquadra [...]"
     },
     {
       "id": "scale_up_tracker:scale-up-tracker:1",
@@ -1544,7 +1544,7 @@
       "title": "KÔMA — Operação Scale Up Tracker",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "ae839713cc7ea95f",
+      "sha256": "98804b8ab40fb5e3",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1560,7 +1560,7 @@
       "title": "Billing V5 e B14 — primeira cobrança",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "ae839713cc7ea95f",
+      "sha256": "98804b8ab40fb5e3",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1568,7 +1568,7 @@
         "onboarding",
         "automation"
       ],
-      "excerpt": "- Integrados `#1570`, `#1574`, `#1576`, `#1584`, `#1623`, `#1625`, `#1626`, `#1643`–`#1663`, `#1727`, `#1731`, `#1735`, `#1742`, `#1747`, `#1750`, `#1753`, `#1756`, `#1758`, `#1762` (`7915f81b`), `#1763` (`a6bef0cb`) e `#1764` (`edf2af68`, base `origin/main` `edf2af68`). Webhook `KOMA Billing V5` (`34aee9f5-5aa4-4ad6-87ae-64000bfbd157`) ativo (`API OK · Webhook OK`), conta Asaas (`85ddda8c-7429-46c8-8ebf-1edb33685819`) `APPROVED`, **Legal 3.8 publicada (`#1653` + `#1654`)**, banner global clicável abrindo aceite inline (`#1753`/`#1756`), trial automático aprovado em produção (`#1750`), correções P0 backend/UI (`#1762`: `BUG-F1` snake_case MCP, `BUG-F2` `grace_until`, `BUG-C1` out-of-order pós-`refunded`, `BUG-D1` banner pós-`owner-handoff`; `#1763`: resiliência UI contrato, guards de race/sync e segurança admin) e broadcast WebSocket `billing_updated` após webhooks Asaas e mutações admin (`#1764`, `edf2af68`). **Prova produtiva real concluída — ID `15.21` (Forno 27 / ID 3):** fatura `pay_0_de5dqxrgnikuyk` (competência `2026-11`, bruto `R$ 99,90`, tarifa `R$ 0,79`, líquido `R$ 99,11`) [...]"
+      "excerpt": "- Integrados `#1570`, `#1574`, `#1576`, `#1584`, `#1623`, `#1625`, `#1626`, `#1643`–`#1663`, `#1725`, `#1727`, `#1731`, `#1735`, `#1742`, `#1747`, `#1750`, `#1753`, `#1756`, `#1758`, `#1762` (`7915f81b`), `#1763` (`a6bef0cb`), `#1764` (`edf2af68`), `#1765`, `#1766` (PF padrão preservado), `#1767`, `#1768`, `#1769` (candidato Legal 3.9), `#1770` e `#1800` (conversão Asaas PF→PJ `KOMA INOVA SIMPLES (I.S.)` submetida em `08/12/2026`, em análise até 2 dias úteis). Webhook `KOMA Billing V5` (`34aee9f5-5aa4-4ad6-87ae-64000bfbd157`) ativo (`API OK · Webhook OK`), **Legal 3.8 publicada (`#1653` + `#1654`)**, banner global clicável abrindo aceite inline (`#1753`/`#1756`), trial automático aprovado em produção (`#1750`), correções P0 backend/UI (`#1762`–`#1767`) e **P0-B / P0-C / 01.10** (gate unificado de emissão, tempo real Central 360 `<= 2s`/`<= 10s`, banner `KomaBillingNotice` `8s` quando pendente e alertas zero-PII). **Prova produtiva real concluída — ID `15.21` (Forno 27 / ID 3):** fatura `pay_0_de5dqxrgnikuyk` (competência `2026-11`, bruto `R$ 99,90`, tarifa `R$ 0,79`, líquido `R$ 99,1 [...]"
     },
     {
       "id": "scale_up_tracker:scale-up-tracker:3",
@@ -1576,7 +1576,7 @@
       "title": "Baseline Verificado vs Estado Pós-Scale Up (Métricas Observáveis)",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "ae839713cc7ea95f",
+      "sha256": "98804b8ab40fb5e3",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1592,7 +1592,7 @@
       "title": "Status das Missões (Definition of Done)",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "ae839713cc7ea95f",
+      "sha256": "98804b8ab40fb5e3",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1608,7 +1608,7 @@
       "title": "Wave 5 — Comparativo Medido dos 3 Caminhos de Provisionamento (QA Local Full-Stack)",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "ae839713cc7ea95f",
+      "sha256": "98804b8ab40fb5e3",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1624,7 +1624,7 @@
       "title": "Classificação Wave 5 (Concluído / Bloqueia agora / Pode ficar para depois)",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "ae839713cc7ea95f",
+      "sha256": "98804b8ab40fb5e3",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1640,7 +1640,7 @@
       "title": "Homologações Físicas e Externas Pendentes",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "ae839713cc7ea95f",
+      "sha256": "98804b8ab40fb5e3",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1656,7 +1656,7 @@
       "title": "Correções P0 Entregues na Wave 6",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "ae839713cc7ea95f",
+      "sha256": "98804b8ab40fb5e3",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1672,7 +1672,7 @@
       "title": "Evidência Browser QA & Telemetria (Wave 6 — Sem Super Admin)",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "ae839713cc7ea95f",
+      "sha256": "98804b8ab40fb5e3",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1688,7 +1688,7 @@
       "title": "Billing V5 — Transição SaaS para Asaas, Preço Autoritativo e Emissão Server-Side",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "ae839713cc7ea95f",
+      "sha256": "98804b8ab40fb5e3",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1704,7 +1704,7 @@
       "title": "Classificação Atualizada (`Concluído / Bloqueia agora / Pode ficar para depois`)",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "ae839713cc7ea95f",
+      "sha256": "98804b8ab40fb5e3",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1720,7 +1720,7 @@
       "title": "Entregas Finais Integradas",
       "source_path": "docs/operations/scale-up-tracker.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/operations/scale-up-tracker.md",
-      "sha256": "ae839713cc7ea95f",
+      "sha256": "98804b8ab40fb5e3",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -2920,7 +2920,7 @@
       "title": "Cobrança SaaS KÔMA — Arquitetura Billing V5 e Descomissionamento Mercado Pago (B5/B6/B14)",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -2936,7 +2936,7 @@
       "title": "1. Arquitetura vigente após PRs `#1570`, `#1574`, `#1576` e PR 4",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -2952,7 +2952,7 @@
       "title": "V5.1 — conciliação independente e simulação de preços",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -2968,7 +2968,7 @@
       "title": "V5.2 — tarifa de referência comercial",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -2984,7 +2984,7 @@
       "title": "Removido / desativado para novas assinaturas",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3000,7 +3000,7 @@
       "title": "Mantido temporariamente como legado estrito (e condição de retirada)",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3016,7 +3016,7 @@
       "title": "3. Regularização controlada sem Super Admin e cenários do ID 6",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3032,7 +3032,7 @@
       "title": "Cenário A — Último dia grátis integral em 30/11/2026 (cobrança exigível a partir de 01/12/2026)",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3048,7 +3048,7 @@
       "title": "4. Continuidade do checkout e rollback",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3064,7 +3064,7 @@
       "title": "Pagamentos e telas",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3080,7 +3080,7 @@
       "title": "Reversão após ativação",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3096,7 +3096,7 @@
       "title": "5. Evidência e critérios de homologação Pix",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3936,7 +3936,7 @@
       "title": "Cobrança SaaS KÔMA — Arquitetura Billing V5 e Descomissionamento Mercado Pago (B5/B6/B14)",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3954,7 +3954,7 @@
       "title": "1. Arquitetura vigente após PRs `#1570`, `#1574`, `#1576` e PR 4",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3972,7 +3972,7 @@
       "title": "V5.1 — conciliação independente e simulação de preços",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -3990,7 +3990,7 @@
       "title": "V5.2 — tarifa de referência comercial",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4008,7 +4008,7 @@
       "title": "Removido / desativado para novas assinaturas",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4026,7 +4026,7 @@
       "title": "Mantido temporariamente como legado estrito (e condição de retirada)",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4044,7 +4044,7 @@
       "title": "3. Regularização controlada sem Super Admin e cenários do ID 6",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4062,7 +4062,7 @@
       "title": "Cenário A — Último dia grátis integral em 30/11/2026 (cobrança exigível a partir de 01/12/2026)",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4080,7 +4080,7 @@
       "title": "4. Continuidade do checkout e rollback",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4098,7 +4098,7 @@
       "title": "Pagamentos e telas",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4116,7 +4116,7 @@
       "title": "Reversão após ativação",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -4134,7 +4134,7 @@
       "title": "5. Evidência e critérios de homologação Pix",
       "source_path": "docs/engineering/saas-asaas-migration.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/engineering/saas-asaas-migration.md",
-      "sha256": "b0cad1cff1633058",
+      "sha256": "8240c60c7950becc",
       "allowed_roles": [
         "founder",
         "engineering",
