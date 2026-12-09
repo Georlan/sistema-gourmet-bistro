@@ -519,12 +519,12 @@ jobs:
                                   "local_invoice_status_after_fail": inv_status_after_fail,
                                   "webhook_events": events,
                               }
-                              finally:
-                                  for hid in created_hook_ids:
-                                      try:
-                                          service._request("DELETE", f"/webhooks/{hid}")
-                                      except Exception:
-                                          pass
+                          finally:
+                              for hid in created_hook_ids:
+                                  try:
+                                      service._request("DELETE", f"/webhooks/{hid}")
+                                  except Exception:
+                                      pass
 
           finally:
               out_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "sandbox-ops-audit-report.json"
