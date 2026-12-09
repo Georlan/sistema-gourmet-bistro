@@ -5,6 +5,8 @@ import datetime
 import logging
 import os
 import re
+import threading
+import time
 import uuid
 from typing import Any
 
@@ -13,6 +15,15 @@ import httpx
 from ..integrations.sanitizer import sanitize_payload, sanitize_text
 
 logger = logging.getLogger("koma.services.sanitized_ops_notifier")
+
+_OPS_ALERT_LOCK = threading.Lock()
+_OPS_ALERT_LAST_SENT: dict[tuple[str, int | None, str], float] = {}
+
+
+def clear_ops_alert_cooldowns() -> None:
+    """Limpa o histórico de cooldown de alertas (uso em testes)."""
+    with _OPS_ALERT_LOCK:
+        _OPS_ALERT_LAST_SENT.clear()
 
 _CNPJ_RE = re.compile(r"\b\d{2}\.?\d{3}\.?\d{3}/?\d{4}[-\s]?\d{2}\b")
 _AGENT_TOKEN_RE = re.compile(r"(?i)(x-agent-token|kpa_|secret|apikey|token)[=:\s]+[a-zA-Z0-9._\-]{8,}")
@@ -115,6 +126,8 @@ def notify_ops_channels(
     correlation_id: str | None = None,
     details: dict[str, Any] | None = None,
     timeout_seconds: float = 3.0,
+    cooldown_seconds: float = 0.0,
+    dedup_key: str | None = None,
 ) -> dict[str, Any]:
     """Despacha evento sanitizado para Slack e/ou Central de Agentes sem jamais lançar exceção em hotpaths."""
     event = build_sanitized_ops_event(
@@ -126,6 +139,24 @@ def notify_ops_channels(
         correlation_id=correlation_id,
         details=details,
     )
+    if cooldown_seconds > 0:
+        cache_key = (
+            str(event["event_type"]),
+            int(tenant_id) if tenant_id is not None else None,
+            str(dedup_key or ""),
+        )
+        now_mono = time.monotonic()
+        with _OPS_ALERT_LOCK:
+            last_sent = _OPS_ALERT_LAST_SENT.get(cache_key)
+            if last_sent is not None and (now_mono - last_sent) < float(cooldown_seconds):
+                return {
+                    "sent": False,
+                    "skipped": True,
+                    "reason": "cooldown_active",
+                    "event": event,
+                }
+            _OPS_ALERT_LAST_SENT[cache_key] = now_mono
+
     slack_url = (os.getenv("KOMA_OPS_SLACK_WEBHOOK_URL") or "").strip()
     agent_url = (os.getenv("KOMA_OPS_AGENT_CENTRAL_WEBHOOK_URL") or "").strip()
 

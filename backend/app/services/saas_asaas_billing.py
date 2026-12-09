@@ -759,6 +759,8 @@ def _ensure_asaas_invoice_charge_locked(
         try:
             existing_payment = asaas.get_payment(str(invoice.provider_payment_id))
         except SaasAsaasError as exc:
+            if exc.status_code in {401, 403}:
+                raise HTTPException(exc.status_code, f"Credencial Asaas rejeitada: {exc}") from exc
             if exc.status_code not in {404, 410}:
                 raise HTTPException(502, f"Não foi possível consultar a cobrança no Asaas: {exc}") from exc
             if not allow_reissue:
@@ -770,7 +772,7 @@ def _ensure_asaas_invoice_charge_locked(
             existing_payment = asaas.find_payment_by_external_reference(reference)
         except SaasAsaasError as exc:
             raise HTTPException(
-                exc.status_code if exc.status_code in {502, 503, 504} else 502,
+                exc.status_code if exc.status_code in {401, 403, 429, 502, 503, 504} else 502,
                 f"Não foi possível verificar cobranças existentes no Asaas: {exc}",
             ) from exc
 
@@ -1324,6 +1326,8 @@ def reconcile_asaas_invoice_status(
                 tenant_id=restaurant_id,
                 summary="Credencial Asaas rejeitada ao reconciliar fatura SaaS.",
                 details={"status_code": exc.status_code, "invoice_id": invoice.id},
+                cooldown_seconds=300.0,
+                dedup_key="reconcile_status",
             )
         raise HTTPException(502, f"Falha ao consultar cobrança no Asaas: {exc}") from exc
 
@@ -1548,6 +1552,8 @@ def reconcile_asaas_payment_event(
                     "event_type": clean_event_type,
                     "invoice_id": str(invoice_id) if invoice_id is not None else None,
                 },
+                cooldown_seconds=60.0,
+                dedup_key=reason,
             )
         db.commit()
 
@@ -1561,6 +1567,15 @@ def reconcile_asaas_payment_event(
         if exc.status_code in {400, 404}:
             _finish_event("ignored", "payment_not_found")
             return {"status": "received", "reconciled": False, "reason": "payment_not_found"}
+        if exc.status_code in {401, 403}:
+            notify_ops_channels(
+                event_type="SAAS_PROVIDER_INVALID_CREDENTIALS",
+                severity="error",
+                summary="Credencial Asaas rejeitada ao validar cobrança de webhook.",
+                details={"status_code": exc.status_code, "event_type": clean_event_type},
+                cooldown_seconds=300.0,
+                dedup_key="webhook_payment_lookup",
+            )
         _finish_event("failed", f"gateway_lookup_failed:{exc.status_code or 502}")
         raise HTTPException(502, "Não foi possível validar a cobrança no Asaas.") from exc
 
@@ -2218,6 +2233,8 @@ def process_auto_billing_for_tenant(
                 tenant_id=restaurant_id,
                 summary="Divergência de preço Founder bloqueou emissão automática.",
                 details={"reason": reason[:200]},
+                cooldown_seconds=300.0,
+                dedup_key="price_divergence",
             )
         return {"restaurantId": restaurant_id, "action": "skipped", "reason": reason}
 
@@ -2333,7 +2350,7 @@ def process_auto_billing_for_tenant(
             }
         except HTTPException as exc:
             last_exc = exc
-            if exc.status_code < 500:
+            if exc.status_code < 500 and exc.status_code != 429:
                 db.add(
                     SuperAdminAuditLog(
                         restaurante_id=restaurant_id,
@@ -2345,13 +2362,26 @@ def process_auto_billing_for_tenant(
                     )
                 )
                 db.commit()
-                notify_ops_channels(
-                    event_type="SAAS_AUTO_BILLING_REJECTED",
-                    severity="warning",
-                    tenant_id=restaurant_id,
-                    summary=f"Emissão automática SaaS rejeitada ({exc.status_code}).",
-                    details={"status_code": exc.status_code, "period": period_key},
-                )
+                if exc.status_code in {401, 403}:
+                    notify_ops_channels(
+                        event_type="SAAS_PROVIDER_INVALID_CREDENTIALS",
+                        severity="error",
+                        tenant_id=restaurant_id,
+                        summary=f"Credencial Asaas rejeitada na emissão automática ({exc.status_code}).",
+                        details={"status_code": exc.status_code, "period": period_key},
+                        cooldown_seconds=300.0,
+                        dedup_key="auto_billing_auth",
+                    )
+                else:
+                    notify_ops_channels(
+                        event_type="SAAS_AUTO_BILLING_REJECTED",
+                        severity="warning",
+                        tenant_id=restaurant_id,
+                        summary=f"Emissão automática SaaS rejeitada ({exc.status_code}).",
+                        details={"status_code": exc.status_code, "period": period_key},
+                        cooldown_seconds=300.0,
+                        dedup_key=f"rejected:{period_key}",
+                    )
                 return {
                     "restaurantId": restaurant_id,
                     "action": "failed",
@@ -2398,6 +2428,8 @@ def process_auto_billing_for_tenant(
         tenant_id=restaurant_id,
         summary="Falha transitória esgotada na emissão automática SaaS.",
         details={"period": period_key, "error": str(last_exc)[:200]},
+        cooldown_seconds=300.0,
+        dedup_key=f"transient:{period_key}",
     )
     return {
         "restaurantId": restaurant_id,
@@ -2508,13 +2540,22 @@ def reconcile_asaas_subscription_event(
         existing = (
             db.query(SaaSBillingWebhookEvent)
             .filter_by(provider="asaas", provider_event_id=clean_event_id)
+            .with_for_update()
+            .populate_existing()
             .one_or_none()
         )
-        if existing is not None and existing.processing_status != "received":
-            return {"status": "received", "duplicate": True, "reconciled": False}
         if existing is None:
             raise
+        if existing.event_type != clean_event_type:
+            raise HTTPException(409, "O identificador do evento pertence a outra notificação.")
+        if existing.processing_status not in {"failed", "received"}:
+            return {"status": "received", "duplicate": True, "reconciled": False}
         inbox = existing
+        summary = dict(inbox.payload_summary or {})
+        summary["retry_count"] = int(summary.get("retry_count", 0)) + 1
+        if inbox.processing_status == "failed":
+            summary["last_failure"] = inbox.processing_reason
+        inbox.payload_summary = summary
 
     def _finish(status: str, reason: str, *, restaurant_id: int | None = None) -> None:
         inbox.restaurante_id = restaurant_id
@@ -2528,6 +2569,26 @@ def reconcile_asaas_subscription_event(
                 status=status,
                 db=db,
             )
+        if status in {"disputed", "failed"}:
+            alert_type = (
+                "SAAS_BILLING_WEBHOOK_DISPUTED"
+                if status == "disputed"
+                else "SAAS_BILLING_WEBHOOK_FAILED"
+            )
+            notify_ops_channels(
+                event_type=alert_type,
+                severity="error" if status == "failed" else "warning",
+                tenant_id=int(restaurant_id) if restaurant_id is not None else None,
+                summary=f"Webhook Asaas assinatura {status}: {reason} ({clean_event_type}).",
+                details={
+                    "status": status,
+                    "reason": reason,
+                    "event_type": clean_event_type,
+                    "subscription_id": subscription_id,
+                },
+                cooldown_seconds=60.0,
+                dedup_key=reason,
+            )
         db.commit()
 
     verified: dict[str, Any] | None = None
@@ -2540,6 +2601,15 @@ def reconcile_asaas_subscription_event(
             _finish("ignored", "subscription_not_found")
             return {"status": "received", "reconciled": False, "reason": "subscription_not_found"}
         else:
+            if exc.status_code in {401, 403}:
+                notify_ops_channels(
+                    event_type="SAAS_PROVIDER_INVALID_CREDENTIALS",
+                    severity="error",
+                    summary="Credencial Asaas rejeitada ao validar assinatura de webhook.",
+                    details={"status_code": exc.status_code, "event_type": clean_event_type},
+                    cooldown_seconds=300.0,
+                    dedup_key="webhook_subscription_lookup",
+                )
             _finish("failed", f"gateway_lookup_failed:{exc.status_code or 502}")
             raise HTTPException(502, "Não foi possível validar a assinatura no Asaas.") from exc
 
