@@ -10,6 +10,7 @@ interface ControlStatusItem {
 
 interface LgpdOverviewResponse {
   legalVersion: string;
+  permissions?: { manageRequests: boolean; exportSummary: boolean };
   isolation: {
     rlsScopedRuntime: boolean;
     activeTenants: number;
@@ -55,6 +56,9 @@ export function SuperAdminLgpdTab() {
   const [submitting, setSubmitting] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
 
+  const canManage = data?.permissions?.manageRequests === true;
+  const canExport = data?.permissions?.exportSummary === true;
+
   const loadOverview = async () => {
     setLoading(true);
     setError(null);
@@ -65,6 +69,7 @@ export function SuperAdminLgpdTab() {
       }
       setData((await res.json()) as LgpdOverviewResponse);
     } catch (err) {
+      setData(null);
       setError(err instanceof Error ? err.message : "Erro ao carregar painel LGPD.");
     } finally {
       setLoading(false);
@@ -77,6 +82,7 @@ export function SuperAdminLgpdTab() {
 
   const handleRegisterRequest = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManage) return;
     const parsedId = Number(tenantId);
     if (!Number.isInteger(parsedId) || parsedId <= 0 || reason.trim().length < 5) {
       setError("Informe um restaurante válido e motivo com ao menos 5 caracteres.");
@@ -262,48 +268,53 @@ export function SuperAdminLgpdTab() {
         </>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <form onSubmit={(e) => void handleRegisterRequest(e)} className="space-y-3 rounded-2xl border border-koma-border bg-koma-card p-5">
-          <h4 className="font-display text-sm font-bold text-koma-foreground">Registrar solicitação de titular / Resumo administrativo</h4>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <label className="block text-xs">
-              <span className="mb-1 block text-koma-muted">Restaurante ID</span>
-              <input
-                type="number"
-                min={1}
-                value={tenantId}
-                onChange={(e) => setTenantId(e.target.value)}
-                className="min-h-10 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs text-koma-foreground"
-              />
-            </label>
-            <label className="block text-xs">
-              <span className="mb-1 block text-koma-muted">Direito LGPD</span>
-              <select
-                value={requestType}
-                onChange={(e) => setRequestType(e.target.value as typeof requestType)}
-                className="min-h-10 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs text-koma-foreground"
-              >
-                <option value="access">Acesso</option>
-                <option value="export">Portabilidade / Exportação</option>
-                <option value="correction">Correção</option>
-                <option value="deletion">Eliminação</option>
-                <option value="revocation">Revogação</option>
-              </select>
-            </label>
-            <label className="block text-xs">
-              <span className="mb-1 block text-koma-muted">Titular</span>
-              <select
-                value={subjectType}
-                onChange={(e) => setSubjectType(e.target.value as typeof subjectType)}
-                className="min-h-10 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs text-koma-foreground"
-              >
-                <option value="owner">Responsável / Lojista</option>
-                <option value="consumer">Consumidor</option>
-                <option value="staff">Equipe</option>
-              </select>
-            </label>
+      <div className={canManage || canExport ? "grid gap-4 lg:grid-cols-2" : "grid gap-4"}>
+        {(canManage || canExport) && (
+          <form onSubmit={(e) => void handleRegisterRequest(e)} className="space-y-3 rounded-2xl border border-koma-border bg-koma-card p-5">
+            <h4 className="font-display text-sm font-bold text-koma-foreground">{canManage ? "Registrar solicitação de titular" : "Resumo administrativo"}</h4>
+            <div className={canManage ? "grid gap-3 sm:grid-cols-3" : "grid gap-3"}>
+              <label className="block text-xs">
+                <span className="mb-1 block text-koma-muted">Restaurante ID</span>
+                <input
+                  type="number"
+                  min={1}
+                  value={tenantId}
+                  onChange={(e) => setTenantId(e.target.value)}
+                  className="min-h-10 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs text-koma-foreground"
+                />
+              </label>
+              {canManage && (
+                <>
+                  <label className="block text-xs">
+                    <span className="mb-1 block text-koma-muted">Direito LGPD</span>
+                    <select
+                      value={requestType}
+                      onChange={(e) => setRequestType(e.target.value as typeof requestType)}
+                      className="min-h-10 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs text-koma-foreground"
+                    >
+                      <option value="access">Acesso</option>
+                      <option value="export">Portabilidade / Exportação</option>
+                      <option value="correction">Correção</option>
+                      <option value="deletion">Eliminação</option>
+                      <option value="revocation">Revogação</option>
+                    </select>
+                  </label>
+                  <label className="block text-xs">
+                    <span className="mb-1 block text-koma-muted">Titular</span>
+                    <select
+                      value={subjectType}
+                      onChange={(e) => setSubjectType(e.target.value as typeof subjectType)}
+                      className="min-h-10 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs text-koma-foreground"
+                    >
+                      <option value="owner">Responsável / Lojista</option>
+                      <option value="consumer">Consumidor</option>
+                      <option value="staff">Equipe</option>
+                    </select>
+                  </label>
+                </>
+            )}
           </div>
-          <label className="block text-xs">
+          {canManage && <label className="block text-xs">
             <span className="mb-1 block text-koma-muted">Motivo / evidência resumida (sem PII excessiva)</span>
             <input
               type="text"
@@ -312,25 +323,26 @@ export function SuperAdminLgpdTab() {
               placeholder="Ex.: Solicitação de acesso art. 18 recebida pelo canal oficial"
               className="min-h-10 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs text-koma-foreground"
             />
-          </label>
+          </label>}
           <div className="flex flex-wrap gap-2">
-            <button
+            {canManage && <button
               type="submit"
               disabled={submitting}
               className="sa-focus-ring inline-flex min-h-10 items-center gap-2 rounded-xl border border-koma-accent-border bg-koma-accent-soft px-4 py-2 text-xs font-bold text-koma-accent-text"
             >
               Registrar solicitação
-            </button>
-            <button
+            </button>}
+            {canExport && <button
               type="button"
               onClick={() => void handleExportTenant()}
               className="sa-focus-ring inline-flex min-h-10 items-center gap-2 rounded-xl border border-koma-border bg-koma-page px-4 py-2 text-xs font-semibold text-koma-foreground"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               Exportar resumo administrativo LGPD
-            </button>
+            </button>}
           </div>
         </form>
+        )}
 
         <div className="rounded-2xl border border-koma-border bg-koma-card p-5">
           <h4 className="font-display text-sm font-bold text-koma-foreground">Fornecedores, DPAs e transferência internacional</h4>
@@ -367,7 +379,7 @@ export function SuperAdminLgpdTab() {
                   )}
                   <p className="mt-0.5 text-[11px] text-koma-muted">{item.reason}</p>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
+                {canManage && <div className="flex flex-wrap items-center gap-1.5">
                   {item.status !== "in_review" && item.status !== "completed" && item.status !== "rejected" && (
                     <button
                       type="button"
@@ -395,7 +407,7 @@ export function SuperAdminLgpdTab() {
                       </button>
                     </>
                   )}
-                </div>
+                </div>}
               </div>
             ))}
           </div>

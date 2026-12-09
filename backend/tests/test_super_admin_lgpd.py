@@ -224,3 +224,22 @@ def test_lgpd_real_isolation_tracking_and_proven_vs_pending(founder_client: Test
     assert len(matched) == 1
     assert matched[0]["status"] == "completed"
     assert matched[0]["historyCount"] == 3
+
+
+@pytest.mark.parametrize(
+    ("role", "can_manage", "can_export"),
+    [("ai_agent", False, False), ("support", True, False),
+     ("engineering", True, False), ("founder", True, True)],
+)
+def test_lgpd_overview_reports_effective_permissions(role, can_manage, can_export):
+    _set_admin(role)
+    try:
+        with TestClient(app) as client:
+            overview = client.get("/api/super-admin/lgpd/overview")
+            assert overview.status_code == 200
+            assert overview.json()["permissions"] == {
+                "manageRequests": can_manage,
+                "exportSummary": can_export,
+            }
+    finally:
+        app.dependency_overrides.pop(get_current_admin, None)

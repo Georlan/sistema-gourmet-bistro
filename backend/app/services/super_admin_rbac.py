@@ -170,7 +170,6 @@ _AI_AGENT_PERMISSIONS = frozenset({
     "reports:reliability",
     "reports:support",
     "lgpd:read",
-    "lgpd:manage",
 })
 
 ALL_SUPER_ADMIN_PERMISSIONS: frozenset[str] = (

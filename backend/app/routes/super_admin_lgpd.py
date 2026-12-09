@@ -13,7 +13,7 @@ from sqlalchemy import func
 from ..database import SessionLocal, tenant_session_scope
 from ..legal_config import LEGAL_VERSION, get_legal_provider_identity
 from ..models import Cliente, Lancamento, Restaurante, SuperAdminAuditLog
-from ..services.super_admin_rbac import require_super_admin_permission
+from ..services.super_admin_rbac import has_super_admin_permission, require_super_admin_permission
 from .super_admin import _discover_restaurant_ids
 from .super_admin_contracts import _list_acceptances
 
@@ -179,7 +179,6 @@ def _admin_actor(admin: dict[str, Any]) -> str:
 def get_lgpd_overview(
     admin: dict[str, Any] = Depends(require_super_admin_permission("lgpd:read")),
 ) -> dict[str, Any]:
-    del admin
     db = SessionLocal()
     try:
         tenant_ids = _discover_restaurant_ids(db)
@@ -262,6 +261,10 @@ def get_lgpd_overview(
 
         return {
             "legalVersion": LEGAL_VERSION,
+            "permissions": {
+                "manageRequests": has_super_admin_permission(admin, "lgpd:manage"),
+                "exportSummary": has_super_admin_permission(admin, "lgpd:export"),
+            },
             "isolation": {
                 "rlsScopedRuntime": True,
                 "activeTenants": tenant_count,
