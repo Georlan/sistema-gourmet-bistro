@@ -329,42 +329,27 @@ jobs:
                           today = dt.date.today()
 
                           import psycopg2 as _pg2
+                          now_utc = dt.datetime.now(dt.timezone.utc)
+                          sub_id = str(uuid.uuid4())
                           with _pg2.connect(os.environ["MIGRATION_DATABASE_URL"]) as _adm:
                               with _adm.cursor() as _cur:
                                   _cur.execute(
                                       "INSERT INTO restaurantes (id, nome, slug, plano) VALUES (%s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
                                       (tenant_id, f"QA Audit {tenant_id}", f"qa-audit-{tenant_id}", "essential"),
                                   )
+                                  _cur.execute(
+                                      """INSERT INTO saas_subscriptions
+                                         (id, restaurante_id, billing_cycle, provider, payment_method_type, status, current_period_start, current_period_end, created_at, updated_at)
+                                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                      (sub_id, tenant_id, "monthly", "asaas", "pix", "active", now_utc, now_utc + dt.timedelta(days=30), now_utc, now_utc),
+                                  )
+                                  _cur.execute(
+                                      """INSERT INTO direct_pix_fee_invoices
+                                         (id, restaurante_id, period, fees, subscription_amount, gross_amount, status, provider, provider_status, external_reference, due_at, payment_attempt, created_at)
+                                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                      (invoice_id, tenant_id, today.strftime("%Y-%m"), Decimal("0.00"), Decimal("19.90"), Decimal("19.90"), "open", "asaas", "PENDING", ext_ref, now_utc + dt.timedelta(days=1), 0, now_utc),
+                                  )
                               _adm.commit()
-
-                          with SessionLocal() as db, tenant_session_scope(db, tenant_id):
-                              sub = SaaSSubscription(
-                                  id=str(uuid.uuid4()),
-                                  restaurante_id=tenant_id,
-                                  billing_cycle="monthly",
-                                  provider="asaas",
-                                  payment_method_type="pix",
-                                  status="active",
-                                  current_period_start=dt.datetime.now(dt.timezone.utc),
-                                  current_period_end=dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=30),
-                              )
-                              db.add(sub)
-                              db.flush()
-                              inv = DirectPixFeeInvoice(
-                                  id=invoice_id,
-                                  restaurante_id=tenant_id,
-                                  period=today.strftime("%Y-%m"),
-                                  fees=Decimal("0.00"),
-                                  subscription_amount=Decimal("19.90"),
-                                  gross_amount=Decimal("19.90"),
-                                  status="open",
-                                  provider="asaas",
-                                  provider_status="PENDING",
-                                  external_reference=ext_ref,
-                                  due_at=dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1),
-                              )
-                              db.add(inv)
-                              db.commit()
 
                           customer = service.ensure_customer(
                               tenant_id=tenant_id,
