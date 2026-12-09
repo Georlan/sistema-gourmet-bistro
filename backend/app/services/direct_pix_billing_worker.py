@@ -27,20 +27,22 @@ def maintain_tenant(db, tenant, *, now=None):
     if config is None:
         remind_subscription(db, tenant, sub, now)
         return
-    local_now = now.astimezone(ZoneInfo('America/Sao_Paulo'))
+    local_now = now.astimezone(ZoneInfo('America/Fortaleza'))
     first = db.query(func.min(DirectPixReceipt.confirmed_at)).join(
         OnlinePaymentIntent, OnlinePaymentIntent.id == DirectPixReceipt.intent_id).filter(
         DirectPixReceipt.restaurante_id == tenant, DirectPixReceipt.invoice_id.is_(None),
         OnlinePaymentIntent.restaurante_id == tenant,
         or_(OnlinePaymentIntent.fee_settlement.is_(None), OnlinePaymentIntent.fee_settlement != 'test')).scalar()
     latest = db.query(func.max(DirectPixFeeInvoice.period)).filter(DirectPixFeeInvoice.restaurante_id == tenant).scalar()
+    if str(sub.status or '').strip().lower() == 'canceled' and first is None:
+        return
     if first:
-        start = utc(first).astimezone(ZoneInfo('America/Sao_Paulo')).replace(day=1)
+        start = utc(first).astimezone(ZoneInfo('America/Fortaleza')).replace(day=1)
     elif latest:
-        start = dt.datetime.strptime(latest, '%Y-%m').replace(tzinfo=ZoneInfo('America/Sao_Paulo'))
+        start = dt.datetime.strptime(latest, '%Y-%m').replace(tzinfo=ZoneInfo('America/Fortaleza'))
         start = (start.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
     else:
-        start = utc(sub.trial_started_at).astimezone(ZoneInfo('America/Sao_Paulo')).replace(day=1)
+        start = utc(sub.trial_started_at).astimezone(ZoneInfo('America/Fortaleza')).replace(day=1)
     end = local_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     start = start.replace(hour=0, minute=0, second=0, microsecond=0)
     count = 0
@@ -138,6 +140,8 @@ def reconcile_tenant_invoices(db, tenant, *, now):
                 tenant_id=tenant,
                 summary="Conciliação Asaas adiada por falha ao consultar fatura.",
                 details={"invoice_id": invoice_id, "error": str(exc)[:180]},
+                cooldown_seconds=300.0,
+                dedup_key=str(invoice_id),
             )
         # Rotate through unresolved invoices even if a gateway request fails.
         invoice = db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tenant, id=invoice_id).with_for_update().one_or_none()
@@ -160,8 +164,19 @@ def sweep():
                 with tenant_session_scope(db, tenant):
                     maintain_tenant(db, tenant)
                     db.commit()
-        except Exception:
+        except Exception as exc:
             logger.exception('Billing maintenance failed tenant=%s', tenant)
+            from .sanitized_ops_notifier import notify_ops_channels
+
+            notify_ops_channels(
+                event_type="SAAS_BILLING_WORKER_UNAVAILABLE",
+                severity="error",
+                tenant_id=tenant,
+                summary="Worker financeiro falhou durante manutenção de faturamento.",
+                details={"stage": "maintain_tenant", "error": str(exc)[:180]},
+                cooldown_seconds=300.0,
+                dedup_key="maintain_tenant",
+            )
 
     def _configured_ids(name):
         raw = os.getenv(name, '')
@@ -185,14 +200,35 @@ def sweep():
                     if can_issue and tenant in issuance_list:
                         res = process_auto_billing_for_tenant(db, tenant, now=now, dry_run=False)
                         logger.info('SaaS auto billing tenant=%s result=%s', tenant, res.get('action'))
-        except Exception:
+        except Exception as exc:
             logger.exception('SaaS billing maintenance failed tenant=%s', tenant)
+            from .sanitized_ops_notifier import notify_ops_channels
+
+            notify_ops_channels(
+                event_type="SAAS_BILLING_WORKER_UNAVAILABLE",
+                severity="error",
+                tenant_id=tenant,
+                summary="Worker financeiro SaaS falhou durante conciliação/emissão.",
+                details={"stage": "saas_billing_maintenance", "error": str(exc)[:180]},
+                cooldown_seconds=300.0,
+                dedup_key="saas_billing_maintenance",
+            )
 
 
 async def run_worker():
     while True:
         try:
             await asyncio.to_thread(sweep)
-        except Exception:
+        except Exception as exc:
             logger.exception('Billing maintenance allowlist failed')
+            from .sanitized_ops_notifier import notify_ops_channels
+
+            notify_ops_channels(
+                event_type="SAAS_BILLING_WORKER_UNAVAILABLE",
+                severity="error",
+                summary="Loop principal do worker financeiro indisponível.",
+                details={"stage": "run_worker", "error": str(exc)[:180]},
+                cooldown_seconds=300.0,
+                dedup_key="run_worker",
+            )
         await asyncio.sleep(3600)

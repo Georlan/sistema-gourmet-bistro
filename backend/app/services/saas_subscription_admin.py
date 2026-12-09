@@ -608,6 +608,8 @@ def preview_or_apply_subscription_config(
         next_due_at = trial_ends_at
 
     billing_due_day = payload.get("billing_due_day")
+    if billing_due_day is None and payload.get("next_due_date") and next_due_at is not None:
+        billing_due_day = next_due_at.astimezone(FORTALEZA_TZ).day
     if billing_due_day is None and sub is not None:
         billing_due_day = getattr(sub, "billing_due_day", None)
     if billing_due_day is None and next_due_at is not None:
@@ -1252,6 +1254,8 @@ def transition_subscription_lifecycle(
                     if exc.status_code not in {404, 410}:
                         raise HTTPException(502, f"Falha ao cancelar recorrência no Mercado Pago: {exc}") from exc
         sub.status = "canceled"
+        from .signup_notifications import cancel_pending_subscription_reminders
+        cancel_pending_subscription_reminders(db, restaurant_id)
 
     sub.updated_at = now
     db.flush()

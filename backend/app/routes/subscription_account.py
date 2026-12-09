@@ -313,53 +313,58 @@ def apply_accepted_plan_change(
 
 @router.post('/cancel')
 def cancel_subscription(user=Depends(administrator), db=Depends(get_db)):
-    sub = (
-        db.query(SaaSSubscription)
-        .filter(SaaSSubscription.restaurante_id == user.restaurante_id)
-        .with_for_update()
-        .one_or_none()
-    )
-    if sub is None:
-        raise HTTPException(404, 'Assinatura não encontrada.')
-    if not is_trial_eligible_payment_method(sub.payment_method_type) and str(sub.payment_method_type or '').lower() not in {'boleto', 'hosted_invoice'}:
-        raise HTTPException(409, 'Esta contratação não possui um meio cancelável pelo autoatendimento.')
+    from ..services.saas_asaas_billing import _tenant_charge_lock
+    from ..services.signup_notifications import cancel_pending_subscription_reminders
 
-    if sub.status != 'canceled':
-        recurring = is_recurring_trial_payment_method(sub.payment_method_type)
-        provider_name = str(sub.provider or 'mercado_pago').strip().lower()
-        if provider_name == 'asaas':
-            if sub.provider_subscription_id:
-                try:
-                    default_saas_asaas_service.cancel_subscription(sub.provider_subscription_id)
-                except SaasAsaasError as exc:
-                    raise HTTPException(502, 'Não foi possível confirmar o cancelamento no Asaas. Tente novamente.') from exc
-        elif recurring:
-            if not sub.provider_subscription_id:
-                raise HTTPException(409, 'Assinatura sem vínculo com o provedor.')
-            try:
-                result = default_saas_mp_service.cancel_preapproval(sub.provider_subscription_id)
-            except SaasMercadoPagoError as exc:
-                raise HTTPException(502, 'Não foi possível confirmar o cancelamento. Tente novamente.') from exc
-            if result.get('status') not in {'cancelled', 'canceled'}:
-                raise HTTPException(502, 'O provedor ainda não confirmou o cancelamento.')
-
-        previous = sub.status
-        sub.status = 'canceled'
-        db.add(
-            SuperAdminAuditLog(
-                restaurante_id=user.restaurante_id,
-                actor=f'usuario:{user.id}',
-                action='SUBSCRIPTION_CANCEL',
-                reason='Cancelamento solicitado pelo administrador do restaurante',
-                before_data={'status': previous, 'payment_method_type': sub.payment_method_type},
-                after_data={
-                    'status': 'canceled',
-                    'payment_method_type': sub.payment_method_type,
-                    'provider_authorization_canceled': recurring,
-                },
-            )
+    with _tenant_charge_lock(user.restaurante_id):
+        sub = (
+            db.query(SaaSSubscription)
+            .filter(SaaSSubscription.restaurante_id == user.restaurante_id)
+            .with_for_update()
+            .one_or_none()
         )
-        db.commit()
+        if sub is None:
+            raise HTTPException(404, 'Assinatura não encontrada.')
+        if not is_trial_eligible_payment_method(sub.payment_method_type) and str(sub.payment_method_type or '').lower() not in {'boleto', 'hosted_invoice'}:
+            raise HTTPException(409, 'Esta contratação não possui um meio cancelável pelo autoatendimento.')
+
+        if sub.status != 'canceled':
+            recurring = is_recurring_trial_payment_method(sub.payment_method_type)
+            provider_name = str(sub.provider or 'mercado_pago').strip().lower()
+            if provider_name == 'asaas':
+                if sub.provider_subscription_id:
+                    try:
+                        default_saas_asaas_service.cancel_subscription(sub.provider_subscription_id)
+                    except SaasAsaasError as exc:
+                        raise HTTPException(502, 'Não foi possível confirmar o cancelamento no Asaas. Tente novamente.') from exc
+            elif recurring:
+                if not sub.provider_subscription_id:
+                    raise HTTPException(409, 'Assinatura sem vínculo com o provedor.')
+                try:
+                    result = default_saas_mp_service.cancel_preapproval(sub.provider_subscription_id)
+                except SaasMercadoPagoError as exc:
+                    raise HTTPException(502, 'Não foi possível confirmar o cancelamento. Tente novamente.') from exc
+                if result.get('status') not in {'cancelled', 'canceled'}:
+                    raise HTTPException(502, 'O provedor ainda não confirmou o cancelamento.')
+
+            previous = sub.status
+            sub.status = 'canceled'
+            cancel_pending_subscription_reminders(db, user.restaurante_id)
+            db.add(
+                SuperAdminAuditLog(
+                    restaurante_id=user.restaurante_id,
+                    actor=f'usuario:{user.id}',
+                    action='SUBSCRIPTION_CANCEL',
+                    reason='Cancelamento solicitado pelo administrador do restaurante',
+                    before_data={'status': previous, 'payment_method_type': sub.payment_method_type},
+                    after_data={
+                        'status': 'canceled',
+                        'payment_method_type': sub.payment_method_type,
+                        'provider_authorization_canceled': recurring,
+                    },
+                )
+            )
+            db.commit()
 
     is_pix = str(sub.payment_method_type or '').strip().lower() == 'pix'
     return {

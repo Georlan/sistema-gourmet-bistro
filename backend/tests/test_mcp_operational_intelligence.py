@@ -95,13 +95,13 @@ def _rpc(client: TestClient, method: str, token: str = "tok-founder", **params):
     )
 
 
-def _setup_rich_db(tmp_path):
+def _setup_rich_db(tmp_path, *, now: datetime | None = None):
     db_file = tmp_path / "mcp_v2_ops.db"
     local_engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
     Base.metadata.create_all(bind=local_engine)
     ContractEvidenceBase.metadata.create_all(bind=local_engine)
     LocalSession = sessionmaker(bind=local_engine, autocommit=False, autoflush=False)
-    ref_now = datetime(2026, 12, 7, 14, 0, tzinfo=UTC)
+    ref_now = (now.astimezone(UTC) if now is not None else datetime.now(UTC)).replace(microsecond=0)
 
     db = LocalSession()
     try:
@@ -762,4 +762,23 @@ def test_operational_intelligence_rpc_veracity_and_rbac(tmp_path, monkeypatch):
             assert DEPLOY_NOT_RESTAURANT_HOMOLOGATION in codes
     finally:
         clear_mcp_cache()
+        local_engine.dispose()
+
+
+def test_payment_diagnostics_source_divergence_window_cutoff(tmp_path):
+    """Ensure source_divergence is detected inside window_minutes and excluded once outside cutoff."""
+    fixed_now = datetime(2026, 12, 7, 14, 0, tzinfo=UTC)
+    local_engine, LocalSession, ref_now = _setup_rich_db(tmp_path, now=fixed_now)
+    db = LocalSession()
+    try:
+        within = get_payment_diagnostics(db, 301, window_minutes=1440, now=ref_now)
+        assert within["exists"] is True
+        assert len(within["divergences"]) == 1
+        assert within["divergences"][0]["type"] == "intent_approved_order_not_updated"
+
+        outside = get_payment_diagnostics(db, 301, window_minutes=1440, now=ref_now + timedelta(hours=25))
+        assert outside["exists"] is True
+        assert outside["divergences"] == []
+    finally:
+        db.close()
         local_engine.dispose()

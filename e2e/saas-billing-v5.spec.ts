@@ -3,6 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
+async function openFinanceiroTab(page: import('@playwright/test').Page) {
+  const isMobile = (page.viewportSize()?.width ?? 1366) < 768;
+  if (isMobile) {
+    const menuBtn = page.getByRole('button', { name: /Abrir menu lateral/i });
+    await expect(menuBtn).toBeVisible();
+    await menuBtn.click();
+  }
+  await page.getByRole('button', { name: /^Financeiro$/i }).first().click();
+}
+
 function evidencePath(testInfo: TestInfo, name: string) {
   const customDir = process.env.BILLING_V5_EVIDENCE_DIR;
   if (customDir) {
@@ -273,7 +283,7 @@ test('Super Admin exibe painel Asaas com assinaturas, bruto/taxa/líquido e webh
   });
 
   await page.goto('/super-admin');
-  await page.getByRole('button', { name: /Financeiro KÔMA Recebimentos e custos/ }).click();
+  await openFinanceiroTab(page);
   const billingPanel = page.getByTestId('super-admin-billing-v5');
   await expect(billingPanel).toBeVisible();
   await expect(billingPanel).toContainText('Restaurante Founder Sintético');
@@ -446,7 +456,7 @@ test('Super Admin abre gerenciador completo de assinatura, pré-visualiza, aplic
   });
 
   await page.goto('/super-admin');
-  await page.getByRole('button', { name: /Financeiro KÔMA Recebimentos e custos/ }).click();
+  await openFinanceiroTab(page);
   const panel = page.getByTestId('super-admin-billing-v5');
   await expect(panel).toBeVisible();
 
@@ -469,6 +479,7 @@ test('Super Admin abre gerenciador completo de assinatura, pré-visualiza, aplic
 
   await modal.getByLabel(/Motivo auditável/).fill('Cancelar cobrança aberta');
   await modal.getByRole('button', { name: 'Cancelar não paga' }).click();
+  await modal.getByRole('button', { name: 'Confirmar ação' }).click();
   await expect(modal).toContainText('cancelada e removida no Asaas');
 });
 
@@ -693,7 +704,7 @@ test('Super Admin controla bloqueio por ID e confirma pagamento por fora no gere
   });
 
   await page.goto('/super-admin');
-  await page.getByRole('button', { name: /Financeiro KÔMA Recebimentos e custos/ }).click();
+  await openFinanceiroTab(page);
   const panel = page.getByTestId('super-admin-billing-v5');
   await expect(panel).toContainText('Somente aviso (sem bloqueio)');
 
