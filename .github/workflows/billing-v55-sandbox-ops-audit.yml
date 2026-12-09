@@ -66,6 +66,9 @@ jobs:
                       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'koma_v55_runner') THEN
                           CREATE ROLE koma_v55_runner LOGIN PASSWORD 'disposable-runtime';
                       END IF;
+                      IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'koma_app') THEN
+                          GRANT koma_app TO koma_v55_runner;
+                      END IF;
                   END $$;
                   GRANT USAGE ON SCHEMA public TO koma_v55_runner;
                   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO koma_v55_runner;
