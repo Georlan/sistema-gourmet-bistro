@@ -108,7 +108,7 @@ jobs:
           sys.path.insert(0, str(pathlib.Path.cwd()))
 
           from sqlalchemy import text
-          from app.database import SessionLocal
+          from app.database import SessionLocal, tenant_session_scope
           from app.models import DirectPixFeeInvoice, Restaurante
           from app.saas_billing_models import SaaSSubscription
           from app.super_admin_finance_models import SaaSBillingWebhookEvent
@@ -329,6 +329,7 @@ jobs:
                           today = dt.date.today()
 
                           with SessionLocal() as db:
+                              db.execute(text("SELECT set_config('app.is_super_admin', 'true', true)"))
                               db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})
                               if not db.query(Restaurante).filter_by(id=tenant_id).first():
                                   db.add(Restaurante(id=tenant_id, nome=f"QA Audit {tenant_id}", slug=f"qa-audit-{tenant_id}", plano="essential"))
@@ -378,8 +379,7 @@ jobs:
                               billing_type="PIX",
                           )
                           pid = str(payment["id"])
-                          with SessionLocal() as db:
-                              db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})
+                          with SessionLocal() as db, tenant_session_scope(db, tenant_id):
                               inv = db.query(DirectPixFeeInvoice).filter_by(id=invoice_id).one()
                               inv.provider_payment_id = pid
                               inv.provider_customer_id = customer.customer_id
@@ -397,8 +397,7 @@ jobs:
                           )
 
                           # Check invoice is still open during mismatch window
-                          with SessionLocal() as db:
-                              db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})
+                          with SessionLocal() as db, tenant_session_scope(db, tenant_id):
                               inv = db.query(DirectPixFeeInvoice).filter_by(id=invoice_id).one()
                               status_during_mismatch = inv.status
 
@@ -433,8 +432,7 @@ jobs:
                               token=token_b,
                           )
 
-                          with SessionLocal() as db:
-                              db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})
+                          with SessionLocal() as db, tenant_session_scope(db, tenant_id):
                               rec1 = reconcile_asaas_invoice_status(db, restaurant_id=tenant_id, invoice_id=invoice_id, refresh_settled=True)
                               db.commit()
                               rec2 = reconcile_asaas_invoice_status(db, restaurant_id=tenant_id, invoice_id=invoice_id, refresh_settled=True)
@@ -468,8 +466,7 @@ jobs:
 
                           time.sleep(4)
                           post_fail_payment = sanitize_payment(service.get_payment(pid))
-                          with SessionLocal() as db:
-                              db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})
+                          with SessionLocal() as db, tenant_session_scope(db, tenant_id):
                               rec_after_fail = reconcile_asaas_invoice_status(db, restaurant_id=tenant_id, invoice_id=invoice_id, refresh_settled=True)
                               db.commit()
                               inv = db.query(DirectPixFeeInvoice).filter_by(id=invoice_id).one()
