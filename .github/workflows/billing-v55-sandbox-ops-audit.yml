@@ -160,6 +160,10 @@ jobs:
               "refund_fail_05_10": {},
           }
 
+          token_a = secrets.token_urlsafe(32)
+          token_b = secrets.token_urlsafe(32)
+          os.environ["KOMA_SAAS_ASAAS_WEBHOOK_TOKEN"] = token_b
+
           service = SaasAsaasService()
           assert service.base_url == ASAAS_SANDBOX_BASE_URL and service.asaas_env == "sandbox"
 
@@ -213,9 +217,6 @@ jobs:
                   break
 
           # --- PART B & C: Token rotation window + 05.10 refund/fail ---
-          token_a = secrets.token_urlsafe(32)
-          token_b = secrets.token_urlsafe(32)
-          os.environ["KOMA_SAAS_ASAAS_WEBHOOK_TOKEN"] = token_b
 
           origin = "http://127.0.0.1:8966"
           app_code = """
