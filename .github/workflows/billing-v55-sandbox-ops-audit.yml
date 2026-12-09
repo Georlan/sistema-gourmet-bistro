@@ -99,6 +99,7 @@ jobs:
           import subprocess
           import sys
           import tempfile
+          import textwrap
           import time
           import traceback
           import urllib.error
@@ -221,13 +222,13 @@ jobs:
               # --- PART B & C: Token rotation window + 05.10 refund/fail ---
 
               origin = "http://127.0.0.1:8966"
-              app_code = """
+              app_code = textwrap.dedent("""
               from fastapi import FastAPI
               from app.routes.saas_asaas_webhook import webhook_router
 
               app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False)
               app.include_router(webhook_router)
-              """
+              """)
 
               class NoRedirect(urllib.request.HTTPRedirectHandler):
                   def redirect_request(self, *args, **kwargs):
