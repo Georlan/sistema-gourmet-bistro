@@ -153,3 +153,37 @@ def test_ai_agent_cannot_reach_any_administrative_mutation_including_legacy_alia
             assert response.status_code == denied, (method, template, response.status_code, response.text)
             attempted.append((method, template))
     assert len(attempted) > 50
+
+
+def test_ai_agent_cannot_write_lgpd_even_with_valid_payloads(legacy_env, monkeypatch):
+    from app.routes import super_admin_lgpd
+
+    client, sessions = legacy_env
+    monkeypatch.setattr(super_admin_lgpd, "SessionLocal", sessions)
+    monkeypatch.setattr(super_admin_lgpd, "_discover_restaurant_ids", lambda _db: [TENANT])
+    monkeypatch.setattr(super_admin_lgpd, "_list_acceptances", lambda _db, _limit: [])
+    url = "/api/super-admin/lgpd"
+    payload = {
+        "tenant_id": TENANT, "request_type": "access", "subject_type": "owner",
+        "reason": "Solicitação sintética de autorização",
+    }
+    founder = headers_for(sessions, "founder")
+    created = client.post(f"{url}/requests", json=payload, headers=founder)
+    assert created.status_code == 201, created.text
+    req_id = created.json()["id"]
+
+    # Existing explicit scope allowlists cannot widen the role.
+    agent = headers_for(sessions, "ai_agent", scopes=["lgpd:read", "lgpd:manage", "lgpd:export"])
+    overview = client.get(f"{url}/overview", headers=agent)
+    assert overview.status_code == 200, overview.text
+    assert client.post(f"{url}/requests", json=payload, headers=agent).status_code == 403
+    status_url = f"{url}/requests/{req_id}"
+    status_payload = {"status": "in_review", "note": "Nota sintética"}
+    assert client.patch(status_url, json=status_payload, headers=agent).status_code == 403
+    assert client.get(f"{url}/export/{TENANT}", headers=agent).status_code == 403
+    with sessions() as db:
+        entries = db.query(SuperAdminAuditLog).filter_by(restaurante_id=TENANT).all()
+        assert [(entry.id, entry.action) for entry in entries] == [(req_id, "lgpd_subject_request")]
+    updated = client.patch(status_url, json=status_payload, headers=headers_for(sessions, "support"))
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["status"] == "in_review"
