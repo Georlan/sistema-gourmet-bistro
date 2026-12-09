@@ -446,21 +446,13 @@ def cancel_pending_subscription_reminders(db, tenant_id: int, *, reason: str = "
         | SignupNotification.id.like(billing_overdue_pattern)
     )
     if db.get_bind().dialect.name == "postgresql":
-        try:
-            with db.begin_nested():
-                updated = (
-                    db.query(SignupNotification)
-                    .filter(filter_expr, SignupNotification.status == "pending")
-                    .update(update_values, synchronize_session=False)
-                )
-            return int(updated or 0)
-        except Exception as exc:
-            logger.warning(
-                "Could not cancel pending subscription reminders for tenant %s: %s",
-                tenant_id,
-                type(exc).__name__,
-            )
-            return 0
+        from sqlalchemy import text
+
+        row = db.execute(
+            text("SELECT koma_internal.cancel_pending_subscription_reminders(:tenant_id, :reason)"),
+            {"tenant_id": tid, "reason": reason[:120]},
+        ).scalar()
+        return int(row or 0)
 
     from sqlalchemy import inspect as sa_inspect
 

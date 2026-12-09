@@ -803,3 +803,57 @@ def test_0310_cancellation_matrix_all_9_scenarios(monkeypatch):
         assert sub.status == "canceled"
     finally:
         db.close()
+
+
+def test_cancel_pending_subscription_reminders_runs_under_restricted_postgres_role():
+    """Garante que cancel_pending_subscription_reminders funciona sob a role restrita koma_app no PostgreSQL."""
+    import os
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import sessionmaker
+    from app.services.signup_notifications import cancel_pending_subscription_reminders
+
+    runtime_url = (
+        os.getenv("KOMA_SAAS_PG_RUNTIME_TEST_URL")
+        or os.getenv("KOMA_IFOOD_PG_RUNTIME_TEST_URL")
+        or ""
+    ).strip()
+    admin_url = (
+        os.getenv("KOMA_SAAS_PG_TEST_URL")
+        or os.getenv("KOMA_IFOOD_PG_TEST_URL")
+        or ""
+    ).strip()
+    if not runtime_url.startswith("postgresql"):
+        pytest.skip("Configure KOMA_SAAS_PG_RUNTIME_TEST_URL/KOMA_IFOOD_PG_RUNTIME_TEST_URL para validar koma_app.")
+
+    engine = create_engine(runtime_url)
+    RuntimeSession = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+    tid = 9799
+    nid_contract = f"contract-offer-{tid}:contract-reminder-24h"
+    nid_billing = f"tenant-{tid}:invoice-inv1:billing-due_soon:2026-12"
+    with RuntimeSession() as db:
+        db.execute(
+            text(
+                """
+                INSERT INTO public.signup_notifications (id, status, payload_encrypted, attempts, next_attempt_at, expires_at)
+                VALUES (:id1, 'pending', 'enc1', 0, NOW(), NOW() + INTERVAL '7 days'),
+                       (:id2, 'pending', 'enc2', 0, NOW(), NOW() + INTERVAL '7 days')
+                """
+            ),
+            {"id1": nid_contract, "id2": nid_billing},
+        )
+        db.commit()
+
+        canceled = cancel_pending_subscription_reminders(db, tid, reason="pg_runtime_role_test")
+        db.commit()
+        assert canceled >= 2
+
+    if admin_url.startswith("postgresql"):
+        admin_engine = create_engine(admin_url)
+        with admin_engine.connect() as conn:
+            rows = conn.execute(
+                text("SELECT id, status FROM public.signup_notifications WHERE id IN (:id1, :id2)"),
+                {"id1": nid_contract, "id2": nid_billing},
+            ).fetchall()
+            assert {r[0]: r[1] for r in rows} == {nid_contract: "canceled", nid_billing: "canceled"}
+        admin_engine.dispose()
+    engine.dispose()
