@@ -167,122 +167,154 @@ jobs:
           service = SaasAsaasService()
           assert service.base_url == ASAAS_SANDBOX_BASE_URL and service.asaas_env == "sandbox"
 
-          # --- PART A: Read historical Sandbox records ---
-          target_payments = {
-              "23917076": "pay_0_a7cwxmsscd2m0z",
-              "23918140": "pay_0_2zz5cr4kq1ksj0",
-              "23917076_renewal": "pay_0_3tkcsth8keqwvs",
-          }
-          for label, pid in target_payments.items():
-              try:
-                  p = service.get_payment(pid)
-                  entry = sanitize_payment(p)
+          try:
+              # --- PART A: Read historical Sandbox records ---
+              target_payments = {
+                  "23917076": "pay_0_a7cwxmsscd2m0z",
+                  "23918140": "pay_0_2zz5cr4kq1ksj0",
+                  "23917076_renewal": "pay_0_3tkcsth8keqwvs",
+              }
+              for label, pid in target_payments.items():
                   try:
-                      r_resp = service._request("GET", f"/payments/{pid}/refunds")
-                      entry["refunds_endpoint"] = r_resp.get("data") if isinstance(r_resp, dict) else r_resp
-                  except SaasAsaasError as exc:
-                      entry["refunds_endpoint_error"] = f"HTTP {exc.status_code}"
-                  report["audit_records"][label] = entry
-              except SaasAsaasError as exc:
-                  report["audit_records"][label] = {"error": f"HTTP {exc.status_code}"}
-
-          tracked_ids = set(target_payments.values())
-          for offset in range(0, 500, 100):
-              page = service._request("GET", "/financialTransactions", params={"offset": offset, "limit": 100})
-              for row in page.get("data", []):
-                  if row.get("paymentId") in tracked_ids:
-                      report["financial_transactions"].append({
-                          "id": row.get("id"),
-                          "type": row.get("type"),
-                          "value": row.get("value"),
-                          "balance": row.get("balance"),
-                          "date": row.get("date"),
-                          "paymentId": row.get("paymentId"),
-                          "description": row.get("description"),
-                      })
-              if not page.get("hasMore"):
-                  break
-
-          for offset in range(0, 300, 100):
-              page = service._request("GET", "/webhooks", params={"offset": offset, "limit": 100})
-              for row in page.get("data", []):
-                  report["webhooks_summary"].append({
-                      "id": row.get("id"),
-                      "name": row.get("name"),
-                      "enabled": row.get("enabled"),
-                      "interrupted": row.get("interrupted"),
-                      "events": row.get("events"),
-                  })
-              if not page.get("hasMore"):
-                  break
-
-          # --- PART B & C: Token rotation window + 05.10 refund/fail ---
-
-          origin = "http://127.0.0.1:8966"
-          app_code = """
-          from fastapi import FastAPI
-          from app.routes.saas_asaas_webhook import webhook_router
-
-          app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False)
-          app.include_router(webhook_router)
-          """
-
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self, *args, **kwargs):
-                  return None
-
-          http_client = urllib.request.build_opener(NoRedirect)
-
-          def http_post(url: str, payload: bytes, token: str | None = None) -> tuple[int, str]:
-              headers = {"Content-Type": "application/json"}
-              if token:
-                  headers["asaas-access-token"] = token
-              req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
-              try:
-                  with http_client.open(req, timeout=8) as r:
-                      return r.status, r.read().decode("utf-8", errors="ignore")[:300]
-              except urllib.error.HTTPError as e:
-                  return e.code, e.read().decode("utf-8", errors="ignore")[:300]
-              except (OSError, urllib.error.URLError) as e:
-                  return 0, str(type(e).__name__)
-
-          @contextlib.contextmanager
-          def managed_proc(args, **kwargs):
-              with subprocess.Popen(args, **kwargs) as proc:
-                  try:
-                      yield proc
-                  finally:
-                      proc.terminate()
+                      p = service.get_payment(pid)
+                      entry = sanitize_payment(p)
                       try:
-                          proc.wait(timeout=5)
-                      except subprocess.TimeoutExpired:
-                          proc.kill()
+                          r_resp = service._request("GET", f"/payments/{pid}/refunds")
+                          entry["refunds_endpoint"] = r_resp.get("data") if isinstance(r_resp, dict) else r_resp
+                      except SaasAsaasError as exc:
+                          entry["refunds_endpoint_error"] = f"HTTP {exc.status_code}"
+                      report["audit_records"][label] = entry
+                  except SaasAsaasError as exc:
+                      report["audit_records"][label] = {"error": f"HTTP {exc.status_code}"}
 
-          with tempfile.TemporaryDirectory() as root:
-              scratch = pathlib.Path(root)
-              scratch.joinpath("qa_cb.py").write_text(app_code)
-              env = os.environ.copy()
-              env["PYTHONPATH"] = str(scratch) + ":" + str(pathlib.Path.cwd())
-              uvicorn_cmd = [sys.executable, "-m", "uvicorn", "qa_cb:app", "--host", "127.0.0.1", "--port", "8966", "--no-access-log"]
+              tracked_ids = set(target_payments.values())
+              for offset in range(0, 500, 100):
+                  page = service._request("GET", "/financialTransactions", params={"offset": offset, "limit": 100})
+                  for row in page.get("data", []):
+                      if row.get("paymentId") in tracked_ids:
+                          report["financial_transactions"].append({
+                              "id": row.get("id"),
+                              "type": row.get("type"),
+                              "value": row.get("value"),
+                              "balance": row.get("balance"),
+                              "date": row.get("date"),
+                              "paymentId": row.get("paymentId"),
+                              "description": row.get("description"),
+                          })
+                  if not page.get("hasMore"):
+                      break
 
-              with managed_proc(uvicorn_cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
-                  for _ in range(20):
-                      code, _ = http_post(origin + SAAS_ASAAS_WEBHOOK_PATH, b"{}")
-                      if code == 401:
-                          break
-                      time.sleep(1)
-                  else:
-                      raise SystemExit("Local callback server failed to start.")
+              for offset in range(0, 300, 100):
+                  page = service._request("GET", "/webhooks", params={"offset": offset, "limit": 100})
+                  for row in page.get("data", []):
+                      report["webhooks_summary"].append({
+                          "id": row.get("id"),
+                          "name": row.get("name"),
+                          "enabled": row.get("enabled"),
+                          "interrupted": row.get("interrupted"),
+                          "events": row.get("events"),
+                      })
+                  if not page.get("hasMore"):
+                      break
 
-                  providers = [
-                      ("cloudflared-http2", [os.environ["RUNNER_TEMP"] + "/cloudflared", "--no-autoupdate", "tunnel", "--protocol", "http2", "--edge-ip-version", "4", "--url", origin]),
-                      ("cloudflared-quic", [os.environ["RUNNER_TEMP"] + "/cloudflared", "--no-autoupdate", "tunnel", "--edge-ip-version", "4", "--url", origin]),
-                  ]
-                  public_url = None
-                  for label, tunnel_cmd in providers:
-                      tunnel_log = scratch.joinpath(f"tunnel-{label}.log")
-                      public_origin = None
-                      with tunnel_log.open("w+") as log, managed_proc(tunnel_cmd, env={"PATH": os.environ["PATH"], "HOME": root}, stdout=log, stderr=log) as tunnel:
+              # --- PART B & C: Token rotation window + 05.10 refund/fail ---
+
+              origin = "http://127.0.0.1:8966"
+              app_code = """
+              from fastapi import FastAPI
+              from app.routes.saas_asaas_webhook import webhook_router
+
+              app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False)
+              app.include_router(webhook_router)
+              """
+
+              class NoRedirect(urllib.request.HTTPRedirectHandler):
+                  def redirect_request(self, *args, **kwargs):
+                      return None
+
+              http_client = urllib.request.build_opener(NoRedirect)
+
+              def http_post(url: str, payload: bytes, token: str | None = None) -> tuple[int, str]:
+                  headers = {"Content-Type": "application/json"}
+                  if token:
+                      headers["asaas-access-token"] = token
+                  req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+                  try:
+                      with http_client.open(req, timeout=8) as r:
+                          return r.status, r.read().decode("utf-8", errors="ignore")[:300]
+                  except urllib.error.HTTPError as e:
+                      return e.code, e.read().decode("utf-8", errors="ignore")[:300]
+                  except (OSError, urllib.error.URLError) as e:
+                      return 0, str(type(e).__name__)
+
+              @contextlib.contextmanager
+              def managed_proc(args, **kwargs):
+                  with subprocess.Popen(args, **kwargs) as proc:
+                      try:
+                          yield proc
+                      finally:
+                          proc.terminate()
+                          try:
+                              proc.wait(timeout=5)
+                          except subprocess.TimeoutExpired:
+                              proc.kill()
+
+              with tempfile.TemporaryDirectory() as root:
+                  scratch = pathlib.Path(root)
+                  scratch.joinpath("qa_cb.py").write_text(app_code)
+                  env = os.environ.copy()
+                  env["PYTHONPATH"] = str(scratch) + ":" + str(pathlib.Path.cwd())
+                  uvicorn_cmd = [sys.executable, "-m", "uvicorn", "qa_cb:app", "--host", "127.0.0.1", "--port", "8966", "--no-access-log"]
+
+                  with managed_proc(uvicorn_cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+                      for _ in range(20):
+                          code, _ = http_post(origin + SAAS_ASAAS_WEBHOOK_PATH, b"{}")
+                          if code == 401:
+                              break
+                          time.sleep(1)
+                      else:
+                          raise SystemExit("Local callback server failed to start.")
+
+                      providers = [
+                          ("cloudflared-http2", [os.environ["RUNNER_TEMP"] + "/cloudflared", "--no-autoupdate", "tunnel", "--protocol", "http2", "--edge-ip-version", "4", "--url", origin]),
+                          ("cloudflared-quic", [os.environ["RUNNER_TEMP"] + "/cloudflared", "--no-autoupdate", "tunnel", "--edge-ip-version", "4", "--url", origin]),
+                      ]
+                      public_url = None
+                      for label, tunnel_cmd in providers:
+                          tunnel_log = scratch.joinpath(f"tunnel-{label}.log")
+                          public_origin = None
+                          with tunnel_log.open("w+") as log, managed_proc(tunnel_cmd, env={"PATH": os.environ["PATH"], "HOME": root}, stdout=log, stderr=log) as tunnel:
+                              deadline = time.monotonic() + 75
+                              while time.monotonic() < deadline and tunnel.poll() is None:
+                                  if public_origin is None:
+                                      m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", tunnel_log.read_text())
+                                      if m:
+                                          public_origin = m.group()
+                                          time.sleep(8)
+                                  if public_origin is not None:
+                                      subprocess.run(["sudo", "-n", "resolvectl", "flush-caches"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                      candidate = public_origin + SAAS_ASAAS_WEBHOOK_PATH
+                                      c, _ = http_post(candidate, b"{}")
+                                      if c == 401:
+                                          public_url = candidate
+                                          print(f"Tunnel ready via {label}.", flush=True)
+                                          break
+                                  time.sleep(3)
+                          if public_url:
+                              break
+
+                      if not public_url:
+                          out_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "sandbox-ops-audit-report.json"
+                          out_path.write_text(json.dumps(report, indent=2, default=str))
+                          print(json.dumps(report, indent=2, default=str))
+                          raise SystemExit("Cloudflared tunnel did not become ready.")
+
+                      # Keep the working tunnel open for the rest of the audit
+                      active_label, active_cmd = next((lbl, cmd) for lbl, cmd in providers if lbl == label)
+                      tunnel_log = scratch.joinpath("tunnel-active.log")
+                      with tunnel_log.open("w+") as log, managed_proc(active_cmd, env={"PATH": os.environ["PATH"], "HOME": root}, stdout=log, stderr=log) as tunnel:
+                          public_origin = None
+                          public_url = None
                           deadline = time.monotonic() + 75
                           while time.monotonic() < deadline and tunnel.poll() is None:
                               if public_origin is None:
@@ -296,144 +328,24 @@ jobs:
                                   c, _ = http_post(candidate, b"{}")
                                   if c == 401:
                                       public_url = candidate
-                                      print(f"Tunnel ready via {label}.", flush=True)
                                       break
                               time.sleep(3)
-                      if public_url:
-                          break
+                          if not public_url:
+                              out_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "sandbox-ops-audit-report.json"
+                              out_path.write_text(json.dumps(report, indent=2, default=str))
+                              raise SystemExit("Active tunnel did not become ready.")
 
-                  if not public_url:
-                      out_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "sandbox-ops-audit-report.json"
-                      out_path.write_text(json.dumps(report, indent=2, default=str))
-                      print(json.dumps(report, indent=2, default=str))
-                      raise SystemExit("Cloudflared tunnel did not become ready.")
-
-                  # Keep the working tunnel open for the rest of the audit
-                  active_label, active_cmd = next((lbl, cmd) for lbl, cmd in providers if lbl == label)
-                  tunnel_log = scratch.joinpath("tunnel-active.log")
-                  with tunnel_log.open("w+") as log, managed_proc(active_cmd, env={"PATH": os.environ["PATH"], "HOME": root}, stdout=log, stderr=log) as tunnel:
-                      public_origin = None
-                      public_url = None
-                      deadline = time.monotonic() + 75
-                      while time.monotonic() < deadline and tunnel.poll() is None:
-                          if public_origin is None:
-                              m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", tunnel_log.read_text())
-                              if m:
-                                  public_origin = m.group()
-                                  time.sleep(8)
-                          if public_origin is not None:
-                              subprocess.run(["sudo", "-n", "resolvectl", "flush-caches"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                              candidate = public_origin + SAAS_ASAAS_WEBHOOK_PATH
-                              c, _ = http_post(candidate, b"{}")
-                              if c == 401:
-                                  public_url = candidate
-                                  break
-                          time.sleep(3)
-                      if not public_url:
-                          out_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "sandbox-ops-audit-report.json"
-                          out_path.write_text(json.dumps(report, indent=2, default=str))
-                          raise SystemExit("Active tunnel did not become ready.")
-
-                      hook_name = f"KOMA-V55-OPS-AUDIT-{os.environ['GITHUB_RUN_ID']}"
-                      created_hook_ids = []
-                      try:
-                          hook_resp = service._request("POST", "/webhooks", json_body={
-                              "name": hook_name,
-                              "url": public_url,
-                              "email": "billing-v55-qa@example.com",
-                              "enabled": True,
-                              "interrupted": False,
-                              "apiVersion": 3,
-                              "authToken": token_a,
-                              "sendType": "SEQUENTIALLY",
-                              "events": [
-                                  "PAYMENT_CONFIRMED",
-                                  "PAYMENT_RECEIVED",
-                                  "PAYMENT_REFUNDED",
-                                  "PAYMENT_PARTIALLY_REFUNDED",
-                                  "PAYMENT_REFUND_IN_PROGRESS",
-                                  "PAYMENT_REFUND_DENIED",
-                              ],
-                          })
-                          hook_id = hook_resp["id"]
-                          created_hook_ids.append(hook_id)
-
-                          # Create synthetic tenant + invoice in disposable PG17
-                          tenant_id = 990000 + (int(os.environ["GITHUB_RUN_ID"]) % 9000)
-                          invoice_id = str(uuid.uuid4())
-                          ext_ref = f"KOMA-SAAS-INV-{tenant_id}-{invoice_id}"
-                          today = dt.date.today()
-
-                          import psycopg2 as _pg2
-                          now_utc = dt.datetime.now(dt.timezone.utc)
-                          sub_id = str(uuid.uuid4())
-                          with _pg2.connect(os.environ["MIGRATION_DATABASE_URL"]) as _adm:
-                              with _adm.cursor() as _cur:
-                                  _cur.execute(
-                                      "INSERT INTO restaurantes (id, nome, slug, plano) VALUES (%s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
-                                      (tenant_id, f"QA Audit {tenant_id}", f"qa-audit-{tenant_id}", "essential"),
-                                  )
-                                  _cur.execute(
-                                      """INSERT INTO saas_subscriptions
-                                         (id, restaurante_id, billing_cycle, provider, payment_method_type, status, current_period_start, current_period_end, created_at, updated_at)
-                                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                                      (sub_id, tenant_id, "monthly", "asaas", "pix", "active", now_utc, now_utc + dt.timedelta(days=30), now_utc, now_utc),
-                                  )
-                                  _cur.execute(
-                                      """INSERT INTO direct_pix_fee_invoices
-                                         (id, restaurante_id, period, fees, subscription_amount, gross_amount, status, provider, provider_status, external_reference, due_at, payment_attempt, created_at)
-                                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                                      (invoice_id, tenant_id, today.strftime("%Y-%m"), Decimal("0.00"), Decimal("19.90"), Decimal("19.90"), "open", "asaas", "PENDING", ext_ref, now_utc + dt.timedelta(days=1), 0, now_utc),
-                                  )
-                              _adm.commit()
-
-                          customer = service.ensure_customer(
-                              tenant_id=tenant_id,
-                              name=f"QA Audit {tenant_id}",
-                              cpf_cnpj="52998224725",
-                              email=f"qa-audit-{tenant_id}@komafood.example",
-                          )
-                          payment = service.create_payment(
-                              customer_id=customer.customer_id,
-                              value=Decimal("19.90"),
-                              due_date=today + dt.timedelta(days=1),
-                              description=f"KOMA QA Audit {os.environ['GITHUB_RUN_ID']}",
-                              external_reference=ext_ref,
-                              billing_type="PIX",
-                          )
-                          pid = str(payment["id"])
-                          with SessionLocal() as db, tenant_session_scope(db, tenant_id):
-                              inv = db.query(DirectPixFeeInvoice).filter_by(id=invoice_id).one()
-                              inv.provider_payment_id = pid
-                              inv.provider_customer_id = customer.customer_id
-                              db.commit()
-
-                          # Confirm payment in Sandbox -> triggers webhook with TOKEN_A while server expects TOKEN_B
-                          confirmed = service.confirm_sandbox_payment(pid)
-                          time.sleep(5)
-
-                          # Explicit mismatch check with TOKEN_A over public tunnel
-                          rej_code, rej_body = http_post(
-                              public_url,
-                              json.dumps({"id": f"evt_rot_rej_{uuid.uuid4().hex[:8]}", "event": "PAYMENT_RECEIVED", "payment": {"id": pid}}).encode(),
-                              token=token_a,
-                          )
-
-                          # Check invoice is still open during mismatch window
-                          with SessionLocal() as db, tenant_session_scope(db, tenant_id):
-                              inv = db.query(DirectPixFeeInvoice).filter_by(id=invoice_id).one()
-                              status_during_mismatch = inv.status
-
-                          # Rotate webhook token in Asaas Sandbox to TOKEN_B
-                          put_status = None
+                          hook_name = f"KOMA-V55-OPS-AUDIT-{os.environ['GITHUB_RUN_ID']}"
+                          created_hook_ids = []
                           try:
-                              service._request("PUT", f"/webhooks/{hook_id}", json_body={
+                              hook_resp = service._request("POST", "/webhooks", json_body={
                                   "name": hook_name,
                                   "url": public_url,
                                   "email": "billing-v55-qa@example.com",
                                   "enabled": True,
                                   "interrupted": False,
-                                  "authToken": token_b,
+                                  "apiVersion": 3,
+                                  "authToken": token_a,
                                   "sendType": "SEQUENTIALLY",
                                   "events": [
                                       "PAYMENT_CONFIRMED",
@@ -444,82 +356,181 @@ jobs:
                                       "PAYMENT_REFUND_DENIED",
                                   ],
                               })
-                              put_status = "updated_to_token_b"
-                          except SaasAsaasError as exc:
-                              put_status = f"put_error_http_{exc.status_code}"
+                              hook_id = hook_resp["id"]
+                              created_hook_ids.append(hook_id)
 
-                          # Retry delivery with TOKEN_B over public tunnel + reconcile
-                          ok_code, ok_body = http_post(
-                              public_url,
-                              json.dumps({"id": f"evt_rot_ok_{uuid.uuid4().hex[:8]}", "event": "PAYMENT_RECEIVED", "payment": {"id": pid}}).encode(),
-                              token=token_b,
-                          )
+                              # Create synthetic tenant + invoice in disposable PG17
+                              tenant_id = 990000 + (int(os.environ["GITHUB_RUN_ID"]) % 9000)
+                              invoice_id = str(uuid.uuid4())
+                              ext_ref = f"KOMA-SAAS-INV-{tenant_id}-{invoice_id}"
+                              today = dt.date.today()
 
-                          with SessionLocal() as db, tenant_session_scope(db, tenant_id):
-                              rec1 = reconcile_asaas_invoice_status(db, restaurant_id=tenant_id, invoice_id=invoice_id, refresh_settled=True)
-                              db.commit()
-                              rec2 = reconcile_asaas_invoice_status(db, restaurant_id=tenant_id, invoice_id=invoice_id, refresh_settled=True)
-                              db.commit()
-                              inv = db.query(DirectPixFeeInvoice).filter_by(id=invoice_id).one()
-                              status_after_recovery = inv.status
+                              import psycopg2 as _pg2
+                              now_utc = dt.datetime.now(dt.timezone.utc)
+                              sub_id = str(uuid.uuid4())
+                              with _pg2.connect(os.environ["MIGRATION_DATABASE_URL"]) as _adm:
+                                  with _adm.cursor() as _cur:
+                                      _cur.execute(
+                                          "INSERT INTO restaurantes (id, nome, slug, plano) VALUES (%s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+                                          (tenant_id, f"QA Audit {tenant_id}", f"qa-audit-{tenant_id}", "essential"),
+                                      )
+                                      _cur.execute(
+                                          """INSERT INTO saas_subscriptions
+                                             (id, restaurante_id, billing_cycle, provider, payment_method_type, status, current_period_start, current_period_end, created_at, updated_at)
+                                             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                          (sub_id, tenant_id, "monthly", "asaas", "pix", "active", now_utc, now_utc + dt.timedelta(days=30), now_utc, now_utc),
+                                      )
+                                      _cur.execute(
+                                          """INSERT INTO direct_pix_fee_invoices
+                                             (id, restaurante_id, period, fees, subscription_amount, gross_amount, status, provider, provider_status, external_reference, due_at, payment_attempt, created_at)
+                                             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                                          (invoice_id, tenant_id, today.strftime("%Y-%m"), Decimal("0.00"), Decimal("19.90"), Decimal("19.90"), "open", "asaas", "PENDING", ext_ref, now_utc + dt.timedelta(days=1), 0, now_utc),
+                                      )
+                                  _adm.commit()
 
-                          report["token_rotation_test"] = {
-                              "payment_id": pid,
-                              "confirm_status": confirmed.get("status"),
-                              "old_token_public_http": rej_code,
-                              "status_during_mismatch": status_during_mismatch,
-                              "sandbox_webhook_update": put_status,
-                              "new_token_public_http": ok_code,
-                              "new_token_public_body": ok_body,
-                              "reconcile_after": rec1,
-                              "reconcile_idempotent": rec2,
-                              "status_after_recovery": status_after_recovery,
-                          }
+                              customer = service.ensure_customer(
+                                  tenant_id=tenant_id,
+                                  name=f"QA Audit {tenant_id}",
+                                  cpf_cnpj="52998224725",
+                                  email=f"qa-audit-{tenant_id}@komafood.example",
+                              )
+                              payment = service.create_payment(
+                                  customer_id=customer.customer_id,
+                                  value=Decimal("19.90"),
+                                  due_date=today + dt.timedelta(days=1),
+                                  description=f"KOMA QA Audit {os.environ['GITHUB_RUN_ID']}",
+                                  external_reference=ext_ref,
+                                  billing_type="PIX",
+                              )
+                              pid = str(payment["id"])
+                              with _pg2.connect(os.environ["MIGRATION_DATABASE_URL"]) as _adm:
+                                  with _adm.cursor() as _cur:
+                                      _cur.execute(
+                                          "UPDATE direct_pix_fee_invoices SET provider_payment_id = %s, provider_customer_id = %s WHERE id = %s",
+                                          (pid, customer.customer_id, invoice_id),
+                                      )
+                                  _adm.commit()
 
-                          # --- PART C: 05.10 Sandbox refund/fail ---
-                          ref_req = service.refund_payment(pid, value=Decimal("5.00"), description="QA 05.10 refund fail")
-                          fail_resp = {}
-                          try:
-                              fail_resp = {
-                                  "ok": True,
-                                  "body": service._request("POST", f"/sandbox/payment/{pid}/refund/fail", json_body={}),
-                              }
-                          except SaasAsaasError as exc:
-                              fail_resp = {"ok": False, "http": exc.status_code, "message": str(exc)}
+                              # Confirm payment in Sandbox -> triggers webhook with TOKEN_A while server expects TOKEN_B
+                              confirmed = service.confirm_sandbox_payment(pid)
+                              time.sleep(5)
 
-                          time.sleep(4)
-                          post_fail_payment = sanitize_payment(service.get_payment(pid))
-                          with SessionLocal() as db, tenant_session_scope(db, tenant_id):
-                              rec_after_fail = reconcile_asaas_invoice_status(db, restaurant_id=tenant_id, invoice_id=invoice_id, refresh_settled=True)
-                              db.commit()
-                              inv = db.query(DirectPixFeeInvoice).filter_by(id=invoice_id).one()
-                              events = [
-                                  (e.event_type, e.processing_status, e.processing_reason)
-                                  for e in db.query(SaaSBillingWebhookEvent).filter_by(invoice_id=invoice_id).all()
-                              ]
+                              # Explicit mismatch check with TOKEN_A over public tunnel
+                              rej_code, rej_body = http_post(
+                                  public_url,
+                                  json.dumps({"id": f"evt_rot_rej_{uuid.uuid4().hex[:8]}", "event": "PAYMENT_RECEIVED", "payment": {"id": pid}}).encode(),
+                                  token=token_a,
+                              )
 
-                          report["refund_fail_05_10"] = {
-                              "refund_request_response": {
-                                  "status": ref_req.get("status"),
-                                  "refunds": sanitize_payment(ref_req).get("refunds"),
-                              },
-                              "sandbox_refund_fail_endpoint": fail_resp,
-                              "post_fail_payment": post_fail_payment,
-                              "reconcile_after_fail": rec_after_fail,
-                              "local_invoice_status_after_fail": inv.status,
-                              "webhook_events": events,
-                          }
-                      finally:
-                          for hid in created_hook_ids:
+                              # Check invoice is still open during mismatch window
+                              with _pg2.connect(os.environ["MIGRATION_DATABASE_URL"]) as _adm:
+                                  with _adm.cursor() as _cur:
+                                      _cur.execute("SELECT status FROM direct_pix_fee_invoices WHERE id = %s", (invoice_id,))
+                                      status_during_mismatch = _cur.fetchone()[0]
+
+                              # Rotate webhook token in Asaas Sandbox to TOKEN_B
+                              put_status = None
                               try:
-                                  service._request("DELETE", f"/webhooks/{hid}")
-                              except Exception:
-                                  pass
+                                  service._request("PUT", f"/webhooks/{hook_id}", json_body={
+                                      "name": hook_name,
+                                      "url": public_url,
+                                      "email": "billing-v55-qa@example.com",
+                                      "enabled": True,
+                                      "interrupted": False,
+                                      "authToken": token_b,
+                                      "sendType": "SEQUENTIALLY",
+                                      "events": [
+                                          "PAYMENT_CONFIRMED",
+                                          "PAYMENT_RECEIVED",
+                                          "PAYMENT_REFUNDED",
+                                          "PAYMENT_PARTIALLY_REFUNDED",
+                                          "PAYMENT_REFUND_IN_PROGRESS",
+                                          "PAYMENT_REFUND_DENIED",
+                                      ],
+                                  })
+                                  put_status = "updated_to_token_b"
+                              except SaasAsaasError as exc:
+                                  put_status = f"put_error_http_{exc.status_code}"
 
-          out_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "sandbox-ops-audit-report.json"
-          out_path.write_text(json.dumps(report, indent=2, default=str))
-          print("=== SANDBOX OPS AUDIT REPORT ===")
-          print(json.dumps(report, indent=2, default=str))
+                              # Retry delivery with TOKEN_B over public tunnel + reconcile
+                              ok_code, ok_body = http_post(
+                                  public_url,
+                                  json.dumps({"id": f"evt_rot_ok_{uuid.uuid4().hex[:8]}", "event": "PAYMENT_RECEIVED", "payment": {"id": pid}}).encode(),
+                                  token=token_b,
+                              )
+
+                              with SessionLocal() as db, tenant_session_scope(db, tenant_id):
+                                  db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})
+                                  rec1 = reconcile_asaas_invoice_status(db, restaurant_id=tenant_id, invoice_id=invoice_id, refresh_settled=True)
+                                  db.commit()
+                                  db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})
+                                  rec2 = reconcile_asaas_invoice_status(db, restaurant_id=tenant_id, invoice_id=invoice_id, refresh_settled=True)
+                                  db.commit()
+                              with _pg2.connect(os.environ["MIGRATION_DATABASE_URL"]) as _adm:
+                                  with _adm.cursor() as _cur:
+                                      _cur.execute("SELECT status FROM direct_pix_fee_invoices WHERE id = %s", (invoice_id,))
+                                      status_after_recovery = _cur.fetchone()[0]
+
+                              report["token_rotation_test"] = {
+                                  "payment_id": pid,
+                                  "confirm_status": confirmed.get("status"),
+                                  "old_token_public_http": rej_code,
+                                  "status_during_mismatch": status_during_mismatch,
+                                  "sandbox_webhook_update": put_status,
+                                  "new_token_public_http": ok_code,
+                                  "new_token_public_body": ok_body,
+                                  "reconcile_after": rec1,
+                                  "reconcile_idempotent": rec2,
+                                  "status_after_recovery": status_after_recovery,
+                              }
+
+                              # --- PART C: 05.10 Sandbox refund/fail ---
+                              ref_req = service.refund_payment(pid, value=Decimal("5.00"), description="QA 05.10 refund fail")
+                              fail_resp = {}
+                              try:
+                                  fail_resp = {
+                                      "ok": True,
+                                      "body": service._request("POST", f"/sandbox/payment/{pid}/refund/fail", json_body={}),
+                                  }
+                              except SaasAsaasError as exc:
+                                  fail_resp = {"ok": False, "http": exc.status_code, "message": str(exc)}
+
+                              time.sleep(4)
+                              post_fail_payment = sanitize_payment(service.get_payment(pid))
+                              with SessionLocal() as db, tenant_session_scope(db, tenant_id):
+                                  db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})
+                                  rec_after_fail = reconcile_asaas_invoice_status(db, restaurant_id=tenant_id, invoice_id=invoice_id, refresh_settled=True)
+                                  db.commit()
+                              with _pg2.connect(os.environ["MIGRATION_DATABASE_URL"]) as _adm:
+                                  with _adm.cursor() as _cur:
+                                      _cur.execute("SELECT status FROM direct_pix_fee_invoices WHERE id = %s", (invoice_id,))
+                                      inv_status_after_fail = _cur.fetchone()[0]
+                                      _cur.execute("SELECT event_type, processing_status, processing_reason FROM saas_billing_webhook_events WHERE invoice_id = %s", (invoice_id,))
+                                      events = _cur.fetchall()
+
+                              report["refund_fail_05_10"] = {
+                                  "refund_request_response": {
+                                      "status": ref_req.get("status"),
+                                      "refunds": sanitize_payment(ref_req).get("refunds"),
+                                  },
+                                  "sandbox_refund_fail_endpoint": fail_resp,
+                                  "post_fail_payment": post_fail_payment,
+                                  "reconcile_after_fail": rec_after_fail,
+                                  "local_invoice_status_after_fail": inv_status_after_fail,
+                                  "webhook_events": events,
+                              }
+                              finally:
+                                  for hid in created_hook_ids:
+                                      try:
+                                          service._request("DELETE", f"/webhooks/{hid}")
+                                      except Exception:
+                                          pass
+
+          finally:
+              out_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "sandbox-ops-audit-report.json"
+              out_path.write_text(json.dumps(report, indent=2, default=str))
+              print("=== SANDBOX OPS AUDIT REPORT ===")
+              print(json.dumps(report, indent=2, default=str))
           PY
           python "$RUNNER_TEMP/audit.py"
 
