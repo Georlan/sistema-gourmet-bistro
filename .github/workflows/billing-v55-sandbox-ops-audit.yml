@@ -267,13 +267,15 @@ jobs:
                   env["PYTHONPATH"] = str(scratch) + ":" + str(pathlib.Path.cwd())
                   uvicorn_cmd = [sys.executable, "-m", "uvicorn", "qa_cb:app", "--host", "127.0.0.1", "--port", "8966", "--no-access-log"]
 
-                  with managed_proc(uvicorn_cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
-                      for _ in range(20):
+                  uvicorn_log = scratch.joinpath("uvicorn.log")
+                  with uvicorn_log.open("w+") as ulog, managed_proc(uvicorn_cmd, env=env, stdout=ulog, stderr=ulog):
+                      for _ in range(30):
                           code, _ = http_post(origin + SAAS_ASAAS_WEBHOOK_PATH, b"{}")
                           if code == 401:
                               break
                           time.sleep(1)
                       else:
+                          print("UVICORN LOG:", uvicorn_log.read_text()[-1500:], flush=True)
                           raise SystemExit("Local callback server failed to start.")
 
                       providers = [
