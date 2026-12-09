@@ -287,8 +287,8 @@
     },
     {
       "path": "docs/legal/b14-conformidade.md",
-      "sha256": "e61d820064ad8d4d",
-      "bytes": 29423,
+      "sha256": "7123d1e7b69e54ca",
+      "bytes": 30211,
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md"
     },
     {
@@ -1328,7 +1328,7 @@
       "title": "B14 — Conformidade jurídica, regulatória e governança",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "e61d820064ad8d4d",
+      "sha256": "7123d1e7b69e54ca",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1346,7 +1346,7 @@
       "title": "Formalização do prestador SaaS — 07/12/2026",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "e61d820064ad8d4d",
+      "sha256": "7123d1e7b69e54ca",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1364,7 +1364,7 @@
       "title": "Decisão sobre a primeira cobrança",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "e61d820064ad8d4d",
+      "sha256": "7123d1e7b69e54ca",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1382,7 +1382,7 @@
       "title": "Matriz de risco e evidência de saída",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "e61d820064ad8d4d",
+      "sha256": "7123d1e7b69e54ca",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1400,7 +1400,7 @@
       "title": "Registro histórico da minuta que antecedeu a Legal 3.8 publicada",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "e61d820064ad8d4d",
+      "sha256": "7123d1e7b69e54ca",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1418,7 +1418,7 @@
       "title": "Critério de liberação por funcionalidade",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "e61d820064ad8d4d",
+      "sha256": "7123d1e7b69e54ca",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1436,7 +1436,7 @@
       "title": "Referências oficiais",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "e61d820064ad8d4d",
+      "sha256": "7123d1e7b69e54ca",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1454,7 +1454,7 @@
       "title": "Evidência Billing V5.4 em 30/11/2026",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "e61d820064ad8d4d",
+      "sha256": "7123d1e7b69e54ca",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1472,7 +1472,7 @@
       "title": "Proposta para acesso após estorno — pendente de aprovação",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "e61d820064ad8d4d",
+      "sha256": "7123d1e7b69e54ca",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1490,7 +1490,7 @@
       "title": "Evidência de bancada Billing V5.5 — 30/11/2026",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "e61d820064ad8d4d",
+      "sha256": "7123d1e7b69e54ca",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1508,7 +1508,7 @@
       "title": "Atualização de conformidade Billing V5.5 — 01/12/2026 (branch sincronizada com `79804b8e`)",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "e61d820064ad8d4d",
+      "sha256": "7123d1e7b69e54ca",
       "allowed_roles": [
         "founder",
         "engineering",
@@ -1526,7 +1526,7 @@
       "title": "Atualização de transição CPF → CNPJ — 08/12/2026",
       "source_path": "docs/legal/b14-conformidade.md",
       "github_url": "https://github.com/Georlan/sistema-gourmet-bistro/blob/main/docs/legal/b14-conformidade.md",
-      "sha256": "e61d820064ad8d4d",
+      "sha256": "7123d1e7b69e54ca",
       "allowed_roles": [
         "founder",
         "engineering",
