@@ -109,8 +109,9 @@ jobs:
 
           from sqlalchemy import text
           from app.database import SessionLocal
-          from app.models import Restaurante
-          from app.saas_billing_models import DirectPixFeeInvoice, SaaSBillingWebhookEvent, SaaSSubscription
+          from app.models import DirectPixFeeInvoice, Restaurante
+          from app.saas_billing_models import SaaSSubscription
+          from app.super_admin_finance_models import SaaSBillingWebhookEvent
           from app.services.saas_asaas import (
               ASAAS_SANDBOX_BASE_URL,
               SAAS_ASAAS_WEBHOOK_PATH,
@@ -329,7 +330,7 @@ jobs:
                           with SessionLocal() as db:
                               db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})
                               if not db.query(Restaurante).filter_by(id=tenant_id).first():
-                                  db.add(Restaurante(id=tenant_id, nome=f"QA Audit {tenant_id}", slug=f"qa-audit-{tenant_id}", ativo=True))
+                                  db.add(Restaurante(id=tenant_id, nome=f"QA Audit {tenant_id}", slug=f"qa-audit-{tenant_id}", plano="essential"))
                                   db.flush()
                               sub = SaaSSubscription(
                                   id=str(uuid.uuid4()),
@@ -433,9 +434,9 @@ jobs:
 
                           with SessionLocal() as db:
                               db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})
-                              rec1 = reconcile_asaas_invoice_status(db, invoice_id=invoice_id)
+                              rec1 = reconcile_asaas_invoice_status(db, restaurant_id=tenant_id, invoice_id=invoice_id, refresh_settled=True)
                               db.commit()
-                              rec2 = reconcile_asaas_invoice_status(db, invoice_id=invoice_id)
+                              rec2 = reconcile_asaas_invoice_status(db, restaurant_id=tenant_id, invoice_id=invoice_id, refresh_settled=True)
                               db.commit()
                               inv = db.query(DirectPixFeeInvoice).filter_by(id=invoice_id).one()
                               status_after_recovery = inv.status
@@ -468,7 +469,7 @@ jobs:
                           post_fail_payment = sanitize_payment(service.get_payment(pid))
                           with SessionLocal() as db:
                               db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})
-                              rec_after_fail = reconcile_asaas_invoice_status(db, invoice_id=invoice_id)
+                              rec_after_fail = reconcile_asaas_invoice_status(db, restaurant_id=tenant_id, invoice_id=invoice_id, refresh_settled=True)
                               db.commit()
                               inv = db.query(DirectPixFeeInvoice).filter_by(id=invoice_id).one()
                               events = [
