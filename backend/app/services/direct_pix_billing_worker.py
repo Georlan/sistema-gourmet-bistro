@@ -27,20 +27,22 @@ def maintain_tenant(db, tenant, *, now=None):
     if config is None:
         remind_subscription(db, tenant, sub, now)
         return
-    local_now = now.astimezone(ZoneInfo('America/Sao_Paulo'))
+    local_now = now.astimezone(ZoneInfo('America/Fortaleza'))
     first = db.query(func.min(DirectPixReceipt.confirmed_at)).join(
         OnlinePaymentIntent, OnlinePaymentIntent.id == DirectPixReceipt.intent_id).filter(
         DirectPixReceipt.restaurante_id == tenant, DirectPixReceipt.invoice_id.is_(None),
         OnlinePaymentIntent.restaurante_id == tenant,
         or_(OnlinePaymentIntent.fee_settlement.is_(None), OnlinePaymentIntent.fee_settlement != 'test')).scalar()
     latest = db.query(func.max(DirectPixFeeInvoice.period)).filter(DirectPixFeeInvoice.restaurante_id == tenant).scalar()
+    if str(sub.status or '').strip().lower() == 'canceled' and first is None:
+        return
     if first:
-        start = utc(first).astimezone(ZoneInfo('America/Sao_Paulo')).replace(day=1)
+        start = utc(first).astimezone(ZoneInfo('America/Fortaleza')).replace(day=1)
     elif latest:
-        start = dt.datetime.strptime(latest, '%Y-%m').replace(tzinfo=ZoneInfo('America/Sao_Paulo'))
+        start = dt.datetime.strptime(latest, '%Y-%m').replace(tzinfo=ZoneInfo('America/Fortaleza'))
         start = (start.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
     else:
-        start = utc(sub.trial_started_at).astimezone(ZoneInfo('America/Sao_Paulo')).replace(day=1)
+        start = utc(sub.trial_started_at).astimezone(ZoneInfo('America/Fortaleza')).replace(day=1)
     end = local_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     start = start.replace(hour=0, minute=0, second=0, microsecond=0)
     count = 0

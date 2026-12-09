@@ -23,7 +23,7 @@ from .billing_service import (
 SUBSCRIPTION_GRACE_DAYS = 5
 LEGACY_FEE_GRACE_DAYS = 3
 NOTICE_LEAD_DAYS = 3
-BILLING_TIMEZONE = ZoneInfo("America/Sao_Paulo")
+BILLING_TIMEZONE = ZoneInfo("America/Fortaleza")
 
 
 def _invoice_grace_days(invoice):
@@ -241,7 +241,7 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
 
 
 def close_month(db: Session, *, restaurant_id: int, period: str) -> DirectPixFeeInvoice:
-    start_local = dt.datetime.strptime(period, '%Y-%m').replace(tzinfo=ZoneInfo('America/Sao_Paulo'))
+    start_local = dt.datetime.strptime(period, '%Y-%m').replace(tzinfo=BILLING_TIMEZONE)
     end_local = (start_local.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
     if end_local > dt.datetime.now(dt.timezone.utc):
         raise ValueError('O mês ainda não foi encerrado.')
@@ -283,8 +283,10 @@ def close_month(db: Session, *, restaurant_id: int, period: str) -> DirectPixFee
     due = sub.current_period_end or sub.trial_ends_at
     if due and due.tzinfo is None:
         due = due.replace(tzinfo=dt.timezone.utc)
-    # Include a monthly installment only in the invoice whose following month contains its due date.
-    fixed = (resolved_price.amount if sub.billing_cycle in {'monthly','mensal'} and due
+    # Include a monthly installment only in the invoice whose following month contains its due date,
+    # and never bill subscription fees for canceled/suspended/onboarding subscriptions.
+    sub_billable = str(sub.status or '').strip().lower() in {'trialing', 'active', 'past_due'}
+    fixed = (resolved_price.amount if sub_billable and sub.billing_cycle in {'monthly','mensal'} and due
              and end_local <= due < next_month_end else Decimal('0.00'))
     if fixed > 0 and sub.provider_subscription_id and str(sub.provider or 'mercado_pago') == 'mercado_pago':
         from .saas_mercadopago import default_saas_mp_service

@@ -2687,6 +2687,9 @@ def reconcile_asaas_subscription_event(
             return {"status": "received", "reconciled": True, "event": clean_event_type}
 
         if asaas_status == "ACTIVE" or clean_event_type in {"SUBSCRIPTION_CREATED", "SUBSCRIPTION_UPDATED"}:
+            if str(sub.status or "").strip().lower() == "canceled":
+                _finish("ignored", "subscription_canceled_locally", restaurant_id=restaurant_id)
+                return {"status": "received", "reconciled": False, "reason": "subscription_canceled_locally"}
             raw_cycle = str((verified or {}).get("cycle") or "").upper()
             mapped_cycle = (
                 "annual"

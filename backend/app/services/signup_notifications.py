@@ -428,6 +428,52 @@ def cancel_pending_contract_offer_reminders(db, tenant_id: int) -> int:
     return int(updated or 0)
 
 
+def cancel_pending_subscription_reminders(db, tenant_id: int, *, reason: str = "subscription_canceled") -> int:
+    """Cancela lembretes pendentes de oferta contratual e vencimento de assinatura após cancelamento."""
+    tid = int(tenant_id)
+    contract_prefix = f"contract-offer-{tid}:contract-reminder-"
+    billing_due_soon_pattern = f"tenant-{tid}:invoice-%:billing-due_soon:%"
+    billing_overdue_pattern = f"tenant-{tid}:invoice-%:billing-overdue:%"
+    update_values = {
+        "status": "canceled",
+        "last_error": reason[:120],
+        "payload_encrypted": "",
+        "claim_token": None,
+    }
+    filter_expr = (
+        SignupNotification.id.like(f"{contract_prefix}%")
+        | SignupNotification.id.like(billing_due_soon_pattern)
+        | SignupNotification.id.like(billing_overdue_pattern)
+    )
+    if db.get_bind().dialect.name == "postgresql":
+        try:
+            with db.begin_nested():
+                updated = (
+                    db.query(SignupNotification)
+                    .filter(filter_expr, SignupNotification.status == "pending")
+                    .update(update_values, synchronize_session=False)
+                )
+            return int(updated or 0)
+        except Exception as exc:
+            logger.warning(
+                "Could not cancel pending subscription reminders for tenant %s: %s",
+                tenant_id,
+                type(exc).__name__,
+            )
+            return 0
+
+    from sqlalchemy import inspect as sa_inspect
+
+    if not sa_inspect(db.get_bind()).has_table("signup_notifications"):
+        return 0
+    updated = (
+        db.query(SignupNotification)
+        .filter(filter_expr, SignupNotification.status == "pending")
+        .update(update_values, synchronize_session=False)
+    )
+    return int(updated or 0)
+
+
 def _is_contract_already_accepted_for_reminder(notification_id: str) -> bool:
     match = _CONTRACT_REMINDER_ID_RE.match(str(notification_id or ""))
     if not match:
