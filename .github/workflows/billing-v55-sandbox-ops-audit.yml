@@ -341,7 +341,6 @@ jobs:
                               sub = SaaSSubscription(
                                   id=str(uuid.uuid4()),
                                   restaurante_id=tenant_id,
-                                  plan="essential",
                                   billing_cycle="monthly",
                                   provider="asaas",
                                   payment_method_type="pix",
@@ -354,10 +353,9 @@ jobs:
                               inv = DirectPixFeeInvoice(
                                   id=invoice_id,
                                   restaurante_id=tenant_id,
-                                  subscription_id=sub.id,
-                                  billing_mode="subscription",
-                                  competence_month=today.strftime("%Y-%m"),
-                                  amount=Decimal("19.90"),
+                                  period=today.strftime("%Y-%m"),
+                                  fees=Decimal("0.00"),
+                                  subscription_amount=Decimal("19.90"),
                                   gross_amount=Decimal("19.90"),
                                   status="open",
                                   provider="asaas",
