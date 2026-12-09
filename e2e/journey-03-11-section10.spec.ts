@@ -1,11 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
 const ARTIFACT_SCREENSHOT_DIR =
   process.env.KOMA_SECTION10_EVIDENCE_DIR ||
-  '/home/testuser/.gemini/antigravity/brain/c86e7178-301c-4dfa-8119-1725e5c94a35/screenshots';
+  path.join(os.tmpdir(), 'koma-section10-evidence');
 
 async function saveEvidence(page: Page, testInfo: { project: { name: string } }, name: string) {
   fs.mkdirSync(ARTIFACT_SCREENSHOT_DIR, { recursive: true });
