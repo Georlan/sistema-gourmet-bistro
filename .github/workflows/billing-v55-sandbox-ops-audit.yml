@@ -508,12 +508,15 @@ jobs:
                                   db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})
                                   rec_after_fail = reconcile_asaas_invoice_status(db, restaurant_id=tenant_id, invoice_id=invoice_id, refresh_settled=True)
                                   db.commit()
+                                  db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})
+                                  events = [
+                                      (e.event_type, e.processing_status, e.processing_reason)
+                                      for e in db.query(SaaSBillingWebhookEvent).filter_by(invoice_id=invoice_id).all()
+                                  ]
                               with _pg2.connect(os.environ["MIGRATION_DATABASE_URL"]) as _adm:
                                   with _adm.cursor() as _cur:
                                       _cur.execute("SELECT status FROM direct_pix_fee_invoices WHERE id = %s", (invoice_id,))
                                       inv_status_after_fail = _cur.fetchone()[0]
-                                      _cur.execute("SELECT event_type, processing_status, processing_reason FROM saas_billing_webhook_events WHERE invoice_id = %s", (invoice_id,))
-                                      events = _cur.fetchall()
 
                               report["refund_fail_05_10"] = {
                                   "refund_request_response": {
