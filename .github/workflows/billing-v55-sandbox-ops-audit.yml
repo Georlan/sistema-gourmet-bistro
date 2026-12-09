@@ -328,12 +328,16 @@ jobs:
                           ext_ref = f"KOMA-SAAS-INV-{tenant_id}-{invoice_id}"
                           today = dt.date.today()
 
-                          with SessionLocal() as db:
-                              db.execute(text("SELECT set_config('app.is_super_admin', 'true', true)"))
-                              db.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})
-                              if not db.query(Restaurante).filter_by(id=tenant_id).first():
-                                  db.add(Restaurante(id=tenant_id, nome=f"QA Audit {tenant_id}", slug=f"qa-audit-{tenant_id}", plano="essential"))
-                                  db.flush()
+                          import psycopg2 as _pg2
+                          with _pg2.connect(os.environ["MIGRATION_DATABASE_URL"]) as _adm:
+                              with _adm.cursor() as _cur:
+                                  _cur.execute(
+                                      "INSERT INTO restaurantes (id, nome, slug, plano) VALUES (%s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+                                      (tenant_id, f"QA Audit {tenant_id}", f"qa-audit-{tenant_id}", "essential"),
+                                  )
+                              _adm.commit()
+
+                          with SessionLocal() as db, tenant_session_scope(db, tenant_id):
                               sub = SaaSSubscription(
                                   id=str(uuid.uuid4()),
                                   restaurante_id=tenant_id,
