@@ -40,7 +40,15 @@ jobs:
           export ENVIRONMENT=test
           export DATABASE_URL=postgresql://postgres:disposable-qa-only@127.0.0.1:48137/koma_jornada_b_test
           export MIGRATION_DATABASE_URL="$DATABASE_URL"
-          alembic upgrade head >/dev/null 2>&1
+          export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          export ENCRYPTION_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+          printf '::add-mask::%s\n' "$SECRET_KEY" "$ENCRYPTION_KEY"
+          printf 'SECRET_KEY=%s\nENCRYPTION_KEY=%s\n' "$SECRET_KEY" "$ENCRYPTION_KEY" >> "$GITHUB_ENV"
+          alembic upgrade head >"$RUNNER_TEMP/jornada-migrations.log" 2>&1 || {
+            echo "Disposable PostgreSQL migration failed before any provider call."
+            grep -E '^(RuntimeError|ModuleNotFoundError|ImportError|alembic.util.exc.CommandError):' "$RUNNER_TEMP/jornada-migrations.log" | tail -3 || true
+            exit 1
+          }
       - name: Send one approved QA invite using the actual KOMA outbox
         shell: bash
         env:
@@ -59,8 +67,6 @@ jobs:
           test -n "$KOMA_QA_TEST_EMAIL"
           test -n "$EMAIL_FROM"
           test -n "$RESEND_API_KEY"
-          export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
-          export ENCRYPTION_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
           curl --proto '=https' --fail --silent --show-error --location --max-time 60 \
             'https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64' \
             --output "$RUNNER_TEMP/cloudflared"
