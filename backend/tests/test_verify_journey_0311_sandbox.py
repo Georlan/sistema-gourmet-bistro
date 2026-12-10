@@ -62,3 +62,40 @@ def test_backend_mode_requires_postgres(verifier, monkeypatch, capsys):
     monkeypatch.setattr(verifier, "_run_journey_b_backend", lambda **_: pytest.fail("must require PostgreSQL"))
     assert verifier.main() != 0
     assert "PostgreSQL" in capsys.readouterr().err
+
+
+def test_temporary_qa_server_exposes_only_single_activation(verifier, monkeypatch):
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
+
+    approved_token = "99208493-31db-4fe6-86a5-196ffd65477c"
+    calls = []
+
+    def activate(client, email, token):
+        calls.append((email, token))
+        return token == approved_token
+
+    monkeypatch.setattr(verifier, "_activate", activate)
+    server, activated = verifier._serve_invite_activation(None, "owner@example.invalid", 0)
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        with urlopen(f"{base}/ativar", timeout=3) as response:
+            assert response.status == 200
+            assert response.headers["Cache-Control"] == "no-store"
+        with pytest.raises(HTTPError) as not_public:
+            urlopen(f"{base}/api/provisioning/express", timeout=3)
+        assert not_public.value.code == 404
+        with pytest.raises(HTTPError) as invalid:
+            urlopen(Request(f"{base}/ativar", data=b"invalid"), timeout=3)
+        assert invalid.value.code == 400
+        assert not calls
+        with urlopen(Request(f"{base}/ativar", data=approved_token.encode()), timeout=3) as response:
+            assert response.status == 200
+        assert activated.is_set()
+        with pytest.raises(HTTPError) as duplicate:
+            urlopen(Request(f"{base}/ativar", data=approved_token.encode()), timeout=3)
+        assert duplicate.value.code == 409
+        assert calls == [("owner@example.invalid", approved_token)]
+    finally:
+        server.shutdown()
+        server.server_close()
