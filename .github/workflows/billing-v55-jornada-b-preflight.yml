@@ -1,0 +1,55 @@
+name: Jornada B QA (preflight only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [qa/billing-v55-cloud-20261130]
+    paths: [.github/workflows/billing-v55-jornada-b-preflight.yml]
+permissions: {}
+jobs:
+  preflight:
+    if: github.ref == 'refs/heads/qa/billing-v55-cloud-20261130'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: billing-v55-sandbox
+    steps:
+      - name: Validate QA configuration and read Asaas Sandbox
+        env:
+          ASAAS_KEY: ${{ secrets.ASAAS_SANDBOX_RECEIVER_KEY }}
+          RESEND_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import urllib.error
+          import urllib.request
+          from email.utils import parseaddr
+
+          asaas = os.getenv("ASAAS_KEY", "")
+          if not asaas.startswith("$aact_hmlg_"):
+              raise SystemExit("BLOCKED: sandbox Asaas key not configured")
+          if not os.getenv("RESEND_KEY", "").startswith("re_"):
+              raise SystemExit("BLOCKED: Resend sending key not configured")
+          sender = parseaddr(os.getenv("EMAIL_FROM", ""))[1]
+          if sender.lower() != "noreply@mail.komafood.com.br":
+              raise SystemExit("BLOCKED: QA sender does not match the approved domain")
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          request = urllib.request.Request(
+              "https://api-sandbox.asaas.com/v3/finance/balance",
+              headers={"access_token": asaas, "User-Agent": "KOMA-Jornada-B-QA/1.0"},
+              method="GET",
+          )
+          try:
+              with urllib.request.build_opener(NoRedirect()).open(request, timeout=12) as response:
+                  if response.status != 200:
+                      raise SystemExit("BLOCKED: Asaas Sandbox read not confirmed")
+          except urllib.error.HTTPError as exc:
+              raise SystemExit(f"BLOCKED: Asaas Sandbox HTTP {exc.code}") from None
+          except urllib.error.URLError:
+              raise SystemExit("BLOCKED: Asaas Sandbox unavailable") from None
+          print("Asaas Sandbox read: HTTP 200. Resend key and sender: configured only.")
+          print("This is not proof of delivery, activation, customer linkage, or billing.")
+          PY
