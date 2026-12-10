@@ -134,6 +134,7 @@ test('admin visualiza aviso de último dia grátis Founder, abre Meu Plano e ger
   await page.goto('/?view=caixa');
   const notice = page.getByTestId('koma-billing-notice');
   await expect(notice).toBeVisible();
+  if (page.viewportSize()!.width < 1024) await page.getByTestId('koma-mobile-billing-button').click();
   await expect(notice).toContainText('Hoje é o último dia do seu período grátis');
   await expect(notice).toContainText(/KÔMA Founders — R\$\s*79,90/);
   await page.screenshot({ path: evidencePath(testInfo, 'notice-last-free-day') });
@@ -179,6 +180,7 @@ test('funcionário não-admin não vê valores financeiros nem botão de cobran�
   await page.goto('/?view=caixa');
   const notice = page.getByTestId('koma-billing-notice');
   await expect(notice).toBeVisible();
+  if (page.viewportSize()!.width < 1024) await page.getByTestId('koma-mobile-billing-button').click();
   await expect(notice).toContainText('Novas vendas temporariamente restringidas');
   await expect(notice).not.toContainText('79,90');
   await expect(notice.getByRole('button', { name: /Meu Plano/ })).toHaveCount(0);

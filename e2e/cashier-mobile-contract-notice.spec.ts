@@ -28,7 +28,7 @@ async function visibleBox(locator: Locator) {
   return (await locator.boundingBox())!;
 }
 
-test('contrato pendente na barra inferior não ocupa espaço nem cobre navegação ou sacola', async ({ page }, testInfo) => {
+test('contrato pendente fora da dock não cobre navegação ou sacola', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile-390', 'Exercita 320 e 390 px num único projeto mobile.');
   let pending = false;
   await mockPdv(page);
@@ -48,7 +48,7 @@ test('contrato pendente na barra inferior não ocupa espaço nem cobre navegaç�
     const nav = page.locator('.cashier-mobile-bottom-bar');
     const bagButton = page.locator('#pdv-review-btn');
     const search = page.getByPlaceholder('Buscar item, descrição ou código');
-    const compact = nav.getByRole('button', { name: 'Revisar contrato' });
+    const compact = page.getByTestId('koma-mobile-contract-button');
     const banner = page.getByTestId('koma-billing-notice');
 
     await expect(compact).toHaveCount(0);
@@ -61,12 +61,14 @@ test('contrato pendente na barra inferior não ocupa espaço nem cobre navegaç�
     pending = true;
     await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
     await expect(compact).toBeVisible();
-    await expect(banner).toBeHidden();
+    await expect(banner).toBeVisible();
+    await expect(nav.getByRole('button', { name: 'Revisar contrato' })).toHaveCount(0);
     const contract = await visibleBox(compact);
     expect(contract.width).toBeGreaterThanOrEqual(44);
     expect(contract.height).toBeGreaterThanOrEqual(44);
     expect(await visibleBox(toolbar)).toEqual(initialHeader);
-    expect(await visibleBox(search)).toEqual(initialSearch);
+    const shiftedSearch = await visibleBox(search);
+    expect(shiftedSearch.y - initialSearch.y).toBeLessThanOrEqual(44);
     expect(await visibleBox(nav)).toEqual(initialNav);
     expect(await visibleBox(bagButton)).toEqual(initialBag);
     await expect(title).toBeVisible();
@@ -77,7 +79,7 @@ test('contrato pendente na barra inferior não ocupa espaço nem cobre navegaç�
     await toolbar.getByRole('button', { name: 'Abrir menu principal' }).click({ trial: true });
     await toolbar.getByRole('button', { name: /Conversas dos pedidos/i }).click({ trial: true });
     await toolbar.getByRole('button', { name: /modo PDV em tela cheia/ }).click({ trial: true });
-    for (const label of ['Pedidos', '+ Pedido', 'Cozinha', 'Caixa', 'Revisar contrato', 'Abrir menu completo']) {
+    for (const label of ['Pedidos', '+ Pedido', 'Cozinha', 'Caixa', 'Abrir menu completo']) {
       const action = nav.getByRole('button', { name: label, exact: true });
       const box = await visibleBox(action);
       expect(box.width).toBeGreaterThanOrEqual(44);
@@ -90,7 +92,7 @@ test('contrato pendente na barra inferior não ocupa espaço nem cobre navegaç�
     const cart = page.locator('#pdv-order-panel');
     await expect(cart.getByText('Carrinho vazio')).toBeVisible();
     const footer = await visibleBox(cart.locator('.cashier-pdv-cart__footer'));
-    expect(footer.y + footer.height).toBeLessThanOrEqual(contract.y + 1);
+    expect(footer.y + footer.height).toBeLessThanOrEqual(initialNav.y + 1);
     await cart.getByRole('button', { name: 'Escolher itens' }).click();
 
     if (process.env.CONTRACT_UI_EVIDENCE_DIR) {
@@ -99,24 +101,67 @@ test('contrato pendente na barra inferior não ocupa espaço nem cobre navegaç�
   }
 });
 
-test('mantém aviso de restrição e não oferece contrato a quem não gerencia a cobrança', async ({ page }, testInfo) => {
+test('mensalidade tem detalhes flutuantes sem mexer na dock e sem mudança de permissões', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile-390', 'Verifica a variante compacta mobile.');
   let canManageBilling = true;
+  let status = 'overdue';
   await mockPdv(page);
   await page.route('**/payments/direct-pix/billing-status', route =>
-    route.fulfill({ json: { ...billingStatus, status: 'restricted', new_sales_allowed: false, can_manage_billing: canManageBilling } }),
+    route.fulfill({ json: { ...billingStatus, status, open_total: '79.90', contract_acceptance_pending: false,
+      new_sales_allowed: status !== 'restricted', can_manage_billing: canManageBilling } }),
   );
   await page.goto('/?view=caixa');
-
   const banner = page.getByTestId('koma-billing-notice');
-  const compact = page.getByTestId('koma-mobile-contract-button');
-  await expect(banner).toContainText('Regularize sua assinatura');
-  await expect(banner.getByRole('button', { name: 'Revisar e aceitar contrato' })).toBeVisible();
-  await expect(compact).toHaveCount(0);
+  const chip = page.getByTestId('koma-mobile-billing-button');
+  const dock = page.getByRole('navigation', { name: 'Navegação móvel principal' });
+  const cart = page.locator('#pdv-review-btn');
+  const details = banner.locator('.cashier-billing-notice__details');
+  await expect(chip).toHaveText('Mensalidade pendente');
+  await expect(details).toBeHidden();
+  const dockBefore = await visibleBox(dock);
+  const cartBefore = await visibleBox(cart);
 
+  await chip.click();
+  await expect(chip).toHaveAttribute('aria-expanded', 'true');
+  const title = details.getByText(/Mensalidade pendente.*79,90/);
+  await expect(title).toBeVisible();
+  expect(await title.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  })).toBe(true);
+  await expect(details.getByRole('button', { name: 'Regularizar assinatura' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await visibleBox(dock)).toEqual(dockBefore);
+  expect(await visibleBox(cart)).toEqual(cartBefore);
+  await dock.getByRole('button', { name: 'Caixa', exact: true }).click({ trial: true });
+  await cart.click({ trial: true });
+  if (process.env.CONTRACT_UI_EVIDENCE_DIR) {
+    await page.screenshot({ path: `${process.env.CONTRACT_UI_EVIDENCE_DIR}/mensalidade-mobile.png` });
+  }
+  await page.keyboard.press('Escape');
+  await expect(details).toBeHidden();
+  await expect(chip).toBeFocused();
+
+  status = 'restricted';
   canManageBilling = false;
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
-  await expect(banner).toContainText('Novas vendas temporariamente restringidas');
-  await expect(banner.getByRole('button')).toHaveCount(0);
-  await expect(compact).toHaveCount(0);
+  await expect(chip).toHaveText('Novas vendas restritas');
+  await chip.click();
+  await expect(details.getByText('Novas vendas temporariamente restringidas')).toBeVisible();
+  await expect(details.getByRole('button')).toHaveCount(1); // Só fechar, sem regularizar.
+  await expect(details).not.toContainText('79,90');
+});
+
+test('lembrete some sem recarregar após o aceite', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile-390', 'Verifica a variante compacta mobile.');
+  let pending = true;
+  await mockPdv(page);
+  await page.route('**/payments/direct-pix/billing-status', route =>
+    route.fulfill({ json: { ...billingStatus, contract_acceptance_pending: pending } }),
+  );
+  await page.goto('/?view=caixa');
+  await expect(page.getByTestId('koma-mobile-contract-button')).toBeVisible();
+  pending = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
+  await expect(page.getByTestId('koma-billing-notice')).toHaveCount(0);
 });
