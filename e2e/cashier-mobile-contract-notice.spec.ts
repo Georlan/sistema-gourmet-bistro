@@ -234,3 +234,49 @@ test('desktop: aviso flutuante não move Salão, abre sob demanda e devolve foco
   await expect(details).toBeHidden();
   await expect(trigger).toBeFocused();
 });
+
+test('ícone pula só com mensalidade pendente e some ao confirmar sem recarregar', async ({ page }, testInfo) => {
+  test.skip(!['mobile-390', 'desktop-1366'].includes(testInfo.project.name), 'Exercita o movimento nos dois layouts.');
+  let paymentState = 'pending';
+  let contractPending = false;
+  await mockPdv(page);
+  await page.route('**/payments/direct-pix/billing-status', route => route.fulfill({ json: {
+    ...billingStatus, contract_acceptance_pending: contractPending,
+    payment_state: paymentState, invoice_id: 'invoice-synthetic', recently_confirmed: paymentState === 'confirmed',
+  } }));
+  await page.goto('/?view=caixa');
+  await page.mouse.move(0, 0);
+  const bill = page.getByTestId('koma-billing-trigger');
+  const icon = bill.locator('.cashier-billing-notice__icon');
+  await expect(icon).toHaveCSS('animation-name', 'koma-billing-hop');
+  const before = await visibleBox(bill);
+  const pose = await icon.evaluate(el => {
+    const motion = el.getAnimations()[0];
+    motion.pause();
+    motion.currentTime = 270;
+    return new DOMMatrix(getComputedStyle(el).transform).m42;
+  });
+  expect(pose).toBeLessThan(-4);
+  expect(await visibleBox(bill)).toEqual(before);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(icon).toHaveCSS('animation-name', 'none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+  paymentState = 'processing';
+  await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
+  await expect(bill).toHaveAccessibleName('Pagamento em processamento');
+  await expect(icon).toHaveCSS('animation-name', 'none');
+  await bill.click();
+  await expect(bill).toHaveAttribute('aria-expanded', 'true');
+
+  paymentState = 'confirmed';
+  await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
+  await expect(page.getByTestId('koma-billing-payment-confirmed')).toBeAttached();
+  await expect(page.getByTestId('koma-billing-notice')).toHaveCount(0);
+
+  contractPending = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
+  const contract = page.getByTestId('koma-contract-trigger');
+  await expect(contract).toBeVisible();
+  await expect(contract.locator('.cashier-billing-notice__icon')).toHaveCSS('animation-name', 'none');
+});

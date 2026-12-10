@@ -729,3 +729,54 @@
     border-radius: 999px;
   }
 }
+
+
+/* A quiet reminder: the glyph hops, but the click target never moves. */
+.cashier-shell .cashier-billing-notice__chip {
+  border-color: var(--koma-border-strong);
+  background: var(--koma-surface-raised);
+  cursor: pointer;
+}
+.cashier-shell .cashier-billing-notice__icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: .5rem;
+  color: var(--koma-text-primary);
+  background: var(--koma-surface-card);
+}
+.cashier-shell .cashier-billing-notice__chip[data-payment-due="true"] .cashier-billing-notice__icon {
+  color: var(--koma-warning-text);
+  background: var(--koma-warning-bg);
+}
+.cashier-shell .cashier-billing-notice__chip:is(:active, [aria-expanded="true"]) {
+  box-shadow: inset 0 0 0 1px var(--koma-border-strong), 0 3px 10px #061d1338;
+}
+@media (hover: hover) {
+  .cashier-shell .cashier-billing-notice__chip:hover {
+    background: var(--koma-surface-card);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cashier-shell .cashier-billing-notice__chip[data-payment-due="true"]:not([aria-expanded="true"]) .cashier-billing-notice__icon {
+    animation: koma-billing-hop 9s ease-in-out infinite;
+  }
+  .cashier-shell .cashier-billing-notice__chip[data-payment-due="true"]:not([aria-expanded="true"]):is(:hover, :focus-visible) .cashier-billing-notice__icon {
+    animation: none;
+  }
+  .cashier-shell .cashier-billing-notice__details:not(.hidden) {
+    animation: koma-billing-details-in 160ms ease-out both;
+  }
+}
+@keyframes koma-billing-hop {
+  0%, 8%, 100% { transform: translateY(0); }
+  3% { transform: translateY(-5px); }
+  5% { transform: translateY(0); }
+  6% { transform: translateY(-2px); }
+}
+@keyframes koma-billing-details-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}

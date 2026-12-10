@@ -534,10 +534,14 @@ test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION
     );
 
     await page.goto('/?view=caixa');
-    const confirmedNotice = page.getByTestId('koma-billing-notice');
-    await expect(confirmedNotice).toBeVisible({ timeout: 15_000 });
-    await page.getByTestId('koma-billing-trigger').click();
-    await confirmedNotice.getByRole('button', { name: 'Ver Meu Plano' }).click();
+    await expect(page.getByTestId('koma-billing-payment-confirmed')).toBeAttached();
+    await expect(page.getByTestId('koma-billing-trigger')).toHaveCount(0);
+    if (page.viewportSize()!.width < 1024) {
+      await page.getByRole('button', { name: 'Abrir menu principal', exact: true }).click();
+      await page.locator('.cashier-sidebar--mobile').getByRole('button', { name: 'Conta & assinatura', exact: true }).click();
+    } else {
+      await page.getByRole('button', { name: 'Conta & assinatura', exact: true }).click();
+    }
 
     const contratoTabBtn = page.locator('#assinatura_pix-subtab-contrato_documentos');
     await contratoTabBtn.scrollIntoViewIfNeeded();
