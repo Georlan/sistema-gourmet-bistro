@@ -1,18 +1,9 @@
 #!/usr/bin/env python3
-"""Homologação real (backend FastAPI + PostgreSQL isolado + Resend + Asaas Sandbox) das Jornadas 03.11 A e B.
+"""Verifica somente a parte local da Jornada B (03.11) com FastAPI e PostgreSQL descartável.
 
-Uso seguro:
-  DATABASE_URL=postgresql+psycopg://postgres:...@127.0.0.1:5432/koma_qa \
-  ENVIRONMENT=development \
-  KOMA_SAAS_ASAAS_ENABLED=true \
-  KOMA_SAAS_ASAAS_ENV=sandbox \
-  KOMA_SAAS_ASAAS_API_KEY=$aact_hmlg_... \
-  RESEND_API_KEY=re_... \
-  EMAIL_FROM="KÔMA <noreply@komafood.com.br>" \
-  KOMA_QA_TEST_EMAIL="georlanjunior+koma-qa@gmail.com" \
-  python backend/scripts/verify_journey_0311_sandbox.py --mode full
-
-Nunca altera o tenant ID 6 nem emite cobrança real na Forno 27 (ID 3).
+Modos: preflight (checagem de configuração, sem chamadas a provedores) e
+backend-qa (ativação local com token do banco, sem envio ou vinculação externa).
+Para a homologação integrada, siga docs/engineering/saas-asaas-migration.md.
 """
 from __future__ import annotations
 
@@ -65,16 +56,11 @@ def _run_preflight() -> dict[str, object]:
         "asaas_base_url_ok": asaas.base_url == ASAAS_SANDBOX_BASE_URL,
         "asaas_key_configured": bool(asaas.api_key),
         "resend_configured": resend_ok and email_from_ok,
-        "qa_test_email": os.getenv("KOMA_QA_TEST_EMAIL", "georlanjunior+koma-qa@gmail.com"),
+        "qa_recipient_configured": bool((os.getenv("KOMA_QA_TEST_EMAIL") or "").strip()),
     }
 
 
-def _run_journey_b_backend(
-    *,
-    send_real_email: bool,
-    sync_real_asaas: bool,
-    qa_test_email: str,
-) -> dict[str, object]:
+def _run_journey_b_backend() -> dict[str, object]:
     _assert_safe_environment()
     from sqlalchemy import text
 
@@ -82,11 +68,10 @@ def _run_journey_b_backend(
     from app.main import app
     from app.models import Usuario
     from app.services.restaurant_provisioning import validate_operational_qa_token
-    from app.services.saas_asaas import SaasAsaasService
-    from app.services.signup_notifications import dispatch_batch
 
     client = TestClient(app)
     suffix = uuid.uuid4().hex[:8]
+    qa_test_email = f"owner-{suffix}@forno-qa.example.com"
     prov_token = os.getenv("KOMA_PROVISIONING_API_TOKEN") or f"qa-prov-{suffix}"
     os.environ["KOMA_PROVISIONING_API_TOKEN"] = prov_token
     prov_headers = {"Authorization": f"Bearer {prov_token}", "Idempotency-Key": str(uuid.uuid4())}
@@ -143,13 +128,11 @@ def _run_journey_b_backend(
     assert handoff_resp.json()["inviteQueued"] is True
     assert client.get("/caixa/configuracoes", headers=prov_auth).status_code == 401
 
-    # 4) Recuperar token de ativação e opcionalmente disparar Resend real
+    # 4) Ler token e estado da fila apenas para o ensaio local (não comprova entrega)
     with SessionLocal() as db, tenant_session_scope(db, tid):
         owner = db.query(Usuario).filter_by(restaurante_id=tid, email=qa_test_email).one()
         invite_token = owner.token_convite
         assert invite_token
-        if send_real_email:
-            dispatch_batch()
         notif = db.execute(
             text(
                 "SELECT id, status FROM koma_internal.signup_delivery_status() "
@@ -169,46 +152,45 @@ def _run_journey_b_backend(
     owner_auth = {"Authorization": f"Bearer {act_resp.json()['access_token']}"}
     assert client.get("/caixa/configuracoes", headers=owner_auth).status_code == 200
 
-    # 6) Sincronização Asaas Sandbox real (se habilitado)
-    asaas_customer_id = None
-    if sync_real_asaas:
-        asaas = SaasAsaasService()
-        asaas_customer_id = asaas.ensure_customer(
-            name=f"Loja QA 0311 {suffix}",
-            email=qa_test_email,
-            cpf_cnpj="52998224725",
-            external_reference=f"koma-qa-0311-{tid}",
-        )
-
     return {
         "tenant_id": tid,
         "qa_token_valid": True,
         "provisional_revoked_401": True,
-        "owner_activated": True,
+        "owner_activated_from_database_token": True,
         "email_queue_status": email_status,
-        "asaas_sandbox_customer_id": asaas_customer_id,
     }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Homologação 03.11 com backend real + PG + Resend + Asaas Sandbox")
+    parser = argparse.ArgumentParser(description="Verificação local Jornada B (03.11) com PostgreSQL descartável")
     parser.add_argument("--mode", choices=["preflight", "backend-qa", "full"], default="preflight")
     args = parser.parse_args()
 
+    if args.mode == "full":
+        print(
+            "BLOQUEADO: este script não comprova convite recebido nem vínculo Asaas. "
+            "Siga o roteiro integrado da Jornada B em docs/engineering/saas-asaas-migration.md.",
+            file=sys.stderr,
+        )
+        return 2
+
     preflight = _run_preflight()
     if args.mode == "preflight":
-        print({"mode": "preflight", "preflight": preflight})
+        print({"mode": "preflight", "evidence": "configuration_only", "preflight": preflight})
         return 0
 
-    qa_email = str(preflight["qa_test_email"])
-    send_real_email = args.mode == "full" and bool(preflight["resend_configured"])
-    sync_real_asaas = args.mode == "full" and bool(preflight["asaas_key_configured"])
-    result = _run_journey_b_backend(
-        send_real_email=send_real_email,
-        sync_real_asaas=sync_real_asaas,
-        qa_test_email=qa_email,
-    )
-    print({"mode": args.mode, "preflight": preflight, "journey_b": result})
+    if not preflight["database_postgres"]:
+        print("BLOQUEADO: backend-qa exige PostgreSQL descartável.", file=sys.stderr)
+        return 2
+
+    result = _run_journey_b_backend()
+    print({
+        "mode": "backend-qa",
+        "evidence": "backend_only",
+        "mailbox_delivery_verified": False,
+        "asaas_customer_link_verified": False,
+        "journey_b": result,
+    })
     return 0
 
 
