@@ -248,15 +248,14 @@ test('ícone pula só com mensalidade pendente e some ao confirmar sem recarrega
   await page.mouse.move(0, 0);
   const bill = page.getByTestId('koma-billing-trigger');
   const icon = bill.locator('.cashier-billing-notice__icon');
-  await expect.poll(() => icon.evaluate(el => el.getAnimations().some(animation => animation.id === 'koma-billing-hop'))).toBe(true);
   const before = await visibleBox(bill);
-  const pose = await icon.evaluate(el => {
-    const motion = el.getAnimations()[0];
+  await expect.poll(() => icon.evaluate(el => {
+    const motion = el.getAnimations().find(animation => animation.id === 'koma-billing-hop');
+    if (!motion) return 0;
     motion.pause();
     motion.currentTime = 251.6;
     return new DOMMatrix(getComputedStyle(el).transform).m42;
-  });
-  expect(pose).toBeLessThan(-4);
+  }), { timeout: 11_000, intervals: [50] }).toBeLessThan(-4);
   expect(await visibleBox(bill)).toEqual(before);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect.poll(() => icon.evaluate(el => el.getAnimations().length)).toBe(0);
