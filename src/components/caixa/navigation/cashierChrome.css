@@ -293,6 +293,16 @@
   transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 100ms ease;
 }
 
+.cashier-shell .cashier-mobile-bottom-bar__items:has(.cashier-mobile-bottom-bar__contract) {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.cashier-shell .cashier-mobile-bottom-bar__action.cashier-mobile-bottom-bar__contract {
+  border-color: var(--koma-border-strong);
+  background: var(--koma-surface-raised);
+  color: var(--koma-text-primary);
+}
+
 .cashier-shell .cashier-mobile-bottom-bar__action[aria-current="page"] {
   background: var(--kc-chrome-selected);
   color: var(--kc-chrome-on-selected);

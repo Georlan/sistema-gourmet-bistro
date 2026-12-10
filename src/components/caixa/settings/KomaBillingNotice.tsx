@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, CreditCard, ShieldAlert } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { AlertTriangle, CheckCircle2, Clock, CreditCard, FileText, ShieldAlert } from 'lucide-react';
 import { authFetch } from '../../../utils/authRequest';
 
 export type Billing = {
@@ -169,12 +170,15 @@ export function KomaBillingNotice({
   apiBaseUrl,
   authHeaders,
   onOpenBilling,
+  mobileContractSlotRef,
 }: {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
-  onOpenBilling: (consolidated: boolean) => void;
+  onOpenBilling: (consolidated: boolean, focusContent: boolean) => void;
+  mobileContractSlotRef: RefObject<HTMLDivElement | null>;
 }) {
   const [billing, setBilling] = useState<Billing | null>(null);
+  const [mobileContractSlot, setMobileContractSlot] = useState<HTMLDivElement | null>(null);
   const requestSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const inFlightRef = useRef(false);
@@ -224,6 +228,10 @@ export function KomaBillingNotice({
   const pollingActive = shouldPollPendingBillingNotice(billing);
 
   useEffect(() => {
+    setMobileContractSlot(mobileContractSlotRef.current);
+  }, [mobileContractSlotRef]);
+
+  useEffect(() => {
     void load();
     const refresh = () => {
       if (document.visibilityState === 'visible') void load();
@@ -262,6 +270,34 @@ export function KomaBillingNotice({
   const isConfirmed = billing.payment_state === 'confirmed' && billing.recently_confirmed;
   const isError = Boolean(billing.gateway_error || billing.payment_state === 'gateway_error');
 
+  // Compact only the standalone contract reminder. Financial warnings and
+  // restrictions must remain readable without opening Meu Plano.
+  const mobileContractOnly = Boolean(
+    mobileContractSlot &&
+      billing.can_manage_billing !== false &&
+      billing.contract_acceptance_pending &&
+      billing.new_sales_allowed &&
+      !['due_soon', 'overdue', 'restricted'].includes(billing.status) &&
+      !billing.last_trial_day &&
+      !billing.due_today &&
+      !billing.hosted_invoice_url &&
+      !isConfirmed &&
+      !isError &&
+      (!billing.payment_state || billing.payment_state === 'none'),
+  );
+
+  const openBilling = (focusContent = false) => {
+    if (billing.contract_acceptance_pending) {
+      try {
+        window.sessionStorage.setItem('koma_open_contract_offer', '1');
+      } catch {
+        /* Ignore storage errors in restricted contexts. */
+      }
+      window.dispatchEvent(new CustomEvent('koma:open-contract-offer'));
+    }
+    onOpenBilling(Boolean(billing.invoice_id), focusContent);
+  };
+
   const borderClass = isRestricted
     ? 'border-rose-500/50'
     : isConfirmed
@@ -280,12 +316,12 @@ export function KomaBillingNotice({
           ? AlertTriangle
           : CreditCard;
 
-  return (
+  const banner = (
     <section
       role="status"
       aria-label="Cobrança KÔMA"
       data-testid="koma-billing-notice"
-      className={`mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border ${borderClass} bg-koma-panel p-4 text-sm text-koma-foreground`}
+      className={`mx-3 mt-3 ${mobileContractOnly ? 'hidden lg:flex' : 'flex'} flex-wrap items-center justify-between gap-3 rounded-xl border ${borderClass} bg-koma-panel p-4 text-sm text-koma-foreground`}
     >
       <div className="flex items-start gap-3 min-w-0 flex-1">
         <Icon className="mt-0.5 h-5 w-5 shrink-0 text-koma-secondary" aria-hidden="true" />
@@ -316,17 +352,7 @@ export function KomaBillingNotice({
           )}
           <button
             type="button"
-            onClick={() => {
-              if (billing.contract_acceptance_pending) {
-                try {
-                  window.sessionStorage.setItem('koma_open_contract_offer', '1');
-                } catch {
-                  /* Ignore storage errors in restricted contexts. */
-                }
-                window.dispatchEvent(new CustomEvent('koma:open-contract-offer'));
-              }
-              onOpenBilling(Boolean(billing.invoice_id));
-            }}
+            onClick={() => openBilling()}
             className="min-h-11 rounded-lg border border-koma-border bg-koma-raised px-4 text-xs font-bold hover:border-koma-border-strong cursor-pointer"
           >
             {isConfirmed
@@ -342,5 +368,25 @@ export function KomaBillingNotice({
         </div>
       )}
     </section>
+  );
+
+  return (
+    <>
+      {mobileContractOnly && mobileContractSlot && createPortal(
+        <button
+          type="button"
+          aria-label="Revisar contrato"
+          title="Revisar contrato"
+          data-testid="koma-mobile-contract-button"
+          onClick={() => openBilling(true)}
+          className="cashier-mobile-bottom-bar__action cashier-mobile-bottom-bar__contract"
+        >
+          <span className="cashier-mobile-bottom-bar__icon" aria-hidden="true"><FileText size={22} /></span>
+          <span className="cashier-mobile-bottom-bar__label">Contrato</span>
+        </button>,
+        mobileContractSlot,
+      )}
+      {banner}
+    </>
   );
 }
