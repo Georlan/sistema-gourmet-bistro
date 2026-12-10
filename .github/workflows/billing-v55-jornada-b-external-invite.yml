@@ -1,0 +1,83 @@
+name: Jornada B QA (single approved invite)
+on:
+  push:
+    branches: [qa/billing-v55-cloud-20261130]
+    paths: [.github/workflows/billing-v55-jornada-b-external-invite.yml]
+permissions: {}
+concurrency:
+  group: koma-qa-jornada-b-one-invite
+  cancel-in-progress: false
+jobs:
+  invite:
+    if: github.ref == 'refs/heads/qa/billing-v55-cloud-20261130' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    environment: billing-v55-sandbox
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Prepare disposable QA backend and PostgreSQL 17
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit=435503f4e538dde5b991abc21dbaab1af4c4387d
+          git init -q "$RUNNER_TEMP/koma"
+          git -C "$RUNNER_TEMP/koma" fetch --depth=1 https://github.com/Georlan/sistema-gourmet-bistro.git "$commit"
+          git -C "$RUNNER_TEMP/koma" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/koma" rev-parse HEAD)" = "$commit"
+          docker run --rm -d --name koma-jornada-b-db --tmpfs /var/lib/postgresql/data \
+            -e POSTGRES_PASSWORD=disposable-qa-only -e POSTGRES_DB=koma_jornada_b_test \
+            -p 127.0.0.1:48137:5432 postgres:17-alpine >/dev/null
+          for i in {1..30}; do
+            if docker exec koma-jornada-b-db pg_isready -U postgres -d koma_jornada_b_test >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec koma-jornada-b-db psql -v ON_ERROR_STOP=1 -U postgres -d koma_jornada_b_test \
+            -c 'CREATE ROLE anon; CREATE ROLE authenticated;' >/dev/null
+          cd "$RUNNER_TEMP/koma/backend"
+          python -m pip install --disable-pip-version-check -q -r requirements.txt
+          export ENVIRONMENT=test
+          export DATABASE_URL=postgresql://postgres:disposable-qa-only@127.0.0.1:48137/koma_jornada_b_test
+          export MIGRATION_DATABASE_URL="$DATABASE_URL"
+          alembic upgrade head >/dev/null 2>&1
+      - name: Send one approved QA invite using the actual KOMA outbox
+        shell: bash
+        env:
+          ENVIRONMENT: test
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+          KOMA_QA_TEST_EMAIL: ${{ vars.KOMA_QA_TEST_EMAIL }}
+          KOMA_JORNADA_B_SINGLE_INVITE: 'yes'
+          KOMA_SAAS_ASAAS_ENV: sandbox
+          KOMA_SAAS_ASAAS_ENABLED: 'false'
+          KOMA_SAAS_AUTO_BILLING_ENABLED: 'false'
+          KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED: 'false'
+          DATABASE_URL: postgresql://postgres:disposable-qa-only@127.0.0.1:48137/koma_jornada_b_test
+        run: |
+          set -euo pipefail
+          test -n "$KOMA_QA_TEST_EMAIL"
+          test -n "$EMAIL_FROM"
+          test -n "$RESEND_API_KEY"
+          export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          export ENCRYPTION_KEY="$(python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+          curl --proto '=https' --fail --silent --show-error --location --max-time 60 \
+            'https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64' \
+            --output "$RUNNER_TEMP/cloudflared"
+          printf '%s  %s\n' '55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef' "$RUNNER_TEMP/cloudflared" | sha256sum -c
+          chmod 700 "$RUNNER_TEMP/cloudflared"
+          "$RUNNER_TEMP/cloudflared" tunnel --no-autoupdate --url http://127.0.0.1:48136 >"$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          tunnel_pid=$!
+          trap 'kill "$tunnel_pid" 2>/dev/null || true; rm -f "$RUNNER_TEMP/cloudflared.log"' EXIT
+          for i in {1..30}; do
+            KOMA_PUBLIC_APP_URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -1 || true)
+            if [ -n "$KOMA_PUBLIC_APP_URL" ]; then break; fi
+            sleep 1
+          done
+          test -n "$KOMA_PUBLIC_APP_URL"
+          export KOMA_PUBLIC_APP_URL
+          cd "$RUNNER_TEMP/koma"
+          python backend/scripts/verify_journey_0311_sandbox.py --mode external-invite-qa
+      - name: Dispose of QA database
+        if: always()
+        run: docker rm -f koma-jornada-b-db >/dev/null 2>&1 || true
