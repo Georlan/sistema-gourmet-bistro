@@ -21,7 +21,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          commit=435503f4e538dde5b991abc21dbaab1af4c4387d
+          commit=bb508f374ab899a7d44692ad09fa7bb50707e63a
           git init -q "$RUNNER_TEMP/koma"
           git -C "$RUNNER_TEMP/koma" fetch --depth=1 https://github.com/Georlan/sistema-gourmet-bistro.git "$commit"
           git -C "$RUNNER_TEMP/koma" checkout --detach FETCH_HEAD
