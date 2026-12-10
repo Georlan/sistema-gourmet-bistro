@@ -272,6 +272,45 @@ export function KomaBillingNotice({
     if (!showNotice) setExpanded(false);
   }, [showNotice]);
 
+  const needsPayment = Boolean(billing && billing.can_manage_billing !== false
+    && !billing.gateway_error && !refundedPaidCycleRestrictsSales(billing)
+    && !['processing', 'confirmed', 'refunded', 'gateway_error'].includes(billing.payment_state ?? 'none')
+    && (['pending', 'overdue'].includes(billing.payment_state ?? 'none')
+      || ['due_soon', 'overdue', 'restricted'].includes(billing.status)
+      || billing.due_today));
+
+  const iconRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!needsPayment || expanded) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let hop: Animation | undefined;
+    const stop = () => { hop?.cancel(); hop = undefined; };
+    const run = () => {
+      const button = disclosureRef.current;
+      // No ongoing compositor work while idle, on inactive tabs, or during interaction.
+      if (reduced.matches || document.hidden || !button || button.matches(':focus-visible, :hover')) return;
+      stop();
+      hop = iconRef.current?.animate([
+        { transform: 'translateY(0)', offset: 0 },
+        { transform: 'translateY(-5px)', offset: .37 },
+        { transform: 'translateY(0)', offset: .62 },
+        { transform: 'translateY(-2px)', offset: .75 },
+        { transform: 'translateY(0)', offset: 1 },
+      ], { duration: 680, easing: 'ease-in-out', id: 'koma-billing-hop' });
+    };
+    run();
+    const timer = window.setInterval(run, 9000);
+    const pauseIfNeeded = () => { if (reduced.matches || document.hidden) stop(); };
+    reduced.addEventListener('change', pauseIfNeeded);
+    document.addEventListener('visibilitychange', pauseIfNeeded);
+    return () => {
+      stop();
+      window.clearInterval(timer);
+      reduced.removeEventListener('change', pauseIfNeeded);
+      document.removeEventListener('visibilitychange', pauseIfNeeded);
+    };
+  }, [needsPayment, expanded]);
+
   if (!billing) return null;
   const paymentConfirmed = billing.can_manage_billing !== false
     && billing.payment_state === 'confirmed' && billing.recently_confirmed;
@@ -292,7 +331,7 @@ export function KomaBillingNotice({
       !['due_soon', 'overdue', 'restricted'].includes(billing.status) &&
       !billing.last_trial_day &&
       !billing.due_today &&
-      !billing.hosted_invoice_url &&
+      (!billing.hosted_invoice_url || billing.payment_state === 'confirmed') &&
       !isError &&
       (!billing.payment_state || ['none', 'confirmed'].includes(billing.payment_state)),
   );
@@ -309,13 +348,6 @@ export function KomaBillingNotice({
     }
     onOpenBilling(Boolean(billing.invoice_id), focusContent);
   };
-
-  const needsPayment = billing.can_manage_billing !== false
-    && !isError && !refundedPaidCycleRestrictsSales(billing)
-    && !['processing', 'confirmed', 'refunded'].includes(billing.payment_state ?? 'none')
-    && (['pending', 'overdue'].includes(billing.payment_state ?? 'none')
-      || ['due_soon', 'overdue', 'restricted'].includes(billing.status)
-      || Boolean(billing.due_today));
 
   const borderClass = isRestricted
     ? 'border-rose-500/50'
@@ -380,7 +412,7 @@ export function KomaBillingNotice({
         data-payment-due={needsPayment || undefined}
         onClick={() => contractOnly ? openBilling(true) : setExpanded(value => !value)}
       >
-        <span className="cashier-billing-notice__icon" aria-hidden="true">
+        <span ref={iconRef} className="cashier-billing-notice__icon" aria-hidden="true">
           {contractOnly ? <FileText size={16} /> : <Icon size={16} />}
         </span>
         <span className="sr-only lg:not-sr-only" role="status">{noticeLabel}</span>

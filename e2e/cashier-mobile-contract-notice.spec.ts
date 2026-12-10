@@ -248,24 +248,24 @@ test('ícone pula só com mensalidade pendente e some ao confirmar sem recarrega
   await page.mouse.move(0, 0);
   const bill = page.getByTestId('koma-billing-trigger');
   const icon = bill.locator('.cashier-billing-notice__icon');
-  await expect(icon).toHaveCSS('animation-name', 'koma-billing-hop');
+  await expect.poll(() => icon.evaluate(el => el.getAnimations().some(animation => animation.id === 'koma-billing-hop'))).toBe(true);
   const before = await visibleBox(bill);
   const pose = await icon.evaluate(el => {
     const motion = el.getAnimations()[0];
     motion.pause();
-    motion.currentTime = 270;
+    motion.currentTime = 251.6;
     return new DOMMatrix(getComputedStyle(el).transform).m42;
   });
   expect(pose).toBeLessThan(-4);
   expect(await visibleBox(bill)).toEqual(before);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(icon).toHaveCSS('animation-name', 'none');
+  await expect.poll(() => icon.evaluate(el => el.getAnimations().length)).toBe(0);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 
   paymentState = 'processing';
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
   await expect(bill).toHaveAccessibleName('Pagamento em processamento');
-  await expect(icon).toHaveCSS('animation-name', 'none');
+  await expect.poll(() => icon.evaluate(el => el.getAnimations().length)).toBe(0);
   await bill.click();
   await expect(bill).toHaveAttribute('aria-expanded', 'true');
 
@@ -278,5 +278,5 @@ test('ícone pula só com mensalidade pendente e some ao confirmar sem recarrega
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
   const contract = page.getByTestId('koma-contract-trigger');
   await expect(contract).toBeVisible();
-  await expect(contract.locator('.cashier-billing-notice__icon')).toHaveCSS('animation-name', 'none');
+  expect(await contract.locator('.cashier-billing-notice__icon').evaluate(el => el.getAnimations().length)).toBe(0);
 });

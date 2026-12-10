@@ -760,21 +760,9 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .cashier-shell .cashier-billing-notice__chip[data-payment-due="true"]:not([aria-expanded="true"]) .cashier-billing-notice__icon {
-    animation: koma-billing-hop 9s ease-in-out infinite;
-  }
-  .cashier-shell .cashier-billing-notice__chip[data-payment-due="true"]:not([aria-expanded="true"]):is(:hover, :focus-visible) .cashier-billing-notice__icon {
-    animation: none;
-  }
   .cashier-shell .cashier-billing-notice__details:not(.hidden) {
     animation: koma-billing-details-in 160ms ease-out both;
   }
-}
-@keyframes koma-billing-hop {
-  0%, 8%, 100% { transform: translateY(0); }
-  3% { transform: translateY(-5px); }
-  5% { transform: translateY(0); }
-  6% { transform: translateY(-2px); }
 }
 @keyframes koma-billing-details-in {
   from { opacity: 0; transform: translateY(4px); }
