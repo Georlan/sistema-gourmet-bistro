@@ -55,6 +55,10 @@ test('contrato pendente fora da dock não cobre navegação ou sacola', async ({
     await expect(banner).toHaveCount(0);
     const initialHeader = await visibleBox(toolbar);
     const initialSearch = await visibleBox(search);
+    const subnav = page.getByRole('navigation', { name: 'Telas desta área' });
+    const initialSubnav = await visibleBox(subnav);
+    const product = page.getByText('Risoto da casa', { exact: true });
+    const initialProduct = await visibleBox(product);
     const initialNav = await visibleBox(nav);
     const initialBag = await visibleBox(bagButton);
 
@@ -67,8 +71,10 @@ test('contrato pendente fora da dock não cobre navegação ou sacola', async ({
     expect(contract.width).toBeGreaterThanOrEqual(44);
     expect(contract.height).toBeGreaterThanOrEqual(44);
     expect(await visibleBox(toolbar)).toEqual(initialHeader);
-    const shiftedSearch = await visibleBox(search);
-    expect(shiftedSearch.y - initialSearch.y).toBeLessThanOrEqual(44);
+    expect(await visibleBox(search)).toEqual(initialSearch);
+    expect(await visibleBox(subnav)).toEqual(initialSubnav);
+    expect(await visibleBox(product)).toEqual(initialProduct);
+    expect(contract.y + contract.height).toBeLessThanOrEqual(initialBag.y);
     expect(await visibleBox(nav)).toEqual(initialNav);
     expect(await visibleBox(bagButton)).toEqual(initialBag);
     await expect(title).toBeVisible();
@@ -104,7 +110,7 @@ test('contrato pendente fora da dock não cobre navegação ou sacola', async ({
 test('mensalidade tem detalhes flutuantes sem mexer na dock e sem mudança de permissões', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile-390', 'Verifica a variante compacta mobile.');
   let canManageBilling = true;
-  let status = 'overdue';
+  let status = 'current';
   await mockPdv(page);
   await page.route('**/payments/direct-pix/billing-status', route =>
     route.fulfill({ json: { ...billingStatus, status, open_total: '79.90', contract_acceptance_pending: false,
@@ -116,10 +122,16 @@ test('mensalidade tem detalhes flutuantes sem mexer na dock e sem mudança de pe
   const dock = page.getByRole('navigation', { name: 'Navegação móvel principal' });
   const cart = page.locator('#pdv-review-btn');
   const details = banner.locator('.cashier-billing-notice__details');
-  await expect(chip).toHaveText('Mensalidade pendente');
-  await expect(details).toBeHidden();
+  await expect(chip).toHaveCount(0);
   const dockBefore = await visibleBox(dock);
   const cartBefore = await visibleBox(cart);
+  const search = page.getByPlaceholder('Buscar item, descrição ou código');
+  const searchBefore = await visibleBox(search);
+  status = 'overdue';
+  await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
+  await expect(chip).toHaveText('Mensalidade pendente');
+  await expect(details).toBeHidden();
+  expect(await visibleBox(search)).toEqual(searchBefore);
 
   await chip.click();
   await expect(chip).toHaveAttribute('aria-expanded', 'true');
@@ -150,6 +162,19 @@ test('mensalidade tem detalhes flutuantes sem mexer na dock e sem mudança de pe
   await expect(details.getByText('Novas vendas temporariamente restringidas')).toBeVisible();
   await expect(details.getByRole('button')).toHaveCount(1); // Só fechar, sem regularizar.
   await expect(details).not.toContainText('79,90');
+
+  // The support report came from the Salão screen with an actual sales restriction.
+  await page.keyboard.press('Escape');
+  status = 'current';
+  await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
+  await expect(chip).toHaveCount(0);
+  await page.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Salão' }).click();
+  const tables = page.getByRole('button', { name: /Ver comanda.*Mesa 01/ });
+  const beforeRestriction = await visibleBox(tables);
+  status = 'restricted';
+  await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
+  await expect(chip).toHaveText('Novas vendas restritas');
+  expect(await visibleBox(tables)).toEqual(beforeRestriction);
 });
 
 test('lembrete some sem recarregar após o aceite', async ({ page }, testInfo) => {
