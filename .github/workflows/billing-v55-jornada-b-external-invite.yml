@@ -30,10 +30,10 @@ jobs:
             -e POSTGRES_PASSWORD=disposable-qa-only -e POSTGRES_DB=koma_jornada_b_test \
             -p 127.0.0.1:48137:5432 postgres:17-alpine >/dev/null
           for i in {1..30}; do
-            if docker exec koma-jornada-b-db pg_isready -U postgres -d koma_jornada_b_test >/dev/null 2>&1; then break; fi
+            if docker exec -e PGPASSWORD=disposable-qa-only koma-jornada-b-db psql -h 127.0.0.1 -U postgres -d koma_jornada_b_test -c "SELECT 1" >/dev/null 2>&1; then break; fi
             sleep 1
           done
-          docker exec koma-jornada-b-db psql -v ON_ERROR_STOP=1 -U postgres -d koma_jornada_b_test \
+          docker exec -e PGPASSWORD=disposable-qa-only koma-jornada-b-db psql -h 127.0.0.1 -v ON_ERROR_STOP=1 -U postgres -d koma_jornada_b_test \
             -c 'CREATE ROLE anon; CREATE ROLE authenticated;' >/dev/null
           cd "$RUNNER_TEMP/koma/backend"
           python -m pip install --disable-pip-version-check -q -r requirements.txt
