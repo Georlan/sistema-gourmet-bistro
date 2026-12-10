@@ -563,18 +563,21 @@ print(json.dumps({
       const webhookBody = await webhookRes.json();
       expect(webhookBody.reconciled).toBe(true);
 
-      // 3. Medir convergência automática SEM clique, SEM F5, SEM trocar de aba (<= 2000ms)
-      await expect(pagePlanA.getByTestId('subscription-control-panel')).toContainText(/quitada|Cobrança liquidada e conciliada/i, { timeout: 2000 });
-      const msPlanA = Date.now() - t0;
-
-      await expect(pageCaixaA.getByTestId('koma-billing-payment-confirmed')).toContainText(/Pagamento da assinatura confirmado|Recebimento confirmado/i, { timeout: 2000 });
-      const msCaixaA = Date.now() - t0;
-
-      await expect(pageSession2A.getByTestId('koma-billing-payment-confirmed')).toContainText(/Pagamento da assinatura confirmado|Recebimento confirmado/i, { timeout: 2000 });
-      const msSession2A = Date.now() - t0;
-
-      await expect(pageSupportA.getByTestId('koma-billing-payment-confirmed')).toContainText(/Pagamento da assinatura confirmado|Recebimento confirmado/i, { timeout: 2000 });
-      const msSupportA = Date.now() - t0;
+      // Measure independently: one screen cannot inherit another screen's wait.
+      const measure = async (assertion: Promise<void>) => {
+        await assertion;
+        return Date.now() - t0;
+      };
+      const settledNotice = (page: Page) =>
+        expect(page.getByTestId('koma-billing-payment-confirmed')).toHaveText('Pagamento da assinatura confirmado', { timeout: 2000 });
+      const centralSummary = pageCentral.getByTestId('restaurant-360-billing-summary');
+      const [msPlanA, msCaixaA, msSession2A, msSupportA, msCentral] = await Promise.all([
+        measure(expect(pagePlanA.getByTestId('subscription-control-panel')).toContainText(/quitada|Cobrança liquidada e conciliada/i, { timeout: 2000 })),
+        measure(settledNotice(pageCaixaA)),
+        measure(settledNotice(pageSession2A)),
+        measure(settledNotice(pageSupportA)),
+        measure(expect(centralSummary).toContainText(/Ativa.*Fatura quitada.*10\/01\/2027/is, { timeout: 2000 })),
+      ]);
 
       // Verificar isolamento cross-tenant na Loja B
       await pageCaixaB.waitForTimeout(500);
@@ -597,10 +600,6 @@ print(json.dumps({
       expect(msSession2A).toBeLessThanOrEqual(2000);
       expect(msSupportA).toBeLessThanOrEqual(2000);
 
-      // Verificar Central KÔMA (Restaurante 360) atualização automática (assert estrito <= 2000ms)
-      await expect(pageCentral.getByTestId('restaurant-360-billing-summary')).toContainText(/Ativa.*Fatura quitada/i, { timeout: 2000 });
-      await expect(pageCentral.getByTestId('restaurant-360-billing-summary')).toContainText(/10\/01\/2027/i, { timeout: 2000 });
-      const msCentral = Date.now() - t0;
       console.log(`[MEASURE WS CENTRAL 360] Central360=${msCentral}ms`);
       expect(msCentral).toBeLessThanOrEqual(2000);
 
