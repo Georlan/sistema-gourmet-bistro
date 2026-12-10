@@ -53,6 +53,7 @@ interface SuperAdminContractInviteCardProps {
   hasLinkedContract?: boolean;
   ctaLabel?: string;
   canManageCommercial?: boolean;
+  isTestAccount?: boolean;
   operatorPermissions?: readonly string[] | null;
   onGenerateInvite: (input: ContractInviteGenerateInput) => Promise<ContractInviteGeneratedResult>;
 }
@@ -78,6 +79,7 @@ export function SuperAdminContractInviteCard({
   hasLinkedContract = false,
   ctaLabel = "Gerar link único de aceite",
   canManageCommercial,
+  isTestAccount = false,
   operatorPermissions,
   onGenerateInvite,
 }: SuperAdminContractInviteCardProps) {
@@ -203,6 +205,7 @@ export function SuperAdminContractInviteCard({
         body: JSON.stringify({
           recipient_email: sendEmailInput.trim() || null,
           recipient_name: sendNameInput.trim() || null,
+          allow_test: Boolean(isTestAccount),
           reason: "Reenvio/atualização de destinatário da oferta contratual pelo Restaurante 360",
         }),
       });

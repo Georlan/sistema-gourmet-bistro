@@ -23,6 +23,7 @@ export interface OperationalQaSnapshot {
 interface SuperAdminOnboardingQaCardProps {
   tenantId: string;
   tenantName: string;
+  isTestAccount?: boolean;
   operationalQa?: OperationalQaSnapshot | null;
   operationReleased?: boolean;
   onUpdated: () => Promise<void> | void;
@@ -50,6 +51,7 @@ function buildFullQaUrl(qaMenuPath: string): string {
 export function SuperAdminOnboardingQaCard({
   tenantId,
   tenantName,
+  isTestAccount = false,
   operationalQa,
   operationReleased = false,
   onUpdated,
@@ -64,6 +66,11 @@ export function SuperAdminOnboardingQaCard({
   const [notice, setNotice] = useState<string | null>(null);
   const [qaLink, setQaLink] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<"link" | "whatsapp" | null>(null);
+  const [handoffFormOpen, setHandoffFormOpen] = useState(false);
+  const [handoffName, setHandoffName] = useState("");
+  const [handoffEmail, setHandoffEmail] = useState("");
+  const [handoffBusy, setHandoffBusy] = useState(false);
+  const [handoffDone, setHandoffDone] = useState(false);
 
   useEffect(() => {
     setStartFormOpen(false);
@@ -72,6 +79,11 @@ export function SuperAdminOnboardingQaCard({
     setNotice(null);
     setQaLink(null);
     setCopiedKey(null);
+    setHandoffFormOpen(false);
+    setHandoffName("");
+    setHandoffEmail("");
+    setHandoffBusy(false);
+    setHandoffDone(false);
   }, [tenantId]);
 
   const copyText = async (text: string, key: "link" | "whatsapp") => {
@@ -152,6 +164,40 @@ export function SuperAdminOnboardingQaCard({
     }
   };
 
+  const handleOwnerHandoff = async () => {
+    const cleanName = handoffName.trim();
+    const cleanEmail = handoffEmail.trim().toLowerCase();
+    if (handoffBusy || cleanName.length < 2 || !cleanEmail.includes("@")) return;
+    setHandoffBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await superAdminFetch(
+        `/api/provisioning/tenants/${encodeURIComponent(tenantId)}/owner-handoff`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ owner_name: cleanName, owner_email: cleanEmail }),
+        },
+      );
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || body?.inviteQueued !== true) {
+        throw new Error(body?.detail || "Não foi possível entregar a loja ao proprietário.");
+      }
+      setHandoffDone(true);
+      setHandoffFormOpen(false);
+      setQaLink(null);
+      setNotice(
+        `Acesso provisório revogado e convite de ativação enviado para ${cleanEmail}.`,
+      );
+      await onUpdated();
+    } catch (err) {
+      setError(superAdminErrorMessage(err));
+    } finally {
+      setHandoffBusy(false);
+    }
+  };
+
   const qaActive = Boolean(operationalQa?.active);
 
   return (
@@ -209,6 +255,19 @@ export function SuperAdminOnboardingQaCard({
           >
             <Power className="h-3.5 w-3.5" />
             Encerrar homologação
+          </button>
+        )}
+
+        {isTestAccount && !operationReleased && !handoffDone && !handoffFormOpen && (
+          <button
+            type="button"
+            onClick={() => {
+              setHandoffFormOpen(true);
+              setError(null);
+            }}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#00b894]/60 bg-koma-page px-3.5 py-2 text-xs font-bold text-[#00b894] hover:bg-emerald-950/30"
+          >
+            Entregar ao proprietário
           </button>
         )}
       </div>
@@ -385,6 +444,54 @@ export function SuperAdminOnboardingQaCard({
               type="button"
               disabled={busy}
               onClick={() => setEndFormOpen(false)}
+              className="min-h-[44px] rounded-lg border border-zinc-700 px-3.5 py-2 text-xs font-bold text-koma-secondary"
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
+
+      {handoffFormOpen && (
+        <div className="rounded-xl border border-[#00b894]/40 bg-koma-page p-4 space-y-3" data-testid="qa-owner-handoff-form">
+          <p className="text-xs font-bold text-koma-foreground">
+            Entregar loja QA ao proprietário (revoga acesso provisório)
+          </p>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <label className="block text-xs font-semibold text-koma-foreground">
+              Nome do proprietário
+              <input
+                type="text"
+                value={handoffName}
+                onChange={event => setHandoffName(event.target.value)}
+                placeholder="Nome completo"
+                className="mt-1 block min-h-[44px] w-full rounded-lg border border-zinc-700 bg-koma-card px-3 py-2 text-xs text-koma-foreground"
+              />
+            </label>
+            <label className="block text-xs font-semibold text-koma-foreground">
+              E-mail do proprietário
+              <input
+                type="email"
+                value={handoffEmail}
+                onChange={event => setHandoffEmail(event.target.value)}
+                placeholder="proprietario@restaurante.com.br"
+                className="mt-1 block min-h-[44px] w-full rounded-lg border border-zinc-700 bg-koma-card px-3 py-2 text-xs text-koma-foreground"
+              />
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={handoffBusy || handoffName.trim().length < 2 || !handoffEmail.trim().includes("@")}
+              onClick={() => void handleOwnerHandoff()}
+              className="min-h-[44px] rounded-lg bg-[#00b894] px-4 py-2 text-xs font-black text-black disabled:opacity-50"
+            >
+              {handoffBusy ? "Entregando…" : "Confirmar entrega e revogar provisório"}
+            </button>
+            <button
+              type="button"
+              disabled={handoffBusy}
+              onClick={() => setHandoffFormOpen(false)}
               className="min-h-[44px] rounded-lg border border-zinc-700 px-3.5 py-2 text-xs font-bold text-koma-secondary"
             >
               Cancelar

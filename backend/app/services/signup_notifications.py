@@ -431,6 +431,8 @@ def cancel_pending_contract_offer_reminders(db, tenant_id: int) -> int:
 def cancel_pending_subscription_reminders(db, tenant_id: int, *, reason: str = "subscription_canceled") -> int:
     """Cancela lembretes pendentes de oferta contratual e vencimento de assinatura após cancelamento."""
     tid = int(tenant_id)
+    if tid <= 0:
+        raise ValueError("tenant_id inválido para cancelar lembretes.")
     contract_prefix = f"contract-offer-{tid}:contract-reminder-"
     billing_due_soon_pattern = f"tenant-{tid}:invoice-%:billing-due_soon:%"
     billing_overdue_pattern = f"tenant-{tid}:invoice-%:billing-overdue:%"
