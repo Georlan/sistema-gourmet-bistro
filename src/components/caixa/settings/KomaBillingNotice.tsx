@@ -291,12 +291,12 @@ export function KomaBillingNotice({
       if (reduced.matches || document.hidden || !button || button.matches(':focus-visible, :hover')) return;
       stop();
       hop = iconRef.current?.animate([
-        { transform: 'translateY(0)', offset: 0 },
-        { transform: 'translateY(-5px)', offset: .37 },
-        { transform: 'translateY(0)', offset: .62 },
-        { transform: 'translateY(-2px)', offset: .75 },
+        { transform: 'translateY(0)', offset: 0, easing: 'ease-out' },
+        { transform: 'translateY(-5px)', offset: .37, easing: 'ease-in' },
+        { transform: 'translateY(0)', offset: .62, easing: 'ease-out' },
+        { transform: 'translateY(-2px)', offset: .75, easing: 'ease-in' },
         { transform: 'translateY(0)', offset: 1 },
-      ], { duration: 680, easing: 'ease-in-out', id: 'koma-billing-hop' });
+      ], { duration: 680, id: 'koma-billing-hop' });
     };
     run();
     const timer = window.setInterval(run, 9000);

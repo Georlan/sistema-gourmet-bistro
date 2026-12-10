@@ -576,7 +576,10 @@ print(json.dumps({
         measure(settledNotice(pageCaixaA)),
         measure(settledNotice(pageSession2A)),
         measure(settledNotice(pageSupportA)),
-        measure(expect(centralSummary).toContainText(/Ativa.*Fatura quitada.*10\/01\/2027/is, { timeout: 2000 })),
+        measure(expect.poll(async () => {
+          const text = await centralSummary.textContent({ timeout: 250 }).catch(() => '') ?? '';
+          return /Ativa.*Fatura quitada/is.test(text) && /10\/01\/2027/i.test(text);
+        }, { timeout: 2000, intervals: [50] }).toBe(true)),
       ]);
 
       // Verificar isolamento cross-tenant na Loja B
