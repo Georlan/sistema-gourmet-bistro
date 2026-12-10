@@ -191,7 +191,7 @@ test('lembrete some sem recarregar após o aceite', async ({ page }, testInfo) =
   await expect(page.getByTestId('koma-billing-notice')).toHaveCount(0);
 });
 
-test('desktop: aviso flutuante não move Salão, abre sob demanda e devolve foco', async ({ page }, testInfo) => {
+test('desktop: aviso na barra de ferramentas não move Salão e devolve foco', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop-1366', 'Exercita o aviso no Caixa desktop.');
   let status = 'current';
   let pending = false;
@@ -219,9 +219,17 @@ test('desktop: aviso flutuante não move Salão, abre sob demanda e devolve foco
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
   const trigger = page.getByRole('button', { name: 'Mensalidade pendente', exact: true });
   const details = notice.locator('.cashier-billing-notice__details');
-  await expect(trigger).toBeVisible();
+  const topbar = page.locator('.cashier-topbar');
+  await expect(topbar.getByRole('button', { name: 'Mensalidade pendente', exact: true })).toBeVisible();
+  const headerBox = await visibleBox(topbar);
+  const triggerBox = await visibleBox(trigger);
+  expect(triggerBox.y).toBeGreaterThanOrEqual(headerBox.y);
+  expect(triggerBox.y + triggerBox.height).toBeLessThanOrEqual(headerBox.y + headerBox.height);
+  const theme = page.locator('#btn-caixa-theme');
+  expect(triggerBox.x + triggerBox.width).toBeLessThanOrEqual((await visibleBox(theme)).x);
   await expect(details).toBeHidden();
   await trigger.click();
+  expect((await visibleBox(details)).y).toBeGreaterThanOrEqual(triggerBox.y + triggerBox.height);
   await expect(details.getByRole('button', { name: 'Regularizar assinatura' })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(await visibleBox(table)).toEqual(before);
@@ -233,6 +241,12 @@ test('desktop: aviso flutuante não move Salão, abre sob demanda e devolve foco
   await page.keyboard.press('Escape');
   await expect(details).toBeHidden();
   await expect(trigger).toBeFocused();
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await expect(trigger).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1024);
+  await theme.click({ trial: true });
+  await page.getByRole('button', { name: /modo PDV em tela cheia/ }).click({ trial: true });
+
 });
 
 test('ícone pula só com mensalidade pendente e some ao confirmar sem recarregar', async ({ page }, testInfo) => {

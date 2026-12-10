@@ -280,6 +280,7 @@ export function CaixaPanel({
   } = useCashierNavigation({ hasOnlineMenu, planId: currentPlanId, entitlements: planEntitlements, showToast });
 
   const cashierContentRef = useRef<HTMLDivElement>(null);
+  const billingToolbarRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     if (!window.matchMedia('(max-width: 1023px)').matches) return;
@@ -815,6 +816,7 @@ export function CaixaPanel({
             </div>
 
             <div className={"cashier-topbar__actions flex items-center gap-2 shrink-0"}>
+              <div ref={billingToolbarRef} className="contents" />
               <CashierThemeToggle theme={theme} />
               <CashierTextSizeToggle size={fontSize} onChange={changeFontSize} />
               <button
@@ -869,6 +871,7 @@ export function CaixaPanel({
           <FeatureErrorBoundary label="Aviso de cobrança">
             <React.Suspense fallback={null}>
               <KomaBillingNotice
+                desktopSlotRef={billingToolbarRef}
                 apiBaseUrl={apiBaseUrl}
                 authHeaders={authHeaders}
                 onOpenBilling={(_consolidated, focusContent) => {
