@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, useId } from 'react';
-import { AlertTriangle, Clock, CreditCard, FileText, ShieldAlert, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, useId, type RefObject } from 'react';
+import { AlertTriangle, ChevronDown, Clock, CreditCard, FileText, ShieldAlert, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { authFetch } from '../../../utils/authRequest';
 
 export type Billing = {
@@ -168,16 +169,26 @@ export function KomaBillingNotice({
   apiBaseUrl,
   authHeaders,
   onOpenBilling,
+  desktopSlotRef,
 }: {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   onOpenBilling: (consolidated: boolean, focusContent: boolean) => void;
+  desktopSlotRef: RefObject<HTMLDivElement | null>;
 }) {
   const [billing, setBilling] = useState<Billing | null>(null);
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
   const disclosureRef = useRef<HTMLButtonElement>(null);
   const noticeRef = useRef<HTMLElement>(null);
+  const [desktopSlot, setDesktopSlot] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const sync = () => setDesktopSlot(desktop.matches ? desktopSlotRef.current : null);
+    sync();
+    desktop.addEventListener('change', sync);
+    return () => desktop.removeEventListener('change', sync);
+  }, [desktopSlotRef]);
   useEffect(() => {
     if (!expanded) return;
     const dismissOutside = (event: PointerEvent) => {
@@ -309,7 +320,7 @@ export function KomaBillingNotice({
       reduced.removeEventListener('change', pauseIfNeeded);
       document.removeEventListener('visibilitychange', pauseIfNeeded);
     };
-  }, [needsPayment, expanded]);
+  }, [needsPayment, expanded, desktopSlot]);
 
   if (!billing) return null;
   const paymentConfirmed = billing.can_manage_billing !== false
@@ -363,7 +374,7 @@ export function KomaBillingNotice({
   // If there is another actionable warning, do not headline a past payment.
   const activeBilling = billing.payment_state === 'confirmed' ? { ...billing, recently_confirmed: false } : billing;
   const title = pendingMonthlyPayment
-    ? `Mensalidade pendente${amount ? ` · ${amount}` : ''}`
+    ? 'Mensalidade pendente'
     : billingNoticeTitle(activeBilling);
   const noticeLabel = (() => {
     if (contractOnly) return 'Contrato disponível';
@@ -382,8 +393,7 @@ export function KomaBillingNotice({
     disclosureRef.current?.focus();
   };
 
-  return <>
-    {confirmation}
+  const notice = (
     <section
       ref={noticeRef}
       onBlur={event => {
@@ -415,7 +425,8 @@ export function KomaBillingNotice({
         <span ref={iconRef} className="cashier-billing-notice__icon" aria-hidden="true">
           {contractOnly ? <FileText size={16} /> : <Icon size={16} />}
         </span>
-        <span className="sr-only lg:not-sr-only" role="status">{noticeLabel}</span>
+        <span className="cashier-billing-notice__label sr-only lg:not-sr-only" role="status">{noticeLabel}</span>
+        {!contractOnly && <ChevronDown className="cashier-billing-notice__chevron hidden lg:block" size={14} aria-hidden="true" />}
       </button>
       <div
         id={detailsId}
@@ -427,7 +438,14 @@ export function KomaBillingNotice({
         <div className="flex items-start gap-3 min-w-0 flex-1">
           <Icon className="mt-0.5 h-5 w-5 shrink-0 text-koma-secondary" aria-hidden="true" />
           <div className="min-w-0">
-            <strong className="block" role="status">{title}</strong>
+            <span className="cashier-billing-notice__eyebrow hidden lg:block" aria-hidden="true">Conta e assinatura</span>
+            <strong className="cashier-billing-notice__title block" role="status">
+              {title}
+              {pendingMonthlyPayment && amount && <>
+                <span className="lg:sr-only">{' · '}</span>
+                <span className="cashier-billing-notice__amount">{amount}</span>
+              </>}
+            </strong>
             <p className="mt-1 text-xs text-koma-muted">
               {pendingMonthlyPayment ? 'Escolha como pagar. ' : ''}{billingNoticeDescription(activeBilling)}
             </p>
@@ -448,7 +466,7 @@ export function KomaBillingNotice({
             <button
               type="button"
               onClick={() => openBilling(true)}
-              className="min-h-11 rounded-lg border border-koma-border bg-koma-raised px-4 text-xs font-bold hover:border-koma-border-strong cursor-pointer"
+              className="cashier-billing-notice__action min-h-11 rounded-lg border border-koma-border bg-koma-raised px-4 text-xs font-bold hover:border-koma-border-strong cursor-pointer"
             >
               {billing.contract_acceptance_pending && (billing.status === 'overdue' || billing.status === 'restricted')
                   ? 'Revisar e aceitar contrato'
@@ -462,5 +480,6 @@ export function KomaBillingNotice({
         )}
       </div>
     </section>
-  </>;
+  );
+  return <>{confirmation}{desktopSlot ? createPortal(notice, desktopSlot) : notice}</>;
 }
