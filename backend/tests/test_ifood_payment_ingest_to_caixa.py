@@ -348,7 +348,7 @@ def test_ifood_mixed_payment_blocked_at_translator_no_comanda_or_pagamento(qa_if
 
     with SessionLocal() as db:
         assert db.query(Comanda).filter(Comanda.restaurante_id == qa_ifood_env["rid"]).count() == 0
-        assert db.query(Pagamento).count() == 0
+        assert db.query(Pagamento).filter(Pagamento.restaurante_id == qa_ifood_env["rid"]).count() == 0
 
 
 def test_ifood_unknown_method_and_inactive_mapping_flagged_for_review_in_caixa(qa_ifood_env):
