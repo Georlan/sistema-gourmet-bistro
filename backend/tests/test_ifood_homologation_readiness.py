@@ -5,11 +5,15 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
+import os
 import uuid
 
 from fastapi.testclient import TestClient
 import httpx
 import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import sessionmaker
 
 from app.adapters.orders.ifood_api import IfoodAPI, IfoodAPIError, IfoodApplicationCredentials
 from app.adapters.orders.ifood_catalog_mapping import (
@@ -21,7 +25,7 @@ from app.adapters.orders.ifood_order_translator import IfoodOrderTranslator
 from app.application.orders.commands import AcceptOrderCommand, CreateOrderCommand, OrderItemInput
 from app.application.orders.marketplace_ingress import UnmappedMarketplaceItemError
 from app.application.orders.service import OrderApplicationService
-from app.database import SessionLocal
+from app.database import SessionLocal, TenantSession
 from app.domain.orders.types import FulfillmentType, OrderChannel
 from app.main import app
 from app.models import (
@@ -146,9 +150,13 @@ def _build_ifood_order_payload(
 
 @pytest.fixture()
 def sim_env():
+    return _make_sim_env()
+
+
+def _make_sim_env(seed_sessions=SessionLocal):
     suffix = uuid.uuid4().hex[:6]
     merchant_uuid = uuid.uuid4()
-    with SessionLocal() as db:
+    with seed_sessions() as db:
         rest = Restaurante(id=50_000 + int(suffix, 16), nome=f"Sim iFood {suffix}", plano="premium")
         db.add(rest)
         db.flush()
@@ -876,7 +884,45 @@ def test_pilot_rejects_protected_tenants(rid):
 
 
 @pytest.mark.parametrize("prepaid", [True, False])
-def test_verified_test_catalog_queue_recovers_exactly_once(sim_env, prepaid):
+@pytest.mark.parametrize("production_catalog", [False, True])
+def test_verified_database_catalog_queue_recovers_exactly_once(sim_env, prepaid, production_catalog):
+    _exercise_verified_database_catalog(sim_env, prepaid, production_catalog)
+
+
+@pytest.mark.parametrize("prepaid", [True, False])
+def test_production_database_catalog_recovery_against_pg17_rls(prepaid):
+    owner = os.environ.get("KOMA_IFOOD_PG_TEST_URL")
+    runtime = os.environ.get("KOMA_IFOOD_PG_RUNTIME_TEST_URL")
+    if not owner or not runtime:
+        pytest.skip("Configure URLs de PostgreSQL 17 descartável e do runtime restrito.")
+    owner_url, runtime_url = make_url(owner), make_url(runtime)
+    assert owner_url.get_backend_name() == runtime_url.get_backend_name() == "postgresql"
+    assert owner_url.host == runtime_url.host and owner_url.host in {"127.0.0.1", "localhost"}
+    assert (owner_url.port, owner_url.database) == (runtime_url.port, runtime_url.database)
+    assert "test" in (owner_url.database or "").lower()
+    owner_engine = create_engine(owner_url)
+    runtime_engine = create_engine(runtime_url)
+    try:
+        with runtime_engine.connect() as conn:
+            assert int(conn.scalar(text("SHOW server_version_num"))) // 10000 == 17
+            assert conn.execute(text(
+                "SELECT rolsuper, rolbypassrls, pg_has_role(current_user, 'koma_app', 'member'), "
+                "row_security_active('ifood_inbox_events') FROM pg_roles WHERE rolname = current_user"
+            )).one() == (False, False, True, True)
+        seed_sessions = sessionmaker(bind=owner_engine, class_=TenantSession)
+        runtime_sessions = sessionmaker(bind=runtime_engine, class_=TenantSession)
+        _exercise_verified_database_catalog(
+            _make_sim_env(seed_sessions), prepaid, True,
+            runtime_sessions=runtime_sessions, seed_sessions=seed_sessions,
+        )
+    finally:
+        runtime_engine.dispose()
+        owner_engine.dispose()
+
+
+def _exercise_verified_database_catalog(
+    sim_env, prepaid, production_catalog, *, runtime_sessions=SessionLocal, seed_sessions=SessionLocal,
+):
     from app.services.ifood_catalog_linking import apply_batch_catalog_links, list_catalog_linking_state
     from app.services.ifood_pilot import IfoodPilotBlocked, IfoodPilotConfig, run_ifood_pilot_cycle
 
@@ -896,9 +942,9 @@ def test_verified_test_catalog_queue_recovers_exactly_once(sim_env, prepaid):
             return httpx.Response(202)
         if req.method == "GET" and path.endswith(str(order)):
             detail_reads.append(path)
-            return httpx.Response(200, json=_build_ifood_order_payload(
-                order_id=order, merchant_uuid=merchant, prepaid=prepaid,
-            ))
+            raw = _build_ifood_order_payload(order_id=order, merchant_uuid=merchant, prepaid=prepaid)
+            raw["isTest"] = not production_catalog
+            return httpx.Response(200, json=raw)
         raise AssertionError("Rota externa fora da bancada autorizada")
 
     with httpx.Client(transport=httpx.MockTransport(transport)) as client:
@@ -906,25 +952,62 @@ def test_verified_test_catalog_queue_recovers_exactly_once(sim_env, prepaid):
         config = IfoodPilotConfig(rid, merchant, True, False)
 
         def cycle():
-            return run_ifood_pilot_cycle(SessionLocal, config=config, mapping=None, api=api, worker_id="qa-catalog")
+            return run_ifood_pilot_cycle(
+                runtime_sessions, config=config, mapping=None, api=api, worker_id="qa-catalog",
+                production_database_catalog=production_catalog,
+            )
 
-        with pytest.raises(IfoodPilotBlocked, match="verified_test_binding_required"):
+        expected_env = "production" if production_catalog else "test"
+        with pytest.raises(IfoodPilotBlocked, match=f"verified_{expected_env}_binding_required"):
             cycle()
 
-        with SessionLocal(restaurante_id=rid) as db:
+        with runtime_sessions(restaurante_id=rid) as db:
             binding = db.query(MarketplaceMerchantBinding).filter_by(merchant_id=str(merchant)).one()
+            binding.environment = "test"
             binding.authorization_status = "authorized"
             binding.authorized_modules = {"events": True, "order": True}
             db.commit()
 
+        if production_catalog:
+            with pytest.raises(IfoodPilotBlocked, match="verified_production_binding_required"):
+                cycle()
+            with runtime_sessions(restaurante_id=rid) as db:
+                binding = db.query(MarketplaceMerchantBinding).filter_by(merchant_id=str(merchant)).one()
+                binding.environment = "production"
+                binding.authorized_modules = {"events": True, "order": False}
+                db.commit()
+            with pytest.raises(IfoodPilotBlocked, match="verified_production_binding_required"):
+                cycle()
+            assert detail_reads == []
+            with runtime_sessions(restaurante_id=rid) as db:
+                binding = db.query(MarketplaceMerchantBinding).filter_by(merchant_id=str(merchant)).one()
+                binding.authorized_modules = {"events": True, "order": True}
+                db.commit()
+
         poll, outcomes = cycle()
         assert poll.inserted == 1
         assert len(outcomes) == 1 and outcomes[0].status == "needs_review"
-        with SessionLocal(restaurante_id=rid) as db:
+        with runtime_sessions(restaurante_id=rid) as db:
             pending = list_catalog_linking_state(db, restaurant_id=rid, merchant_id=str(merchant))["pending_items"]
             assert len(pending) == 1 and pending[0]["external_path_key"] == str(PROD_EXT_UUID)
             assert db.query(ExternalOrderReference).filter_by(external_order_id=str(order)).count() == 0
             assert db.query(PrintJob).filter_by(restaurante_id=rid).count() == 0
+
+        if production_catalog:
+            other = _make_sim_env(seed_sessions)
+            with runtime_sessions(restaurante_id=other["rid"]) as db:
+                assert db.query(IfoodInboxEvent).filter_by(event_id=str(event)).count() == 0
+                apply_batch_catalog_links(
+                    db, restaurant_id=other["rid"], merchant_id=str(other["merchant_uuid"]), entries=[
+                        {"external_path_key": str(PROD_EXT_UUID), "local_id": other["prod_id"]},
+                    ],
+                )
+                db.commit()
+            poll, outcomes = cycle()
+            assert poll.duplicates == 1 and not outcomes
+            assert len(detail_reads) == 1
+
+        with runtime_sessions(restaurante_id=rid) as db:
             apply_batch_catalog_links(db, restaurant_id=rid, merchant_id=str(merchant), entries=[
                 {"external_path_key": str(PROD_EXT_UUID), "local_id": sim_env["prod_id"]},
                 {"external_path_key": f"{PROD_EXT_UUID}/{OPT_EXT_UUID}", "local_id": sim_env["opt_id"]},
@@ -938,7 +1021,7 @@ def test_verified_test_catalog_queue_recovers_exactly_once(sim_env, prepaid):
         poll, outcomes = cycle()
         assert poll.duplicates == 1 and not outcomes
         assert len(detail_reads) == 2
-        with SessionLocal(restaurante_id=rid) as db:
+        with runtime_sessions(restaurante_id=rid) as db:
             ref = db.query(ExternalOrderReference).filter_by(external_order_id=str(order)).one()
             assert list_catalog_linking_state(db, restaurant_id=rid, merchant_id=str(merchant))["pending_items"] == []
             assert ref.internal_order_id

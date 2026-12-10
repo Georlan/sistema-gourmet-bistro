@@ -39,6 +39,8 @@ def main() -> int:
     catalog.add_argument("--catalog", type=Path)
     catalog.add_argument("--catalogo-da-bancada", action="store_true",
                          help="Usa somente vínculos do banco de uma loja de teste previamente verificada.")
+    catalog.add_argument("--catalogo-do-piloto", action="store_true",
+                         help="Usa vínculos do banco de uma única loja de produção com Events/Order autorizados.")
     parser.add_argument("--lock-file", type=Path, required=True,
                         help="Path on the only authorized worker host; share among local invocations.")
     parser.add_argument("--cycles", type=int, default=1, choices=range(1, 61), metavar="1..60")
@@ -56,6 +58,7 @@ def main() -> int:
                 started = monotonic()
                 poll, outcomes = run_ifood_pilot_cycle(
                     SessionLocal, config=cfg, mapping=mapping, api=api, worker_id="ifood-pilot",
+                    production_database_catalog=args.catalogo_do_piloto,
                 )
                 print(json.dumps({"poll": vars(poll), "outcomes": Counter(r.status for r in outcomes)}),
                       flush=True)
