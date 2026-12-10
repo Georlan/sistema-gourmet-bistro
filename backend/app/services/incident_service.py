@@ -21,6 +21,7 @@ from ..models import (
     SuperAdminAuditLog,
     Usuario,
 )
+from ..super_admin_finance_models import SaaSBillingWebhookEvent
 from .outbox.dispatcher import recover_stale_outbox_claims
 
 logger = logging.getLogger("koma.services.incident_service")
@@ -37,6 +38,7 @@ class IncidentSeverity(str, Enum):
 class IncidentSource(str, Enum):
     OUTBOX = "outbox"
     MERCADO_PAGO = "mercado_pago"
+    ASAAS_SAAS = "asaas_saas"
     IMPRESSAO = "impressao"
     ACESSO = "acesso"
     TENANT = "tenant"
@@ -130,6 +132,49 @@ def diagnose_all_incidents(
         reverse=False,
     )
     return incidents
+
+
+
+def _asaas_saas_incidents(db: Session, tenant_id: int) -> list[IncidentItem]:
+    inbox = SaaSBillingWebhookEvent
+    # Some SQLite benches do not install billing metadata. Production provides it
+    # via migrations; do not swallow an unavailable source there.
+    if db.get_bind().dialect.name == "sqlite" and not sa_inspect(db.connection()).has_table(
+        inbox.__tablename__
+    ):
+        return []
+    rows = (
+        db.query(inbox.id, inbox.processing_status, inbox.received_at)
+        .filter(
+            inbox.restaurante_id == tenant_id,
+            inbox.provider == "asaas",
+            inbox.processing_status.in_(("failed", "disputed")),
+        )
+        .order_by(inbox.received_at.desc(), inbox.id.desc())
+        .limit(50)
+        .all()
+    )
+    return [
+        IncidentItem(
+            id=f"saas_asaas_webhook_{inbox_id}",
+            tenant_id=tenant_id,
+            tenant_name=f"Tenant #{tenant_id}",
+            source=IncidentSource.ASAAS_SAAS,
+            severity=IncidentSeverity.HIGH,
+            title=(
+                "Asaas: divergência em evento da assinatura"
+                if status == "disputed"
+                else "Asaas: falha ao processar evento da assinatura"
+            ),
+            detail="O estado foi registrado na fila de eventos de cobrança do KÔMA.",
+            evidence={"inbox_id": inbox_id, "processing_status": status},
+            detected_at=_as_utc(received_at).isoformat(),
+            recommended_action="Conferir o evento no painel Asaas do KÔMA antes de registrar a resolução.",
+            hypothesis="A fila de cobrança registrou uma falha ou divergência ainda não tratada nesta triagem.",
+            recovery_evidence_hint="Registrar a evidência da conferência; resolver o incidente não altera a cobrança.",
+        )
+        for inbox_id, status, received_at in rows
+    ]
 
 
 def _diagnose_tenant_incidents(
@@ -628,6 +673,9 @@ def _diagnose_tenant_incidents(
                         playbook_key="reconcile_subscription_status",
                     )
                 )
+
+    if not filter_source or filter_source == IncidentSource.ASAAS_SAAS.value:
+        incidents.extend(_asaas_saas_incidents(db, tenant_id))
 
     states_map = _load_incident_states(db, tenant_id)
     if states_map:
