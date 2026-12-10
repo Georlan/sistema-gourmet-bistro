@@ -280,6 +280,7 @@ export function CaixaPanel({
   } = useCashierNavigation({ hasOnlineMenu, planId: currentPlanId, entitlements: planEntitlements, showToast });
 
   const cashierContentRef = useRef<HTMLDivElement>(null);
+  const mobileContractSlotRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     if (!window.matchMedia('(max-width: 1023px)').matches) return;
@@ -868,7 +869,16 @@ export function CaixaPanel({
 
           <FeatureErrorBoundary label="Aviso de cobrança">
             <React.Suspense fallback={null}>
-              <KomaBillingNotice apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onOpenBilling={()=>{setActiveTab('assinatura_pix');setActiveSubTab('meu_plano');}} />
+              <KomaBillingNotice
+                apiBaseUrl={apiBaseUrl}
+                authHeaders={authHeaders}
+                mobileContractSlotRef={mobileContractSlotRef}
+                onOpenBilling={(_consolidated, focusContent) => {
+                  setActiveTab('assinatura_pix');
+                  setActiveSubTab('meu_plano');
+                  if (focusContent) cashierContentRef.current?.focus({ preventScroll: true });
+                }}
+              />
             </React.Suspense>
           </FeatureErrorBoundary>
 
@@ -887,7 +897,7 @@ export function CaixaPanel({
             counts={{ cardapio_produtos: apiProdutos.length, cardapio_preparo: apiCategorias.length }}
           />
 
-          <div ref={cashierContentRef} className={"cashier-content min-w-0 min-h-0 flex-1 p-5 pb-20 lg:pb-5 relative"}>
+          <div ref={cashierContentRef} tabIndex={-1} className={"cashier-content min-w-0 min-h-0 flex-1 p-5 pb-20 lg:pb-5 relative"}>
             {activeTab === 'operacao' && cashShiftUiState !== 'open' && ['pedidos', 'balcao', 'mesas', 'kds'].includes(activeSubTab) && (
               <div data-testid="cashier-shift-blocker" className={"absolute inset-0 bg-black/90 backdrop-blur-xs z-50 flex flex-col items-center justify-center text-center p-6 space-y-4"}>
                 <div className={clsx('p-4 bg-koma-panel rounded-full border', cashShiftUiState === 'closed' ? 'border-amber-500/20 text-amber-500' : 'border-koma-border text-koma-muted')}>
@@ -1511,8 +1521,9 @@ export function CaixaPanel({
           onOpenMenu={() => setIsMobileSidebarOpen(true)}
           orderCount={sidebarOrderCount}
           kitchenCount={activeKitchenItems.length}
-            shiftOpen={turno?.status === 'aberto'}
-          />
+          contractSlotRef={mobileContractSlotRef}
+          shiftOpen={turno?.status === 'aberto'}
+        />
 
       </SidebarProvider>
     </div>

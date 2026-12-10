@@ -42,7 +42,7 @@ test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION
     );
   });
 
-  test('Banner global -> Revisar contrato -> abrir/fechar 4 documentos reais -> fechar/reabrir + medições (claro e escuro)', async ({ page }, testInfo) => {
+  test('Aviso global -> Revisar contrato -> abrir/fechar 4 documentos reais -> fechar/reabrir + medições (claro e escuro)', async ({ page }, testInfo) => {
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
     page.on('console', (msg) => {
@@ -126,17 +126,31 @@ test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION
 
     await page.goto('/?view=caixa');
 
-    // 1. Banner global -> Revisar contrato
+    // 1. The responsive control must open the same existing review path.
     const notice = page.getByTestId('koma-billing-notice');
-    await expect(notice).toBeVisible({ timeout: 15_000 });
-    await expect(notice).toContainText('Seu contrato está disponível.');
-    const bannerBtn = notice.getByRole('button', { name: 'Revisar contrato' });
-    await expect(bannerBtn).toBeVisible();
+    const compact = page.getByTestId('koma-mobile-contract-button');
+    const mobile = page.viewportSize()!.width < 1024;
+    if (mobile) {
+      await expect(notice).toBeHidden();
+      await expect(compact).toBeVisible({ timeout: 15_000 });
+      await expect(compact).toHaveAccessibleName('Revisar contrato');
+    } else {
+      await expect(compact).toBeHidden();
+      await expect(notice).toBeVisible({ timeout: 15_000 });
+      await expect(notice).toContainText('Seu contrato está disponível.');
+    }
+    const reviewAction = mobile ? compact : notice.getByRole('button', { name: 'Revisar contrato' });
+    await page.screenshot({ path: evidencePath(testInfo, '01-aviso-global-dark'), fullPage: false });
 
-    await page.screenshot({ path: evidencePath(testInfo, '01-banner-global-dark'), fullPage: false });
-
-    // Click banner -> opens Meu Plano with form open
-    await bannerBtn.click();
+    if (mobile) {
+      await reviewAction.focus();
+      await expect(reviewAction).toBeFocused();
+      await expect(reviewAction).toHaveCSS('outline-style', 'solid');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.cashier-content')).toBeFocused();
+    } else {
+      await reviewAction.click();
+    }
     const offerCard = page.getByTestId('pending-contract-offer-card');
     await expect(offerCard).toBeVisible({ timeout: 15_000 });
     const confirmBtn = offerCard.getByRole('button', { name: 'Confirmar aceite contratual' });
@@ -374,9 +388,7 @@ test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION
     await page.goto('/?view=caixa');
     const navsAfterLoad = navigationCount;
 
-    const notice = page.getByTestId('koma-billing-notice');
-    await expect(notice).toBeVisible({ timeout: 15_000 });
-    await notice.getByRole('button', { name: 'Revisar contrato' }).click();
+    await page.getByRole('button', { name: 'Revisar contrato', exact: true }).click({ timeout: 15_000 });
 
     const offerCard = page.getByTestId('pending-contract-offer-card');
     const alert = offerCard.getByRole('alert');
