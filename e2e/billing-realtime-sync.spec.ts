@@ -563,23 +563,29 @@ print(json.dumps({
       const webhookBody = await webhookRes.json();
       expect(webhookBody.reconciled).toBe(true);
 
-      // 3. Medir convergência automática SEM clique, SEM F5, SEM trocar de aba (<= 2000ms)
-      await expect(pagePlanA.getByTestId('subscription-control-panel')).toContainText(/quitada|Cobrança liquidada e conciliada/i, { timeout: 2000 });
-      const msPlanA = Date.now() - t0;
-
-      await expect(pageCaixaA.getByTestId('koma-billing-notice')).toContainText(/Pagamento da assinatura confirmado|Recebimento confirmado/i, { timeout: 2000 });
-      const msCaixaA = Date.now() - t0;
-
-      await expect(pageSession2A.getByTestId('koma-billing-notice')).toContainText(/Pagamento da assinatura confirmado|Recebimento confirmado/i, { timeout: 2000 });
-      const msSession2A = Date.now() - t0;
-
-      await expect(pageSupportA.getByTestId('koma-billing-notice')).toContainText(/Pagamento da assinatura confirmado|Recebimento confirmado/i, { timeout: 2000 });
-      const msSupportA = Date.now() - t0;
+      // Measure independently: one screen cannot inherit another screen's wait.
+      const measure = async (assertion: Promise<void>) => {
+        await assertion;
+        return Date.now() - t0;
+      };
+      const settledNotice = (page: Page) =>
+        expect(page.getByTestId('koma-billing-payment-confirmed')).toHaveText('Pagamento da assinatura confirmado', { timeout: 2000 });
+      const centralSummary = pageCentral.getByTestId('restaurant-360-billing-summary');
+      const [msPlanA, msCaixaA, msSession2A, msSupportA, msCentral] = await Promise.all([
+        measure(expect(pagePlanA.getByTestId('subscription-control-panel')).toContainText(/quitada|Cobrança liquidada e conciliada/i, { timeout: 2000 })),
+        measure(settledNotice(pageCaixaA)),
+        measure(settledNotice(pageSession2A)),
+        measure(settledNotice(pageSupportA)),
+        measure(expect.poll(async () => {
+          const text = await centralSummary.textContent({ timeout: 250 }).catch(() => '') ?? '';
+          return /Ativa.*Fatura quitada/is.test(text) && /10\/01\/2027/i.test(text);
+        }, { timeout: 2000, intervals: [50] }).toBe(true)),
+      ]);
 
       // Verificar isolamento cross-tenant na Loja B
       await pageCaixaB.waitForTimeout(500);
       expect(wsCaixaB.wsBillingFrames.length).toBe(0);
-      await expect(pageCaixaB.getByTestId('koma-billing-notice')).not.toContainText(/Pagamento da assinatura confirmado|Recebimento confirmado/i);
+      await expect(pageCaixaB.getByTestId('koma-billing-payment-confirmed')).toHaveCount(0);
 
       // Verificar frames recebidos
       expect(wsCaixaA.wsBillingFrames.length).toBeGreaterThanOrEqual(1);
@@ -597,10 +603,6 @@ print(json.dumps({
       expect(msSession2A).toBeLessThanOrEqual(2000);
       expect(msSupportA).toBeLessThanOrEqual(2000);
 
-      // Verificar Central KÔMA (Restaurante 360) atualização automática (assert estrito <= 2000ms)
-      await expect(pageCentral.getByTestId('restaurant-360-billing-summary')).toContainText(/Ativa.*Fatura quitada/i, { timeout: 2000 });
-      await expect(pageCentral.getByTestId('restaurant-360-billing-summary')).toContainText(/10\/01\/2027/i, { timeout: 2000 });
-      const msCentral = Date.now() - t0;
       console.log(`[MEASURE WS CENTRAL 360] Central360=${msCentral}ms`);
       expect(msCentral).toBeLessThanOrEqual(2000);
 
@@ -798,7 +800,7 @@ print(json.dumps({
       await expect(pageOffline.getByTestId('subscription-control-panel')).toContainText(/quitada|Cobrança liquidada e conciliada/i, { timeout: 10_000 });
       const msFallbackPlan = Date.now() - t0;
 
-      await expect(pageNoticeOffline.getByTestId('koma-billing-notice')).toContainText(/Pagamento da assinatura confirmado|Recebimento confirmado/i, { timeout: 10_000 });
+      await expect(pageNoticeOffline.getByTestId('koma-billing-payment-confirmed')).toContainText(/Pagamento da assinatura confirmado|Recebimento confirmado/i, { timeout: 10_000 });
       const msFallbackNotice = Date.now() - t0;
 
       await expect(pageCentralOffline.getByTestId('restaurant-360-billing-summary')).toContainText(/Ativa.*Fatura quitada/i, { timeout: 10_000 });
@@ -899,13 +901,13 @@ print(json.dumps({
         const win = window as unknown as { __komaBlockWs?: boolean };
         win.__komaBlockWs = false;
       });
-      await expect(pageReconnectA.getByTestId('koma-billing-notice')).toContainText(/Pagamento da assinatura confirmado|Recebimento confirmado/i, { timeout: 6000 });
+      await expect(pageReconnectA.getByTestId('koma-billing-payment-confirmed')).toContainText(/Pagamento da assinatura confirmado|Recebimento confirmado/i, { timeout: 6000 });
       const msReconnect = Date.now() - tReconnect0;
       console.log(`[MEASURE WS RECONNECT] CaixaA=${msReconnect}ms`);
 
       // Loja B permanece isolada
       expect(wsB.wsBillingFrames.length).toBe(0);
-      await expect(pageReconnectB.getByTestId('koma-billing-notice')).not.toContainText(/Pagamento da assinatura confirmado|Recebimento confirmado/i);
+      await expect(pageReconnectB.getByTestId('koma-billing-payment-confirmed')).toHaveCount(0);
     } finally {
       await Promise.allSettled([ctxReconnectA.close(), ctxReconnectB.close()]);
     }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useId } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, CreditCard, FileText, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, Clock, CreditCard, FileText, ShieldAlert, X } from 'lucide-react';
 import { authFetch } from '../../../utils/authRequest';
 
 export type Billing = {
@@ -160,7 +160,6 @@ export function shouldRenderBillingNotice(billing: Billing | null): boolean {
       billing.gateway_error ||
       billing.payment_state === 'pending' ||
       billing.payment_state === 'processing' ||
-      (billing.payment_state === 'confirmed' && billing.recently_confirmed) ||
       billing.contract_acceptance_pending,
   );
 }
@@ -268,10 +267,59 @@ export function KomaBillingNotice({
     };
   }, [pollingActive, load]);
 
-  if (!shouldRenderBillingNotice(billing) || !billing) return null;
+  const showNotice = shouldRenderBillingNotice(billing);
+  useEffect(() => {
+    if (!showNotice) setExpanded(false);
+  }, [showNotice]);
+
+  const needsPayment = Boolean(billing && billing.can_manage_billing !== false
+    && !billing.gateway_error && !refundedPaidCycleRestrictsSales(billing)
+    && !['processing', 'confirmed', 'refunded', 'gateway_error'].includes(billing.payment_state ?? 'none')
+    && (['pending', 'overdue'].includes(billing.payment_state ?? 'none')
+      || ['due_soon', 'overdue', 'restricted'].includes(billing.status)
+      || billing.due_today));
+
+  const iconRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!needsPayment || expanded) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let hop: Animation | undefined;
+    const stop = () => { hop?.cancel(); hop = undefined; };
+    const run = () => {
+      const button = disclosureRef.current;
+      // No ongoing compositor work while idle, on inactive tabs, or during interaction.
+      if (reduced.matches || document.hidden || !button || button.matches(':focus-visible, :hover')) return;
+      stop();
+      hop = iconRef.current?.animate([
+        { transform: 'translateY(0)', offset: 0, easing: 'ease-out' },
+        { transform: 'translateY(-5px)', offset: .37, easing: 'ease-in' },
+        { transform: 'translateY(0)', offset: .62, easing: 'ease-out' },
+        { transform: 'translateY(-2px)', offset: .75, easing: 'ease-in' },
+        { transform: 'translateY(0)', offset: 1 },
+      ], { duration: 680, id: 'koma-billing-hop' });
+    };
+    run();
+    const timer = window.setInterval(run, 9000);
+    const pauseIfNeeded = () => { if (reduced.matches || document.hidden) stop(); };
+    reduced.addEventListener('change', pauseIfNeeded);
+    document.addEventListener('visibilitychange', pauseIfNeeded);
+    return () => {
+      stop();
+      window.clearInterval(timer);
+      reduced.removeEventListener('change', pauseIfNeeded);
+      document.removeEventListener('visibilitychange', pauseIfNeeded);
+    };
+  }, [needsPayment, expanded]);
+
+  if (!billing) return null;
+  const paymentConfirmed = billing.can_manage_billing !== false
+    && billing.payment_state === 'confirmed' && billing.recently_confirmed;
+  const confirmation = paymentConfirmed
+    ? <span role="status" className="sr-only" data-testid="koma-billing-payment-confirmed">Pagamento da assinatura confirmado</span>
+    : null;
+  if (!showNotice) return confirmation;
 
   const isRestricted = billing.status === 'restricted';
-  const isConfirmed = billing.payment_state === 'confirmed' && billing.recently_confirmed;
   const isError = Boolean(billing.gateway_error || billing.payment_state === 'gateway_error');
 
   // The contract-only reminder goes straight to review. Financial status
@@ -283,10 +331,9 @@ export function KomaBillingNotice({
       !['due_soon', 'overdue', 'restricted'].includes(billing.status) &&
       !billing.last_trial_day &&
       !billing.due_today &&
-      !billing.hosted_invoice_url &&
-      !isConfirmed &&
+      (!billing.hosted_invoice_url || billing.payment_state === 'confirmed') &&
       !isError &&
-      (!billing.payment_state || billing.payment_state === 'none'),
+      (!billing.payment_state || ['none', 'confirmed'].includes(billing.payment_state)),
   );
 
   const openBilling = (focusContent = false) => {
@@ -304,33 +351,23 @@ export function KomaBillingNotice({
 
   const borderClass = isRestricted
     ? 'border-rose-500/50'
-    : isConfirmed
-      ? 'border-emerald-500/40'
-      : isError
-        ? 'border-koma-border-strong'
-        : 'border-amber-500/40';
-
+    : isError ? 'border-koma-border-strong' : 'border-amber-500/40';
   const Icon = isRestricted
     ? ShieldAlert
-    : isConfirmed
-      ? CheckCircle2
-      : billing.payment_state === 'processing'
-        ? Clock
-        : isError
-          ? AlertTriangle
-          : CreditCard;
+    : billing.payment_state === 'processing' ? Clock : isError ? AlertTriangle : CreditCard;
 
   const pendingMonthlyPayment = billing.can_manage_billing !== false
     && (billing.status === 'overdue' || isRestricted)
     && !refundedPaidCycleRestrictsSales(billing) && !billing.contract_acceptance_pending;
   const amount = currencyLabel(billing.open_total || billing.expected_amount);
+  // If there is another actionable warning, do not headline a past payment.
+  const activeBilling = billing.payment_state === 'confirmed' ? { ...billing, recently_confirmed: false } : billing;
   const title = pendingMonthlyPayment
     ? `Mensalidade pendente${amount ? ` · ${amount}` : ''}`
-    : billingNoticeTitle(billing);
+    : billingNoticeTitle(activeBilling);
   const noticeLabel = (() => {
     if (contractOnly) return 'Contrato disponível';
     if (isRestricted) return 'Novas vendas restritas';
-    if (isConfirmed) return 'Mensalidade confirmada';
     if (isError) return 'Cobrança indisponível';
     if (billing.payment_state === 'processing') return 'Pagamento em processamento';
     if (billing.contract_acceptance_pending) return 'Contrato e mensalidade';
@@ -345,7 +382,8 @@ export function KomaBillingNotice({
     disclosureRef.current?.focus();
   };
 
-  return (
+  return <>
+    {confirmation}
     <section
       ref={noticeRef}
       onBlur={event => {
@@ -371,9 +409,12 @@ export function KomaBillingNotice({
         data-testid={contractOnly ? 'koma-contract-trigger' : 'koma-billing-trigger'}
         className={`cashier-billing-notice__chip ${borderClass}`}
         data-restricted={isRestricted || undefined}
+        data-payment-due={needsPayment || undefined}
         onClick={() => contractOnly ? openBilling(true) : setExpanded(value => !value)}
       >
-        {contractOnly ? <FileText size={16} aria-hidden="true" /> : <Icon size={16} aria-hidden="true" />}
+        <span ref={iconRef} className="cashier-billing-notice__icon" aria-hidden="true">
+          {contractOnly ? <FileText size={16} /> : <Icon size={16} />}
+        </span>
         <span className="sr-only lg:not-sr-only" role="status">{noticeLabel}</span>
       </button>
       <div
@@ -388,13 +429,13 @@ export function KomaBillingNotice({
           <div className="min-w-0">
             <strong className="block" role="status">{title}</strong>
             <p className="mt-1 text-xs text-koma-muted">
-              {pendingMonthlyPayment ? 'Escolha como pagar. ' : ''}{billingNoticeDescription(billing)}
+              {pendingMonthlyPayment ? 'Escolha como pagar. ' : ''}{billingNoticeDescription(activeBilling)}
             </p>
           </div>
         </div>
         {billing.can_manage_billing !== false && (
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {billing.hosted_invoice_url && !isConfirmed && billing.payment_state !== 'refunded' && (
+            {billing.hosted_invoice_url && !['confirmed', 'refunded'].includes(billing.payment_state ?? 'none') && (
               <a
                 href={billing.hosted_invoice_url}
                 target="_blank"
@@ -409,9 +450,7 @@ export function KomaBillingNotice({
               onClick={() => openBilling(true)}
               className="min-h-11 rounded-lg border border-koma-border bg-koma-raised px-4 text-xs font-bold hover:border-koma-border-strong cursor-pointer"
             >
-              {isConfirmed
-                ? 'Ver Meu Plano'
-                : billing.contract_acceptance_pending && (billing.status === 'overdue' || billing.status === 'restricted')
+              {billing.contract_acceptance_pending && (billing.status === 'overdue' || billing.status === 'restricted')
                   ? 'Revisar e aceitar contrato'
                   : billing.status === 'overdue' || billing.status === 'restricted'
                     ? 'Regularizar assinatura'
@@ -423,5 +462,5 @@ export function KomaBillingNotice({
         )}
       </div>
     </section>
-  );
+  </>;
 }
