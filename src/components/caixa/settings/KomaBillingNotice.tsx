@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
-import { AlertTriangle, CheckCircle2, Clock, CreditCard, FileText, ShieldAlert } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, useId } from 'react';
+import { AlertTriangle, CheckCircle2, ChevronDown, Clock, CreditCard, FileText, ShieldAlert, X } from 'lucide-react';
 import { authFetch } from '../../../utils/authRequest';
 
 export type Billing = {
@@ -170,15 +169,24 @@ export function KomaBillingNotice({
   apiBaseUrl,
   authHeaders,
   onOpenBilling,
-  mobileContractSlotRef,
 }: {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   onOpenBilling: (consolidated: boolean, focusContent: boolean) => void;
-  mobileContractSlotRef: RefObject<HTMLDivElement | null>;
 }) {
   const [billing, setBilling] = useState<Billing | null>(null);
-  const [mobileContractSlot, setMobileContractSlot] = useState<HTMLDivElement | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const detailsId = useId();
+  const disclosureRef = useRef<HTMLButtonElement>(null);
+  const noticeRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!expanded) return;
+    const dismissOutside = (event: PointerEvent) => {
+      if (!noticeRef.current?.contains(event.target as Node)) setExpanded(false);
+    };
+    document.addEventListener('pointerdown', dismissOutside);
+    return () => document.removeEventListener('pointerdown', dismissOutside);
+  }, [expanded]);
   const requestSeqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const inFlightRef = useRef(false);
@@ -228,10 +236,6 @@ export function KomaBillingNotice({
   const pollingActive = shouldPollPendingBillingNotice(billing);
 
   useEffect(() => {
-    setMobileContractSlot(mobileContractSlotRef.current);
-  }, [mobileContractSlotRef]);
-
-  useEffect(() => {
     void load();
     const refresh = () => {
       if (document.visibilityState === 'visible') void load();
@@ -270,10 +274,9 @@ export function KomaBillingNotice({
   const isConfirmed = billing.payment_state === 'confirmed' && billing.recently_confirmed;
   const isError = Boolean(billing.gateway_error || billing.payment_state === 'gateway_error');
 
-  // Compact only the standalone contract reminder. Financial warnings and
-  // restrictions must remain readable without opening Meu Plano.
+  // The contract-only reminder goes straight to review. Financial status
+  // has a disclosure, with terms and actions still available without a modal.
   const mobileContractOnly = Boolean(
-    mobileContractSlot &&
       billing.can_manage_billing !== false &&
       billing.contract_acceptance_pending &&
       billing.new_sales_allowed &&
@@ -287,6 +290,7 @@ export function KomaBillingNotice({
   );
 
   const openBilling = (focusContent = false) => {
+    setExpanded(false);
     if (billing.contract_acceptance_pending) {
       try {
         window.sessionStorage.setItem('koma_open_contract_offer', '1');
@@ -316,77 +320,109 @@ export function KomaBillingNotice({
           ? AlertTriangle
           : CreditCard;
 
-  const banner = (
-    <section
-      role="status"
-      aria-label="Cobrança KÔMA"
-      data-testid="koma-billing-notice"
-      className={`mx-3 mt-3 ${mobileContractOnly ? 'hidden lg:flex' : 'flex'} flex-wrap items-center justify-between gap-3 rounded-xl border ${borderClass} bg-koma-panel p-4 text-sm text-koma-foreground`}
-    >
-      <div className="flex items-start gap-3 min-w-0 flex-1">
-        <Icon className="mt-0.5 h-5 w-5 shrink-0 text-koma-secondary" aria-hidden="true" />
-        <div className="min-w-0">
-          <strong className="block">
-            {billing.can_manage_billing !== false && (billing.status === 'overdue' || billing.status === 'restricted') && !refundedPaidCycleRestrictsSales(billing) && !billing.contract_acceptance_pending
-              ? `Mensalidade pendente${currencyLabel(billing.open_total || billing.expected_amount) ? ` · ${currencyLabel(billing.open_total || billing.expected_amount)}` : ''}`
-              : billingNoticeTitle(billing)}
-          </strong>
-          <p className="mt-1 text-xs text-koma-muted">
-            {billing.can_manage_billing !== false && (billing.status === 'overdue' || billing.status === 'restricted') && !refundedPaidCycleRestrictsSales(billing) && !billing.contract_acceptance_pending
-              ? `Escolha como pagar. ${billingNoticeDescription(billing)}`
-              : billingNoticeDescription(billing)}
-          </p>
-        </div>
-      </div>
-      {billing.can_manage_billing !== false && (
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {billing.hosted_invoice_url && !isConfirmed && billing.payment_state !== 'refunded' && (
-            <a
-              href={billing.hosted_invoice_url}
-              target="_blank"
-              rel="noreferrer"
-              className="min-h-11 inline-flex items-center rounded-lg border border-koma-border px-3 text-xs font-semibold hover:bg-koma-raised"
-            >
-              Abrir fatura
-            </a>
-          )}
-          <button
-            type="button"
-            onClick={() => openBilling()}
-            className="min-h-11 rounded-lg border border-koma-border bg-koma-raised px-4 text-xs font-bold hover:border-koma-border-strong cursor-pointer"
-          >
-            {isConfirmed
-              ? 'Ver Meu Plano'
-              : billing.contract_acceptance_pending && (billing.status === 'overdue' || billing.status === 'restricted')
-                ? 'Revisar e aceitar contrato'
-                : billing.status === 'overdue' || billing.status === 'restricted'
-                  ? 'Regularizar assinatura'
-                  : billing.contract_acceptance_pending
-                    ? 'Revisar contrato'
-                    : 'Ir para Meu Plano'}
-          </button>
-        </div>
-      )}
-    </section>
-  );
+  const pendingMonthlyPayment = billing.can_manage_billing !== false
+    && (billing.status === 'overdue' || isRestricted)
+    && !refundedPaidCycleRestrictsSales(billing) && !billing.contract_acceptance_pending;
+  const amount = currencyLabel(billing.open_total || billing.expected_amount);
+  const title = pendingMonthlyPayment
+    ? `Mensalidade pendente${amount ? ` · ${amount}` : ''}`
+    : billingNoticeTitle(billing);
+  const mobileLabel = (() => {
+    if (mobileContractOnly) return 'Contrato disponível';
+    if (isRestricted) return 'Novas vendas restritas';
+    if (isConfirmed) return 'Mensalidade confirmada';
+    if (isError) return 'Cobrança indisponível';
+    if (billing.payment_state === 'processing') return 'Pagamento em processamento';
+    if (billing.contract_acceptance_pending) return 'Contrato e mensalidade';
+    if (billing.last_trial_day) return 'Último dia do período grátis';
+    if (billing.due_today) return 'Mensalidade vence hoje';
+    if (billing.status === 'overdue') return 'Mensalidade pendente';
+    if (billing.payment_state === 'pending') return 'Mensalidade aguardando pagamento';
+    return 'Mensalidade perto do vencimento';
+  })();
+  const closeDetails = () => {
+    setExpanded(false);
+    disclosureRef.current?.focus();
+  };
 
   return (
-    <>
-      {mobileContractOnly && mobileContractSlot && createPortal(
+    <section
+      ref={noticeRef}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
+      }}
+      onKeyDown={event => {
+        if (expanded && event.key === 'Escape') {
+          event.stopPropagation();
+          closeDetails();
+        }
+      }}
+      aria-label="Cobrança KÔMA"
+      data-testid="koma-billing-notice"
+      className="cashier-billing-notice relative mx-3 text-koma-foreground"
+    >
+      <div className="flex justify-end lg:hidden">
         <button
+          ref={disclosureRef}
           type="button"
-          aria-label="Revisar contrato"
-          title="Revisar contrato"
-          data-testid="koma-mobile-contract-button"
-          onClick={() => openBilling(true)}
-          className="cashier-mobile-bottom-bar__action cashier-mobile-bottom-bar__contract"
+          aria-label={mobileContractOnly ? 'Revisar contrato' : mobileLabel}
+          aria-expanded={mobileContractOnly ? undefined : expanded}
+          aria-controls={mobileContractOnly ? undefined : detailsId}
+          data-testid={mobileContractOnly ? 'koma-mobile-contract-button' : 'koma-mobile-billing-button'}
+          className={`cashier-billing-notice__chip ${borderClass}`}
+          onClick={() => mobileContractOnly ? openBilling(true) : setExpanded(value => !value)}
         >
-          <span className="cashier-mobile-bottom-bar__icon" aria-hidden="true"><FileText size={22} /></span>
-          <span className="cashier-mobile-bottom-bar__label">Contrato</span>
-        </button>,
-        mobileContractSlot,
-      )}
-      {banner}
-    </>
+          {mobileContractOnly ? <FileText size={16} aria-hidden="true" /> : <Icon size={16} aria-hidden="true" />}
+          <span role="status">{mobileLabel}</span>
+          {!mobileContractOnly && <ChevronDown size={14} aria-hidden="true" />}
+        </button>
+      </div>
+      <div
+        id={detailsId}
+        className={`cashier-billing-notice__details ${expanded && !mobileContractOnly ? 'flex' : 'hidden'} lg:flex flex-wrap items-start justify-between gap-3 rounded-xl border ${borderClass} bg-koma-panel p-3 lg:p-4 text-sm`}
+      >
+        <button type="button" className="cashier-billing-notice__close lg:hidden" aria-label="Fechar aviso" onClick={closeDetails}>
+          <X size={18} aria-hidden="true" />
+        </button>
+        <div className="flex items-start gap-3 min-w-0 flex-1">
+          <Icon className="mt-0.5 h-5 w-5 shrink-0 text-koma-secondary" aria-hidden="true" />
+          <div className="min-w-0">
+            <strong className="block" role="status">{title}</strong>
+            <p className="mt-1 text-xs text-koma-muted">
+              {pendingMonthlyPayment ? 'Escolha como pagar. ' : ''}{billingNoticeDescription(billing)}
+            </p>
+          </div>
+        </div>
+        {billing.can_manage_billing !== false && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {billing.hosted_invoice_url && !isConfirmed && billing.payment_state !== 'refunded' && (
+              <a
+                href={billing.hosted_invoice_url}
+                target="_blank"
+                rel="noreferrer"
+                className="min-h-11 inline-flex items-center rounded-lg border border-koma-border px-3 text-xs font-semibold hover:bg-koma-raised"
+              >
+                Abrir fatura
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => openBilling(expanded && window.matchMedia('(max-width: 1023px)').matches)}
+              className="min-h-11 rounded-lg border border-koma-border bg-koma-raised px-4 text-xs font-bold hover:border-koma-border-strong cursor-pointer"
+            >
+              {isConfirmed
+                ? 'Ver Meu Plano'
+                : billing.contract_acceptance_pending && (billing.status === 'overdue' || billing.status === 'restricted')
+                  ? 'Revisar e aceitar contrato'
+                  : billing.status === 'overdue' || billing.status === 'restricted'
+                    ? 'Regularizar assinatura'
+                    : billing.contract_acceptance_pending
+                      ? 'Revisar contrato'
+                      : 'Ir para Meu Plano'}
+            </button>
+          </div>
+        )}
+      </div>
+    </section>
   );
 }

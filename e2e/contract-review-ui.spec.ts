@@ -131,7 +131,7 @@ test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION
     const compact = page.getByTestId('koma-mobile-contract-button');
     const mobile = page.viewportSize()!.width < 1024;
     if (mobile) {
-      await expect(notice).toBeHidden();
+      await expect(notice.locator('.cashier-billing-notice__details')).toBeHidden();
       await expect(compact).toBeVisible({ timeout: 15_000 });
       await expect(compact).toHaveAccessibleName('Revisar contrato');
     } else {
@@ -303,7 +303,8 @@ test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION
 
     const notice = page.getByTestId('koma-billing-notice');
     await expect(notice).toBeVisible({ timeout: 15_000 });
-    await expect(notice).toContainText('Regularize sua assinatura');
+    if (page.viewportSize()!.width < 1024) await page.getByTestId('koma-mobile-billing-button').click();
+    await expect(notice.getByText('Regularize sua assinatura', { exact: true })).toBeVisible();
     await expect(notice).toContainText('Seu período gratuito terminou.');
     await expect(notice).not.toContainText('7 dias grátis');
 
@@ -547,6 +548,7 @@ test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION
     await page.goto('/?view=caixa');
     const confirmedNotice = page.getByTestId('koma-billing-notice');
     await expect(confirmedNotice).toBeVisible({ timeout: 15_000 });
+    if (page.viewportSize()!.width < 1024) await page.getByTestId('koma-mobile-billing-button').click();
     await confirmedNotice.getByRole('button', { name: 'Ver Meu Plano' }).click();
 
     const contratoTabBtn = page.locator('#assinatura_pix-subtab-contrato_documentos');

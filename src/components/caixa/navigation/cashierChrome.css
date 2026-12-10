@@ -293,29 +293,6 @@
   transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 100ms ease;
 }
 
-.cashier-shell .cashier-mobile-bottom-bar__items:has(.cashier-mobile-bottom-bar__contract) {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-}
-
-@media (max-width: 359px) {
-  .cashier-shell .cashier-mobile-bottom-bar__items:has(.cashier-mobile-bottom-bar__contract) {
-    /* “Mais” has the shortest label; reserve more room for the longer labels. */
-    grid-template-columns: repeat(5, minmax(44px, 1fr)) 44px;
-    padding-inline: .25rem;
-  }
-
-  .cashier-shell .cashier-mobile-bottom-bar__items:has(.cashier-mobile-bottom-bar__contract)
-    .cashier-mobile-bottom-bar__action {
-    padding-inline: 0;
-  }
-}
-
-.cashier-shell .cashier-mobile-bottom-bar__action.cashier-mobile-bottom-bar__contract {
-  border-color: var(--koma-border-strong);
-  background: var(--koma-surface-raised);
-  color: var(--koma-text-primary);
-}
-
 .cashier-shell .cashier-mobile-bottom-bar__action[aria-current="page"] {
   background: var(--kc-chrome-selected);
   color: var(--kc-chrome-on-selected);
@@ -691,4 +668,52 @@
     padding: 3px 10px;
     font-size: .78rem;
   }
+}
+
+/* Mobile subscription notices disclose details without a backdrop or focus trap. */
+.cashier-shell .cashier-billing-notice__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 44px;
+  max-width: 100%;
+  padding: .35rem .65rem;
+  border-width: 1px;
+  border-radius: 999px;
+  background: var(--koma-surface-panel);
+  color: var(--koma-text-primary);
+  font-size: .75rem;
+  font-weight: 650;
+  text-align: start;
+}
+.cashier-shell .cashier-billing-notice__chip svg { flex-shrink: 0; }
+.cashier-shell :is(.cashier-billing-notice__chip, .cashier-billing-notice__close):focus-visible {
+  outline: 2px solid var(--koma-border-strong);
+  outline-offset: 1px;
+}
+@media (max-width: 1023px) {
+  .cashier-shell .cashier-billing-notice__details {
+    position: absolute;
+    inset: calc(100% + .25rem) 0 auto auto;
+    /* Above the compact sticky tabs (69); drawers and checkout remain above it. */
+    z-index: 70;
+    width: min(100%, 22rem);
+    max-height: 40dvh;
+    overflow: auto;
+    box-shadow: 0 8px 28px #061d1335;
+  }
+  .cashier-shell .cashier-billing-notice__details > div { flex-basis: 100%; }
+  .cashier-shell .cashier-billing-notice__details > div:first-of-type { padding-right: 2.5rem; }
+  .cashier-shell .cashier-billing-notice__close {
+    position: absolute;
+    top: .125rem;
+    right: .125rem;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (min-width: 1024px) {
+  .cashier-shell .cashier-billing-notice { margin-top: .75rem; }
 }

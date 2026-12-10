@@ -12,7 +12,6 @@ interface CashierMobileBottomBarProps {
   orderCount?: number;
   kitchenCount?: number;
   shiftOpen?: boolean;
-  contractSlotRef?: React.Ref<HTMLDivElement>;
 }
 
 interface DockActionProps {
@@ -81,7 +80,6 @@ export const CashierMobileBottomBar: React.FC<CashierMobileBottomBarProps> = ({
   orderCount = 0,
   kitchenCount = 0,
   shiftOpen = false,
-  contractSlotRef,
 }) => {
   const isPedidosActive = activeTab === 'operacao' && (activeSubTab === 'pedidos' || activeSubTab === 'mesas');
   const isPdvActive = activeTab === 'operacao' && activeSubTab === 'balcao';
@@ -119,7 +117,6 @@ export const CashierMobileBottomBar: React.FC<CashierMobileBottomBarProps> = ({
           onClick={() => onNavigate('caixa_turno_atual')}
           shiftOpen={shiftOpen}
         />
-        {contractSlotRef && <div ref={contractSlotRef} className="contents" />}
         <DockAction
           icon={Menu}
           label="Mais"

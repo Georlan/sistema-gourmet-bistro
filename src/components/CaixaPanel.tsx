@@ -280,7 +280,6 @@ export function CaixaPanel({
   } = useCashierNavigation({ hasOnlineMenu, planId: currentPlanId, entitlements: planEntitlements, showToast });
 
   const cashierContentRef = useRef<HTMLDivElement>(null);
-  const mobileContractSlotRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
     if (!window.matchMedia('(max-width: 1023px)').matches) return;
@@ -872,7 +871,6 @@ export function CaixaPanel({
               <KomaBillingNotice
                 apiBaseUrl={apiBaseUrl}
                 authHeaders={authHeaders}
-                mobileContractSlotRef={mobileContractSlotRef}
                 onOpenBilling={(_consolidated, focusContent) => {
                   setActiveTab('assinatura_pix');
                   setActiveSubTab('meu_plano');
@@ -1521,7 +1519,6 @@ export function CaixaPanel({
           onOpenMenu={() => setIsMobileSidebarOpen(true)}
           orderCount={sidebarOrderCount}
           kitchenCount={activeKitchenItems.length}
-          contractSlotRef={mobileContractSlotRef}
           shiftOpen={turno?.status === 'aberto'}
         />
 
