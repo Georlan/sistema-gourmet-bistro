@@ -606,6 +606,7 @@ def _ensure_asaas_invoice_charge_locked(
         db.query(Restaurante)
         .filter(Restaurante.id == restaurant_id)
         .with_for_update()
+        .populate_existing()
         .one_or_none()
     )
     if restaurant is None:
@@ -615,6 +616,7 @@ def _ensure_asaas_invoice_charge_locked(
         db.query(SaaSSubscription)
         .filter(SaaSSubscription.restaurante_id == restaurant_id)
         .with_for_update()
+        .populate_existing()
         .one_or_none()
     )
     if subscription is None:

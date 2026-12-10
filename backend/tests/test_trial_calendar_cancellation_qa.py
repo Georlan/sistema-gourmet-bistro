@@ -52,9 +52,23 @@ QA_TENANTS = (QA_TENANT_1, QA_TENANT_2, QA_TENANT_3)
 
 @pytest.fixture(autouse=True)
 def clean_qa_tenants(monkeypatch):
-    ContractEvidenceBase.metadata.create_all(bind=engine)
-    FinanceBase.metadata.create_all(bind=engine)
-    SignupNotification.__table__.create(bind=engine, checkfirst=True)
+    import os
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    is_pg = engine.dialect.name == "postgresql"
+    admin_url = (
+        os.getenv("KOMA_SAAS_PG_TEST_URL")
+        or os.getenv("KOMA_IFOOD_PG_TEST_URL")
+        or ""
+    ).strip()
+    admin_engine = create_engine(admin_url) if (is_pg and admin_url.startswith("postgresql")) else None
+    AdminSession = sessionmaker(bind=admin_engine, autocommit=False, autoflush=False) if admin_engine else SessionLocal
+
+    if not is_pg:
+        ContractEvidenceBase.metadata.create_all(bind=engine)
+        FinanceBase.metadata.create_all(bind=engine)
+        SignupNotification.__table__.create(bind=engine, checkfirst=True)
     monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "true")
     monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
     monkeypatch.setenv("KOMA_SAAS_ASAAS_ENABLED", "true")
@@ -65,7 +79,7 @@ def clean_qa_tenants(monkeypatch):
     monkeypatch.setenv("KOMA_SAAS_ASAAS_DISABLE_NOTIFICATIONS", "true")
     monkeypatch.setenv("KOMA_SAAS_AUTO_BILLING_TENANT_IDS", ",".join(str(t) for t in QA_TENANTS))
 
-    db = SessionLocal()
+    db = AdminSession()
     try:
         for tid in QA_TENANTS:
             db.query(SaaSBillingWebhookEvent).filter_by(restaurante_id=tid).delete()
@@ -122,6 +136,8 @@ def clean_qa_tenants(monkeypatch):
             ).delete(synchronize_session=False)
         db.commit()
         db.close()
+        if admin_engine is not None:
+            admin_engine.dispose()
 
 
 def _seed_contract_and_sub(
@@ -805,10 +821,596 @@ def test_0310_cancellation_matrix_all_9_scenarios(monkeypatch):
         db.close()
 
 
-def test_cancel_pending_subscription_reminders_runs_under_restricted_postgres_role():
-    """Garante que cancel_pending_subscription_reminders funciona sob a role restrita koma_app no PostgreSQL."""
+def _wait_pg_lock(pg_url: str, *, timeout: float = 4.0) -> bool:
+    import time
+    from sqlalchemy import create_engine, text
+
+    eng = create_engine(pg_url)
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            with eng.connect() as conn:
+                waiting = conn.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                    )
+                ).scalar()
+                if waiting and int(waiting) > 0:
+                    return True
+            time.sleep(0.05)
+        return False
+    finally:
+        eng.dispose()
+
+
+def _mp_cancel_wins_cancel_worker(
+    runtime_url: str,
+    admin_url: str,
+    tid: int,
+    token: str,
+    lock_acquired_evt,
+    result_queue,
+) -> None:
+    import os
+    import sys
+    from pathlib import Path
+
+    backend_dir = str(Path(__file__).resolve().parents[1])
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    os.environ["DATABASE_URL"] = runtime_url
+    os.environ["KOMA_PYTEST_USE_EXTERNAL_DATABASE"] = "true"
+    os.environ["KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED"] = "true"
+    os.environ["KOMA_SAAS_BILLING_PROVIDER"] = "asaas"
+    os.environ["KOMA_SAAS_ASAAS_ENABLED"] = "true"
+    os.environ["KOMA_SAAS_AUTO_BILLING_ENABLED"] = "true"
+    os.environ["KOMA_SAAS_ASAAS_ENV"] = "sandbox"
+
+    from fastapi.testclient import TestClient
+    from app.main import app
+    from app.services import signup_notifications
+
+    orig_cancel_reminders = signup_notifications.cancel_pending_subscription_reminders
+
+    def _wrapped_cancel_reminders(db, tenant_id: int, *, reason: str = "subscription_canceled") -> int:
+        res = orig_cancel_reminders(db, tenant_id, reason=reason)
+        # Neste ponto a transação de cancelamento já detém FOR UPDATE em saas_subscriptions.
+        lock_acquired_evt.set()
+        _wait_pg_lock(admin_url, timeout=4.0)
+        return res
+
+    signup_notifications.cancel_pending_subscription_reminders = _wrapped_cancel_reminders
+    try:
+        client = TestClient(app)
+        resp = client.post("/api/subscription/cancel", headers={"Authorization": f"Bearer {token}"})
+        result_queue.put(("cancel", resp.status_code, resp.json()))
+    finally:
+        signup_notifications.cancel_pending_subscription_reminders = orig_cancel_reminders
+
+
+def _mp_cancel_wins_emit_worker(
+    pg_url: str,
+    tid: int,
+    due_iso: str,
+    lock_acquired_evt,
+    result_queue,
+) -> None:
+    import datetime as _dt
+    import os
+    import sys
+    from pathlib import Path
+
+    backend_dir = str(Path(__file__).resolve().parents[1])
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    os.environ["DATABASE_URL"] = pg_url
+    os.environ["KOMA_PYTEST_USE_EXTERNAL_DATABASE"] = "true"
+    os.environ["KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED"] = "true"
+    os.environ["KOMA_SAAS_BILLING_PROVIDER"] = "asaas"
+    os.environ["KOMA_SAAS_ASAAS_ENABLED"] = "true"
+    os.environ["KOMA_SAAS_AUTO_BILLING_ENABLED"] = "true"
+    os.environ["KOMA_SAAS_ASAAS_ENV"] = "sandbox"
+    os.environ["KOMA_SAAS_AUTO_BILLING_TENANT_IDS"] = str(tid)
+
+    import httpx
+    from app.database import SessionLocal, current_restaurante_id
+    from app.services.saas_asaas import SaasAsaasService
+    from app.services.saas_asaas_billing import process_auto_billing_for_tenant
+
+    class _NoCallAsaas(SaasAsaasService):
+        def __init__(self):
+            super().__init__(
+                api_key="test-key",
+                asaas_env="sandbox",
+                enabled=True,
+                transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"data": []})),
+            )
+            self.created_payments = 0
+
+        def ensure_customer(self, **kwargs):
+            return {"id": f"cus_qa_{tid}"}
+
+        def list_payments_by_external_reference(self, external_reference: str):
+            return []
+
+        def get_pix_qr_code(self, payment_id: str):
+            return {"payload": "000201010212", "encodedImage": "base64img"}
+
+        def create_payment(self, **kwargs):
+            self.created_payments += 1
+            raise AssertionError("create_payment não pode ser chamado quando cancelamento venceu!")
+
+    asaas = _NoCallAsaas()
+    assert lock_acquired_evt.wait(timeout=8.0)
+    token_ctx = current_restaurante_id.set(tid)
+    db = SessionLocal()
+    try:
+        res = process_auto_billing_for_tenant(
+            db,
+            tid,
+            now=_dt.datetime.fromisoformat(due_iso),
+            asaas_service=asaas,
+            max_retries=1,
+        )
+        result_queue.put(("emit", res, asaas.created_payments))
+    finally:
+        db.close()
+        current_restaurante_id.reset(token_ctx)
+
+
+def _mp_emit_wins_emit_worker(
+    runtime_url: str,
+    admin_url: str,
+    tid: int,
+    due_iso: str,
+    emit_locked_evt,
+    result_queue,
+) -> None:
+    import datetime as _dt
+    import os
+    import sys
+    from pathlib import Path
+
+    backend_dir = str(Path(__file__).resolve().parents[1])
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    os.environ["DATABASE_URL"] = runtime_url
+    os.environ["KOMA_PYTEST_USE_EXTERNAL_DATABASE"] = "true"
+    os.environ["KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED"] = "true"
+    os.environ["KOMA_SAAS_BILLING_PROVIDER"] = "asaas"
+    os.environ["KOMA_SAAS_ASAAS_ENABLED"] = "true"
+    os.environ["KOMA_SAAS_AUTO_BILLING_ENABLED"] = "true"
+    os.environ["KOMA_SAAS_ASAAS_ENV"] = "sandbox"
+    os.environ["KOMA_SAAS_AUTO_BILLING_TENANT_IDS"] = str(tid)
+
+    import httpx
+    from app.database import SessionLocal, current_restaurante_id
+    from app.services.saas_asaas import SaasAsaasService
+    from app.services.saas_asaas_billing import process_auto_billing_for_tenant
+
+    class _SyncAsaas(SaasAsaasService):
+        def __init__(self):
+            super().__init__(
+                api_key="test-key",
+                asaas_env="sandbox",
+                enabled=True,
+                transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"data": []})),
+            )
+            self.created_payments = 0
+
+        def ensure_customer(self, **kwargs):
+            return {"id": f"cus_qa_{tid}"}
+
+        def list_payments_by_external_reference(self, external_reference: str):
+            return []
+
+        def get_pix_qr_code(self, payment_id: str):
+            return {"payload": "000201010212", "encodedImage": "base64img"}
+
+        def create_payment(self, **kwargs):
+            self.created_payments += 1
+            emit_locked_evt.set()
+            _wait_pg_lock(admin_url, timeout=4.0)
+            return {
+                "id": f"pay_mp_race_{tid}",
+                "status": "PENDING",
+                "value": float(kwargs.get("value") or 129.90),
+                "dueDate": str(kwargs.get("due_date") or "2026-04-08"),
+                "invoiceUrl": f"https://sandbox.asaas.com/i/pay_mp_race_{tid}",
+                "pixQrCode": {"payload": "000201010212", "encodedImage": "base64img"},
+            }
+
+    asaas = _SyncAsaas()
+    token_ctx = current_restaurante_id.set(tid)
+    db = SessionLocal()
+    try:
+        res = process_auto_billing_for_tenant(
+            db,
+            tid,
+            now=_dt.datetime.fromisoformat(due_iso),
+            asaas_service=asaas,
+            max_retries=1,
+        )
+        result_queue.put(("emit", res, asaas.created_payments))
+    finally:
+        db.close()
+        current_restaurante_id.reset(token_ctx)
+
+
+def _mp_emit_wins_cancel_worker(
+    pg_url: str,
+    tid: int,
+    token: str,
+    emit_locked_evt,
+    result_queue,
+) -> None:
+    import os
+    import sys
+    from pathlib import Path
+
+    backend_dir = str(Path(__file__).resolve().parents[1])
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+
+    os.environ["DATABASE_URL"] = pg_url
+    os.environ["KOMA_PYTEST_USE_EXTERNAL_DATABASE"] = "true"
+    os.environ["KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED"] = "true"
+    os.environ["KOMA_SAAS_BILLING_PROVIDER"] = "asaas"
+    os.environ["KOMA_SAAS_ASAAS_ENABLED"] = "true"
+    os.environ["KOMA_SAAS_AUTO_BILLING_ENABLED"] = "true"
+    os.environ["KOMA_SAAS_ASAAS_ENV"] = "sandbox"
+
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    assert emit_locked_evt.wait(timeout=8.0)
+    client = TestClient(app)
+    resp = client.post("/api/subscription/cancel", headers={"Authorization": f"Bearer {token}"})
+    result_queue.put(("cancel", resp.status_code, resp.json()))
+
+
+def test_0309_pg_multiprocess_cancel_vs_emission_both_orders():
+    """Testa as duas ordens da corrida cancelamento x emissão com processos e sessões independentes no PostgreSQL."""
+    import multiprocessing as mp
     import os
     from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import sessionmaker
+
+    admin_url = (
+        os.getenv("KOMA_SAAS_PG_TEST_URL")
+        or (os.getenv("DATABASE_URL") if str(os.getenv("DATABASE_URL", "")).startswith("postgresql") else "")
+    ).strip()
+    runtime_url = (
+        os.getenv("KOMA_SAAS_PG_RUNTIME_TEST_URL")
+        or (os.getenv("DATABASE_URL") if str(os.getenv("DATABASE_URL", "")).startswith("postgresql") else "")
+        or admin_url
+    ).strip()
+    if not admin_url.startswith("postgresql") or not runtime_url.startswith("postgresql"):
+        pytest.skip("Configure KOMA_SAAS_PG_TEST_URL / KOMA_SAAS_PG_RUNTIME_TEST_URL para testar corrida multiprocesso.")
+
+    admin_eng = create_engine(admin_url)
+    AdminSession = sessionmaker(bind=admin_eng, autocommit=False, autoflush=False)
+    ctx = mp.get_context("spawn")
+    t0 = dt.datetime(2026, 4, 1, 10, 0, tzinfo=FORTALEZA).astimezone(dt.timezone.utc)
+    t_end = t0 + dt.timedelta(days=7)
+    emit_now = (t_end + dt.timedelta(hours=1)).isoformat()
+
+    try:
+        # ------------------------------------------------------------------
+        # Ordem 1: Cancelamento adquire FOR UPDATE primeiro e vence a corrida.
+        # ------------------------------------------------------------------
+        db = AdminSession()
+        try:
+            for tid in (QA_TENANT_1, QA_TENANT_2):
+                db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tid).delete()
+                db.query(SaaSSubscription).filter_by(restaurante_id=tid).delete()
+                db.query(RestaurantContractAcceptance).filter_by(restaurante_id=tid).delete()
+                db.query(SuperAdminAuditLog).filter_by(restaurante_id=tid).delete()
+                db.query(SignupNotification).filter(
+                    SignupNotification.id.like(f"contract-offer-{tid}:%")
+                    | SignupNotification.id.like(f"tenant-{tid}:%")
+                ).delete(synchronize_session=False)
+                if not db.query(Restaurante).filter_by(id=tid).first():
+                    db.add(
+                        Restaurante(
+                            id=tid,
+                            nome=f"Restaurante QA {tid}",
+                            plano="pocket",
+                            billing_mode="subscription",
+                            saas_status="active",
+                        )
+                    )
+                if not db.query(Usuario).filter_by(id=f"adm-{tid}").first():
+                    db.add(
+                        Usuario(
+                            id=f"adm-{tid}",
+                            restaurante_id=tid,
+                            nome=f"Admin QA {tid}",
+                            email=f"admin{tid}@koma.qa",
+                            cargo="admin",
+                            status="ativo",
+                        )
+                    )
+            db.commit()
+
+            sub1, _ = _seed_contract_and_sub(
+                db,
+                QA_TENANT_1,
+                status="trialing",
+                trial_started_at=t0,
+                trial_ends_at=t_end,
+                current_period_start=t0,
+                current_period_end=t_end,
+                billing_due_day=8,
+                provider_customer_id=f"cus_qa_{QA_TENANT_1}",
+            )
+            enqueue_billing_owner(
+                db,
+                tenant_id=QA_TENANT_1,
+                invoice_id="subscription-20260408",
+                period="2026-04",
+                event="due_soon",
+                amount=Decimal("129.90"),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        token1 = create_access_token(f"adm-{QA_TENANT_1}", QA_TENANT_1, role="admin")
+        evt1 = ctx.Event()
+        q1 = ctx.Queue()
+        p_cancel_1 = ctx.Process(
+            target=_mp_cancel_wins_cancel_worker,
+            args=(runtime_url, admin_url, QA_TENANT_1, token1, evt1, q1),
+        )
+        p_emit_1 = ctx.Process(
+            target=_mp_cancel_wins_emit_worker,
+            args=(runtime_url, QA_TENANT_1, emit_now, evt1, q1),
+        )
+        p_cancel_1.start()
+        p_emit_1.start()
+        p_cancel_1.join(timeout=20)
+        p_emit_1.join(timeout=20)
+        assert p_cancel_1.exitcode == 0, f"cancel worker exitcode={p_cancel_1.exitcode}"
+        assert p_emit_1.exitcode == 0, f"emit worker exitcode={p_emit_1.exitcode}"
+
+        outcomes_1 = [q1.get(timeout=2), q1.get(timeout=2)]
+        by_role_1 = {item[0]: item for item in outcomes_1}
+        assert by_role_1["cancel"][1] == 200
+        assert by_role_1["cancel"][2]["status"] == "canceled"
+        assert by_role_1["emit"][2] == 0  # nenhuma cobrança criada no Asaas
+        assert by_role_1["emit"][1]["action"] in {"failed", "error", "rejected", "skipped"}
+        assert "cancelada" in str(by_role_1["emit"][1]).lower()
+
+        with admin_eng.connect() as conn:
+            inv_count_1 = conn.execute(
+                text("SELECT count(*) FROM public.direct_pix_fee_invoices WHERE restaurante_id = :tid"),
+                {"tid": QA_TENANT_1},
+            ).scalar()
+            sub_status_1 = conn.execute(
+                text("SELECT status FROM public.saas_subscriptions WHERE restaurante_id = :tid"),
+                {"tid": QA_TENANT_1},
+            ).scalar()
+            pending_1 = conn.execute(
+                text(
+                    "SELECT count(*) FROM public.signup_notifications "
+                    "WHERE status = 'pending' AND (id LIKE :p1 OR id LIKE :p2)"
+                ),
+                {"p1": f"contract-offer-{QA_TENANT_1}:%", "p2": f"tenant-{QA_TENANT_1}:%"},
+            ).scalar()
+        assert inv_count_1 == 0
+        assert sub_status_1 == "canceled"
+        assert pending_1 == 0
+
+        # ------------------------------------------------------------------
+        # Ordem 2: Emissão adquire FOR UPDATE primeiro e vence a corrida.
+        # ------------------------------------------------------------------
+        db = AdminSession()
+        try:
+            sub2, _ = _seed_contract_and_sub(
+                db,
+                QA_TENANT_2,
+                status="trialing",
+                trial_started_at=t0,
+                trial_ends_at=t_end,
+                current_period_start=t0,
+                current_period_end=t_end,
+                billing_due_day=8,
+                provider_customer_id=f"cus_qa_{QA_TENANT_2}",
+            )
+            enqueue_billing_owner(
+                db,
+                tenant_id=QA_TENANT_2,
+                invoice_id="subscription-20260408",
+                period="2026-04",
+                event="due_soon",
+                amount=Decimal("129.90"),
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        token2 = create_access_token(f"adm-{QA_TENANT_2}", QA_TENANT_2, role="admin")
+        evt2 = ctx.Event()
+        q2 = ctx.Queue()
+        p_emit_2 = ctx.Process(
+            target=_mp_emit_wins_emit_worker,
+            args=(runtime_url, admin_url, QA_TENANT_2, emit_now, evt2, q2),
+        )
+        p_cancel_2 = ctx.Process(
+            target=_mp_emit_wins_cancel_worker,
+            args=(runtime_url, QA_TENANT_2, token2, evt2, q2),
+        )
+        p_emit_2.start()
+        p_cancel_2.start()
+        p_emit_2.join(timeout=20)
+        p_cancel_2.join(timeout=20)
+        assert p_emit_2.exitcode == 0, f"emit worker exitcode={p_emit_2.exitcode}"
+        assert p_cancel_2.exitcode == 0, f"cancel worker exitcode={p_cancel_2.exitcode}"
+
+        outcomes_2 = [q2.get(timeout=2), q2.get(timeout=2)]
+        by_role_2 = {item[0]: item for item in outcomes_2}
+        assert by_role_2["emit"][2] == 1
+        assert by_role_2["emit"][1]["action"] == "emitted_or_reused"
+        assert by_role_2["cancel"][1] == 200
+        assert by_role_2["cancel"][2]["status"] == "canceled"
+
+        with admin_eng.connect() as conn:
+            inv_rows_2 = conn.execute(
+                text(
+                    "SELECT id, status, provider_payment_id FROM public.direct_pix_fee_invoices "
+                    "WHERE restaurante_id = :tid"
+                ),
+                {"tid": QA_TENANT_2},
+            ).fetchall()
+            sub_status_2 = conn.execute(
+                text("SELECT status FROM public.saas_subscriptions WHERE restaurante_id = :tid"),
+                {"tid": QA_TENANT_2},
+            ).scalar()
+            pending_2 = conn.execute(
+                text(
+                    "SELECT count(*) FROM public.signup_notifications "
+                    "WHERE status = 'pending' AND (id LIKE :p1 OR id LIKE :p2)"
+                ),
+                {"p1": f"contract-offer-{QA_TENANT_2}:%", "p2": f"tenant-{QA_TENANT_2}:%"},
+            ).scalar()
+        assert len(inv_rows_2) == 1
+        assert inv_rows_2[0][1] == "open"
+        assert inv_rows_2[0][2] == f"pay_mp_race_{QA_TENANT_2}"
+        assert sub_status_2 == "canceled"
+        assert pending_2 == 0
+
+        # Nenhuma duplicação ou cobrança futura indevida após cancelamento.
+        db = AdminSession()
+        try:
+            future_now = t_end + dt.timedelta(days=35)
+            batch = emit_due_subscription_charges(
+                db,
+                now=future_now,
+                tenant_ids={QA_TENANT_2},
+                asaas_service=_make_asaas_service(FakeAsaasBackend()),
+            )
+            assert batch["candidates"] == []
+            assert db.query(DirectPixFeeInvoice).filter_by(restaurante_id=QA_TENANT_2).count() == 1
+        finally:
+            db.close()
+    finally:
+        admin_eng.dispose()
+
+
+def test_subscription_cancel_requires_admin_and_isolates_tenant_reminders():
+    """Garante autorização por papel/tenant no cancelamento e isolamento estrito de lembretes."""
+    db = SessionLocal()
+    try:
+        t0 = dt.datetime(2026, 4, 1, 10, 0, tzinfo=FORTALEZA).astimezone(dt.timezone.utc)
+        t_end = t0 + dt.timedelta(days=7)
+        _seed_contract_and_sub(
+            db,
+            QA_TENANT_1,
+            status="trialing",
+            trial_started_at=t0,
+            trial_ends_at=t_end,
+            current_period_start=t0,
+            current_period_end=t_end,
+        )
+        _seed_contract_and_sub(
+            db,
+            QA_TENANT_2,
+            status="trialing",
+            trial_started_at=t0,
+            trial_ends_at=t_end,
+            current_period_start=t0,
+            current_period_end=t_end,
+        )
+        enqueue_contract_reminder(
+            db,
+            tenant_id=QA_TENANT_1,
+            restaurant_name="Rest 1",
+            representative_name="Admin 1",
+            email=f"admin{QA_TENANT_1}@koma.qa",
+            plan_label="Pocket",
+            amount_label="R$ 129,90",
+            billing_cycle="mensal",
+            stage="24h",
+        )
+        enqueue_contract_reminder(
+            db,
+            tenant_id=QA_TENANT_2,
+            restaurant_name="Rest 2",
+            representative_name="Admin 2",
+            email=f"admin{QA_TENANT_2}@koma.qa",
+            plan_label="Pocket",
+            amount_label="R$ 129,90",
+            billing_cycle="mensal",
+            stage="24h",
+        )
+        # Notificação não-lembrete do próprio tenant 1 deve permanecer intacta.
+        db.add(
+            SignupNotification(
+                id=f"tenant-{QA_TENANT_1}:signup-confirmation",
+                status="pending",
+                payload_encrypted="enc-keep",
+                attempts=0,
+                next_attempt_at=t0,
+                expires_at=t0 + dt.timedelta(days=7),
+            )
+        )
+        db.add(
+            Usuario(
+                id=f"waiter-{QA_TENANT_1}",
+                restaurante_id=QA_TENANT_1,
+                nome="Garcom QA",
+                email=f"garcom{QA_TENANT_1}@koma.qa",
+                cargo="garcom",
+                status="ativo",
+            )
+        )
+        db.commit()
+
+        waiter_token = create_access_token(f"waiter-{QA_TENANT_1}", QA_TENANT_1, role="garcom")
+        admin_token_1 = create_access_token(f"adm-{QA_TENANT_1}", QA_TENANT_1, role="admin")
+        with TestClient(app) as client:
+            assert client.post("/api/subscription/cancel").status_code == 401
+            assert (
+                client.post(
+                    "/api/subscription/cancel",
+                    headers={"Authorization": f"Bearer {waiter_token}"},
+                ).status_code
+                == 403
+            )
+            resp = client.post(
+                "/api/subscription/cancel",
+                headers={"Authorization": f"Bearer {admin_token_1}"},
+            )
+            assert resp.status_code == 200
+
+        db.expire_all()
+        sub1 = db.query(SaaSSubscription).filter_by(restaurante_id=QA_TENANT_1).one()
+        sub2 = db.query(SaaSSubscription).filter_by(restaurante_id=QA_TENANT_2).one()
+        assert sub1.status == "canceled"
+        assert sub2.status == "trialing"
+
+        n1_rem = db.query(SignupNotification).filter(SignupNotification.id.like(f"contract-offer-{QA_TENANT_1}:contract-reminder-%")).one()
+        n2_rem = db.query(SignupNotification).filter(SignupNotification.id.like(f"contract-offer-{QA_TENANT_2}:contract-reminder-%")).one()
+        n1_keep = db.query(SignupNotification).filter_by(id=f"tenant-{QA_TENANT_1}:signup-confirmation").one()
+        assert n1_rem.status == "canceled"
+        assert n2_rem.status == "pending"
+        assert n1_keep.status == "pending"
+    finally:
+        db.query(SignupNotification).filter_by(id=f"tenant-{QA_TENANT_1}:signup-confirmation").delete()
+        db.commit()
+        db.close()
+
+
+def test_cancel_pending_subscription_reminders_runs_under_restricted_postgres_role():
+    """Garante SECURITY DEFINER seguro, isolamento por tenant e bloqueio para papéis públicos no PostgreSQL."""
+    import os
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.exc import DBAPIError
     from sqlalchemy.orm import sessionmaker
     from app.services.signup_notifications import cancel_pending_subscription_reminders
 
@@ -828,32 +1430,114 @@ def test_cancel_pending_subscription_reminders_runs_under_restricted_postgres_ro
     engine = create_engine(runtime_url)
     RuntimeSession = sessionmaker(bind=engine, autocommit=False, autoflush=False)
     tid = 9799
+    tid_prefix_collision = 97990
+    tid_other = 9800
     nid_contract = f"contract-offer-{tid}:contract-reminder-24h"
     nid_billing = f"tenant-{tid}:invoice-inv1:billing-due_soon:2026-12"
+    nid_keep_other_prefix = f"contract-offer-{tid_prefix_collision}:contract-reminder-24h"
+    nid_keep_other_tenant = f"tenant-{tid_other}:invoice-inv2:billing-overdue:2026-12"
+    nid_keep_non_reminder = f"tenant-{tid}:signup-confirmation"
+    all_ids = (nid_contract, nid_billing, nid_keep_other_prefix, nid_keep_other_tenant, nid_keep_non_reminder)
+
+    if admin_url.startswith("postgresql"):
+        _pre_admin = create_engine(admin_url)
+        with _pre_admin.begin() as conn:
+            conn.execute(
+                text("DELETE FROM public.signup_notifications WHERE id = ANY(:ids)"),
+                {"ids": list(all_ids)},
+            )
+        _pre_admin.dispose()
+
     with RuntimeSession() as db:
         db.execute(
             text(
                 """
                 INSERT INTO public.signup_notifications (id, status, payload_encrypted, attempts, next_attempt_at, expires_at)
                 VALUES (:id1, 'pending', 'enc1', 0, NOW(), NOW() + INTERVAL '7 days'),
-                       (:id2, 'pending', 'enc2', 0, NOW(), NOW() + INTERVAL '7 days')
+                       (:id2, 'pending', 'enc2', 0, NOW(), NOW() + INTERVAL '7 days'),
+                       (:id3, 'pending', 'enc3', 0, NOW(), NOW() + INTERVAL '7 days'),
+                       (:id4, 'pending', 'enc4', 0, NOW(), NOW() + INTERVAL '7 days'),
+                       (:id5, 'pending', 'enc5', 0, NOW(), NOW() + INTERVAL '7 days')
                 """
             ),
-            {"id1": nid_contract, "id2": nid_billing},
+            {
+                "id1": nid_contract,
+                "id2": nid_billing,
+                "id3": nid_keep_other_prefix,
+                "id4": nid_keep_other_tenant,
+                "id5": nid_keep_non_reminder,
+            },
         )
         db.commit()
 
+        with pytest.raises(ValueError, match="tenant_id inválido"):
+            cancel_pending_subscription_reminders(db, 0)
+
         canceled = cancel_pending_subscription_reminders(db, tid, reason="pg_runtime_role_test")
         db.commit()
-        assert canceled >= 2
+        assert canceled == 2
 
     if admin_url.startswith("postgresql"):
         admin_engine = create_engine(admin_url)
         with admin_engine.connect() as conn:
+            fn_meta = conn.execute(
+                text(
+                    "SELECT prosecdef, proconfig "
+                    "FROM pg_proc "
+                    "WHERE oid = 'koma_internal.cancel_pending_subscription_reminders(integer, text)'::regprocedure"
+                )
+            ).one()
+            assert fn_meta[0] is True
+            assert fn_meta[1] is not None and any(
+                "search_path=pg_catalog" in str(cfg) for cfg in fn_meta[1]
+            )
+
+            assert conn.execute(
+                text(
+                    "SELECT has_function_privilege('koma_app', "
+                    "'koma_internal.cancel_pending_subscription_reminders(integer, text)', 'EXECUTE')"
+                )
+            ).scalar() is True
+            assert conn.execute(
+                text(
+                    "SELECT has_function_privilege('public', "
+                    "'koma_internal.cancel_pending_subscription_reminders(integer, text)', 'EXECUTE')"
+                )
+            ).scalar() is False
+
+            for role in ("anon", "authenticated"):
+                if conn.execute(text("SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname = :r)"), {"r": role}).scalar():
+                    assert conn.execute(
+                        text(
+                            "SELECT has_function_privilege(:r, "
+                            "'koma_internal.cancel_pending_subscription_reminders(integer, text)', 'EXECUTE')"
+                        ),
+                        {"r": role},
+                    ).scalar() is False
+                    conn.execute(text(f"SET LOCAL ROLE {role}"))
+                    with pytest.raises(DBAPIError) as exc_info:
+                        conn.execute(
+                            text("SELECT koma_internal.cancel_pending_subscription_reminders(:tid, 'attack')"),
+                            {"tid": tid},
+                        )
+                    assert getattr(exc_info.value.orig, "pgcode", None) == "42501"
+                    conn.rollback()
+
             rows = conn.execute(
-                text("SELECT id, status FROM public.signup_notifications WHERE id IN (:id1, :id2)"),
-                {"id1": nid_contract, "id2": nid_billing},
+                text("SELECT id, status FROM public.signup_notifications WHERE id = ANY(:ids)"),
+                {"ids": list(all_ids)},
             ).fetchall()
-            assert {r[0]: r[1] for r in rows} == {nid_contract: "canceled", nid_billing: "canceled"}
+            assert {r[0]: r[1] for r in rows} == {
+                nid_contract: "canceled",
+                nid_billing: "canceled",
+                nid_keep_other_prefix: "pending",
+                nid_keep_other_tenant: "pending",
+                nid_keep_non_reminder: "pending",
+            }
+            conn.execute(
+                text("DELETE FROM public.signup_notifications WHERE id = ANY(:ids)"),
+                {"ids": list(all_ids)},
+            )
+            conn.commit()
         admin_engine.dispose()
     engine.dispose()

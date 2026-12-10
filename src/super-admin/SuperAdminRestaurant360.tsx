@@ -1604,6 +1604,7 @@ export function SuperAdminRestaurant360({
             <SuperAdminOnboardingQaCard
               tenantId={tenant.id}
               tenantName={tenant.name}
+              isTestAccount={tenant.accountType === "test"}
               operationalQa={release.operationalQa}
               operationReleased={Boolean(release.onboarding?.operationReleased)}
               onUpdated={refreshAll}
@@ -1616,6 +1617,7 @@ export function SuperAdminRestaurant360({
             configurationComplete={Boolean(release?.readiness?.configurationComplete)}
             hasLinkedContract={Boolean(linkedContract)}
             canManageCommercial={canManageCommercial}
+            isTestAccount={tenant.accountType === "test"}
             operatorPermissions={effectivePermissions}
             ctaLabel="Gerar link único de aceite"
             onGenerateInvite={handleGenerateContractInvite}
