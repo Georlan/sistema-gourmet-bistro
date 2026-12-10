@@ -256,7 +256,8 @@ def _run_external_invite() -> int:
     from sqlalchemy import text
 
     from app.config import settings
-    from app.database import SessionLocal
+    from app.database import SessionLocal, tenant_session_scope
+    from app.models import Usuario
     from app.services.signup_notifications import dispatch_batch
 
     qa_email = (os.getenv("KOMA_QA_TEST_EMAIL") or "").strip().lower()
@@ -306,7 +307,10 @@ def _run_external_invite() -> int:
             pending = db.execute(text(
                 "SELECT id FROM koma_internal.signup_delivery_status() WHERE status='pending'"
             )).scalars().all()
-        if len(pending) != 1 or not re.fullmatch(rf"qa-owner-{tid}-[0-9]+:qa_owner_handoff:email", pending[0]):
+        with SessionLocal() as db, tenant_session_scope(db, tid):
+            owner_id = db.query(Usuario.id).filter_by(restaurante_id=tid, email=qa_email).scalar()
+        expected = f"qa-owner-{tid}-{owner_id}:qa_owner_handoff:email"
+        if not owner_id or pending != [expected]:
             raise SystemExit("BLOCKED: expected exactly one owner email; none sent")
         dispatch_batch()
         with SessionLocal() as db:
