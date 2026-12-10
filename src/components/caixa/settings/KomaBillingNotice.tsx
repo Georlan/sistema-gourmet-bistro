@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useId } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronDown, Clock, CreditCard, FileText, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, CreditCard, FileText, ShieldAlert, X } from 'lucide-react';
 import { authFetch } from '../../../utils/authRequest';
 
 export type Billing = {
@@ -366,15 +366,16 @@ export function KomaBillingNotice({
           ref={disclosureRef}
           type="button"
           aria-label={mobileContractOnly ? 'Revisar contrato' : mobileLabel}
+          title={mobileLabel}
           aria-expanded={mobileContractOnly ? undefined : expanded}
           aria-controls={mobileContractOnly ? undefined : detailsId}
           data-testid={mobileContractOnly ? 'koma-mobile-contract-button' : 'koma-mobile-billing-button'}
           className={`cashier-billing-notice__chip ${borderClass}`}
+          data-restricted={isRestricted || undefined}
           onClick={() => mobileContractOnly ? openBilling(true) : setExpanded(value => !value)}
         >
           {mobileContractOnly ? <FileText size={16} aria-hidden="true" /> : <Icon size={16} aria-hidden="true" />}
-          <span role="status">{mobileLabel}</span>
-          {!mobileContractOnly && <ChevronDown size={14} aria-hidden="true" />}
+          <span className="sr-only" role="status">{mobileLabel}</span>
         </button>
       </div>
       <div

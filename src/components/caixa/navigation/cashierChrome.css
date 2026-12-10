@@ -672,33 +672,38 @@
 
 /* Mobile subscription notices disclose details without a backdrop or focus trap. */
 .cashier-shell .cashier-billing-notice__chip {
-  display: inline-flex;
-  align-items: center;
-  gap: .45rem;
-  min-height: 44px;
-  max-width: 100%;
-  padding: .35rem .65rem;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
   border-width: 1px;
-  border-radius: 999px;
+  border-radius: 50%;
   background: var(--koma-surface-panel);
   color: var(--koma-text-primary);
-  font-size: .75rem;
-  font-weight: 650;
-  text-align: start;
+  box-shadow: 0 4px 12px #061d1338;
 }
-.cashier-shell .cashier-billing-notice__chip svg { flex-shrink: 0; }
+.cashier-shell .cashier-billing-notice__chip[data-restricted="true"] {
+  background: var(--koma-surface-raised);
+  border-color: #e27889;
+}
 .cashier-shell :is(.cashier-billing-notice__chip, .cashier-billing-notice__close):focus-visible {
   outline: 2px solid var(--koma-border-strong);
   outline-offset: 1px;
 }
 @media (max-width: 1023px) {
+  .cashier-shell .cashier-billing-notice {
+    /* Outside the page flow. Leave both the fixed dock and the PDV cart free. */
+    position: fixed;
+    right: max(.75rem, env(safe-area-inset-right));
+    bottom: calc(8rem + env(safe-area-inset-bottom));
+    z-index: 39;
+    margin: 0;
+  }
   .cashier-shell .cashier-billing-notice__details {
     position: absolute;
-    inset: calc(100% + .25rem) 0 auto auto;
-    /* Above the compact sticky tabs (69); drawers and checkout remain above it. */
-    z-index: 70;
-    width: min(100%, 22rem);
-    max-height: 40dvh;
+    inset: auto 0 calc(100% + .375rem) auto;
+    width: min(22rem, calc(100vw - 2rem));
+    max-height: min(40dvh, calc(100dvh - 13rem));
     overflow: auto;
     box-shadow: 0 8px 28px #061d1335;
   }
