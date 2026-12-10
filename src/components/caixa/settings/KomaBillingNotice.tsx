@@ -276,7 +276,7 @@ export function KomaBillingNotice({
 
   // The contract-only reminder goes straight to review. Financial status
   // has a disclosure, with terms and actions still available without a modal.
-  const mobileContractOnly = Boolean(
+  const contractOnly = Boolean(
       billing.can_manage_billing !== false &&
       billing.contract_acceptance_pending &&
       billing.new_sales_allowed &&
@@ -327,8 +327,8 @@ export function KomaBillingNotice({
   const title = pendingMonthlyPayment
     ? `Mensalidade pendente${amount ? ` · ${amount}` : ''}`
     : billingNoticeTitle(billing);
-  const mobileLabel = (() => {
-    if (mobileContractOnly) return 'Contrato disponível';
+  const noticeLabel = (() => {
+    if (contractOnly) return 'Contrato disponível';
     if (isRestricted) return 'Novas vendas restritas';
     if (isConfirmed) return 'Mensalidade confirmada';
     if (isError) return 'Cobrança indisponível';
@@ -359,30 +359,28 @@ export function KomaBillingNotice({
       }}
       aria-label="Cobrança KÔMA"
       data-testid="koma-billing-notice"
-      className="cashier-billing-notice relative mx-3 text-koma-foreground"
+      className="cashier-billing-notice text-koma-foreground"
     >
-      <div className="flex justify-end lg:hidden">
-        <button
-          ref={disclosureRef}
-          type="button"
-          aria-label={mobileContractOnly ? 'Revisar contrato' : mobileLabel}
-          title={mobileLabel}
-          aria-expanded={mobileContractOnly ? undefined : expanded}
-          aria-controls={mobileContractOnly ? undefined : detailsId}
-          data-testid={mobileContractOnly ? 'koma-mobile-contract-button' : 'koma-mobile-billing-button'}
-          className={`cashier-billing-notice__chip ${borderClass}`}
-          data-restricted={isRestricted || undefined}
-          onClick={() => mobileContractOnly ? openBilling(true) : setExpanded(value => !value)}
-        >
-          {mobileContractOnly ? <FileText size={16} aria-hidden="true" /> : <Icon size={16} aria-hidden="true" />}
-          <span className="sr-only" role="status">{mobileLabel}</span>
-        </button>
-      </div>
+      <button
+        ref={disclosureRef}
+        type="button"
+        aria-label={contractOnly ? 'Revisar contrato' : noticeLabel}
+        title={noticeLabel}
+        aria-expanded={contractOnly ? undefined : expanded}
+        aria-controls={contractOnly ? undefined : detailsId}
+        data-testid={contractOnly ? 'koma-contract-trigger' : 'koma-billing-trigger'}
+        className={`cashier-billing-notice__chip ${borderClass}`}
+        data-restricted={isRestricted || undefined}
+        onClick={() => contractOnly ? openBilling(true) : setExpanded(value => !value)}
+      >
+        {contractOnly ? <FileText size={16} aria-hidden="true" /> : <Icon size={16} aria-hidden="true" />}
+        <span className="sr-only lg:not-sr-only" role="status">{noticeLabel}</span>
+      </button>
       <div
         id={detailsId}
-        className={`cashier-billing-notice__details ${expanded && !mobileContractOnly ? 'flex' : 'hidden'} lg:flex flex-wrap items-start justify-between gap-3 rounded-xl border ${borderClass} bg-koma-panel p-3 lg:p-4 text-sm`}
+        className={`cashier-billing-notice__details ${expanded && !contractOnly ? 'flex' : 'hidden'} flex-wrap items-start justify-between gap-3 rounded-xl border ${borderClass} bg-koma-panel p-3 lg:p-4 text-sm`}
       >
-        <button type="button" className="cashier-billing-notice__close lg:hidden" aria-label="Fechar aviso" onClick={closeDetails}>
+        <button type="button" className="cashier-billing-notice__close" aria-label="Fechar aviso" onClick={closeDetails}>
           <X size={18} aria-hidden="true" />
         </button>
         <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -408,7 +406,7 @@ export function KomaBillingNotice({
             )}
             <button
               type="button"
-              onClick={() => openBilling(expanded && window.matchMedia('(max-width: 1023px)').matches)}
+              onClick={() => openBilling(true)}
               className="min-h-11 rounded-lg border border-koma-border bg-koma-raised px-4 text-xs font-bold hover:border-koma-border-strong cursor-pointer"
             >
               {isConfirmed

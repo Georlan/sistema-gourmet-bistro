@@ -690,35 +690,42 @@
   outline: 2px solid var(--koma-border-strong);
   outline-offset: 1px;
 }
-@media (max-width: 1023px) {
-  .cashier-shell .cashier-billing-notice {
-    /* Outside the page flow. Leave both the fixed dock and the PDV cart free. */
-    position: fixed;
-    right: max(.75rem, env(safe-area-inset-right));
-    bottom: calc(8rem + env(safe-area-inset-bottom));
-    z-index: 39;
-    margin: 0;
-  }
-  .cashier-shell .cashier-billing-notice__details {
-    position: absolute;
-    inset: auto 0 calc(100% + .375rem) auto;
-    width: min(22rem, calc(100vw - 2rem));
-    max-height: min(40dvh, calc(100dvh - 13rem));
-    overflow: auto;
-    box-shadow: 0 8px 28px #061d1335;
-  }
-  .cashier-shell .cashier-billing-notice__details > div { flex-basis: 100%; }
-  .cashier-shell .cashier-billing-notice__details > div:first-of-type { padding-right: 2.5rem; }
-  .cashier-shell .cashier-billing-notice__close {
-    position: absolute;
-    top: .125rem;
-    right: .125rem;
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-  }
+.cashier-shell .cashier-billing-notice {
+  /* Outside the page flow, above the fixed dock and the primary cart action. */
+  position: fixed;
+  right: max(.75rem, env(safe-area-inset-right));
+  bottom: calc(8rem + env(safe-area-inset-bottom));
+  z-index: 39;
+}
+.cashier-shell .cashier-billing-notice__details {
+  position: absolute;
+  inset: auto 0 calc(100% + .375rem) auto;
+  width: min(22rem, calc(100vw - 2rem));
+  max-height: min(40dvh, calc(100dvh - 13rem));
+  overflow: auto;
+  box-shadow: 0 8px 28px #061d1335;
+}
+.cashier-shell .cashier-billing-notice__details > div { flex-basis: 100%; }
+.cashier-shell .cashier-billing-notice__details > div:first-of-type { padding-right: 2.5rem; }
+.cashier-shell .cashier-billing-notice__close {
+  position: absolute;
+  top: .125rem;
+  right: .125rem;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
 }
 @media (min-width: 1024px) {
-  .cashier-shell .cashier-billing-notice { margin-top: .75rem; }
+  .cashier-shell .cashier-billing-notice { right: 1rem; }
+  .cashier-shell .cashier-billing-notice__chip {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    width: auto;
+    padding-inline: .75rem;
+    font-size: .75rem;
+    font-weight: 600;
+    border-radius: 999px;
+  }
 }

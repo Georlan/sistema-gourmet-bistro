@@ -141,7 +141,7 @@ test('SubscriptionControl + KomaBillingNotice: out-of-order HTTP, clique duplo, 
   await expect(page.getByTestId('koma-billing-notice')).toBeVisible();
   await expect(page.getByTestId('koma-billing-notice')).not.toContainText('R$ 0,00');
 
-  if (page.viewportSize()!.width < 1024) await page.getByTestId('koma-mobile-billing-button').click();
+  await page.getByTestId('koma-billing-trigger').click();
   await page.getByTestId('koma-billing-notice').getByRole('button', { name: /Ir para Meu Plano|Meu Plano/i }).click();
   await expect(page.getByTestId('subscription-control-loading')).toBeVisible();
 
@@ -461,9 +461,7 @@ test('Matriz responsiva (320/360/390/430/1366px) e temas claro/escuro sem overfl
 
   await page.goto('/?view=caixa');
   await expect(page.getByTestId('koma-billing-notice')).toBeVisible();
-  if (page.viewportSize()!.width < 1024) {
-    await page.getByRole('button', { name: 'Contrato e mensalidade' }).click();
-  }
+  await page.getByRole('button', { name: 'Contrato e mensalidade', exact: true }).click();
   await page.getByTestId('koma-billing-notice').getByRole('button', { name: /Revisar contrato/i }).click();
   await expect(page.getByTestId('subscription-control-panel')).toBeVisible();
 

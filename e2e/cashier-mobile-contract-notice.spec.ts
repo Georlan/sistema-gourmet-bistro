@@ -48,7 +48,7 @@ test('contrato pendente fora da dock não cobre navegação ou sacola', async ({
     const nav = page.locator('.cashier-mobile-bottom-bar');
     const bagButton = page.locator('#pdv-review-btn');
     const search = page.getByPlaceholder('Buscar item, descrição ou código');
-    const compact = page.getByTestId('koma-mobile-contract-button');
+    const compact = page.getByTestId('koma-contract-trigger');
     const banner = page.getByTestId('koma-billing-notice');
 
     await expect(compact).toHaveCount(0);
@@ -118,7 +118,7 @@ test('mensalidade tem detalhes flutuantes sem mexer na dock e sem mudança de pe
   );
   await page.goto('/?view=caixa');
   const banner = page.getByTestId('koma-billing-notice');
-  const chip = page.getByTestId('koma-mobile-billing-button');
+  const chip = page.getByTestId('koma-billing-trigger');
   const dock = page.getByRole('navigation', { name: 'Navegação móvel principal' });
   const cart = page.locator('#pdv-review-btn');
   const details = banner.locator('.cashier-billing-notice__details');
@@ -185,8 +185,52 @@ test('lembrete some sem recarregar após o aceite', async ({ page }, testInfo) =
     route.fulfill({ json: { ...billingStatus, contract_acceptance_pending: pending } }),
   );
   await page.goto('/?view=caixa');
-  await expect(page.getByTestId('koma-mobile-contract-button')).toBeVisible();
+  await expect(page.getByTestId('koma-contract-trigger')).toBeVisible();
   pending = false;
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
   await expect(page.getByTestId('koma-billing-notice')).toHaveCount(0);
+});
+
+test('desktop: aviso flutuante não move Salão, abre sob demanda e devolve foco', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop-1366', 'Exercita o aviso no Caixa desktop.');
+  let status = 'current';
+  let pending = false;
+  await mockPdv(page);
+  await page.route('**/payments/direct-pix/billing-status', route =>
+    route.fulfill({ json: { ...billingStatus, status, open_total: '79.90', contract_acceptance_pending: pending } }),
+  );
+  await page.goto('/?view=caixa');
+  const nav = page.getByRole('navigation', { name: 'Telas desta área' });
+  await nav.getByRole('button', { name: 'Salão', exact: true }).click();
+  const table = page.getByRole('button', { name: /Ver comanda.*Mesa 01/ });
+  const before = await visibleBox(table);
+  const navBefore = await visibleBox(nav);
+  const notice = page.getByTestId('koma-billing-notice');
+  await expect(notice).toHaveCount(0);
+
+  pending = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
+  await expect(page.getByRole('button', { name: 'Revisar contrato' })).toBeVisible();
+  expect(await visibleBox(table)).toEqual(before);
+  expect(await visibleBox(nav)).toEqual(navBefore);
+
+  pending = false;
+  status = 'overdue';
+  await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
+  const trigger = page.getByRole('button', { name: 'Mensalidade pendente', exact: true });
+  const details = notice.locator('.cashier-billing-notice__details');
+  await expect(trigger).toBeVisible();
+  await expect(details).toBeHidden();
+  await trigger.click();
+  await expect(details.getByRole('button', { name: 'Regularizar assinatura' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await visibleBox(table)).toEqual(before);
+  expect(await visibleBox(nav)).toEqual(navBefore);
+  await table.click({ trial: true });
+  if (process.env.CONTRACT_UI_EVIDENCE_DIR) {
+    await page.screenshot({ path: `${process.env.CONTRACT_UI_EVIDENCE_DIR}/mensalidade-desktop.png` });
+  }
+  await page.keyboard.press('Escape');
+  await expect(details).toBeHidden();
+  await expect(trigger).toBeFocused();
 });
