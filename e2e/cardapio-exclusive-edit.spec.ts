@@ -181,6 +181,9 @@ test('editar variante existente abre a família e preserva IDs dos sabores', asy
   ]);
   await expect(dialog).toHaveCount(0);
   // Batch mode still works with individual SKUs, not synthetic family IDs.
+  if (!(await page.getByRole('button', { name: 'Selecionar produtos', exact: true }).isVisible())) {
+    await page.getByRole('button', { name: 'Mais ações', exact: true }).click();
+  }
   await page.getByRole('button', { name: 'Selecionar produtos' }).click();
   await expect(page.locator('article[data-family-id="pastel-family"]')).toHaveCount(0);
   await expect(page.getByRole('checkbox', { name: 'Selecionar Pastel Carne' })).toBeVisible();
@@ -299,4 +302,63 @@ test('Produtos mantém a busca curta e a vitrine na navegação do Cardápio', a
   }
   await page.locator('#cardapio-subtab-promocoes').click();
   await expect(page.locator('#cardapio-subtab-promocoes')).toHaveClass(/is-active/);
+});
+
+test('Produtos no celular mostra produto e ações essenciais sem rolar com dois cardápios', async ({ page }, info) => {
+  test.skip(info.project.name !== 'mobile-390');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab', 'cardapio');
+    sessionStorage.setItem('koma_active_subtab', 'produtos');
+  });
+  await page.route('**/produtos/catalogo', route => route.fulfill({ json: {
+    slug: 'qa-catalogo',
+    cardapio_ativo_id: 'almoco',
+    cardapios_ativos_ids: ['almoco'],
+    cardapios: [{ id: 'manha', nome: 'Manhã' }, { id: 'almoco', nome: 'Meio-Dia' }],
+    categorias: [{ id: 'cat-pratos', nome: 'Pratos' }, { id: 'cat-bebidas', nome: 'Bebidas' }],
+    produtos: [
+      { id: '101', nome: 'Risoto da casa', preco: 42, categoria_id: 'cat-pratos', cardapio_id: 'almoco', ativo: true },
+      { id: '201', nome: 'Suco natural', preco: 12, categoria_id: 'cat-bebidas', cardapio_id: 'almoco', ativo: false },
+      { id: '301', nome: 'Cuscuz', preco: 10, categoria_id: 'cat-pratos', cardapio_id: 'manha', ativo: true },
+    ],
+  } }));
+  await page.goto('/?view=caixa');
+  const toolbar = page.locator('.cardapio-products-toolbar');
+  const list = page.getByRole('region', { name: 'Lista de produtos' });
+  const firstProduct = list.getByRole('heading', { name: 'Risoto da casa', exact: true });
+  await expect(page.getByRole('button', { name: /Meio-Dia/ }).first()).toBeVisible();
+  await expect(firstProduct).toBeVisible();
+  if (process.env.KOMA_CATALOG_EVIDENCE === '1') {
+    await page.screenshot({ path: info.outputPath('Produtos-celular.png'), animations: 'disabled' });
+  }
+  await expect(toolbar.getByRole('searchbox')).toBeInViewport({ ratio: 1 });
+  await expect(toolbar.getByRole('button', { name: 'Novo produto', exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(firstProduct).toBeInViewport({ ratio: 1 });
+  await expect(list.getByRole('button', { name: /Editar preço de Risoto/ })).toBeInViewport({ ratio: 1 });
+  for (const name of [/Destacar Risoto/, /Duplicar Risoto/, /Excluir Risoto/]) {
+    const size = await list.getByRole('button', { name }).boundingBox();
+    expect(size?.width).toBeGreaterThanOrEqual(44);
+    expect(size?.height).toBeGreaterThanOrEqual(44);
+  }
+
+  const filters = toolbar.getByRole('button', { name: /^Filtros/ });
+  await expect(filters).toHaveAttribute('aria-expanded', 'false');
+  await filters.click();
+  const status = toolbar.getByRole('group', { name: 'Filtrar por disponibilidade' });
+  await status.getByRole('button', { name: /^Pausados/ }).click();
+  await filters.click();
+  await expect(filters).toHaveText(/Filtros.*1/);
+  await expect(status).toBeHidden();
+  await expect(list.getByRole('heading', { name: 'Suco natural', exact: true })).toBeVisible();
+  await expect(firstProduct).toHaveCount(0);
+
+  const more = toolbar.getByRole('button', { name: 'Mais ações', exact: true });
+  await more.click();
+  await expect(toolbar.getByRole('button', { name: 'Selecionar produtos', exact: true })).toBeVisible();
+  await expect(toolbar.getByRole('button', { name: 'Lista', exact: true })).toBeVisible();
+  await more.click();
+  await expect(toolbar.getByRole('button', { name: 'Selecionar produtos', exact: true })).toBeHidden();
 });

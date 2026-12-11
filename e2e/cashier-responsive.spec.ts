@@ -288,13 +288,18 @@ test('Cardápio mantém filtros e ações principais fáceis em qualquer largura
   await seedCatalogSession(page);
   await page.goto('/?view=caixa');
 
-  await expect(cashierSubnavButton(page, 'Produtos')).toBeVisible();
+  await expect(page.locator('#cardapio-subtab-produtos')).toBeVisible();
   await expect(page.getByLabel('Buscar produtos')).toBeVisible();
   await expect(page.getByLabel('Categorias do cardápio')).toBeVisible();
+  const filters = page.getByRole('button', { name: 'Filtros', exact: true });
+  if (await filters.isVisible()) await filters.click();
   await expect(page.getByLabel('Filtrar por disponibilidade')).toBeVisible();
+  if (await filters.isVisible()) await filters.click();
   await expect(page.getByText('Risoto da casa', { exact: true })).toBeVisible();
   await expect(page.getByText('Suco natural', { exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
+  const moreActions = page.getByRole('button', { name: 'Mais ações', exact: true });
+  if (await moreActions.isVisible()) await moreActions.click();
   await page.getByRole('button', { name: 'Selecionar produtos', exact: true }).click();
   await page.getByRole('button', { name: 'Selecionar todos os 2', exact: true }).click();
   await expect(page.getByText('2 produtos selecionados', { exact: true })).toBeVisible();
@@ -312,7 +317,7 @@ test('Cardápio mantém filtros e ações principais fáceis em qualquer largura
   await expect(productDialog.getByLabel('Nome do produto')).toBeVisible();
   await expect(productDialog.getByLabel('Preço de venda')).toBeVisible();
   await expect(productDialog.getByLabel('Categoria', { exact: true })).toHaveValue('cat-pratos');
-  await expect(productDialog.getByText('Fotos do produto')).toBeVisible();
+  await expect(productDialog.getByText('Foto do produto')).toBeVisible();
   await expectNoHorizontalOverflow(page);
   await productDialog.getByRole('button', { name: 'Fechar' }).click();
 

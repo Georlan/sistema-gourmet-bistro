@@ -594,10 +594,10 @@ export default function CashierCatalog({
             ]}
           />
           {cardapios && cardapios.length > 0 && (
-            <div className="rounded-2xl border border-koma-border bg-koma-card p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
+            <div className="rounded-2xl border border-koma-border bg-koma-card p-2.5 sm:p-4 flex min-w-0 flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
+              <div className="flex min-w-0 items-center gap-2 overflow-x-auto pb-0.5 sm:pb-0" role="group" aria-label="Cardápio em edição">
                 <span className="text-xs font-bold text-koma-secondary uppercase tracking-wider shrink-0 mr-1">
-                  Cardápios:
+                  Cardápios
                 </span>
                 {cardapios.map((menu) => {
                   const isSelected = menu.id === selectedCardapioId;
@@ -608,7 +608,8 @@ export default function CashierCatalog({
                       key={menu.id}
                       type="button"
                       onClick={() => setSelectedCardapioId(menu.id)}
-                      className={`relative flex min-h-11 items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all border cursor-pointer ${
+                      aria-pressed={isSelected}
+                      className={`relative flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap px-2.5 py-2 rounded-xl sm:px-3.5 text-xs font-semibold transition-all border cursor-pointer ${
                         isSelected
                           ? 'border-transparent font-bold'
                           : 'bg-koma-panel border-koma-border text-koma-secondary hover:text-koma-foreground hover:bg-koma-raised'
@@ -628,17 +629,18 @@ export default function CashierCatalog({
                       </span>
                       {isPublished && (
                         <span
-                          className="flex h-2 w-2 rounded-full"
+                          className="hidden h-2 w-2 rounded-full md:flex"
                           style={{ background: 'var(--koma-success-text)' }}
                           title="Cardápio ativo no momento"
                         />
                       )}
+                      {isPublished && <span className="rounded-full bg-koma-panel/80 px-1.5 py-0.5 text-[10px] text-koma-foreground md:sr-only">Ativo</span>}
                     </button>
                   );
                 })}
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className={`items-center gap-2 shrink-0 ${isSelectedMenuPublished && activeMenuIds.length === 1 ? 'hidden md:flex' : 'flex flex-wrap'}`}>
                 {activeSelectedMenu && activeMenuIds.length > 0 && (!isSelectedMenuPublished || activeMenuIds.length > 1) && (
                   <button type="button" disabled={isPublishingMenu} onClick={() => toggleAdditionalMenu(activeSelectedMenu.id)} className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised">
                     {isSelectedMenuPublished ? `Retirar ${activeSelectedMenu.nome} dos ativos` : `Ativar ${activeSelectedMenu.nome} junto`}
