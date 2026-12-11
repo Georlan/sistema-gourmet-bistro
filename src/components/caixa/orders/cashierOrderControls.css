@@ -83,7 +83,7 @@
   font-weight: 650;
   white-space: nowrap;
 }
-.orders-workspace .orders-search { flex: 1 1 12rem; max-width: 22rem; }
+
 .orders-workspace .orders-desktop-filters {
   display: var(--orders-wide-controls, flex);
   flex-wrap: wrap;
@@ -150,9 +150,89 @@
 @media (min-width: 769px) {
   .orders-workspace .orders-column.is-desktop-filtered { display: none; }
   .orders-workspace .orders-column__header { min-height: 3rem; padding-block: .4rem; }
-  .orders-workspace .orders-toolbar { padding: .35rem .5rem; }
-  .orders-workspace .orders-new-orders:not(.orders-pix-conference),
-  .orders-workspace .orders-search__input, .orders-workspace .orders-auto-accept { min-height: 38px; }
+  .orders-workspace .orders-toolbar { padding: .375rem .5rem; gap: .5rem; }
+  .orders-workspace .orders-search { flex: 1 1 8rem; container: order-search / inline-size; }
+  @container order-search (width < 23em) {
+    .orders-search__input::placeholder { color: transparent; }
+    .orders-search:has(.orders-search__input:placeholder-shown)::after {
+      content: "Buscar";
+      position: absolute;
+      inset-inline-start: 2.5rem;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--koma-text-muted);
+      font: 450 .85rem var(--koma-font-body);
+      pointer-events: none;
+    }
+  }
+  .orders-workspace .orders-search__input {
+    min-height: 44px;
+    padding-block: .375rem;
+    text-overflow: ellipsis;
+  }
+  .orders-workspace .orders-search:not(.has-query) .orders-search__input { padding-right: .625rem; }
+  .orders-workspace .orders-toolbar__actions { gap: .5rem; }
+  .orders-workspace .orders-auto-accept { min-height: 44px; padding-inline: .25rem; }
+  .orders-workspace .orders-toolbar__actions .orders-new-orders {
+    min-height: 44px;
+    padding: .25rem .625rem;
+    gap: .375rem;
+    white-space: nowrap;
+    box-shadow: none;
+  }
+  .orders-workspace .orders-new-orders img { width: 26px; height: 26px; }
+  .orders-workspace .orders-new-orders__count {
+    position: static;
+    width: auto;
+    min-width: 22px;
+    min-height: 22px;
+    border-radius: 1rem;
+  }
+  @container cashier-content (max-width: 80rem) {
+    .orders-workspace .orders-lane-filters .orders-filter-button { padding-inline: .45rem; gap: .325rem; }
+    .orders-workspace .orders-auto-accept__suffix { display: none; }
+    .orders-workspace .orders-auto-accept { gap: .375rem; }
+    .orders-workspace .orders-new-orders img { display: none; }
+    .orders-workspace .orders-search__result { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  }
+  @container cashier-content (max-width: 65rem) {
+    .orders-workspace .orders-toolbar__actions .orders-new-orders { padding-inline: .45rem; }
+    .orders-workspace .orders-pix-conference > span:first-of-type { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .orders-workspace .orders-pix-conference svg { width: 20px; height: 20px; }
+  }
+  @container cashier-content (max-width: 56rem) {
+    html[data-koma-text-size="gigante"] .orders-workspace .orders-new-orders:not(.orders-pix-conference) > span:first-of-type {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    html[data-koma-text-size="gigante"] .orders-workspace .orders-new-orders img { display: block; }
+  }
+  @container cashier-content (max-width: 53rem) {
+    .orders-workspace .orders-toolbar .orders-mobile-stages {
+      flex: 1 1 13rem;
+      max-width: 23rem;
+      container: queue-tabs / inline-size;
+    }
+    .orders-workspace .orders-mobile-stages .orders-filter-button { padding-inline: .125rem; }
+    @container queue-tabs (width < 22rem) {
+      .orders-workspace .orders-mobile-filter-icon { display: none; }
+    }
+    @container queue-tabs (width < 19rem) {
+      .orders-workspace .orders-mobile-stages .orders-filter-button {
+        flex-direction: column;
+        gap: 0;
+        padding-block: 0;
+        font-size: .75rem;
+      }
+      .orders-workspace .orders-mobile-stages .orders-filter-button strong {
+        height: auto;
+        background: transparent;
+      }
+    }
+  }
 }
 
 /* Measure the space left after Pix, acceptance and search, including larger type. */

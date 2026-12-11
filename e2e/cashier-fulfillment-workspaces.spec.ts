@@ -367,6 +367,16 @@ test('redimensionar Pedidos mantém uma única barra e a fila selecionada', asyn
     await expect(page.locator('html')).toHaveAttribute('data-koma-text-size', font);
     await page.setViewportSize({ width, height: 900 });
     await expect(toolbar.locator('.orders-lane-filters:visible')).toHaveCount(1);
+    if (width >= 1024) {
+      await expect.poll(() => toolbar.evaluate(bar => {
+        const controls = bar.querySelectorAll<HTMLElement>('.orders-lane-filters, .orders-search, .orders-toolbar__actions');
+        const centers = Array.from(controls).filter(el => el.offsetWidth).map(el => {
+          const rect = el.getBoundingClientRect();
+          return rect.top + rect.height / 2;
+        });
+        return centers.length === 3 && Math.max(...centers) - Math.min(...centers) < 2;
+      })).toBe(true);
+    }
     await expect.poll(() => toolbar.locator('.orders-filter-button:visible').evaluateAll(buttons =>
       buttons.every(button => button.scrollWidth <= button.clientWidth + 1))).toBe(true);
     await expect(page.locator('.orders-column:visible')).toHaveCount(1);
