@@ -343,11 +343,24 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   await expect(toolbar.getByRole('button', { name: 'Novo produto', exact: true })).toBeInViewport({ ratio: 1 });
   await expect(firstProduct).toBeInViewport({ ratio: 1 });
   await expect(list.getByRole('button', { name: /Editar preço de Risoto/ })).toBeInViewport({ ratio: 1 });
+  const rowActions = list.getByRole('button', { name: 'Ações de Risoto da casa', exact: true });
+  const actionSize = await rowActions.boundingBox();
+  expect(actionSize?.width).toBeGreaterThanOrEqual(44);
+  expect(actionSize?.height).toBeGreaterThanOrEqual(44);
+  await expect(list.getByRole('button', { name: 'Duplicar Risoto da casa', exact: true })).toHaveCount(0);
+  await rowActions.click();
+  await expect(rowActions).toHaveAttribute('aria-expanded', 'true');
+  const actionGroup = list.getByRole('group', { name: 'Atalhos de Risoto da casa' });
   for (const name of [/Destacar Risoto/, /Duplicar Risoto/, /Excluir Risoto/]) {
-    const size = await list.getByRole('button', { name }).boundingBox();
-    expect(size?.width).toBeGreaterThanOrEqual(44);
-    expect(size?.height).toBeGreaterThanOrEqual(44);
+    await expect(actionGroup.getByRole('button', { name })).toBeVisible();
   }
+  if (process.env.KOMA_CATALOG_EVIDENCE === '1') {
+    await page.screenshot({ path: info.outputPath(`Acoes-produto-${info.project.name}.png`), animations: 'disabled' });
+  }
+  await actionGroup.getByRole('button', { name: /Destacar Risoto/ }).focus();
+  await page.keyboard.press('Escape');
+  await expect(rowActions).toBeFocused();
+  await expect(rowActions).toHaveAttribute('aria-expanded', 'false');
 
   await morning.click();
   await expect(published).toHaveAttribute('aria-pressed', 'false');

@@ -82,6 +82,7 @@ test('cadastro em massa, criação inline de categoria, complementos em lote, du
   await expect(page.getByText('X-Burguer')).toBeVisible({ timeout: 15_000 });
 
   // 1. Duplicação rápida 1-clique
+  await page.getByRole('button', { name: 'Ações de X-Burguer', exact: true }).click();
   await page.getByRole('button', { name: 'Duplicar X-Burguer', exact: true }).click();
   await expect.poll(() => duplicatedId).toBe('p-1-copy');
   await expect(page.getByText('X-Burguer (Cópia)')).toBeVisible();

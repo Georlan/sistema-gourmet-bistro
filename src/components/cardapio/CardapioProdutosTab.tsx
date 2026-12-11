@@ -8,8 +8,6 @@ import {
   Eye,
   FileSpreadsheet,
   GlassWater,
-  ImageIcon,
-  Images,
   LayoutGrid,
   List,
   ListChecks,
@@ -103,6 +101,16 @@ function productMediaCount(product: Product): number {
   return new Set(urls).size;
 }
 
+function CatalogPhotoPlaceholder({ size }: { size: number }) {
+  return (
+    <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24"
+      fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M7 3.5h7.5L19 8v12a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 20V5.5a2 2 0 0 1 2-2Z" />
+      <path d="M14.5 3.5V7a1 1 0 0 0 1 1H19M8 16.5h8m-7.2 0a3.2 3.2 0 0 1 6.4 0M12 12v1.3" />
+    </svg>
+  );
+}
+
 function readStoredViewMode(): ViewMode {
   try {
     const raw = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY);
@@ -158,6 +166,8 @@ export function CardapioProdutosTab({
   const activeFilterCount = Number(statusFilter !== 'TODOS') + Number(mediaFilter !== 'TODAS');
   const [viewMode, setViewMode] = useState<ViewMode>(readStoredViewMode);
   const [selectionMode, setSelectionMode] = useState(false);
+  const [openProductActionsId, setOpenProductActionsId] = useState<string | null>(null);
+  const productActionsPrefix = useId();
   const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(new Set());
   const [pendingBatchAction, setPendingBatchAction] = useState(false);
   const [pendingCategoryAction, setPendingCategoryAction] = useState(false);
@@ -613,41 +623,78 @@ export function CardapioProdutosTab({
     );
   };
 
-  const renderHighlightButton = (product: Product) => {
-    if (!onToggleHighlight) return null;
-    const isHighlighted = product.destaque === true;
-    const isBusy = pendingHighlightId === product.id;
+  const renderProductActions = (product: Product) => {
+    const isOpen = openProductActionsId === product.id;
+    const actionsId = `${productActionsPrefix}-${product.id}`;
+    const actionClass = 'inline-flex min-h-[44px] items-center gap-2 rounded-lg px-2 text-left text-xs font-semibold transition hover:bg-koma-raised';
+    const closeActions = () => setOpenProductActionsId(null);
     return (
-      <button
-        type="button"
-        aria-pressed={isHighlighted}
-        aria-label={isHighlighted ? `Remover destaque de ${product.nome}` : `Destacar ${product.nome}`}
-        title={isHighlighted ? 'Remover destaque' : 'Marcar como destaque'}
-        disabled={isBusy}
-        onClick={() => void handleProductHighlight(product)}
-        className="grid h-[44px] w-[44px] shrink-0 place-items-center rounded-xl border transition disabled:opacity-50"
-        style={
-          isHighlighted
-            ? {
-                background: 'var(--koma-warning-bg)',
-                borderColor: 'var(--koma-warning-border)',
-                color: 'var(--koma-warning-text)',
-              }
-            : {
-                background: 'var(--koma-surface-raised)',
-                borderColor: 'var(--koma-border-default)',
-                color: 'var(--koma-text-muted)',
-              }
-        }
+      <div
+        className="relative shrink-0"
+        onBlur={(event) => {
+          if (isOpen && !event.currentTarget.contains(event.relatedTarget)) closeActions();
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || !isOpen) return;
+          event.stopPropagation();
+          closeActions();
+          event.currentTarget.querySelector('button')?.focus();
+        }}
       >
-        <Star size={16} fill={isHighlighted ? 'currentColor' : 'none'} aria-hidden="true" />
-      </button>
+        <button
+          type="button"
+          aria-label={`Ações de ${product.nome}`}
+          aria-expanded={isOpen}
+          aria-controls={actionsId}
+          onClick={() => setOpenProductActionsId(isOpen ? null : product.id)}
+          className="grid h-[44px] w-[44px] place-items-center rounded-xl border border-koma-border bg-koma-panel text-koma-secondary transition hover:bg-koma-raised hover:text-koma-foreground"
+        >
+          <Ellipsis size={18} aria-hidden="true" />
+        </button>
+        <div
+          id={actionsId}
+          role="group"
+          aria-label={`Atalhos de ${product.nome}`}
+          hidden={!isOpen}
+          className={clsx('absolute right-0 top-full z-20 mt-1 w-44 rounded-xl border border-koma-border-strong bg-koma-panel p-1 shadow-lg', isOpen && 'grid')}
+        >
+          {onToggleHighlight && (
+            <button
+              type="button"
+              aria-label={product.destaque ? `Remover destaque de ${product.nome}` : `Destacar ${product.nome}`}
+              disabled={pendingHighlightId === product.id}
+              onClick={() => { closeActions(); void handleProductHighlight(product); }}
+              className={`${actionClass} text-koma-foreground`}
+            >
+              <Star size={15} aria-hidden="true" /> {product.destaque ? 'Tirar destaque' : 'Destacar'}
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label={`Duplicar ${product.nome}`}
+            onClick={() => { closeActions(); onDuplicateProduct(product); }}
+            className={`${actionClass} text-koma-foreground`}
+          >
+            <Copy size={15} aria-hidden="true" /> Duplicar
+          </button>
+          <button
+            type="button"
+            aria-label={`Excluir ${product.nome}`}
+            onClick={() => { closeActions(); void onRemoveProduct(product); }}
+            className={actionClass}
+            style={{ color: 'var(--koma-danger-text)' }}
+          >
+            <Trash2 size={15} aria-hidden="true" /> Excluir
+          </button>
+        </div>
+      </div>
     );
   };
 
   const renderProductBadges = (product: Product) => {
     const badgeLabel = getProductBadgeLabel(product.selo);
     const priceInfo = getEffectiveProductPrice(product.preco, product.preco_promocional);
+    if (!product.somente_promocao && !product.destaque && !badgeLabel && !priceInfo.hasDiscount) return null;
     return (
       <div className="flex flex-wrap items-center gap-1.5">
         {product.somente_promocao && (
@@ -1472,7 +1519,7 @@ export function CardapioProdutosTab({
                           {product.imagem ? (
                             <img src={product.imagem} alt="" width={48} height={48} className="h-full w-full object-cover" />
                           ) : (
-                            <Images size={18} />
+                            <CatalogPhotoPlaceholder size={23} />
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
@@ -1483,19 +1530,9 @@ export function CardapioProdutosTab({
                             {familyName}
                           </h3>
                           <p className="mt-0.5 text-xs text-koma-muted tabular-nums">
-                            {members.length} {members.length === 1 ? 'opção' : 'opções'} · {availableMembers.length} à venda
+                            {members.length} {members.length === 1 ? 'variação' : 'variações'} · {availableMembers.length} à venda
                           </p>
                         </div>
-                        <span
-                          className="shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold"
-                          style={{
-                            background: 'var(--koma-success-bg)',
-                            borderColor: 'var(--koma-success-border)',
-                            color: 'var(--koma-success-text)',
-                          }}
-                        >
-                          Variações
-                        </span>
                       </div>
 
                       <div className="space-y-1.5 rounded-xl border border-koma-border bg-koma-panel p-2.5">
@@ -1535,7 +1572,6 @@ export function CardapioProdutosTab({
                   );
                 }
 
-                const isAvailable = product.ativo !== false;
                 const isSelected = selectedProductIds.has(product.id);
                 const categoryName = categorias.find(
                   (category) => String(category.id) === String(product.categoria_id),
@@ -1547,19 +1583,9 @@ export function CardapioProdutosTab({
                       key={product.id}
                       className={clsx(
                         'flex flex-col gap-3 rounded-2xl border p-3 transition md:flex-row md:items-center md:justify-between',
-                        isAvailable
-                          ? 'border-koma-border bg-koma-card hover:border-koma-border-strong'
-                          : 'bg-koma-card',
+                        'border-koma-border bg-koma-card hover:border-koma-border-strong',
                         isSelected && 'ring-2 ring-[color:var(--koma-focus-ring)]',
                       )}
-                      style={
-                        !isAvailable
-                          ? {
-                              background: 'var(--koma-danger-bg)',
-                              borderColor: 'var(--koma-danger-border)',
-                            }
-                          : undefined
-                      }
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-3">
                         {selectionMode && (
@@ -1583,7 +1609,7 @@ export function CardapioProdutosTab({
                               className="h-full w-full object-cover"
                             />
                           ) : (
-                            <ImageIcon size={18} />
+                            <CatalogPhotoPlaceholder size={23} />
                           )}
                         </div>
                         <div className="min-w-0 flex-1 space-y-1">
@@ -1611,7 +1637,6 @@ export function CardapioProdutosTab({
                         <div className="shrink-0">{renderInlinePrice(product)}</div>
                         {!selectionMode && (
                           <div className="flex flex-wrap items-center gap-1.5">
-                            {renderHighlightButton(product)}
                             {renderAvailabilitySwitch(product)}
                             <button
                               type="button"
@@ -1620,25 +1645,7 @@ export function CardapioProdutosTab({
                             >
                               <Edit3 size={14} /> Editar
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => onDuplicateProduct(product)}
-                              aria-label={`Duplicar ${product.nome}`}
-                              title="Duplicar"
-                              className="grid h-[44px] w-[44px] place-items-center rounded-xl border border-koma-border bg-koma-raised text-koma-secondary transition hover:bg-koma-panel hover:text-koma-foreground"
-                            >
-                              <Copy size={15} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void onRemoveProduct(product)}
-                              aria-label={`Excluir ${product.nome}`}
-                              title="Excluir"
-                              className="grid h-[44px] w-[44px] place-items-center rounded-xl border border-koma-border bg-koma-raised transition hover:bg-koma-panel"
-                              style={{ color: 'var(--koma-danger-text)' }}
-                            >
-                              <Trash2 size={15} />
-                            </button>
+                            {renderProductActions(product)}
                           </div>
                         )}
                       </div>
@@ -1651,19 +1658,9 @@ export function CardapioProdutosTab({
                     key={product.id}
                     className={clsx(
                       'flex flex-col gap-3 rounded-2xl border p-3.5 transition',
-                      isAvailable
-                        ? 'border-koma-border bg-koma-card hover:border-koma-border-strong'
-                        : 'bg-koma-card',
+                        'border-koma-border bg-koma-card hover:border-koma-border-strong',
                       isSelected && 'ring-2 ring-[color:var(--koma-focus-ring)]',
                     )}
-                    style={
-                      !isAvailable
-                        ? {
-                            background: 'var(--koma-danger-bg)',
-                            borderColor: 'var(--koma-danger-border)',
-                          }
-                        : undefined
-                    }
                   >
                     <div className="flex items-start gap-3">
                       {selectionMode && (
@@ -1687,12 +1684,12 @@ export function CardapioProdutosTab({
                             className="h-full w-full object-cover"
                           />
                         ) : (
-                          <ImageIcon size={20} />
+                          <CatalogPhotoPlaceholder size={28} />
                         )}
                       </div>
                       <div className="min-w-0 flex-1 space-y-1">
                         <h3
-                          className="line-clamp-2 text-sm font-bold leading-snug text-koma-foreground"
+                          className="line-clamp-2 text-base font-bold leading-snug text-koma-foreground"
                           style={{ fontFamily: 'var(--koma-font-display)' }}
                         >
                           {product.nome}
@@ -1701,11 +1698,10 @@ export function CardapioProdutosTab({
                           <p className="truncate text-xs text-koma-muted">{categoryName}</p>
                         )}
                       </div>
-                      {!selectionMode && renderHighlightButton(product)}
                     </div>
 
                     {product.descricao && (
-                      <p className="line-clamp-2 text-xs leading-relaxed text-koma-secondary">
+                      <p className="line-clamp-1 text-xs leading-relaxed text-koma-secondary">
                         {product.descricao}
                       </p>
                     )}
@@ -1727,25 +1723,7 @@ export function CardapioProdutosTab({
                           >
                             <Edit3 size={14} /> Editar
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => onDuplicateProduct(product)}
-                            aria-label={`Duplicar ${product.nome}`}
-                            title="Duplicar"
-                            className="grid h-[44px] w-[44px] shrink-0 place-items-center rounded-xl border border-koma-border bg-koma-raised text-koma-secondary transition hover:bg-koma-panel hover:text-koma-foreground"
-                          >
-                            <Copy size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void onRemoveProduct(product)}
-                            aria-label={`Excluir ${product.nome}`}
-                            title="Excluir"
-                            className="grid h-[44px] w-[44px] shrink-0 place-items-center rounded-xl border border-koma-border bg-koma-raised transition hover:bg-koma-panel"
-                            style={{ color: 'var(--koma-danger-text)' }}
-                          >
-                            <Trash2 size={15} />
-                          </button>
+                          {renderProductActions(product)}
                         </div>
                       )}
                     </div>
