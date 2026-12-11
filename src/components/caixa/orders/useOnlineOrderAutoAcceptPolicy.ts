@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CashierNotice } from '../cashierContracts';
 import {
   fetchOnlineOrdersControl,
@@ -16,43 +16,54 @@ export function useOnlineOrderAutoAcceptPolicy({
   authHeaders,
   showToast,
 }: UseOnlineOrderAutoAcceptPolicyArgs) {
-  const [autoAccept, setAutoAccept] = useState(false);
+  const [autoAccept, setAutoAccept] = useState<boolean | null>(null);
+  const [state, setState] = useState<'loading' | 'ready' | 'saving' | 'error'>('loading');
+  const generation = useRef(0);
+  const saving = useRef(false);
+  const dirty = useRef(false);
+  const authorization = authHeaders.Authorization || '';
+  const load = useCallback(async (force = false) => {
+    if (saving.current) { dirty.current = true; return; }
+    const request = ++generation.current;
+    setState('loading');
+    try {
+      const result = await fetchOnlineOrdersControl(apiBaseUrl, authorization, { force });
+      if (request !== generation.current) return;
+      if (!result.ok || typeof result.payload?.auto_accept !== 'boolean') {
+        setState('error');
+        return;
+      }
+      setAutoAccept(result.payload.auto_accept);
+      setState('ready');
+    } catch {
+      if (request === generation.current) setState('error');
+    }
+  }, [apiBaseUrl, authorization]);
 
   useEffect(() => {
-    let cancelled = false;
-
-    const load = async () => {
-      try {
-        const result = await fetchOnlineOrdersControl(
-          apiBaseUrl,
-          authHeaders.Authorization || '',
-        );
-        if (!result.ok || !result.payload) return;
-        if (!cancelled) setAutoAccept(Boolean(result.payload.auto_accept));
-      } catch {
-        // Leitura best-effort: não altera estado operacional do servidor.
-      }
-    };
-
+    setAutoAccept(null);
     void load();
     const handleControlUpdated = () => {
       invalidateOnlineOrdersControlCache();
-      void load();
+      // Other subscribers invalidate this same cache synchronously. Start
+      // after dispatch so both controls can join the same fresh request.
+      if (saving.current) { dirty.current = true; return; }
+      const hint = ++generation.current;
+      queueMicrotask(() => { if (hint === generation.current) void load(true); });
     };
-    if (typeof window !== 'undefined') {
-      window.addEventListener('koma_online_order_control_updated', handleControlUpdated);
-    }
+    window.addEventListener('koma_online_order_control_updated', handleControlUpdated);
     return () => {
-      cancelled = true;
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('koma_online_order_control_updated', handleControlUpdated);
-      }
+      ++generation.current;
+      saving.current = dirty.current = false;
+      window.removeEventListener('koma_online_order_control_updated', handleControlUpdated);
     };
-  }, [apiBaseUrl, authHeaders.Authorization]);
+  }, [load]);
 
   const updateAutoAccept = async (enabled: boolean) => {
-    const previous = autoAccept;
-    setAutoAccept(enabled);
+    if (state !== 'ready' || saving.current) return;
+    const request = ++generation.current;
+    saving.current = true;
+    setState('saving');
     invalidateOnlineOrdersControlCache();
     try {
       const response = await fetch(`${apiBaseUrl}/api/online-orders/auto-accept`, {
@@ -61,7 +72,8 @@ export function useOnlineOrderAutoAcceptPolicy({
         body: JSON.stringify({ enabled }),
       });
       const payload = await response.json().catch(() => null);
-      if (!response.ok) {
+      if (request !== generation.current) return;
+      if (!response.ok || typeof payload?.auto_accept !== 'boolean') {
         throw new Error(
           typeof payload?.detail === 'string'
             ? payload.detail
@@ -76,17 +88,28 @@ export function useOnlineOrderAutoAcceptPolicy({
         'success',
       );
     } catch (error) {
-      setAutoAccept(previous);
+      if (request !== generation.current) return;
       showToast(
         error instanceof Error
           ? error.message
           : 'Não foi possível atualizar o autoaceite.',
         'error',
       );
+    } finally {
+      if (request === generation.current) {
+        saving.current = false;
+        invalidateOnlineOrdersControlCache();
+        if (dirty.current) {
+          dirty.current = false;
+          void load(true);
+        } else setState('ready');
+      }
     }
   };
 
   return {
+    acceptanceState: state,
+    retryAutoAccept: () => load(true),
     autoAccept,
     updateAutoAccept,
   };
