@@ -766,6 +766,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     let stopped = false;
     let currentDelay = 2000;
     let hasOpenedOnce = false;
+    let resumeFallback: ReturnType<typeof setTimeout> | undefined;
 
     type RealtimeRefreshFlags = {
       orders?: boolean;
@@ -775,6 +776,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       summary?: boolean;
       payments?: boolean;
       salonOnly?: boolean;
+      reconcileViews?: boolean;
     };
 
     let pendingRefresh: RealtimeRefreshFlags = {};
@@ -785,6 +787,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       const salonOnly = (!pendingRefresh.orders && !pendingRefresh.tables || pendingRefresh.salonOnly === true) && flags.salonOnly === true;
       pendingRefresh = { ...pendingRefresh, ...flags, salonOnly };
       // Bound the wait from the first hint even under a continuous event stream.
+      // Never hold an incoming order hint behind the recovery window.
+      if (pendingRefresh.reconcileViews && (flags.orders || flags.tables)) delayMs = 0;
       if (wsUpdateTimeout && delayMs !== 0) return;
       if (wsUpdateTimeout) clearTimeout(wsUpdateTimeout);
       wsUpdateTimeout = setTimeout(() => {
@@ -799,6 +803,14 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         if (refresh.summary) fetchTurnoResumo();
         if (refresh.payments && isManagementRole(activeRole)) {
           fetchPagamentosPendentes();
+        }
+        if (refresh.reconcileViews) {
+          window.dispatchEvent(new Event('koma_catalog_updated'));
+          window.dispatchEvent(new Event('koma_online_order_control_updated'));
+          // Reconcilia visões gerenciais após quedas silenciosas de conexão.
+          // Os listeners só consultam dados quando a respectiva tela está aberta.
+          window.dispatchEvent(new Event('koma_team_updated'));
+          window.dispatchEvent(new Event('koma_reports_updated'));
         }
         if (refresh.orders || refresh.tables) {
           window.dispatchEvent(new CustomEvent('koma_orders_updated', {
@@ -844,23 +856,24 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         setIsWsConnected(true);
         currentDelay = 2000;
         if (isReconnect) {
-          // Catalog updates can be missed while this socket is disconnected.
-          // Reuse the existing shared catalog owner; never create a second cache.
-          scheduleRealtimeRefresh({ catalog: true });
+          clearTimeout(resumeFallback);
+          resumeFallback = undefined;
+          // Prioritize the live queues over secondary views on a weak link.
+          window.dispatchEvent(new Event('koma_orders_updated'));
+          fetchTables();
+          const ordersRefresh = fetchOrdersFromAPI();
           invalidateCardapioDigitalConfigCache();
           invalidateOnlineOrdersControlCache();
-          fetchConfig(true);
-          fetchTables();
-          fetchOrdersFromAPI();
-          if (isManagementRole(activeRole)) fetchPagamentosPendentes();
-          fetchTurnoResumo();
-          window.dispatchEvent(new Event('koma_catalog_updated'));
-          window.dispatchEvent(new Event('koma_online_order_control_updated'));
-          window.dispatchEvent(new Event('koma_orders_updated'));
-          // Reconcilia visões gerenciais após quedas silenciosas de conexão.
-          // Os listeners só consultam dados quando a respectiva tela está aberta.
-          window.dispatchEvent(new Event('koma_team_updated'));
-          window.dispatchEvent(new Event('koma_reports_updated'));
+          scheduleRealtimeRefresh({
+            catalog: true, config: true, summary: true, payments: true, reconcileViews: true,
+          }, 600);
+          // Release the secondary requests as soon as the order read settles.
+          // The existing scheduler caps the wait if that snapshot is slow.
+          void ordersRefresh.then(() => {
+            if (!stopped && wsRef.current === socket && pendingRefresh.reconcileViews) {
+              scheduleRealtimeRefresh({}, 0);
+            }
+          });
           window.dispatchEvent(new CustomEvent('koma:billing-updated', { detail: { source: 'ws_reconnect' } }));
         }
       };
@@ -1079,11 +1092,32 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       }
     };
 
+    const handleOnline = () => {
+      // A quick handshake already reconciles all resources. If it stalls,
+      // refresh orders over HTTP once, then reconcile the gap on actual open.
+      clearTimeout(resumeFallback);
+      resumeFallback = undefined;
+      const resumeHttp = () => {
+        resumeFallback = undefined;
+        if (stopped || !navigator.onLine) return;
+        window.dispatchEvent(new Event('koma_orders_updated'));
+        fetchLiveCatalog({ coalesce: true });
+      };
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        resumeHttp();
+        return;
+      }
+      resumeFallback = setTimeout(resumeHttp, 250);
+      handleVisibilityChange();
+    };
+    window.addEventListener("online", handleOnline);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     connectWS();
 
     return () => {
       stopped = true;
+      clearTimeout(resumeFallback);
+      window.removeEventListener("online", handleOnline);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
       if (wsUpdateTimeout) clearTimeout(wsUpdateTimeout);
@@ -1858,7 +1892,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
             Computador pareado. Mantenha esta aba aberta enquanto o KÔMA verifica a impressora e o principal.
           </p>
         )}
-        <React.Suspense fallback={<CashierLoading />}>
+        <React.Suspense fallback={<OperationalSnapshotLoading error={fetchError} />}>
           <MemoizedCaixaPanel
             initialDigitalSnapshot={digitalBootstrap.data}
             onInitialDigitalSnapshotConsumed={digitalBootstrap.consume}

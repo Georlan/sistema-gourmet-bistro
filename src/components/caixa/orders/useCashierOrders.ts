@@ -630,14 +630,23 @@ export function useCashierOrders({
   useEffect(() => {
     const handleDeliveryUpdate = (event: Event) => {
       if (!orderUpdateAffects(event, 'digital')) return;
+      // A hint supersedes the snapshot already in flight. The coalescer will
+      // run its trailing read, without briefly publishing the obsolete one.
+      ++deliveryOrdersRequestRef.current;
       void fetchDeliveryOrders();
     };
     const handleTeamUpdate = () => {
       void fetchMotoboys();
     };
+    const handleOffline = () => {
+      ++deliveryOrdersRequestRef.current;
+      setDeliveryOrdersLoadState('error');
+    };
+    window.addEventListener('offline', handleOffline);
     window.addEventListener('koma_orders_updated', handleDeliveryUpdate);
     window.addEventListener('koma_team_updated', handleTeamUpdate);
     return () => {
+      window.removeEventListener('offline', handleOffline);
       window.removeEventListener('koma_orders_updated', handleDeliveryUpdate);
       window.removeEventListener('koma_team_updated', handleTeamUpdate);
     };
