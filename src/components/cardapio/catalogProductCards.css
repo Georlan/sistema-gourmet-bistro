@@ -1,0 +1,24 @@
+/* Products inherit the current KÔMA theme; the shape and single edge echo service cards. */
+.koma-catalog-product-card {
+  background: var(--koma-surface-card);
+  border-top-color: color-mix(in srgb, var(--koma-border-strong) 55%, var(--koma-border-default));
+  border-radius: 18px 18px 24px 7px;
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--koma-text-primary) 7%, transparent);
+}
+
+.koma-catalog-product-card:focus-within {
+  border-color: var(--koma-border-strong);
+}
+
+.koma-catalog-edit-action {
+  min-height: 44px;
+  border-top-color: color-mix(in srgb, var(--koma-border-strong) 55%, var(--koma-border-default));
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--koma-text-primary) 9%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .koma-catalog-edit-action:active {
+    box-shadow: none;
+    transform: translateY(1px);
+  }
+}

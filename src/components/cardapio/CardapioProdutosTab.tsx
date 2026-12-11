@@ -2,6 +2,7 @@ import {
   Ban,
   Check,
   ChefHat,
+  ChevronRight,
   Copy,
   Ellipsis,
   Edit3,
@@ -29,6 +30,7 @@ import type { Product } from '../../types';
 import type { CatalogCategory } from '../../catalog/catalog';
 import { getEffectiveProductPrice, getProductBadgeLabel } from '../../domain/productMerchandising';
 import { smartSearchMatch } from '../../domain';
+import './catalogProductCards.css';
 
 export interface BatchEditPayload {
   reajuste_percentual?: number;
@@ -104,9 +106,10 @@ function productMediaCount(product: Product): number {
 function CatalogPhotoPlaceholder({ size }: { size: number }) {
   return (
     <svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24"
-      fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M7 3.5h7.5L19 8v12a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 20V5.5a2 2 0 0 1 2-2Z" />
-      <path d="M14.5 3.5V7a1 1 0 0 0 1 1H19M8 16.5h8m-7.2 0a3.2 3.2 0 0 1 6.4 0M12 12v1.3" />
+      fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5.1 15.8a6.9 6.9 0 0 1 13.8 0M3.5 15.8h17l-1.6 2.5H5.1l-1.6-2.5Z" />
+      <path d="M11 7.4V6.8a1 1 0 0 1 2 0v.6" stroke="var(--koma-success-text, currentColor)" />
+      {size >= 26 && <path d="M8.1 13.2a4.6 4.6 0 0 1 2.8-2.2" stroke="var(--koma-success-text, currentColor)" />}
     </svg>
   );
 }
@@ -559,7 +562,7 @@ export function CardapioProdutosTab({
         </span>
       </span>
     ) : (
-      <span className="text-sm font-bold text-koma-foreground tabular-nums">
+      <span className="text-base font-bold tracking-tight text-koma-foreground tabular-nums md:text-lg">
         {formatBRL(priceInfo.effectivePrice)}
       </span>
     );
@@ -1512,10 +1515,10 @@ export function CardapioProdutosTab({
                     <article
                       key={`family-${product.familia_id}`}
                       data-family-id={product.familia_id}
-                      className="flex flex-col gap-3 rounded-2xl border border-koma-border bg-koma-card p-3.5 transition hover:border-koma-border-strong"
+                      className="koma-catalog-product-card flex min-w-0 flex-col gap-3 border border-koma-border p-3.5"
                     >
                       <div className="flex items-start gap-3">
-                        <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl border border-koma-border bg-koma-raised text-koma-muted">
+                        <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-koma-raised text-koma-secondary">
                           {product.imagem ? (
                             <img src={product.imagem} alt="" width={48} height={48} className="h-full w-full object-cover" />
                           ) : (
@@ -1582,8 +1585,8 @@ export function CardapioProdutosTab({
                     <article
                       key={product.id}
                       className={clsx(
-                        'flex flex-col gap-3 rounded-2xl border p-3 transition md:flex-row md:items-center md:justify-between',
-                        'border-koma-border bg-koma-card hover:border-koma-border-strong',
+                        'koma-catalog-product-card flex min-w-0 flex-col gap-3 border p-3 md:flex-row md:items-center md:justify-between',
+                        'border-koma-border',
                         isSelected && 'ring-2 ring-[color:var(--koma-focus-ring)]',
                       )}
                     >
@@ -1597,7 +1600,7 @@ export function CardapioProdutosTab({
                             className="h-5 w-5 shrink-0 rounded border-koma-border accent-[var(--koma-action-bg)]"
                           />
                         )}
-                        <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl border border-koma-border bg-koma-raised text-koma-muted">
+                        <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-koma-raised text-koma-secondary">
                           {product.imagem ? (
                             <img
                               src={product.imagem}
@@ -1657,8 +1660,8 @@ export function CardapioProdutosTab({
                   <article
                     key={product.id}
                     className={clsx(
-                      'flex flex-col gap-3 rounded-2xl border p-3.5 transition',
-                        'border-koma-border bg-koma-card hover:border-koma-border-strong',
+                      'koma-catalog-product-card flex min-w-0 flex-col gap-3 border p-3.5',
+                        'border-koma-border',
                       isSelected && 'ring-2 ring-[color:var(--koma-focus-ring)]',
                     )}
                   >
@@ -1672,7 +1675,7 @@ export function CardapioProdutosTab({
                           className="mt-1 h-5 w-5 shrink-0 rounded border-koma-border accent-[var(--koma-action-bg)]"
                         />
                       )}
-                      <div className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-xl border border-koma-border bg-koma-raised text-koma-muted">
+                      <div className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-xl bg-koma-raised text-koma-secondary">
                         {product.imagem ? (
                           <img
                             src={product.imagem}
@@ -1689,7 +1692,7 @@ export function CardapioProdutosTab({
                       </div>
                       <div className="min-w-0 flex-1 space-y-1">
                         <h3
-                          className="line-clamp-2 text-base font-bold leading-snug text-koma-foreground"
+                          className="line-clamp-2 break-words text-base font-bold leading-snug tracking-tight text-koma-foreground"
                           style={{ fontFamily: 'var(--koma-font-display)' }}
                         >
                           {product.nome}
@@ -1719,9 +1722,9 @@ export function CardapioProdutosTab({
                           <button
                             type="button"
                             onClick={() => onEditProduct(product)}
-                            className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-koma-border bg-koma-raised px-3 text-xs font-semibold text-koma-foreground transition hover:bg-koma-panel"
+                            className="koma-catalog-edit-action inline-flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border border-koma-border bg-koma-raised px-3 text-sm font-semibold text-koma-foreground transition-colors hover:bg-koma-panel"
                           >
-                            <Edit3 size={14} /> Editar
+                            Editar <ChevronRight size={15} aria-hidden="true" className="shrink-0 text-koma-secondary" />
                           </button>
                           {renderProductActions(product)}
                         </div>
