@@ -596,7 +596,7 @@ export default function CashierCatalog({
           {cardapios && cardapios.length > 0 && (
             <div className="rounded-2xl border border-koma-border bg-koma-card p-2.5 sm:p-4 flex min-w-0 flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
               <div className="flex min-w-0 items-center gap-2 overflow-x-auto pb-0.5 sm:pb-0" role="group" aria-label="Cardápio em edição">
-                <span className="text-xs font-bold text-koma-secondary uppercase tracking-wider shrink-0 mr-1">
+                <span className="shrink-0 pr-1 text-xs font-semibold text-koma-secondary">
                   Cardápios
                 </span>
                 {cardapios.map((menu) => {
@@ -624,45 +624,25 @@ export default function CashierCatalog({
                       }
                     >
                       <span>{menu.nome}</span>
-                      <span className="text-xs px-1.5 py-0.5 rounded-full bg-koma-panel/80 text-koma-muted tabular-nums">
+                      <span className="text-xs font-medium tabular-nums opacity-80">
                         {itemCount}
                       </span>
                       {isPublished && (
-                        <span
-                          className="hidden h-2 w-2 rounded-full md:flex"
-                          style={{ background: 'var(--koma-success-text)' }}
-                          title="Cardápio ativo no momento"
-                        />
+                        <span className="border-l border-current/25 pl-2 text-[11px] font-semibold">Publicado</span>
                       )}
-                      {isPublished && <span className="rounded-full bg-koma-panel/80 px-1.5 py-0.5 text-[10px] text-koma-foreground md:sr-only">Ativo</span>}
                     </button>
                   );
                 })}
               </div>
 
-              <div className={`items-center gap-2 shrink-0 ${isSelectedMenuPublished && activeMenuIds.length === 1 ? 'hidden md:flex' : 'flex flex-wrap'}`}>
-                {activeSelectedMenu && activeMenuIds.length > 0 && (!isSelectedMenuPublished || activeMenuIds.length > 1) && (
-                  <button type="button" disabled={isPublishingMenu} onClick={() => toggleAdditionalMenu(activeSelectedMenu.id)} className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised">
-                    {isSelectedMenuPublished ? `Retirar ${activeSelectedMenu.nome} dos ativos` : `Ativar ${activeSelectedMenu.nome} junto`}
-                  </button>
-                )}
-                {activeSelectedMenu && (
-                  isSelectedMenuPublished ? (
-                    <div
-                      className="inline-flex min-h-11 items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold"
-                      style={{
-                        background: 'var(--koma-success-bg)',
-                        borderColor: 'var(--koma-success-border)',
-                        color: 'var(--koma-success-text)',
-                      }}
-                    >
-                      <span
-                        className="h-2 w-2 rounded-full"
-                        style={{ background: 'var(--koma-success-text)' }}
-                      />
-                      <span>{activeSelectedMenu.nome} está ativo</span>
-                    </div>
-                  ) : (
+              {activeSelectedMenu && (!isSelectedMenuPublished || activeMenuIds.length > 1) && (
+                <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+                  {activeMenuIds.length > 0 && (
+                    <button type="button" disabled={isPublishingMenu} onClick={() => toggleAdditionalMenu(activeSelectedMenu.id)} className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised">
+                      {isSelectedMenuPublished ? `Retirar ${activeSelectedMenu.nome} dos ativos` : `Ativar ${activeSelectedMenu.nome} junto`}
+                    </button>
+                  )}
+                  {!isSelectedMenuPublished && (
                     <button
                       type="button"
                       disabled={isPublishingMenu}
@@ -680,9 +660,9 @@ export default function CashierCatalog({
                       )}
                       <span>Publicar {activeSelectedMenu.nome}</span>
                     </button>
-                  )
-                )}
-              </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
           <CardapioProdutosTab

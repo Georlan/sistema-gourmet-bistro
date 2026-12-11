@@ -304,9 +304,9 @@ test('Produtos mantém a busca curta e a vitrine na navegação do Cardápio', a
   await expect(page.locator('#cardapio-subtab-promocoes')).toHaveClass(/is-active/);
 });
 
-test('Produtos no celular mostra produto e ações essenciais sem rolar com dois cardápios', async ({ page }, info) => {
-  test.skip(info.project.name !== 'mobile-390');
-  await page.setViewportSize({ width: 390, height: 844 });
+test('Produtos distingue cardápio publicado e edição, com ações essenciais visíveis', async ({ page }, info) => {
+  const mobile = info.project.name === 'mobile-390';
+  if (mobile) await page.setViewportSize({ width: 390, height: 844 });
   await mockCashierBackend(page);
   await seedCashierSession(page);
   await page.addInitScript(() => {
@@ -329,10 +329,15 @@ test('Produtos no celular mostra produto e ações essenciais sem rolar com dois
   const toolbar = page.locator('.cardapio-products-toolbar');
   const list = page.getByRole('region', { name: 'Lista de produtos' });
   const firstProduct = list.getByRole('heading', { name: 'Risoto da casa', exact: true });
-  await expect(page.getByRole('button', { name: /Meio-Dia/ }).first()).toBeVisible();
+  const menus = page.getByRole('group', { name: 'Cardápio em edição' });
+  const published = menus.getByRole('button', { name: /Meio-Dia.*Publicado/ });
+  const morning = menus.getByRole('button', { name: /^Manhã/ });
+  await expect(published).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('Meio-Dia está ativo', { exact: true })).toHaveCount(0);
+  await expect(menus.getByText('Publicado', { exact: true })).toHaveCount(1);
   await expect(firstProduct).toBeVisible();
   if (process.env.KOMA_CATALOG_EVIDENCE === '1') {
-    await page.screenshot({ path: info.outputPath('Produtos-celular.png'), animations: 'disabled' });
+    await page.screenshot({ path: info.outputPath(`Cardapios-${info.project.name}.png`), animations: 'disabled' });
   }
   await expect(toolbar.getByRole('searchbox')).toBeInViewport({ ratio: 1 });
   await expect(toolbar.getByRole('button', { name: 'Novo produto', exact: true })).toBeInViewport({ ratio: 1 });
@@ -343,6 +348,16 @@ test('Produtos no celular mostra produto e ações essenciais sem rolar com dois
     expect(size?.width).toBeGreaterThanOrEqual(44);
     expect(size?.height).toBeGreaterThanOrEqual(44);
   }
+
+  await morning.click();
+  await expect(published).toHaveAttribute('aria-pressed', 'false');
+  await expect(morning).toHaveAttribute('aria-pressed', 'true');
+  await expect(list.getByRole('heading', { name: 'Cuscuz', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Publicar Manhã', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ativar Manhã junto', exact: true })).toBeVisible();
+  await published.click();
+  await expect(firstProduct).toBeVisible();
+  if (!mobile) return;
 
   const filters = toolbar.getByRole('button', { name: /^Filtros/ });
   await expect(filters).toHaveAttribute('aria-expanded', 'false');
