@@ -16,6 +16,27 @@ Este tracker é executável: cada item deve resultar em mudança concreta, teste
 - [ ] App do Garçom — onda 3: consumo → itens prontos → pagamento/fechamento, removendo estados ambíguos e ações redundantes.
 - [ ] Impressão — onda única: consolidar diagnóstico, configuração, teste e status da fila em uma sequência operacional curta.
 
+### Vendas → Pedidos · QA de 11/12/2026
+
+Dono da correção e da prova: Astra 6.3, branch `fix/pedidos-sincronia-1112`, base `87a28e59`. Estado local de QA, sem publicação.
+
+- [x] **Abertura e retorno** · `da6a7e46`. Antes, a barra já existia sob o bloqueio de turno e o autoaceite permitia alterar “Manual” com a consulta em trânsito. Agora, filtros e cartões entram juntos após a leitura do turno e da fila. O turno fechado deixa o quadro inerte. O aceite aguarda a política e a confirmação da alteração. Ao voltar de Preparo, a fila de Retiradas preservou os 286 px de rolagem nas três larguras. Antes voltava a zero.
+- [x] **Reconciliação** · `32acd918`. A volta da rede, o catálogo e o socket provocavam três leituras de `/comandas/delivery/ativos`. Agora houve uma. O socket existente retoma imediatamente e o HTTP cobre uma abertura demorada a partir de 250 ms. Sem rede, a tela sinaliza a última leitura e bloqueia avanço e aceite digitais. Um aviso digital invalida a leitura em curso antes de publicar a próxima. O backend e as regras de quitação permanecem iguais.
+- [x] **Navegador com persistência real** · Build local, Chromium, Playwright e DevTools. Dois contextos autenticados por login na mesma loja sintética isolada, FastAPI e SQLite descartável. A sessão B marcou #10 pronto com A online e #09 pronto com A offline. A passou de um para dois prontos sem F5. Dois PUTs 200. A leitura do banco confirmou dez números distintos, dez lançamentos, dois prontos ainda abertos, zero pagos e zero jobs de impressão. Nenhuma perda ou duplicação reproduzida em nenhuma das versões.
+
+Um par por largura, mesma cópia inicial com dez retiradas. Latência acrescentada às respostas reais na abertura de A em ms — salão 160, digitais 330, turno 1000, resumo 1150, política 1350, demais 65. Depois, 35 ms. Sem cache de navegador ou service worker. Queda por modo offline e encerramento do socket de A. CDP para o handshake e DOM para os cartões. Valores antes → depois em ms, exceto contagens.
+
+| Tela | Abrir até ação utilizável | GETs abrir / voltar | B → A online | Volta da rede até #09 pronto | Até WS aberto | GETs na reconexão |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| 360 × 844 | 2207 → 2213 | 16 / 0 → 16 / 0 | 718 → 734 | 442 → 545 | 1179 → 19 | 21 → 16 |
+| 390 × 844 | 2321 → 2418 | 16 / 0 → 16 / 0 | 692 → 793 | 168 → 584 | 1196 → 15 | 21 → 16 |
+| 1366 × 768 | 2271 → 2231 | 16 / 0 → 16 / 0 | 745 → 763 | 519 → 282 | 1127 → 21 | 22 → 17 |
+
+Abertura inclui selecionar Retiradas e confirmar que “Pronto para retirada” aceita interação sem disparar a ação. GETs de A incluem a abertura do stream de conversas, excluem assets e login. Retorno medido até 850 ms após a barra reaparecer. Reconexão observada até 1550 ms após cartão e socket voltarem. Um WS ativo por sessão antes e depois, zero em A durante a queda. O cartão isolado demorou mais nos celulares. A fila atualizada com o canal restabelecido ficou disponível mais cedo nas três telas. Amostras individuais não medem capacidade de pico.
+
+- [x] **Só automação controlada** · Cinco regressões em `e2e/cashier-orders-resume.spec.ts` falharam na base e passaram em 390 e 1366. Incluem resposta vazia antiga entre dois avisos e política atrasada. `tests/onlineOrdersControlRace.test.ts` cobre cache e isolamento entre autorizações. TypeScript, unitários, build e 34 cenários focais passaram. Aplicação local sobre #1820 (`b0afc637`) sem conflito, 29 passaram e o redimensionamento exclusivo de desktop foi ignorado no celular. Na área compartilhada, só o contrato e a disponibilidade dos controles mudaram. Layout e filtros seguem com #1820.
+- [ ] **Liberação** · Engenharia revisa a composição com #1820 e os checks do SHA final antes de integrar. QA deve repetir em PWA física com sinal instável e carga de pico, acompanhando o tempo do cartão nos celulares. Este ensaio não homologa produção, hardware, PostgreSQL remoto ou operação simultânea de várias lojas.
+
 ## P1 — Organização do produto
 
 - [ ] Cardápio Online — onda 1: reconstruir bloqueio do cliente + motivo da recusa do PR #328 sobre a main atual.
