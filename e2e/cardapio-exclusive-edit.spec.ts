@@ -269,3 +269,34 @@ test('dono escolhe ou remove destaque no Caixa', async ({ page }) => {
   await settings.getByRole('button', { name: 'Salvar destaque' }).click();
   await expect.poll(() => saved).toEqual({ produto_id: null });
 });
+
+test('Produtos mantém a busca curta e a vitrine na navegação do Cardápio', async ({ page }, testInfo) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab', 'cardapio');
+    sessionStorage.setItem('koma_active_subtab', 'produtos');
+  });
+  await page.goto('/?view=caixa');
+  const search = page.getByRole('searchbox', { name: 'Buscar produtos' });
+  await expect(search).toHaveAttribute('placeholder', 'Buscar produto');
+  expect(await search.evaluate((field: HTMLInputElement) => {
+    const style = getComputedStyle(field);
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d')!;
+    context.font = `${style.fontSize} ${style.fontFamily}`;
+    const available = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return available >= context.measureText(field.placeholder).width;
+  })).toBe(true);
+  await expect(page.getByRole('button', { name: 'Novo produto', exact: true })).toBeVisible();
+  await expect(page.locator('#cardapio-subtab-promocoes')).toBeVisible();
+  await expect(page.locator('.cardapio-products-toolbar').getByRole('button', { name: 'Promoções e vitrine', exact: true })).toHaveCount(0);
+  await search.fill('Risoto');
+  await expect(page.getByRole('heading', { name: 'Risoto da casa', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Limpar busca', exact: true }).click();
+  if (process.env.KOMA_CATALOG_EVIDENCE === '1') {
+    await page.screenshot({ path: testInfo.outputPath('Produtos-real.png'), animations: 'disabled' });
+  }
+  await page.locator('#cardapio-subtab-promocoes').click();
+  await expect(page.locator('#cardapio-subtab-promocoes')).toHaveClass(/is-active/);
+});

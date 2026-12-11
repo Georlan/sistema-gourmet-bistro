@@ -688,7 +688,6 @@ export default function CashierCatalog({
             categorias={apiCategorias}
             customizationGroups={isMarmitaria ? [] : customizationGroups}
             familyLabels={familyLabels}
-            onOpenPromotions={() => setActiveSubTab('promocoes')}
             catalogReady={catalogReady || apiProdutos.length > 0 || apiCategorias.length > 0}
             previewUrl={
               hasOnlineMenu && configuredSlug

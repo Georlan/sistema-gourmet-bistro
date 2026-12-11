@@ -7,7 +7,6 @@ import {
   Eye,
   FileSpreadsheet,
   GlassWater,
-  Gift,
   ImageIcon,
   Images,
   LayoutGrid,
@@ -65,7 +64,6 @@ interface CardapioProdutosTabProps {
   ) => Promise<boolean>;
   focusCategoryId?: string | null;
   onFocusCategoryHandled?: () => void;
-  onOpenPromotions?: () => void;
   /** Names returned by the existing /produto-familias API. No SKU name parsing. */
   familyLabels?: Record<string, string>;
 }
@@ -145,7 +143,6 @@ export function CardapioProdutosTab({
   onBatchEdit,
   focusCategoryId,
   onFocusCategoryHandled,
-  onOpenPromotions,
   familyLabels = {},
 }: CardapioProdutosTabProps) {
   const [search, setSearch] = useState('');
@@ -814,30 +811,30 @@ export function CardapioProdutosTab({
 
       <div className="min-w-0 space-y-3">
         <section className="cardapio-products-toolbar rounded-2xl border border-koma-border bg-koma-panel p-3 space-y-3">
-          <div className="flex flex-col gap-2 xl:flex-row xl:items-center">
-            <label className="relative min-w-0 flex-1">
+          <div className="flex flex-col gap-2 xl:flex-row xl:flex-wrap xl:items-center">
+            <label className="relative min-w-0 flex-1 xl:min-w-52">
               <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
               <input
                 type="search"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Buscar produto por nome, código ou descrição..."
+                placeholder="Buscar produto"
                 aria-label="Buscar produtos"
-                className="h-11 w-full rounded-xl border border-koma-border bg-koma-input pl-10 pr-10 text-sm text-koma-foreground placeholder:text-koma-muted outline-none transition focus:border-koma-border-strong"
+                className="h-11 w-full rounded-xl border border-koma-border bg-koma-input pl-10 pr-11 text-sm text-koma-foreground placeholder:text-koma-muted outline-none transition focus:border-koma-border-strong [&::-webkit-search-cancel-button]:hidden"
               />
               {search && (
                 <button
                   type="button"
                   onClick={() => setSearch('')}
                   aria-label="Limpar busca"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-koma-muted hover:text-koma-foreground"
+                  className="absolute inset-y-0 right-0 inline-flex w-11 items-center justify-center rounded-xl text-koma-muted hover:text-koma-foreground"
                 >
                   <X size={16} />
                 </button>
               )}
             </label>
 
-            <div className="cardapio-products-actions flex flex-wrap items-center gap-2">
+            <div className="cardapio-products-actions flex max-w-full flex-wrap items-center gap-2 xl:shrink-0">
               <div
                 role="group"
                 aria-label="Modo de visualização"
@@ -1033,16 +1030,6 @@ export function CardapioProdutosTab({
               )}
             </button>
 
-            {onOpenPromotions && (
-              <button
-                type="button"
-                onClick={onOpenPromotions}
-                className="ml-auto inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-card px-3 text-xs font-semibold text-koma-foreground transition hover:bg-koma-raised"
-              >
-                <Gift size={14} aria-hidden="true" />
-                <span>Promoções e vitrine</span>
-              </button>
-            )}
           </div>
 
           {showPhotoFilters && (
