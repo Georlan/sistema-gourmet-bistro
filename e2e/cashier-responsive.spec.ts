@@ -321,7 +321,7 @@ test('Cardápio mantém filtros e ações principais fáceis em qualquer largura
   await expectNoHorizontalOverflow(page);
   await productDialog.getByRole('button', { name: 'Fechar' }).click();
 
-  await cashierSubnavButton(page, 'Preparo e impressão').click();
+  await page.locator('#cardapio-subtab-categorias').click();
   await expect(page.getByLabel('Buscar categorias')).toBeVisible();
   await expect(page.getByLabel('Rotas de impressão')).toBeVisible();
   const routeRequest = page.waitForRequest(request => (
