@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 import threading
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
@@ -114,7 +115,10 @@ def allocate_account_number(
     opened_at: Optional[datetime.datetime] = None,
 ) -> tuple[int, str]:
     """Aloca a Conta # humana no mês OPERACIONAL, serializada no PostgreSQL."""
-    with _ALLOCATION_LOCK:
+    # PG already serializes this tenant/period until transaction end. Never
+    # hold a process-wide mutex across a blocking SQL round trip for other stores.
+    postgres = db.get_bind().dialect.name == "postgresql"
+    with nullcontext() if postgres else _ALLOCATION_LOCK:
         period_ref = _operational_period(opened_at)
         _advisory_number_lock(db, restaurante_id, period_ref)
         counter = (
@@ -128,46 +132,48 @@ def allocate_account_number(
         )
         if counter is None:
             start_db, end_db = _month_bounds_database(period_ref)
-            legacy_max = (
+            legacy = (
                 db.query(func.max(Comanda.numero_pedido))
                 .filter(
                     Comanda.restaurante_id == restaurante_id,
                     Comanda.criado_em >= start_db,
                     Comanda.criado_em < end_db,
                 )
-                .scalar()
-                or 0
+                .scalar_subquery()
             )
-            account_max = (
+            account = (
                 db.query(func.max(AtendimentoMesa.numero_conta))
                 .filter(
                     AtendimentoMesa.restaurante_id == restaurante_id,
                     AtendimentoMesa.periodo_ref == period_ref,
                 )
-                .scalar()
-                or 0
+                .scalar_subquery()
             )
+            legacy_max, account_max = db.query(legacy, account).one()
             counter = NumeradorOperacional(
                 restaurante_id=restaurante_id,
                 periodo_ref=period_ref,
-                ultimo_numero=max(int(legacy_max), int(account_max)),
+                ultimo_numero=max(int(legacy_max or 0), int(account_max or 0)),
             )
             db.add(counter)
-            try:
-                db.flush()
-            except Exception:
-                db.rollback()
-                counter = (
-                    db.query(NumeradorOperacional)
-                    .filter(
-                        NumeradorOperacional.restaurante_id == restaurante_id,
-                        NumeradorOperacional.periodo_ref == period_ref,
+            # Insert the first allocated value once. The transaction-scoped
+            # advisory lock excludes concurrent creators on PostgreSQL.
+            if not postgres:
+                try:
+                    db.flush()
+                except Exception:
+                    db.rollback()
+                    counter = (
+                        db.query(NumeradorOperacional)
+                        .filter(
+                            NumeradorOperacional.restaurante_id == restaurante_id,
+                            NumeradorOperacional.periodo_ref == period_ref,
+                        )
+                        .with_for_update()
+                        .first()
                     )
-                    .with_for_update()
-                    .first()
-                )
-                if counter is None:
-                    raise
+                    if counter is None:
+                        raise
 
         mem_key = (restaurante_id, period_ref)
         db_val = int(counter.ultimo_numero or 0)
