@@ -362,6 +362,19 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   await expect(rowActions).toBeFocused();
   await expect(rowActions).toHaveAttribute('aria-expanded', 'false');
 
+  const categories = page.getByRole('group', { name: 'Categorias do cardápio' });
+  // Keep the order from the catalog snapshot, not alphabetical or by availability.
+  await expect(categories.getByRole('button')).toHaveText([/^Todos/, /^Pratos/, /^Bebidas/]);
+  const drinks = categories.getByRole('button', { name: /^Bebidas/ });
+  await drinks.focus();
+  await page.keyboard.press('Enter');
+  await expect(drinks).toHaveAttribute('aria-pressed', 'true');
+  await expect(list.getByRole('heading', { name: 'Suco natural' })).toBeVisible();
+  await expect(firstProduct).toHaveCount(0);
+  await categories.getByRole('button', { name: /^Todos/ }).click();
+  await expect(firstProduct).toBeVisible();
+  await expect(published).toHaveAttribute('aria-pressed', 'true');
+
   await morning.click();
   await expect(published).toHaveAttribute('aria-pressed', 'false');
   await expect(morning).toHaveAttribute('aria-pressed', 'true');
