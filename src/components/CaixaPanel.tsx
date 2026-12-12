@@ -27,6 +27,7 @@ import { useCashierCatalog } from './caixa/catalog/useCashierCatalog';
 import { useCheckoutController } from './caixa/checkout/useCheckoutController';
 import { useCashierCustomers } from './caixa/customers/useCashierCustomers';
 import { isKdsKitchenOrderEligible } from './caixa/kitchen/kdsProjection';
+import { SubscriptionLoading } from './assinatura/ContractLoading';
 import { DeferredCashierSection } from './caixa/loading/DeferredCashierSection';
 import { useCashierChat } from './caixa/chat/useCashierChat';
 import { CashierDesktopSidebar } from './caixa/navigation/CashierDesktopSidebar';
@@ -1111,6 +1112,7 @@ export function CaixaPanel({
               active={activeTab === 'assinatura_pix'}
               label="Assinatura"
               load={loadAssinaturaPixTab}
+              fallback={activeSubTab === 'meu_plano' ? <SubscriptionLoading /> : undefined}
               sectionProps={{
                 currentPlanId,
                 hasPrinting,
