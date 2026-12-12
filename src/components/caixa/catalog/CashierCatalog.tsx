@@ -3,7 +3,7 @@ import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 
 import { MAX_IMAGE_UPLOAD_SOURCE_BYTES, prepareImageUpload } from '../../../utils/imageUpload';
 import { buildMultipartUploadHeaders } from '../../../utils/multipartUpload';
-import { CheckCircle2, Image as ImageIcon, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
+import { CheckCircle2, Image as ImageIcon, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CatalogCategory } from '../../../catalog/catalog';
 import { Product, CardapioMenu } from '../../../types';
@@ -117,7 +117,7 @@ export default function CashierCatalog({
   const [creatingType, setCreatingType] = useState(false);
   const [showProductModal, setShowProductModal] = useState(false);
   // One editor and one draft: tabs only organize the existing fields.
-  const [productEditorTab, setProductEditorTab] = useState<'produto' | 'variacoes' | 'adicionais' | 'mais'>('produto');
+  const [productEditorTab, setProductEditorTab] = useState<'produto' | 'variacoes' | 'adicionais' | 'fotos' | 'mais'>('produto');
   useEffect(() => {
     if (showProductModal) setProductEditorTab('produto');
   }, [showProductModal]);
@@ -931,7 +931,7 @@ export default function CashierCatalog({
             role="dialog"
             aria-modal="true"
             aria-labelledby="product-modal-title"
-            className="cashier-product-modal w-full h-[100dvh] sm:h-auto max-w-xl max-h-[100dvh] sm:max-h-[calc(100dvh-2rem)] overflow-y-auto bg-koma-card border-0 sm:border border-koma-border rounded-none sm:rounded-3xl px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-0 sm:p-6 space-y-4 text-left shadow-2xl relative animate-scale-in cursor-default"
+            className="cashier-product-modal w-full h-[100dvh] sm:h-auto max-w-3xl max-h-[100dvh] sm:max-h-[calc(100dvh-2rem)] overflow-y-auto bg-koma-card border-0 sm:border border-koma-border rounded-none sm:rounded-3xl px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-0 sm:p-6 space-y-4 text-left shadow-2xl relative animate-scale-in cursor-default"
           >
             <div className="sticky top-0 z-20 -mx-4 flex min-h-16 items-center justify-between border-b border-koma-border bg-koma-card px-4 py-3 sm:static sm:mx-0 sm:min-h-0 sm:bg-transparent sm:px-0 sm:pb-2 sm:pt-0">
               <div>
@@ -950,7 +950,7 @@ export default function CashierCatalog({
                   )}
                 </div>
                 <p className="mt-0.5 text-xs text-koma-muted">
-                  As alterações aparecem no caixa, atendimento e cardápio online.
+                  {editingProduct ? editingProduct.nome : 'Nome, categoria e preço para começar.'}
                 </p>
               </div>
               <button
@@ -965,16 +965,17 @@ export default function CashierCatalog({
 
             {!isMarmitaria && (
               <div role="tablist" aria-label="Seções do produto"
-                className="sticky top-16 z-10 -mx-4 grid grid-cols-4 gap-1 border-b border-koma-border bg-koma-card px-4 py-2 sm:top-0 sm:mx-0 sm:px-0">
+                className="sticky top-16 z-10 -mx-4 flex gap-1 overflow-x-auto [scrollbar-width:thin] border-b border-koma-border bg-koma-card px-4 py-2 sm:top-0 sm:mx-0 sm:px-0">
                 {([
                   ['produto', 'Produto'],
                   ['variacoes', 'Variações'],
                   ['adicionais', 'Adicionais'],
+                  ['fotos', 'Fotos'],
                   ['mais', 'Mais'],
                 ] as const).map(([tab, label]) => (
                   <button key={tab} type="button" role="tab" aria-selected={productEditorTab === tab}
                     onClick={() => setProductEditorTab(tab)}
-                    className={`min-h-11 rounded-lg border px-1 text-xs font-bold transition-colors ${productEditorTab === tab
+                    className={`min-h-11 flex-1 shrink-0 rounded-lg border px-2 text-xs font-bold transition-colors ${productEditorTab === tab
                       ? 'border-transparent'
                       : 'border-transparent text-koma-secondary hover:bg-koma-raised'}`}
                     style={
@@ -1735,12 +1736,12 @@ export default function CashierCatalog({
               )}
 
               </div>
-              <div hidden={!isMarmitaria && productEditorTab !== 'produto'} className="space-y-5">
+              <div hidden={!isMarmitaria && productEditorTab !== 'fotos'} className="space-y-5">
               <section className="rounded-xl border border-koma-border bg-koma-panel p-3">
                 <div className="mb-3">
                   <strong className="block text-xs text-koma-foreground">Foto do produto <span className="font-normal text-koma-muted">(opcional)</span></strong>
                   <p className="mt-1 text-xs leading-relaxed text-koma-muted">
-                    Use uma única foto. Clique em adicionar ou trocar para escolher um arquivo do seu dispositivo.
+                    Escolha a foto que aparece no cardápio.
                   </p>
                 </div>
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -1762,17 +1763,15 @@ export default function CashierCatalog({
                   </button>
                   <div className="min-w-0 flex-1">
                     <p className="text-xs text-koma-muted">PNG, JPG ou WEBP · até 20 MB · otimização automática</p>
-                    <div className="mt-3 flex flex-wrap gap-2">
+                    {productImagePreview && <div className="mt-3 flex flex-wrap gap-2">
                       <button
                         type="button"
                         onClick={() => productImageInputRef.current?.click()}
                         disabled={isLoading}
                         className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-card px-3 py-2 text-xs font-bold text-koma-secondary transition hover:bg-koma-raised disabled:opacity-50"
                       >
-                        {productImagePreview ? <RefreshCw size={14} /> : <Upload size={14} />}
-                        {productImagePreview ? 'Trocar foto' : 'Adicionar foto'}
+                        <RefreshCw size={14} /> Trocar foto
                       </button>
-                      {productImagePreview && (
                         <button
                           type="button"
                           onClick={removeProductImageLocally}
@@ -1786,8 +1785,7 @@ export default function CashierCatalog({
                         >
                           <Trash2 size={14} /> Remover foto
                         </button>
-                      )}
-                    </div>
+                    </div>}
                     {prodFormImageFile && (
                       <p className="mt-2 truncate text-xs font-semibold" style={{ color: 'var(--koma-success-text)' }}>
                         {prodFormImageFile.name}
