@@ -616,7 +616,7 @@ for (const failure of ['network', 'http'] as const) {
     await panel.locator('.cashier-pdv-cart__notes summary').click();
     await panel.getByRole('textbox', { name: 'Observação de Risoto da casa' }).fill('Rascunho preservado na queda');
     await panel.locator('#pdv-submit-btn').click();
-    await expect(page.getByText(failure === 'network' ? 'A rede falhou. O carrinho foi restaurado para você tentar novamente.' : 'Erro ao registrar venda: Falha controlada de venda', { exact: true })).toBeVisible();
+    await expect(page.getByText(failure === 'network' ? 'Envio sem confirmação. Confira em Pedidos.' : 'Erro ao registrar venda: Falha controlada de venda', { exact: true })).toBeVisible();
     await expect(panel).toBeVisible();
     await expect(panel.getByTestId('cashier-pdv-cart-line')).toContainText('Risoto da casa');
     await expect(panel.getByTestId('cashier-pdv-cart-line')).toContainText('Rascunho preservado na queda');
@@ -735,4 +735,59 @@ test('PDV continues scrolling and supports keyboard access to the next catalog b
   await page.getByRole('button', { name: 'Todos 320', exact: true }).click();
   await expect(cards).toHaveCount(40);
   await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBe(0);
+});
+
+for (const failure of ['resposta perdida', '200 incompleto']) {
+  test(`PDV exige confirmação após ${failure} e reutiliza a chave ao voltar a rede`, async ({ page, context }) => {
+    await openNewOrder(page);
+    const sends: unknown[] = [];
+    await page.route('**/cardapio/modificadores/venda-direta', route => {
+      sends.push(route.request().postDataJSON());
+      if (sends.length === 1) return failure === 'resposta perdida'
+        ? route.abort('connectionreset') : route.fulfill({ status: 200, json: {} });
+      return route.fulfill({ json: { ...commands[0], id: 'qa-original', numero_pedido: 321, delivery_status: 'producao' } });
+    });
+    await page.getByRole('button', { name: 'Adicionar Risoto da casa rapidamente' }).click();
+    if ((page.viewportSize()?.width ?? 1366) < 1280) await page.getByRole('button', { name: 'Carrinho (1)' }).click();
+    const submit = page.locator('#pdv-submit-btn');
+    await submit.click();
+    await expect(page.getByTestId('pdv-unconfirmed')).toContainText('Sem confirmação');
+    await expect(page.getByText('Pedido confirmado e enviado à cozinha.')).toHaveCount(0);
+    await context.setOffline(true);
+    await expect(submit).toBeDisabled();
+    await expect(submit).toHaveText('Sem conexão');
+    await context.setOffline(false);
+    await expect(submit).toHaveText('Tentar novamente');
+    await expect(submit).toBeInViewport();
+    expect(sends).toHaveLength(1);
+    await submit.evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });
+    await expect(page.getByText('Pedido #321 confirmado. Confira em Pedidos.')).toBeVisible();
+    expect(sends).toHaveLength(2);
+    expect(sends[0]).toEqual(sends[1]);
+  });
+}
+
+test('PDV impede outra chave após editar envio incerto até conferir o pedido', async ({ page }) => {
+  await openNewOrder(page);
+  const keys: string[] = [];
+  await page.route('**/cardapio/modificadores/venda-direta', route => {
+    keys.push(route.request().postDataJSON().idempotency_key);
+    if (keys.length === 1) return route.abort('connectionreset');
+    return route.fulfill({ json: { id: 'qa-checked' } });
+  });
+  await page.getByRole('button', { name: 'Adicionar Risoto da casa rapidamente' }).click();
+  if ((page.viewportSize()?.width ?? 1366) < 1280) await page.getByRole('button', { name: 'Carrinho (1)' }).click();
+  const submit = page.locator('#pdv-submit-btn');
+  await submit.click();
+  await expect(submit).toHaveText('Tentar novamente');
+  await page.locator('#pdv-order-panel .cashier-pdv-cart__notes summary').click();
+  await page.getByRole('textbox', { name: 'Observação de Risoto da casa' }).fill('Sem cebola');
+  await submit.click();
+  await expect(submit).toBeDisabled();
+  expect(keys).toHaveLength(1);
+  await page.getByRole('button', { name: 'Já conferi em Pedidos' }).click();
+  await expect(submit).toHaveText('Lançar Pedido');
+  expect(keys).toHaveLength(1);
+  await submit.click();
+  await expect.poll(() => new Set(keys).size).toBe(2);
 });
