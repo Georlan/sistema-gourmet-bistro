@@ -81,3 +81,41 @@
 @media (prefers-reduced-motion: reduce) {
   .koma-catalog-button { transition: none; }
 }
+
+.koma-catalog-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
+}
+
+@media (min-width: 768px) {
+  .cardapio-products-toolbar {
+    container-type: inline-size;
+  }
+}
+
+@container (min-width: 51rem) {
+  .koma-catalog-toolbar-main {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .koma-catalog-toolbar-tools {
+    max-width: calc(100% - 12rem);
+  }
+}
+
+/* The photo and title open the editor; the lower row owns independent actions. */
+.koma-catalog-open::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 12px;
+}
+
+.koma-catalog-open:focus-visible {
+  outline: none;
+}
+
+.koma-catalog-open:focus-visible::after {
+  outline: 2px solid var(--koma-focus-ring);
+  outline-offset: 2px;
+}
