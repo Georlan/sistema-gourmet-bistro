@@ -66,7 +66,7 @@ def _incident_tenant_ids(db, requested_tenant_id: Optional[int]) -> List[int]:
 @router.get("", response_model=List[IncidentItem])
 def list_incidents(
     tenant_id: Optional[int] = Query(None, description="Filtrar por ID do restaurante"),
-    source: Optional[str] = Query(None, description="Filtrar por origem (outbox, mercado_pago, impressao, acesso, tenant)"),
+    source: Optional[str] = Query(None, description="Filtrar por origem (outbox, mercado_pago, asaas_saas, impressao, acesso, tenant)"),
     severity: Optional[str] = Query(None, description="Filtrar por severidade (critical, high, medium, low, info)"),
     admin: dict = Depends(require_super_admin_permission("incidents:read")),
 ):

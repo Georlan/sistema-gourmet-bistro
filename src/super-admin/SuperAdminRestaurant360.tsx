@@ -740,6 +740,7 @@ export function SuperAdminRestaurant360({
 
   const incidentSourceLabel = (source: string) => {
     if (source === "mercado_pago") return "Mercado Pago";
+    if (source === "asaas_saas") return "Asaas · Assinaturas";
     if (source === "impressao") return "Impressão";
     if (source === "outbox") return "Integrações / Outbox";
     if (source === "acesso") return "Acesso";
