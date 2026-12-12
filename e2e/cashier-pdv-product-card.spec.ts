@@ -791,3 +791,34 @@ test('PDV impede outra chave após editar envio incerto até conferir o pedido',
   await submit.click();
   await expect.poll(() => new Set(keys).size).toBe(2);
 });
+
+test('PDV repete o envio original quando o primeiro POST cadastrou o cliente', async ({ page }) => {
+  await openNewOrder(page);
+  const sends: Array<Record<string, unknown>> = [];
+  await page.route('**/fidelidade/clientes/lookup?*', route => sends.length
+    ? route.fulfill({ json: { id: 'cliente-criado', nome: 'Cliente QA' } })
+    : route.fulfill({ status: 404, json: { detail: 'Cliente não encontrado' } }));
+  await page.route('**/cardapio/modificadores/venda-direta', route => {
+    sends.push(route.request().postDataJSON());
+    if (sends.length === 1) return route.abort('connectionreset');
+    return route.fulfill({ json: { id: 'qa-original', numero_pedido: 321, delivery_status: 'producao' } });
+  });
+  await page.getByRole('button', { name: 'Adicionar Risoto da casa rapidamente' }).click();
+  if ((page.viewportSize()?.width ?? 1366) < 1280) await page.getByRole('button', { name: 'Carrinho (1)' }).click();
+  const cart = page.locator('.cashier-pdv-cart');
+  await cart.locator('details').filter({ hasText: 'Identificação do cliente' }).locator('summary').click();
+  const lookup = page.waitForResponse(res => res.url().includes('/clientes/lookup?') && res.status() === 404);
+  await cart.getByLabel('Telefone', { exact: true }).fill('(11) 98888-7777');
+  await lookup;
+  await cart.getByLabel('Nome', { exact: true }).fill('Cliente QA');
+  const submit = cart.locator('#pdv-submit-btn');
+  await submit.click();
+  await expect(submit).toHaveText('Tentar novamente');
+  // Let the 180 ms phone lookup debounce elapse before the operator retries.
+  await page.waitForTimeout(600);
+  await submit.click();
+  await expect(page.getByText('Pedido #321 confirmado. Confira em Pedidos.')).toBeVisible();
+  expect(sends).toHaveLength(2);
+  expect(sends[0].cliente_id).toBeUndefined();
+  expect(sends[1]).toEqual(sends[0]);
+});

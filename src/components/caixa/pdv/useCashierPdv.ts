@@ -279,7 +279,7 @@ export function useCashierPdv({
   currentNavigationRef.current = { activeTab, activeSubTab, authScopeKey };
 
   // Reset defensivo de identificação ao alternar sessão/restaurante
-  const pdvPendingOperationRef = React.useRef<{ fingerprint: string; key: string } | null>(null);
+  const pdvPendingOperationRef = React.useRef<{ fingerprint: string; phone: string; body: string } | null>(null);
 
   const [pdvRecovery, setPdvRecovery] = useState<'unknown' | 'edited' | null>(null);
   const previousAuthScopeRef = React.useRef(authScopeKey);
@@ -302,6 +302,10 @@ export function useCashierPdv({
     if (normalizedPhone.length < 10 || normalizedPhone.length > 11) {
       return;
     }
+
+    // A venda sem resposta pode ter criado a ficha. Uma nova busca pelo mesmo
+    // telefone mudaria o ID ou endereço do rascunho sem edição do operador.
+    if (pdvRecovery && pdvPendingOperationRef.current?.phone === normalizedPhone) return;
 
     // Se já está reconhecido com sucesso para este número exato, não refaz busca
     if (
@@ -350,7 +354,7 @@ export function useCashierPdv({
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [customerState.normalizedPhone, pdvOrderType, authScopeKey]);
+  }, [customerState.normalizedPhone, pdvOrderType, authScopeKey, pdvRecovery]);
 
   useEffect(() => {
     if (activeSubTab !== 'balcao') return;
@@ -702,7 +706,8 @@ export function useCashierPdv({
         }
         pdvPendingOperationRef.current = {
           fingerprint: saleFingerprint,
-          key: makeOperationKey('cashier-sale'),
+          phone: normalizedCustomerPhone,
+          body: JSON.stringify({ ...salePayload, idempotency_key: makeOperationKey('cashier-sale') }),
         };
       }
 
@@ -711,10 +716,7 @@ export function useCashierPdv({
       const res = await operationalFetch(`${apiBaseUrl}/cardapio/modificadores/venda-direta`, {
         method: 'POST',
         headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...salePayload,
-          idempotency_key: pdvPendingOperationRef.current.key,
-        }),
+        body: pdvPendingOperationRef.current.body,
       });
 
       if (currentNavigationRef.current.authScopeKey !== authScopeKey) return;
