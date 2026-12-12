@@ -22,3 +22,62 @@
     transform: translateY(1px);
   }
 }
+
+/* Catalog actions: creation, filtering, navigation and overflow are different controls. */
+.koma-catalog-button {
+  border-radius: 10px;
+  transition: background-color 140ms, border-color 140ms, color 140ms, box-shadow 140ms;
+}
+
+.koma-catalog-button:focus-visible {
+  outline: 2px solid var(--koma-focus-ring);
+  outline-offset: -2px;
+}
+
+.koma-catalog-primary {
+  background: var(--koma-action-bg);
+  color: var(--koma-action-text);
+  border-radius: 13px 13px 16px 5px;
+  box-shadow: inset 0 -2px 0 rgb(0 0 0 / 14%);
+}
+
+.koma-catalog-primary:hover {
+  background: var(--koma-action-hover);
+}
+
+.koma-catalog-primary:focus-visible {
+  outline-color: currentColor;
+}
+
+.koma-catalog-more:is(:hover, [aria-expanded='true']),
+.koma-catalog-quiet:hover {
+  background-color: var(--koma-surface-raised);
+  color: var(--koma-text-primary);
+}
+
+.koma-catalog-filter:hover {
+  border-color: var(--koma-border-strong);
+}
+
+.koma-catalog-filter[aria-expanded='true'] {
+  border-color: var(--koma-border-strong);
+  background-color: var(--koma-surface-raised);
+  color: var(--koma-text-primary);
+  box-shadow: inset 0 -2px 0 var(--koma-focus-ring);
+}
+
+.koma-catalog-segment {
+  border-radius: 7px;
+}
+
+.koma-catalog-category {
+  border-radius: 8px;
+}
+
+.koma-catalog-category[aria-pressed='true']:focus-visible {
+  outline-color: currentColor;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .koma-catalog-button { transition: none; }
+}
