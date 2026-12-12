@@ -25,7 +25,7 @@ import { SuperAdminSupportLinksCatalog } from "./SuperAdminSupportLinksCatalog";
 import type { Tenant } from "./superAdminTypes";
 
 export type IncidentSeverity = "critical" | "high" | "medium" | "low" | "info";
-export type IncidentSource = "outbox" | "mercado_pago" | "impressao" | "acesso" | "tenant";
+export type IncidentSource = "outbox" | "asaas_saas" | "mercado_pago" | "impressao" | "acesso" | "tenant";
 
 export interface IncidentItem {
   id: string;
@@ -147,6 +147,7 @@ function sourceIcon(source: IncidentSource) {
   switch (source) {
     case "outbox":
       return <Database className="h-3.5 w-3.5 text-koma-info-text" aria-hidden="true" />;
+    case "asaas_saas":
     case "mercado_pago":
       return <CreditCard className="h-3.5 w-3.5 text-koma-info-text" aria-hidden="true" />;
     case "impressao":
@@ -164,6 +165,8 @@ function sourceLabel(source: IncidentSource) {
       return "Outbox";
     case "mercado_pago":
       return "Mercado Pago";
+    case "asaas_saas":
+      return "Asaas · Assinaturas";
     case "impressao":
       return "Impressão";
     case "acesso":
@@ -870,6 +873,7 @@ export function SuperAdminIncidentCenterTab({
                 <option value="ALL">Todas as Origens</option>
                 <option value="outbox">Outbox</option>
                 <option value="mercado_pago">Mercado Pago</option>
+                <option value="asaas_saas">Asaas · Assinaturas</option>
                 <option value="impressao">Impressão</option>
                 <option value="acesso">Acessos</option>
                 <option value="tenant">Tenant</option>

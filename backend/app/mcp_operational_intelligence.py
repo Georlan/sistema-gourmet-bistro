@@ -54,7 +54,7 @@ from .models import (
     RestaurantPaymentAccount,
 )
 from .product_catalog import load_product_catalog
-from .services.incident_service import _diagnose_tenant_incidents
+from .services.incident_service import IncidentSource, _diagnose_tenant_incidents
 from .services.online_order_policy import evaluate_online_order_policy, schedule_is_open
 from .services.sanitized_ops_notifier import mask_operational_text
 from .services.support_diagnostics import build_tenant_self_diagnosis
@@ -185,7 +185,10 @@ def get_restaurant_360(
         )
         self_diag = build_tenant_self_diagnosis(db, int(tenant_id), now=ref_now)
         online_policy = evaluate_online_order_policy(rest, config, now=ref_now)
-        incidents = _diagnose_tenant_incidents(db, tenant_id=int(tenant_id))
+        incidents = [
+            inc for inc in _diagnose_tenant_incidents(db, tenant_id=int(tenant_id))
+            if inc.source != IncidentSource.ASAAS_SAAS or inc.state != "resolved"
+        ]
 
         orders_24h = int(
             db.query(func.count(Comanda.id))
@@ -979,7 +982,10 @@ def build_guided_support_diagnosis(
         if rest is None:
             return {"exists": False, "observed_at": ref_now.isoformat(), "tenant_id": int(tenant_id)}
         self_diag = build_tenant_self_diagnosis(db, int(tenant_id), now=ref_now)
-        incidents = _diagnose_tenant_incidents(db, tenant_id=int(tenant_id))
+        incidents = [
+            inc for inc in _diagnose_tenant_incidents(db, tenant_id=int(tenant_id))
+            if inc.source != IncidentSource.ASAAS_SAAS or inc.state != "resolved"
+        ]
 
     floor = get_operations_floor_diagnostics(db, tenant_id, now=ref_now, statement_timeout_ms=statement_timeout_ms)
     billing = get_restaurant_billing_and_contract_summary(db, tenant_id, now=ref_now)
