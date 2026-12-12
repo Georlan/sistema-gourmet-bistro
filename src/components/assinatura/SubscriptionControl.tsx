@@ -3,6 +3,7 @@ import { CheckCircle2, ExternalLink, FileText, RefreshCw, ShieldAlert } from 'lu
 import { API_BASE_URL } from '../../config/api';
 import { getOperatorAccessToken } from '../../utils/authSession';
 import { FeatureErrorBoundary } from '../shared/FeatureErrorBoundary';
+import { ContractFormLoading, SubscriptionLoading, contractReviewRequested } from './ContractLoading';
 import type { PendingContractOfferData } from './PendingContractOfferForm';
 
 const PendingContractOfferForm = React.lazy(() => import('./PendingContractOfferForm'));
@@ -172,13 +173,10 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   const token = accessToken || getOperatorAccessToken();
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [pendingOffer, setPendingOffer] = useState<PendingContractOffer | null>(null);
-  const [offerOpen, setOfferOpen] = useState(() => {
-    try {
-      return window.sessionStorage.getItem('koma_open_contract_offer') === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [offerOpen, setOfferOpen] = useState(contractReviewRequested);
+  useEffect(() => {
+    if (offerOpen) void import('./PendingContractOfferForm').catch(() => {});
+  }, [offerOpen]);
   useEffect(() => {
     const openOffer = () => {
       try {
@@ -216,7 +214,8 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef<AbortController | null>(null);
   const hasLoadedRef = useRef(false);
-  const hasAccessPolicyRef = useRef(false);
+  const policyAbortRef = useRef<AbortController | null>(null);
+  const [policyLoading, setPolicyLoading] = useState(Boolean(token));
   const chargeInFlightRef = useRef(false);
   const statusInFlightRef = useRef(false);
   const cancelInFlightRef = useRef(false);
@@ -231,6 +230,34 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
       selfDispatchRef.current = false;
     }, 0);
   }, []);
+
+  // This endpoint describes sales restrictions. It does not grant contract
+  // permissions: those come from pendingContractOffer.canAccept.
+  const loadPolicy = useCallback(async (retry = false) => {
+    if (!token || (retry && policyAbortRef.current)) return;
+    policyAbortRef.current?.abort();
+    const controller = new AbortController();
+    policyAbortRef.current = controller;
+    setPolicyLoading(true);
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/subscription/access-policy`, {
+        headers: { Authorization: `Bearer ${token}` }, signal: controller.signal,
+      });
+      if (!response.ok) throw new Error('POLICY_UNAVAILABLE');
+      const data = await response.json() as AccessPolicy;
+      if (controller.signal.aborted) return;
+      if (typeof data?.delinquency?.restricted !== 'boolean') throw new Error('POLICY_INVALID');
+      setAccessPolicy(data);
+      setPolicyUnavailable(false);
+    } catch {
+      if (!controller.signal.aborted) setPolicyUnavailable(true);
+    } finally {
+      if (policyAbortRef.current === controller) {
+        policyAbortRef.current = null;
+        setPolicyLoading(false);
+      }
+    }
+  }, [token]);
 
   const loadSubscription = useCallback(async (options?: { background?: boolean; silent?: boolean }) => {
     if (!token) {
@@ -250,23 +277,15 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
       setInitialLoading(true);
     }
 
+    void loadPolicy();
     try {
-      const [subResult, policyResult] = await Promise.allSettled([
-        fetch(`${API_BASE_URL}/api/subscription`, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: controller.signal,
-        }),
-        fetch(`${API_BASE_URL}/api/subscription/access-policy`, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: controller.signal,
-        }),
-      ]);
-
+      const response = await fetch(`${API_BASE_URL}/api/subscription`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      });
       if (seq !== loadSeqRef.current || controller.signal.aborted) return;
-
-      let subOk = false;
-      if (subResult.status === 'fulfilled' && subResult.value.ok) {
-        const data = await subResult.value.json();
+      if (response.ok) {
+        const data = await response.json();
         if (seq !== loadSeqRef.current || controller.signal.aborted) return;
         const nextSub = (data?.subscription as Subscription | null) ?? null;
         setSubscription(nextSub);
@@ -292,21 +311,10 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         setPendingOffer(offer);
         setLoadError('');
         hasLoadedRef.current = true;
-        subOk = true;
       } else if (!hasLoadedRef.current) {
         setLoadError('Não foi possível consultar os dados da assinatura no momento.');
       } else if (!options?.silent) {
         setErrorMsg('Não foi possível atualizar os dados agora. Mantendo último estado confirmado.');
-      }
-
-      if (policyResult.status === 'fulfilled' && policyResult.value.ok) {
-        const policyData = (await policyResult.value.json()) as AccessPolicy;
-        if (seq !== loadSeqRef.current || controller.signal.aborted) return;
-        hasAccessPolicyRef.current = true;
-        setAccessPolicy(policyData);
-        setPolicyUnavailable(false);
-      } else if (subOk) {
-        setPolicyUnavailable(!hasAccessPolicyRef.current);
       }
     } catch {
       if (seq !== loadSeqRef.current || controller.signal.aborted) return;
@@ -319,11 +327,15 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         setRefreshing(false);
       }
     }
-  }, [token, emitBillingUpdated]);
+  }, [token, emitBillingUpdated, loadPolicy]);
 
   // Nunca criar cobrança automaticamente ao montar a aba.
   useEffect(() => {
     hasLoadedRef.current = false;
+    setSubscription(null);
+    setPendingOffer(null);
+    setAccessPolicy(null);
+    setPolicyUnavailable(false);
     void loadSubscription();
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -338,6 +350,8 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
     window.addEventListener('koma:billing-updated', handleBillingUpdated);
     return () => {
       loadSeqRef.current += 1;
+      policyAbortRef.current?.abort();
+      policyAbortRef.current = null;
       loadAbortRef.current?.abort();
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('koma:billing-updated', handleBillingUpdated);
@@ -523,15 +537,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   };
 
   if (initialLoading && !subscription && !pendingOffer) {
-    return (
-      <section
-        data-testid="subscription-control-loading"
-        role="status"
-        className="my-4 rounded-2xl border border-koma-border bg-koma-panel p-5 text-xs text-koma-muted"
-      >
-        Carregando dados da assinatura…
-      </section>
-    );
+    return <SubscriptionLoading review={offerOpen} />;
   }
 
   if (!subscription && !pendingOffer) {
@@ -574,7 +580,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
     >
       {pendingOffer?.required && (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3" data-testid="pending-contract-offer-card">
-          <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-h-32 flex-wrap items-start justify-between gap-3">
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <FileText className="h-4 w-4 text-amber-500" />
@@ -614,7 +620,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
 
           {offerOpen && pendingOffer.canAccept && token && (
             <FeatureErrorBoundary label="Revisão de contrato">
-              <Suspense fallback={<p className="text-xs text-koma-muted pt-2">Carregando documentos e formulário contratual…</p>}>
+              <Suspense fallback={<ContractFormLoading />}>
                 <PendingContractOfferForm
                   token={token}
                   pendingOffer={pendingOffer}
@@ -628,6 +634,22 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
               </Suspense>
             </FeatureErrorBoundary>
           )}
+        </div>
+      )}
+
+      {subscription && !policyUnavailable && !accessPolicy && policyLoading && (
+        <p data-testid="subscription-policy-loading" role="status" className="text-xs text-koma-muted">
+          Consultando restrições de venda…
+        </p>
+      )}
+      {policyUnavailable && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-koma-border bg-koma-page p-3 text-xs text-koma-muted">
+          <span>Política de restrição de vendas indisponível no momento. {accessPolicy ? 'Exibindo a última consulta.' : 'A liberação ainda não foi confirmada.'}</span>
+          <button type="button" disabled={policyLoading} onClick={() => void loadPolicy(true)}
+            aria-label="Tentar consultar a política novamente"
+            className="min-h-11 rounded-xl border border-koma-border bg-koma-raised px-3 font-semibold text-koma-foreground disabled:opacity-50">
+            {policyLoading ? 'Consultando…' : 'Tentar novamente'}
+          </button>
         </div>
       )}
 
@@ -672,7 +694,9 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
           </p>
         </div>
 
-        {!isCanceled && !setupPending && !subscription.priceConflict && (
+        {!isCanceled && !setupPending && !subscription.priceConflict && (!accessPolicy && policyLoading ? (
+          <div className="min-h-11 w-48 rounded-xl bg-koma-raised" aria-hidden="true" />
+        ) : (
           <div className="flex flex-wrap items-center gap-2">
             {primaryAction.kind === 'pay_or_view' ? (
               <button
@@ -718,7 +742,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
               </button>
             )}
           </div>
-        )}
+        ))}
       </div>
 
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 rounded-xl border border-koma-border bg-koma-page p-3 text-xs tabular-nums">
@@ -801,12 +825,6 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
       {subscription.priceConflict && (
         <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs">
           <strong>Emissão automática pausada:</strong> {subscription.priceConflict}
-        </div>
-      )}
-
-      {policyUnavailable && !accessPolicy && (
-        <div role="status" className="rounded-xl border border-koma-border bg-koma-page p-3 text-xs text-koma-muted">
-          Política de restrição de vendas indisponível no momento; o painel não presume liberação automática.
         </div>
       )}
 
