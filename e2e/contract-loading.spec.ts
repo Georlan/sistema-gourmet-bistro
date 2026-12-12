@@ -85,7 +85,7 @@ test('falha isolada da política permite nova tentativa sem perder o preenchimen
   await name.fill('Restaurante Sintético');
   const retry = page.getByRole('button', { name: 'Tentar consultar a política novamente' });
   await expect(retry).toBeVisible();
-  const panelHeight = () => page.getByTestId('subscription-control-panel').evaluate(el => el.offsetHeight);
+  const panelHeight = () => page.getByTestId('subscription-control-panel').evaluate(el => el.getBoundingClientRect().height);
   const beforeHeight = await panelHeight();
   const before = { ...reads };
   scenario.fail = false;
