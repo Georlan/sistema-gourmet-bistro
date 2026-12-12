@@ -761,9 +761,9 @@ export function CardapioProdutosTab({
   }
 
   return (
-    <div className="cardapio-products-mobile grid grid-cols-1 gap-4 lg:grid-cols-[12.5rem_minmax(0,1fr)] 2xl:grid-cols-[14rem_minmax(0,1fr)] lg:items-start">
-      <aside className="cardapio-products-categories flex min-w-0 items-center gap-1.5 rounded-2xl border border-koma-border bg-koma-panel p-2.5 lg:sticky lg:top-4 lg:block">
-        <div className="mb-2 hidden items-center justify-between px-1.5 lg:flex">
+    <div className="cardapio-products-mobile grid grid-cols-1 gap-3">
+      <aside className="cardapio-products-categories flex min-w-0 items-center gap-1.5 rounded-2xl border border-koma-border bg-koma-panel p-2.5">
+        <div className="hidden shrink-0 items-center gap-2 border-r border-koma-border pr-2 pl-1.5 lg:flex">
           <h2
             className="text-xs font-bold uppercase tracking-wider text-koma-muted"
             style={{ fontFamily: 'var(--koma-font-display)' }}
@@ -776,7 +776,7 @@ export function CardapioProdutosTab({
         </div>
 
         <div
-          className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:thin] lg:max-h-[calc(100dvh-14rem)] lg:flex-col lg:items-stretch lg:overflow-x-visible lg:overflow-y-auto lg:pb-0"
+          className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:thin] "
           role="group"
           aria-label="Categorias do cardápio"
         >
@@ -785,7 +785,7 @@ export function CardapioProdutosTab({
             onClick={() => setCategoryFilter('TODAS')}
             aria-pressed={categoryFilter === 'TODAS'}
             className={clsx(
-              'koma-catalog-button koma-catalog-category flex min-h-11 shrink-0 items-center justify-between gap-2 border px-3 py-2 text-left text-sm lg:w-full',
+              'koma-catalog-button koma-catalog-category flex min-h-11 shrink-0 items-center justify-between gap-2 border px-3 py-2 text-left text-sm',
               categoryFilter === 'TODAS'
                 ? 'border-transparent font-bold'
                 : 'border-transparent text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground',
@@ -818,7 +818,7 @@ export function CardapioProdutosTab({
                 onClick={() => setCategoryFilter(String(category.id))}
                 aria-pressed={active}
                 className={clsx(
-                  'koma-catalog-button koma-catalog-category flex min-h-11 shrink-0 items-center justify-between gap-2 border px-3 py-2 text-left text-sm lg:w-full',
+                  'koma-catalog-button koma-catalog-category flex min-h-11 shrink-0 items-center justify-between gap-2 border px-3 py-2 text-left text-sm',
                   active
                     ? 'border-transparent font-bold'
                     : 'border-transparent text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground',
@@ -832,7 +832,7 @@ export function CardapioProdutosTab({
                     : undefined
                 }
               >
-                <span className="min-w-0 max-w-40 truncate font-semibold lg:max-w-none">
+                <span className="min-w-0 max-w-40 truncate font-semibold lg:max-w-56">
                   {category.nome}
                 </span>
                 <span className="flex shrink-0 items-center gap-1.5">
@@ -853,7 +853,7 @@ export function CardapioProdutosTab({
         </div>
 
         {onCreateCategory && (
-          <div className="shrink-0 lg:mt-2 lg:border-t lg:border-koma-border lg:pt-2">
+          <div className="shrink-0 lg:pl-1">
             <button
               type="button"
               onClick={onCreateCategory}

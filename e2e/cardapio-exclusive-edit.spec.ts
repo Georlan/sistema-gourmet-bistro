@@ -372,6 +372,19 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   const productEditor = page.getByRole('dialog', { name: 'Editar produto' });
   await expect(productEditor).toBeVisible();
   await expect(productEditor.getByText('Risoto da casa', { exact: true })).toBeVisible();
+  const tabs = productEditor.getByRole('tablist', { name: 'Seções do produto' });
+  await expect(tabs.getByRole('tab')).toHaveText(['Produto', 'Venda', 'Variações', 'Adicionais', 'Fotos']);
+  await expect(productEditor.getByRole('switch', { name: 'Produto à venda' })).toBeHidden();
+  const basic = tabs.getByRole('tab', { name: 'Produto', exact: true });
+  await basic.focus();
+  await page.keyboard.press('ArrowRight');
+  const sale = productEditor.getByRole('tabpanel', { name: 'Venda' });
+  await expect(sale.getByRole('switch', { name: 'Produto à venda' })).toBeChecked();
+  await expect(sale.getByLabel('Cardápio Operacional')).toHaveValue('almoco');
+  await expect(sale.getByRole('checkbox', { name: 'Vender somente em promoções' })).toBeVisible();
+  if (process.env.KOMA_CATALOG_EVIDENCE === '1') {
+    await page.screenshot({ path: info.outputPath(`Editor-venda-${info.project.name}.png`), animations: 'disabled' });
+  }
   await expect(productEditor.getByText('Foto do produto', { exact: false })).toBeHidden();
   await productEditor.getByRole('tab', { name: 'Fotos', exact: true }).click();
   await expect(productEditor.getByRole('button', { name: 'Adicionar foto do produto', exact: true })).toBeVisible();
