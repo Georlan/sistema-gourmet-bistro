@@ -54,14 +54,20 @@ export function useCashierRealtime({
       void Promise.allSettled([fetchTurno(), fetchDeliveryOrders()]);
     };
 
+    // App owns the digital invalidation on network recovery, even if WS stalls.
+    const resumeShift = () => {
+      if (document.hidden) return;
+      lastResumeRefreshAt = Date.now();
+      void fetchTurno();
+    };
     window.addEventListener('focus', reconcileOnResume);
     window.addEventListener('pageshow', reconcileOnResume);
-    window.addEventListener('online', reconcileOnResume);
+    window.addEventListener('online', resumeShift);
     document.addEventListener('visibilitychange', reconcileOnResume);
     return () => {
       window.removeEventListener('focus', reconcileOnResume);
       window.removeEventListener('pageshow', reconcileOnResume);
-      window.removeEventListener('online', reconcileOnResume);
+      window.removeEventListener('online', resumeShift);
       document.removeEventListener('visibilitychange', reconcileOnResume);
     };
   }, [activeTab]);
@@ -72,7 +78,7 @@ export function useCashierRealtime({
   useEffect(() => {
     if (isWsConnected || activeTab !== 'operacao') return;
     const refreshIfVisible = () => {
-      if (!document.hidden) {
+      if (!document.hidden && navigator.onLine) {
         fetchTurno();
         fetchDeliveryOrders();
       }

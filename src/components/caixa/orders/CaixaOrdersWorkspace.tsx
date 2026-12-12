@@ -40,7 +40,10 @@ export interface CaixaOrdersWorkspaceProps {
   readonly acceptance: {
     readonly orders: readonly DeliveryOrderView[];
     readonly pendingOrderIds: ReadonlySet<string>;
-    readonly automatic: boolean;
+    readonly automatic: boolean | null;
+    readonly state?: 'loading' | 'saving' | 'ready' | 'error';
+    readonly onRetry?: () => void;
+    readonly stale?: boolean;
     readonly drawerOpen: boolean;
     readonly onAutomaticChange: (automatic: boolean) => void;
     readonly onDrawerChange: (open: boolean) => void;
@@ -83,6 +86,7 @@ export interface CaixaOrdersWorkspaceProps {
   readonly restaurantConfig?: Record<string, unknown> | null;
   readonly onToast?: (msg: string, type: 'success' | 'error' | 'info') => void;
   readonly isLoading: boolean;
+  readonly blocked?: boolean;
   readonly now: number;
 }
 
@@ -290,7 +294,7 @@ export function CaixaOrdersWorkspace(props: CaixaOrdersWorkspaceProps) {
 /** Stateless rendering boundary; callbacks remain owned by CaixaPanel. */
 export function CaixaOrdersWorkspaceView({
   pixConferenceTrigger, columns, pendingCashPayments: pagamentosPendentes,
-  search, acceptance, navigation, couriers, actions, isLoading, now: nowTimestamp,
+  search, acceptance, navigation, couriers, actions, isLoading, blocked, now: nowTimestamp,
   queueNotices, hasPrinting = true, hasLocalServiceWork, restaurantConfig, onToast, arrivals = new Set<string>(), orderLanes,
 }: CaixaOrdersWorkspaceProps & { arrivals?: ReadonlySet<string>; orderLanes?: ReturnType<typeof buildOrderLanes> }) {
   const { query: searchQuery, onChange: setSearchQuery } = search;
@@ -326,7 +330,7 @@ export function CaixaOrdersWorkspaceView({
             id={`courier-${order.id}`}
             aria-label={`Entregador do pedido ${orderNumber}`}
             value={selectedCourierId}
-            disabled={couriers.loadState !== 'loaded'}
+            disabled={acceptance.stale || couriers.loadState !== 'loaded'}
             onChange={(event) => couriers.onChange(String(order.id), event.target.value)}
             className="orders-card__courier-select"
           >
@@ -639,7 +643,7 @@ export function CaixaOrdersWorkspaceView({
         {renderCompactItemsList(order.detailItems?.length ? order.detailItems : order.itens, cardId, isExpanded, toggleCardExpansion, hasPrinting === false)}
         <button
           type="button"
-          disabled={!capability.isAllowed}
+          disabled={acceptance.stale || !capability.isAllowed}
           onClick={(e) => {
             e.stopPropagation();
             if (!capability.isAllowed) return;
@@ -898,7 +902,7 @@ export function CaixaOrdersWorkspaceView({
         )}
         <button
           type="button"
-          disabled={!capability.isAllowed}
+          disabled={acceptance.stale || !capability.isAllowed}
           onClick={(e) => {
             e.stopPropagation();
             if (!capability.isAllowed) return;
@@ -915,7 +919,7 @@ export function CaixaOrdersWorkspaceView({
   };
 
   return (
-    <div className={"orders-workspace flex flex-col gap-4"}>
+    <div inert={blocked} className={"orders-workspace flex flex-col gap-4"}>
       <h1 id="orders-heading" className="sr-only">Pedidos</h1>
       {/* ALERTA DE PAGAMENTO PENDENTE EM DINHEIRO (GARÇOM) */}
       {pagamentosPendentes.length > 0 && (
@@ -1038,17 +1042,22 @@ export function CaixaOrdersWorkspaceView({
         {queueNotices}
         <div className="orders-toolbar__actions">
           {pixConferenceTrigger}
-          <label className="orders-auto-accept">
+          {acceptance.state === 'error' ? (
+            <button type="button" className="orders-auto-accept" onClick={acceptance.onRetry}
+              aria-label="Tentar consultar o aceite automático novamente">Rever aceite</button>
+          ) : <label className="orders-auto-accept">
             <input
               type="checkbox"
-              checked={autoAccept}
+              checked={autoAccept ?? false}
+              disabled={acceptance.stale || autoAccept === null || acceptance.state === 'loading' || acceptance.state === 'saving'}
               onChange={(e) => setAutoAccept(e.target.checked)}
               className={"sr-only peer"}
               aria-label="Aceitar pedidos online automaticamente"
             />
             <span className="orders-switch" aria-hidden="true"><span /></span>
-            <span className="orders-auto-accept__label"><span>Aceite<span className="orders-auto-accept__suffix"> automático</span></span><small>{autoAccept ? 'Ativo' : 'Manual'}</small></span>
-          </label>
+            <span className="orders-auto-accept__label"><span>Aceite<span className="orders-auto-accept__suffix"> automático</span></span><small aria-live="polite">{acceptance.state === 'loading' ? 'Lendo…'
+                : acceptance.state === 'saving' ? 'Salvando…' : autoAccept ? 'Ativo' : 'Manual'}</small></span>
+          </label>}
           {/* Bell button — opens floating drawer */}
           <button
             type="button"
@@ -1166,7 +1175,7 @@ export function CaixaOrdersWorkspaceView({
                       <button
                         type="button"
                         onClick={() => actions.acceptDigitalOrder(order)}
-                        disabled={pendingOrderIds.has(String(order.id))}
+                        disabled={acceptance.stale || pendingOrderIds.has(String(order.id))}
                         className="orders-pending-card__accept"
                       >
                         <Check size={16} aria-hidden="true" /> Aceitar
@@ -1174,7 +1183,7 @@ export function CaixaOrdersWorkspaceView({
                       <button
                         type="button"
                         onClick={() => actions.rejectDigitalOrder(order)}
-                        disabled={pendingOrderIds.has(String(order.id))}
+                        disabled={acceptance.stale || pendingOrderIds.has(String(order.id))}
                         className="orders-pending-card__reject"
                       >
                         Recusar

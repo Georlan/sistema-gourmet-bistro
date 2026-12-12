@@ -119,6 +119,7 @@ export async function openOperationalScenario(page: Page, scenario: Scenario = {
       perm_garcom_editar: true,
     };
     else if (path === '/api/online-orders/control') body = {
+      auto_accept: false,
       paused: false,
       max_active_orders: 50,
       level: 'normal',

@@ -177,8 +177,6 @@ export function useOperationalCatalog({
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
-      fetchLiveCatalog({ coalesce: true });
-      window.dispatchEvent(new Event('koma_orders_updated'));
       window.dispatchEvent(new Event('koma_customers_updated'));
     };
     const handleOffline = () => {
@@ -192,7 +190,7 @@ export function useOperationalCatalog({
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [fetchLiveCatalog]);
+  }, []);
   const data = catalog ?? EMPTY_CATALOG;
   return {
     isProductsLoaded,
