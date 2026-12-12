@@ -762,7 +762,7 @@ export function CardapioProdutosTab({
   }
 
   return (
-    <div className="cardapio-products-mobile grid grid-cols-1 gap-4 lg:grid-cols-[15.5rem_minmax(0,1fr)] lg:items-start">
+    <div className="cardapio-products-mobile grid grid-cols-1 gap-4 lg:grid-cols-[12.5rem_minmax(0,1fr)] 2xl:grid-cols-[14rem_minmax(0,1fr)] lg:items-start">
       <aside className="cardapio-products-categories flex min-w-0 items-center gap-1.5 rounded-2xl border border-koma-border bg-koma-panel p-2.5 lg:sticky lg:top-4 lg:block">
         <div className="mb-2 hidden items-center justify-between px-1.5 lg:flex">
           <h2
@@ -871,8 +871,8 @@ export function CardapioProdutosTab({
 
       <div className="min-w-0 space-y-3">
         <section className="cardapio-products-toolbar rounded-2xl border border-koma-border bg-koma-panel p-3 space-y-3">
-          <div className="flex flex-col gap-2 xl:flex-row xl:flex-wrap xl:items-center">
-            <label className="relative min-w-0 flex-1 xl:min-w-52">
+          <div className="koma-catalog-toolbar-main flex flex-col gap-2">
+            <label className="relative min-w-0 flex-1">
               <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
               <input
                 type="search"
@@ -894,7 +894,7 @@ export function CardapioProdutosTab({
               )}
             </label>
 
-            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 md:flex md:max-w-full md:flex-wrap xl:shrink-0">
+            <div className="koma-catalog-toolbar-tools grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 md:flex md:max-w-full md:flex-wrap">
               <button
                 type="button"
                 onClick={onCreateProduct}
@@ -1145,24 +1145,6 @@ export function CardapioProdutosTab({
                     </button>
                   );
                 })}
-                {statusCounts.zeroPrice > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setStatusFilter(statusFilter === 'SEM_PRECO' ? 'TODOS' : 'SEM_PRECO')}
-                    aria-pressed={statusFilter === 'SEM_PRECO'}
-                    className="koma-catalog-button koma-catalog-segment min-h-11 px-2.5 py-1.5 text-xs font-semibold"
-                    style={
-                      statusFilter === 'SEM_PRECO'
-                        ? {
-                            background: 'var(--koma-warning-bg)',
-                            color: 'var(--koma-warning-text)',
-                          }
-                        : { color: 'var(--koma-warning-text)' }
-                    }
-                  >
-                    Sem preço <span className="ml-0.5 opacity-80 tabular-nums">{statusCounts.zeroPrice}</span>
-                  </button>
-                )}
               </div>
             )}
           </div>
@@ -1483,7 +1465,7 @@ export function CardapioProdutosTab({
               className={
                 viewMode === 'list'
                   ? 'flex flex-col gap-2'
-                  : 'grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4'
+                  : 'koma-catalog-grid grid gap-3'
               }
             >
               {displayProducts.map((product) => {
@@ -1652,7 +1634,7 @@ export function CardapioProdutosTab({
                       isSelected && 'ring-2 ring-[color:var(--koma-focus-ring)]',
                     )}
                   >
-                    <div className="flex items-start gap-3">
+                    <div className="relative flex items-center gap-3">
                       {selectionMode && (
                         <input
                           type="checkbox"
@@ -1679,15 +1661,26 @@ export function CardapioProdutosTab({
                       </div>
                       <div className="min-w-0 flex-1 space-y-1">
                         <h3
+                          aria-label={product.nome}
                           className="line-clamp-2 break-words text-base font-bold leading-snug tracking-tight text-koma-foreground"
                           style={{ fontFamily: 'var(--koma-font-display)' }}
                         >
-                          {product.nome}
+                          {selectionMode ? product.nome : (
+                            <button
+                              type="button"
+                              aria-label={`Editar ${product.nome}`}
+                              onClick={() => onEditProduct(product)}
+                              className="koma-catalog-open text-left hover:underline underline-offset-2"
+                            >
+                              {product.nome}
+                            </button>
+                          )}
                         </h3>
                         {categoryFilter === 'TODAS' && categoryName && (
                           <p className="truncate text-xs text-koma-muted">{categoryName}</p>
                         )}
                       </div>
+                      {!selectionMode && <ChevronRight size={16} aria-hidden="true" className="ml-auto shrink-0 text-koma-secondary" />}
                     </div>
 
                     {product.descricao && (
@@ -1698,21 +1691,11 @@ export function CardapioProdutosTab({
 
                     {renderProductBadges(product)}
 
-                    <div className="mt-auto space-y-2.5 border-t border-koma-border pt-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        {renderInlinePrice(product)}
-                        {!selectionMode && renderAvailabilitySwitch(product)}
-                      </div>
-
+                    <div className="mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-koma-border pt-2">
+                      {renderInlinePrice(product)}
                       {!selectionMode && (
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onEditProduct(product)}
-                            className="koma-catalog-button koma-catalog-edit-action inline-flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border border-koma-border bg-koma-raised px-3 text-sm font-semibold text-koma-foreground transition-colors hover:bg-koma-panel"
-                          >
-                            Editar <ChevronRight size={15} aria-hidden="true" className="shrink-0 text-koma-secondary" />
-                          </button>
+                        <div className="ml-auto flex items-center gap-1">
+                          {renderAvailabilitySwitch(product)}
                           {renderProductActions(product)}
                         </div>
                       )}
@@ -1720,24 +1703,6 @@ export function CardapioProdutosTab({
                   </article>
                 );
               })}
-              {statusCounts.zeroPrice > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setStatusFilter(statusFilter === 'SEM_PRECO' ? 'TODOS' : 'SEM_PRECO')}
-                  aria-pressed={statusFilter === 'SEM_PRECO'}
-                  className="koma-catalog-button koma-catalog-segment min-h-11 px-2.5 py-1.5 text-xs font-semibold"
-                  style={
-                    statusFilter === 'SEM_PRECO'
-                      ? {
-                          background: 'var(--koma-warning-bg)',
-                          color: 'var(--koma-warning-text)',
-                        }
-                      : { color: 'var(--koma-warning-text)' }
-                  }
-                >
-                  Sem preço <span className="ml-0.5 opacity-80 tabular-nums">{statusCounts.zeroPrice}</span>
-                </button>
-              )}
             </div>
           </section>
         )}
