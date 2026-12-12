@@ -292,6 +292,18 @@ test('Cardápio mantém filtros e ações principais fáceis em qualquer largura
   for (const label of ['Produtos', 'Complementos', 'Promoções e vitrine', 'Preparo e impressão']) {
     await expect(menuNav.getByRole('button', { name: label, exact: true })).toBeInViewport({ ratio: 1 });
   }
+  await expect(menuNav.locator('button[data-navigation-id] svg')).toHaveCount(0);
+  const navGeometry = await menuNav.evaluate(nav => {
+    const buttons = Array.from(nav.querySelectorAll('button[data-navigation-id]'));
+    const first = buttons.at(0)!.getBoundingClientRect();
+    const last = buttons.at(-1)!.getBoundingClientRect();
+    return { leftInset: first.left - nav.getBoundingClientRect().left, sameRow: first.top === last.top, height: first.height };
+  });
+  if ((page.viewportSize()?.width ?? 0) < 768) {
+    expect(navGeometry.leftInset).toBeLessThanOrEqual(16);
+    expect(navGeometry.sameRow).toBe(true);
+    expect(navGeometry.height).toBeGreaterThanOrEqual(44);
+  }
   await expect(menuNav.getByRole('button', { name: 'Produtos', exact: true })).toHaveAttribute('aria-current', 'page');
   await menuNav.getByRole('button', { name: 'Complementos', exact: true }).click();
   await expect(menuNav.getByRole('button', { name: 'Complementos', exact: true })).toHaveAttribute('aria-current', 'page');

@@ -172,20 +172,19 @@
 }
 @media (max-width: 767px) {
   .cashier-shell .koma-menu-navigation .cashier-subnav__scroll {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: .125rem;
     overflow: visible;
   }
   .cashier-shell .koma-menu-navigation .cashier-subnav__button {
-    min-width: 0;
-    flex-direction: column;
-    gap: .1875rem;
-    padding-block: .25rem;
-    padding-inline: .125rem !important;
-    font-size: clamp(.65rem, 3vw, .6875rem);
+    flex: 0 0 auto;
+    min-height: 44px;
+    padding-inline: .4375rem !important;
+    font-size: .75rem;
     line-height: 1.15;
-    white-space: normal;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
   }
   .koma-menu-navigation :is(.cashier-subnav__arrow,.koma-menu-tab-full,.koma-menu-tab-count) { display: none; }
   .koma-menu-tab-short { display: inline; white-space: nowrap; }

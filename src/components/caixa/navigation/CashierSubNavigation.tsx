@@ -1,8 +1,12 @@
-import { MenuTabMark } from './menuTabMarks';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { SubscriptionEntitlements, SubscriptionPlanId } from '../../../config/subscriptionPlans';
 import { getCashierHorizontalItems, isCashierNavigationActive } from './cashierNavigation';
+
+const catalogShortLabels: Record<string, string> = {
+  cardapio_promocoes: 'Promoções',
+  cardapio_preparo: 'Preparo',
+};
 
 interface Props {
   activeTab: string;
@@ -102,7 +106,12 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
         {items.map(item => {
           const selected = isCashierNavigationActive(item.id, activeTab, activeSubTab);
           return <button key={item.id} type="button" id={`${activeTab}-subtab-${item.target.subTab}`} data-navigation-id={item.id} className={`cashier-subnav__button${selected ? ' is-active' : ''}`} aria-current={selected ? 'page' : undefined} aria-label={isCatalog ? item.label : undefined} onClick={() => onNavigate(item.id)}>
-            {isCatalog ? <MenuTabMark id={item.id} label={item.label} /> : item.label}
+            {isCatalog && catalogShortLabels[item.id] ? (
+              <>
+                <span className="koma-menu-tab-short">{catalogShortLabels[item.id]}</span>
+                <span className="koma-menu-tab-full">{item.label}</span>
+              </>
+            ) : item.label}
             {counts[item.id] !== undefined && <span className={isCatalog ? 'koma-menu-tab-count ml-2 opacity-70' : 'ml-2 opacity-70'}>{counts[item.id]}</span>}
           </button>;
         })}
