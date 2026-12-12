@@ -19,6 +19,7 @@ from app.database import SessionLocal
 from app.main import app
 from app.models import DirectPixFeeInvoice, Restaurante, SuperAdminAuditLog, Usuario
 from app.routes import saas_asaas_webhook
+from app.services.super_admin_rbac import ROLE_PERMISSIONS, get_current_admin_principal
 from app.saas_billing_models import SaaSBillingSetup, SaaSCommercialGrant, SaaSSubscription
 from app.services import saas_asaas_billing
 from app.services.direct_pix_billing_worker import sweep
@@ -365,6 +366,44 @@ def test_all_13_asaas_webhook_events_supported_via_http(db, monkeypatch):
     assert r.status_code == 200 and r.json()["reconciled"] is True
     db.refresh(sub_row)
     assert sub_row.provider_subscription_id is None
+
+
+
+def test_asaas_webhook_amount_divergence_reaches_incident_center_without_paying_invoice(db, monkeypatch):
+    backend = _MatrixAsaasBackend()
+    svc = backend.service()
+    monkeypatch.setattr(saas_asaas_webhook, "default_saas_asaas_service", svc)
+    monkeypatch.setattr(saas_asaas_billing, "default_saas_asaas_service", svc)
+    monkeypatch.setattr(saas_asaas_billing, "notify_ops_channels", lambda **_: None)
+    app.dependency_overrides[get_current_admin_principal] = lambda: {
+        "user": "qa-founder", "sa_role": "founder", "permissions": ROLE_PERMISSIONS["founder"]
+    }
+
+    due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
+    _seed_tenant(db, due_at=due)
+    charge = ensure_asaas_invoice_charge(
+        db, restaurant_id=TENANT_ID, payer_email="matrix@sintetico.test", now=due, asaas_service=svc,
+    )
+    payment = backend.payments[charge["paymentId"]]
+    payment.update(status="RECEIVED", value=float(payment["value"]) + 1)
+    event = {"id": "evt_matrix_incident", "event": "PAYMENT_RECEIVED", "payment": payment}
+
+    client = TestClient(app)
+    webhook = "/api/integrations/saas-billing/asaas/webhook"
+    headers = {"asaas-access-token": WEBHOOK_TOKEN}
+    response = client.post(webhook, headers=headers, json=event)
+    assert response.status_code == 200 and response.json()["reason"] == "amount_mismatch"
+    replay = client.post(webhook, headers=headers, json=event)
+    assert replay.status_code == 200 and replay.json()["duplicate"] is True
+    assert db.get(DirectPixFeeInvoice, charge["invoiceId"]).status == "open"
+    inbox = db.query(SaaSBillingWebhookEvent).filter_by(provider_event_id=event["id"]).one()
+    assert (inbox.restaurante_id, inbox.processing_status) == (TENANT_ID, "disputed")
+
+    central = client.get(f"/api/super-admin/incidents?source=asaas_saas&tenant_id={TENANT_ID}")
+    assert central.status_code == 200
+    assert [item["evidence"] for item in central.json()] == [
+        {"inbox_id": inbox.id, "processing_status": "disputed"}
+    ]
 
 
 def test_failure_modes_429_500_timeout_db_error_and_worker_restart_recovery(db, monkeypatch):

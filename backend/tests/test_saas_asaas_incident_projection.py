@@ -1,7 +1,7 @@
 """Synthetic Asaas SaaS inbox evidence, Central triage and read-only MCP."""
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import httpx
@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app import database, mcp_db_guard
+from app.central_control_models import SuperAdminIncidentState
 from app.contract_models import ContractEvidenceBase
 from app.database import Base
 from app.mcp_auth import READ_SCOPE
@@ -132,6 +133,38 @@ def test_central_ack_resolve_and_existing_mcp_360_use_same_asaas_projection(inci
         assert {"SUPERADMIN_INCIDENT_ACKNOWLEDGED", "SUPERADMIN_INCIDENT_RESOLVED"} <= actions
         r360 = get_restaurant_360(db, TENANT_A)
         assert event_id not in {item["id"] for item in r360["alerts"]}
+
+
+
+def test_resolved_asaas_incidents_cannot_displace_an_open_incident_at_the_limit(incident_db):
+    session, ids = incident_db
+    now = datetime.now(timezone.utc)
+    open_key = f"saas_asaas_webhook_{ids['failed']}"
+    with session() as db:
+        db.get(SaaSBillingWebhookEvent, ids["failed"]).received_at = now - timedelta(days=3)
+        # Persisted operational resolution keeps the financial event untouched.
+        for number in range(50):
+            inbox_id = str(uuid4())
+            key = f"saas_asaas_webhook_{inbox_id}"
+            db.add(SaaSBillingWebhookEvent(
+                id=inbox_id, restaurante_id=TENANT_A, provider="asaas",
+                provider_event_id=f"synthetic-closed-{number}", event_type="PAYMENT_RECEIVED",
+                processing_status="failed", received_at=now + timedelta(seconds=number),
+            ))
+            db.add(SuperAdminIncidentState(
+                restaurante_id=TENANT_A, incident_key=key, group_key=key, state="resolved",
+            ))
+        db.commit()
+
+    response = _client("founder").get(
+        f"/api/super-admin/incidents?source=asaas_saas&tenant_id={TENANT_A}"
+    )
+    assert response.status_code == 200
+    assert len(response.json()) == 50
+    assert {item["id"] for item in response.json() if item["state"] == "open"} == {open_key}
+    with session() as db:
+        alerts = get_restaurant_360(db, TENANT_A)["alerts"]
+    assert {item["id"] for item in alerts if item["source"] == "asaas_saas"} == {open_key}
 
 
 def test_existing_mcp_transport_returns_asaas_incident_only_to_authorized_tenant(incident_db, monkeypatch):
