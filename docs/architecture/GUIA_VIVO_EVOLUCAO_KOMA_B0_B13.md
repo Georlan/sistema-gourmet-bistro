@@ -432,6 +432,8 @@ O quadro preserva os achados anteriores às entregas B8. As três linhas de fina
 
 B2/B11 em `85d322c` sobre `71b84be`. No mix PG 17.9 com RTT simulado de 25 ms e pool 4+0, a etapa de 100 lojas passou de 89/180 para 180/180 HTTP 2xx, 98→0 timeouts do pool e 11→30 retiradas persistidas em 30 tentativas. A sonda de criação isolada caiu de 30 para 26 execuções no serviço e de 60 para 56 no POST. Persistem 8,12 s de fila p95 antes da sessão e piora de mediana nas três escalas menores. [Prova por escala, limites e regressões](../ux/tasklist-organizacao-uso.md#b11-onda-2-e-b2--12122026--qa-isolado). A amostra não certifica capacidade sustentada.
 
+B2 em `522db31` sobre #1826. Em QA local, o corte da resposta após o commit e a reconexão manual no PDV produziram uma única comanda #100 por execução em 360, 390 e 1366 px. O pedido permaneceu em preparo com R$ 35 a cobrar. O reenvio usa a chave existente na sessão. A [tasklist](../ux/tasklist-organizacao-uso.md) separa evidência com PG17 dos testes com respostas controladas.
+
 ### Ponto exato de retomada (Onda 2 do B11 — tarefas pendentes)
 1. **Redução profunda de SQLs em `OrderApplicationService.create_order` (`56 → <20` SQLs)** — pré-requisito de código para suportar >30 lojas em `RTT=25ms`.
 2. **Limpeza dos 4 `duplicate_index` (`WARN`) restantes no Supabase** (detectados ao vivo nos Performance Advisors de 24/11).

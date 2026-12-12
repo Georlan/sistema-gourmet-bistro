@@ -16,6 +16,15 @@ Este tracker é executável: cada item deve resultar em mudança concreta, teste
 - [ ] App do Garçom — onda 3: consumo → itens prontos → pagamento/fechamento, removendo estados ambíguos e ações redundantes.
 - [ ] Impressão — onda única: consolidar diagnóstico, configuração, teste e status da fila em uma sequência operacional curta.
 
+### B2 · PDV com resposta perdida · 12/12/2026
+
+Dono Astra 6.3, correção `522db31`. Base [#1826](https://github.com/Georlan/sistema-gourmet-bistro/pull/1826) em `b9f1e5f`. Bancada isolada, sem dispositivos ou serviços externos.
+
+- [x] **Antes** em 390 px, após perder a resposta 200 de uma venda já gravada, o carrinho voltava a oferecer “Lançar Pedido”. O reenvio idêntico já era idempotente. Faltava informar a incerteza. Na regressão Playwright, uma resposta 200 sem ID também chegava a ser tratada como sucesso.
+- [x] **Depois** em Chromium 360, 390 e 1366 px, Vite + FastAPI + PG17.9, uma base limpa por largura. Playwright aguardou o POST real, descartou a resposta, desligou a rede e reconectou. “Sem confirmação”, envio bloqueado sem conexão e “Tentar novamente” na volta. Nenhum envio automático. Após ação manual, dois POSTs idênticos devolveram o mesmo ID em cada execução. Um cartão #100 em Retiradas, em preparo, R$ 35 a cobrar. Uma comanda aberta, um lançamento, um item, um evento, um job lógico e R$ 0 pagos por execução.
+- [x] **Só com respostas controladas** em `e2e/cashier-pdv-product-card.spec.ts` também cobrimos 200 incompleto, clique duplo e edição após perda. Uma alteração exige confirmação de que o operador conferiu Pedidos antes de permitir nova chave. O botão de conferência não envia venda.
+- [ ] A proteção do carrinho vale na sessão montada. Após recarregar ou encerrar o app, consultar Pedidos antes de começar outra venda. Sem fila offline. Próximo ensaio em pico sustentado com pedidos de vários itens.
+
 ### B11 Onda 2 e B2 · 12/12/2026 · QA isolado
 
 Dono Astra 6.3, base `71b84be`, correção `85d322c`. Um par por escala, PG 17.9 descartável migrado, `worker_test` membro de `koma_app` sem bypass, Uvicorn com um worker. Mesmo script `backend/scripts/benchmark_b11_scale_1_10_100.py --sim-rtt-ms 25 --extra-stages`, pool 4 + 0, timeout 15 s. Ordem histórica 1, 10, 100, 25, 50. Sem agente físico. O mix tem seis operações, apenas uma em cada seis é venda direta de retirada. Escala indica lojas do mix, não vendas simultâneas em todas as lojas.
