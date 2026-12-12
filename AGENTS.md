@@ -27,6 +27,15 @@
 
 Antes de projetar ou alterar interfaces, consulte `docs/design-system/DESIGN_SYSTEM.md` e os documentos especializados referenciados; preserve contratos, exceções de contexto e distinção entre direção e padrão validado.
 
+
+### Carregamento de telas — critério de aceite obrigatório
+
+- Em toda tela nova ou alterada, mantenha a estrutura estável desde o primeiro quadro (título, navegação e espaço reservado para o conteúdo). Na primeira abertura sem cache, use um estado de carregamento coordenado para a área principal. Mostre os dados essenciais e seus controles juntos, sem montar cartões, linhas e botões um a um conforme cada resposta chega.
+- Busque em paralelo os dados independentes. Só espere pelo que é necessário para usar a área principal com segurança (por exemplo, permissões e estado do turno). Não bloqueie o trabalho por causa de imagens, histórico ou detalhes secundários: eles podem chegar depois, em espaço reservado, sem deslocar o conteúdo nem mudar um controle de lugar. Não use um spinner geral para esconder uma sequência de chamadas que pode ser evitada.
+- Em atualizações, preserve conteúdo útil, filtros, foco e rolagem da mesma conta quando seguro, sinalizando dados antigos quando necessário. Não deixe ações habilitadas com estado desatualizado ou ainda não confirmado. Separe carregamento, vazio e falha; falha crítica deve oferecer nova tentativa, sem deixar a tela em carregamento infinito.
+- Para aceitar mudanças no carregamento, valide no navegador em celular (390 px) e desktop (1366 px) com cache frio, rede lenta, respostas em ordens diferentes e falha com nova tentativa. Cubra com regressão focal o bloco principal aparecer junto, não haver salto nos controles, pedidos de rede independentes não virarem uma fila e botões críticos não habilitarem cedo. No PR, registre evidência visual e tempo até a primeira ação útil, sem tratar só build verde como prova.
+
+
 ## Abrir somente o contexto da tarefa
 
 | Tarefa | Abrir primeiro | Fonte de verdade / contrato |
