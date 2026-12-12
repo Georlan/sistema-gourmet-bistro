@@ -345,6 +345,52 @@ async function openFulfillmentWorkspace(page: Page, name: 'retiradas' | 'entrega
   await page.getByRole('option').filter({ hasText: new RegExp(name, 'i') }).first().click();
 }
 
+test('redimensionar Pedidos mantém uma única barra e a fila selecionada', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop-1366', 'Redimensionamento contínuo no desktop');
+  await seedCashierSession(page, 'pedidos');
+  await mockFulfillmentBackend(page);
+  await page.setViewportSize({ width: 1920, height: 900 });
+  await page.goto('/?view=caixa');
+  const toolbar = page.locator('.orders-toolbar');
+  const filters = toolbar.getByRole('group', { name: 'Filtrar pedidos por atendimento' });
+  const tabs = toolbar.getByRole('tablist', { name: 'Filas de atendimento' });
+  await filters.getByRole('button', { name: /^Entregas/ }).click();
+  for (const [width, font] of [
+    [1185, 'padrao'], [1024, 'padrao'], [769, 'padrao'], [768, 'padrao'],
+    [430, 'grande'], [390, 'gigante'], [360, 'padrao'], [320, 'gigante'],
+    [1366, 'gigante'], [1920, 'padrao'],
+  ] as const) {
+    await page.evaluate(size => {
+      localStorage.setItem('koma_font_size', size);
+      window.dispatchEvent(new Event('koma_font_size_changed'));
+    }, font);
+    await expect(page.locator('html')).toHaveAttribute('data-koma-text-size', font);
+    await page.setViewportSize({ width, height: 900 });
+    await expect(toolbar.locator('.orders-lane-filters:visible')).toHaveCount(1);
+    if (width >= 1024) {
+      await expect.poll(() => toolbar.evaluate(bar => {
+        const controls = bar.querySelectorAll<HTMLElement>('.orders-lane-filters, .orders-search, .orders-toolbar__actions');
+        const centers = Array.from(controls).filter(el => el.offsetWidth).map(el => {
+          const rect = el.getBoundingClientRect();
+          return rect.top + rect.height / 2;
+        });
+        return centers.length === 3 && Math.max(...centers) - Math.min(...centers) < 2;
+      })).toBe(true);
+    }
+    await expect.poll(() => toolbar.locator('.orders-filter-button:visible').evaluateAll(buttons =>
+      buttons.every(button => button.scrollWidth <= button.clientWidth + 1))).toBe(true);
+    await expect(page.locator('.orders-column:visible')).toHaveCount(1);
+    await expect(page.locator('.orders-column--delivery')).toBeVisible();
+    if (await tabs.isVisible()) {
+      await expect(tabs.getByRole('tab', { selected: true })).toHaveAccessibleName(/^Entregas/);
+    } else {
+      await expect(filters.getByRole('button', { pressed: true })).toHaveAccessibleName(/^Entregas/);
+    }
+  }
+  await filters.getByRole('button', { name: 'Todos' }).click();
+  await expect(page.locator('.orders-column:visible')).toHaveCount(3);
+});
+
 test('filtros atuam dentro de Pedidos e preservam a busca', async ({ page }) => {
   await seedCashierSession(page, 'pedidos');
   await mockFulfillmentBackend(page);
