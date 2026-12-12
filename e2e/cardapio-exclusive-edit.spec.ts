@@ -435,3 +435,61 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   await more.click();
   await expect(toolbar.getByRole('button', { name: 'Selecionar produtos', exact: true })).toBeHidden();
 });
+
+test('cadastro direciona a correção para o campo e preserva o rascunho nas cinco abas', async ({page}, info) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab','cardapio');
+    sessionStorage.setItem('koma_active_subtab','produtos');
+  });
+  await page.route('**/produtos/catalogo', route => route.fulfill({json:{categorias:[{id:'lanches',nome:'Lanches'}],produtos:[]}}));
+  let writes = 0;
+  page.on('request', request => {
+    if (['PUT','POST','PATCH','DELETE'].includes(request.method()) && /\/produtos(?:[/?]|$)/.test(request.url())) writes++;
+  });
+  await page.goto('/?view=caixa');
+  await page.getByRole('button', {name:'Novo produto',exact:true}).click();
+  const editor = page.getByRole('dialog', {name:'Novo produto'});
+  const tab = (name: string) => editor.getByRole('tab', {name,exact:true});
+  const save = editor.getByRole('button', {name:'Criar produto',exact:true});
+  const name = editor.getByLabel('Nome do produto');
+  await tab('Fotos').click();
+  await save.click();
+  await expect(editor.getByRole('alert')).toHaveText('Digite o nome do produto.');
+  await expect(tab('Produto')).toHaveAttribute('aria-selected','true');
+  await expect(name).toBeFocused();
+  await expect(name).toHaveAttribute('aria-invalid','true');
+  await name.fill('Sanduíche da casa');
+  const price = editor.getByLabel('Preço de venda');
+  await price.fill('2000');
+  await tab('Venda').click();
+  const promo = editor.getByLabel('Preço promocional (Por R$)');
+  await promo.fill('2500');
+  await tab('Fotos').click();
+  await save.click();
+  await expect(tab('Venda')).toHaveAttribute('aria-selected','true');
+  await expect(promo).toBeFocused();
+  await expect(promo).toHaveAttribute('aria-invalid','true');
+  await editor.getByRole('button', {name:'Remover desconto'}).click();
+  await tab('Variações').click();
+  await editor.getByRole('switch', {name:'Este produto tem sabores ou tamanhos?'}).check();
+  await save.click();
+  const variant = editor.getByRole('textbox', {name:'Nome da opção 1'});
+  await expect(variant).toBeFocused();
+  await expect(editor.getByRole('alert')).toHaveText('Dê um nome a esta variação.');
+  await variant.fill('Frango');
+  await editor.locator('#variant-price-0').fill('2000');
+  for (const section of ['Produto','Venda','Variações','Adicionais','Fotos']) {
+    await tab(section).click();
+    await expect(editor.getByRole('tabpanel', {name:section,exact:true})).toBeVisible();
+    if (process.env.KOMA_CATALOG_EVIDENCE === '1') {
+      await page.screenshot({path:info.outputPath(`Cadastro-${section}-${info.project.name}.png`),animations:'disabled'});
+    }
+  }
+  await tab('Produto').click();
+  await expect(name).toHaveValue('Sanduíche da casa');
+  await tab('Variações').click();
+  await expect(variant).toHaveValue('Frango');
+  expect(writes).toBe(0);
+});

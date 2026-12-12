@@ -119,3 +119,41 @@
   outline: 2px solid var(--koma-focus-ring);
   outline-offset: 2px;
 }
+
+.koma-product-section {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .125rem 0 .625rem;
+  border-bottom: 1px solid var(--koma-border-default);
+}
+
+.koma-product-section__mark {
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: none;
+  place-items: center;
+  color: var(--koma-success-text);
+  background: var(--koma-success-bg);
+  border: 1px solid var(--koma-success-border);
+  border-radius: 10px 10px 13px 4px;
+}
+
+.koma-product-section h4 {
+  color: var(--koma-text-primary);
+  font: 700 1rem/1.25 var(--koma-font-display);
+}
+
+.koma-product-section p {
+  color: var(--koma-text-secondary);
+  font-size: .75rem;
+  line-height: 1.35;
+  margin-top: .1875rem;
+}
+
+.koma-product-editor-error {
+  color: var(--koma-danger-text);
+  background: var(--koma-danger-bg);
+  border: 1px solid var(--koma-danger-border);
+}
