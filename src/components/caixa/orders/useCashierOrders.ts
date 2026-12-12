@@ -494,7 +494,9 @@ export function useCashierOrders({
     }
   };
 
-  const readDeliveryOrders = async () => {
+  const digitalHintRef = useRef(0);
+  const readDeliveryOrders = async (trailing: boolean) => {
+    const hintAtStart = digitalHintRef.current;
     const requestId = ++deliveryOrdersRequestRef.current;
     setDeliveryOrdersLoadState((current) => current === 'loaded' ? current : 'loading');
     try {
@@ -509,8 +511,12 @@ export function useCashierOrders({
           }
           return;
         }
-        const pendingData = data.filter(isPendingDeliveryComanda);
+        // Local writes and disconnects always fence old reads. Remote hints
+        // can suppress the leading read only: serialized trailing snapshots
+        // must progress even if every request spans another notification.
         if (requestId !== deliveryOrdersRequestRef.current) return;
+        if (!trailing && hintAtStart !== digitalHintRef.current) return;
+        const pendingData = data.filter(isPendingDeliveryComanda);
         const mapped = data
           .map(mapComandaToDeliveryView)
           .filter((order: DeliveryOrderView | null): order is DeliveryOrderView => order !== null)
@@ -554,7 +560,7 @@ export function useCashierOrders({
   const deliveryReadRef = useRef(readDeliveryOrders);
   deliveryReadRef.current = readDeliveryOrders;
   const deliveryRefreshRef = useRef<ReturnType<typeof createCoalescedRefresh> | null>(null);
-  if (!deliveryRefreshRef.current) deliveryRefreshRef.current = createCoalescedRefresh(() => deliveryReadRef.current());
+  if (!deliveryRefreshRef.current) deliveryRefreshRef.current = createCoalescedRefresh(trailing => deliveryReadRef.current(trailing));
   const fetchDeliveryOrders = deliveryRefreshRef.current;
 
   const handleAssociateTableToOrder = async (order: any) => {
@@ -630,9 +636,7 @@ export function useCashierOrders({
   useEffect(() => {
     const handleDeliveryUpdate = (event: Event) => {
       if (!orderUpdateAffects(event, 'digital')) return;
-      // A hint supersedes the snapshot already in flight. The coalescer will
-      // run its trailing read, without briefly publishing the obsolete one.
-      ++deliveryOrdersRequestRef.current;
+      ++digitalHintRef.current;
       void fetchDeliveryOrders();
     };
     const handleTeamUpdate = () => {

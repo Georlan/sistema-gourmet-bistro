@@ -195,8 +195,8 @@ const orderFilterIcons = { salon: 'mesa', digital: 'retirada', delivery: 'entreg
 function OrderFilterContent({ lane, label, count }: { lane: keyof typeof orderFilterIcons; label: string; count?: number }) {
   return <>
     <span className="orders-filter-mark" aria-hidden="true">
-      <svg width="18" height="18" focusable="false">
-        <use href={`/brand/cashier/queue-marks.svg?v=2#${orderFilterIcons[lane]}`} />
+      <svg width="20" height="20" focusable="false">
+        <use href={`/brand/cashier/queue-marks.svg?v=3#${orderFilterIcons[lane]}`} />
       </svg>
     </span>
     <span>{label}</span>
@@ -375,6 +375,10 @@ export function CaixaOrdersWorkspaceView({
   const effectiveMobileOrdersStage = ordersStages.some(stage => stage.id === mobileOrdersStage)
     ? mobileOrdersStage : ordersStages[0]?.id;
   const desktopFilter = channelLanes.find(lane => lane.id === filter);
+  const selectLane = (id: OrdersStage) => {
+    setMobileOrdersStage(id);
+    if (desktopFilter) onFilterChange?.(id);
+  };
   const ordersColumnCounts = (desktopFilter ? [desktopFilter] : channelLanes).map(lane => lane.count);
   const activeOrdersColumns = ordersColumnCounts.filter(count => count > 0).length;
   const ordersColumnWeight = activeOrdersColumns === 1 ? 1.7 : activeOrdersColumns === 2 ? 1.25 : 1;
@@ -964,7 +968,10 @@ export function CaixaOrdersWorkspaceView({
           </button>
           {ordersStages.map(stage => (
             <button key={stage.id} type="button" className="orders-filter-button" aria-pressed={desktopFilter?.id === stage.id}
-              onClick={() => onFilterChange?.(desktopFilter?.id === stage.id ? null : stage.id)}>
+              onClick={() => {
+                setMobileOrdersStage(stage.id);
+                onFilterChange?.(desktopFilter?.id === stage.id ? null : stage.id);
+              }}>
               <OrderFilterContent lane={stage.id} label={stage.label} count={stage.count} />
             </button>
           ))}
@@ -978,7 +985,7 @@ export function CaixaOrdersWorkspaceView({
               aria-label={`${stage.label} ${stage.count}`}
               aria-selected={effectiveMobileOrdersStage === stage.id}
               tabIndex={effectiveMobileOrdersStage === stage.id ? 0 : -1}
-              onClick={() => setMobileOrdersStage(stage.id)}
+              onClick={() => selectLane(stage.id)}
               onKeyDown={(event) => {
                 let next: number;
                 switch (event.key) {
@@ -989,12 +996,12 @@ export function CaixaOrdersWorkspaceView({
                   default: return;
                 }
                 event.preventDefault();
-                setMobileOrdersStage(ordersStages[next].id);
+                selectLane(ordersStages[next].id);
                 event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
               }}
               className="orders-mobile-stages__button orders-filter-button"
             >
-              <span className="orders-mobile-filter-icon" aria-hidden="true"><svg width="20" height="20"><use href={`/brand/cashier/queue-marks.svg?v=2#${orderFilterIcons[stage.id]}`} /></svg></span>
+              <span className="orders-mobile-filter-icon" aria-hidden="true"><svg width="20" height="20"><use href={`/brand/cashier/queue-marks.svg?v=3#${orderFilterIcons[stage.id]}`} /></svg></span>
               <span className="orders-mobile-filter-label" aria-hidden="true">{stage.label}</span>
               <strong aria-hidden="true">{stage.count}</strong>
             </button>

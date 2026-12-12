@@ -161,3 +161,77 @@ test('sem rede mantém o pedido visível e bloqueia avanço até a reconciliaç�
   await expect(page.locator('.orders-card--digital')).toHaveCount(1);
   expect(reads).toBe(1);
 });
+
+test('avisos contínuos não impedem a leitura seguinte de atualizar a fila', async ({ page }) => {
+  await setup(page);
+  const held = [barrier(), barrier(), barrier()];
+  let inBurst = false;
+  let reads = 0;
+  await page.route('**/comandas/delivery/ativos', async route => {
+    const index = inBurst ? reads++ : -1;
+    if (held[index]) await held[index].wait;
+    await route.fulfill({ json: [{
+      id: 'retirada-rajada', numero_pedido: 97, tipo: 'Retirada', identificador: 'Retirada QA',
+      delivery_status: index < 1 ? 'aceito' : 'pronto', fechada: false, valor_pago: 0, criado_em: new Date().toISOString(),
+      itens: [{ id: 'item-qa', produto: { nome: 'Prato' }, preco_unit: 12, pago: false, status: 'preparando' }],
+    }] });
+  });
+  await page.goto('/?view=caixa');
+  const card = page.locator('.orders-column--digital .orders-card__state');
+  await expect(card).toHaveAttribute('data-state', 'aceito');
+  inBurst = true;
+  const hint = () => page.evaluate(() => window.dispatchEvent(new CustomEvent('koma_orders_updated', {
+    detail: { resources: ['digital'] },
+  })));
+  try {
+    await hint();
+    for (let index = 0; index < 2; index++) {
+      await expect.poll(() => reads).toBe(index + 1);
+      await hint();
+      held[index].release();
+    }
+    await expect.poll(() => reads).toBe(3);
+    await expect(card).toHaveAttribute('data-state', 'pronto', { timeout: 1500 });
+    await expect(card).toHaveCount(1);
+  } finally {
+    held.forEach(gate => gate.release());
+  }
+});
+
+test('rajada no bootstrap libera a fila e repassa o último aviso ao Caixa', async ({ page }) => {
+  await setup(page);
+  const held = [barrier(), barrier(), barrier()];
+  let reads = 0;
+  // The development build can abort the first StrictMode effect. Start the
+  // burst on the latest pending request, without assuming a request count.
+  let phase = 0;
+  await page.route('**/comandas/delivery/ativos', async route => {
+    const index = phase;
+    reads++;
+    await held[index].wait;
+    await route.fulfill({ json: [{
+      id: 'inicial-qa', numero_pedido: 91, tipo: 'Retirada', identificador: 'Retirada QA',
+      delivery_status: index === 2 ? 'pronto' : 'aceito', fechada: false, valor_pago: 0, criado_em: new Date().toISOString(),
+      itens: [{ id: 'item-qa', produto: { nome: 'Prato' }, preco_unit: 12, pago: false, status: 'preparando' }],
+    }] });
+  });
+  await page.goto('/?view=caixa');
+  await expect.poll(() => reads).toBeGreaterThan(0);
+  const card = page.locator('.orders-column--digital .orders-card__state');
+  try {
+    for (const index of [0, 1]) {
+      const before = reads;
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('koma_orders_updated', {
+        detail: { resources: ['digital'] },
+      })));
+      phase++;
+      held[index].release();
+      await expect.poll(() => reads).toBeGreaterThan(before);
+    }
+    await expect(card).toHaveAttribute('data-state', 'aceito', { timeout: 2500 });
+    held[2].release();
+    await expect(card).toHaveAttribute('data-state', 'pronto');
+  } finally {
+    held.forEach(gate => gate.release());
+  }
+});
