@@ -233,9 +233,9 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
 
   // This endpoint describes sales restrictions. It does not grant contract
   // permissions: those come from pendingContractOffer.canAccept.
-  const loadPolicy = useCallback(async (retry = false) => {
-    if (!token || (retry && policyAbortRef.current)) return;
-    policyAbortRef.current?.abort();
+  const loadPolicy = useCallback(async () => {
+    // Polls can be faster than this endpoint. Only session cleanup cancels it.
+    if (!token || policyAbortRef.current) return;
     const controller = new AbortController();
     policyAbortRef.current = controller;
     setPolicyLoading(true);
@@ -569,6 +569,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   const pixPeriodLabel = isAnnualPix ? 'anuidade' : 'mensalidade';
   const isCanceled = subscription?.status === 'canceled';
   const isRestricted = Boolean(accessPolicy?.delinquency?.restricted);
+  const reviewing = offerOpen && pendingOffer?.required && pendingOffer.canAccept;
   const currentInv = subscription?.currentInvoice;
   const hostedUrl = charge?.hostedInvoiceUrl || charge?.ticketUrl || currentInv?.hostedInvoiceUrl;
   const primaryAction = resolveSubscriptionPrimaryAction(subscription, charge, isRestricted);
@@ -637,19 +638,25 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         </div>
       )}
 
-      {subscription && !policyUnavailable && !accessPolicy && policyLoading && (
-        <p data-testid="subscription-policy-loading" role="status" className="text-xs text-koma-muted">
-          Consultando restrições de venda…
-        </p>
-      )}
-      {policyUnavailable && (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-koma-border bg-koma-page p-3 text-xs text-koma-muted">
-          <span>Política de restrição de vendas indisponível no momento. {accessPolicy ? 'Exibindo a última consulta.' : 'A liberação ainda não foi confirmada.'}</span>
-          <button type="button" disabled={policyLoading} onClick={() => void loadPolicy(true)}
-            aria-label="Tentar consultar a política novamente"
-            className="min-h-11 rounded-xl border border-koma-border bg-koma-raised px-3 font-semibold text-koma-foreground disabled:opacity-50">
-            {policyLoading ? 'Consultando…' : 'Tentar novamente'}
-          </button>
+      {(reviewing || policyUnavailable || (subscription && !accessPolicy && policyLoading)) && (
+        <div role="status" className="flex min-h-11 items-center justify-between gap-2 text-xs text-koma-muted">
+          {policyUnavailable ? (
+            <>
+              <span>
+                <span className="sr-only">Política de restrição de vendas indisponível no momento. </span>
+                {accessPolicy ? 'Exibindo a última consulta de restrições.' : 'Não foi possível verificar restrições.'}
+              </span>
+              <button type="button" disabled={policyLoading} onClick={() => void loadPolicy()}
+                aria-label="Tentar consultar a política novamente"
+                className="min-h-11 shrink-0 rounded-xl border border-koma-border bg-koma-raised px-3 font-semibold text-koma-foreground disabled:opacity-50">
+                {policyLoading ? 'Consultando…' : 'Tentar novamente'}
+              </button>
+            </>
+          ) : !accessPolicy ? (
+            <span data-testid="subscription-policy-loading">Consultando restrições de venda…</span>
+          ) : (
+            <span>{isRestricted ? 'Há restrições para novas vendas.' : 'Sem bloqueio de vendas por atraso.'}</span>
+          )}
         </div>
       )}
 

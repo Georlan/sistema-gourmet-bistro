@@ -7,7 +7,13 @@ function barrier() {
   return { release, wait };
 }
 
-async function openContract(page: Page, options: { slow?: 'policy' | 'offer'; fail?: boolean; offerFailed?: boolean; blocked?: boolean }) {
+async function openContract(page: Page, options: {
+  slow?: 'policy' | 'offer';
+  fail?: boolean;
+  offerFailed?: boolean;
+  blocked?: boolean;
+  polling?: boolean;
+}) {
   const gate = barrier();
   const reads = { policy: 0, offer: 0, writes: 0 };
   await mockCashierBackend(page);
@@ -22,7 +28,7 @@ async function openContract(page: Page, options: { slow?: 'policy' | 'offer'; fa
     if (options.offerFailed) return route.fulfill({ status: 503, json: {} });
     if (options.slow === 'offer') await gate.wait;
     await route.fulfill({ json: {
-      subscription: null,
+      subscription: options.polling ? { status: 'active', paymentState: 'pending' } : null,
       pendingContractOffer: {
         required: true, plan: 'pocket', planLabel: 'KÔMA Pocket', billingCycle: 'mensal',
         canAccept: !options.blocked, trialDays: 7, blockedReason: 'Somente o proprietário pode aceitar.',
@@ -79,12 +85,15 @@ test('falha isolada da política permite nova tentativa sem perder o preenchimen
   await name.fill('Restaurante Sintético');
   const retry = page.getByRole('button', { name: 'Tentar consultar a política novamente' });
   await expect(retry).toBeVisible();
+  const panelHeight = () => page.getByTestId('subscription-control-panel').evaluate(el => el.offsetHeight);
+  const beforeHeight = await panelHeight();
   const before = { ...reads };
   scenario.fail = false;
   await retry.evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });
   await expect(retry).toHaveCount(0);
   await expect(page.getByTestId('subscription-policy-loading')).toHaveCount(0);
   await expect(name).toHaveValue('Restaurante Sintético');
+  expect(Math.abs(await panelHeight() - beforeHeight)).toBeLessThan(2);
   expect(reads).toEqual({ ...before, policy: before.policy + 1, writes: 0 });
 });
 
@@ -98,5 +107,21 @@ test('falha da oferta não exibe dados presumidos e permite recuperar a revisão
   await failure.getByRole('button', { name: 'Tentar novamente' }).click();
   await expect(card.locator('details')).toHaveCount(4);
   await expect(card.locator('button[type=submit]')).toBeDisabled();
+  expect(reads.writes).toBe(0);
+});
+
+test('a atualização de 8 s preserva a consulta de restrições ainda em andamento', async ({ page }) => {
+  await page.clock.install();
+  const { gate, card, reads } = await openContract(page, { slow: 'policy', polling: true });
+  await expect(card.locator('details')).toHaveCount(4);
+  await expect(page.getByTestId('subscription-policy-loading')).toBeVisible();
+  const before = { ...reads };
+  const refresh = page.waitForResponse('**/api/subscription');
+  await page.clock.fastForward(8100);
+  await (await refresh).finished();
+  gate.release();
+  await expect(page.getByText('Sem bloqueio de vendas por atraso.')).toBeVisible();
+  expect(reads.offer).toBeGreaterThan(before.offer);
+  expect(reads.policy).toBe(before.policy);
   expect(reads.writes).toBe(0);
 });

@@ -48,6 +48,7 @@ export function SubscriptionLoading({ review = contractReviewRequested() }: { re
         </div>
         {review && <ContractFormLoading />}
       </div>
+      {review && <div aria-hidden="true" className="mt-4 min-h-11" />}
     </section>
   );
 }
