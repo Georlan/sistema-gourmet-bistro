@@ -26,7 +26,8 @@ test('product media editing now uses one stored photo through the existing produ
   assert.match(productsSource, /onClick=\{\(\) => onEditProduct\(product\)\}/);
 
   assert.match(catalogSource, /type="file"/);
-  assert.match(catalogSource, /Use uma única foto/);
+  assert.match(catalogSource, /\['fotos', 'Fotos'\]/);
+  assert.equal((catalogSource.match(/type="file"/g) ?? []).length, 1);
   assert.match(catalogSource, /imagens_galeria: \[\]/);
   assert.match(catalogSource, /\/api\/cardapio-digital\/assets\/product\//);
   assert.doesNotMatch(catalogSource, /Foto principal: https:\/\//);
@@ -41,7 +42,8 @@ test('existing catalog controls remain available alongside the condensed media f
     'Novo produto',
     'Pausar venda',
     'Voltar a vender',
-    'sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4',
+    'koma-catalog-grid',
+    'koma-catalog-toolbar-tools',
   ]) {
     assert.ok(productsSource.includes(expected), `missing existing product control: ${expected}`);
   }

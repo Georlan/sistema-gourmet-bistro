@@ -1,10 +1,11 @@
+import { ProductEditorSectionHeader } from './ProductEditorSectionHeader';
 import { useActionDialog } from '../../shared/useActionDialog';
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 
 import { MAX_IMAGE_UPLOAD_SOURCE_BYTES, prepareImageUpload } from '../../../utils/imageUpload';
 import { buildMultipartUploadHeaders } from '../../../utils/multipartUpload';
-import { CheckCircle2, Image as ImageIcon, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, Image as ImageIcon, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CatalogCategory } from '../../../catalog/catalog';
 import { Product, CardapioMenu } from '../../../types';
 import {
@@ -117,10 +118,53 @@ export default function CashierCatalog({
   const [creatingType, setCreatingType] = useState(false);
   const [showProductModal, setShowProductModal] = useState(false);
   // One editor and one draft: tabs only organize the existing fields.
-  const [productEditorTab, setProductEditorTab] = useState<'produto' | 'variacoes' | 'adicionais' | 'mais'>('produto');
+  const productEditorSections = [
+    ['produto', 'Produto'],
+    ['venda', 'Venda'],
+    ['variacoes', 'Variações'],
+    ['adicionais', 'Adicionais'],
+    ['fotos', 'Fotos'],
+  ] as const;
+  const editorSectionId = useId();
+  const [productEditorTab, setProductEditorTab] = useState<(typeof productEditorSections)[number][0]>('produto');
+  const sectionProps = (section: typeof productEditorTab) => ({
+    hidden: isMarmitaria ? section === 'variacoes' || section === 'adicionais' : productEditorTab !== section,
+    id: `${editorSectionId}-panel-${section}`,
+    role: isMarmitaria ? undefined : 'tabpanel',
+    'aria-labelledby': isMarmitaria ? undefined : `${editorSectionId}-tab-${section}`,
+  });
+  const [editorIssue, setEditorIssue] = useState<{ section: typeof productEditorTab; field: string; message: string } | null>(null);
   useEffect(() => {
-    if (showProductModal) setProductEditorTab('produto');
+    if (showProductModal) {
+      setProductEditorTab('produto');
+      setEditorIssue(null);
+    }
   }, [showProductModal]);
+  useEffect(() => {
+    if (!editorIssue) return;
+    document.getElementById(editorIssue.field)?.focus();
+  }, [editorIssue]);
+  const flagField = (section: typeof productEditorTab, field: string, message: string) => {
+    setProductEditorTab(section);
+    setEditorIssue({ section, field, message });
+  };
+  const issueProps = (id: string) => ({
+    'aria-invalid': editorIssue?.field === id || undefined,
+    'aria-describedby': editorIssue?.field === id ? `${editorSectionId}-issue` : undefined,
+  });
+  const renderSectionIntro = (section: typeof productEditorTab) => (
+    <>
+      {!isMarmitaria && <ProductEditorSectionHeader section={section} hintOverride={hasVariants
+        ? section === 'produto' ? 'Cada opção tem seu preço em Variações.'
+          : section === 'venda' ? 'A disponibilidade de cada opção fica em Variações.' : undefined
+        : undefined} />}
+      {editorIssue?.section === section && (
+        <p id={`${editorSectionId}-issue`} role="alert" className="koma-product-editor-error rounded-xl px-3 py-2 text-sm">
+          {editorIssue.message}
+        </p>
+      )}
+    </>
+  );
 
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [showQuickImportModal, setShowQuickImportModal] = useState(false);
@@ -594,10 +638,10 @@ export default function CashierCatalog({
             ]}
           />
           {cardapios && cardapios.length > 0 && (
-            <div className="rounded-2xl border border-koma-border bg-koma-card p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
-                <span className="text-xs font-bold text-koma-secondary uppercase tracking-wider shrink-0 mr-1">
-                  Cardápios:
+            <div className="rounded-2xl border border-koma-border bg-koma-card p-2.5 sm:p-4 flex min-w-0 flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
+              <div className="flex min-w-0 items-center gap-2 overflow-x-auto pb-0.5 sm:pb-0" role="group" aria-label="Cardápio em edição">
+                <span className="shrink-0 pr-1 text-xs font-semibold text-koma-secondary">
+                  Cardápios
                 </span>
                 {cardapios.map((menu) => {
                   const isSelected = menu.id === selectedCardapioId;
@@ -608,7 +652,8 @@ export default function CashierCatalog({
                       key={menu.id}
                       type="button"
                       onClick={() => setSelectedCardapioId(menu.id)}
-                      className={`relative flex min-h-11 items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all border cursor-pointer ${
+                      aria-pressed={isSelected}
+                      className={`relative flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap px-2.5 py-2 rounded-xl sm:px-3.5 text-xs font-semibold transition-all border cursor-pointer ${
                         isSelected
                           ? 'border-transparent font-bold'
                           : 'bg-koma-panel border-koma-border text-koma-secondary hover:text-koma-foreground hover:bg-koma-raised'
@@ -623,44 +668,25 @@ export default function CashierCatalog({
                       }
                     >
                       <span>{menu.nome}</span>
-                      <span className="text-xs px-1.5 py-0.5 rounded-full bg-koma-panel/80 text-koma-muted tabular-nums">
+                      <span className="text-xs font-medium tabular-nums opacity-80">
                         {itemCount}
                       </span>
                       {isPublished && (
-                        <span
-                          className="flex h-2 w-2 rounded-full"
-                          style={{ background: 'var(--koma-success-text)' }}
-                          title="Cardápio ativo no momento"
-                        />
+                        <span className="border-l border-current/25 pl-2 text-[11px] font-semibold">Publicado</span>
                       )}
                     </button>
                   );
                 })}
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                {activeSelectedMenu && activeMenuIds.length > 0 && (!isSelectedMenuPublished || activeMenuIds.length > 1) && (
-                  <button type="button" disabled={isPublishingMenu} onClick={() => toggleAdditionalMenu(activeSelectedMenu.id)} className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised">
-                    {isSelectedMenuPublished ? `Retirar ${activeSelectedMenu.nome} dos ativos` : `Ativar ${activeSelectedMenu.nome} junto`}
-                  </button>
-                )}
-                {activeSelectedMenu && (
-                  isSelectedMenuPublished ? (
-                    <div
-                      className="inline-flex min-h-11 items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold"
-                      style={{
-                        background: 'var(--koma-success-bg)',
-                        borderColor: 'var(--koma-success-border)',
-                        color: 'var(--koma-success-text)',
-                      }}
-                    >
-                      <span
-                        className="h-2 w-2 rounded-full"
-                        style={{ background: 'var(--koma-success-text)' }}
-                      />
-                      <span>{activeSelectedMenu.nome} está ativo</span>
-                    </div>
-                  ) : (
+              {activeSelectedMenu && (!isSelectedMenuPublished || activeMenuIds.length > 1) && (
+                <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
+                  {activeMenuIds.length > 0 && (
+                    <button type="button" disabled={isPublishingMenu} onClick={() => toggleAdditionalMenu(activeSelectedMenu.id)} className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised">
+                      {isSelectedMenuPublished ? `Retirar ${activeSelectedMenu.nome} dos ativos` : `Ativar ${activeSelectedMenu.nome} junto`}
+                    </button>
+                  )}
+                  {!isSelectedMenuPublished && (
                     <button
                       type="button"
                       disabled={isPublishingMenu}
@@ -678,9 +704,9 @@ export default function CashierCatalog({
                       )}
                       <span>Publicar {activeSelectedMenu.nome}</span>
                     </button>
-                  )
-                )}
-              </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
           <CardapioProdutosTab
@@ -688,7 +714,6 @@ export default function CashierCatalog({
             categorias={apiCategorias}
             customizationGroups={isMarmitaria ? [] : customizationGroups}
             familyLabels={familyLabels}
-            onOpenPromotions={() => setActiveSubTab('promocoes')}
             catalogReady={catalogReady || apiProdutos.length > 0 || apiCategorias.length > 0}
             previewUrl={
               hasOnlineMenu && configuredSlug
@@ -950,7 +975,7 @@ export default function CashierCatalog({
             role="dialog"
             aria-modal="true"
             aria-labelledby="product-modal-title"
-            className="cashier-product-modal w-full h-[100dvh] sm:h-auto max-w-xl max-h-[100dvh] sm:max-h-[calc(100dvh-2rem)] overflow-y-auto bg-koma-card border-0 sm:border border-koma-border rounded-none sm:rounded-3xl px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-0 sm:p-6 space-y-4 text-left shadow-2xl relative animate-scale-in cursor-default"
+            className="cashier-product-modal w-full h-[100dvh] sm:h-auto max-w-3xl max-h-[100dvh] sm:max-h-[calc(100dvh-2rem)] overflow-y-auto bg-koma-card border-0 sm:border border-koma-border rounded-none sm:rounded-3xl px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-0 sm:p-6 space-y-4 text-left shadow-2xl relative animate-scale-in cursor-default"
           >
             <div className="sticky top-0 z-20 -mx-4 flex min-h-16 items-center justify-between border-b border-koma-border bg-koma-card px-4 py-3 sm:static sm:mx-0 sm:min-h-0 sm:bg-transparent sm:px-0 sm:pb-2 sm:pt-0">
               <div>
@@ -969,7 +994,7 @@ export default function CashierCatalog({
                   )}
                 </div>
                 <p className="mt-0.5 text-xs text-koma-muted">
-                  As alterações aparecem no caixa, atendimento e cardápio online.
+                  {editingProduct ? editingProduct.nome : 'Nome, categoria e preço para começar.'}
                 </p>
               </div>
               <button
@@ -984,16 +1009,26 @@ export default function CashierCatalog({
 
             {!isMarmitaria && (
               <div role="tablist" aria-label="Seções do produto"
-                className="sticky top-16 z-10 -mx-4 grid grid-cols-4 gap-1 border-b border-koma-border bg-koma-card px-4 py-2 sm:top-0 sm:mx-0 sm:px-0">
-                {([
-                  ['produto', 'Produto'],
-                  ['variacoes', 'Variações'],
-                  ['adicionais', 'Adicionais'],
-                  ['mais', 'Mais'],
-                ] as const).map(([tab, label]) => (
-                  <button key={tab} type="button" role="tab" aria-selected={productEditorTab === tab}
+                className="sticky top-16 z-10 -mx-4 flex gap-1 overflow-x-auto [scrollbar-width:thin] border-b border-koma-border bg-koma-card px-4 py-2 sm:top-0 sm:mx-0 sm:px-0">
+                {productEditorSections.map(([tab, label], index) => (
+                  <button key={tab} type="button" role="tab"
+                    id={`${editorSectionId}-tab-${tab}`}
+                    aria-controls={`${editorSectionId}-panel-${tab}`}
+                    aria-selected={productEditorTab === tab}
+                    tabIndex={productEditorTab === tab ? 0 : -1}
                     onClick={() => setProductEditorTab(tab)}
-                    className={`min-h-11 rounded-lg border px-1 text-xs font-bold transition-colors ${productEditorTab === tab
+                    onKeyDown={event => {
+                      const count = productEditorSections.length;
+                      const next = event.key === 'ArrowRight' ? (index + 1) % count
+                        : event.key === 'ArrowLeft' ? (index + count - 1) % count
+                        : event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : null;
+                      if (next === null) return;
+                      event.preventDefault();
+                      setProductEditorTab(productEditorSections[next][0]);
+                      const button = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next];
+                      button?.focus();
+                    }}
+                    className={`min-h-11 flex-1 shrink-0 rounded-lg border px-2 text-xs font-bold transition-colors ${productEditorTab === tab
                       ? 'border-transparent'
                       : 'border-transparent text-koma-secondary hover:bg-koma-raised'}`}
                     style={
@@ -1011,7 +1046,8 @@ export default function CashierCatalog({
               </div>
             )}
 
-            <form
+            <form noValidate
+              onChange={() => { if (editorIssue) setEditorIssue(null); }}
               onSubmit={async (e) => {
                 e.preventDefault();
                 const submitter = (e.nativeEvent as SubmitEvent).submitter;
@@ -1019,19 +1055,30 @@ export default function CashierCatalog({
                 if (isLoading) return;
                 // Hidden tabs cannot rely on native required-field validation.
                 // Validate the basic draft before any request, then show its tab.
-                if (!prodFormNome.trim() || !prodFormCategoriaId || (!hasVariants && prodFormPreco === '')) {
-                  setProductEditorTab('produto');
-                  showToast('Informe nome, categoria e preço antes de salvar.', 'error');
-                  return;
+                if (!prodFormNome.trim()) return flagField('produto', 'product-name', 'Digite o nome do produto.');
+                if (!prodFormCategoriaId) return flagField('produto', 'product-category', 'Escolha uma categoria.');
+                if (!hasVariants && (prodFormPreco === '' || !Number.isFinite(Number(prodFormPreco)) || Number(prodFormPreco) < 0)) {
+                  return flagField('produto', 'product-price', 'Informe um preço de venda válido.');
+                }
+                if (hasVariants && !isMarmitaria) {
+                  const labels = new Set<string>();
+                  if (!variantRows.length) return flagField('variacoes', 'product-add-variant', 'Adicione pelo menos uma variação.');
+                  for (const [index, row] of variantRows.entries()) {
+                    const label = row.rotulo.trim().toLocaleLowerCase('pt-BR');
+                    if (!label) return flagField('variacoes', `variant-name-${index}`, 'Dê um nome a esta variação.');
+                    if (labels.has(label)) return flagField('variacoes', `variant-name-${index}`, 'Já existe uma variação com esse nome.');
+                    labels.add(label);
+                    if (!Number.isFinite(Number(row.preco)) || Number(row.preco) <= 0) {
+                      return flagField('variacoes', `variant-price-${index}`, 'Informe um preço maior que zero para esta variação.');
+                    }
+                  }
                 }
                 const regularPriceNum = Number(prodFormPreco || 0);
                 const hasPromoPriceInput = prodFormPrecoPromocional !== '' && prodFormPrecoPromocional !== null;
                 const promoPriceNum = hasPromoPriceInput ? Number(prodFormPrecoPromocional) : null;
                 if (!hasVariants && hasPromoPriceInput) {
                   if (!Number.isFinite(promoPriceNum) || promoPriceNum! <= 0 || promoPriceNum! >= regularPriceNum) {
-                    setProductEditorTab('produto');
-                    showToast('O preço promocional deve ser maior que zero e menor que o preço de venda.', 'error');
-                    return;
+                    return flagField('venda', 'product-promo-price', 'O preço promocional deve ser menor que o preço normal. Você também pode remover o desconto.');
                   }
                 }
                 setIsLoading(true);
@@ -1056,13 +1103,6 @@ export default function CashierCatalog({
                   if (hasVariants && !isMarmitaria) {
                     if (loadingFamily || familyError || loadingCustomizations || !customizationsLoaded || customizationError) {
                       showToast(familyError || customizationError || 'Conclua o carregamento das opções antes de salvar.', 'error');
-                      return;
-                    }
-                    const labels = variantRows.map(row => row.rotulo.trim().toLocaleLowerCase('pt-BR'));
-                    if (!variantRows.length || variantRows.some(row => !row.rotulo.trim() || Number(row.preco) <= 0)
-                      || new Set(labels).size !== labels.length) {
-                      setProductEditorTab('variacoes');
-                      showToast('Informe nome e preço válido para cada opção, sem repetir nomes.', 'error');
                       return;
                     }
                     // A family is only presentation. Each variant is a real
@@ -1259,7 +1299,8 @@ export default function CashierCatalog({
               }}
               className={"space-y-5 text-xs"}
             >
-              <div hidden={!isMarmitaria && productEditorTab !== 'produto'} className="space-y-5">
+              <div {...sectionProps('produto')} className="space-y-5">
+              {renderSectionIntro('produto')}
               {apiCategorias.length === 0 && (
                 <div
                   className="flex items-center justify-between gap-3 rounded-xl border p-3 text-xs"
@@ -1326,6 +1367,7 @@ export default function CashierCatalog({
                 <input
                   type="text"
                   id="product-name"
+                  {...issueProps('product-name')}
                   readOnly={isMarmitaria && Boolean(editingProduct) && isMarmita(editingProduct)}
                   required={isMarmitaria || productEditorTab === 'produto'}
                   placeholder={isMarmitaria ? 'Ex: Pudim ou refrigerante' : 'Ex: Cheeseburger Duplo'}
@@ -1345,6 +1387,7 @@ export default function CashierCatalog({
                   </label>
                   <MoneyInput
                     id="product-price"
+                  {...issueProps('product-price')}
                     required={isMarmitaria || productEditorTab === 'produto'}
                     placeholder="25.90"
                     value={prodFormPreco}
@@ -1362,6 +1405,7 @@ export default function CashierCatalog({
                   <div className="flex gap-1.5">
                     <select
                       id="product-category"
+                  {...issueProps('product-category')}
                       disabled={Boolean(editingFamilyId) || (isMarmitaria && Boolean(editingProduct) && isMarmita(editingProduct))}
                       required={isMarmitaria || productEditorTab === 'produto'}
                       value={prodFormCategoriaId}
@@ -1415,6 +1459,221 @@ export default function CashierCatalog({
                   {isMarmitaria ? 'Descreva o produto que o cliente vai receber.' : 'Use uma frase curta com os principais ingredientes. Ela também ajuda na busca.'}
                 </p>
               </div>
+
+
+
+              </div>
+              <div {...sectionProps('variacoes')} className="space-y-5">
+              {renderSectionIntro('variacoes')}
+              {!isMarmitaria && (
+                <section aria-label="Sabores e tamanhos do produto" className="space-y-3 rounded-xl border border-koma-border bg-koma-panel p-3">
+                  <label className="flex min-h-11 items-center justify-between gap-3 text-xs font-bold text-koma-foreground">
+                    <span>Este produto tem sabores ou tamanhos?</span>
+                    <input type="checkbox" role="switch" aria-label="Este produto tem sabores ou tamanhos?"
+                      className="h-4 w-4 accent-[var(--koma-action-bg)]" checked={hasVariants} disabled={Boolean(editingFamilyId) || isLoading}
+                      onChange={event => {
+                        const enabled = event.target.checked;
+                        setHasVariants(enabled);
+                        setVariantRows(enabled
+                          ? [{ ...(editingProduct?.id ? { produto_id: editingProduct.id } : {}),
+                              rotulo: editingProduct ? editingProduct.nome : '',
+                              preco: editingProduct ? Number(editingProduct.preco) : '', ativo: true }]
+                          : []);
+                        setExistingVariantId('');
+                      }} />
+                  </label>
+                  {editingFamilyId && <p className="text-xs text-koma-muted">As opções estão vinculadas a este produto. Edite-as sem alterar os pedidos anteriores.</p>}
+                  {loadingFamily && <p className="text-xs text-koma-muted">Carregando sabores e tamanhos…</p>}
+                  {familyError && <p role="alert" className="text-xs" style={{ color: 'var(--koma-danger-text)' }}>{familyError}</p>}
+                  {hasVariants && !loadingFamily && (
+                    <>
+                      <div className="flex gap-2" aria-label="Tipo de variação">
+                        {(['sabor', 'tamanho'] as const).map(axis => (
+                          <button key={axis} type="button" aria-pressed={variantAxis === axis}
+                            onClick={() => setVariantAxis(axis)}
+                            className={`min-h-11 flex-1 rounded-xl border px-3 text-xs font-bold transition-colors ${variantAxis === axis
+                              ? 'border-transparent'
+                              : 'border-koma-border bg-koma-card text-koma-secondary hover:text-koma-foreground'}`}
+                            style={
+                              variantAxis === axis
+                                ? {
+                                    background: 'var(--kc-chrome-selected, var(--koma-action-bg))',
+                                    color: 'var(--kc-chrome-on-selected, var(--koma-action-text))',
+                                  }
+                                : undefined
+                            }
+                          >
+                            {axis === 'sabor' ? 'Sabores' : 'Tamanhos'}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="space-y-2">
+                        {variantRows.map((row, index) => (
+                          <div key={row.produto_id || `novo-${index}`} className="flex flex-col gap-2 rounded-xl border border-koma-border bg-koma-card p-2 sm:flex-row sm:items-center">
+                            <label className="min-w-0 flex-1 text-xs font-bold text-koma-muted">
+                              {variantAxis === 'sabor' ? 'Sabor' : 'Tamanho'} {index + 1}
+                              <input id={`variant-name-${index}`} {...issueProps(`variant-name-${index}`)} required={productEditorTab === 'variacoes'} value={row.rotulo} aria-label={`Nome da opção ${index + 1}`}
+                                onChange={event => setVariantRows(rows => rows.map((v, i) => i === index ? { ...v, rotulo: event.target.value } : v))}
+                                placeholder={variantAxis === 'sabor' ? 'Carne de Sol' : 'Média · 300 g'}
+                                className="mt-1 h-11 w-full rounded-lg border border-koma-border bg-koma-input px-3 text-sm font-normal text-koma-foreground" />
+                            </label>
+                            <label className="w-full text-xs font-bold text-koma-muted sm:w-32">
+                              Preço
+                              <MoneyInput id={`variant-price-${index}`} {...issueProps(`variant-price-${index}`)} value={row.preco} required={productEditorTab === 'variacoes'}
+                                onValueChange={value => setVariantRows(rows => rows.map((v, i) => i === index ? { ...v, preco: value } : v))}
+                                className="mt-1 h-11 w-full rounded-lg border border-koma-border bg-koma-input px-3 text-sm text-koma-foreground tabular-nums" />
+                            </label>
+                            <label className="flex items-center gap-2 text-xs text-koma-muted sm:pt-4">
+                              <input type="checkbox" checked={row.ativo}
+                                onChange={event => setVariantRows(rows => rows.map((v, i) => i === index ? { ...v, ativo: event.target.checked } : v))} />
+                              À venda
+                            </label>
+                            {!row.produto_id && variantRows.length > 1 && (
+                              <button type="button" aria-label={`Remover opção ${index + 1}`}
+                                onClick={() => setVariantRows(rows => rows.filter((_, i) => i !== index))}
+                                className="grid h-11 w-11 place-items-center self-end rounded-lg hover:bg-koma-raised sm:self-auto"
+                                style={{ color: 'var(--koma-danger-text)' }}>
+                                <Trash2 size={15} />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      <button type="button" id="product-add-variant" className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-card text-xs font-bold text-koma-secondary hover:text-koma-foreground"
+                        onClick={() => setVariantRows(rows => [...rows, { rotulo: '', preco: '', ativo: true }])}>
+                        <Plus size={15} /> Adicionar {variantAxis === 'sabor' ? 'sabor' : 'tamanho'}
+                      </button>
+                      {apiProdutos.some(product => !product.familia_id && !product.marmitaria_tamanho
+                        && !product.somente_promocao && product.categoria_id === prodFormCategoriaId
+                        && (product.cardapio_id || null) === (prodFormCardapioId || null)
+                        && !variantRows.some(row => row.produto_id === product.id)
+                        && product.id !== editingProduct?.id) && (
+                        <details className="rounded-xl border border-koma-border px-3 py-2">
+                          <summary className="cursor-pointer text-xs font-bold text-koma-secondary">Vincular produto já cadastrado</summary>
+                          <p className="mt-2 text-xs text-koma-muted">Mantém o cadastro, estoque e histórico do produto existente.</p>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            <select aria-label="Selecionar produto existente" value={existingVariantId}
+                              onChange={event => setExistingVariantId(event.target.value)}
+                              className="min-h-11 min-w-0 flex-1 rounded-xl border border-koma-border bg-koma-input px-2 text-sm text-koma-foreground">
+                              <option value="">Escolha um produto…</option>
+                              {apiProdutos.filter(product => !product.familia_id && !product.marmitaria_tamanho
+                                && !product.somente_promocao && product.categoria_id === prodFormCategoriaId
+                                && (product.cardapio_id || null) === (prodFormCardapioId || null)
+                                && !variantRows.some(row => row.produto_id === product.id)
+                                && product.id !== editingProduct?.id).map(product => (
+                                <option key={product.id} value={product.id}>{product.nome} · R$ {Number(product.preco).toFixed(2).replace('.', ',')}</option>
+                              ))}
+                            </select>
+                            <button type="button" disabled={!existingVariantId}
+                              onClick={() => {
+                                const product = apiProdutos.find(item => item.id === existingVariantId);
+                                if (!product) return;
+                                const linked = {
+                                  produto_id: product.id, rotulo: product.nome,
+                                  preco: Number(product.preco), ativo: product.ativo !== false,
+                                };
+                                // An empty starter row is a prompt, not a
+                                // mandatory extra SKU when reusing existing items.
+                                setVariantRows(rows => rows.length === 1
+                                  && !rows[0].produto_id && !rows[0].rotulo.trim() && rows[0].preco === ''
+                                  ? [linked] : [...rows, linked]);
+                                setExistingVariantId('');
+                              }}
+                              className="min-h-11 rounded-xl px-3 text-xs font-bold disabled:opacity-50"
+                              style={{
+                                background: 'var(--koma-action-bg)',
+                                color: 'var(--koma-action-text)',
+                              }}>
+                              Vincular
+                            </button>
+                          </div>
+                        </details>
+                      )}
+                      <p className="text-xs text-koma-muted">No cardápio, o cliente escolhe a variação dentro do produto.</p>
+                    </>
+                  )}
+                </section>
+              )}
+
+              </div>
+              <div {...sectionProps('venda')} className="space-y-5">
+              {renderSectionIntro('venda')}
+              {!hasVariants && <div className="flex items-center justify-between gap-3 rounded-xl border border-koma-border bg-koma-panel p-3">
+                <span>
+                  <strong className="block text-xs text-koma-foreground">Produto à venda</strong>
+                  <span className="mt-0.5 block text-xs text-koma-muted">
+                    {prodFormAtivo
+                      ? 'O produto aparece normalmente nos canais de venda.'
+                      : 'Pausado: continua cadastrado e pode ser reativado a qualquer momento.'}
+                  </span>
+                </span>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span
+                    className="text-xs font-bold"
+                    style={{ color: prodFormAtivo ? 'var(--koma-success-text)' : 'var(--koma-danger-text)' }}
+                  >
+                    {prodFormAtivo ? 'À venda' : 'Pausado'}
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={prodFormAtivo}
+                    aria-label="Produto à venda"
+                    onClick={() => setProdFormAtivo((current) => !current)}
+                    className="relative inline-flex h-6 w-11 items-center rounded-full border transition-colors"
+                    style={
+                      prodFormAtivo
+                        ? { background: 'var(--koma-action-bg)', borderColor: 'var(--koma-action-bg)' }
+                        : { background: 'var(--koma-surface-raised)', borderColor: 'var(--koma-border-default)' }
+                    }
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 rounded-full shadow-sm transition-transform ${prodFormAtivo ? 'translate-x-6' : 'translate-x-1'}`}
+                      style={{ background: 'var(--koma-surface-card)' }}
+                    />
+                  </button>
+                </div>
+              </div>}
+
+              {cardapios && cardapios.length > 0 && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="product-cardapio"
+                    className="text-xs font-bold text-koma-secondary block"
+                  >
+                    Cardápio Operacional
+                  </label>
+                  <select
+                    id="product-cardapio"
+                    value={prodFormCardapioId}
+                    disabled={Boolean(editingFamilyId)}
+                    onChange={(e) => setProdFormCardapioId(e.target.value)}
+                    className="min-h-11 w-full px-3 py-2 bg-koma-input border border-koma-border rounded-xl text-sm text-koma-foreground focus:outline-none focus:border-koma-border-strong"
+                  >
+                    <option value="">Sem cardápio específico</option>
+                    {cardapios.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.nome} {activeMenuIds.includes(c.id) ? '(Ativo no momento)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-koma-muted">
+                    Escolha o cardápio em que este item aparece.
+                  </p>
+                </div>
+              )}
+
+
+              {!hasVariants && !(isMarmitaria && editingProduct && isMarmita(editingProduct)) && (
+                <label className="flex items-start gap-3 rounded-xl border border-koma-border bg-koma-card p-3 text-xs text-koma-foreground">
+                  <input type="checkbox" checked={prodFormSomentePromocao}
+                    onChange={event => setProdFormSomentePromocao(event.target.checked)}
+                    aria-label="Vender somente em promoções" />
+                  <span><strong className="block">Vender somente em promoções</strong>
+                    <span className="mt-1 block text-koma-muted">O cliente não verá o item avulso no cardápio online.</span>
+                  </span>
+                </label>
+              )}
 
               <section
                 aria-label="Vitrine e preço promocional"
@@ -1490,7 +1749,10 @@ export default function CashierCatalog({
                         {prodFormPrecoPromocional !== '' && (
                           <button
                             type="button"
-                            onClick={() => setProdFormPrecoPromocional('')}
+                            onClick={() => {
+                              setProdFormPrecoPromocional('');
+                              if (editorIssue?.field === 'product-promo-price') setEditorIssue(null);
+                            }}
                             className="min-h-11 shrink-0 rounded-lg px-2 text-xs font-semibold text-koma-secondary underline underline-offset-2 hover:text-koma-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
                           >
                             Remover desconto
@@ -1499,6 +1761,7 @@ export default function CashierCatalog({
                       </div>
                       <MoneyInput
                         id="product-promo-price"
+                  {...issueProps('product-promo-price')}
                         placeholder="Opcional"
                         value={prodFormPrecoPromocional}
                         onValueChange={(value) => setProdFormPrecoPromocional(value === 0 ? '' : value)}
@@ -1548,181 +1811,6 @@ export default function CashierCatalog({
                   );
                 })()}
               </section>
-
-              </div>
-              <div hidden={isMarmitaria || productEditorTab !== 'variacoes'} className="space-y-5">
-              {!isMarmitaria && (
-                <section aria-label="Sabores e tamanhos do produto" className="space-y-3 rounded-xl border border-koma-border bg-koma-panel p-3">
-                  <label className="flex min-h-11 items-center justify-between gap-3 text-xs font-bold text-koma-foreground">
-                    <span>Este produto tem sabores ou tamanhos?</span>
-                    <input type="checkbox" role="switch" aria-label="Este produto tem sabores ou tamanhos?"
-                      checked={hasVariants} disabled={Boolean(editingFamilyId) || isLoading}
-                      onChange={event => {
-                        const enabled = event.target.checked;
-                        setHasVariants(enabled);
-                        setVariantRows(enabled
-                          ? [{ ...(editingProduct?.id ? { produto_id: editingProduct.id } : {}),
-                              rotulo: editingProduct ? editingProduct.nome : '',
-                              preco: editingProduct ? Number(editingProduct.preco) : '', ativo: true }]
-                          : []);
-                        setExistingVariantId('');
-                      }} />
-                  </label>
-                  {editingFamilyId && <p className="text-xs text-koma-muted">As opções estão vinculadas a este produto. Edite-as sem alterar os pedidos anteriores.</p>}
-                  {loadingFamily && <p className="text-xs text-koma-muted">Carregando sabores e tamanhos…</p>}
-                  {familyError && <p role="alert" className="text-xs" style={{ color: 'var(--koma-danger-text)' }}>{familyError}</p>}
-                  {hasVariants && !loadingFamily && (
-                    <>
-                      <div className="flex gap-2" aria-label="Tipo de variação">
-                        {(['sabor', 'tamanho'] as const).map(axis => (
-                          <button key={axis} type="button" aria-pressed={variantAxis === axis}
-                            onClick={() => setVariantAxis(axis)}
-                            className={`min-h-11 flex-1 rounded-xl border px-3 text-xs font-bold transition-colors ${variantAxis === axis
-                              ? 'border-transparent'
-                              : 'border-koma-border bg-koma-card text-koma-secondary hover:text-koma-foreground'}`}
-                            style={
-                              variantAxis === axis
-                                ? {
-                                    background: 'var(--kc-chrome-selected, var(--koma-action-bg))',
-                                    color: 'var(--kc-chrome-on-selected, var(--koma-action-text))',
-                                  }
-                                : undefined
-                            }
-                          >
-                            {axis === 'sabor' ? 'Sabores' : 'Tamanhos'}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="space-y-2">
-                        {variantRows.map((row, index) => (
-                          <div key={row.produto_id || `novo-${index}`} className="flex flex-col gap-2 rounded-xl border border-koma-border bg-koma-card p-2 sm:flex-row sm:items-center">
-                            <label className="min-w-0 flex-1 text-xs font-bold text-koma-muted">
-                              {variantAxis === 'sabor' ? 'Sabor' : 'Tamanho'} {index + 1}
-                              <input required={productEditorTab === 'variacoes'} value={row.rotulo} aria-label={`Nome da opção ${index + 1}`}
-                                onChange={event => setVariantRows(rows => rows.map((v, i) => i === index ? { ...v, rotulo: event.target.value } : v))}
-                                placeholder={variantAxis === 'sabor' ? 'Carne de Sol' : 'Média · 300 g'}
-                                className="mt-1 h-11 w-full rounded-lg border border-koma-border bg-koma-input px-3 text-sm font-normal text-koma-foreground" />
-                            </label>
-                            <label className="w-full text-xs font-bold text-koma-muted sm:w-32">
-                              Preço
-                              <MoneyInput id={`variant-price-${index}`} value={row.preco} required={productEditorTab === 'variacoes'}
-                                onValueChange={value => setVariantRows(rows => rows.map((v, i) => i === index ? { ...v, preco: value } : v))}
-                                className="mt-1 h-11 w-full rounded-lg border border-koma-border bg-koma-input px-3 text-sm text-koma-foreground tabular-nums" />
-                            </label>
-                            <label className="flex items-center gap-2 text-xs text-koma-muted sm:pt-4">
-                              <input type="checkbox" checked={row.ativo}
-                                onChange={event => setVariantRows(rows => rows.map((v, i) => i === index ? { ...v, ativo: event.target.checked } : v))} />
-                              À venda
-                            </label>
-                            {!row.produto_id && variantRows.length > 1 && (
-                              <button type="button" aria-label={`Remover opção ${index + 1}`}
-                                onClick={() => setVariantRows(rows => rows.filter((_, i) => i !== index))}
-                                className="grid h-11 w-11 place-items-center self-end rounded-lg hover:bg-koma-raised sm:self-auto"
-                                style={{ color: 'var(--koma-danger-text)' }}>
-                                <Trash2 size={15} />
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                      <button type="button" className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-card text-xs font-bold text-koma-secondary hover:text-koma-foreground"
-                        onClick={() => setVariantRows(rows => [...rows, { rotulo: '', preco: '', ativo: true }])}>
-                        <Plus size={15} /> Adicionar {variantAxis === 'sabor' ? 'sabor' : 'tamanho'}
-                      </button>
-                      {apiProdutos.some(product => !product.familia_id && !product.marmitaria_tamanho
-                        && !product.somente_promocao && product.categoria_id === prodFormCategoriaId
-                        && (product.cardapio_id || null) === (prodFormCardapioId || null)
-                        && !variantRows.some(row => row.produto_id === product.id)
-                        && product.id !== editingProduct?.id) && (
-                        <details className="rounded-xl border border-koma-border px-3 py-2">
-                          <summary className="cursor-pointer text-xs font-bold text-koma-secondary">Vincular produto já cadastrado</summary>
-                          <p className="mt-2 text-xs text-koma-muted">Mantém o cadastro, estoque e histórico do produto existente.</p>
-                          <div className="mt-2 flex flex-wrap gap-2">
-                            <select aria-label="Selecionar produto existente" value={existingVariantId}
-                              onChange={event => setExistingVariantId(event.target.value)}
-                              className="min-h-11 min-w-0 flex-1 rounded-xl border border-koma-border bg-koma-input px-2 text-sm text-koma-foreground">
-                              <option value="">Escolha um produto…</option>
-                              {apiProdutos.filter(product => !product.familia_id && !product.marmitaria_tamanho
-                                && !product.somente_promocao && product.categoria_id === prodFormCategoriaId
-                                && (product.cardapio_id || null) === (prodFormCardapioId || null)
-                                && !variantRows.some(row => row.produto_id === product.id)
-                                && product.id !== editingProduct?.id).map(product => (
-                                <option key={product.id} value={product.id}>{product.nome} · R$ {Number(product.preco).toFixed(2).replace('.', ',')}</option>
-                              ))}
-                            </select>
-                            <button type="button" disabled={!existingVariantId}
-                              onClick={() => {
-                                const product = apiProdutos.find(item => item.id === existingVariantId);
-                                if (!product) return;
-                                const linked = {
-                                  produto_id: product.id, rotulo: product.nome,
-                                  preco: Number(product.preco), ativo: product.ativo !== false,
-                                };
-                                // An empty starter row is a prompt, not a
-                                // mandatory extra SKU when reusing existing items.
-                                setVariantRows(rows => rows.length === 1
-                                  && !rows[0].produto_id && !rows[0].rotulo.trim() && rows[0].preco === ''
-                                  ? [linked] : [...rows, linked]);
-                                setExistingVariantId('');
-                              }}
-                              className="min-h-11 rounded-xl px-3 text-xs font-bold disabled:opacity-50"
-                              style={{
-                                background: 'var(--koma-action-bg)',
-                                color: 'var(--koma-action-text)',
-                              }}>
-                              Vincular
-                            </button>
-                          </div>
-                        </details>
-                      )}
-                      <p className="text-xs text-koma-muted">Cada opção possui preço próprio. O cliente verá somente um produto com suas escolhas.</p>
-                    </>
-                  )}
-                </section>
-              )}
-
-              </div>
-              <div hidden={!isMarmitaria && productEditorTab !== 'mais'} className="space-y-5">
-              {cardapios && cardapios.length > 0 && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="product-cardapio"
-                    className="text-xs font-bold text-koma-secondary block"
-                  >
-                    Cardápio Operacional
-                  </label>
-                  <select
-                    id="product-cardapio"
-                    value={prodFormCardapioId}
-                    disabled={Boolean(editingFamilyId)}
-                    onChange={(e) => setProdFormCardapioId(e.target.value)}
-                    className="min-h-11 w-full px-3 py-2 bg-koma-input border border-koma-border rounded-xl text-sm text-koma-foreground focus:outline-none focus:border-koma-border-strong"
-                  >
-                    <option value="">Sem cardápio específico</option>
-                    {cardapios.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.nome} {activeMenuIds.includes(c.id) ? '(Ativo no momento)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-xs text-koma-muted">
-                    Cada produto pertence exclusivamente a um cardápio operacional.
-                  </p>
-                </div>
-              )}
-
-
-              {!hasVariants && !(isMarmitaria && editingProduct && isMarmita(editingProduct)) && (
-                <label className="flex items-start gap-3 rounded-xl border border-koma-border bg-koma-card p-3 text-xs text-koma-foreground">
-                  <input type="checkbox" checked={prodFormSomentePromocao}
-                    onChange={event => setProdFormSomentePromocao(event.target.checked)}
-                    aria-label="Vender somente em promoções" />
-                  <span><strong className="block">Vender somente em promoções</strong>
-                    <span className="mt-1 block text-koma-muted">Para itens disponíveis apenas em conjuntos. Não aparecerá como produto avulso no cardápio online.</span>
-                  </span>
-                </label>
-              )}
-
               {!hasVariants && !editingProduct && (
                 <details className="group overflow-hidden rounded-xl border border-koma-border bg-koma-panel">
                   <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between px-3 text-xs font-bold text-koma-secondary">
@@ -1754,13 +1842,11 @@ export default function CashierCatalog({
               )}
 
               </div>
-              <div hidden={!isMarmitaria && productEditorTab !== 'produto'} className="space-y-5">
+              <div {...sectionProps('fotos')} className="space-y-5">
+              {renderSectionIntro('fotos')}
               <section className="rounded-xl border border-koma-border bg-koma-panel p-3">
                 <div className="mb-3">
                   <strong className="block text-xs text-koma-foreground">Foto do produto <span className="font-normal text-koma-muted">(opcional)</span></strong>
-                  <p className="mt-1 text-xs leading-relaxed text-koma-muted">
-                    Use uma única foto. Clique em adicionar ou trocar para escolher um arquivo do seu dispositivo.
-                  </p>
                 </div>
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                   <button
@@ -1781,17 +1867,15 @@ export default function CashierCatalog({
                   </button>
                   <div className="min-w-0 flex-1">
                     <p className="text-xs text-koma-muted">PNG, JPG ou WEBP · até 20 MB · otimização automática</p>
-                    <div className="mt-3 flex flex-wrap gap-2">
+                    {productImagePreview && <div className="mt-3 flex flex-wrap gap-2">
                       <button
                         type="button"
                         onClick={() => productImageInputRef.current?.click()}
                         disabled={isLoading}
                         className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-card px-3 py-2 text-xs font-bold text-koma-secondary transition hover:bg-koma-raised disabled:opacity-50"
                       >
-                        {productImagePreview ? <RefreshCw size={14} /> : <Upload size={14} />}
-                        {productImagePreview ? 'Trocar foto' : 'Adicionar foto'}
+                        <RefreshCw size={14} /> Trocar foto
                       </button>
-                      {productImagePreview && (
                         <button
                           type="button"
                           onClick={removeProductImageLocally}
@@ -1805,8 +1889,7 @@ export default function CashierCatalog({
                         >
                           <Trash2 size={14} /> Remover foto
                         </button>
-                      )}
-                    </div>
+                    </div>}
                     {prodFormImageFile && (
                       <p className="mt-2 truncate text-xs font-semibold" style={{ color: 'var(--koma-success-text)' }}>
                         {prodFormImageFile.name}
@@ -1833,14 +1916,15 @@ export default function CashierCatalog({
               </section>
 
               </div>
-              <div hidden={isMarmitaria || productEditorTab !== 'adicionais'} className="space-y-5">
+              <div {...sectionProps('adicionais')} className="space-y-5">
+              {renderSectionIntro('adicionais')}
               {!isMarmitaria && (
                 <section aria-label="Personalizações deste produto" className="space-y-3 rounded-xl border border-koma-border bg-koma-panel p-3">
                   <div className="space-y-1">
                     <h4 className="text-sm font-bold text-koma-foreground">{hasVariants ? 'Personalizações compartilhadas' : 'O cliente pode personalizar?'}</h4>
                     <p className="text-xs text-koma-muted">
-                      {hasVariants ? 'As escolhas marcadas valem para todos os sabores ou tamanhos. Cada opção mantém seu preço próprio.' :
-                        'Escolha o que aparece neste produto. Opções grátis não aumentam o preço; adicionais pagos somam ao total.'}
+                      {hasVariants ? 'A seleção vale para todas as variações.' :
+                        'Marque os grupos que o cliente pode escolher.'}
                     </p>
                   </div>
                   {loadingCustomizations && <p className="text-xs text-koma-muted">Carregando escolhas e adicionais…</p>}
@@ -1883,48 +1967,11 @@ export default function CashierCatalog({
                       })}
                     </div>
                   )}
-                  <p className="text-xs text-koma-muted">Para criar novas escolhas ou definir limites de múltiplas seleções, use Cardápio → Complementos.</p>
+                  {customizationGroups.length > 0 && (
+                    <p className="text-xs text-koma-muted">Para editar grupos ou limites, use Cardápio → Complementos.</p>
+                  )}
                 </section>
               )}
-
-              </div>
-              <div hidden={!isMarmitaria && productEditorTab !== 'produto'} className="space-y-5">
-              {!hasVariants && <div className="flex items-center justify-between gap-3 rounded-xl border border-koma-border bg-koma-panel p-3">
-                <span>
-                  <strong className="block text-xs text-koma-foreground">Produto à venda</strong>
-                  <span className="mt-0.5 block text-xs text-koma-muted">
-                    {prodFormAtivo
-                      ? 'O produto aparece normalmente nos canais de venda.'
-                      : 'Pausado: continua cadastrado e pode ser reativado a qualquer momento.'}
-                  </span>
-                </span>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span
-                    className="text-xs font-bold"
-                    style={{ color: prodFormAtivo ? 'var(--koma-success-text)' : 'var(--koma-danger-text)' }}
-                  >
-                    {prodFormAtivo ? 'À venda' : 'Pausado'}
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={prodFormAtivo}
-                    aria-label="Produto à venda"
-                    onClick={() => setProdFormAtivo((current) => !current)}
-                    className="relative inline-flex h-6 w-11 items-center rounded-full border transition-colors"
-                    style={
-                      prodFormAtivo
-                        ? { background: 'var(--koma-action-bg)', borderColor: 'var(--koma-action-bg)' }
-                        : { background: 'var(--koma-surface-raised)', borderColor: 'var(--koma-border-default)' }
-                    }
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 rounded-full shadow-sm transition-transform ${prodFormAtivo ? 'translate-x-6' : 'translate-x-1'}`}
-                      style={{ background: 'var(--koma-surface-card)' }}
-                    />
-                  </button>
-                </div>
-              </div>}
 
               </div>
 

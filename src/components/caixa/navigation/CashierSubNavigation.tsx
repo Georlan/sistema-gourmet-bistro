@@ -3,6 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { SubscriptionEntitlements, SubscriptionPlanId } from '../../../config/subscriptionPlans';
 import { getCashierHorizontalItems, isCashierNavigationActive } from './cashierNavigation';
 
+const catalogShortLabels: Record<string, string> = {
+  cardapio_promocoes: 'Promoções',
+  cardapio_preparo: 'Preparo',
+};
+
 interface Props {
   activeTab: string;
   activeSubTab: string;
@@ -21,6 +26,7 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
   useEffect(() => { position.current = { userPositioned: false, revealed: 0 }; }, [activeTab, activeSubTab]);
   const [edges, setEdges] = useState({ left: false, right: false });
   const itemKey = items.map(item => item.id).join('|');
+  const isCatalog = activeTab === 'cardapio';
   const isPdvContext = activeTab === 'operacao' && activeSubTab === 'balcao';
 
   useEffect(() => {
@@ -94,13 +100,19 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
 
   if (!items.length) return null;
   return (
-    <nav id="cashier-sales-subnav" className={`cashier-subnav cashier-subnav--shared flex shrink-0 border-b border-koma-border${activeTab === "operacao" ? " cashier-subnav--sales" : ""}${isPdvContext ? " cashier-subnav--pdv-context" : ""}`} aria-label="Telas desta área">
+    <nav id="cashier-sales-subnav" className={`cashier-subnav cashier-subnav--shared flex shrink-0 border-b border-koma-border${isCatalog ? " koma-menu-navigation" : ""}${activeTab === "operacao" ? " cashier-subnav--sales" : ""}${isPdvContext ? " cashier-subnav--pdv-context" : ""}`} aria-label="Telas desta área">
       <button type="button" className={`cashier-subnav__arrow${!edges.left && !edges.right ? ' is-unneeded' : ''}`} aria-label="Ver abas anteriores" disabled={!edges.left} onClick={() => scrollRef.current?.scrollBy({ left: -240, behavior: 'smooth' })}><ChevronLeft size={16} /></button>
       <div ref={scrollRef} className="cashier-subnav__scroll">
         {items.map(item => {
           const selected = isCashierNavigationActive(item.id, activeTab, activeSubTab);
-          return <button key={item.id} type="button" id={`${activeTab}-subtab-${item.target.subTab}`} data-navigation-id={item.id} className={`cashier-subnav__button${selected ? ' is-active' : ''}`} aria-current={selected ? 'page' : undefined} onClick={() => onNavigate(item.id)}>
-            {item.label}{counts[item.id] !== undefined && <span className="ml-2 opacity-70">{counts[item.id]}</span>}
+          return <button key={item.id} type="button" id={`${activeTab}-subtab-${item.target.subTab}`} data-navigation-id={item.id} className={`cashier-subnav__button${selected ? ' is-active' : ''}`} aria-current={selected ? 'page' : undefined} aria-label={isCatalog ? item.label : undefined} onClick={() => onNavigate(item.id)}>
+            {isCatalog && catalogShortLabels[item.id] ? (
+              <>
+                <span className="koma-menu-tab-short">{catalogShortLabels[item.id]}</span>
+                <span className="koma-menu-tab-full">{item.label}</span>
+              </>
+            ) : item.label}
+            {counts[item.id] !== undefined && <span className={isCatalog ? 'koma-menu-tab-count ml-2 opacity-70' : 'ml-2 opacity-70'}>{counts[item.id]}</span>}
           </button>;
         })}
       </div>

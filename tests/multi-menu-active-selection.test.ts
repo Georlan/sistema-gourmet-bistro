@@ -454,12 +454,12 @@ test('CashierCatalog marks all active simultaneous menus with indicator in carda
     }),
   );
 
-  // 1. Ambos os cardápios operacionais ativos (Manhã e Meio-Dia) exibem o indicador visual de ativo
-  assert.match(html, /<span>Manhã<\/span>[^<]*<span[^>]*>[^<]*<\/span>[^<]*<span[^>]*title="Cardápio ativo no momento"/);
-  assert.match(html, /<span>Meio-Dia<\/span>[^<]*<span[^>]*>[^<]*<\/span>[^<]*<span[^>]*title="Cardápio ativo no momento"/);
-
-  // 2. O cardápio 'Noite' (inativo) não tem o indicador visual de ativo
-  assert.doesNotMatch(html, /<span>Noite<\/span>[^<]*<span[^>]*>[^<]*<\/span>[^<]*<span[^>]*title="Cardápio ativo no momento"/);
+  // Publication is independent from the menu currently selected for editing.
+  const menuButtons = [...html.matchAll(/<button\b[^>]*aria-pressed="(true|false)"[^>]*>\s*<span>(Manhã|Meio-Dia|Noite)<\/span>(.*?)<\/button>/g)];
+  assert.deepEqual(
+    menuButtons.map(([, selected, name, content]) => [name, selected === 'true', content.includes('>Publicado</span>')]),
+    [['Manhã', true, true], ['Meio-Dia', false, true], ['Noite', false, false]],
+  );
 
   // 3. O botão de gestão de cardápios adicionais ativos reflete o estado
   assert.match(html, /Retirar Manhã dos ativos/);

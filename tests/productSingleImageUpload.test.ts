@@ -10,7 +10,8 @@ test('product editor uses one native file picker instead of URL gallery fields',
   assert.match(source, /Adicionar foto/);
   assert.match(source, /Trocar foto/);
   assert.match(source, /Remover foto/);
-  assert.match(source, /Use uma única foto/);
+  assert.match(source, /\['fotos', 'Fotos'\]/);
+  assert.equal((source.match(/type="file"/g) ?? []).length, 1);
   assert.doesNotMatch(source, /Foto principal: https:\/\//);
   assert.doesNotMatch(source, /Segunda foto: https:\/\//);
   assert.doesNotMatch(source, /Terceira foto: https:\/\//);
