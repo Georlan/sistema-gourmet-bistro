@@ -291,6 +291,8 @@ test('MesaConsumptionPanel preserves historical items and disables repeat for in
 });
 
 const createMockPdv = (overrides: Partial<ReturnType<typeof useCashierPdv>> = {}): ReturnType<typeof useCashierPdv> => ({
+  pdvRecovery: null,
+  acknowledgeEditedDraft: () => {},
   activePromotions: [],
   configuringPromotion: null,
   setConfiguringPromotion: () => {},

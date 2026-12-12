@@ -279,10 +279,15 @@ export function useCashierPdv({
   currentNavigationRef.current = { activeTab, activeSubTab, authScopeKey };
 
   // Reset defensivo de identificação ao alternar sessão/restaurante
+  const pdvPendingOperationRef = React.useRef<{ fingerprint: string; phone: string; body: string } | null>(null);
+
+  const [pdvRecovery, setPdvRecovery] = useState<'unknown' | 'edited' | null>(null);
   const previousAuthScopeRef = React.useRef(authScopeKey);
   useEffect(() => {
     if (previousAuthScopeRef.current !== authScopeKey) {
       previousAuthScopeRef.current = authScopeKey;
+      pdvPendingOperationRef.current = null;
+      setPdvRecovery(null);
       setPdvDeliveryConfig(null);
       setCustomerState(createEmptyCustomerState());
     }
@@ -297,6 +302,10 @@ export function useCashierPdv({
     if (normalizedPhone.length < 10 || normalizedPhone.length > 11) {
       return;
     }
+
+    // A venda sem resposta pode ter criado a ficha. Uma nova busca pelo mesmo
+    // telefone mudaria o ID ou endereço do rascunho sem edição do operador.
+    if (pdvRecovery && pdvPendingOperationRef.current?.phone === normalizedPhone) return;
 
     // Se já está reconhecido com sucesso para este número exato, não refaz busca
     if (
@@ -345,7 +354,7 @@ export function useCashierPdv({
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [customerState.normalizedPhone, pdvOrderType, authScopeKey]);
+  }, [customerState.normalizedPhone, pdvOrderType, authScopeKey, pdvRecovery]);
 
   useEffect(() => {
     if (activeSubTab !== 'balcao') return;
@@ -498,10 +507,9 @@ export function useCashierPdv({
 
   const isPdvSubmittingRef = React.useRef(false);
 
-  const pdvPendingOperationRef = React.useRef<{ fingerprint: string; key: string } | null>(null);
-
   const handlePdvSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!navigator.onLine || pdvRecovery === 'edited') return;
     if (isPdvSubmittingRef.current) return; // Sync ref guard (faster than isLoading state check)
     if (pdvCart.length === 0) {
       showToast('Seu carrinho de vendas está vazio.', 'info');
@@ -571,10 +579,6 @@ export function useCashierPdv({
     const deliveryAddress = deliverySnapshot ? formatDeliveryAddressLegacy(deliverySnapshot) : '';
     const deliveryTaxa = pdvDeliveryFee;
 
-    setActiveTab('operacao');
-    setActiveSubTab('pedidos');
-    showToast(awaitsAcceptance ? 'Registrando em Novos pedidos...' : 'Enviando pedido para a cozinha...', 'info');
-
     // Pending orders keep the existing optimistic destination. A failed attempt
     // returns to its restored draft only while the operator is still there;
     // a later choice of area/session must retain ownership of navigation.
@@ -594,60 +598,68 @@ export function useCashierPdv({
       }));
     };
 
-    if (onOptimisticAddOrder && !awaitsAcceptance) {
-      const now = Date.now();
-      const tempId = `temp-${now}`;
-      optimisticTempId = tempId;
-      const allocatedPrices = allocatePdvOptimisticItemPrices(cartItems, activePromotions);
-      let flatCursor = 0;
-      const tempItems = cartItems.flatMap((item, idx) =>
-        Array.from({ length: item.quantity }, (_, qtyIdx) => {
-          const allocatedPrice = allocatedPrices[flatCursor++] ?? pdvCartItemUnitPrice(item);
-          return {
-            id: `temp-item-${idx}-${qtyIdx}-${now}`,
-            produtoId: item.product.id,
-            nome: item.product.nome,
-            preco: allocatedPrice,
-            observacao: item.obs || '',
-            clienteNome: customerName || 'Consumo Geral',
-            status: 'preparando' as const,
-            lancamentoId: `temp-l-${now}`,
-          };
-        }),
-      );
+    const beginSubmission = () => {
+      setActiveTab('operacao');
+      setActiveSubTab('pedidos');
+      showToast(pdvRecovery ? 'Conferindo pedido…'
+        : awaitsAcceptance ? 'Registrando em Novos pedidos...' : 'Enviando pedido para a cozinha...', 'info');
+      if (onOptimisticAddOrder && !awaitsAcceptance && !pdvRecovery) {
+        const now = Date.now();
+        const tempId = `temp-${now}`;
+        optimisticTempId = tempId;
+        const allocatedPrices = allocatePdvOptimisticItemPrices(cartItems, activePromotions);
+        let flatCursor = 0;
+        const tempItems = cartItems.flatMap((item, idx) =>
+          Array.from({ length: item.quantity }, (_, qtyIdx) => {
+            const allocatedPrice = allocatedPrices[flatCursor++] ?? pdvCartItemUnitPrice(item);
+            return {
+              id: `temp-item-${idx}-${qtyIdx}-${now}`,
+              produtoId: item.product.id,
+              nome: item.product.nome,
+              preco: allocatedPrice,
+              observacao: item.obs || '',
+              clienteNome: customerName || 'Consumo Geral',
+              status: 'preparando' as const,
+              lancamentoId: `temp-l-${now}`,
+            };
+          }),
+        );
 
-      const optimisticOrder = {
-        id: tempId,
-        mesaId: orderType === 'delivery' ? 0 : mesaId || 0,
-        garcomId: 'c-01',
-        garcomNome: activeWaiterNome || 'Caixa 1',
-        timestamp: now,
-        created_at: new Date(now).toISOString(),
-        tipo: orderType === 'dine_in' ? 'Consumo no Local' as const : orderType === 'delivery' ? 'Entrega' as const : 'Retirada' as const,
-        valorPago: 0,
-        identificador: customerName || undefined,
-        clienteId: customerId,
-        clientePhone: orderType === 'dine_in' ? null : customerPhone,
-        statusComanda: null,
-        deliveryStatus: orderType === 'dine_in'
-          ? (mesaId > 0 ? null : 'producao' as const)
-          : 'producao' as const,
-        deliveryAddress: orderType === 'delivery' ? deliveryAddress : null,
-        deliveryTax: orderType === 'delivery' ? Number(deliveryTaxa || 0) : 0,
-        paymentMethod: orderType === 'dine_in' ? null : paymentMethod,
-        origemOperacional: 'caixa' as const,
-        mesaOrigemId: null,
-        mesaTransferidaDe: null,
-        itens: tempItems,
-      };
-      onOptimisticAddOrder(optimisticOrder);
-    }
+        const optimisticOrder = {
+          id: tempId,
+          mesaId: orderType === 'delivery' ? 0 : mesaId || 0,
+          garcomId: 'c-01',
+          garcomNome: activeWaiterNome || 'Caixa 1',
+          timestamp: now,
+          created_at: new Date(now).toISOString(),
+          tipo: orderType === 'dine_in' ? 'Consumo no Local' as const : orderType === 'delivery' ? 'Entrega' as const : 'Retirada' as const,
+          valorPago: 0,
+          identificador: customerName || undefined,
+          clienteId: customerId,
+          clientePhone: orderType === 'dine_in' ? null : customerPhone,
+          statusComanda: null,
+          deliveryStatus: orderType === 'dine_in'
+            ? (mesaId > 0 ? null : 'producao' as const)
+            : 'producao' as const,
+          deliveryAddress: orderType === 'delivery' ? deliveryAddress : null,
+          deliveryTax: orderType === 'delivery' ? Number(deliveryTaxa || 0) : 0,
+          paymentMethod: orderType === 'dine_in' ? null : paymentMethod,
+          origemOperacional: 'caixa' as const,
+          mesaOrigemId: null,
+          mesaTransferidaDe: null,
+          itens: tempItems,
+        };
+        onOptimisticAddOrder(optimisticOrder);
+      }
 
-    setPdvCart([]);
-    setCustomerState(createEmptyCustomerState());
-    setPdvCustomerCPF('');
-    setPdvPaymentMethod(null);
+      setPdvCart([]);
+      setCustomerState(createEmptyCustomerState());
+      setPdvCustomerCPF('');
+      setPdvPaymentMethod(null);
+    };
 
+    let sent = false;
+    let confirmed = false;
     try {
       const itemsList = cartItems.flatMap((item) =>
         Array.from({ length: item.quantity }, () => ({
@@ -688,24 +700,33 @@ export function useCashierPdv({
       };
       const saleFingerprint = JSON.stringify(salePayload);
       if (pdvPendingOperationRef.current?.fingerprint !== saleFingerprint) {
+        if (pdvRecovery) {
+          setPdvRecovery('edited');
+          return;
+        }
         pdvPendingOperationRef.current = {
           fingerprint: saleFingerprint,
-          key: makeOperationKey('cashier-sale'),
+          phone: normalizedCustomerPhone,
+          body: JSON.stringify({ ...salePayload, idempotency_key: makeOperationKey('cashier-sale') }),
         };
       }
 
+      beginSubmission();
+      sent = true;
       const res = await operationalFetch(`${apiBaseUrl}/cardapio/modificadores/venda-direta`, {
         method: 'POST',
         headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...salePayload,
-          idempotency_key: pdvPendingOperationRef.current.key,
-        }),
+        body: pdvPendingOperationRef.current.body,
       });
 
+      if (currentNavigationRef.current.authScopeKey !== authScopeKey) return;
       if (res.ok) {
         const confirmedComanda = await res.json().catch(() => null);
+        if (currentNavigationRef.current.authScopeKey !== authScopeKey) return;
+        if (!confirmedComanda?.id) throw new Error('Incomplete sale response');
+        confirmed = true;
         pdvPendingOperationRef.current = null;
+        setPdvRecovery(null);
         if (onboardingTest) {
           try {
             sessionStorage.removeItem("koma_onboarding_test_order");
@@ -716,25 +737,27 @@ export function useCashierPdv({
 
         setChangeFor('');
         setPdvTargetMesaId(0);
-        if (confirmedComanda?.id && orderType !== 'dine_in') applyConfirmedPdvOrder?.(confirmedComanda);
-        if (optimisticTempId && confirmedComanda?.id) {
+        if (orderType !== 'dine_in') applyConfirmedPdvOrder?.(confirmedComanda);
+        if (optimisticTempId) {
           window.dispatchEvent(new CustomEvent('koma_optimistic_order_reconcile', {
             detail: { tempId: optimisticTempId, comanda: confirmedComanda },
           }));
         }
 
         const isPending = ['pendente', 'analise', 'recebido', 'pending'].includes(String(confirmedComanda?.delivery_status));
-        showToast(isPending
+        showToast(pdvRecovery && !isPending && confirmedComanda.numero_pedido
+          ? `Pedido #${confirmedComanda.numero_pedido} confirmado. Confira em Pedidos.`
+          : isPending
           ? 'Pedido registrado. Confira e aceite em Novos pedidos.'
           : awaitsAcceptance && !confirmedComanda?.delivery_status
             ? 'Pedido registrado. Confira o estado em Pedidos.'
             : 'Pedido confirmado e enviado à cozinha.', 'success');
         window.dispatchEvent(new Event('koma_orders_updated'));
-        void Promise.allSettled([Promise.resolve(onRefreshOrders())]).then(() => {
-          if (!confirmedComanda?.id) clearOptimisticOrder();
-        });
+        void Promise.allSettled([Promise.resolve().then(() => onRefreshOrders())]);
       } else {
         const err = await res.json().catch(() => null);
+        if (currentNavigationRef.current.authScopeKey !== authScopeKey) return;
+        if (res.status >= 500 || res.status === 408) setPdvRecovery('unknown');
         clearOptimisticOrder();
         showToast(`Erro ao registrar venda: ${formatApiError(err, 'Falha no servidor. Tente novamente.')}`, 'error');
         setPdvCart((prev) => (prev.length > 0 ? prev : cartItems));
@@ -752,9 +775,14 @@ export function useCashierPdv({
         restoreDraftLocation();
       }
     } catch (err) {
-      console.error(err);
+      if (currentNavigationRef.current.authScopeKey !== authScopeKey) return;
+      if (confirmed) {
+        showToast('Pedido confirmado. Confira em Pedidos.', 'success');
+        return;
+      }
       clearOptimisticOrder();
-      showToast('A rede falhou. O carrinho foi restaurado para você tentar novamente.', 'error');
+      if (sent) setPdvRecovery('unknown');
+      showToast(sent ? 'Envio sem confirmação. Confira em Pedidos.' : 'Não foi possível preparar o pedido.', 'error');
       setPdvCart((prev) => (prev.length > 0 ? prev : cartItems));
       setCustomerState(
         handleOrderSubmissionRecovery({
@@ -960,6 +988,8 @@ export function useCashierPdv({
   }, [dynamicMenu, pdvCustomerName, showToast]);
 
   return {
+    pdvRecovery,
+    acknowledgeEditedDraft: () => setPdvRecovery(null),
     activePromotions,
     configuringPromotion,
     setConfiguringPromotion,
