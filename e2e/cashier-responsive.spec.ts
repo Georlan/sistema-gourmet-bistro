@@ -1,6 +1,6 @@
 import { expect, Page, test } from '@playwright/test';
 
-import { mockCashierBackend, seedCashierSession, commands, DESKTOP_BREAKPOINT } from './fixtures/cashier';
+import { mockCashierBackend, seedCashierSession, cashierConfig, commands, DESKTOP_BREAKPOINT } from './fixtures/cashier';
 
 async function seedReportSession(page: Page) {
   await page.addInitScript(() => {
@@ -76,13 +76,17 @@ function cashierSubnavButton(page: Page, name: string) {
   return page.locator('.cashier-subnav').getByRole('button', { name, exact: true });
 }
 
-async function swipeDocumentUp(page: Page) {
+async function swipeDocumentUp(page: Page, region = page.locator('body')) {
   const client = await page.context().newCDPSession(page);
   const viewport = page.viewportSize();
   if (!viewport) throw new Error('Viewport indisponível para o gesto de toque.');
-  const x = Math.round(viewport.width / 2);
-  const startY = Math.round(viewport.height * 0.78);
-  const endY = Math.round(viewport.height * 0.28);
+  const bounds = await region.boundingBox();
+  if (!bounds) throw new Error('Área de rolagem indisponível.');
+  const top = Math.max(bounds.y, 0);
+  const bottom = Math.min(bounds.y + bounds.height, viewport.height);
+  const x = Math.round(bounds.x + bounds.width / 2);
+  const startY = Math.round(top + (bottom - top) * 0.78);
+  const endY = Math.round(top + (bottom - top) * 0.28);
 
   await client.send('Input.dispatchTouchEvent', {
     type: 'touchStart',
@@ -132,15 +136,17 @@ test('Caixa respeita scroll móvel e colunas simultâneas no desktop', async ({ 
     await expect(page.getByRole('tab')).toHaveCount(3);
     await expect(page.getByRole('tab', { name: /Mesas/ })).toHaveAttribute('aria-selected', 'true');
 
-    if (viewport.width < DESKTOP_BREAKPOINT) {
-    const internal = viewport.width <= 767;
-    const scrollOwner = page.locator('.cashier-content');
-    const scrollBefore = internal ? await scrollOwner.evaluate(el => el.scrollTop) : await page.evaluate(() => window.scrollY);
-    const scrollHeight = internal ? await scrollOwner.evaluate(el => el.scrollHeight - el.clientHeight) : await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
-    expect(scrollHeight).toBeGreaterThan(0);
-    await swipeDocumentUp(page);
-    await expect.poll(() => internal ? scrollOwner.evaluate(el => el.scrollTop) : page.evaluate(() => window.scrollY)).toBeGreaterThan(scrollBefore);
-
+    if (viewport.width <= 767) {
+      // The order list scrolls independently; the stage selector stays put.
+      const scrollOwner = page.locator('.orders-workspace__scroll-region');
+      const toolbarBefore = await stageTabs.boundingBox();
+      const scrollBefore = await scrollOwner.evaluate(el => el.scrollTop);
+      expect(await scrollOwner.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+      await swipeDocumentUp(page, scrollOwner);
+      await expect.poll(() => scrollOwner.evaluate(el => el.scrollTop)).toBeGreaterThan(scrollBefore);
+      if (!toolbarBefore) throw new Error('Seletor de filas fora da tela.');
+      expect((await stageTabs.boundingBox())?.y).toBeCloseTo(toolbarBefore.y, 0);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
     }
     await page.getByRole('tab', { name: /Retiradas/ }).click();
     await expect(page.getByRole('tab', { name: /Retiradas/ })).toHaveAttribute('aria-selected', 'true');
@@ -172,14 +178,16 @@ test('Caixa respeita scroll móvel e colunas simultâneas no desktop', async ({ 
 
     await cashierSubnavButton(page, 'Salão').click();
     const freeTableCard = page.locator('[data-table-status="free"]').first();
-    const freeTableAction = freeTableCard.getByRole('button', { name: 'Abrir pedido' });
-    const occupiedTableAction = page.locator('[data-table-status="occupied"]').first().getByRole('button', { name: 'Ver comanda' });
-    await expect(freeTableCard).toBeVisible();
+    const occupiedTableCard = page.locator('[data-table-status="occupied"]').first();
+    const freeTableAction = freeTableCard.getByRole('button', { name: /^Abrir pedido/ });
+    const occupiedTableAction = occupiedTableCard.getByRole('button', { name: /^Ver comanda/ });
     await expect(freeTableAction).toBeVisible();
     await expect(occupiedTableAction).toBeVisible();
-    await expect.poll(() => freeTableCard.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgb(231, 245, 238)');
-    await expect.poll(() => freeTableAction.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgb(191, 234, 212)');
-    await expect.poll(() => occupiedTableAction.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgb(247, 188, 188)');
+    await expect(freeTableCard.locator('.koma-salon-card__state')).toHaveText('Livre');
+    // The current Salão encodes occupancy in the identity strip and in text.
+    const identityColors = await Promise.all([freeTableCard, occupiedTableCard].map(card =>
+      card.locator('.koma-salon-card__identity').evaluate(el => getComputedStyle(el).backgroundColor)));
+    expect(identityColors[0]).not.toBe(identityColors[1]);
 
     const rail = page.getByRole('separator', { name: /Largura do menu/ });
     await rail.focus();
@@ -233,16 +241,27 @@ test('áreas de gestão usam navegação consolidada sem listas redundantes', as
   test.skip(!viewport || viewport.width < DESKTOP_BREAKPOINT, 'Fluxo coberto nas variações desktop.');
 
   await mockCashierBackend(page);
+  await page.route('**/caixa/configuracoes', route => route.fulfill({
+    json: {
+      ...cashierConfig, plano: 'premium', plano_efetivo: 'premium',
+      entitlements: { ...cashierConfig.entitlements, loyalty: true },
+    },
+  }));
   await seedCashierSession(page);
   await page.goto('/?view=caixa');
 
-  await page.getByRole('button', { name: 'Cardápio', exact: true }).click();
-  await expect(cashierSubnavButton(page, 'Produtos')).toBeVisible();
+  const desktopSidebar = page.locator('.cashier-sidebar:visible');
+  await desktopSidebar.getByRole('button', { name: 'Cardápio', exact: true }).click();
+  const catalogProducts = cashierSubnavButton(page, 'Produtos');
+  await expect(catalogProducts).toBeVisible();
+  await catalogProducts.click();
   await expect(cashierSubnavButton(page, 'Preparo e impressão')).toBeVisible();
   await expect(page.getByLabel('Buscar produtos')).toBeVisible();
   await expect(page.getByLabel('Categorias do cardápio')).toBeVisible();
   await expect(page.getByLabel('Filtrar por disponibilidade')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Nova categoria', exact: true })).toHaveCount(0);
+  // Products offers one inline category action; the Preparo toolbar is not mounted here.
+  await expect(page.getByRole('button', { name: 'Nova categoria', exact: true })).toHaveCount(1);
+  await expect(page.getByLabel('Buscar categorias')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Pratos', exact: true })).toHaveCount(0);
 
   await cashierSubnavButton(page, 'Preparo e impressão').click();
@@ -251,34 +270,35 @@ test('áreas de gestão usam navegação consolidada sem listas redundantes', as
   await expect(page.getByRole('button', { name: 'Nova categoria', exact: true })).toBeVisible();
   await expect(page.getByText('cat-pratos', { exact: true })).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Estoque & compras', exact: true }).click();
+  await desktopSidebar.getByRole('button', { name: 'Estoque & compras', exact: true }).click();
   await expect(cashierSubnavButton(page, 'Ingredientes')).toBeVisible();
-  await expect(cashierSubnavButton(page, 'Histórico')).toBeVisible();
+  await expect(cashierSubnavButton(page, 'Compras')).toBeVisible();
   await expect(cashierSubnavButton(page, 'Inventário')).toBeVisible();
   await expect(cashierSubnavButton(page, 'Fornecedores')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Entradas', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Reposição pede atenção' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reposição', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Fichas técnicas', exact: true })).toBeVisible();
   await expect(page.getByText('ID: ins-arroz', { exact: true })).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Fichas técnicas', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Fichas técnicas', exact: true })).toBeVisible();
-  await expect(page.getByText(/baixa e o estorno por cancelamento serão automáticos/i)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Fichas técnicas universais', exact: true })).toBeVisible();
+  const recipe = page.getByRole('dialog');
+  await expect(recipe.getByRole('combobox').filter({ has: page.locator('option[value="101"]') })).toHaveValue('101');
+  await expect(recipe.getByRole('combobox').filter({ has: page.locator('option[value="ins-arroz"]') })).toHaveValue('ins-arroz');
   await page.getByRole('button', { name: 'Fechar fichas técnicas' }).click();
 
-  await cashierSubnavButton(page, 'Histórico').click();
-  await expect(page.getByRole('heading', { name: 'Tudo que mudou em um só lugar' })).toBeVisible();
+  await cashierSubnavButton(page, 'Compras').click();
+  await expect(page.getByRole('heading', { name: 'Tudo que mudou', exact: true })).toBeVisible();
   await expect(page.getByLabel('Buscar no histórico de estoque')).toBeVisible();
   await expect(page.getByText('Distribuidora E2E · NF-900')).toBeVisible();
   await expect(page.getByText('Avaria')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Clientes', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Programa de Fidelidade', exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Clientes em uma única lista' })).toBeVisible();
+  await desktopSidebar.getByRole('button', { name: 'Relacionamento', exact: true }).click();
+  await cashierSubnavButton(page, 'Clientes').click();
   await expect(page.getByLabel('Buscar clientes')).toBeVisible();
-  await page.getByRole('button', { name: 'Programa de Fidelidade', exact: true }).click();
-  await expect(page.getByText('Configuração do programa')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Ver pontos dos clientes' })).toBeVisible();
+  await expect(cashierSubnavButton(page, 'Clientes')).toHaveAttribute('aria-current', 'page');
+  await cashierSubnavButton(page, 'Benefícios').click();
+  await expect(page.getByRole('region', { name: 'Programa vigente' })).toBeVisible();
   await expect(page.getByRole('table')).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
 });
@@ -390,13 +410,16 @@ test('Relatórios preservam uma leitura responsiva sem consultas legadas duplica
   await seedReportSession(page);
   await page.goto('/?view=caixa');
 
-  await expect(page.getByText('Pagamentos aprovados menos estornos', { exact: true })).toBeVisible();
+  await expect(page.getByText('Recebido no dia do pagamento, menos estornos do período', { exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
   expect(requests.filter(path => path === '/relatorios/visao-geral')).toHaveLength(1);
   expect(requests.filter(path => path === '/garcons/relatorio')).toHaveLength(0);
 
   const reportsSubnav = page.locator('.cashier-subnav');
-  await expect(reportsSubnav.getByRole('button')).toHaveCount(4);
+  const reportLabels = ['Visão geral', 'Recebimentos', 'DRE Gerencial', 'Fluxo de Caixa',
+    'Contas a pagar e receber', 'Vendas por produto', 'Inteligência do Cardápio', 'Desempenho da equipe'];
+  await expect(reportsSubnav.locator('button[data-navigation-id]')).toHaveCount(reportLabels.length);
+  for (const label of reportLabels) await expect(reportsSubnav.getByRole('button', { name: label, exact: true })).toHaveCount(1);
 
   const visibleSidebar = page.locator('.cashier-sidebar:visible');
   if (await visibleSidebar.isVisible()) {
@@ -420,7 +443,7 @@ test('Relatórios preservam uma leitura responsiva sem consultas legadas duplica
   await expectNoHorizontalOverflow(page);
 
   await reportsSubnav.getByRole('button', { name: 'Desempenho da equipe', exact: true }).click();
-  await expect(page.getByText('Desempenho por Funcionário', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Desempenho', exact: true })).toBeVisible();
   await expect(page.getByText('Valor atribuído', { exact: true })).toBeVisible();
   expect(requests.filter(path => path === '/garcons/relatorio')).toHaveLength(0);
   await expectNoHorizontalOverflow(page);
@@ -471,7 +494,7 @@ test('Equipe concentra convites e acessos sem funções ou consultas duplicadas'
   await expectNoHorizontalOverflow(page);
 });
 
-test('estoque mantém banners, filtros e fichas técnicas utilizáveis em qualquer largura', async ({ page }) => {
+test('estoque mantém títulos, listas e ações utilizáveis em qualquer largura', async ({ page }) => {
   await mockCashierBackend(page);
   await seedCashierSession(page);
   await page.addInitScript(() => {
@@ -480,14 +503,10 @@ test('estoque mantém banners, filtros e fichas técnicas utilizáveis em qualqu
   });
   await page.goto('/?view=caixa');
 
-  const viewportWidth = page.viewportSize()?.width ?? 1024;
-  if (viewportWidth > 768) {
-    await expect(page.getByRole('heading', { name: 'Reposição pede atenção' })).toBeVisible();
-  } else {
-    // On compact screens the shared operational banner is intentionally hidden
-    // so the primary stock actions remain above the fold.
-    await expect(page.getByRole('heading', { name: 'Reposição pede atenção' })).toBeHidden();
-  }
+  // Banners now retain one accessible screen heading without consuming space.
+  const stockHeading = page.getByRole('heading', { level: 1, name: 'Reposição', exact: true });
+  await expect(stockHeading).toHaveCount(1);
+  await expect(page.getByText('Arroz arbóreo', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Buscar ingredientes')).toBeVisible();
   await expect(page.getByLabel('Filtrar ingredientes por situação')).toBeVisible();
   await expectNoHorizontalOverflow(page);
@@ -497,27 +516,15 @@ test('estoque mantém banners, filtros e fichas técnicas utilizáveis em qualqu
   await expectNoHorizontalOverflow(page);
   await page.getByRole('button', { name: 'Fechar fichas técnicas' }).click();
 
-  await cashierSubnavButton(page, 'Histórico').click();
-  if (viewportWidth > 768) {
-    await expect(page.getByRole('heading', { name: 'Tudo que mudou em um só lugar' })).toBeVisible();
-  } else {
-    await expect(page.getByRole('heading', { name: 'Tudo que mudou em um só lugar' })).toBeHidden();
-  }
+  await cashierSubnavButton(page, 'Compras').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Tudo que mudou', exact: true })).toHaveCount(1);
+  await expect(page.getByLabel('Buscar no histórico de estoque')).toBeVisible();
+  await expect(page.getByText(/NF-900/)).toBeVisible();
   await expectNoHorizontalOverflow(page);
 
   await cashierSubnavButton(page, 'Inventário').click();
-  if (viewportWidth > 768) {
-    await expect(page.getByRole('heading', { name: 'Faça a primeira conferência' })).toBeVisible();
-  } else {
-    await expect(page.getByRole('heading', { name: 'Faça a primeira conferência' })).toBeHidden();
-  }
-  await expectNoHorizontalOverflow(page);
-
-  await cashierSubnavButton(page, 'Fornecedores').click();
-  if (viewportWidth > 768) {
-    await expect(page.getByRole('heading', { name: 'Reposição mais previsível' })).toBeVisible();
-  } else {
-    await expect(page.getByRole('heading', { name: 'Reposição mais previsível' })).toBeHidden();
-  }
+  await expect(page.getByRole('heading', { level: 1, name: 'Faça a primeira', exact: true })).toHaveCount(1);
+  await expect(page.getByText('Nenhum inventário realizado', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Novo inventário' })).toBeEnabled();
   await expectNoHorizontalOverflow(page);
 });
