@@ -59,6 +59,7 @@ export default function ComplementosTab({
   const [categorias, setCategorias] = useState<CategoriaHierarquia[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const groupSearchRef = useRef<HTMLInputElement>(null);
   const [optionSearch, setOptionSearch] = useState('');
   const [newOptionName, setNewOptionName] = useState('');
   const [newOptionPrice, setNewOptionPrice] = useState('0');
@@ -519,8 +520,8 @@ export default function ComplementosTab({
           </div>
           <p className="text-xs text-koma-muted mt-1 max-w-2xl">
             {marmitariaCadastro
-              ? 'Cadastre proteínas, acompanhamentos e escolhas de outros produtos, como sabores de bebidas. Os limites das quentinhas são definidos em cada tamanho na aba Produtos.'
-              : 'Crie escolhas incluídas no preço (ex.: ponto da carne, molho) ou adicionais pagos (ex.: bacon extra). Defina onde aparecem e pause opções indisponíveis.'}
+              ? 'Cadastre proteínas e acompanhamentos. Ajuste os limites das quentinhas em Produtos.'
+              : 'Organize escolhas incluídas e adicionais pagos.'}
           </p>
         </div>
 
@@ -528,8 +529,10 @@ export default function ComplementosTab({
           <div className="relative">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
             <input
-              type="text"
-              placeholder="Buscar grupo..."
+              ref={groupSearchRef}
+              type="search"
+              aria-label="Buscar grupo ou opção"
+              placeholder="Buscar grupo ou opção"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               className="min-h-11 pl-9 pr-3 py-2 bg-koma-input border border-koma-border rounded-xl text-sm text-koma-foreground placeholder:text-koma-muted focus:outline-none focus:border-koma-border-strong w-48 sm:w-64"
@@ -553,14 +556,23 @@ export default function ComplementosTab({
       {loading ? (
         <div className="py-12 text-center text-xs text-koma-muted">Carregando complementos...</div>
       ) : filteredGrupos.length === 0 ? (
-        <div className="py-12 text-center bg-koma-card border border-koma-border rounded-2xl">
-          <Layers className="w-10 h-10 mx-auto text-koma-muted opacity-40 mb-3" />
-          <h3 className="text-sm font-bold text-koma-foreground" style={{ fontFamily: 'var(--koma-font-display)' }}>
-            Nenhuma escolha ou adicional cadastrado
+        <div className="rounded-2xl border border-koma-border bg-koma-card px-4 py-8 text-center">
+          <Layers aria-hidden="true" className="mx-auto mb-3 h-8 w-8 text-koma-muted" />
+          <h3 role="status" className="text-sm font-bold text-koma-foreground" style={{ fontFamily: 'var(--koma-font-display)' }}>
+            {grupos.length > 0 ? 'Nenhum resultado' : 'Nenhum grupo cadastrado'}
           </h3>
-          <p className="text-xs text-koma-muted mt-1 max-w-md mx-auto">
-            Cadastre os grupos e adicionais manualmente para manter o cardápio sob seu controle.
-          </p>
+          {grupos.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                groupSearchRef.current?.focus();
+              }}
+              className="mt-2 inline-flex min-h-11 items-center rounded-xl border border-koma-border bg-koma-panel px-4 text-sm font-semibold text-koma-foreground transition hover:bg-koma-raised"
+            >
+              Limpar busca
+            </button>
+          )}
         </div>
       ) : (
         <div className="columns-1 md:columns-2 xl:columns-3 gap-4">
