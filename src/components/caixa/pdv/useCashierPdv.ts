@@ -894,7 +894,11 @@ export function useCashierPdv({
       const data = await res.json();
       const { promotions, isValid } = extractPromotionsPayload(data);
       if (!isValid) {
-        showToast('Não foi possível carregar as ofertas ativas do PDV.', 'info');
+        // O Caixa exibe um aviso por vez. A leitura secundária na volta ao
+        // balcão não pode substituir a falha de uma venda ainda sem resolução.
+        if (!pdvPendingOperationRef.current) {
+          showToast('Não foi possível carregar as ofertas ativas do PDV.', 'info');
+        }
         return;
       }
       setRawPromotions(promotions);
