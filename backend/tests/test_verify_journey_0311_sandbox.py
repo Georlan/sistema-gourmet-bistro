@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
-import uuid
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -43,6 +44,14 @@ def test_full_mode_cannot_report_homologation_or_run_provider_calls(
 
 
 def test_backend_mode_labels_partial_evidence(verifier, monkeypatch, capsys):
+    monkeypatch.setenv("ENABLE_OUTBOX_WORKER", "true")
+    monkeypatch.setenv("RUN_MIGRATIONS_ON_STARTUP", "true")
+
+    def assert_no_worker_or_migrations():
+        assert os.environ["ENABLE_OUTBOX_WORKER"] == "false"
+        assert os.environ["RUN_MIGRATIONS_ON_STARTUP"] == "false"
+
+    monkeypatch.setattr(verifier, "_assert_disposable_backend_qa", assert_no_worker_or_migrations)
     monkeypatch.setattr(sys, "argv", ["verify_journey_0311_sandbox.py", "--mode", "backend-qa"])
     monkeypatch.setattr(
         verifier, "_run_preflight", lambda: {"database_postgres": True, "qa_test_email": "owner@example.invalid"}
@@ -55,48 +64,83 @@ def test_backend_mode_labels_partial_evidence(verifier, monkeypatch, capsys):
     assert "'asaas_customer_link_verified': False" in output
 
 
-def test_backend_mode_requires_postgres(verifier, monkeypatch, capsys):
+def test_backend_mode_requires_postgres(verifier, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["verify_journey_0311_sandbox.py", "--mode", "backend-qa"])
     monkeypatch.setattr(
         verifier, "_run_preflight", lambda: {"database_postgres": False, "qa_test_email": "owner@example.invalid"}
     )
     monkeypatch.setattr(verifier, "_run_journey_b_backend", lambda **_: pytest.fail("must require PostgreSQL"))
-    assert verifier.main() != 0
-    assert "PostgreSQL" in capsys.readouterr().err
+    with pytest.raises(SystemExit, match="PostgreSQL"):
+        verifier.main()
 
 
-def test_temporary_qa_server_exposes_only_single_activation(verifier, monkeypatch):
-    from urllib.error import HTTPError
-    from urllib.request import Request, urlopen
+def test_invite_proof_cannot_be_replayed(verifier, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["verify_journey_0311_sandbox.py", "--mode", "external-invite-qa"])
+    monkeypatch.setenv("KOMA_JORNADA_B_SINGLE_INVITE", "yes")
+    monkeypatch.setattr(verifier, "_run_preflight", lambda: pytest.fail("must stop before preflight"))
+    assert verifier.main() == 2
+    assert "48453392778" in capsys.readouterr().err
 
-    approved_token = str(uuid.uuid4())
-    calls = []
 
-    def activate(client, email, token):
-        calls.append((email, token))
-        return token == approved_token
+def _local_settings(monkeypatch, **overrides):
+    url = "postgresql://test@127.0.0.1:5433/koma_jornada_b_test"
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv("DATABASE_URL", url)
+    data = {
+        "DATABASE_URL": url,
+        "RESEND_API_KEY": "",
+        "KOMA_SAAS_ASAAS_API_KEY": "",
+        "KOMA_SAAS_ASAAS_ENABLED": False,
+        "KOMA_SAAS_AUTO_BILLING_ENABLED": False,
+    }
+    data.update(overrides)
+    monkeypatch.setitem(sys.modules, "app.config", SimpleNamespace(settings=SimpleNamespace(**data)))
 
-    monkeypatch.setattr(verifier, "_activate", activate)
-    server, activated = verifier._serve_invite_activation(None, "owner@example.invalid", 0)
-    base = f"http://127.0.0.1:{server.server_port}"
-    try:
-        with urlopen(f"{base}/ativar", timeout=3) as response:
-            assert response.status == 200
-            assert response.headers["Cache-Control"] == "no-store"
-        with pytest.raises(HTTPError) as not_public:
-            urlopen(f"{base}/api/provisioning/express", timeout=3)
-        assert not_public.value.code == 404
-        with pytest.raises(HTTPError) as invalid:
-            urlopen(Request(f"{base}/ativar", data=b"invalid"), timeout=3)
-        assert invalid.value.code == 400
-        assert not calls
-        with urlopen(Request(f"{base}/ativar", data=approved_token.encode()), timeout=3) as response:
-            assert response.status == 200
-        assert activated.is_set()
-        with pytest.raises(HTTPError) as duplicate:
-            urlopen(Request(f"{base}/ativar", data=approved_token.encode()), timeout=3)
-        assert duplicate.value.code == 409
-        assert calls == [("owner@example.invalid", approved_token)]
-    finally:
-        server.shutdown()
-        server.server_close()
+
+@pytest.mark.parametrize("setting,value", [
+    ("RESEND_API_KEY", "fake-key"),
+    ("KOMA_SAAS_ASAAS_API_KEY", "fake-key"),
+    ("KOMA_SAAS_ASAAS_ENABLED", True),
+    ("KOMA_SAAS_AUTO_BILLING_ENABLED", True),
+    ("DATABASE_URL", "sqlite:///:memory:"),
+])
+def test_local_runner_requires_effective_offline_configuration(verifier, monkeypatch, setting, value):
+    _local_settings(monkeypatch, **{setting: value})
+    with pytest.raises(SystemExit, match="credenciais"):
+        verifier._assert_disposable_backend_qa()
+
+
+@pytest.mark.parametrize("env,url", [
+    ("development", "postgresql://test@127.0.0.1:5433/koma_jornada_b_test"),
+    ("test", "postgresql://test@127.0.0.1:5433/koma_app"),
+    ("test", "postgresql://test@db.example.invalid:5433/koma_jornada_b_test"),
+    ("test", "postgresql://test@127.0.0.1:5433/koma_jornada_b_test?application_name=qa"),
+])
+def test_local_runner_rejects_non_disposable_targets(verifier, monkeypatch, env, url):
+    monkeypatch.setenv("ENVIRONMENT", env)
+    monkeypatch.setenv("DATABASE_URL", url)
+    with pytest.raises(SystemExit, match="BLOQUEADO"):
+        verifier._assert_disposable_backend_qa()
+
+
+def test_local_runner_accepts_designated_loopback_without_provider_config(verifier, monkeypatch):
+    _local_settings(monkeypatch)
+    verifier._assert_disposable_backend_qa()
+
+
+@pytest.mark.parametrize("tenant,owner,expected", [(88, "qa-owner", True), (99, "qa-owner", False), (88, "other", False)])
+def test_backend_evidence_requires_owner_and_tenant_from_activation(verifier, tenant, owner, expected):
+    class Client:
+        def post(self, url, **kwargs):
+            assert url == "/auth/ativar"
+            return SimpleNamespace(
+                status_code=200,
+                json=lambda: {"usuario": {"restaurante_id": tenant, "id": owner}, "access_token": "synthetic"},
+            )
+
+        def get(self, url, *, headers):
+            assert expected and url == "/caixa/configuracoes"
+            assert headers == {"Authorization": "Bearer synthetic"}
+            return SimpleNamespace(status_code=200)
+
+    assert verifier._activate(Client(), "owner@example.invalid", "synthetic-invite", 88, "qa-owner") is expected
