@@ -160,3 +160,9 @@ Esta seção atualiza o acompanhamento existente de 07–08/12; os registros ant
 5. **P1 patrimônio e fornecedores:** avançar nos instrumentos e DPAs gratuitos e acompanhar INPI sem depósito pago.
 
 Fontes da atualização: repasse operacional de 11/12 às 17h26 (consultas autenticadas reportadas), confirmação de aprovação comercial por e-mail, planilha empresarial restrita (abas Fiscal, PF histórico, Livro PJ e Conciliação) e conferência dos PRs, do job de convite e da configuração jurídica na main. Os detalhes privados permanecem no Drive restrito. Não houve nesta atualização declaração, pagamento, baixa, cobrança, alteração de produção ou ativação jurídica.
+
+### Rechecagem da conta Asaas — 12/12/2026, 17h19 (Brasília)
+
+- No painel autenticado de produção, dados comerciais seguem **aprovados**; documento de identificação e selfie do sócio diretor seguem **em análise**; aprovação geral **pendente**. A seção Pix ainda solicita conclusão do cadastro. Não apareceu pedido específico de reenvio. Saldo exibido não prova disponibilidade para movimentação.
+- Sem chave Pix empresarial ativa comprovada ou procedimento alternativo de movimentação confirmado. Após aprovação geral, conferir titularidade e a elegibilidade da chave via selfie aprovada antes de avaliar TED; depois, verificar continuidade de cobranças e webhook em somente leitura. `01.06` e `01.07` não encerrados. Preservar chave de produção e identidade contratual vigentes.
+- Na `main` em `8ad3421808ffb10a23ecb324141bfab1ecd312f2`, #1804, #1805 e #1807 já integrados; #1811 e #1812 seguem em rascunho. A liberação do Pix não depende desses PRs. Não houve reenvio documental, nova cobrança, movimentação, alteração de configuração ou ativação jurídica.
