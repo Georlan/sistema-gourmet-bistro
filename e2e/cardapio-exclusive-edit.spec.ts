@@ -18,7 +18,7 @@ test('editar produto exclusivo preserva o uso somente em promoções', async ({p
   await page.goto('/?view=caixa');
   const card = page.locator('article').filter({has:page.getByRole('heading',{name:'Bebida do conjunto',exact:true})});
   await expect(card).toContainText('Só em promoções');
-  await card.getByRole('button',{name:'Editar',exact:true}).click();
+  await card.getByRole('button',{name:'Editar Bebida do conjunto',exact:true}).click();
   await expect(page.getByRole('checkbox',{name:'Vender somente em promoções'})).toBeChecked();
   const saved=page.waitForRequest(r=>r.method()==='PUT' && r.url().endsWith('/produtos/exclusive'));
   await page.getByRole('button',{name:'Salvar alterações',exact:true}).click();
@@ -56,7 +56,7 @@ test('editar produto associa adicional sem alterar escolha herdada da categoria'
   }));
   await page.goto('/?view=caixa');
   const card = page.locator('article').filter({has:page.getByRole('heading',{name:'Risoto da casa',exact:true})});
-  await card.getByRole('button',{name:'Editar',exact:true}).click();
+  await card.getByRole('button',{name:'Editar Risoto da casa',exact:true}).click();
   const dialog = page.getByRole('dialog',{name:'Editar produto'});
   await dialog.getByRole('tab', { name: 'Adicionais' }).click();
   const categoryChoice = dialog.getByRole('checkbox',{name:'Associar Molho da casa ao produto'});
@@ -361,6 +361,25 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   await page.keyboard.press('Escape');
   await expect(rowActions).toBeFocused();
   await expect(rowActions).toHaveAttribute('aria-expanded', 'false');
+
+  const risotoCard = list.locator('article').filter({ has: page.getByRole('heading', { name: 'Risoto da casa', exact: true }) });
+  const editTarget = risotoCard.getByRole('button', { name: 'Editar Risoto da casa', exact: true });
+  await expect(editTarget).toBeVisible();
+  // Open from the thumbnail area, not from the price or availability controls.
+  const cover = await risotoCard.locator('.relative').first().boundingBox();
+  expect(cover).not.toBeNull();
+  await page.mouse.click(cover!.x + 18, cover!.y + 22);
+  const productEditor = page.getByRole('dialog', { name: 'Editar produto' });
+  await expect(productEditor).toBeVisible();
+  await expect(productEditor.getByText('Risoto da casa', { exact: true })).toBeVisible();
+  await expect(productEditor.getByText('Foto do produto', { exact: false })).toBeHidden();
+  await productEditor.getByRole('tab', { name: 'Fotos', exact: true }).click();
+  await expect(productEditor.getByRole('button', { name: 'Adicionar foto do produto', exact: true })).toBeVisible();
+  if (process.env.KOMA_CATALOG_EVIDENCE === '1') {
+    await page.screenshot({ path: info.outputPath(`Editor-fotos-${info.project.name}.png`), animations: 'disabled' });
+  }
+  await productEditor.getByRole('button', { name: 'Fechar', exact: true }).click();
+  await expect(productEditor).toHaveCount(0);
 
   const categories = page.getByRole('group', { name: 'Categorias do cardápio' });
   // Keep the order from the catalog snapshot, not alphabetical or by availability.
