@@ -31,7 +31,6 @@ import type { Product } from '../../types';
 import type { CatalogCategory } from '../../catalog/catalog';
 import { getEffectiveProductPrice, getProductBadgeLabel } from '../../domain/productMerchandising';
 import { smartSearchMatch } from '../../domain';
-import './catalogProductCards.css';
 
 export interface BatchEditPayload {
   reajuste_percentual?: number;

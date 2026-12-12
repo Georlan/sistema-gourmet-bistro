@@ -9,6 +9,7 @@ import { getPersistedOperationalPortal, saveOperatorSession } from "./utils/auth
 import { forgetInstalledOperatorSession, loadInstalledOperatorSession } from "./utils/installedOperatorSession";
 import ReactDOM from "react-dom/client";
 import "./index.css";
+import "./components/cardapio/catalogProductCards.css";
 import { KomaLoading } from "./components/app/KomaLoading";
 import { initializeKomaTheme } from "./config/theme";
 import { AppRecoveryBoundary } from "./components/auth/AppRecoveryBoundary";

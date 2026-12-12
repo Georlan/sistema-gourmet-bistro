@@ -317,7 +317,17 @@ test('Cardápio mantém filtros e ações principais fáceis em qualquer largura
   await expect(productDialog.getByLabel('Nome do produto')).toBeVisible();
   await expect(productDialog.getByLabel('Preço de venda')).toBeVisible();
   await expect(productDialog.getByLabel('Categoria', { exact: true })).toHaveValue('cat-pratos');
+  const name = productDialog.getByLabel('Nome do produto');
+  await name.fill('Produto provisório');
+  await expect(productDialog.getByText('Foto do produto')).toBeHidden();
+  await productDialog.getByRole('tab', { name: 'Fotos', exact: true }).click();
   await expect(productDialog.getByText('Foto do produto')).toBeVisible();
+  await expect(productDialog.locator('input[type="file"]')).toHaveCount(1);
+  const chooser = page.waitForEvent('filechooser');
+  await productDialog.getByRole('button', { name: 'Adicionar foto do produto', exact: true }).click();
+  expect((await chooser).isMultiple()).toBe(false);
+  await productDialog.getByRole('tab', { name: 'Produto', exact: true }).click();
+  await expect(name).toHaveValue('Produto provisório');
   await expectNoHorizontalOverflow(page);
   await productDialog.getByRole('button', { name: 'Fechar' }).click();
 
