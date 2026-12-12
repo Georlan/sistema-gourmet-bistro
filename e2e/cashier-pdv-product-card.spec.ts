@@ -822,3 +822,19 @@ test('PDV repete o envio original quando o primeiro POST cadastrou o cliente', a
   expect(sends[0].cliente_id).toBeUndefined();
   expect(sends[1]).toEqual(sends[0]);
 });
+
+test('PDV mantém a falha de venda visível se as ofertas chegam inválidas na recuperação', async ({ page }) => {
+  await openNewOrder(page);
+  await page.route('**/cardapio/modificadores/venda-direta', route =>
+    route.fulfill({ status: 503, json: { detail: 'Venda em conferência' } }));
+  await page.getByRole('button', { name: 'Adicionar Risoto da casa rapidamente' }).click();
+  if ((page.viewportSize()?.width ?? 1366) < 1280) await page.getByRole('button', { name: 'Carrinho (1)' }).click();
+  await page.locator('#pdv-submit-btn').click();
+  await expect(page.getByTestId('pdv-unconfirmed')).toBeVisible();
+  await page.route('**/api/cardapio-digital/promocoes', route => route.fulfill({ json: {} }));
+  const refreshed = page.waitForResponse(res => res.url().endsWith('/api/cardapio-digital/promocoes'));
+  await page.evaluate(() => window.dispatchEvent(new Event('koma_catalog_updated')));
+  await (await refreshed).finished();
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await expect(page.getByRole('alert').filter({ hasText: 'Erro ao registrar venda: Venda em conferência' })).toBeVisible({ timeout: 1200 });
+});
