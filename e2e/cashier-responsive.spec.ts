@@ -288,7 +288,24 @@ test('Cardápio mantém filtros e ações principais fáceis em qualquer largura
   await seedCatalogSession(page);
   await page.goto('/?view=caixa');
 
-  await expect(page.locator('#cardapio-subtab-produtos')).toBeVisible();
+  const menuNav = page.getByRole('navigation', { name: 'Telas desta área' });
+  for (const label of ['Produtos', 'Complementos', 'Promoções e vitrine', 'Preparo e impressão']) {
+    await expect(menuNav.getByRole('button', { name: label, exact: true })).toBeInViewport({ ratio: 1 });
+  }
+  await expect(menuNav.getByRole('button', { name: 'Produtos', exact: true })).toHaveAttribute('aria-current', 'page');
+  await menuNav.getByRole('button', { name: 'Complementos', exact: true }).click();
+  await expect(menuNav.getByRole('button', { name: 'Complementos', exact: true })).toHaveAttribute('aria-current', 'page');
+  await menuNav.getByRole('button', { name: 'Promoções e vitrine', exact: true }).click();
+  await expect(page.locator('#menu-promotions-heading')).toBeVisible();
+  if (process.env.KOMA_CATALOG_EVIDENCE === '1') {
+    await page.screenshot({ path: test.info().outputPath('Promocoes.png'), animations: 'disabled' });
+  }
+  await menuNav.getByRole('button', { name: 'Preparo e impressão', exact: true }).click();
+  await expect(page.getByLabel('Buscar categorias')).toBeVisible();
+  if (process.env.KOMA_CATALOG_EVIDENCE === '1') {
+    await page.screenshot({ path: test.info().outputPath('Preparo.png'), animations: 'disabled' });
+  }
+  await menuNav.getByRole('button', { name: 'Produtos', exact: true }).click();
   await expect(page.getByLabel('Buscar produtos')).toBeVisible();
   await expect(page.getByLabel('Categorias do cardápio')).toBeVisible();
   const filters = page.getByRole('button', { name: 'Filtros', exact: true });
@@ -334,6 +351,11 @@ test('Cardápio mantém filtros e ações principais fáceis em qualquer largura
   await page.locator('#cardapio-subtab-categorias').click();
   await expect(page.getByLabel('Buscar categorias')).toBeVisible();
   await expect(page.getByLabel('Rotas de impressão')).toBeVisible();
+  const categorySearch = page.getByLabel('Buscar categorias');
+  await categorySearch.fill('Pratos');
+  await expect(page.getByRole('button', { name: 'Mover Pratos para baixo' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Limpar filtros para reordenar' }).click();
+  await expect(page.getByRole('button', { name: 'Mover Pratos para baixo' })).toBeEnabled();
   const routeRequest = page.waitForRequest(request => (
     request.method() === 'PUT'
     && new URL(request.url()).pathname === '/produtos/categorias/cat-pratos'

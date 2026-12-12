@@ -157,3 +157,44 @@
   background: var(--koma-danger-bg);
   border: 1px solid var(--koma-danger-border);
 }
+
+.koma-menu-navigation .cashier-subnav__button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .375rem;
+}
+.koma-menu-tab-short { display: none; }
+.koma-prep-filter[aria-pressed='true'] {
+  color: var(--koma-success-text);
+  background: var(--koma-success-bg);
+  border-color: var(--koma-success-border);
+}
+@media (max-width: 767px) {
+  .cashier-shell .koma-menu-navigation .cashier-subnav__scroll {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    overflow: visible;
+  }
+  .cashier-shell .koma-menu-navigation .cashier-subnav__button {
+    min-width: 0;
+    flex-direction: column;
+    gap: .1875rem;
+    padding-block: .25rem;
+    padding-inline: .125rem !important;
+    font-size: clamp(.65rem, 3vw, .6875rem);
+    line-height: 1.15;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .koma-menu-navigation :is(.cashier-subnav__arrow,.koma-menu-tab-full,.koma-menu-tab-count) { display: none; }
+  .koma-menu-tab-short { display: inline; white-space: nowrap; }
+  .koma-prep-card-head { flex-wrap: wrap; }
+  .koma-prep-card-head > .koma-prep-card-name { min-width: calc(100% - 3.75rem); }
+}
+
+.koma-prep-card-head :is(button[title], summary[aria-label]) {
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
