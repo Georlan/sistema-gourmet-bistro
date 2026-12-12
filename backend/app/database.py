@@ -7,7 +7,9 @@ import select
 import threading
 from time import monotonic
 
-from fastapi import Request
+from anyio.lowlevel import RunVar
+from anyio.to_thread import current_default_thread_limiter
+from fastapi import HTTPException, Request
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session, declarative_base, sessionmaker, with_loader_criteria
 from sqlalchemy.pool import QueuePool
@@ -481,31 +483,44 @@ def get_tenant_id_str(restaurante_id: int | None) -> str:
 
 
 # DB Session dependency generator supporting dynamic tenant databases
-async def get_db(request: Request = None):
-    """Entrega uma sessão síncrona sem consumir um worker apenas para o yield/cleanup.
-
-    As consultas continuam executadas pelas rotas/dependências síncronas no threadpool,
-    mas criar e devolver a sessão como dependência assíncrona impede starvation quando
-    a concorrência HTTP supera o tamanho do QueuePool. O cleanup também fica garantido
-    no contexto da própria requisição, devolvendo a conexão ao pool sem depender de um
-    novo worker disponível.
-    """
-    tenant_id = "default"
-    restaurante_id = current_restaurante_id.get()
-
-    if request:
-        tenant_id = request.headers.get("X-Tenant-ID", "default")
+_sync_admission: RunVar[asyncio.BoundedSemaphore] = RunVar("koma_sync_db_admission")
 
 
-    # O dependency HTTP sempre fixa explicitamente o tenant resolvido pelo JWT.
-    # Sessões de request portanto não acompanham trocas acidentais de ContextVar.
-    db = SessionLocal(restaurante_id=restaurante_id)
-
+async def _admit_sync_request(request: Request | None) -> asyncio.BoundedSemaphore | None:
+    # A sync dependency can hold a checkout while FastAPI queues the endpoint
+    # (or response validation) on the same workers as QueuePool waiters.
+    # Queue *before* dispatch. Leave workers for these continuations. Long-lived
+    # async streams and workers outside the HTTP lifecycle do not take a slot.
+    if (request is None or engine.dialect.name != "postgresql"
+            or not isinstance(engine.pool, QueuePool)
+            or asyncio.iscoroutinefunction(request.scope.get("endpoint"))):
+        return None
+    slots = _sync_admission.get(None)
+    if slots is None:
+        workers = int(current_default_thread_limiter().total_tokens)
+        capacity = max(1, min(workers // 2, 2 * engine.pool.size()))
+        slots = asyncio.BoundedSemaphore(capacity)
+        _sync_admission.set(slots)
     try:
-        yield db
+        await asyncio.wait_for(slots.acquire(), timeout=engine.pool.timeout())
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(status_code=503, detail="Servidor ocupado. Tente novamente.") from exc
+    return slots
+
+
+async def get_db(request: Request = None):
+    """Uma sessão por requisição, com fila assíncrona antes do pool síncrono."""
+    slots = await _admit_sync_request(request)
+    try:
+        db = SessionLocal(restaurante_id=current_restaurante_id.get())
+        try:
+            yield db
+        finally:
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(_DB_CLOSE_EXECUTOR, db.close)
     finally:
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(_DB_CLOSE_EXECUTOR, db.close)
+        if slots is not None:
+            slots.release()
 
 
 def validate_postgres_runtime_role() -> None:

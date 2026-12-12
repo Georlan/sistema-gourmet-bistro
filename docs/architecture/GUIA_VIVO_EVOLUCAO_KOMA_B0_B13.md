@@ -428,6 +428,10 @@ O quadro preserva os achados anteriores às entregas B8. As três linhas de fina
 - **`RTT=0ms`:** Estágio A (1 loja) `24/24 OK` (`24,55 rps`, `p95=530ms`), Estágio B (10 lojas) `60/60 OK` (`24,82 rps`, `p95=1253ms`), Estágio C (100 lojas) `180/180 OK` (`22,27 rps`, `p95=3230ms`, `0` timeouts vs `131` antes).
 - **`RTT=25ms` (Railway `sfo` ↔ Supabase):** Estágio A `24/24 OK` (`5,35 rps`), Estágio B `60/60 OK` (`7,49 rps`, `0` erros vs `51,7%` antes), **Estágio C (100 lojas): `131/180 OK`, `49× HTTP 500`, `52` timeouts** *(comprova gargalo físico do pool=4 com RTT=25ms)*.
 
+### Onda 2 · prova local em 12/12/2026
+
+B2/B11 em `85d322c` sobre `71b84be`. No mix PG 17.9 com RTT simulado de 25 ms e pool 4+0, a etapa de 100 lojas passou de 89/180 para 180/180 HTTP 2xx, 98→0 timeouts do pool e 11→30 retiradas persistidas em 30 tentativas. A sonda de criação isolada caiu de 30 para 26 execuções no serviço e de 60 para 56 no POST. Persistem 8,12 s de fila p95 antes da sessão e piora de mediana nas três escalas menores. [Prova por escala, limites e regressões](../ux/tasklist-organizacao-uso.md#b11-onda-2-e-b2--12122026--qa-isolado). A amostra não certifica capacidade sustentada.
+
 ### Ponto exato de retomada (Onda 2 do B11 — tarefas pendentes)
 1. **Redução profunda de SQLs em `OrderApplicationService.create_order` (`56 → <20` SQLs)** — pré-requisito de código para suportar >30 lojas em `RTT=25ms`.
 2. **Limpeza dos 4 `duplicate_index` (`WARN`) restantes no Supabase** (detectados ao vivo nos Performance Advisors de 24/11).

@@ -16,6 +16,33 @@ Este tracker é executável: cada item deve resultar em mudança concreta, teste
 - [ ] App do Garçom — onda 3: consumo → itens prontos → pagamento/fechamento, removendo estados ambíguos e ações redundantes.
 - [ ] Impressão — onda única: consolidar diagnóstico, configuração, teste e status da fila em uma sequência operacional curta.
 
+### B11 Onda 2 e B2 · 12/12/2026 · QA isolado
+
+Dono Astra 6.3, base `71b84be`, correção `85d322c`. Um par por escala, PG 17.9 descartável migrado, `worker_test` membro de `koma_app` sem bypass, Uvicorn com um worker. Mesmo script `backend/scripts/benchmark_b11_scale_1_10_100.py --sim-rtt-ms 25 --extra-stages`, pool 4 + 0, timeout 15 s. Ordem histórica 1, 10, 100, 25, 50. Sem agente físico. O mix tem seis operações, apenas uma em cada seis é venda direta de retirada. Escala indica lojas do mix, não vendas simultâneas em todas as lojas.
+
+| Lojas / concorrência | HTTP 2xx / total | p95 mix ms | HTTP 500 | Timeouts pool | PDV 2xx / envios | p95 PDV ms | Banco C/L/I |
+|---|---|---|---|---|---|---|---|
+| 1 / 8 | 24→24 /24 | 3392→2841 | 0→0 | 0→0 | 4→4 /4 | 3654→3248 | 4→4 |
+| 10 / 24 | 60→60 /60 | 6286→5129 | 0→0 | 0→0 | 10→10 /10 | 7180→5719 | 10→10 |
+| 25 / 24 | 50→50 /50 | 5998→5076 | 0→0 | 0→0 | 8→8 /8 | 7495→5866 | 8→8 |
+| 50 / 50 | 49→100 /100 | 30561→9269 | 51→0 | 51→0 | 7→16 /16 | 33417→10273 | 7→16 |
+| 100 / 50 | 89→180 /180 | 30607→10431 | 91→0 | 98→0 | 11→30 /30 | 32297→11123 | 11→30 |
+
+Contagem por prefixo da chave da etapa. Comandas, lançamentos, itens e chaves distintas tiveram a mesma contagem em cada célula C/L/I. Nenhuma falha do cliente HTTP. Timeouts contam tentativas de conexão, inclusive internas. Em 100 lojas, 19 dos 91 erros eram do PDV. As quatro conexões ficaram retidas por cerca de 14 s entre detalhes do Caixa e autenticação dos agentes. A fila assíncrona agora limita a disputa por threads antes da sessão nas rotas síncronas PG. Ao exceder o limite de espera, responde 503 antes de criar a sessão.
+
+| Lojas | Fila antes da sessão ms | Espera no pool ms | Transação de gravação ms | SQL ms | SQLs por envio OK | SQLs em create_order |
+|---|---|---|---|---|---|---|
+| 1 | —→0 | 1211→766 | 2817→2643 | 2696→2317 | 53→52 | 23→22 |
+| 10 | —→3290 | 5304→1096 | 2132→1842 | 1892→1442 | 55,8→53,6 | 25,8→23,6 |
+| 25 | —→2973 | 5360→1588 | 1988→1847 | 1544→1441 | 58,25→54 | 28,25→24 |
+| 50 | —→7631 | 18155→1409 | 2046→1875 | 1572→1444 | 59→53,5 | 29→23,5 |
+| 100 | —→8120 | 27390→1276 | 2083→2133 | 1561→1511 | 60→55,6 | 30→25,6 |
+
+Tempos p95 dos envios PDV concluídos. Instrumentação local por requisição, espera somada em QueuePool, última transação de begin até commit, SQL do HTTP inteiro incluindo RTT simulado. Tempos sobrepostos, não somar. Contagens médias de execuções de cursor. Sonda isolada com cadastro novo caiu de 60 para 56 no HTTP e de 30 para 26 no serviço. A composição dos sucessos mudou. O p50 do mix piorou de 649 para 819 ms, 2553 para 3095 ms e 2865 para 3339 ms em 1/10/25. A transação p95 em 100 cresceu 50 ms.
+
+- [x] PG17 real, duas tentativas concorrentes e replay entregaram a mesma conta. Um lançamento de R$ 35 em produção, saldo pago zero, estoque 10→8, um evento e um job lógico. Chave conflitante 409, item de outra loja 422 sem gravação parcial, leitura por outra loja 404 e invisível sob RLS.
+- [ ] Repetir com carga sustentada e mais itens. A fila p95 de 8,12 s em 100 continua cara. Teste histórico de InitPlan encontrou as mesmas 90 políticas fora do padrão na base e após o patch. Sem alteração de políticas.
+
 ### Vendas → Pedidos · QA de 11/12/2026
 
 Dono da correção e da prova: Astra 6.3, branch `fix/pedidos-sincronia-1112`, base `87a28e59`. Estado local de QA, sem publicação.
