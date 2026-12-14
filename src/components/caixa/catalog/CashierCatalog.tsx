@@ -1,5 +1,5 @@
 import { ProductEditorSectionHeader } from './ProductEditorSectionHeader';
-import { useActionDialog } from '../../shared/useActionDialog';
+import { useActionDialog, userMessage } from '../../shared/useActionDialog';
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 
 import { MAX_IMAGE_UPLOAD_SOURCE_BYTES, prepareImageUpload } from '../../../utils/imageUpload';
@@ -363,17 +363,40 @@ export default function CashierCatalog({
     return () => { cancelled = true; };
   }, [showProductModal, editingFamilyId, isMarmitaria, apiBaseUrl, authorization, cacheScopeKey]);
 
+  const activeMenuIds = cardapiosAtivosIds?.length ? cardapiosAtivosIds : cardapioAtivoId ? [cardapioAtivoId] : [];
+
   const handlePublishCardapio = async (targetMenuId: string, targetMenuNome: string) => {
     if (isPublishingMenu) return;
+    const currentMenuNames = activeMenuIds.map(
+      (id) => cardapios?.find((menu) => menu.id === id)?.nome,
+    ).filter(Boolean);
+    const regular = apiProdutos.filter(
+      (product) => product.cardapio_id === targetMenuId && product.ativo === true && !product.somente_promocao,
+    );
+    const withoutPrice = regular.filter((product) => !(Number(product.preco) > 0) || Number(product.preco_promocional ?? -1) === 0);
+    const priced = regular.length - withoutPrice.length;
+    const names = withoutPrice.slice(0, 3).map((product) => product.nome).join(', ');
+    const overflow = withoutPrice.length > 3 ? ` e mais ${withoutPrice.length - 3}` : '';
+    const summary = [
+      currentMenuNames.length
+        ? `${targetMenuNome} vai substituir ${currentMenuNames.join(', ')}.`
+        : `${targetMenuNome} ficará ativo no Caixa e no cardápio digital.`,
+      priced > 0
+        ? (priced === 1 ? '1 produto avulso à venda.' : `${priced} produtos avulsos à venda.`)
+        : 'Nenhum produto avulso ativo com preço.',
+      withoutPrice.length > 0 ? `Sem preço para venda: ${names}${overflow}.` : '',
+    ].filter(Boolean).join('\n');
+    if (!await actionDialog.ask(summary, `Publicar ${targetMenuNome}?`, 'Confirmar publicação')) return;
+
     setIsPublishingMenu(true);
     try {
-      const response = await fetch(`${apiBaseUrl}/produtos/menus/${targetMenuId}/publicar`, {
+      const response = await fetch(`${apiBaseUrl}/produtos/menus/${encodeURIComponent(targetMenuId)}/publicar`, {
         method: 'POST',
         headers: authHeaders,
       });
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.detail || 'Não foi possível publicar o cardápio.');
+        throw new Error(userMessage(errorData.detail, 'Não foi possível publicar o cardápio.'));
       }
       showToast(`Cardápio "${targetMenuNome}" publicado com sucesso! Agora ativo no PDV e Cardápio Digital.`);
       await fetchProdutos();
@@ -384,7 +407,6 @@ export default function CashierCatalog({
     }
   };
 
-  const activeMenuIds = cardapiosAtivosIds?.length ? cardapiosAtivosIds : cardapioAtivoId ? [cardapioAtivoId] : [];
   const toggleAdditionalMenu = async (id: string) => {
     if (isPublishingMenu) return;
     const next = activeMenuIds.includes(id) ? activeMenuIds.filter((value) => value !== id) : [...activeMenuIds, id];
@@ -392,7 +414,10 @@ export default function CashierCatalog({
     setIsPublishingMenu(true);
     try {
       const response = await fetch(`${apiBaseUrl}/produtos/menus/ativos`, { method: 'PUT', headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
-      if (!response.ok) throw new Error('Não foi possível atualizar os cardápios ativos.');
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(userMessage(errorData.detail, 'Não foi possível atualizar os cardápios ativos.'));
+      }
       await fetchProdutos();
       showToast('Cardápios ativos atualizados.');
     } catch (err) { showToast(err instanceof Error ? err.message : 'Erro ao atualizar cardápios.', 'error'); }

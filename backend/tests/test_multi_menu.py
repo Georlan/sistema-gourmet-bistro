@@ -147,6 +147,15 @@ def test_menu_publishing_and_switching():
         assert res2.status_code == 201
         menu_meio_dia_id = res2.json()["id"]
 
+        db.add(Categoria(id="refeicoes-887", restaurante_id=887, nome="Refeições"))
+        db.flush()
+        db.add_all([
+            Produto(id=f"item-{i}-887", restaurante_id=887, nome=f"Refeição {i}", categoria_id="refeicoes-887",
+                    cardapio_id=mid, preco=15, ativo=True)
+            for i, mid in enumerate([menu_manha_id, menu_meio_dia_id])
+        ])
+        db.commit()
+
         # Publica Manhã
         with patch("app.routes.products.notify_catalog_update"):
             res_pub1 = client.post(f"/produtos/menus/{menu_manha_id}/publicar", headers=headers)
@@ -661,3 +670,64 @@ def test_complete_operational_flow_with_cashier_and_switch():
         current_restaurante_id.reset(token_var)
         db.close()
 
+
+
+def test_publish_requires_sellable_selection_and_preserves_previous_menus():
+    with SessionLocal() as db:
+        rid = 792
+        ctx = current_restaurante_id.set(rid)
+        try:
+            _, _, config, token = _ensure_tenant(db, rid, "Bancada noturna", "bancada-noturna-792")
+            headers = {"Authorization": f"Bearer {token}"}
+            menus = {}
+            for name in ("almoco", "noite", "extra"):
+                r = client.post("/produtos/menus", headers=headers, json={"nome": name, "identificador": name})
+                assert r.status_code == 201, r.text
+                menus[name] = r.json()["id"]
+            db.add(Categoria(id="refeicoes", restaurante_id=rid, nome="Refeições"))
+            db.flush()
+            db.add_all([
+                Produto(id=name, nome=name, restaurante_id=rid, categoria_id="refeicoes",
+                        cardapio_id=menus.get(menu), preco=preco, ativo=ativo, somente_promocao=exclusivo)
+                for name, menu, preco, ativo, exclusivo in (
+                    ("almoco", "almoco", 18, True, False), ("extra", "extra", 8, True, False),
+                    ("sopa", "noite", 0, False, False), ("sem-preco", "noite", 0, True, False),
+                    ("parte", "noite", 12, True, True), ("pao", "noite", 4, True, True),
+                    ("sem-menu", None, 16, True, False),
+                )
+            ])
+            offer = {"id": "combo-qa", "nome": "Combo QA", "componentes": [["parte"], ["pao"]], "preco": 13, "ativo": True}
+            config.promocoes = [{**offer, "fim_em": "2020-12-31T22:00:00+00:00"}]
+            db.commit()
+            endpoint = "/produtos/menus/ativos"
+            public = "/api/cardapio-digital/public?slug=bancada-noturna-792"
+            publish = f"/produtos/menus/{menus['noite']}/publicar"
+            previous = [menus["almoco"], menus["extra"]]
+            assert client.put(endpoint, headers=headers, json=previous).status_code == 200
+            with patch("app.routes.products.notify_catalog_update") as notify:
+                assert client.post(publish, headers=headers).status_code == 409
+                assert client.put(endpoint, headers=headers, json=[menus["noite"]]).status_code == 409
+                notify.assert_not_called()
+            assert client.get("/produtos/catalogo", headers=headers).json()["cardapios_ativos_ids"] == previous
+            assert {p["id"] for p in client.get(public).json()["produtos"]} == {"almoco", "extra"}
+            assert client.put(endpoint, headers=headers, json=[menus["almoco"], menus["noite"]]).status_code == 200
+            assert client.put(endpoint, headers=headers, json=[menus["noite"]]).status_code == 409
+
+            # A oferta vigente pode ser vendida sem produtos avulsos.
+            db.refresh(config)
+            config.promocoes = [offer]
+            db.commit()
+            assert client.post(publish, headers=headers).status_code == 200
+            assert [p["id"] for p in client.get(public).json()["promocoes"]] == ["combo-qa"]
+
+            db.refresh(config)
+            config.promocoes = []
+            db.commit()
+            assert client.put("/produtos/sopa", headers=headers, json={"preco": 12, "ativo": True}).status_code == 200
+            with patch("app.routes.products.notify_catalog_update") as notify:
+                assert client.post(publish, headers=headers).status_code == 200
+                notify.assert_called_once()
+            assert client.get("/produtos/catalogo", headers=headers).json()["cardapios_ativos_ids"] == [menus["noite"]]
+            assert "sopa" in {p["id"] for p in client.get(public).json()["produtos"]}
+        finally:
+            current_restaurante_id.reset(ctx)
