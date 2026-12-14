@@ -25,7 +25,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { clsx } from 'clsx';
 import type { Product } from '../../types';
 import type { CatalogCategory } from '../../catalog/catalog';
@@ -164,9 +164,11 @@ export function CardapioProdutosTab({
   const [showPhotoFilters, setShowPhotoFilters] = useState(false);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [showMobileActions, setShowMobileActions] = useState(false);
+  const allCategoriesButton = useRef<HTMLButtonElement>(null);
   const filtersId = useId();
   const actionsId = useId();
   const activeFilterCount = Number(statusFilter !== 'TODOS') + Number(mediaFilter !== 'TODAS');
+  const hasFilters = Boolean(search.trim()) || categoryFilter !== 'TODAS' || activeFilterCount > 0;
   const [viewMode, setViewMode] = useState<ViewMode>(readStoredViewMode);
   const [selectionMode, setSelectionMode] = useState(false);
   const [openProductActionsId, setOpenProductActionsId] = useState<string | null>(null);
@@ -186,6 +188,14 @@ export function CardapioProdutosTab({
   const [showInlineCategoryCreate, setShowInlineCategoryCreate] = useState(false);
   const [inlineCategoryName, setInlineCategoryName] = useState('');
   const [inlineCategoryRoute, setInlineCategoryRoute] = useState<'COZINHA' | 'BAR' | 'NENHUM'>('COZINHA');
+
+  const clearFilters = () => {
+    setSearch('');
+    setCategoryFilter('TODAS');
+    setStatusFilter('TODOS');
+    setMediaFilter('TODAS');
+    allCategoriesButton.current?.focus();
+  };
 
   const handleViewModeChange = (next: ViewMode) => {
     setViewMode(next);
@@ -782,6 +792,7 @@ export function CardapioProdutosTab({
         >
           <button
             type="button"
+            ref={allCategoriesButton}
             onClick={() => setCategoryFilter('TODAS')}
             aria-pressed={categoryFilter === 'TODAS'}
             className={clsx(
@@ -1451,11 +1462,23 @@ export function CardapioProdutosTab({
                 className="text-base font-bold text-koma-foreground"
                 style={{ fontFamily: 'var(--koma-font-display)' }}
               >
-                Nenhum produto encontrado
+                {produtos.length === 0 ? 'Nenhum produto cadastrado' : 'Nenhum produto encontrado'}
               </h3>
               <p className="text-sm text-koma-muted">
-                Ajuste a busca, troque a categoria ou limpe os filtros para ver o catálogo.
+                {produtos.length === 0
+                  ? 'Use “Novo produto” para começar seu cardápio.'
+                  : 'Nenhum produto corresponde à busca ou aos filtros.'}
               </p>
+              {produtos.length > 0 && hasFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="koma-catalog-button koma-catalog-filter inline-flex items-center justify-center border border-koma-border bg-koma-card px-4 text-sm font-semibold text-koma-foreground"
+                  style={{ minHeight: 44 }}
+                >
+                  Limpar filtros
+                </button>
+              )}
             </div>
           </section>
         ) : (
