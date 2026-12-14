@@ -47,3 +47,7 @@ Padrão de edição sugerido (mobile-first):
 ## Definição de concluído
 
 Um dono deve cadastrar "Batata Frita" uma vez, adicionar 200g/300g/400g e seus preços na mesma tela, configurar separadamente molhos gratuitos ou extras pagos, ver **um** card na gestão e na vitrine, concluir um pedido válido com preço e SKU corretos, e não encontrar produtos/grupos antigos esquecidos. Isso ainda exige a etapa de famílias editáveis; esconder SKUs por CSS não conclui o trabalho.
+
+### Troca de cardápio publicado
+
+A publicação manual e a troca do conjunto ativo só prosseguem quando a nova seleção tem produto avulso ativo com preço válido ou oferta vigente com componentes à venda. Caso contrário, a seleção vigente é preservada, sem notificação de mudança. Antes de substituir, o Caixa informa quais cardápios saem, a contagem de itens avulsos à venda e o aviso sobre preços pendentes. O cadastro de rascunho e a pausa de produtos continuam disponíveis.

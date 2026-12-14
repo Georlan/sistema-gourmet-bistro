@@ -2,6 +2,8 @@ from decimal import Decimal, ROUND_HALF_UP
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional, Union, Literal
+from ..application.orders.pricing_loader import effective_product_price
+from ..promotions import active_promotions
 from ..catalog_addons import (
     effective_modifier_payloads_by_product,
     lock_catalog,
@@ -535,6 +537,28 @@ def create_cardapio(
     return novo_cardapio
 
 
+def _require_sellable_menu_selection(
+    db: Session, restaurante_id: int, menu_ids: list[str], config: ConfiguracaoRestaurante | None,
+) -> None:
+    """Prevent replacing the active selection with nothing that checkout can sell."""
+    products = db.query(
+        Produto.id, Produto.ativo, Produto.somente_promocao, Produto.preco, Produto.preco_promocional,
+    ).filter(
+        Produto.restaurante_id == restaurante_id,
+        Produto.cardapio_id.in_(menu_ids),
+        Produto.ativo.is_(True),
+    ).all()
+    priced = [product for product in products if effective_product_price(product) > 0]
+    if any(not product.somente_promocao for product in priced):
+        return
+    if priced and active_promotions(config, priced):
+        return
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Ative pelo menos um produto com preço antes de publicar. O cardápio atual não foi alterado.",
+    )
+
+
 @router.post("/menus/{cardapio_id}/publicar")
 def publish_cardapio(
     cardapio_id: str,
@@ -553,10 +577,12 @@ def publish_cardapio(
     if not cardapio:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cardápio não encontrado.")
 
+    lock_catalog(db, rest_id)
     query = db.query(ConfiguracaoRestaurante).filter(ConfiguracaoRestaurante.restaurante_id == rest_id)
     if db.bind and db.bind.dialect.name == "postgresql":
         query = query.with_for_update(of=ConfiguracaoRestaurante)
     config = query.first()
+    _require_sellable_menu_selection(db, rest_id, [cardapio.id], config)
 
     if not config:
         config = ConfiguracaoRestaurante(
@@ -596,6 +622,7 @@ def set_active_cardapios(
     ids = list(dict.fromkeys(data))
     if not ids or len(ids) > 50 or len(ids) != len(data):
         raise HTTPException(status_code=400, detail="Selecione ao menos um cardápio, sem duplicações.")
+    lock_catalog(db, rest_id)
     query = db.query(ConfiguracaoRestaurante).filter(ConfiguracaoRestaurante.restaurante_id == rest_id)
     if db.bind and db.bind.dialect.name == "postgresql":
         query = query.with_for_update(of=ConfiguracaoRestaurante)
@@ -603,6 +630,7 @@ def set_active_cardapios(
     menus = db.query(Cardapio.id).filter(Cardapio.restaurante_id == rest_id, Cardapio.id.in_(ids)).all()
     if len(menus) != len(ids):
         raise HTTPException(status_code=404, detail="Cardápio não encontrado.")
+    _require_sellable_menu_selection(db, rest_id, ids, config)
     if not config:
         config = ConfiguracaoRestaurante(restaurante_id=rest_id)
         db.add(config)
@@ -624,6 +652,7 @@ def move_produto_cardapio(
     """Move um produto para outro cardápio do estabelecimento mantendo seu ID e histórico."""
     del current_user
     rest_id = require_tenant_id()
+    lock_catalog(db, rest_id)
 
     produto = db.query(Produto).filter(
         Produto.restaurante_id == rest_id,
@@ -852,8 +881,6 @@ def update_produtos_lote(
         dict.fromkeys(gid.strip() for gid in (data.remover_grupos_modificadores_ids or []) if gid.strip())
     )
     modifier_scope_changed = bool(data.categoria_id or add_group_ids or remove_group_ids)
-    if modifier_scope_changed:
-        lock_catalog(db, rest_id)
     price_ops = [
         op is not None
         for op in (data.reajuste_percentual, data.reajuste_valor, data.preco_fixo)
@@ -863,6 +890,9 @@ def update_produtos_lote(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Escolha apenas um tipo de alteração de preço por operação.",
         )
+
+    if modifier_scope_changed or any(price_ops):
+        lock_catalog(db, rest_id)
 
     has_any_change = (
         any(price_ops)
@@ -1211,7 +1241,7 @@ def update_produto(
     """Atualiza as informações de um produto, incluindo seu preço ou status de ativação."""
     rest_id = require_tenant_id()
     data = update_data.model_dump(exclude_unset=True)
-    if {"ativo", "categoria_id", "familia_id"} & data.keys():
+    if {"ativo", "categoria_id", "familia_id", "cardapio_id", "preco", "preco_promocional", "somente_promocao"} & data.keys():
         lock_catalog(db, rest_id)
     db_produto = db.query(Produto).filter(
         Produto.restaurante_id == rest_id,
@@ -1317,6 +1347,7 @@ def delete_produto(
 ):
     """Remove um produto dos canais de venda preservando o histórico."""
     rest_id = require_tenant_id()
+    lock_catalog(db, rest_id)
     db_produto = db.query(Produto).filter(
         Produto.restaurante_id == rest_id,
         Produto.id == produto_id,
