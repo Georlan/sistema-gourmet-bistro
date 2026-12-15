@@ -1,4 +1,4 @@
-# Legal 3.9.0-rc.1 | roteiro técnico de revisão
+# Legal 3.9.0-rc.2 | roteiro técnico de revisão
 
 **Candidato interno, não vinculante. Não publicar, não ativar e não importar no runtime.** Esta pasta contém somente manifesto e controles sem dados de cadastro ou texto jurídico privado. Os trechos propostos para os oito documentos e o preenchimento dos dados oficiais são revisados em cópia restrita, não neste repositório público.
 
@@ -21,9 +21,11 @@ Base jurídica congelada: Legal 3.8, `src/legal/legalContentV38.ts`, commit `be7
 
 Teste focal sem rede a partir da raiz do clone, com histórico que inclua o commit congelado: `node --experimental-vm-modules --test docs/legal/candidates/v3.9/review.test.mjs`. O teste confere o snapshot e suas âncoras, o bloqueio do candidato e a ausência de referência na configuração jurídica. Não substitui aprovação profissional, homologação de checkout ou CI de integração.
 
-## Fechamento preparatório — 08/12/2026 (não vigente)
+## Revisão de 15/12/2026
 
-- **Identidade empresarial verificada em fonte restrita:** `KOMA INOVA SIMPLES (I.S.)`, natureza jurídica `234-8` (Empresa Simples de Inovação), ativa desde `06/12/2026` (protocolo `CES2623483223`, CNAE principal `63.19-4/00`, Limoeiro do Norte/CE), representada por Georlan Gomes e Silva Júnior.
-- **Proposta de canal institucional de suporte e privacidade/LGPD:** utilizar o e-mail institucional já cadastrado na Receita Federal e ativo no ambiente, em conjunto com o telefone comercial existente, sem inventar novos contatos e mantendo o fluxo de aprovação antes da publicação.
-- **Inventário de operadores e transferência internacional:** alinhado ao [ROPA v1](../../ropa-simplificado-v1.md) (Asaas para assinatura SaaS separado de Mercado Pago/PagBank dos restaurantes; Railway, Supabase `us-west-2`, Cloudflare, Resend, PostHog e Evolution conforme fluxos ativos; mecanismo de transferência internacional sob Resolução CD/ANPD nº 19/2024).
-- **Pré-requisitos antes de publicar/ativar 3.9:** aprovação jurídica e contábil dos oito documentos, conversão PJ do Asaas aprovada com nova chave Pix empresarial, testes sintéticos ponta a ponta (preservando aceites anteriores e o ID 6) e novo PR próprio para publicação imutável.
+A rc.2 sucede a rc.1 apenas para revisão restrita. As âncoras apontam para a numeração original da 3.8, inclusive o título repetido na seção 10 de planos. A numeração corrigida pertence à minuta. A [Central](../../central-conformidade-pj.md) e o [B14](../../b14-conformidade.md) acompanham a preparação.
+
+- Conferir oferta, ciclo, tarifas, carência configurada e alcance do bloqueio no produto. Separar renovação, fim da cobertura, cópia, retenção e eliminação.
+- Manter em aberto os compromissos de atendimento e incidentes, o tratamento do cancelamento anual e a janela de exportação. Validar canais e papéis por operação.
+- Registrar em ambiente restrito quem recebe aviso, se há novo aceite, antecedência e vigência futura. Não inferir concordância por silêncio nem alterar a prova original.
+- A suíte de contrato usa SQLite em memória. A rota pública é coberta por `e2e/legal-public-version.spec.ts`. As provas de isolamento não constituem autorização para publicação ou ativação.
