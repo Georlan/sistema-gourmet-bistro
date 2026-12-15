@@ -70,3 +70,11 @@ test('menu membership helper changes exercise public menu and checkout regressio
   assert.ok(selected.backendTests.includes('backend/tests/test_multi_menu.py'));
   assert.ok(selected.e2eSpecs.includes('e2e/catalog-menu-publication.spec.ts'));
 });
+
+test('explicit checkout validation files run the shared-menu backend test without expanding browser coverage', () => {
+  for (const file of ['backend/app/application/orders/validation_loader.py', 'backend/app/domain/orders/validation.py']) {
+    const selected = classifyChangedFiles([file], alwaysExists);
+    assert.ok(selected.backendTests.includes('backend/tests/test_multi_menu.py'));
+    assert.deepEqual(selected.e2eSpecs, []);
+  }
+});

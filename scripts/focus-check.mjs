@@ -17,6 +17,10 @@ const CATALOG_E2E_SPECS = [
 
 const BACKEND_DOMAIN_TESTS = [
   {
+    match: /^backend\/app\/(?:application\/orders\/validation_loader|domain\/orders\/validation)\.py$/,
+    tests: ['backend/tests/test_multi_menu.py'],
+  },
+  {
     match: BACKEND_CATALOG_PATTERN,
     tests: [
       'backend/tests/test_multi_menu.py',
