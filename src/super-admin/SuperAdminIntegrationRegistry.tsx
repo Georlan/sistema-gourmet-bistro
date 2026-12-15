@@ -301,11 +301,13 @@ export function SuperAdminIntegrationRegistry() {
           </div>
 
           {(mcpHealth.coordination?.active_claims?.length ?? 0) > 0 && (
-            <div className="mt-4 space-y-2">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-koma-muted">Frentes ativas declaradas</p>
-              <div className="grid gap-2 sm:grid-cols-2">
+            <details className="mt-4 rounded-xl border border-koma-border bg-koma-page p-3">
+              <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wider text-koma-muted">
+                Frentes ativas declaradas ({mcpHealth.coordination!.active_claims!.length})
+              </summary>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 {mcpHealth.coordination!.active_claims!.slice(0, 6).map((claim) => (
-                  <div key={claim.claim_id} className="rounded-xl border border-koma-border bg-koma-page px-3 py-2 text-[11px]">
+                  <div key={claim.claim_id} className="rounded-xl border border-koma-border bg-koma-card px-3 py-2 text-[11px]">
                     <div className="flex items-center justify-between gap-2 font-medium text-koma-foreground">
                       <span>{claim.area} · {claim.scope}</span>
                       <span className="text-koma-muted">{claim.tenant_id ? `Loja #${claim.tenant_id}` : "Plataforma"}</span>
@@ -314,7 +316,7 @@ export function SuperAdminIntegrationRegistry() {
                   </div>
                 ))}
               </div>
-            </div>
+            </details>
           )}
         </div>
       )}

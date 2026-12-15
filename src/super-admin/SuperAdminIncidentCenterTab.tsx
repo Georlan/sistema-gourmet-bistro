@@ -19,6 +19,7 @@ import {
   Users,
   Wrench,
 } from "lucide-react";
+import { redactSensitiveData } from "./redaction";
 import { superAdminErrorMessage, superAdminFetch } from "./superAdminApi";
 import { SuperAdminDialog } from "./SuperAdminDialog";
 import { SuperAdminSupportLinksCatalog } from "./SuperAdminSupportLinksCatalog";
@@ -544,16 +545,17 @@ export function SuperAdminIncidentCenterTab({
               <button
                 type="button"
                 onClick={() => toggleEvidence(inc.id)}
-                className="sa-btn-secondary min-h-10 px-2.5 py-1.5 text-[11px]"
+                aria-expanded={isExpanded}
+                className="sa-btn-secondary min-h-11 px-3 py-1.5 text-xs"
               >
-                Evidência {isExpanded ? <ChevronUp className="h-3 w-3" aria-hidden="true" /> : <ChevronDown className="h-3 w-3" aria-hidden="true" />}
+                Evidência {isExpanded ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
               </button>
 
               {inc.state !== "acknowledged" && inc.state !== "resolved" && (
                 <button
                   type="button"
                   onClick={() => void handleAckIncident(inc)}
-                  className="sa-btn-secondary min-h-10 px-2.5 py-1.5 text-[11px]"
+                  className="sa-btn-secondary min-h-11 px-3 py-1.5 text-xs"
                 >
                   Reconhecer
                 </button>
@@ -567,7 +569,7 @@ export function SuperAdminIncidentCenterTab({
                     setResolveEvidence("");
                     setResolveError(null);
                   }}
-                  className="sa-btn-secondary min-h-10 px-2.5 py-1.5 text-[11px]"
+                  className="sa-btn-secondary min-h-11 px-3 py-1.5 text-xs"
                 >
                   Concluir c/ evidência
                 </button>
@@ -582,9 +584,9 @@ export function SuperAdminIncidentCenterTab({
                     setActionError(null);
                     setActionSuccess(null);
                   }}
-                  className="sa-btn-primary min-h-10 px-2.5 py-1.5 text-[11px]"
+                  className="sa-btn-primary min-h-11 px-3 py-1.5 text-xs"
                 >
-                  <Play className="h-3 w-3" aria-hidden="true" />
+                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
                   Resolver
                 </button>
               )}
@@ -598,7 +600,7 @@ export function SuperAdminIncidentCenterTab({
               Evidência técnica estruturada:
             </span>
             <pre className="mt-1 overflow-x-auto rounded-xl border border-koma-border bg-koma-page p-3 font-mono text-[11px] text-koma-secondary">
-              {JSON.stringify(inc.evidence, null, 2)}
+              {JSON.stringify(redactSensitiveData(inc.evidence), null, 2)}
             </pre>
           </div>
         )}
@@ -685,7 +687,7 @@ export function SuperAdminIncidentCenterTab({
       {notice && (
         <div role="status" className="flex items-center justify-between gap-3 rounded-xl border border-koma-success-border bg-koma-success-bg p-3 text-xs text-koma-success-text">
           <span>{notice}</span>
-          <button type="button" onClick={() => setNotice(null)} className="font-bold underline">Fechar</button>
+          <button type="button" onClick={() => setNotice(null)} className="min-h-11 px-2 font-bold underline">Fechar</button>
         </div>
       )}
 
@@ -768,7 +770,7 @@ export function SuperAdminIncidentCenterTab({
                           setPlaybookTenantId(contextTenantId);
                           setPlaybookOpen(true);
                         }}
-                        className="sa-btn-secondary min-h-9 px-2.5 py-1 text-[11px]"
+                        className="sa-btn-secondary min-h-11 px-3 py-1.5 text-xs"
                       >
                         {pb.label}
                       </button>

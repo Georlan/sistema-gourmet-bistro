@@ -28,16 +28,16 @@ export function SuperAdminPlatformHub({
   onChangeView,
 }: SuperAdminPlatformHubProps) {
   return (
-    <div className="space-y-5" data-testid="superadmin-platform-hub">
-      <div className="rounded-2xl border border-koma-border bg-koma-card p-5">
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-          <div>
-            <h2 className="font-display text-lg font-bold text-koma-foreground">Plataforma e segurança</h2>
-            <p className="mt-1 text-xs text-koma-muted">
-              Saúde técnica, integrações, operadores RBAC, auditoria e notificações operacionais sanitizadas.
+    <div className="space-y-4" data-testid="superadmin-platform-hub">
+      <div className="rounded-2xl border border-koma-border bg-koma-panel p-3 sm:p-4">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="min-w-0">
+            <h2 className="font-display text-base font-bold text-koma-foreground">Plataforma e segurança</h2>
+            <p className="mt-0.5 text-xs text-koma-muted">
+              Escolha um foco abaixo para inspecionar saúde, integrações, RBAC, auditoria ou LGPD.
             </p>
           </div>
-          <div className="sa-subtabs">
+          <div className="sa-subtabs" role="group" aria-label="Visões de Plataforma e segurança">
             {views.map((item) => {
               const Icon = item.icon;
               const active = activeView === item.id;
@@ -47,10 +47,10 @@ export function SuperAdminPlatformHub({
                   type="button"
                   onClick={() => onChangeView(item.id)}
                   aria-pressed={active}
-                  className={`sa-focus-ring inline-flex min-h-11 items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
+                  className={`sa-focus-ring inline-flex min-h-11 items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
                     active
                       ? ""
-                      : "border-koma-border bg-koma-page text-koma-secondary hover:border-koma-border-strong hover:text-koma-foreground"
+                      : "border-koma-border bg-koma-card text-koma-secondary hover:border-koma-border-strong hover:text-koma-foreground"
                   }`}
                   style={
                     active
@@ -62,8 +62,8 @@ export function SuperAdminPlatformHub({
                       : undefined
                   }
                 >
-                  <Icon className="h-4 w-4" aria-hidden="true" />
-                  {item.label}
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{item.label}</span>
                 </button>
               );
             })}

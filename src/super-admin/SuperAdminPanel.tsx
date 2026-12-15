@@ -616,7 +616,7 @@ export default function SuperAdminPanel() {
           onChange={e => setGlobalSearch(e.target.value)}
           aria-label="Busca global"
           data-testid="global-search-input"
-          className="sa-focus-ring h-10 w-full rounded-2xl border border-koma-border bg-koma-input pl-9 pr-3 text-xs text-koma-foreground placeholder:text-koma-subtle focus:border-koma-accent focus:outline-none"
+          className="sa-focus-ring h-11 w-full rounded-2xl border border-koma-border bg-koma-input pl-9 pr-3 text-xs text-koma-foreground placeholder:text-koma-subtle focus:border-koma-accent focus:outline-none"
         />
       </div>
 
@@ -647,7 +647,7 @@ export default function SuperAdminPanel() {
                         setSearchFocused(false);
                         setIsMobileMenuOpen(false);
                       }}
-                      className="flex min-h-9 w-full items-center justify-between rounded-xl px-2 py-1 text-left hover:bg-koma-raised"
+                      className="flex min-h-11 w-full items-center justify-between rounded-xl px-2 py-1 text-left hover:bg-koma-raised"
                     >
                       <span className="truncate font-semibold text-koma-foreground">{t.name}</span>
                       <span className="ml-2 shrink-0 font-mono text-[11px] text-koma-muted">#{t.id}</span>
@@ -669,7 +669,7 @@ export default function SuperAdminPanel() {
                         setSearchFocused(false);
                         setIsMobileMenuOpen(false);
                       }}
-                      className="flex min-h-9 w-full items-center justify-between rounded-xl px-2 py-1 text-left hover:bg-koma-raised"
+                      className="flex min-h-11 w-full items-center justify-between rounded-xl px-2 py-1 text-left hover:bg-koma-raised"
                     >
                       <span className="truncate font-semibold text-koma-foreground">{d.friendly_name}</span>
                       <span className="ml-2 shrink-0 font-mono text-[11px] text-koma-muted">#{d.restaurante_id ?? d.tenant_id}</span>
@@ -691,7 +691,7 @@ export default function SuperAdminPanel() {
                         setSearchFocused(false);
                         setIsMobileMenuOpen(false);
                       }}
-                      className="flex min-h-9 w-full items-center justify-between rounded-xl px-2 py-1 text-left hover:bg-koma-raised"
+                      className="flex min-h-11 w-full items-center justify-between rounded-xl px-2 py-1 text-left hover:bg-koma-raised"
                     >
                       <span className="truncate font-semibold text-koma-foreground">{inc.title}</span>
                       <span className="ml-2 shrink-0 font-mono text-[11px] text-koma-muted">#{inc.tenant_id}</span>
@@ -821,8 +821,8 @@ export default function SuperAdminPanel() {
             <span>{apiNotice}</span>
             <button
               type="button"
-              className="min-h-8 px-2 font-bold underline"
               onClick={() => setApiNotice(null)}
+              className="min-h-11 px-2 font-bold underline"
             >
               fechar
             </button>
@@ -830,38 +830,38 @@ export default function SuperAdminPanel() {
         )}
 
         <header
-          className="sa-topbar flex shrink-0 items-center justify-between gap-3 px-4 py-2.5 sm:px-5"
+          className="sa-topbar flex shrink-0 items-center justify-between gap-2 px-3 py-2 sm:gap-3 sm:px-5 sm:py-2.5"
           id="superadmin-header"
         >
-          <div className="flex items-center gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
             <button
               type="button"
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-              className="sa-topbar-btn min-w-10 px-2.5 md:hidden"
+              className="sa-topbar-btn min-w-11 shrink-0 px-2.5 md:hidden"
               aria-label="Abrir menu lateral"
               aria-expanded={isMobileMenuOpen}
             >
               {isMobileMenuOpen ? <X className="h-4 w-4" aria-hidden="true" /> : <Menu className="h-4 w-4" aria-hidden="true" />}
             </button>
 
-            <h1 className="font-display text-lg font-bold tracking-tight text-koma-foreground">
+            <h1 className="font-display min-w-0 truncate text-base font-bold tracking-tight text-koma-foreground sm:text-lg">
               {activeAreaTitle}
             </h1>
             <img
               src="/brand/cashier/cashier-counter-v1.svg"
               alt=""
               aria-hidden="true"
-              className="hidden h-7 w-7 object-contain sm:block"
+              className="hidden h-7 w-7 shrink-0 object-contain sm:block"
             />
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={toggleTheme}
               aria-label={theme === "dark" ? "Mudar para modo claro" : "Mudar para modo escuro"}
               title={theme === "dark" ? "Modo claro" : "Modo escuro"}
-              className="sa-topbar-btn min-w-10 px-2.5"
+              className="sa-topbar-btn min-w-11 px-2.5"
             >
               {theme === "dark" ? <Sun className="h-4 w-4" aria-hidden="true" /> : <Moon className="h-4 w-4" aria-hidden="true" />}
             </button>
@@ -869,20 +869,22 @@ export default function SuperAdminPanel() {
             <button
               type="button"
               onClick={() => setSupportToolkitOpen(true)}
-              className="sa-topbar-btn"
+              className="sa-topbar-btn min-w-11 px-2.5 sm:px-3"
+              aria-label="Suporte e Links"
             >
-              <Link2 className="h-4 w-4" aria-hidden="true" />
+              <Link2 className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="hidden sm:inline">Suporte & Links</span>
-              <span className="sm:hidden">Links</span>
+              <span className="hidden min-[400px]:inline sm:hidden">Links</span>
             </button>
 
             <button
               type="button"
               onClick={() => clearSuperAdminSession()}
-              className="sa-topbar-btn hover:border-koma-danger-border hover:bg-koma-danger-bg hover:text-koma-danger-text"
+              className="sa-topbar-btn min-w-11 px-2.5 sm:px-3 hover:border-koma-danger-border hover:bg-koma-danger-bg hover:text-koma-danger-text"
               title="Encerrar sessão de SuperAdmin"
+              aria-label="Sair"
             >
-              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="hidden sm:inline">Sair</span>
             </button>
           </div>
@@ -994,6 +996,18 @@ export default function SuperAdminPanel() {
               runtimeHealth={runtimeHealth}
               runtimeEnvironment={runtimeEnvironment}
               frontendBuildSha={frontendBuildSha}
+              actionQueue={queueSnapshot}
+              onNavigateToArea={(area) => {
+                if (area === "restaurants") {
+                  setClientsView("restaurants");
+                  setActiveTab("restaurants");
+                } else if (area === "overview") {
+                  setActiveTab("overview");
+                } else if (area === "incidents") {
+                  setOperationsView("incidents");
+                  setActiveTab("operations");
+                }
+              }}
             />
           )}
         </main>

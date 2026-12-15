@@ -183,7 +183,7 @@ export function SuperAdminLgpdTab() {
           type="button"
           onClick={() => void loadOverview()}
           disabled={loading}
-          className="sa-focus-ring inline-flex min-h-10 items-center gap-2 rounded-xl border border-koma-border bg-koma-page px-3.5 py-2 text-xs font-semibold text-koma-foreground hover:border-koma-border-strong"
+          className="sa-btn-secondary min-h-11 px-3.5 text-xs"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
           Atualizar
@@ -191,12 +191,12 @@ export function SuperAdminLgpdTab() {
       </div>
 
       {error && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-700 dark:text-red-300">
+        <div role="alert" className="rounded-xl border border-koma-danger-border bg-koma-danger-bg px-4 py-3 text-xs text-koma-danger-text">
           {error}
         </div>
       )}
       {exportMessage && (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-700 dark:text-emerald-300">
+        <div role="status" className="rounded-xl border border-koma-success-border bg-koma-success-bg px-4 py-3 text-xs text-koma-success-text">
           {exportMessage}
         </div>
       )}
@@ -234,36 +234,41 @@ export function SuperAdminLgpdTab() {
           </div>
 
           {data.controlsStatus && (
-            <div className="grid gap-4 lg:grid-cols-2">
-              <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
-                <h4 className="flex items-center gap-2 font-display text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                  Controles comprovados ({data.controlsStatus.proven.length})
-                </h4>
-                <ul className="mt-2 space-y-1.5 text-xs text-koma-muted">
-                  {data.controlsStatus.proven.map((item) => (
-                    <li key={item.id} className="rounded-lg border border-koma-border bg-koma-page px-3 py-1.5">
-                      <span className="font-semibold text-koma-foreground">{item.label}</span>
-                      <span className="block text-[11px] text-koma-muted">{item.evidence}</span>
-                    </li>
-                  ))}
-                </ul>
+            <details className="rounded-2xl border border-koma-border bg-koma-card p-4">
+              <summary className="cursor-pointer font-display text-xs font-bold text-koma-foreground">
+                Controles LGPD comprovados ({data.controlsStatus.proven.length}) e pendentes ({data.controlsStatus.pending.length})
+              </summary>
+              <div className="mt-3 grid gap-4 lg:grid-cols-2">
+                <div className="rounded-xl border border-koma-border bg-koma-page p-4">
+                  <h4 className="flex items-center gap-2 font-display text-xs font-bold uppercase tracking-wider text-koma-success-text">
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    Controles comprovados ({data.controlsStatus.proven.length})
+                  </h4>
+                  <ul className="mt-2 space-y-1.5 text-xs text-koma-muted">
+                    {data.controlsStatus.proven.map((item) => (
+                      <li key={item.id} className="rounded-lg border border-koma-border bg-koma-card px-3 py-1.5">
+                        <span className="font-semibold text-koma-foreground">{item.label}</span>
+                        <span className="block text-[11px] text-koma-muted">{item.evidence}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="rounded-xl border border-koma-border bg-koma-page p-4">
+                  <h4 className="flex items-center gap-2 font-display text-xs font-bold uppercase tracking-wider text-koma-warning-text">
+                    <Clock className="h-4 w-4" aria-hidden="true" />
+                    Controles pendentes ({data.controlsStatus.pending.length})
+                  </h4>
+                  <ul className="mt-2 space-y-1.5 text-xs text-koma-muted">
+                    {data.controlsStatus.pending.map((item) => (
+                      <li key={item.id} className="rounded-lg border border-koma-border bg-koma-card px-3 py-1.5">
+                        <span className="font-semibold text-koma-foreground">{item.label}</span>
+                        <span className="block text-[11px] text-koma-muted">{item.evidence}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               </div>
-              <div className="rounded-2xl border border-koma-border bg-koma-card p-4">
-                <h4 className="flex items-center gap-2 font-display text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
-                  <Clock className="h-4 w-4" aria-hidden="true" />
-                  Controles pendentes ({data.controlsStatus.pending.length})
-                </h4>
-                <ul className="mt-2 space-y-1.5 text-xs text-koma-muted">
-                  {data.controlsStatus.pending.map((item) => (
-                    <li key={item.id} className="rounded-lg border border-koma-border bg-koma-page px-3 py-1.5">
-                      <span className="font-semibold text-koma-foreground">{item.label}</span>
-                      <span className="block text-[11px] text-koma-muted">{item.evidence}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
+            </details>
           )}
         </>
       )}
@@ -280,7 +285,7 @@ export function SuperAdminLgpdTab() {
                   min={1}
                   value={tenantId}
                   onChange={(e) => setTenantId(e.target.value)}
-                  className="min-h-10 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs text-koma-foreground"
+                  className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 text-xs text-koma-foreground"
                 />
               </label>
               {canManage && (
@@ -290,7 +295,7 @@ export function SuperAdminLgpdTab() {
                     <select
                       value={requestType}
                       onChange={(e) => setRequestType(e.target.value as typeof requestType)}
-                      className="min-h-10 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs text-koma-foreground"
+                      className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 text-xs text-koma-foreground"
                     >
                       <option value="access">Acesso</option>
                       <option value="export">Portabilidade / Exportação</option>
@@ -304,7 +309,7 @@ export function SuperAdminLgpdTab() {
                     <select
                       value={subjectType}
                       onChange={(e) => setSubjectType(e.target.value as typeof subjectType)}
-                      className="min-h-10 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs text-koma-foreground"
+                      className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 text-xs text-koma-foreground"
                     >
                       <option value="owner">Responsável / Lojista</option>
                       <option value="consumer">Consumidor</option>
@@ -321,21 +326,21 @@ export function SuperAdminLgpdTab() {
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder="Ex.: Solicitação de acesso art. 18 recebida pelo canal oficial"
-              className="min-h-10 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs text-koma-foreground"
+              className="sa-focus-ring min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 text-xs text-koma-foreground"
             />
           </label>}
           <div className="flex flex-wrap gap-2">
             {canManage && <button
               type="submit"
               disabled={submitting}
-              className="sa-focus-ring inline-flex min-h-10 items-center gap-2 rounded-xl border border-koma-accent-border bg-koma-accent-soft px-4 py-2 text-xs font-bold text-koma-accent-text"
+              className="sa-btn-primary min-h-11 px-4 text-xs"
             >
               Registrar solicitação
             </button>}
             {canExport && <button
               type="button"
               onClick={() => void handleExportTenant()}
-              className="sa-focus-ring inline-flex min-h-10 items-center gap-2 rounded-xl border border-koma-border bg-koma-page px-4 py-2 text-xs font-semibold text-koma-foreground"
+              className="sa-btn-secondary min-h-11 px-4 text-xs"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               Exportar resumo administrativo LGPD
@@ -384,7 +389,7 @@ export function SuperAdminLgpdTab() {
                     <button
                       type="button"
                       onClick={() => void handleUpdateRequestStatus(item.id, "in_review")}
-                      className="rounded-lg border border-koma-border px-2 py-1 text-[11px] font-semibold text-koma-foreground hover:border-koma-border-strong"
+                      className="sa-btn-secondary min-h-11 px-3 text-xs"
                     >
                       Em análise
                     </button>
@@ -394,14 +399,14 @@ export function SuperAdminLgpdTab() {
                       <button
                         type="button"
                         onClick={() => void handleUpdateRequestStatus(item.id, "completed")}
-                        className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                        className="sa-focus-ring inline-flex min-h-11 items-center rounded-xl border border-koma-success-border bg-koma-success-bg px-3 text-xs font-bold text-koma-success-text"
                       >
                         Concluir
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleUpdateRequestStatus(item.id, "rejected")}
-                        className="rounded-lg border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px] font-semibold text-red-700 dark:text-red-300"
+                        className="sa-btn-danger min-h-11 px-3 text-xs"
                       >
                         Recusar
                       </button>
