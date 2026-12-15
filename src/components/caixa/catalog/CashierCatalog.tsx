@@ -4,7 +4,7 @@ import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 
 import { MAX_IMAGE_UPLOAD_SOURCE_BYTES, prepareImageUpload } from '../../../utils/imageUpload';
 import { buildMultipartUploadHeaders } from '../../../utils/multipartUpload';
-import { ArrowUpRight, CheckCircle2, ChefHat, Image as ImageIcon, Layers, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, ChefHat, Eye, Globe, Image as ImageIcon, Layers, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { productIsInMenu, type CatalogCategory } from '../../../catalog/catalog';
 import { Product, CardapioMenu } from '../../../types';
@@ -404,6 +404,10 @@ export default function CashierCatalog({
   }, [showProductModal, editingFamilyId, isMarmitaria, apiBaseUrl, authorization, cacheScopeKey]);
 
   const activeMenuIds = cardapiosAtivosIds?.length ? cardapiosAtivosIds : cardapioAtivoId ? [cardapioAtivoId] : [];
+  const publishedMenus = useMemo(
+    () => (cardapios || []).filter((menu) => activeMenuIds.includes(menu.id)),
+    [cardapios, activeMenuIds],
+  );
 
   const handlePublishCardapio = async (targetMenuId: string, targetMenuNome: string) => {
     if (isPublishingMenu) return;
@@ -705,7 +709,7 @@ export default function CashierCatalog({
     <>
       {actionDialog.dialog}
       {activeTab === 'cardapio' && activeSubTab === 'produtos' && (
-        <div className="space-y-4">
+        <div className="space-y-1.5 sm:space-y-4">
           <OperationalBanner
             id="menu-products-heading"
             eyebrow="CATÁLOGO"
@@ -723,82 +727,184 @@ export default function CashierCatalog({
             ]}
           />
           {cardapios && cardapios.length > 0 && (
-            <div className="rounded-2xl border border-koma-border bg-koma-card p-2.5 sm:p-4 flex min-w-0 flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3">
-              <div className="flex min-w-0 items-center gap-2 overflow-x-auto pb-0.5 sm:pb-0" role="group" aria-label="Cardápio em edição">
-                <span className="shrink-0 pr-1 text-xs font-semibold text-koma-secondary">
-                  Cardápios
-                </span>
-                {cardapios.map((menu) => {
-                  const isSelected = menu.id === selectedCardapioId;
-                  const isPublished = activeMenuIds.includes(menu.id);
-                  const itemCount = apiProdutos.filter((p) => productIsInMenu(p, menu.id)).length;
-                  return (
-                    <button
-                      key={menu.id}
-                      type="button"
-                      onClick={() => setSelectedCardapioId(menu.id)}
-                      aria-pressed={isSelected}
-                      className={`relative flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap px-2.5 py-2 rounded-xl sm:px-3.5 text-xs font-semibold transition-all border cursor-pointer ${
-                        isSelected
-                          ? 'border-transparent font-bold'
-                          : 'bg-koma-panel border-koma-border text-koma-secondary hover:text-koma-foreground hover:bg-koma-raised'
-                      }`}
-                      style={
-                        isSelected
-                          ? {
-                              background: 'var(--kc-chrome-selected, var(--koma-action-bg))',
-                              color: 'var(--kc-chrome-on-selected, var(--koma-action-text))',
-                            }
-                          : undefined
-                      }
-                    >
-                      <span>{menu.nome}</span>
-                      <span className="text-xs font-medium tabular-nums opacity-80">
-                        {itemCount}
-                      </span>
-                      {isPublished && (
-                        <span className="border-l border-current/25 pl-2 text-[11px] font-semibold">Publicado</span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {activeSelectedMenu && (
-                <button type="button" onClick={() => { setReuseSearch(''); setReuseProductId(null); setReuseError(''); setReuseMenuId(activeSelectedMenu.id); }}
-                  className="min-h-11 shrink-0 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised">
-                  Adicionar produto existente
-                </button>
-              )}
-              {activeSelectedMenu && (!isSelectedMenuPublished || activeMenuIds.length > 1) && (
-                <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
-                  {activeMenuIds.length > 0 && (
-                    <button type="button" disabled={isPublishingMenu} onClick={() => toggleAdditionalMenu(activeSelectedMenu.id)} className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised">
-                      {isSelectedMenuPublished ? `Retirar ${activeSelectedMenu.nome} dos ativos` : `Ativar ${activeSelectedMenu.nome} junto`}
-                    </button>
-                  )}
-                  {!isSelectedMenuPublished && (
-                    <button
-                      type="button"
-                      disabled={isPublishingMenu}
-                      onClick={() => handlePublishCardapio(activeSelectedMenu.id, activeSelectedMenu.nome)}
-                      className="inline-flex min-h-11 items-center gap-1.5 px-3.5 py-1.5 rounded-xl disabled:opacity-50 text-xs font-semibold transition-colors cursor-pointer"
+            <section
+              aria-label="Turnos e publicação do cardápio"
+              className="rounded-2xl border border-koma-border bg-koma-card p-1.5 sm:p-3.5 space-y-1.5 sm:space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-koma-border pb-1 text-[11px] sm:pb-1.5 sm:text-xs">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] sm:flex-wrap">
+                  {publishedMenus.length > 0 ? (
+                    <span
+                      className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg border px-2 py-0.5 font-semibold"
                       style={{
-                        background: 'var(--koma-action-bg)',
-                        color: 'var(--koma-action-text)',
+                        background: 'var(--koma-success-bg)',
+                        borderColor: 'var(--koma-success-border)',
+                        color: 'var(--koma-success-text)',
                       }}
                     >
-                      {isPublishingMenu ? (
-                        <RefreshCw size={13} className="animate-spin" />
-                      ) : (
-                        <CheckCircle2 size={13} />
-                      )}
-                      <span>Publicar {activeSelectedMenu.nome}</span>
-                    </button>
+                      <Globe size={11} aria-hidden="true" />
+                      <span>Publicado agora:</span>
+                      <strong>{publishedMenus.map((menu) => menu.nome).join(', ')}</strong>
+                    </span>
+                  ) : (
+                    <span
+                      className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg border px-2 py-0.5 font-semibold"
+                      style={{
+                        background: 'var(--koma-warning-bg)',
+                        borderColor: 'var(--koma-warning-border)',
+                        color: 'var(--koma-warning-text)',
+                      }}
+                    >
+                      <Globe size={11} aria-hidden="true" />
+                      <span>Nenhum cardápio publicado</span>
+                    </span>
+                  )}
+
+                  {activeSelectedMenu && (
+                    <span
+                      className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg border px-2 py-0.5 font-semibold"
+                      style={
+                        isSelectedMenuPublished
+                          ? {
+                              background: 'var(--koma-surface-panel)',
+                              borderColor: 'var(--koma-border-default)',
+                              color: 'var(--koma-text-secondary)',
+                            }
+                          : {
+                              background: 'var(--koma-warning-bg)',
+                              borderColor: 'var(--koma-warning-border)',
+                              color: 'var(--koma-warning-text)',
+                            }
+                      }
+                    >
+                      <Eye size={11} aria-hidden="true" />
+                      <span>Visualizando:</span>
+                      <strong className={isSelectedMenuPublished ? 'text-koma-foreground' : undefined}>
+                        {activeSelectedMenu.nome}
+                      </strong>
+                      <span className="opacity-85">
+                        {isSelectedMenuPublished ? '· No ar' : '· Não publicado'}
+                      </span>
+                    </span>
                   )}
                 </div>
-              )}
-            </div>
+
+                {!isSelectedMenuPublished && publishedMenus[0] && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCardapioId(publishedMenus[0].id)}
+                    className="hidden sm:inline-flex min-h-8 shrink-0 rounded-lg border border-koma-border bg-koma-panel px-2.5 py-1 text-xs font-semibold text-koma-foreground transition-colors hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                  >
+                    Ver publicado ({publishedMenus[0].nome})
+                  </button>
+                )}
+              </div>
+
+              <div className="flex min-w-0 flex-col justify-between gap-2 lg:flex-row lg:items-center">
+                <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto pb-0.5 lg:pb-0" role="group" aria-label="Cardápio em edição">
+                  <span className="shrink-0 pr-1 text-xs font-semibold text-koma-secondary">
+                    Turnos
+                  </span>
+                  {cardapios.map((menu) => {
+                    const isSelected = menu.id === selectedCardapioId;
+                    const isPublished = activeMenuIds.includes(menu.id);
+                    const itemCount = apiProdutos.filter((p) => productIsInMenu(p, menu.id)).length;
+                    return (
+                      <button
+                        key={menu.id}
+                        type="button"
+                        onClick={() => setSelectedCardapioId(menu.id)}
+                        aria-pressed={isSelected}
+                        className={`relative flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 py-2 rounded-xl sm:px-3 text-xs font-semibold transition-colors border cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] ${
+                          isSelected && isPublished
+                            ? 'border-transparent font-bold'
+                            : isSelected
+                              ? 'bg-koma-raised border-koma-border-strong text-koma-foreground font-bold shadow-xs'
+                              : isPublished
+                                ? 'font-semibold hover:opacity-90'
+                                : 'bg-koma-panel border-koma-border text-koma-secondary hover:text-koma-foreground hover:bg-koma-raised'
+                        }`}
+                        style={
+                          isSelected && isPublished
+                            ? {
+                                background: 'var(--kc-chrome-selected, var(--koma-action-bg))',
+                                color: 'var(--kc-chrome-on-selected, var(--koma-action-text))',
+                              }
+                            : !isSelected && isPublished
+                              ? {
+                                  background: 'var(--koma-success-bg)',
+                                  borderColor: 'var(--koma-success-border)',
+                                  color: 'var(--koma-success-text)',
+                                }
+                              : isSelected && !isPublished
+                                ? { boxShadow: 'inset 0 -2px 0 var(--koma-warning-text)' }
+                                : undefined
+                        }
+                      >
+                        {isSelected && !isPublished && <Eye size={13} aria-hidden="true" />}
+                        <span>{menu.nome}</span>
+                        <span className="text-xs font-medium tabular-nums opacity-80">
+                          {itemCount}
+                        </span>
+                        {isPublished && (
+                          <span className="border-l border-current/25 pl-1.5 text-[11px] font-semibold">Publicado</span>
+                        )}
+                        {isSelected && !isPublished && (
+                          <span className="border-l border-koma-border pl-1.5 text-[11px] font-semibold text-koma-secondary">
+                            Visualizando
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
+                  {activeSelectedMenu && (
+                    <button
+                      type="button"
+                      onClick={() => { setReuseSearch(''); setReuseProductId(null); setReuseError(''); setReuseMenuId(activeSelectedMenu.id); }}
+                      className="min-h-11 shrink-0 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs font-semibold text-koma-foreground transition-colors hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                    >
+                      Adicionar produto existente
+                    </button>
+                  )}
+                  {activeSelectedMenu && (!isSelectedMenuPublished || activeMenuIds.length > 1) && (
+                    <>
+                      {activeMenuIds.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={isPublishingMenu}
+                          onClick={() => toggleAdditionalMenu(activeSelectedMenu.id)}
+                          className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs font-semibold text-koma-foreground transition-colors hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                        >
+                          {isSelectedMenuPublished ? `Retirar ${activeSelectedMenu.nome} dos ativos` : `Ativar ${activeSelectedMenu.nome} junto`}
+                        </button>
+                      )}
+                      {!isSelectedMenuPublished && (
+                        <button
+                          type="button"
+                          disabled={isPublishingMenu}
+                          onClick={() => handlePublishCardapio(activeSelectedMenu.id, activeSelectedMenu.nome)}
+                          className="inline-flex min-h-11 items-center gap-1.5 px-3.5 py-1.5 rounded-xl disabled:opacity-50 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                          style={{
+                            background: 'var(--koma-action-bg)',
+                            color: 'var(--koma-action-text)',
+                          }}
+                        >
+                          {isPublishingMenu ? (
+                            <RefreshCw size={13} className="animate-spin" />
+                          ) : (
+                            <CheckCircle2 size={13} />
+                          )}
+                          <span>Publicar {activeSelectedMenu.nome}</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </section>
           )}
           <CardapioProdutosTab
             produtos={displayedProdutos}
@@ -1166,10 +1272,10 @@ export default function CashierCatalog({
                 first.focus();
               }
             }}
-            className="cashier-product-modal w-full h-[100dvh] sm:h-auto max-w-3xl max-h-[100dvh] sm:max-h-[calc(100dvh-2rem)] overflow-y-auto bg-koma-card border-0 sm:border border-koma-border rounded-none sm:rounded-3xl px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-0 sm:p-6 space-y-4 text-left shadow-2xl relative animate-scale-in cursor-default focus:outline-none"
+            className="cashier-product-modal flex h-[100dvh] w-full max-w-3xl lg:max-w-5xl flex-col overflow-hidden bg-koma-card border-0 sm:h-auto sm:border border-koma-border rounded-none sm:rounded-3xl max-h-[100dvh] sm:max-h-[calc(100dvh-2rem)] text-left shadow-2xl relative animate-scale-in cursor-default focus:outline-none"
           >
-            <div className="sticky top-0 z-20 -mx-4 flex min-h-16 items-center justify-between border-b border-koma-border bg-koma-card px-4 py-3 sm:static sm:mx-0 sm:min-h-0 sm:bg-transparent sm:px-0 sm:pb-2 sm:pt-0">
-              <div>
+            <div className="sticky top-0 z-20 shrink-0 flex min-h-14 items-center justify-between border-b border-koma-border bg-koma-card px-4 py-2.5 sm:min-h-0 sm:px-6 sm:py-3.5">
+              <div className="min-w-0 pr-2">
                 <div className="flex items-center gap-2">
                   <h3
                     id="product-modal-title"
@@ -1184,7 +1290,7 @@ export default function CashierCatalog({
                     </span>
                   )}
                 </div>
-                <p className="mt-0.5 text-xs text-koma-muted">
+                <p className="mt-0.5 truncate text-xs text-koma-muted">
                   {editingProduct ? editingProduct.nome : 'Nome, categoria e preço para começar.'}
                 </p>
               </div>
@@ -1192,7 +1298,7 @@ export default function CashierCatalog({
                 type="button"
                 onClick={() => setShowProductModal(false)}
                 aria-label="Fechar"
-                className="grid h-11 w-11 place-items-center rounded-xl border border-koma-border text-koma-subtle hover:text-koma-foreground transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-koma-border text-koma-subtle hover:text-koma-foreground transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
               >
                 <X size={16} />
               </button>
@@ -1209,11 +1315,11 @@ export default function CashierCatalog({
               const numericPrice = Number(prodFormPreco || 0);
               const missingPrice = !hasVariants && !prodFormSomentePromocao && numericPrice <= 0;
               return (
-                <div className="flex flex-wrap items-center gap-1.5 text-xs" aria-label="Resumo rápido do cadastro">
+                <div className="shrink-0 flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] px-4 pt-2 sm:flex-wrap sm:px-6 sm:pt-2.5 text-xs" aria-label="Resumo rápido do cadastro">
                   <button
                     type="button"
                     onClick={() => setProductEditorTab('venda')}
-                    className="inline-flex min-h-8 items-center gap-1.5 rounded-full border px-2.5 py-1 font-semibold transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                    className="inline-flex min-h-7 shrink-0 whitespace-nowrap items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
                     style={
                       prodFormAtivo
                         ? { background: 'var(--koma-success-bg)', borderColor: 'var(--koma-success-border)', color: 'var(--koma-success-text)' }
@@ -1226,7 +1332,7 @@ export default function CashierCatalog({
                     <button
                       type="button"
                       onClick={() => setProductEditorTab(missingPrice ? 'produto' : 'venda')}
-                      className="inline-flex min-h-8 items-center gap-1.5 rounded-full border px-2.5 py-1 font-semibold tabular-nums transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                      className="inline-flex min-h-7 shrink-0 whitespace-nowrap items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
                       style={
                         missingPrice
                           ? { background: 'var(--koma-warning-bg)', borderColor: 'var(--koma-warning-border)', color: 'var(--koma-warning-text)' }
@@ -1242,15 +1348,15 @@ export default function CashierCatalog({
                     <button
                       type="button"
                       onClick={() => setProductEditorTab('venda')}
-                      className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-koma-border bg-koma-raised px-2.5 py-1 font-semibold text-koma-secondary transition hover:text-koma-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                      className="inline-flex min-h-7 shrink-0 whitespace-nowrap items-center gap-1 rounded-full border border-koma-border bg-koma-raised px-2.5 py-0.5 text-[11px] font-semibold text-koma-secondary transition-colors hover:text-koma-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
                     >
-                      <Layers size={12} aria-hidden="true" />
+                      <Layers size={11} aria-hidden="true" />
                       <span>{menuNames.length > 0 ? menuNames.join(', ') : 'Sem cardápio'}</span>
                     </button>
                   )}
                   {selectedCategoryObj && (
-                    <span className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-koma-border bg-koma-panel px-2.5 py-1 font-medium text-koma-muted">
-                      <ChefHat size={12} aria-hidden="true" />
+                    <span className="inline-flex min-h-7 shrink-0 whitespace-nowrap items-center gap-1 rounded-full border border-koma-border bg-koma-panel px-2.5 py-0.5 text-[11px] font-medium text-koma-muted">
+                      <ChefHat size={11} aria-hidden="true" />
                       <span>Preparo: {routeLabel}</span>
                     </span>
                   )}
@@ -1260,7 +1366,7 @@ export default function CashierCatalog({
 
             {!isMarmitaria && (
               <div role="tablist" aria-label="Seções do produto"
-                className="sticky top-16 z-10 -mx-4 flex gap-1 overflow-x-auto [scrollbar-width:thin] border-b border-koma-border bg-koma-card px-4 py-2 sm:top-0 sm:mx-0 sm:px-0">
+                className="shrink-0 flex gap-1 overflow-x-auto [scrollbar-width:thin] border-b border-koma-border bg-koma-card px-4 py-1.5 sm:px-6 sm:py-2">
                 {productEditorSections.map(([tab, label], index) => (
                   <button key={tab} type="button" role="tab"
                     id={`${editorSectionId}-tab-${tab}`}
@@ -1562,9 +1668,12 @@ export default function CashierCatalog({
                   setIsLoading(false);
                 }
               }}
-              className={"space-y-5 text-xs"}
+              className="flex min-h-0 flex-1 flex-col text-xs"
             >
-              <div {...sectionProps('produto')} className="space-y-5">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 sm:px-6 sm:py-4">
+              <div className={!isMarmitaria ? 'grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(18rem,1fr)] lg:items-start lg:gap-5' : 'space-y-4'}>
+              <div className="min-w-0 space-y-4">
+              <div {...sectionProps('produto')} className="space-y-3 sm:space-y-4">
               {renderSectionIntro('produto')}
               {apiCategorias.length === 0 && (
                 <div
@@ -1720,7 +1829,7 @@ export default function CashierCatalog({
                   rows={2}
                   className="w-full px-3 py-2 bg-koma-input border border-koma-border rounded-xl text-base sm:text-xs text-koma-foreground focus:outline-none focus:border-koma-border-strong"
                 />
-                <p className="text-xs text-koma-muted">
+                <p className="hidden text-xs text-koma-muted sm:block">
                   {isMarmitaria ? 'Descreva o produto que o cliente vai receber.' : 'Use uma frase curta com os principais ingredientes. Ela também ajuda na busca.'}
                 </p>
               </div>
@@ -1728,24 +1837,8 @@ export default function CashierCatalog({
 
 
               </div>
-              <div {...sectionProps('variacoes')} className="space-y-5">
+              <div {...sectionProps('variacoes')} className="space-y-3 sm:space-y-4">
               {renderSectionIntro('variacoes')}
-              {!isMarmitaria && (
-                <div className="grid grid-cols-1 gap-2 rounded-xl border border-koma-border bg-koma-panel p-3 text-xs sm:grid-cols-3" aria-label="Diferença entre variação, escolha inclusa e adicional pago">
-                  <div className="rounded-lg border border-koma-border bg-koma-card p-2.5">
-                    <strong className="block text-koma-foreground">Variação (aqui)</strong>
-                    <span className="mt-0.5 block text-koma-muted">Versão vendável com preço próprio (ex.: tamanho P/M/G ou sabor).</span>
-                  </div>
-                  <div className="rounded-lg border border-koma-border bg-koma-card p-2.5">
-                    <strong className="block text-koma-foreground">Escolha inclusa</strong>
-                    <span className="mt-0.5 block text-koma-muted">Personalização R$ 0,00 sem cobrar extra (ex.: ponto da carne).</span>
-                  </div>
-                  <div className="rounded-lg border border-koma-border bg-koma-card p-2.5">
-                    <strong className="block text-koma-foreground">Adicional pago</strong>
-                    <span className="mt-0.5 block text-koma-muted">Item somado ao pedido (ex.: bacon +R$ 5,50) em Adicionais.</span>
-                  </div>
-                </div>
-              )}
               {!isMarmitaria && (
                 <section aria-label="Sabores e tamanhos do produto" className="space-y-3 rounded-xl border border-koma-border bg-koma-panel p-3">
                   <label className="flex min-h-11 items-center justify-between gap-3 text-xs font-bold text-koma-foreground">
@@ -1877,10 +1970,33 @@ export default function CashierCatalog({
                   )}
                 </section>
               )}
+              {!isMarmitaria && (
+                <details className="rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs">
+                  <summary className="flex min-h-10 cursor-pointer items-center justify-between font-bold text-koma-secondary">
+                    <span>Quando usar variação, escolha inclusa ou adicional?</span>
+                  </summary>
+                  <div className="mt-2 grid grid-cols-1 gap-2 border-t border-koma-border pt-2 sm:grid-cols-3" aria-label="Diferença entre variação, escolha inclusa e adicional pago">
+                    <div className="rounded-lg border border-koma-border bg-koma-card p-2">
+                      <strong className="block text-koma-foreground">Variação (aqui)</strong>
+                      <span className="mt-0.5 block text-koma-muted">Versão vendável com preço próprio (ex.: P/M/G ou sabor).</span>
+                    </div>
+                    <div className="rounded-lg border border-koma-border bg-koma-card p-2">
+                      <strong className="block text-koma-foreground">Escolha inclusa</strong>
+                      <span className="mt-0.5 block text-koma-muted">Personalização R$ 0,00 (ex.: ponto da carne).</span>
+                    </div>
+                    <div className="rounded-lg border border-koma-border bg-koma-card p-2">
+                      <strong className="block text-koma-foreground">Adicional pago</strong>
+                      <span className="mt-0.5 block text-koma-muted">Item extra (+R$) vinculado em Adicionais.</span>
+                    </div>
+                  </div>
+                </details>
+              )}
 
               </div>
-              <div {...sectionProps('venda')} className="space-y-5">
+              <div {...sectionProps('venda')} className="space-y-3 sm:space-y-4">
               {renderSectionIntro('venda')}
+              <div className={!isMarmitaria ? 'grid grid-cols-1 gap-3 md:grid-cols-2 md:items-start' : 'space-y-3'}>
+              <div className="min-w-0 space-y-3">
               {!hasVariants && <div className="flex items-center justify-between gap-3 rounded-xl border border-koma-border bg-koma-panel p-3">
                 <span>
                   <strong className="block text-xs text-koma-foreground">Produto à venda</strong>
@@ -2002,18 +2118,50 @@ export default function CashierCatalog({
                 </label>
               )}
 
+              {!hasVariants && !editingProduct && (
+                <details className="group overflow-hidden rounded-xl border border-koma-border bg-koma-panel">
+                  <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between px-3 text-xs font-bold text-koma-secondary">
+                    <span>Mais opções</span>
+                    <span className="text-xs font-medium text-koma-muted group-open:hidden">Código e ajustes avançados</span>
+                    <span className="hidden text-xs font-medium text-koma-muted group-open:inline">Ocultar</span>
+                  </summary>
+                  <div className="space-y-1.5 border-t border-koma-border p-3">
+                    <label
+                      htmlFor="product-code"
+                      className="text-xs font-bold text-koma-secondary block"
+                    >
+                      Código de busca / PDV
+                    </label>
+                    <input
+                      type="text"
+                      id="product-code"
+                      aria-label="Código do produto"
+                      placeholder="Ex.: 001"
+                      value={prodFormId}
+                      onChange={(e) => setProdFormId(e.target.value)}
+                      className="min-h-11 w-full px-3 py-2 bg-koma-input border border-koma-border rounded-xl text-sm text-koma-foreground focus:outline-none focus:border-koma-border-strong"
+                    />
+                    <p className="text-xs leading-relaxed text-koma-muted">
+                      O KÔMA já sugere um código. Altere apenas se sua operação usa código curto, etiqueta ou leitura no PDV.
+                    </p>
+                  </div>
+                </details>
+              )}
+              </div>
+
+              <div className="min-w-0 space-y-3">
               <section
                 aria-label="Vitrine e preço promocional"
-                className="space-y-3 rounded-xl border border-koma-border bg-koma-panel p-3"
+                className="space-y-2.5 rounded-xl border border-koma-border bg-koma-panel p-2.5 sm:p-3"
               >
                 <div>
                   <strong className="block text-xs font-bold text-koma-foreground">Vitrine e preço promocional</strong>
                   <p className="mt-0.5 text-xs text-koma-muted">
-                    Destaque este item no cardápio, adicione um selo ou defina um desconto direto (De / Por).
+                    Destaque no cardápio, selo ou desconto direto (De / Por).
                   </p>
                 </div>
 
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-koma-border bg-koma-card px-3 py-2.5">
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-koma-border bg-koma-card px-3 py-2">
                   <span className="min-w-0">
                     <strong className="block text-xs font-semibold text-koma-foreground">Destaque no cardápio</strong>
                     <span className="mt-0.5 block text-xs text-koma-muted">
@@ -2042,12 +2190,12 @@ export default function CashierCatalog({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {!hasVariants && (
-                    <div className="space-y-1.5">
+                    <div className="space-y-1">
                       <label
                         htmlFor="product-sale-price-venda"
-                        className="block text-xs font-semibold text-koma-secondary"
+                        className="block whitespace-nowrap text-xs font-semibold text-koma-secondary"
                       >
                         Preço normal (De R$)
                       </label>
@@ -2178,7 +2326,7 @@ export default function CashierCatalog({
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-koma-border bg-koma-card px-3 py-2">
                       <div className="min-w-0">
                         <strong className="block text-xs font-semibold text-koma-foreground">Ficha técnica e estoque por produto</strong>
-                        <span className="block text-xs text-koma-muted">
+                        <span className="hidden text-xs text-koma-muted sm:block">
                           Vínculo direto de insumos neste formulário sem sair do cardápio.
                         </span>
                       </div>
@@ -2189,38 +2337,11 @@ export default function CashierCatalog({
                   </section>
                 );
               })()}
-              {!hasVariants && !editingProduct && (
-                <details className="group overflow-hidden rounded-xl border border-koma-border bg-koma-panel">
-                  <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between px-3 text-xs font-bold text-koma-secondary">
-                    <span>Mais opções</span>
-                    <span className="text-xs font-medium text-koma-muted group-open:hidden">Código e ajustes avançados</span>
-                    <span className="hidden text-xs font-medium text-koma-muted group-open:inline">Ocultar</span>
-                  </summary>
-                  <div className="space-y-1.5 border-t border-koma-border p-3">
-                    <label
-                      htmlFor="product-code"
-                      className="text-xs font-bold text-koma-secondary block"
-                    >
-                      Código de busca / PDV
-                    </label>
-                    <input
-                      type="text"
-                      id="product-code"
-                      aria-label="Código do produto"
-                      placeholder="Ex.: 001"
-                      value={prodFormId}
-                      onChange={(e) => setProdFormId(e.target.value)}
-                      className="min-h-11 w-full px-3 py-2 bg-koma-input border border-koma-border rounded-xl text-sm text-koma-foreground focus:outline-none focus:border-koma-border-strong"
-                    />
-                    <p className="text-xs leading-relaxed text-koma-muted">
-                      O KÔMA já sugere um código. Altere apenas se sua operação usa código curto, etiqueta ou leitura no PDV.
-                    </p>
-                  </div>
-                </details>
-              )}
+              </div>
+              </div>
 
               </div>
-              <div {...sectionProps('fotos')} className="space-y-5">
+              <div {...sectionProps('fotos')} className="space-y-3 sm:space-y-4">
               {renderSectionIntro('fotos')}
               <section className="rounded-xl border border-koma-border bg-koma-panel p-3">
                 <div className="mb-3">
@@ -2294,23 +2415,34 @@ export default function CashierCatalog({
               </section>
 
               </div>
-              <div {...sectionProps('adicionais')} className="space-y-5">
+              <div {...sectionProps('adicionais')} className="space-y-3 sm:space-y-4">
               {renderSectionIntro('adicionais')}
               {!isMarmitaria && (
                 <section aria-label="Personalizações deste produto" className="space-y-3 rounded-xl border border-koma-border bg-koma-panel p-3">
-                  <div className="grid grid-cols-1 gap-2 rounded-xl border border-koma-border bg-koma-card p-2.5 text-xs sm:grid-cols-3">
-                    <div>
-                      <strong className="block text-koma-foreground">Escolha inclusa (R$ 0)</strong>
-                      <span className="text-koma-muted">Não altera o preço (ex.: ponto, molho).</span>
-                    </div>
-                    <div>
-                      <strong className="block text-koma-foreground">Adicional pago (+R$)</strong>
-                      <span className="text-koma-muted">Soma ao total do item (ex.: bacon extra).</span>
-                    </div>
-                    <div>
-                      <strong className="block text-koma-foreground">Variação (em Variações)</strong>
-                      <span className="text-koma-muted">Versões com preço base próprio (ex.: P/M/G).</span>
-                    </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span
+                      className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold"
+                      style={{
+                        background: 'var(--koma-info-bg)',
+                        borderColor: 'var(--koma-info-border)',
+                        color: 'var(--koma-info-text)',
+                      }}
+                    >
+                      Escolha inclusa (R$ 0)
+                    </span>
+                    <span
+                      className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold"
+                      style={{
+                        background: 'var(--koma-warning-bg)',
+                        borderColor: 'var(--koma-warning-border)',
+                        color: 'var(--koma-warning-text)',
+                      }}
+                    >
+                      Adicional pago (+R$)
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-koma-border bg-koma-card px-2 py-0.5 font-medium text-koma-muted">
+                      Sabores/Tamanhos ficam em Variações
+                    </span>
                   </div>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="space-y-1">
@@ -2366,7 +2498,7 @@ export default function CashierCatalog({
                       );
                     }
                     return (
-                    <div className="space-y-2">
+                    <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
                       {visibleGroups.map(group => {
                         const inherited = inheritedCustomizationIds.includes(group.id);
                         const selected = selectedCustomizationIds.includes(group.id);
@@ -2431,8 +2563,202 @@ export default function CashierCatalog({
               )}
 
               </div>
+              </div>
 
-              <div className="fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t border-koma-border bg-koma-card p-3 pb-[calc(.75rem+env(safe-area-inset-bottom))] sm:sticky sm:-mx-1 sm:bottom-0 sm:rounded-xl sm:border sm:p-2">
+              {!isMarmitaria && (() => {
+                const selectedCategoryObj = apiCategorias.find((cat) => cat.id === prodFormCategoriaId);
+                const selectedMenuIds = [prodFormCardapioId, ...prodFormExtraMenuIds].filter(Boolean);
+                const basePrice = Number(prodFormPreco || 0);
+                const promoPrice = prodFormPrecoPromocional !== '' ? Number(prodFormPrecoPromocional) : null;
+                const priceInfo = getEffectiveProductPrice(basePrice, promoPrice);
+                const missingPrice = !hasVariants && !prodFormSomentePromocao && basePrice <= 0;
+                const variantPrices = variantRows
+                  .map((row) => Number(row.preco))
+                  .filter((value) => Number.isFinite(value) && value > 0);
+                const minVariantPrice = variantPrices.length ? Math.min(...variantPrices) : 0;
+                const maxVariantPrice = variantPrices.length ? Math.max(...variantPrices) : 0;
+                const linkedGroupCount = new Set([...selectedCustomizationIds, ...inheritedCustomizationIds]).size;
+                return (
+                  <aside
+                    aria-label="Comparativo do produto"
+                    className="hidden lg:block lg:sticky lg:top-0 space-y-3 rounded-2xl border border-koma-border bg-koma-panel p-3.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 border-b border-koma-border pb-2.5">
+                      <div>
+                        <h4
+                          className="text-sm font-bold text-koma-foreground"
+                          style={{ fontFamily: 'var(--koma-font-display)' }}
+                        >
+                          Comparativo e impacto
+                        </h4>
+                        <p className="text-[11px] text-koma-muted">
+                          Conferência ao vivo antes de salvar.
+                        </p>
+                      </div>
+                      <span
+                        className="rounded-full border px-2 py-0.5 text-[11px] font-semibold"
+                        style={
+                          prodFormAtivo
+                            ? { background: 'var(--koma-success-bg)', borderColor: 'var(--koma-success-border)', color: 'var(--koma-success-text)' }
+                            : { background: 'var(--koma-danger-bg)', borderColor: 'var(--koma-danger-border)', color: 'var(--koma-danger-text)' }
+                        }
+                      >
+                        {prodFormAtivo ? 'À venda' : 'Pausado'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-3 rounded-xl border border-koma-border bg-koma-card p-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setProductEditorTab('fotos')}
+                        className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-xl border border-koma-border bg-koma-raised text-koma-muted hover:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                        aria-label="Abrir aba Fotos"
+                      >
+                        {productImagePreview ? (
+                          <img src={productImagePreview} alt="" className="h-full w-full object-cover" />
+                        ) : (
+                          <ImageIcon size={18} aria-hidden="true" />
+                        )}
+                      </button>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-koma-muted">
+                          <span>{selectedCategoryObj?.nome || 'Sem categoria'}</span>
+                          <span>·</span>
+                          <span>{productImagePreview ? 'Com imagem' : 'Sem imagem'}</span>
+                        </div>
+                        {hasVariants ? (
+                          <p className="text-sm font-bold text-koma-foreground tabular-nums">
+                            {variantPrices.length > 0
+                              ? minVariantPrice === maxVariantPrice
+                                ? minVariantPrice.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+                                : `${minVariantPrice.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} – ${maxVariantPrice.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`
+                              : `${variantRows.length} variações`}
+                          </p>
+                        ) : missingPrice ? (
+                          <p className="text-xs font-bold" style={{ color: 'var(--koma-warning-text)' }}>
+                            Pendente: defina o preço para vender
+                          </p>
+                        ) : (
+                          <div className="flex flex-wrap items-baseline gap-2 tabular-nums">
+                            {priceInfo.hasDiscount ? (
+                              <>
+                                <span className="text-xs text-koma-muted line-through">
+                                  {basePrice.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                                </span>
+                                <span className="text-sm font-bold" style={{ color: 'var(--koma-success-text)' }}>
+                                  {priceInfo.effectivePrice.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                                </span>
+                                {priceInfo.discountPercent != null && (
+                                  <span
+                                    className="rounded-full border px-1.5 py-0.5 text-[10px] font-bold"
+                                    style={{ background: 'var(--koma-success-bg)', borderColor: 'var(--koma-success-border)', color: 'var(--koma-success-text)' }}
+                                  >
+                                    -{priceInfo.discountPercent}%
+                                  </span>
+                                )}
+                              </>
+                            ) : (
+                              <span className="text-sm font-bold text-koma-foreground">
+                                {basePrice.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {cardapios && cardapios.length > 0 && (
+                      <div className="space-y-1.5 rounded-xl border border-koma-border bg-koma-card p-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-koma-muted">
+                            Visibilidade por turno
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setProductEditorTab('venda')}
+                            className="text-[11px] font-semibold text-koma-secondary underline underline-offset-2 hover:text-koma-foreground"
+                          >
+                            Ajustar
+                          </button>
+                        </div>
+                        <ul className="space-y-1">
+                          {cardapios.map((menu) => {
+                            const isMenuPublished = activeMenuIds.includes(menu.id);
+                            const isInMenu = selectedMenuIds.includes(menu.id);
+                            const liveToCustomer = isInMenu && isMenuPublished && prodFormAtivo && !missingPrice;
+                            return (
+                              <li
+                                key={menu.id}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-koma-border bg-koma-panel px-2.5 py-1.5 text-xs"
+                              >
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <span className="truncate font-semibold text-koma-foreground">{menu.nome}</span>
+                                  {isMenuPublished && (
+                                    <span
+                                      className="shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold"
+                                      style={{ background: 'var(--koma-success-bg)', borderColor: 'var(--koma-success-border)', color: 'var(--koma-success-text)' }}
+                                    >
+                                      No ar
+                                    </span>
+                                  )}
+                                </span>
+                                <span
+                                  className="shrink-0 text-[11px] font-semibold"
+                                  style={
+                                    liveToCustomer
+                                      ? { color: 'var(--koma-success-text)' }
+                                      : isInMenu
+                                        ? { color: 'var(--koma-warning-text)' }
+                                        : { color: 'var(--koma-text-muted)' }
+                                  }
+                                >
+                                  {!isInMenu
+                                    ? 'Não incluído'
+                                    : !prodFormAtivo
+                                      ? 'Pausado'
+                                      : missingPrice
+                                        ? 'Sem preço'
+                                        : isMenuPublished
+                                          ? 'Visível agora'
+                                          : 'Só neste turno'}
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setProductEditorTab('variacoes')}
+                        className="rounded-xl border border-koma-border bg-koma-card p-2 text-left transition-colors hover:bg-koma-raised"
+                      >
+                        <span className="block text-[11px] text-koma-muted">Variações</span>
+                        <strong className="mt-0.5 block font-bold text-koma-foreground tabular-nums">
+                          {hasVariants ? `${variantRows.length} opções` : 'Item único'}
+                        </strong>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProductEditorTab('adicionais')}
+                        className="rounded-xl border border-koma-border bg-koma-card p-2 text-left transition-colors hover:bg-koma-raised"
+                      >
+                        <span className="block text-[11px] text-koma-muted">Personalizações</span>
+                        <strong className="mt-0.5 block font-bold text-koma-foreground tabular-nums">
+                          {linkedGroupCount} {linkedGroupCount === 1 ? 'grupo' : 'grupos'}
+                        </strong>
+                      </button>
+                    </div>
+                  </aside>
+                );
+              })()}
+
+              </div>
+              </div>
+
+              <div className="shrink-0 flex gap-2 border-t border-koma-border bg-koma-card px-4 py-2.5 pb-[calc(.625rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-3">
                 <button
                   type="button"
                   onClick={() => setShowProductModal(false)}

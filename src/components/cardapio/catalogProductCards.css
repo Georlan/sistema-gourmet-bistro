@@ -123,33 +123,55 @@
 .koma-product-section {
   display: flex;
   align-items: center;
-  gap: .75rem;
-  padding: .125rem 0 .625rem;
+  gap: .625rem;
+  padding: 0 0 .5rem;
   border-bottom: 1px solid var(--koma-border-default);
 }
 
 .koma-product-section__mark {
   display: grid;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 2rem;
+  height: 2rem;
   flex: none;
   place-items: center;
   color: var(--koma-success-text);
   background: var(--koma-success-bg);
   border: 1px solid var(--koma-success-border);
-  border-radius: 10px 10px 13px 4px;
+  border-radius: 9px 9px 11px 4px;
 }
 
 .koma-product-section h4 {
   color: var(--koma-text-primary);
-  font: 700 1rem/1.25 var(--koma-font-display);
+  font: 700 .9375rem/1.25 var(--koma-font-display);
 }
 
 .koma-product-section p {
   color: var(--koma-text-secondary);
   font-size: .75rem;
   line-height: 1.35;
-  margin-top: .1875rem;
+  margin-top: .125rem;
+}
+
+@media (max-width: 639px) {
+  .koma-product-section p {
+    display: none;
+  }
+}
+
+@media (min-width: 640px) {
+  .koma-product-section {
+    gap: .75rem;
+    padding: .125rem 0 .625rem;
+  }
+
+  .koma-product-section__mark {
+    width: 2.375rem;
+    height: 2.375rem;
+  }
+
+  .koma-product-section h4 {
+    font-size: 1rem;
+  }
 }
 
 .koma-product-editor-error {
