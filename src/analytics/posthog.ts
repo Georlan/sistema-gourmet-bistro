@@ -6,8 +6,6 @@
 import type { PostHog } from 'posthog-js';
 import { resolveKomaHost } from '../domain/komaHost';
 import { API_BASE_URL } from '../config/api';
-import { enrichOperationalSignal, isKnownExternalWebViewNoise, observeOperationalFetch } from './operational';
-import { initWebVitals } from './webVitals';
 import type {
   AnalyticsEventMap,
   AnalyticsEventName,
@@ -15,60 +13,15 @@ import type {
   RestaurantGroupProperties,
 } from './types';
 
-const BANNED_PII_KEYS = new Set([
-  'name',
-  'nome',
-  'cliente_nome',
-  'customer_name',
-  'nome_cliente',
-  'phone',
-  'telefone',
-  'celular',
-  'whatsapp',
-  'cliente_telefone',
-  'customer_phone',
-  'telefone_cliente',
-  'email',
-  'cliente_email',
-  'customer_email',
-  'address',
-  'endereco',
-  'endereco_entrega',
-  'cep',
-  'bairro',
-  'complemento',
-  'rua',
-  'cpf',
-  'cpf_cliente',
-  'cnpj',
-  'documento',
-  'document',
-  'document_number',
-  'cliente_id',
-  'customer_id',
-  'token',
-  'access_token',
-  'refresh_token',
-  'id_token',
-  'recovery_token',
-  'invite_token',
-  'signup_token',
-  'delivery_token',
-  'customer_token',
-  'agent_token',
-  'password',
-  'senha',
-  'secret',
-  'secret_key',
-  'api_key',
-  'apikey',
-  'bearer',
-  'authorization',
-  'cookie',
-  'chave_pix',
-  'pix_key',
-  'link_publico',
-]);
+const BANNED_PII_KEYS = new Set((
+  'name nome cliente_nome customer_name nome_cliente phone telefone celular whatsapp '
+  + 'cliente_telefone customer_phone telefone_cliente email cliente_email customer_email '
+  + 'address endereco endereco_entrega cep bairro complemento rua cpf cpf_cliente cnpj '
+  + 'documento document document_number cliente_id customer_id token access_token '
+  + 'refresh_token id_token recovery_token invite_token signup_token delivery_token '
+  + 'customer_token agent_token password senha secret secret_key api_key apikey '
+  + 'bearer authorization cookie chave_pix pix_key link_publico'
+).split(' '));
 
 const INLINE_JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 const INLINE_BEARER_RE = /\bBearer\s+[A-Za-z0-9._-]{12,}/gi;
@@ -316,9 +269,11 @@ export function initAnalytics(): Promise<boolean> {
 
     try {
       // Bundle the error observer locally; never inject remote scripts under script-src 'self'.
-      const [mod] = await Promise.all([
+      const [mod, , operationalMod, webVitalsMod] = await Promise.all([
         import('posthog-js/no-external'),
         import('posthog-js/dist/exception-autocapture'),
+        import('./operational'),
+        import('./webVitals'),
       ]);
       const posthog = (mod.default ?? mod) as PostHog;
       const isOperationalSurface = ['caixa', 'garcom', 'entregador'].includes(resolveKomaHost().surface);
@@ -337,7 +292,7 @@ export function initAnalytics(): Promise<boolean> {
           capture_console_errors: false,
         },
         before_send: event => {
-          if (isKnownExternalWebViewNoise(event)) return null;
+          if (operationalMod.isKnownExternalWebViewNoise(event)) return null;
           if (event?.properties) event.properties = sanitizePostHogProperties(event.properties, projectToken);
           return event;
         },
@@ -359,10 +314,10 @@ export function initAnalytics(): Promise<boolean> {
       analyticsActive = true;
       analyticsStatus = 'active';
       analyticsFailureReason = null;
-      window.fetch = observeOperationalFetch(window.fetch.bind(window), new URL(API_BASE_URL, window.location.href).origin,
-        window.location.href, signal => trackAnalyticsEvent('operational_api_signal', enrichOperationalSignal(signal, resolveKomaHost().surface)));
+      window.fetch = operationalMod.observeOperationalFetch(window.fetch.bind(window), new URL(API_BASE_URL, window.location.href).origin,
+        window.location.href, signal => trackAnalyticsEvent('operational_api_signal', operationalMod.enrichOperationalSignal(signal, resolveKomaHost().surface)));
       flushPendingQueue();
-      initWebVitals(metric => trackAnalyticsEvent('web_vitals_metric', {
+      webVitalsMod.initWebVitals(metric => trackAnalyticsEvent('web_vitals_metric', {
         metric_name: metric.name,
         value: metric.value,
         rating: metric.rating,
