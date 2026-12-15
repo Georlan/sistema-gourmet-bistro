@@ -62,6 +62,11 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(turnSection).toBeVisible({ timeout: 15_000 });
     await expect(turnSection).toContainText('Publicado agora:Meio-Dia');
     await expect(turnSection).toContainText('Visualizando:Meio-Dia· No ar');
+    const publishedPill = turnSection.getByTestId('published-turn-pill');
+    const viewingPill = turnSection.getByTestId('viewing-turn-pill');
+    for (const pill of [publishedPill, viewingPill]) {
+      expect(await pill.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    }
 
     // Sem região/banner concorrente de pendências de preço
     await expect(page.getByRole('region', { name: 'Pendências de preço' })).toHaveCount(0);
@@ -71,6 +76,10 @@ for (const theme of ['dark', 'light'] as const) {
     await menuButtons.getByRole('button', { name: /^Manhã/ }).click();
     await expect(turnSection).toContainText('Publicado agora:Meio-Dia');
     await expect(turnSection).toContainText('Visualizando:Manhã· Não publicado');
+    expect(await viewingPill.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    const viewingBox = await viewingPill.boundingBox();
+    const viewportWidth = page.viewportSize()?.width ?? 360;
+    expect(viewingBox && viewingBox.x >= 0 && viewingBox.x + viewingBox.width <= viewportWidth).toBe(true);
     await expect(menuButtons.getByRole('button', { name: /Manhã.*Visualizando/ })).toHaveAttribute('aria-pressed', 'true');
     await expect(menuButtons.getByRole('button', { name: /Meio-Dia.*Publicado/ })).toHaveAttribute('aria-pressed', 'false');
 

@@ -1860,7 +1860,7 @@ export function CardapioProdutosTab({
                   <article
                     key={product.id}
                     className={clsx(
-                      'koma-catalog-product-card flex min-w-0 flex-col gap-3 border p-3.5',
+                      'koma-catalog-product-card flex min-w-0 flex-col gap-2 border p-2.5 sm:gap-3 sm:p-3.5',
                         'border-koma-border',
                       isSelected && 'ring-2 ring-[color:var(--koma-focus-ring)]',
                     )}
@@ -1922,7 +1922,7 @@ export function CardapioProdutosTab({
 
                     {renderProductBadges(product)}
 
-                    <div className="mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-koma-border pt-2">
+                    <div className="mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-koma-border pt-1.5 sm:pt-2">
                       {renderInlinePrice(product)}
                       {!selectionMode && (
                         <div className="ml-auto flex items-center gap-1">

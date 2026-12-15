@@ -732,37 +732,40 @@ export default function CashierCatalog({
               className="rounded-2xl border border-koma-border bg-koma-card p-1.5 sm:p-3.5 space-y-1.5 sm:space-y-2"
             >
               <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-koma-border pb-1 text-[11px] sm:pb-1.5 sm:text-xs">
-                <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] sm:flex-wrap">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 sm:gap-1.5">
                   {publishedMenus.length > 0 ? (
                     <span
-                      className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg border px-2 py-0.5 font-semibold"
+                      data-testid="published-turn-pill"
+                      className="inline-flex max-w-full items-center gap-1 rounded-lg border px-1.5 py-0.5 font-semibold sm:px-2"
                       style={{
                         background: 'var(--koma-success-bg)',
                         borderColor: 'var(--koma-success-border)',
                         color: 'var(--koma-success-text)',
                       }}
                     >
-                      <Globe size={11} aria-hidden="true" />
+                      <Globe size={11} className="shrink-0" aria-hidden="true" />
                       <span>Publicado agora:</span>
                       <strong>{publishedMenus.map((menu) => menu.nome).join(', ')}</strong>
                     </span>
                   ) : (
                     <span
-                      className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg border px-2 py-0.5 font-semibold"
+                      data-testid="published-turn-pill"
+                      className="inline-flex max-w-full items-center gap-1 rounded-lg border px-1.5 py-0.5 font-semibold sm:px-2"
                       style={{
                         background: 'var(--koma-warning-bg)',
                         borderColor: 'var(--koma-warning-border)',
                         color: 'var(--koma-warning-text)',
                       }}
                     >
-                      <Globe size={11} aria-hidden="true" />
+                      <Globe size={11} className="shrink-0" aria-hidden="true" />
                       <span>Nenhum cardápio publicado</span>
                     </span>
                   )}
 
                   {activeSelectedMenu && (
                     <span
-                      className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg border px-2 py-0.5 font-semibold"
+                      data-testid="viewing-turn-pill"
+                      className="inline-flex max-w-full items-center gap-1 rounded-lg border px-1.5 py-0.5 font-semibold sm:px-2"
                       style={
                         isSelectedMenuPublished
                           ? {
@@ -777,7 +780,7 @@ export default function CashierCatalog({
                             }
                       }
                     >
-                      <Eye size={11} aria-hidden="true" />
+                      <Eye size={11} className="shrink-0" aria-hidden="true" />
                       <span>Visualizando:</span>
                       <strong className={isSelectedMenuPublished ? 'text-koma-foreground' : undefined}>
                         {activeSelectedMenu.nome}
