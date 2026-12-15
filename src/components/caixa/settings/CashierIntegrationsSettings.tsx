@@ -33,34 +33,99 @@ export function CashierIntegrationsSettings({ apiBaseUrl, authHeaders, section =
       ) : (
         <div className="space-y-4">
           <div className="flex flex-wrap gap-2" role="tablist" aria-label="Tipos de integração">
-            <button type="button" role="tab" aria-selected={activeIntegration === 'payments'}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeIntegration === 'payments'}
               onClick={() => setActiveIntegration('payments')}
-              className={`min-h-11 rounded-xl border px-5 py-2 text-xs font-bold transition-colors ${activeIntegration === 'payments'
-                ? 'border-emerald-500/50 bg-emerald-500/10 text-koma-foreground'
-                : 'border-koma-border bg-koma-panel text-koma-muted hover:text-koma-foreground'}`}>
+              className="min-h-11 rounded-xl border px-5 py-2 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+              style={
+                activeIntegration === 'payments'
+                  ? {
+                      background: 'var(--koma-success-bg)',
+                      borderColor: 'var(--koma-success-border)',
+                      color: 'var(--koma-text-primary)',
+                    }
+                  : {
+                      background: 'var(--koma-surface-panel)',
+                      borderColor: 'var(--koma-border-default)',
+                      color: 'var(--koma-text-muted)',
+                    }
+              }
+            >
               Pagamentos
             </button>
-            <button type="button" role="tab" aria-selected={activeIntegration === 'channels'}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeIntegration === 'channels'}
               onClick={() => setActiveIntegration('channels')}
-              className={`min-h-11 rounded-xl border px-5 py-2 text-xs font-bold transition-colors ${activeIntegration === 'channels'
-                ? 'border-emerald-500/50 bg-emerald-500/10 text-koma-foreground'
-                : 'border-koma-border bg-koma-panel text-koma-muted hover:text-koma-foreground'}`}>
+              className="min-h-11 rounded-xl border px-5 py-2 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+              style={
+                activeIntegration === 'channels'
+                  ? {
+                      background: 'var(--koma-success-bg)',
+                      borderColor: 'var(--koma-success-border)',
+                      color: 'var(--koma-text-primary)',
+                    }
+                  : {
+                      background: 'var(--koma-surface-panel)',
+                      borderColor: 'var(--koma-border-default)',
+                      color: 'var(--koma-text-muted)',
+                    }
+              }
+            >
               Canais
             </button>
-            <button type="button" role="tab" aria-selected={activeIntegration === 'whatsapp'}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeIntegration === 'whatsapp'}
               onClick={() => setActiveIntegration('whatsapp')}
-              className={`min-h-11 rounded-xl border px-5 py-2 text-xs font-bold transition-colors ${activeIntegration === 'whatsapp'
-                ? 'border-emerald-500/50 bg-emerald-500/10 text-koma-foreground'
-                : 'border-koma-border bg-koma-panel text-koma-muted hover:text-koma-foreground'}`}>
+              className="min-h-11 rounded-xl border px-5 py-2 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+              style={
+                activeIntegration === 'whatsapp'
+                  ? {
+                      background: 'var(--koma-success-bg)',
+                      borderColor: 'var(--koma-success-border)',
+                      color: 'var(--koma-text-primary)',
+                    }
+                  : {
+                      background: 'var(--koma-surface-panel)',
+                      borderColor: 'var(--koma-border-default)',
+                      color: 'var(--koma-text-muted)',
+                    }
+              }
+            >
               WhatsApp
             </button>
           </div>
+
           {activeIntegration === 'payments' ? (
             <div role="tabpanel" aria-label="Integrações de pagamento">
               <KomaPaymentsSettings key={fiscalScopeKey} apiBaseUrl={apiBaseUrl} authHeaders={fiscalAuthHeaders} />
             </div>
           ) : activeIntegration === 'channels' ? (
-            <div role="tabpanel" aria-label="Canais externos">
+            <div role="tabpanel" aria-label="Canais externos" className="space-y-4">
+              <header className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h2
+                      className="text-base font-bold text-koma-foreground"
+                      style={{ fontFamily: 'var(--koma-font-display)' }}
+                    >
+                      Marketplaces e canais externos
+                    </h2>
+                    <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
+                      Conecte a loja, mantenha o de-para de produtos e recebimentos e acompanhe a sincronização. Hoje apenas o conector oficial do iFood possui integração técnica nesta tela.
+                    </p>
+                  </div>
+                  <span className="inline-flex min-h-8 shrink-0 items-center self-start rounded-full border border-koma-border bg-koma-card px-3 py-1 text-xs font-semibold text-koma-secondary">
+                    Conector ativo: iFood
+                  </span>
+                </div>
+              </header>
+
               <CashierIfoodChannelSettings key={fiscalScopeKey} apiBaseUrl={apiBaseUrl} authHeaders={fiscalAuthHeaders} />
             </div>
           ) : (
