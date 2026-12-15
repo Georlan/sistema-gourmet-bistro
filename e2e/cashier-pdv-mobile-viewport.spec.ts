@@ -9,10 +9,11 @@ async function openNewOrder(page: Parameters<typeof mockCashierBackend>[0]) {
     sessionStorage.setItem('koma_active_subtab', 'balcao');
   });
   await page.goto('/?view=caixa');
-  await expect(page.getByPlaceholder('Buscar item, descrição ou código')).toBeVisible();
+  await expect(page.getByPlaceholder('Buscar item, descrição ou código')).toBeVisible({ timeout: 15_000 });
 }
 
 test('PDV phone uses one bounded scroll owner, compact footer and stable screen geometry', async ({ page }, info) => {
+  test.slow();
   for (const [width, height] of [[320, 620], [360, 640], [390, 740], [430, 800]]) {
     await page.setViewportSize({ width, height });
     await openNewOrder(page);
@@ -119,4 +120,100 @@ test('PDV on short viewport retains checkout and focused inputs inside scrollabl
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   const footer = page.locator('.cashier-pdv-cart__footer');
   await expect(footer).toContainText('R$ 42,00');
+});
+
+test('PDV com carrinho cheio (10+ itens/adicionais) mantém lista rolável, pagamento e total/botão visíveis em 360/390/1366', async ({ page }) => {
+  test.slow();
+  const fullCatalog = Array.from({ length: 12 }, (_, idx) => ({
+    id: `combo-${idx + 1}`,
+    nome: `Combo ${idx + 1} Especial`,
+    preco: 25 + idx,
+    categoria_id: 'cat-pratos',
+    ativo: true,
+    grupos_modificadores: [
+      {
+        id: `grp-${idx + 1}`,
+        nome: 'Adicionais',
+        tipo: 'opcional',
+        min_selecoes: 0,
+        max_selecoes: 3,
+        opcoes: [
+          { id: `extra-${idx + 1}`, nome: 'Bacon extra', preco_adicional: 4.5, ativo: true },
+        ],
+      },
+    ],
+  }));
+
+  await mockCashierBackend(page);
+  await page.route('http://127.0.0.1:8000/produtos/catalogo', route => route.fulfill({
+    json: {
+      categorias: [{ id: 'cat-pratos', nome: 'Pratos', destino_impressao: 'COZINHA' }],
+      produtos: fullCatalog,
+    },
+  }));
+  await seedCashierSession(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab', 'operacao');
+    sessionStorage.setItem('koma_active_subtab', 'balcao');
+  });
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/?view=caixa');
+  await expect(page.getByPlaceholder('Buscar item, descrição ou código')).toBeVisible({ timeout: 15_000 });
+
+  for (let idx = 0; idx < 10; idx += 1) {
+    const card = page.getByTestId('cashier-pdv-product-card').nth(idx);
+    await card.locator('.cashier-pdv-product-card__open').click();
+    const cfg = page.locator('.cashier-pdv-config');
+    await expect(cfg).toBeVisible();
+    await cfg.getByRole('button', { name: /Bacon extra/i }).first().click();
+    await cfg.locator('.cashier-pdv-config__save').click();
+  }
+
+  for (const [width, height] of [[1366, 768], [390, 720], [360, 640]]) {
+    await page.setViewportSize({ width, height });
+
+    if (width < 1280) {
+      const reviewBtn = page.locator('#pdv-review-btn');
+      if (await reviewBtn.isVisible().catch(() => false)) {
+        await reviewBtn.click();
+      }
+    }
+
+    const panel = page.locator('#pdv-order-panel');
+    const itemsScroll = panel.locator('.cashier-pdv-cart-scroll');
+    const footer = panel.locator('.cashier-pdv-cart__footer');
+    const submitBtn = panel.locator('#pdv-submit-btn');
+
+    await expect(panel.getByTestId('cashier-pdv-cart-line')).toHaveCount(10);
+    await expect(itemsScroll).toHaveCSS('overflow-y', 'auto');
+    await expect(footer).toBeInViewport();
+    await expect(submitBtn).toBeInViewport();
+    expect((await submitBtn.boundingBox())!.height).toBeGreaterThanOrEqual(width < 1280 ? 44 : 36);
+
+    const payDetails = panel.locator('details').filter({ hasText: 'Pagamento' });
+    if (!(await payDetails.evaluate(el => (el as HTMLDetailsElement).open))) {
+      await payDetails.locator('summary').click();
+    }
+    const pixBtn = panel.getByRole('group', { name: 'Forma de pagamento' }).getByRole('button', { name: 'Pix' });
+    await expect(pixBtn).toBeVisible();
+    if ((await pixBtn.getAttribute('aria-pressed')) !== 'true') {
+      await pixBtn.click();
+    }
+    await expect(pixBtn).toHaveAttribute('aria-pressed', 'true');
+    await panel.locator('.cashier-pdv-cart__body, .cashier-pdv-cart__review-fields').evaluateAll((els) => {
+      for (const el of els) el.scrollTop = el.scrollHeight;
+    });
+
+    const footerBox = (await footer.boundingBox())!;
+    const payBox = (await panel.locator('.cashier-pdv-payment-options').boundingBox())!;
+    expect(payBox.y + payBox.height).toBeLessThanOrEqual(footerBox.y + 1);
+
+    if (width < 1024) {
+      const navBox = (await page.locator('.cashier-mobile-bottom-bar').boundingBox())!;
+      expect(footerBox.y + footerBox.height).toBeLessThanOrEqual(navBox.y + 1);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  }
 });

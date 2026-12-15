@@ -2222,59 +2222,72 @@ export default function CardapioCartDrawer({
                   )}
                 </div>
               )}
-              {remainingMinimum > 0 && (
+              {remainingMinimum > 0 && orderingEnabled && availablePayments.length > 0 && (
                 <div
-                  className="mt-2.5 rounded-xl border px-3 py-2.5 text-xs leading-relaxed"
+                  className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
                   style={{
                     backgroundColor: "var(--km-alert-soft)",
                     borderColor: "var(--km-alert-border)",
                     color: "var(--km-alert-text)",
                   }}
                   role="status"
+                  id="cart-minimum-order-notice"
                 >
-                  <p className="font-semibold">
-                    Faltam <strong className="tabular-nums">{formatPrice(remainingMinimum)}</strong> para o pedido mínimo ({formatPrice(minimumOrder)}).
-                  </p>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  <span className="font-semibold">
+                    Pedido mínimo: <strong className="tabular-nums">{formatPrice(minimumOrder)}</strong>
+                  </span>
+                  {deliveryMethod === "delivery" && pickupEnabled && !brandConfig?.pedidoMinimoRetirada && (
                     <button
                       type="button"
-                      onClick={onClose}
-                      className="inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold transition hover:opacity-90 cursor-pointer"
-                      style={{
-                        borderColor: "var(--km-alert-border)",
-                        backgroundColor: "var(--km-dialog)",
-                        color: "var(--km-alert-text)",
+                      id="btn-cart-switch-pickup"
+                      onClick={() => {
+                        setDeliveryMethod("pickup");
+                        clearValidation("cart-receive-methods");
                       }}
+                      className="inline-flex min-h-9 items-center rounded-full border border-[var(--km-line-strong)] bg-[var(--km-dialog)] px-3 py-1 text-[11px] font-bold text-[var(--km-ink)] transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-accent-text)] cursor-pointer"
                     >
-                      <Plus className="h-3 w-3" aria-hidden="true" />
-                      <span>Adicionar itens</span>
+                      Retirar no balcão
                     </button>
-                    {deliveryMethod === "delivery" && pickupEnabled && !brandConfig?.pedidoMinimoRetirada && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDeliveryMethod("pickup");
-                          clearValidation("cart-receive-methods");
-                        }}
-                        className="inline-flex min-h-8 items-center rounded-full border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] px-2.5 py-1 text-[11px] font-bold text-[var(--km-accent-text)] transition hover:opacity-90 cursor-pointer"
-                      >
-                        Retirar no balcão
-                      </button>
-                    )}
-                  </div>
+                  )}
                 </div>
               )}
-              <button
-                type="button"
-                onClick={() => nextSection ? continueToSection(nextSection) : handleCheckout()}
-                disabled={!orderingEnabled || availablePayments.length === 0}
-                aria-label={!orderingEnabled ? "Pedidos pausados" : availablePayments.length === 0 ? "Pagamento indisponível" : nextStep ? `Continuar para ${nextStep.label.toLowerCase()}` : "Revisar pedido"}
-                className="mt-2.5 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--km-accent)] px-6 text-xs font-black uppercase tracking-wider text-[var(--km-on-accent)] shadow-md transition hover:bg-[var(--km-accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[var(--km-raised)] disabled:text-[var(--km-muted)] cursor-pointer"
-                id="btn-confirm-order"
-              >
-                <span>{!orderingEnabled ? "Pedidos pausados" : availablePayments.length === 0 ? "Pagamento indisponível" : nextStep ? `Continuar para ${nextStep.label.toLowerCase()}` : "Revisar pedido"}</span>
-                {orderingEnabled && <ArrowRight className="h-4 w-4" />}
-              </button>
+              {(() => {
+                const minimumModeLabel = deliveryMethod === "pickup" ? "para retirada" : "para entrega";
+                const blockedByMinimum = orderingEnabled && availablePayments.length > 0 && remainingMinimum > 0;
+                const buttonLabel = !orderingEnabled
+                  ? "Pedidos pausados"
+                  : availablePayments.length === 0
+                    ? "Pagamento indisponível"
+                    : blockedByMinimum
+                      ? `Faltam ${formatPrice(remainingMinimum)} ${minimumModeLabel} · Adicionar itens`
+                      : nextStep
+                        ? `Continuar para ${nextStep.label.toLowerCase()}`
+                        : "Revisar pedido";
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (blockedByMinimum) {
+                        onClose();
+                        return;
+                      }
+                      if (nextSection) continueToSection(nextSection);
+                      else handleCheckout();
+                    }}
+                    disabled={!orderingEnabled || availablePayments.length === 0}
+                    aria-label={buttonLabel}
+                    className="mt-2.5 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--km-accent)] px-4 py-2.5 text-center text-xs font-black uppercase tracking-wider text-[var(--km-on-accent)] shadow-md transition hover:bg-[var(--km-accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[var(--km-raised)] disabled:text-[var(--km-muted)] cursor-pointer"
+                    id="btn-confirm-order"
+                  >
+                    <span>{buttonLabel}</span>
+                    {orderingEnabled && availablePayments.length > 0 && (
+                      blockedByMinimum
+                        ? <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        : <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })()}
             </div>
           </>
         )}

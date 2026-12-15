@@ -43,7 +43,7 @@ const paidOrder = {
   items: [{ name: 'Bowl Salmão', quantity: 1, notes: null, modifiers: [] }],
 };
 
-test('Entregador: distingue Já pago x Receber na entrega e próxima ação sem overflow', async ({ page }) => {
+test('Entregador: distingue Já pago x Receber na entrega, troco e foco da fila sem overflow', async ({ page }) => {
   await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
   await page.route(`${API}/**`, route => route.fulfill({ json: { motoboy: profile, entregas: [collectOrder, paidOrder] } }));
   await page.goto('/entregador#token=courier-clarity-token', { waitUntil: 'domcontentloaded' });
@@ -52,13 +52,27 @@ test('Entregador: distingue Já pago x Receber na entrega e próxima ação sem 
   const paidCard = page.getByRole('article', { name: 'Pedido 202' });
   await expect(collectCard).toBeVisible({ timeout: 10_000 });
 
+  await expect(collectCard).toHaveAttribute('data-queue-focus', 'current');
+  await expect(paidCard).toHaveAttribute('data-queue-focus', 'queued');
+  await expect(collectCard).toContainText('1 de 2 · Em foco');
+  await expect(collectCard).toContainText('Rua das Flores, 120 · Centro');
   await expect(collectCard).toContainText('Receber na entrega');
   await expect(collectCard).toContainText('Cobrar em dinheiro');
+  await expect(collectCard).toContainText('Troco');
+  await expect(collectCard).toContainText('31,50');
   await expect(collectCard).toContainText('Próxima ação: receber R$ 68,50 e concluir entrega.');
 
+  await expect(paidCard).toContainText('2 de 2');
+  await expect(paidCard).toContainText('Av. Central, 450 · Aldeota');
   await expect(paidCard).toContainText('Já pago');
   await expect(paidCard).toContainText('Não cobrar');
   await expect(paidCard).toContainText('Próxima ação: entregar ao cliente e concluir.');
+
+  await collectCard.locator('#courier-confirm-cmd-collect-201').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Rua das Flores, 120 · Centro');
+  await expect(dialog).toContainText('31,50');
+  await dialog.getByRole('button', { name: 'Cancelar', exact: true }).click();
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

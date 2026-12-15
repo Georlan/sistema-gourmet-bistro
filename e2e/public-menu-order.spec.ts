@@ -1061,11 +1061,13 @@ test('mínimo é validado ao avançar e retirada ignora endereço de entrega', a
   await page.locator('#btn-fast-add-101').click();
   await openCart(page);
   const cart = page.locator('#cart-drawer-container');
+  await expect(cart.locator('#btn-confirm-order')).toContainText('para entrega · Adicionar itens');
   await cart.locator('#btn-confirm-order').click();
+  await expect(cart).toBeHidden();
+  await openCart(page);
+  await expect(cart).toContainText('Pizza Margherita');
+  await cart.locator('#btn-cart-switch-pickup').click();
   await expect(cart.locator('#cart-receive-methods-content')).toBeVisible();
-  await expect(cart.locator('#cart-payment-methods-content')).toBeHidden();
-  await expect(cart.locator('#cart-checkout-error')).toContainText('O pedido mínimo para entrega');
-  await cart.getByRole('button', { name: /Retirada/ }).click();
   await cart.locator('#btn-confirm-order').click();
   await expect(cart.locator('#cart-payment-methods-content')).toBeVisible();
 });

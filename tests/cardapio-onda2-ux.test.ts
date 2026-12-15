@@ -118,7 +118,8 @@ test('CardapioCartDrawer: exibe Adicionar mais itens, Retirar no balcão no mín
   assert.match(html, /Editar montagem/);
   assert.match(html, /Adicionar observação/);
   assert.match(html, /Retirar no balcão/);
-  assert.match(html, /Faltam.*7,00.*pedido mínimo/);
+  assert.match(html, /Pedido mínimo:/);
+  assert.match(html, /Faltam.*7,00.*para entrega · Adicionar itens/);
 });
 
 test('CardapioCartDrawer: quando fechado, preserva itens e informa próxima janela de abertura', () => {

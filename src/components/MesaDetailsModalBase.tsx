@@ -53,6 +53,8 @@ interface MesaDetailsModalProps {
   onTransferItems: (itemIds: string[], targetTableId: number) => boolean | void | Promise<boolean | void>;
   onCancelItem: (itemId: string) => void;
   onCloseTable: () => void | Promise<unknown>;
+  onRequestBill?: () => void | Promise<unknown>;
+  isRequestingBill?: boolean;
   onSettleCustomer?: (customerName: string) => void;
   onDeliverItem?: (orderId: string, itemId: string) => unknown;
   onServeLaunch?: (launchId: string, checkId: string, tableId: number, itemIds: string[]) => Promise<void>;
@@ -108,6 +110,8 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
   onTransferItems,
   onCancelItem,
   onCloseTable,
+  onRequestBill,
+  isRequestingBill = false,
   onSettleCustomer,
   onDeliverItem,
   onServeLaunch,
@@ -316,6 +320,14 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
   const handleDirectPrint = () => handleDirectReceiptPrint(true);
   const handleDirectFullPrint = () => handleDirectReceiptPrint(false);
 
+  const handleRequestBillAction = onRequestBill ? async () => {
+    try {
+      await onRequestBill();
+    } catch (err) {
+      actionDialog.notify(err instanceof Error ? err.message : 'Não foi possível solicitar a conta desta mesa.');
+    }
+  } : undefined;
+
   const handleCloseTableConfirmation = async () => {
     if (closingTableRef.current) return;
     if (confirmClear) {
@@ -520,6 +532,8 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
               setEditingItem={setEditingItem}
               onPrintPreview={handleDirectFullPrint}
               onPrintValues={handleDirectPrint}
+              onRequestBill={handleRequestBillAction}
+              isRequestingBill={isRequestingBill}
               onCloseTable={onCloseTable && (activeRole !== 'garcom' || restauranteConfig?.perm_garcom_fechar) ? handleCloseTableConfirmation : undefined}
               onMergeTables={onMergeTables}
               onUnmergeTable={onUnmergeTable}

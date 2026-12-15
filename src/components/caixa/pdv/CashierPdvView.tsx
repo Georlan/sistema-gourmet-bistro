@@ -784,7 +784,7 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
 
             <div
               id="pdv-order-panel"
-              className={`cashier-pdv-cart w-full xl:w-[350px] 2xl:w-[380px] bg-koma-panel border border-koma-border rounded-2xl ${balcaoMobileView === 'carrinho' ? 'flex' : 'hidden xl:flex'} ${pdvCart.length === 0 ? 'xl:self-start' : ''} ${pdvCart.length === 0 && pdvOrderType === 'pickup' ? 'is-empty-pickup' : ''} flex-col overflow-hidden shrink-0 shadow-sm`}
+              className={`cashier-pdv-cart w-full xl:w-[350px] 2xl:w-[380px] bg-koma-panel border border-koma-border rounded-2xl ${balcaoMobileView === 'carrinho' ? 'flex' : 'hidden xl:flex'} ${pdvCart.length === 0 ? 'is-empty-cart xl:self-start' : ''} ${pdvCart.length === 0 && pdvOrderType === 'pickup' ? 'is-empty-pickup' : ''} flex-col overflow-hidden shrink-0 shadow-sm`}
             >
               <div className="cashier-pdv-cart__header">
                 <div className="cashier-pdv-cart__cart-heading">
@@ -911,7 +911,10 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
                   )}
 
                   {pdvOrderType === 'pickup' && (
-                    <details className="cashier-pdv-service-detail">
+                    <details
+                      className="cashier-pdv-service-detail"
+                      onToggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' }); }}
+                    >
                       <summary className="cashier-pdv-service-detail__summary">
                         <span className="cashier-pdv-service-detail__label">
                           <UserRound size={18} aria-hidden="true" />
@@ -956,7 +959,11 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
                           onPhoneChange={changeCustomerPhone}
                         />
                       </div>
-                      <details className="cashier-pdv-service-detail__delivery" ref={deliveryAddressDisclosureRef}>
+                      <details
+                        className="cashier-pdv-service-detail__delivery"
+                        ref={deliveryAddressDisclosureRef}
+                        onToggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' }); }}
+                      >
                         <summary className="cashier-pdv-service-detail__summary">
                           <span className="cashier-pdv-service-detail__label">
                             <MapPin size={18} aria-hidden="true" />
@@ -982,7 +989,10 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
                   )}
 
                   {(pdvOrderType === 'pickup' || pdvOrderType === 'delivery') && (
-                    <details className="cashier-pdv-service-detail">
+                    <details
+                      className="cashier-pdv-service-detail"
+                      onToggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' }); }}
+                    >
                       <summary className="cashier-pdv-service-detail__summary">
                         <span className="cashier-pdv-service-detail__label">
                           <CreditCard size={18} aria-hidden="true" />

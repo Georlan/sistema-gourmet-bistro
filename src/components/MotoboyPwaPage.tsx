@@ -555,7 +555,7 @@ export function MotoboyPwaPage() {
           })}</div><div className="k-courier__plan-actions"><button type="button" className="k-courier__secondary" onClick={() => setPlanning(false)}>Cancelar</button><button type="button" className="k-courier__action" onClick={() => { trip.save(selectedDraft); setPlanning(false); }}>{selectedDraft.length ? 'Usar sequência' : 'Limpar sequência'}</button></div>{!trip.persisted && <p role="status">Ordem temporária nesta tela.</p>}</section>}
           {!planning && <>
           {entregas.length === 0 ? <div className="k-courier__empty"><PackageCheck size={40} aria-hidden="true" /><h2>Nenhuma entrega em rota</h2></div>
-            : <div className="k-courier__list">{ordered.map(entrega => {
+            : <div className="k-courier__list">{ordered.map((entrega, index) => {
               const address = entrega.destination?.label || entrega.delivery_endereco;
               const routeQuery = entrega.destination?.route_query || entrega.delivery_endereco;
               const confirmationEnabled = entrega.confirmation?.enabled !== false;
@@ -565,8 +565,9 @@ export function MotoboyPwaPage() {
               const paymentStatus = entrega.payment?.status || (entrega.valor_a_cobrar > 0 ? 'collect' : 'not_due');
               const isCollect = paymentStatus === 'collect';
               const isPaid = paymentStatus === 'paid' || (!entrega.payment && entrega.valor_a_cobrar <= 0 && entrega.valor_pago > 0);
-              const isCheck = paymentStatus === 'check';
               const dueAmount = entrega.payment?.amount_due ?? entrega.valor_a_cobrar;
+              const isMultiQueue = ordered.length > 1;
+              const isQueueFocus = !isMultiQueue || index === 0;
               const nextActionText = !isOnline || refreshFailed || uncertainId
                 ? 'Próxima ação: reconecte e atualize a fila antes de concluir.'
                 : !confirmationEnabled
@@ -578,10 +579,20 @@ export function MotoboyPwaPage() {
                       : entrega.requires_delivery_code
                         ? 'Próxima ação: entregar ao cliente, pedir o código e concluir.'
                         : 'Próxima ação: entregar ao cliente e concluir.';
-              return <article key={entrega.id} className="k-courier__card" aria-label={`Pedido ${entrega.numero_pedido ?? 'sem número'}`}>
+              return <article key={entrega.id} data-queue-focus={isMultiQueue ? (isQueueFocus ? 'current' : 'queued') : 'single'} className={`k-courier__card${isMultiQueue ? (isQueueFocus ? ' k-courier__card--focus' : ' k-courier__card--queued') : ''}`} aria-label={`Pedido ${entrega.numero_pedido ?? 'sem número'}`}>
                 {trip.ids[0] === entrega.id && <p className="k-courier__next">Próxima entrega</p>}
                 <div className="k-courier__card-head">
-                  <div><span className="k-courier__order">{entrega.numero_pedido ? `#${entrega.numero_pedido}` : 'Sem número'}</span><h2>{entrega.cliente_nome}</h2></div>
+                  <div>
+                    <div className="k-courier__order-meta">
+                      <span className="k-courier__order">{entrega.numero_pedido ? `#${entrega.numero_pedido}` : 'Sem número'}</span>
+                      {isMultiQueue && (
+                        <span className={`k-courier__queue-pos${isQueueFocus ? ' is-current' : ''}`}>
+                          {index + 1} de {ordered.length}{isQueueFocus && trip.ids[0] !== entrega.id ? ' · Em foco' : ''}
+                        </span>
+                      )}
+                    </div>
+                    <h2>{entrega.cliente_nome}</h2>
+                  </div>
                   <div className="k-courier__origin">{entrega.source && <span className="k-courier__source" data-channel={entrega.source.channel} data-koma-native={isKomaSource || undefined} title={isKomaSource ? `Pedido KÔMA · ${entrega.source.label}` : entrega.source.label}>{sourceLogo ? <img src={sourceLogo} alt={isKomaSource ? 'KÔMA' : entrega.source.label} width={52} height={28} decoding="async" /> : <><Store size={13} aria-hidden="true" />{entrega.source.label}</>}</span>}</div>
                 </div>
                 <div className="k-courier__card-body">
@@ -593,18 +604,11 @@ export function MotoboyPwaPage() {
                     </div>
                     {routeQuery && <a className="k-courier__map" aria-label={`Abrir localização no Google Maps de ${entrega.cliente_nome}`} href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(routeQuery)}&dir_action=navigate`} target="_blank" rel="noopener noreferrer"><CourierGlyph kind="route" /><span>Maps</span></a>}
                   </div>
-                  {(isPaid || isCollect || isCheck) && (
-                    <div className="k-courier__billing-row">
-                      <span className={`k-courier__billing-tag ${isCollect ? 'k-courier__billing-tag--collect' : isPaid ? 'k-courier__billing-tag--paid' : 'k-courier__billing-tag--check'}`}>
-                        {isCollect ? 'Receber na entrega' : isPaid ? 'Já pago' : 'Conferir cobrança no Caixa'}
-                      </span>
-                    </div>
-                  )}
-                  <CourierPayment payment={entrega.payment} legacyDue={entrega.valor_a_cobrar} />
+                  <CourierPayment payment={entrega.payment} legacyDue={entrega.valor_a_cobrar} orderTotal={entrega.total} isPaidLegacy={isPaid} />
                   <button type="button" className="k-courier__items-action" id={`courier-items-${entrega.id}`} aria-haspopup="dialog" onClick={() => setDetailsId(entrega.id)}><span><CourierGlyph kind="items" />{entrega.items?.length ? `Ver ${itemCount} ${itemCount === 1 ? 'item' : 'itens'}` : 'Ver pedido'}</span><span aria-hidden="true">›</span></button>
                   <p className="k-courier__next-action">{nextActionText}</p>
                   {!confirmationEnabled && <p className="k-courier__partner-notice">Confirmação: confira no Caixa.</p>}
-                  <button type="button" id={`courier-confirm-${entrega.id}`} className={`k-courier__action${isCollect ? ' k-courier__action--collect' : ''}`} aria-haspopup="dialog" disabled={confirmationBlocked || !confirmationEnabled} onClick={() => { if (confirmationBlocked || !confirmationEnabled || reviewId === entrega.id || isConfirmingRef.current) return; setDetailsId(null); setReceiptCode(''); setReceiptError(''); setReviewId(entrega.id); }}>{confirmingId === entrega.id ? <><RefreshCw size={18} className="k-courier__spin" aria-hidden="true" />Confirmando…</> : <><CourierGlyph kind="delivery" />{entrega.requires_delivery_code ? 'Confirmar com código' : 'Concluir entrega'}</>}</button>
+                  <button type="button" id={`courier-confirm-${entrega.id}`} className={`k-courier__action${isCollect ? ' k-courier__action--collect' : ''}${!isQueueFocus ? ' k-courier__action--queued' : ''}`} aria-haspopup="dialog" disabled={confirmationBlocked || !confirmationEnabled} onClick={() => { if (confirmationBlocked || !confirmationEnabled || reviewId === entrega.id || isConfirmingRef.current) return; setDetailsId(null); setReceiptCode(''); setReceiptError(''); setReviewId(entrega.id); }}>{confirmingId === entrega.id ? <><RefreshCw size={18} className="k-courier__spin" aria-hidden="true" />Confirmando…</> : <><CourierGlyph kind="delivery" />{entrega.requires_delivery_code ? 'Confirmar com código' : 'Concluir entrega'}</>}</button>
                 </div>
               </article>;
             })}</div>}
