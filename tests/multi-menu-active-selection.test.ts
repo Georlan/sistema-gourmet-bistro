@@ -464,3 +464,14 @@ test('CashierCatalog marks all active simultaneous menus with indicator in carda
   // 3. O botão de gestão de cardápios adicionais ativos reflete o estado
   assert.match(html, /Retirar Manhã dos ativos/);
 });
+
+test('shared product retains the same ID and is offered once in the active menu union', () => {
+  const catalog = normalizeCatalogSnapshot({
+    categorias: [{ id: 'doces', nome: 'Sobremesas' }],
+    produtos: [{ id: 'pudim', nome: 'Pudim', categoria_id: 'doces', preco: 12.5,
+      cardapio_id: 'almoco', cardapios_extras_ids: ['noite'] }],
+  });
+  assert.equal(getSellableProducts(catalog.produtos, 'noite')[0].id, 'pudim');
+  assert.equal(getSellableProducts(catalog.produtos, 'almoco', ['almoco', 'noite']).length, 1);
+  assert.equal(getSellableProducts(catalog.produtos, 'manha').length, 0);
+});

@@ -6,7 +6,7 @@ import { MAX_IMAGE_UPLOAD_SOURCE_BYTES, prepareImageUpload } from '../../../util
 import { buildMultipartUploadHeaders } from '../../../utils/multipartUpload';
 import { CheckCircle2, Image as ImageIcon, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { CatalogCategory } from '../../../catalog/catalog';
+import { productIsInMenu, type CatalogCategory } from '../../../catalog/catalog';
 import { Product, CardapioMenu } from '../../../types';
 import {
   getEffectiveProductPrice,
@@ -232,6 +232,12 @@ export default function CashierCatalog({
   );
   const [isPublishingMenu, setIsPublishingMenu] = useState(false);
   const [prodFormCardapioId, setProdFormCardapioId] = useState<string>('');
+  const [prodFormExtraMenuIds, setProdFormExtraMenuIds] = useState<string[]>([]);
+  const [reuseMenuId, setReuseMenuId] = useState<string | null>(null);
+  const [reuseSearch, setReuseSearch] = useState('');
+  const [reuseProductId, setReuseProductId] = useState<string | null>(null);
+  const [reuseSaving, setReuseSaving] = useState(false);
+  const [reuseError, setReuseError] = useState('');
 
   useEffect(() => {
     if (cardapios && cardapios.length > 0) {
@@ -371,7 +377,7 @@ export default function CashierCatalog({
       (id) => cardapios?.find((menu) => menu.id === id)?.nome,
     ).filter(Boolean);
     const regular = apiProdutos.filter(
-      (product) => product.cardapio_id === targetMenuId && product.ativo === true && !product.somente_promocao,
+      (product) => productIsInMenu(product, targetMenuId) && product.ativo === true && !product.somente_promocao,
     );
     const withoutPrice = regular.filter((product) => !(Number(product.preco) > 0) || Number(product.preco_promocional ?? -1) === 0);
     const priced = regular.length - withoutPrice.length;
@@ -526,7 +532,7 @@ export default function CashierCatalog({
   const displayedProdutos = useMemo(() => {
     const base = !cardapios || cardapios.length === 0 || !selectedCardapioId
       ? apiProdutos
-      : apiProdutos.filter((p) => p.cardapio_id === selectedCardapioId);
+      : apiProdutos.filter((p) => productIsInMenu(p, selectedCardapioId));
     if (Object.keys(optimisticOverrides).length === 0) return base;
     return base.map((product) => (
       optimisticOverrides[product.id]
@@ -608,6 +614,7 @@ export default function CashierCatalog({
     setProdFormDestaque(false);
     setProdFormSelo('');
     setProdFormPrecoPromocional('');
+    setProdFormExtraMenuIds([]);
     setProdFormCardapioId(selectedCardapioId || activeMenuIds[0] || cardapios?.[0]?.id || '');
     setShowProductModal(true);
   };
@@ -638,6 +645,7 @@ export default function CashierCatalog({
         : '',
     );
     setProdFormCardapioId(product.cardapio_id || '');
+    setProdFormExtraMenuIds(product.cardapios_extras_ids || []);
     setShowProductModal(true);
   };
 
@@ -671,7 +679,7 @@ export default function CashierCatalog({
                 {cardapios.map((menu) => {
                   const isSelected = menu.id === selectedCardapioId;
                   const isPublished = activeMenuIds.includes(menu.id);
-                  const itemCount = apiProdutos.filter((p) => p.cardapio_id === menu.id).length;
+                  const itemCount = apiProdutos.filter((p) => productIsInMenu(p, menu.id)).length;
                   return (
                     <button
                       key={menu.id}
@@ -704,6 +712,12 @@ export default function CashierCatalog({
                 })}
               </div>
 
+              {activeSelectedMenu && (
+                <button type="button" onClick={() => { setReuseSearch(''); setReuseProductId(null); setReuseError(''); setReuseMenuId(activeSelectedMenu.id); }}
+                  className="min-h-11 shrink-0 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised">
+                  Adicionar produto existente
+                </button>
+              )}
               {activeSelectedMenu && (!isSelectedMenuPublished || activeMenuIds.length > 1) && (
                 <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">
                   {activeMenuIds.length > 0 && (
@@ -957,6 +971,75 @@ export default function CashierCatalog({
           }
         />
       )}
+      {reuseMenuId && (() => {
+        const search = reuseSearch.trim().toLocaleLowerCase('pt-BR');
+        const candidates = apiProdutos.filter(product =>
+          !product.familia_id && !(isMarmitaria && isMarmita(product))
+          && !productIsInMenu(product, reuseMenuId)
+          && product.nome.toLocaleLowerCase('pt-BR').includes(search));
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+            onKeyDown={(event) => { if (event.key === 'Escape' && !reuseSaving) setReuseMenuId(null); }}>
+            <div role="dialog" aria-modal="true" aria-labelledby="reuse-product-title"
+              className="w-full max-w-md max-h-[80dvh] overflow-y-auto rounded-2xl border border-koma-border bg-koma-card p-4 space-y-3">
+              <h3 id="reuse-product-title" className="font-bold">
+                Adicionar a {cardapios?.find(menu => menu.id === reuseMenuId)?.nome}
+              </h3>
+              <p className="text-sm text-koma-muted">O produto mantém o mesmo preço e as mesmas opções.</p>
+              <input autoFocus aria-label="Buscar produto existente" value={reuseSearch}
+                onChange={(event) => { setReuseSearch(event.target.value); setReuseProductId(null); }}
+                placeholder="Buscar pelo nome"
+                className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3" />
+              <ul className="space-y-1">
+                {candidates.slice(0, 20).map(product => (
+                  <li key={product.id}>
+                    <label className="flex min-h-11 items-center gap-2 rounded-xl border border-koma-border px-3 text-sm hover:bg-koma-raised">
+                      <input type="radio" name="reuse-product" disabled={reuseSaving}
+                        checked={reuseProductId === product.id} onChange={() => { setReuseProductId(product.id); setReuseError(''); }}
+                        className="h-4 w-4 accent-[var(--koma-action-bg)]" />
+                      {product.nome}{product.ativo === false ? ' (pausado)' : ''}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              {candidates.length > 20 && <p className="text-sm text-koma-muted">Digite o nome para refinar a busca.</p>}
+              {!candidates.length && <p className="text-sm text-koma-muted">Nenhum produto disponível para adicionar.</p>}
+              {reuseError && <p role="alert" className="text-sm" style={{ color: 'var(--koma-danger-text)' }}>{reuseError}</p>}
+              <div className="flex justify-end gap-2">
+                <button type="button" disabled={reuseSaving} className="min-h-11 px-2" onClick={() => setReuseMenuId(null)}>Cancelar</button>
+                <button type="button" disabled={reuseSaving || !reuseProductId}
+                  className="min-h-11 rounded-xl px-4 text-sm font-bold disabled:opacity-50"
+                  style={{ background: 'var(--koma-action-bg)', color: 'var(--koma-action-text)' }}
+                  onClick={async () => {
+                    if (!reuseProductId || reuseSaving) return;
+                    setReuseSaving(true);
+                    setReuseError('');
+                    try {
+                      const response = await fetch(
+                        `${apiBaseUrl}/produtos/${encodeURIComponent(reuseProductId)}/cardapios/${encodeURIComponent(reuseMenuId)}`,
+                        { method: 'PUT', headers: authHeaders },
+                      );
+                      if (!response.ok) {
+                        const body = await response.json().catch(() => null);
+                        throw new Error(typeof body?.detail === 'string' ? body.detail : 'Não foi possível adicionar o produto.');
+                      }
+                      invalidateCatalogCaches();
+                      setReuseMenuId(null);
+                      showToast('Produto adicionado ao cardápio.', 'success');
+                      await fetchProdutos();
+                    } catch (error) {
+                      setReuseError(error instanceof Error ? error.message : 'Não foi possível adicionar o produto. Tente novamente.');
+                    } finally {
+                      setReuseSaving(false);
+                    }
+                  }}>
+                  {reuseSaving ? 'Adicionando…' : 'Adicionar ao cardápio'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       {showProductType && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
         <div role="dialog" aria-modal="true" aria-label="Novo produto" className="w-full max-w-md rounded-2xl border border-koma-border bg-koma-card p-5 space-y-4">
           <h3 className="font-bold">O que você quer adicionar?</h3>
@@ -1123,9 +1206,18 @@ export default function CashierCatalog({
                     ativo: prodFormAtivo,
                     somente_promocao: prodFormSomentePromocao,
                     cardapio_id: prodFormCardapioId || null,
+                    ...(!editingProduct
+                      || prodFormCardapioId !== (editingProduct.cardapio_id || '')
+                      || JSON.stringify([...prodFormExtraMenuIds].sort()) !== JSON.stringify([...(editingProduct.cardapios_extras_ids || [])].sort())
+                      ? { cardapios_extras_ids: prodFormExtraMenuIds }
+                      : {}),
                   };
 
                   if (hasVariants && !isMarmitaria) {
+                    if (prodFormExtraMenuIds.length > 0) {
+                      showToast('Deixe o produto em um só cardápio antes de criar variações.', 'error');
+                      return;
+                    }
                     if (loadingFamily || familyError || loadingCustomizations || !customizationsLoaded || customizationError) {
                       showToast(familyError || customizationError || 'Conclua o carregamento das opções antes de salvar.', 'error');
                       return;
@@ -1660,7 +1752,34 @@ export default function CashierCatalog({
                 </div>
               </div>}
 
-              {cardapios && cardapios.length > 0 && (
+              {cardapios && cardapios.length > 0 && !hasVariants && (
+                <fieldset className="space-y-1.5">
+                  <legend className="text-xs font-bold text-koma-secondary">Disponível em</legend>
+                  <p className="text-xs text-koma-muted">
+                    Marque onde este produto pode aparecer. Preço e opções são os mesmos em todos.
+                  </p>
+                  <div className="grid gap-1 sm:grid-cols-2">
+                    {cardapios.map(menu => {
+                      const selectedIds = [prodFormCardapioId, ...prodFormExtraMenuIds].filter(Boolean);
+                      return (
+                        <label key={menu.id} className="flex min-h-11 items-center gap-2 rounded-xl border border-koma-border px-3 text-sm">
+                          <input type="checkbox" checked={selectedIds.includes(menu.id)}
+                            className="h-4 w-4 accent-[var(--koma-action-bg)]"
+                            onChange={event => {
+                              const next = event.target.checked ? [...selectedIds, menu.id] : selectedIds.filter(id => id !== menu.id);
+                              setProdFormCardapioId(next[0] || '');
+                              setProdFormExtraMenuIds(next.slice(1));
+                            }} />
+                          {menu.nome}
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {!prodFormCardapioId && <p className="text-xs text-koma-muted">Não aparece em cardápios publicados.</p>}
+                </fieldset>
+              )}
+
+              {cardapios && cardapios.length > 0 && hasVariants && (
                 <div className="space-y-1.5">
                   <label
                     htmlFor="product-cardapio"

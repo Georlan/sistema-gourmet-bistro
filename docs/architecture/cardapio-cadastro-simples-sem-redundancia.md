@@ -51,3 +51,9 @@ Um dono deve cadastrar "Batata Frita" uma vez, adicionar 200g/300g/400g e seus p
 ### Troca de cardápio publicado
 
 A publicação manual e a troca do conjunto ativo só prosseguem quando a nova seleção tem produto avulso ativo com preço válido ou oferta vigente com componentes à venda. Caso contrário, a seleção vigente é preservada, sem notificação de mudança. Antes de substituir, o Caixa informa quais cardápios saem, a contagem de itens avulsos à venda e o aviso sobre preços pendentes. O cadastro de rascunho e a pausa de produtos continuam disponíveis.
+
+### Reutilizar produtos entre cardápios
+
+Em Produtos, selecione um cardápio e use **Adicionar produto existente**. A inclusão não publica nem ativa cardápios ou produtos, e não altera preço, foto, complementos ou histórico. No editor de produto avulso, **Disponível em** permite rever todos os vínculos. Quando dois cardápios ativos oferecem o mesmo produto, o cliente vê apenas um item. Produtos com variações permanecem no cardápio da família nesta etapa; o cadastro dedicado de tamanhos de marmita não muda.
+
+O vínculo principal legado é preservado e os demais são associações do mesmo restaurante. A vitrine, o Caixa, o Garçom e a validação de pedido consideram qualquer vínculo ativo, sem duplicar o SKU. A migração é aditiva e não reclassifica dados existentes. Em reversão, preserve a tabela de vínculos para não perder as inclusões; não faça downgrade destrutivo depois de uso em loja. Horários automáticos, vitrines separadas e cobrança não fazem parte desta etapa.

@@ -359,12 +359,41 @@ class Produto(Base):
     # Relationships
     categoria = relationship("Categoria", back_populates="produtos")
     cardapio = relationship("Cardapio", back_populates="produtos", foreign_keys=[restaurante_id, cardapio_id], overlaps="categoria,produtos")
+    vinculos_cardapios_extras = relationship(
+        "ProdutoCardapioExtra", cascade="all, delete-orphan", passive_deletes=True,
+    )
+
+    @property
+    def cardapios_extras_ids(self):
+        # The legacy primary menu remains the single-owner pointer for old clients.
+        return sorted(link.cardapio_id for link in self.vinculos_cardapios_extras if link.cardapio_id != self.cardapio_id)
+
     marmitaria_tamanho = Column(String(100), nullable=True)
     ficha_tecnica = relationship(
         "ProdutoInsumo",
         back_populates="produto",
         cascade="all, delete-orphan",
     )
+
+
+class ProdutoCardapioExtra(Base):
+    """Vínculo de catálogo; preço, escolhas e identidade continuam no produto."""
+
+    __tablename__ = "produto_cardapios_extras"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["restaurante_id", "produto_id"], ["produtos.restaurante_id", "produtos.id"],
+            name="fk_produto_cardapios_extras_produto", ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["restaurante_id", "cardapio_id"], ["cardapios.restaurante_id", "cardapios.id"],
+            name="fk_produto_cardapios_extras_cardapio", ondelete="CASCADE",
+        ),
+        Index("ix_produto_cardapios_extras_menu", "restaurante_id", "cardapio_id"),
+    )
+    restaurante_id = Column(Integer, primary_key=True)
+    produto_id = Column(String, primary_key=True)
+    cardapio_id = Column(String(36), primary_key=True)
 
 
 class ProdutoInsumo(Base):

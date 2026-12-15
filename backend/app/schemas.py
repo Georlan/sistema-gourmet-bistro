@@ -231,6 +231,8 @@ class ProdutoBase(BaseModel):
 
 
 class ProdutoCreate(ProdutoBase):
+    cardapios_extras_ids: List[str] = Field(default_factory=list, max_length=50)
+
     @field_validator("selo", mode="before")
     @classmethod
     def validate_selo(cls, v):
@@ -250,6 +252,7 @@ class ProdutoCreate(ProdutoBase):
 
 
 class ProdutoUpdate(BaseModel):
+    cardapios_extras_ids: List[str] = Field(default_factory=list, max_length=50)
     nome: Optional[str] = None
     categoria_id: Optional[str] = None
     cardapio_id: Optional[str] = None
@@ -282,6 +285,7 @@ class ProdutoUpdate(BaseModel):
         return self
 
 class ProdutoResponse(ProdutoBase):
+    cardapios_extras_ids: List[str] = Field(default_factory=list)
     familia_id: Optional[str] = None
     variacao_rotulo: Optional[str] = None
     marmitaria_tamanho: Optional[str] = None

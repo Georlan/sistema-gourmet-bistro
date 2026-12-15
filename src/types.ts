@@ -24,6 +24,7 @@ export interface Product {
   ativo?: boolean;
   ordem_exibicao?: number | null;
   cardapio_id?: string | null;
+  cardapios_extras_ids?: string[];
   familia_id?: string | null;
   variacao_rotulo?: string | null;
 }

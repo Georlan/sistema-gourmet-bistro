@@ -25,6 +25,7 @@ from ...domain.orders.validation import (
     ValidationProduct,
 )
 from ...models import (
+    ProdutoCardapioExtra,
     Cliente,
     Comanda,
     ConfiguracaoRestaurante,
@@ -99,6 +100,23 @@ class ValidationDataLoader:
             # Buscar produtos sem filtro inicial de tenant preserva a detecção explícita
             # de ProductTenantMismatchError no serviço de domínio.
             prods = db.query(Produto).filter(Produto.id.in_(prod_ids)).all()
+            extra_by_product: dict[str, list[str]] = {}
+            if active_cardapio_id:
+                menu_ids = (active_cardapio_id, *(config.cardapios_adicionais_ids or ()))
+                needs_extra = {
+                    p.id for p in prods if p.restaurante_id == restaurante_id and p.cardapio_id not in menu_ids
+                }
+            else:
+                needs_extra = set()
+            if needs_extra:
+                for product_id, menu_id in db.query(
+                    ProdutoCardapioExtra.produto_id, ProdutoCardapioExtra.cardapio_id,
+                ).filter(
+                    ProdutoCardapioExtra.restaurante_id == restaurante_id,
+                    ProdutoCardapioExtra.produto_id.in_(needs_extra),
+                    ProdutoCardapioExtra.cardapio_id.in_(menu_ids),
+                ).all():
+                    extra_by_product.setdefault(product_id, []).append(menu_id)
             grupos_by_prod, limits_by_product = effective_modifier_rules_by_product(
                 db, restaurante_id, prods,
             )
@@ -141,6 +159,7 @@ class ValidationDataLoader:
                     checkout_revision=revision,
                     is_active=bool(p.ativo),
                     cardapio_id=p.cardapio_id,
+                    cardapios_extras_ids=tuple(extra_by_product.get(p.id, ())),
                     is_promotion_exclusive=bool(getattr(p, "somente_promocao", False)),
                     allowed_modifier_group_ids=group_ids,
                     modifier_selection_limits=tuple((group, *rule) for group, rule in limits.items()),
