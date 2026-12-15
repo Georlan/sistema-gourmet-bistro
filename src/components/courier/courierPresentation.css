@@ -132,3 +132,9 @@
 .k-courier__dialog-source[data-channel=ifood]{background:#b7192c;border-color:#d35c70}
 .k-courier__dialog-source[data-channel="99food"]{background:#ffe500;border-color:#b8a200}
 .k-courier__dialog-source[data-channel=keeta]{background:#ffe14a;border-color:#b4a02d}
+.k-courier__billing-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.k-courier__billing-tag{display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:750;letter-spacing:.02em;text-transform:uppercase;border:1px solid transparent}
+.k-courier__billing-tag--paid{background:var(--kc-paid);color:var(--kc-paid-ink);border-color:var(--kc-paid-border)}
+.k-courier__billing-tag--collect{background:var(--kc-blue);color:var(--kc-blue-ink);border-color:var(--kc-blue-border)}
+.k-courier__billing-tag--check{background:var(--koma-warning-bg);color:var(--koma-warning-text);border-color:var(--koma-warning-border)}
+.k-courier__next-action{font-size:12px;line-height:1.45;font-weight:600;color:var(--kc-muted)}
