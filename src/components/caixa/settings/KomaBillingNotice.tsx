@@ -221,9 +221,10 @@ export function KomaBillingNotice({
         if (seq !== requestSeqRef.current || controller.signal.aborted) return;
         setBilling(data);
         if (!data.gateway_error && data.payment_state !== 'gateway_error') {
+          // Billing restriction and contract acceptance are independent. An
+          // outstanding contract cannot hide a confirmed end of payment grace.
           const isPaymentBlock = data.status === 'restricted' && data.new_sales_allowed === false
-            && !data.contract_acceptance_pending && !data.delinquency_block_suppressed
-            && !refundedPaidCycleRestrictsSales(data);
+            && !data.delinquency_block_suppressed && !refundedPaidCycleRestrictsSales(data);
           onSalesRestriction(isPaymentBlock ? { canManageBilling: data.can_manage_billing === true } : null);
         }
       } else if (response.status >= 500) {
