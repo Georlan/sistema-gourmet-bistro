@@ -132,6 +132,107 @@ const STATUS_SORT_ORDER: Record<'ativa' | 'agendada' | 'pausada' | 'encerrada', 
   encerrada: 3,
 };
 
+export interface PromotionProductCostRecord {
+  produto_id: string;
+  custo_unitario: number | null;
+  custo_completo: boolean;
+  motivo_incompleto?: string | null;
+}
+
+export interface UniversalRecipeComponentInput {
+  insumo_id?: string | null;
+  sub_receita_id?: string | null;
+  quantidade: number;
+}
+
+export function resolvePromotionRecipeCosts(params: {
+  custosProdutos: PromotionProductCostRecord[];
+  authoritativeUniversal?: boolean;
+  fichas: FichaTecnicaProduto[];
+  insumos: Insumo[];
+  universalByProduct?: Record<string, UniversalRecipeComponentInput[]>;
+  subReceitas?: Array<{ id: string; custo_unitario_estimado: number | null; custo_completo: boolean }>;
+}): Map<string, number | null> {
+  const {
+    custosProdutos,
+    authoritativeUniversal = custosProdutos.length > 0,
+    fichas,
+    insumos,
+    universalByProduct = {},
+    subReceitas = [],
+  } = params;
+
+  const map = new Map<string, number | null>();
+  const insumoCostMap = new Map(
+    insumos.map((item) => [item.id, Number(item.preco_medio_custo || 0)]),
+  );
+  const subCostMap = new Map(subReceitas.map((item) => [item.id, item]));
+  const universalCostMap = new Map(custosProdutos.map((item) => [item.produto_id, item]));
+
+  for (const record of custosProdutos) {
+    const unit = record.custo_unitario == null ? null : Number(record.custo_unitario);
+    if (record.custo_completo && unit != null && Number.isFinite(unit) && unit > 0) {
+      map.set(record.produto_id, unit);
+    } else {
+      map.set(record.produto_id, null);
+    }
+  }
+
+  for (const [produtoId, comps] of Object.entries(universalByProduct)) {
+    if (universalCostMap.has(produtoId) || authoritativeUniversal) continue;
+    if (!comps || comps.length === 0) {
+      map.set(produtoId, null);
+      continue;
+    }
+    let total = 0;
+    let complete = true;
+    for (const comp of comps) {
+      const qty = Number(comp.quantidade || 0);
+      if (qty <= 0) {
+        complete = false;
+        continue;
+      }
+      if (comp.insumo_id) {
+        const unitCost = insumoCostMap.get(comp.insumo_id) ?? 0;
+        if (unitCost <= 0) complete = false;
+        else total += unitCost * qty;
+      } else if (comp.sub_receita_id) {
+        const sub = subCostMap.get(comp.sub_receita_id);
+        const subUnit = sub?.custo_unitario_estimado == null ? 0 : Number(sub.custo_unitario_estimado);
+        if (!sub || !sub.custo_completo || subUnit <= 0) complete = false;
+        else total += subUnit * qty;
+      } else {
+        complete = false;
+      }
+    }
+    map.set(produtoId, complete && total > 0 ? total : null);
+  }
+
+  if (!authoritativeUniversal) {
+    for (const ficha of fichas) {
+      if (map.has(ficha.produto_id)) continue;
+      if (!ficha.itens || ficha.itens.length === 0) {
+        map.set(ficha.produto_id, null);
+        continue;
+      }
+      let total = 0;
+      let complete = true;
+      for (const item of ficha.itens) {
+        const unitCost = insumoCostMap.get(item.insumo_id) ?? Number(item.insumo?.preco_medio_custo || 0);
+        const qty = Number(item.quantidade || 0);
+        if (unitCost <= 0 || qty <= 0) {
+          complete = false;
+        } else {
+          total += unitCost * qty;
+        }
+      }
+      map.set(ficha.produto_id, complete && total > 0 ? total : null);
+    }
+  }
+
+  return map;
+}
+
 const SCHEDULE_PRESETS: ReadonlyArray<{ id: ScheduleQuickPreset; label: string }> = [
   { id: 'agora', label: 'Agora (sem fim)' },
   { id: 'hoje', label: 'Hoje' },
@@ -193,9 +294,11 @@ export default function PromotionsSettings({
   const [statusFilter, setStatusFilter] = useState<'todas' | 'ativa' | 'agendada' | 'pausada' | 'encerrada'>('todas');
   const [recipeSnapshots, setRecipeSnapshots] = useState<{
     loaded: boolean;
+    authoritativeUniversal: boolean;
+    custosProdutos: PromotionProductCostRecord[];
     fichas: FichaTecnicaProduto[];
     insumos: Insumo[];
-  }>({ loaded: false, fichas: [], insumos: [] });
+  }>({ loaded: false, authoritativeUniversal: false, custosProdutos: [], fichas: [], insumos: [] });
 
   const api = `${apiBaseUrl}/api/cardapio-digital/promocoes`;
 
@@ -232,14 +335,19 @@ export default function PromotionsSettings({
     if (!showEditor || recipeSnapshots.loaded) return;
     let active = true;
     void Promise.all([
+      fetch(`${apiBaseUrl}/b8/supply/custos-produtos`, { headers: authHeaders }).catch(() => null),
       fetch(`${apiBaseUrl}/estoque/fichas-tecnicas`, { headers: authHeaders }).catch(() => null),
       fetch(`${apiBaseUrl}/estoque/insumos`, { headers: authHeaders }).catch(() => null),
-    ]).then(async ([fichasRes, insumosRes]) => {
+    ]).then(async ([custosRes, fichasRes, insumosRes]) => {
       if (!active) return;
+      const custosJson = custosRes?.ok ? await custosRes.json().catch(() => null) : null;
       const fichasJson = fichasRes?.ok ? await fichasRes.json().catch(() => null) : null;
       const insumosJson = insumosRes?.ok ? await insumosRes.json().catch(() => null) : null;
+      const authoritativeUniversal = Array.isArray(custosJson);
       setRecipeSnapshots({
         loaded: true,
+        authoritativeUniversal,
+        custosProdutos: authoritativeUniversal ? custosJson : [],
         fichas: Array.isArray(fichasJson) ? fichasJson : [],
         insumos: Array.isArray(insumosJson) ? insumosJson : [],
       });
@@ -254,31 +362,16 @@ export default function PromotionsSettings({
     [products],
   );
 
-  const recipeCostByProductId = useMemo(() => {
-    const insumoCostMap = new Map(
-      recipeSnapshots.insumos.map((item) => [item.id, Number(item.preco_medio_custo || 0)]),
-    );
-    const map = new Map<string, number | null>();
-    for (const ficha of recipeSnapshots.fichas) {
-      if (!ficha.itens || ficha.itens.length === 0) {
-        map.set(ficha.produto_id, null);
-        continue;
-      }
-      let total = 0;
-      let complete = true;
-      for (const item of ficha.itens) {
-        const unitCost = insumoCostMap.get(item.insumo_id) ?? Number(item.insumo?.preco_medio_custo || 0);
-        const qty = Number(item.quantidade || 0);
-        if (unitCost <= 0 || qty <= 0) {
-          complete = false;
-        } else {
-          total += unitCost * qty;
-        }
-      }
-      map.set(ficha.produto_id, complete && total > 0 ? total : null);
-    }
-    return map;
-  }, [recipeSnapshots]);
+  const recipeCostByProductId = useMemo(
+    () =>
+      resolvePromotionRecipeCosts({
+        custosProdutos: recipeSnapshots.custosProdutos,
+        authoritativeUniversal: recipeSnapshots.authoritativeUniversal,
+        fichas: recipeSnapshots.fichas,
+        insumos: recipeSnapshots.insumos,
+      }),
+    [recipeSnapshots],
+  );
 
   const applyAutoSuggestion = (
     nextForm: PromotionFormState,
@@ -734,7 +827,13 @@ export default function PromotionsSettings({
 
   const previewRecipeCostSummary = useMemo(() => {
     if (!recipeSnapshots.loaded || selectedSlots.length === 0) return null;
-    if (recipeSnapshots.fichas.length === 0 && recipeSnapshots.insumos.length === 0) return null;
+    if (
+      recipeSnapshots.custosProdutos.length === 0
+      && recipeSnapshots.fichas.length === 0
+      && recipeSnapshots.insumos.length === 0
+    ) {
+      return null;
+    }
     if (form.tipo === 'compre_ganhe' && form.giftSource === 'brinde_simples') {
       return { complete: false as const, cost: null, missingNames: [form.brindeNome.trim() || 'brinde livre'] };
     }
