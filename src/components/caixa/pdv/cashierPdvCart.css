@@ -312,7 +312,7 @@
 @media (min-width: 1280px) {
   .cashier-pdv-view .cashier-pdv-cart {
     align-self: flex-start;
-    max-height: min(calc(100dvh - 12rem), 49rem);
+    max-height: min(calc(100dvh - 9.5rem), 49rem);
   }
 }
 @media (max-width: 1279px) {
@@ -382,8 +382,8 @@
 }
 
 .cashier-pdv-view .cashier-pdv-cart__empty {
-  min-height: 11rem;
-  gap: .5rem;
+  min-height: 7.5rem;
+  gap: .4rem;
 }
 .cashier-pdv-view .cashier-pdv-cart__empty img {
   display: block;
@@ -487,5 +487,5 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.cashier-pdv-view .cashier-pdv-cart__empty { padding: 2.5rem .875rem; }
+.cashier-pdv-view .cashier-pdv-cart__empty { padding: 1.25rem .875rem; }
 .cashier-pdv-view .cashier-pdv-cart__empty > svg { color: var(--koma-accent-text); }
