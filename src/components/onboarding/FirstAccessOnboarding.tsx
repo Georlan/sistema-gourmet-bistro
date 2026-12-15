@@ -11,6 +11,7 @@ import {
   RESTAURANT_SEGMENT_PRESETS,
   type RestaurantSegmentPresetId,
 } from '../../domain/segmentCategoryPresets';
+import { inferCategoryPrintDestination, parsePositiveBrlPrice, slugifyCategoryId } from '../../domain/menuImportParser';
 import type { CatalogCategory } from '../../catalog/catalog';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -19,12 +20,14 @@ import {
   CheckCircle2,
   Circle,
   ChevronDown,
+  Copy,
   FileSpreadsheet,
   FolderPlus,
   LockKeyhole,
   CreditCard,
   Eye,
   Percent,
+  Plus,
   Printer,
   RefreshCw,
   ShieldCheck,
@@ -261,6 +264,14 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
   const [applyingPreset, setApplyingPreset] = useState(false);
   const [presetNotice, setPresetNotice] = useState('');
   const [presetError, setPresetError] = useState('');
+  const [quickItemName, setQuickItemName] = useState('');
+  const [quickItemPrice, setQuickItemPrice] = useState('');
+  const [quickItemCategory, setQuickItemCategory] = useState('');
+  const [publishingQuickItem, setPublishingQuickItem] = useState(false);
+  const [quickItemNotice, setQuickItemNotice] = useState('');
+  const [quickItemError, setQuickItemError] = useState('');
+  const [copiedMenuLink, setCopiedMenuLink] = useState(false);
+  const [copyMenuError, setCopyMenuError] = useState('');
 
   const headers = useMemo(() => ({
     Authorization: `Bearer ${accessToken}`,
@@ -367,18 +378,25 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
     }
   }, [applySnapshot, headers, returnToLogin]);
 
-  const loadExistingCategories = useCallback(async (): Promise<CatalogCategory[]> => {
+  const loadExistingCategories = useCallback(async (): Promise<{ ok: boolean; categories: CatalogCategory[] }> => {
     try {
       const response = await fetch(`${API_BASE_URL}/produtos/categorias`, { headers, cache: 'no-store' });
-      if (!response.ok) return existingCategories;
+      if (!response.ok) return { ok: false, categories: [] };
       const data = await response.json();
       const list = Array.isArray(data) ? (data as CatalogCategory[]) : [];
       setExistingCategories(list);
-      return list;
+      return { ok: true, categories: list };
     } catch {
-      return existingCategories;
+      return { ok: false, categories: [] };
     }
-  }, [headers, existingCategories]);
+  }, [headers]);
+
+  const categoriesPreloadedRef = useRef(false);
+  useEffect(() => {
+    if (state !== 'ready' || categoriesPreloadedRef.current) return;
+    categoriesPreloadedRef.current = true;
+    void loadExistingCategories();
+  }, [state, loadExistingCategories]);
 
   const openQuickImport = async () => {
     await loadExistingCategories();
@@ -393,7 +411,12 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
     setPresetNotice('');
     setPresetError('');
     try {
-      const current = await loadExistingCategories();
+      const currentResult = await loadExistingCategories();
+      if (!currentResult.ok) {
+        setPresetError('Não foi possível conferir as categorias existentes antes de criar novas. Tente novamente.');
+        return;
+      }
+      const current = currentResult.categories;
       const existingNames = new Set(current.map((c) => c.nome.trim().toLowerCase()));
       const existingIds = new Set(current.map((c) => c.id));
       const toCreate = preset.categories.filter(
@@ -418,6 +441,107 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
       setPresetError(error instanceof Error ? error.message : 'Não foi possível criar as categorias iniciais.');
     } finally {
       setApplyingPreset(false);
+    }
+  };
+
+  const defaultQuickCategoryName = useMemo(() => {
+    if (existingCategories.length > 0 && existingCategories[0]?.nome?.trim()) {
+      return existingCategories[0].nome.trim();
+    }
+    const preset = RESTAURANT_SEGMENT_PRESETS.find((item) => item.id === selectedPresetId);
+    return preset?.categories[0]?.nome || 'Principais';
+  }, [existingCategories, selectedPresetId]);
+
+  const publishQuickFirstItem = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (publishingQuickItem) return;
+    setQuickItemError('');
+    setQuickItemNotice('');
+
+    const nome = quickItemName.trim();
+    if (nome.length < 2) {
+      setQuickItemError('Informe o nome do produto (pelo menos 2 letras).');
+      return;
+    }
+
+    const preco = parsePositiveBrlPrice(quickItemPrice);
+    if (preco === null) {
+      setQuickItemError('Informe um preço válido maior que zero (ex.: 24,90 ou 1.299,90).');
+      return;
+    }
+
+    setPublishingQuickItem(true);
+    try {
+      const catLoad = await loadExistingCategories();
+      if (!catLoad.ok) {
+        setQuickItemError('Não foi possível confirmar as categorias existentes antes de publicar. Confira sua conexão e tente novamente.');
+        return;
+      }
+
+      const fallbackCategoryName = catLoad.categories[0]?.nome?.trim() || defaultQuickCategoryName;
+      const categoryName = quickItemCategory.trim() || fallbackCategoryName;
+      const candidateSlugId = slugifyCategoryId(categoryName);
+      const matchedCategory = catLoad.categories.find(
+        (cat) => cat.nome.trim().toLowerCase() === categoryName.toLowerCase() || cat.id === candidateSlugId,
+      );
+      const categoryId = matchedCategory?.id || candidateSlugId;
+      const destinoImpressao = matchedCategory?.destino_impressao
+        || inferCategoryPrintDestination(categoryName);
+      const itemId = `prod-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+      const response = await fetch(`${API_BASE_URL}/produtos/importar`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'merge',
+          ...(matchedCategory ? {} : { categories: [{ id: categoryId, nome: categoryName, destino_impressao: destinoImpressao }] }),
+          products: [{
+            id: itemId,
+            nome,
+            preco,
+            categoria_id: categoryId,
+            descricao: '',
+            ativo: true,
+          }],
+        }),
+      });
+      if (!response.ok) {
+        throw new Error(await responseDetail(response, 'Não foi possível publicar o produto agora.'));
+      }
+      setQuickItemName('');
+      setQuickItemPrice('');
+      setQuickItemNotice(`Produto "${nome}" publicado ✓ Seu cardápio já tem um item disponível.`);
+      await loadExistingCategories();
+      await loadSnapshot();
+    } catch (error) {
+      setQuickItemError(error instanceof Error ? error.message : 'Não foi possível publicar o produto agora.');
+    } finally {
+      setPublishingQuickItem(false);
+    }
+  };
+
+  const copyPublicMenuUrl = async (slug: string) => {
+    setCopyMenuError('');
+    const url = `${window.location.origin}/c/${encodeURIComponent(slug)}`;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const helper = document.createElement('textarea');
+        helper.value = url;
+        helper.setAttribute('readonly', 'true');
+        helper.style.position = 'fixed';
+        helper.style.opacity = '0';
+        document.body.appendChild(helper);
+        helper.select();
+        const ok = document.execCommand('copy');
+        helper.remove();
+        if (!ok) throw new Error('copy_failed');
+      }
+      setCopiedMenuLink(true);
+      window.setTimeout(() => setCopiedMenuLink(false), 2000);
+    } catch {
+      setCopyMenuError('Não foi possível copiar o link automaticamente. Use "Ver meu cardápio".');
     }
   };
 
@@ -819,20 +943,116 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
   </>);
   const remainingEssentials = snapshot.progress.total - snapshot.progress.completed;
   const catalogQuickStart = (
-    <div className="mb-4 rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.06] p-4 space-y-3">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className="mb-4 rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.06] p-4 space-y-4">
+      <form onSubmit={(e) => void publishQuickFirstItem(e)} className="space-y-3" aria-label="Publicar primeiro item rápido">
+        <div>
+          <strong className="block text-xs font-black text-koma-foreground">
+            {snapshot?.steps.catalog
+              ? 'Adicionar mais um item rápido pelo celular'
+              : 'Publicar 1º item agora (sem sair desta tela)'}
+          </strong>
+          <p className="mt-1 text-[11px] leading-relaxed text-koma-muted">
+            {snapshot?.steps.catalog
+              ? 'Você já tem produto ativo. Se quiser, adicione outro item agora ou abra a lista completa abaixo.'
+              : 'Cadastre nome e preço do seu primeiro prato para liberar a etapa Cardápio em segundos.'}
+          </p>
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-[1.5fr_0.85fr_1fr_auto] sm:items-end">
+          <label className="block">
+            <span className="mb-1 block text-[10px] font-bold text-koma-muted">Nome do produto</span>
+            <input
+              type="text"
+              value={quickItemName}
+              onChange={(e) => {
+                setQuickItemName(e.target.value);
+                setQuickItemError('');
+                setQuickItemNotice('');
+              }}
+              disabled={publishingQuickItem}
+              placeholder="Ex.: X-Salada Artesanal"
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs font-semibold text-koma-foreground outline-none focus:border-emerald-500/40"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] font-bold text-koma-muted">Preço (R$)</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={quickItemPrice}
+              onChange={(e) => {
+                setQuickItemPrice(e.target.value);
+                setQuickItemError('');
+                setQuickItemNotice('');
+              }}
+              disabled={publishingQuickItem}
+              placeholder="24,90"
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs font-semibold tabular-nums text-koma-foreground outline-none focus:border-emerald-500/40"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] font-bold text-koma-muted">Categoria</span>
+            <input
+              type="text"
+              value={quickItemCategory}
+              onChange={(e) => {
+                setQuickItemCategory(e.target.value);
+                setQuickItemError('');
+                setQuickItemNotice('');
+              }}
+              disabled={publishingQuickItem}
+              placeholder={defaultQuickCategoryName}
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-page px-3 text-xs font-semibold text-koma-foreground outline-none focus:border-emerald-500/40"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={publishingQuickItem}
+            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-4 text-xs font-black text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+          >
+            <Plus size={15} /> {publishingQuickItem ? 'Publicando…' : 'Publicar 1º item'}
+          </button>
+        </div>
+        {quickItemNotice && (
+          <p
+            role="status"
+            className="rounded-xl border px-3 py-2 text-[11px] font-bold"
+            style={{
+              background: 'var(--koma-success-bg)',
+              borderColor: 'var(--koma-success-border)',
+              color: 'var(--koma-success-text)',
+            }}
+          >
+            {quickItemNotice}
+          </p>
+        )}
+        {quickItemError && (
+          <p
+            role="alert"
+            className="rounded-xl border px-3 py-2 text-[11px] font-bold"
+            style={{
+              background: 'var(--koma-danger-bg)',
+              borderColor: 'var(--koma-danger-border)',
+              color: 'var(--koma-danger-text)',
+            }}
+          >
+            {quickItemError}
+          </p>
+        )}
+      </form>
+
+      <div className="flex flex-col gap-3 border-t border-emerald-500/20 pt-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <strong className="block text-xs font-black text-koma-foreground">
             Caminho rápido: publique seu cardápio agora no celular
           </strong>
           <p className="mt-1 text-[11px] leading-relaxed text-koma-muted">
-            Cole a lista do WhatsApp, planilha ou CSV e revise os preços antes de publicar — sem esperar atendimento manual.
+            Ou cole a lista completa do WhatsApp, planilha ou CSV e revise os preços antes de publicar — sem esperar atendimento manual.
           </p>
         </div>
         <button
           type="button"
           onClick={() => void openQuickImport()}
-          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 text-xs font-black text-zinc-950 hover:bg-emerald-400 cursor-pointer"
+          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-card px-4 text-xs font-black text-koma-foreground hover:bg-koma-raised cursor-pointer"
         >
           <FileSpreadsheet size={16} /> Importar texto / planilha
         </button>
@@ -909,12 +1129,34 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
                         ? 'Tudo pronto. Sua operação foi liberada e o período grátis comercial já está em andamento.'
                         : 'Vamos deixar seu restaurante pronto. Complete os quatro itens essenciais; depois a equipe KÔMA faz a liberação e inicia seus 7 dias grátis.'}
                 </p>
-                {guidedMode && snapshot.restaurant.slug && (
-                  <a href={`/c/${encodeURIComponent(snapshot.restaurant.slug)}`} target="_blank" rel="noreferrer"
-                    className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-accent/40 bg-koma-card px-4 text-sm font-bold text-koma-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-koma-accent">
-                    <Eye size={17} aria-hidden="true" /> Ver meu cardápio<span className="sr-only"> (abre em outra aba)</span>
-                  </a>
+                {(guidedMode || snapshot.steps.catalog) && snapshot.restaurant.slug && (
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    <a href={`/c/${encodeURIComponent(snapshot.restaurant.slug)}`} target="_blank" rel="noreferrer"
+                      className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-accent/40 bg-koma-card px-4 text-sm font-bold text-koma-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-koma-accent">
+                      <Eye size={17} aria-hidden="true" /> Ver meu cardápio<span className="sr-only"> (abre em outra aba)</span>
+                    </a>
+                    {snapshot.steps.catalog && (
+                      <button
+                        type="button"
+                        onClick={() => void copyPublicMenuUrl(snapshot.restaurant.slug)}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-page px-4 text-xs font-bold text-koma-foreground hover:bg-koma-raised"
+                      >
+                        <Copy size={15} aria-hidden="true" />
+                        <span>{copiedMenuLink ? 'Link copiado ✓' : 'Copiar link do cardápio'}</span>
+                      </button>
+                    )}
+                    {snapshot.steps.catalog && operationReleased && (
+                      <button
+                        type="button"
+                        onClick={() => openCashierAt('cardapio_digital', 'cardapio_qr_links', false)}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-page px-4 text-xs font-bold text-koma-foreground hover:bg-koma-raised"
+                      >
+                        QR Code e divulgação <ArrowRight size={13} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
                 )}
+                {copyMenuError && <p role="alert" className="mt-2 text-xs font-bold text-rose-400">{copyMenuError}</p>}
               </div>
               <div className="grid min-w-[250px] grid-cols-2 gap-2">
                 <div className="rounded-2xl border border-koma-border bg-koma-page p-3">

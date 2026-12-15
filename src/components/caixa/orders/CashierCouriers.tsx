@@ -116,6 +116,10 @@ export function CashierCouriers({
   );
   const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
   const pendingIdsRef = useRef<Set<string>>(new Set());
+  const [pendingMotoboyIds, setPendingMotoboyIds] = useState<Set<string>>(() => new Set());
+  const pendingMotoboyIdsRef = useRef<Set<string>>(new Set());
+  const [addingMotoboy, setAddingMotoboy] = useState(false);
+  const addingMotoboyRef = useRef(false);
   const [completedRecent, setCompletedRecent] = useState<CompletedDeliveryApiOrder[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyLoaded, setHistoryLoaded] = useState(false);
@@ -167,13 +171,29 @@ export function CashierCouriers({
     setPendingIds(next);
   };
 
-  const runOrderAction = async (orderId: string, action: () => Promise<unknown>) => {
+  const runOrderAction = async (orderId: string, action: () => Promise<unknown> | unknown) => {
     if (pendingIdsRef.current.has(orderId)) return;
     setPending(orderId, true);
     try {
       await action();
     } finally {
       setPending(orderId, false);
+    }
+  };
+
+  const runMotoboyAction = async (motoboyId: string, action: () => Promise<unknown> | unknown) => {
+    if (pendingMotoboyIdsRef.current.has(motoboyId)) return;
+    const next = new Set(pendingMotoboyIdsRef.current);
+    next.add(motoboyId);
+    pendingMotoboyIdsRef.current = next;
+    setPendingMotoboyIds(next);
+    try {
+      await action();
+    } finally {
+      const done = new Set(pendingMotoboyIdsRef.current);
+      done.delete(motoboyId);
+      pendingMotoboyIdsRef.current = done;
+      setPendingMotoboyIds(done);
     }
   };
 
@@ -230,7 +250,7 @@ export function CashierCouriers({
       <button onClick={() => openDeliveryOrderDetails(order)}>Ver pedido</button>
       {!transit && !delivered && <button disabled={pending} onClick={() => onRequestFulfillmentConversion(order)}>Alterar para retirada</button>}
       {transit && <button disabled={pending} onClick={() => onRequestCourierReassignment(order)}>Trocar entregador</button>}
-      {acceptance && <button disabled={pending} onClick={() => handleRejectPendingDeliveryOrder(order)}>Recusar</button>}
+      {acceptance && <button disabled={pending} onClick={() => void runOrderAction(order.id, () => handleRejectPendingDeliveryOrder(order))}>Recusar</button>}
       {transit || delivered ? <button className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => handleFinalizarPedido(order.id))}>{delivered ? 'Receber saldo' : order.pago ? 'Marcar entregue' : 'Receber e marcar entregue'}</button>
        : ready ? <button className="primary" disabled={pending || !motoboyId || motoboysLoadState !== 'loaded'} onClick={() => void runOrderAction(order.id, () => handleDespacharKanban(order.id, motoboyId))}>Despachar pedido</button>
        : <button className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => acceptance ? handleAcceptPendingDeliveryOrder(order) : handleAdvanceDigitalOrder(order))}>{acceptance ? 'Aceitar pedido' : 'Marcar como pronto'}</button>}
@@ -255,7 +275,7 @@ export function CashierCouriers({
       <summary>Entregas concluídas hoje {historyOpen && historyLoaded && ` · ${completedVisible.length}`}</summary>
       {!historyLoaded && !historyError && <p role="status">Buscando histórico…</p>}
         {historyError && (
-          <div className="mb-3 rounded-xl border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-sm text-amber-400">
+          <div className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
             Não foi possível atualizar o histórico agora. As entregas ativas continuam disponíveis normalmente.
           </div>
         )}
@@ -306,33 +326,37 @@ export function CashierCouriers({
             {motoboysLoadState === 'idle' || motoboysLoadState === 'loading' ? (
               <span className="text-xs italic text-koma-muted">Sincronizando entregadores...</span>
             ) : motoboysLoadState === 'error' ? (
-              <span className="text-xs italic text-amber-500">Não foi possível confirmar a lista de entregadores.</span>
+              <span className="text-xs italic text-amber-800 dark:text-amber-300">Não foi possível confirmar a lista de entregadores.</span>
             ) : motoboys.length === 0 ? (
               <span className="text-xs italic text-koma-muted">Nenhum entregador cadastrado.</span>
-            ) : motoboys.map((motoboy) => (
-              <div key={motoboy.id} className="flex items-center justify-between gap-2 rounded-xl border border-koma-border bg-koma-panel p-3">
+            ) : motoboys.map((motoboy) => {
+              const motoboyPending = pendingMotoboyIds.has(String(motoboy.id));
+              return (
+              <div key={motoboy.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-koma-border bg-koma-panel p-3">
                 <div className="min-w-0 text-xs">
                   <strong className="block truncate text-koma-foreground">{motoboy.nome}</strong>
                   <span className="block font-mono text-sm text-koma-muted">{motoboy.telefone}</span>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className={`rounded px-1.5 py-0.5 text-sm font-bold uppercase ${motoboy.ativo ? 'bg-emerald-500/10 text-emerald-500' : 'bg-rose-500/10 text-rose-500'}`}>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <span className={`rounded px-1.5 py-0.5 text-xs font-bold uppercase ${motoboy.ativo ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300' : 'bg-rose-500/15 text-rose-800 dark:text-rose-300'}`}>
                     {motoboy.ativo ? 'Ativo' : 'Inativo'}
                   </span>
                   {hasCourierApp && motoboy.ativo && (
                     <>
                       <button
                         type="button"
-                        onClick={() => handleGerarLinkMotoboy?.(String(motoboy.id))}
-                        className="rounded-lg border border-emerald-500/30 px-2 py-1 text-sm font-bold uppercase text-emerald-500 hover:bg-emerald-500/10"
+                        disabled={motoboyPending}
+                        onClick={() => void runMotoboyAction(String(motoboy.id), () => handleGerarLinkMotoboy?.(String(motoboy.id)))}
+                        className="min-h-11 rounded-lg border border-emerald-500/35 px-3 py-1 text-xs font-bold uppercase text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50"
                         title="Copiar link de acesso ao PWA do entregador"
                       >
                         Copiar link
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleRevogarAcessoMotoboy(String(motoboy.id))}
-                        className="rounded-lg border border-rose-500/30 px-2 py-1 text-sm font-bold uppercase text-rose-500 hover:bg-rose-500/10"
+                        disabled={motoboyPending}
+                        onClick={() => void runMotoboyAction(String(motoboy.id), () => handleRevogarAcessoMotoboy(String(motoboy.id)))}
+                        className="min-h-11 rounded-lg border border-rose-500/35 px-3 py-1 text-xs font-bold uppercase text-rose-800 dark:text-rose-300 hover:bg-rose-500/10 disabled:opacity-50"
                       >
                         Revogar acesso
                       </button>
@@ -340,29 +364,46 @@ export function CashierCouriers({
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
 
-          <form onSubmit={(event) => handleAddMotoboy(event, novoMotoboyNome, novoMotoboyTelefone)} className="space-y-3">
-            <span className="text-sm font-bold uppercase tracking-wider text-emerald-500">Novo entregador</span>
+          <form
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (addingMotoboyRef.current || motoboysLoadState !== 'loaded') return;
+              addingMotoboyRef.current = true;
+              setAddingMotoboy(true);
+              try {
+                await handleAddMotoboy(event, novoMotoboyNome, novoMotoboyTelefone);
+              } finally {
+                addingMotoboyRef.current = false;
+                setAddingMotoboy(false);
+              }
+            }}
+            className="space-y-3"
+          >
+            <span className="text-sm font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-400">Novo entregador</span>
             <input
               type="text"
               required
+              disabled={addingMotoboy}
               placeholder="Nome do entregador"
               value={novoMotoboyNome}
               onChange={(event) => setNewMotoboyNome(event.target.value)}
-              className="w-full rounded-xl border border-koma-border bg-koma-page px-3 py-2 text-xs text-koma-foreground outline-none focus:border-emerald-500"
+              className="w-full min-h-11 rounded-xl border border-koma-border bg-koma-page px-3 py-2 text-xs text-koma-foreground outline-none focus:border-emerald-500 disabled:opacity-60"
             />
             <input
               type="text"
               required
+              disabled={addingMotoboy}
               placeholder="Telefone"
               value={novoMotoboyTelefone}
               onChange={(event) => setNewMotoboyTelefone(event.target.value)}
-              className="w-full rounded-xl border border-koma-border bg-koma-page px-3 py-2 font-mono text-xs text-koma-foreground outline-none focus:border-emerald-500"
+              className="w-full min-h-11 rounded-xl border border-koma-border bg-koma-page px-3 py-2 font-mono text-xs text-koma-foreground outline-none focus:border-emerald-500 disabled:opacity-60"
             />
-            <button type="submit" disabled={motoboysLoadState !== 'loaded'} className="w-full rounded-xl bg-emerald-600 py-2 text-sm font-bold uppercase tracking-wider text-white hover:bg-emerald-500 disabled:opacity-50">
-              Adicionar entregador
+            <button type="submit" disabled={motoboysLoadState !== 'loaded' || addingMotoboy} className="w-full min-h-11 rounded-xl bg-[var(--koma-action-bg)] hover:bg-[var(--koma-action-hover)] py-2 text-sm font-bold uppercase tracking-wider text-[var(--koma-action-text)] disabled:opacity-50">
+              {addingMotoboy ? 'Adicionando…' : 'Adicionar entregador'}
             </button>
           </form>
         </div>

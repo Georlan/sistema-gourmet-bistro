@@ -3,9 +3,12 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
+import { createOpsTrace, formatOpsTraceLine, KOMA_DEFAULT_URLS, shaMatches } from './lib/ops-contract.mjs';
 
-const DEFAULT_FRONTEND_URL = process.env.KOMA_FRONTEND_URL || 'https://app.komafood.com.br';
-const DEFAULT_API_URL = process.env.KOMA_API_URL || 'https://sistema-gourmet-bistro-production.up.railway.app';
+const DEFAULT_FRONTEND_URL = process.env.KOMA_FRONTEND_URL || KOMA_DEFAULT_URLS.frontend;
+const DEFAULT_API_URL = process.env.KOMA_API_URL || KOMA_DEFAULT_URLS.api;
+
+export { shaMatches };
 
 const MANUAL_APPROVAL_PATTERNS = [
   /^backend\/alembic\//,
@@ -38,12 +41,7 @@ export function lockfilesMatch(dirA, dirB) {
   return Boolean(ha && hb && ha === hb);
 }
 
-export function shaMatches(actual, expected) {
-  const a = String(actual || '').trim().toLowerCase();
-  const e = String(expected || '').trim().toLowerCase();
-  if (!a || !e) return false;
-  return a === e || a.startsWith(e) || e.startsWith(a);
-}
+// shaMatches imported from ./lib/ops-contract.mjs
 
 export function isShaPublishedOrSuperseded(liveSha, targetSha, isAncestorFn = isGitAncestor) {
   if (shaMatches(liveSha, targetSha)) return { matched: true, superseded: false };
@@ -336,11 +334,14 @@ async function startWorktree(scope) {
       }
     }
   }
+  const trace = createOpsTrace({ command: `ops:preflight --start ${scope}`, mode: 'apply', targetEnv: 'local-worktree' });
+  trace.addStep('worktree', 'ok', `${wtDir} (${depsMode})`);
   console.log(`\n✓ Worktree pronto: ${wtDir} (branch ${branch})`);
   console.log(`  Dependências      : ${depsMode}`);
   console.log(`  PREV_FRONTEND_SHA : ${baseline.production.frontendSha || 'indisponível'}`);
   console.log(`  PREV_API_SHA      : ${baseline.production.apiSha || 'indisponível'}`);
   console.log(`  STARTED_AT        : ${new Date().toISOString()}`);
+  console.log(`  ${formatOpsTraceLine(trace.finish({ ok: true, summary: wtDir }))}`);
 }
 
 function cleanupWorktree(scope) {
@@ -348,12 +349,15 @@ function cleanupWorktree(scope) {
     console.error('Informe o escopo: npm run ops:preflight -- --cleanup <escopo>');
     process.exit(1);
   }
+  const trace = createOpsTrace({ command: `ops:preflight --cleanup ${scope}`, mode: 'apply', targetEnv: 'local-worktree' });
   const wtDir = `/tmp/koma-fix-${scope}`;
   if (existsSync(wtDir)) {
     execFileSync('git', ['worktree', 'remove', '--force', wtDir], { stdio: 'inherit' });
   }
   execFileSync('git', ['worktree', 'prune'], { stdio: 'inherit' });
+  trace.addStep('cleanup', 'ok', wtDir);
   console.log(`✓ Worktree ${wtDir} removido com segurança.`);
+  console.log(formatOpsTraceLine(trace.finish({ ok: true, summary: wtDir })));
 }
 
 function shipBranch(opts) {
@@ -425,7 +429,7 @@ async function main() {
   console.log(`  PREV_API_SHA      : ${baseline.production.apiSha || 'indisponível'} (ready=${baseline.production.apiReady})`);
   console.log(`  Workspace         : branch=${baseline.workspace.branch} dirty=${baseline.workspace.dirtyCount} behindMain=${baseline.workspace.behindMain}`);
   if (baseline.workspace.useIsolatedWorktree) {
-    console.log('  Recomendação      : criar worktree isolado de origin/main (/tmp/koma-support-<escopo>)');
+    console.log('  Recomendação      : criar worktree isolado de origin/main via npm run ops:preflight -- --start <escopo> (/tmp/koma-fix-<escopo>)');
   }
   if (baseline.openPrs.length > 0) {
     console.log(`  PRs abertos (${baseline.openPrs.length})  : ${baseline.openPrs.map(p => `#${p.number}`).join(', ')}`);

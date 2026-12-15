@@ -129,6 +129,10 @@ def consumir_estoque_dos_itens(
         if not has_universal:
             item_ids = [str(it.id) for it in eligible_items]
             if item_ids:
+                db_info = getattr(db, "info", None)
+                empty_mod_ids = db_info.get("_koma_empty_modifier_item_ids") if isinstance(db_info, dict) else None
+                if isinstance(empty_mod_ids, set) and all(iid in empty_mod_ids for iid in item_ids):
+                    return
                 first_rid = int(eligible_items[0].restaurante_id)
                 has_mods = (
                     db.query(ItemModificador.id)

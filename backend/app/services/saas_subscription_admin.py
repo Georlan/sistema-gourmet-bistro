@@ -325,6 +325,11 @@ def get_restaurant_subscription_detail(
         )
 
     serialized_invoices = [_serialize_invoice(inv, price_conflict=price_conflict) for inv in invoices]
+    from .saas_nfse_preview import previews
+
+    fiscal = previews(invoices, terms, restaurant_id, price_conflict)
+    for row in serialized_invoices:
+        row["nfsePreview"] = fiscal.get(row["id"])
     latest_inv = invoices[0] if invoices else None
     latest_inv_serialized = serialized_invoices[0] if serialized_invoices else None
 

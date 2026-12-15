@@ -37,6 +37,7 @@ export function CashierMobileSidebar({
   entitlements,
   showSalon = true,
   hasOnlineMenu,
+  newSalesBlocked,
   isWsConnected,
   isSidebarTabActive,
   sidebarOrderCount,
@@ -64,7 +65,7 @@ export function CashierMobileSidebar({
         <div className="fixed inset-0 z-[90] flex lg:hidden animate-fade-in">
           <div
             onClick={() => setIsMobileSidebarOpen(false)}
-            className="fixed inset-0 bg-black/80 backdrop-blur-sm"
+            className="fixed inset-0 bg-koma-overlay"
           />
           <aside
             {...swipe}
@@ -144,7 +145,9 @@ export function CashierMobileSidebar({
                 ) : (
                   <CashierSidebarSearch
                     groups={getCashierSidebarGroupsForPlan(planId, entitlements, showSalon)}
+                    entitlements={entitlements}
                     hasOnlineMenu={hasOnlineMenu}
+                    newSalesBlocked={newSalesBlocked}
                     handleSidebarNavigation={handleSidebarNavigation}
                     closeMobile
                   />
@@ -162,6 +165,7 @@ export function CashierMobileSidebar({
                 closeMobile
                 expandActiveChildren={showSalon && isSidebarTabActive('vendas_pedidos')}
                 hasOnlineMenu={hasOnlineMenu}
+                newSalesBlocked={newSalesBlocked}
                 isSidebarTabActive={isSidebarTabActive}
                 sidebarOrderCount={sidebarOrderCount}
                 handleSidebarNavigation={handleSidebarNavigation}

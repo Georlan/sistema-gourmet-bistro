@@ -360,6 +360,7 @@ class OrderApplicationService:
         commit: bool = True,
     ) -> OrderDTO:
         """Cria e persiste um pedido canônico (Order / Lançamento) dentro da Comanda."""
+        db_info = getattr(db, "info", None)
         # 1. Idempotência / Replay por Chave Idempotente
         if cmd.idempotency_key:
             existing_lancamento = (
@@ -383,24 +384,30 @@ class OrderApplicationService:
                     cls._validate_service_idempotent_replay(comanda, cmd)
                     return cls._to_order_dto(db=db, comanda=comanda, lancamento=existing_lancamento)
 
-            # Fallback de idempotência por comanda
-            existing_comanda = (
-                db.query(Comanda)
-                .filter(
-                    Comanda.restaurante_id == cmd.restaurant_id,
-                    Comanda.idempotency_key == cmd.idempotency_key,
-                )
-                .first()
+            # Fallback de idempotência por comanda (omite se o adapter já verificou nesta sessão)
+            checked_comanda_idem = (
+                db_info.get("_koma_checked_comanda_idem")
+                if isinstance(db_info, dict)
+                else None
             )
-            if existing_comanda is not None:
-                cls._validate_service_idempotent_replay(existing_comanda, cmd)
-                lanc = (
-                    db.query(Lancamento)
-                    .filter(Lancamento.comanda_id == existing_comanda.id)
-                    .order_by(Lancamento.timestamp.asc())
+            if checked_comanda_idem != (cmd.restaurant_id, cmd.idempotency_key):
+                existing_comanda = (
+                    db.query(Comanda)
+                    .filter(
+                        Comanda.restaurante_id == cmd.restaurant_id,
+                        Comanda.idempotency_key == cmd.idempotency_key,
+                    )
                     .first()
                 )
-                return cls._to_order_dto(db=db, comanda=existing_comanda, lancamento=lanc)
+                if existing_comanda is not None:
+                    cls._validate_service_idempotent_replay(existing_comanda, cmd)
+                    lanc = (
+                        db.query(Lancamento)
+                        .filter(Lancamento.comanda_id == existing_comanda.id)
+                        .order_by(Lancamento.timestamp.asc())
+                        .first()
+                    )
+                    return cls._to_order_dto(db=db, comanda=existing_comanda, lancamento=lanc)
 
         from ...services.direct_pix_billing import new_sales_allowed
         if not new_sales_allowed(db, cmd.restaurant_id):
@@ -836,6 +843,7 @@ class OrderApplicationService:
 
         parsed_troco = _parse_troco_para_float(cmd.change_for)
 
+        is_new_comanda = comanda is None
         try:
             if comanda is None:
                 comanda_id = str(cmd.check_id) if cmd.check_id else f"c-{uuid.uuid4().hex[:8]}"
@@ -947,6 +955,7 @@ class OrderApplicationService:
             # 9. Persistência dos Itens e Modificadores
             itens_criados: list[Item] = []
             item_modifiers_by_item_id: dict[str, tuple[OrderModifierDTO, ...]] = {}
+            empty_modifier_item_ids: set[str] = set()
             product_names_by_id: dict[str, str] = {}
             for v_item, item_quote in zip(validated_input.items, quote.items):
                 val_prod = val_context.catalog_products.get(str(v_item.product_id))
@@ -979,6 +988,8 @@ class OrderApplicationService:
                     db.add(item_db)
                     itens_criados.append(item_db)
                     item_modifiers_by_item_id[item_id] = mods_tuple
+                    if not item_quote.modifiers:
+                        empty_modifier_item_ids.add(item_id)
 
                     for mod_quote in item_quote.modifiers:
                         item_mod = ItemModificador(
@@ -990,6 +1001,9 @@ class OrderApplicationService:
                         db.add(item_mod)
 
             db.flush()
+
+            if isinstance(db_info, dict) and empty_modifier_item_ids:
+                db_info.setdefault("_koma_empty_modifier_item_ids", set()).update(empty_modifier_item_ids)
 
             # 10. Consumo de Estoque (pedidos em produção baixam imediatamente, pendentes aguardam aceite)
             if not is_qa_order:
@@ -1019,6 +1033,7 @@ class OrderApplicationService:
                     event,
                     aggregate_type="order",
                     aggregate_id=str(novo_lancamento.id),
+                    fresh_event_id=True,
                 )
                 from ...services.staff_push import enqueue_staff_order_alert
                 enqueue_staff_order_alert(db, event)
@@ -1029,6 +1044,13 @@ class OrderApplicationService:
                 db.commit()
                 db.refresh(comanda)
                 db.refresh(novo_lancamento)
+            elif isinstance(db_info, dict):
+                db_info.setdefault("_koma_created_order_ctx", {})[str(novo_lancamento.id)] = (
+                    novo_lancamento, comanda, itens_criados,
+                )
+                db_info.setdefault("_koma_fresh_launch_ids", set()).add(str(novo_lancamento.id))
+                if is_new_comanda:
+                    db_info.setdefault("_koma_fresh_comanda_ids", set()).add(str(comanda.id))
 
         except IntegrityError:
             if not commit and cmd.external_pricing is not None:

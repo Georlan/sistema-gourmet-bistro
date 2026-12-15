@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 import { Calendar as CalendarIcon, X } from 'lucide-react';
 import { reportPeriodLabel, reportShortcut } from '../../domain/reportPeriod';
@@ -18,6 +18,14 @@ export const PeriodoCalendarioModal: React.FC<PeriodoCalendarioModalProps> = ({
 }) => {
   const [tempInicio, setTempInicio] = useState(dataInicio);
   const [tempFim, setTempFim] = useState(dataFim);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const shortcuts = [
     { label: 'Hoje', days: 1, offset: 0 },
@@ -41,7 +49,7 @@ export const PeriodoCalendarioModal: React.FC<PeriodoCalendarioModalProps> = ({
 
   return (
     <div
-      className={"fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in"}
+      className={"fixed inset-0 z-50 bg-koma-overlay flex items-center justify-center p-4 animate-fade-in"}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <div role="dialog" aria-modal="true" aria-labelledby="report-period-heading" className={"bg-koma-dialog border border-koma-border rounded-3xl max-w-md w-full p-6 space-y-5 text-left"}>
@@ -109,14 +117,14 @@ export const PeriodoCalendarioModal: React.FC<PeriodoCalendarioModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 py-2.5 bg-koma-raised hover:bg-koma-card border border-koma-border text-koma-secondary rounded-xl text-[10px] font-bold transition-all cursor-pointer"
+              className="flex-1 min-h-11 py-2.5 bg-koma-raised hover:bg-koma-card border border-koma-border text-koma-secondary rounded-xl text-[10px] font-bold transition-all cursor-pointer"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={!tempInicio || !tempFim || tempInicio > tempFim}
-              className="flex-1 py-2.5 bg-[#10b981] hover:bg-[#059669] text-zinc-950 font-extrabold rounded-xl text-[10px] transition-all cursor-pointer shadow-sm uppercase tracking-wider"
+              className="flex-1 min-h-11 py-2.5 koma-btn-success font-extrabold rounded-xl text-[10px] transition-all cursor-pointer shadow-sm uppercase tracking-wider"
             >
               Aplicar Período
             </button>

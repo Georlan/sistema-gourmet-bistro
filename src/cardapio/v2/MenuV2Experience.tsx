@@ -825,9 +825,14 @@ export default function MenuV2Experience({
               </strong>
               <span>
                 {!["schedule", "cash_closed"].includes(activeBrand.availabilitySource || "") && orderingMessage
-                  ? ` ${orderingMessage} `
-                  : " "}
-                O cardápio continua disponível para consulta.
+                  ? ` ${orderingMessage}`
+                  : ""}
+                {activeBrand.availabilitySource !== "schedule" && activeBrand.nextOpeningLabel
+                  ? ` Próxima abertura: ${activeBrand.nextOpeningLabel}.`
+                  : ""}
+                {cartCount > 0
+                  ? " Sua sacola continua salva e você pode consultar os produtos."
+                  : " O cardápio continua disponível para consulta."}
               </span>
             </div>
           </div>
@@ -1020,7 +1025,9 @@ export default function MenuV2Experience({
           >
             <div className="km-section__head" id={activePromotions.length === 0 ? "km-highlights" : undefined}>
               <h2 className="km-section__title">Destaques</h2>
-              <span className="km-section__count">{highlightProducts.length} itens</span>
+              <span className="km-section__count">
+                {`${highlightProducts.length} ${highlightProducts.length === 1 ? "item" : "itens"}`}
+              </span>
             </div>
 
             <div className="km-highlight-grid" role="list">

@@ -454,10 +454,19 @@ class PrintingApplicationService:
             if relationship is not None:
                 loyalty_previous_orders = relationship.pedidos_concluidos
 
-        from ...services.scheduled_orders import scheduled_for_order
-        schedule = scheduled_for_order(
-            db, restaurante_id=intent.restaurant_id, comanda_id=comanda.id,
+        db_info = getattr(db, "info", None)
+        fresh_unscheduled = (
+            db_info.get("_koma_fresh_unscheduled_comanda_ids")
+            if isinstance(db_info, dict)
+            else None
         )
+        if isinstance(fresh_unscheduled, set) and str(comanda.id) in fresh_unscheduled:
+            schedule = None
+        else:
+            from ...services.scheduled_orders import scheduled_for_order
+            schedule = scheduled_for_order(
+                db, restaurante_id=intent.restaurant_id, comanda_id=comanda.id,
+            )
         jobs: list[PrintJob] = []
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime(
             "%Y%m%d%H%M%S%f"
@@ -692,6 +701,13 @@ class PrintingApplicationService:
         source_id: str,
     ) -> tuple[Optional[Lancamento], Comanda, list[Item]]:
         source_id = str(source_id or "").strip()
+        db_info = getattr(db, "info", None)
+        preloaded_map = db_info.get("_koma_created_order_ctx") if isinstance(db_info, dict) else None
+        if isinstance(preloaded_map, dict) and source_id in preloaded_map:
+            pre_launch, pre_check, pre_items = preloaded_map[source_id]
+            if pre_check is not None and int(pre_check.restaurante_id) == int(restaurant_id):
+                return pre_launch, pre_check, list(pre_items)
+
         lancamento: Optional[Lancamento] = None
         comanda: Optional[Comanda] = None
 
@@ -838,8 +854,14 @@ class PrintingApplicationService:
 
     @classmethod
     def _to_print_items(cls, db: Session, restaurant_id: int, items: list[Item]) -> list[PrintItem]:
-        by_item = load_item_modifiers(db, restaurant_id, [str(item.id) for item in items])
-        grouped = uses_grouped_composition(db, restaurant_id)
+        item_ids = [str(item.id) for item in items]
+        db_info = getattr(db, "info", None)
+        empty_mod_ids = db_info.get("_koma_empty_modifier_item_ids") if isinstance(db_info, dict) else None
+        if item_ids and isinstance(empty_mod_ids, set) and all(iid in empty_mod_ids for iid in item_ids):
+            by_item = {}
+        else:
+            by_item = load_item_modifiers(db, restaurant_id, item_ids)
+        grouped = uses_grouped_composition(db, restaurant_id) if by_item else False
         result = []
         for item in items:
             print_item = cls._to_print_item(item)

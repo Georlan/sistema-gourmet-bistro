@@ -130,6 +130,10 @@ export function CashierKitchen({ activeSubTab, activeKitchenItems, handleUpdateI
   };
 
   const markReady = async (items: readonly KdsKitchenItem[]) => {
+    if (deviceOffline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      setErrorNotice('Dispositivo sem internet. Reconecte e atualize a fila antes de confirmar o preparo.');
+      return;
+    }
     const targets = items.filter(item => item.status === 'preparando'
       && !pendingRef.current.has(item.id) && !confirmedIds.has(item.id));
     if (!targets.length) return;
@@ -203,7 +207,7 @@ export function CashierKitchen({ activeSubTab, activeKitchenItems, handleUpdateI
           <KitchenTimer itemTimestamp={ticket.timestamp} status={waiting ? 'preparando' : 'pronto'} now={clock} />
         </div>
         <div className="kds-ticket__underhead">
-          <span className="kds-ticket__progress">{waiting ? `${ticket.preparingCount} pendentes${ticket.readyCount ? ` · ${ticket.readyCount} prontos` : ''}` : `${ticket.readyCount} prontos · Para expedição`}</span>
+          <span className="kds-ticket__progress">{waiting ? `${ticket.preparingCount} ${ticket.preparingCount === 1 ? 'pendente' : 'pendentes'}${ticket.readyCount ? ` · ${ticket.readyCount} ${ticket.readyCount === 1 ? 'pronto' : 'prontos'}` : ''}` : `${ticket.readyCount} ${ticket.readyCount === 1 ? 'pronto' : 'prontos'} · Para expedição`}</span>
           {ticket.identificador && <span className="kds-ticket__identifier">{ticket.identificador}</span>}
           {waiting && ticket.deliveryStatus === 'aceito' && <span className="kds-ticket__accepted">Aceito</span>}
           {waiting && batchTargets.length > 1 && <button type="button" className="kds-ticket__batch-action"
@@ -257,12 +261,18 @@ export function CashierKitchen({ activeSubTab, activeKitchenItems, handleUpdateI
       <button type="button" onClick={() => { setQuery(''); setSearchOpen(false); }} aria-label="Fechar busca"><X size={18}/></button>
     </div>}
     {demandOpen && <section className="kds-workspace__demand" aria-label="Produção total">
-      <div className="kds-workspace__demand-head"><strong>Produção total · {projection.preparingItemCount} pendentes</strong>
+      <div className="kds-workspace__demand-head"><strong>Produção total · {projection.preparingItemCount} {projection.preparingItemCount === 1 ? 'pendente' : 'pendentes'}</strong>
         <button type="button" aria-label="Fechar produção total" onClick={() => setDemandOpen(false)}><X size={18}/></button></div>
       {demand.length ? <div className="kds-workspace__demand-items">{demand.map(line => <div key={line.key} className="kds-workspace__demand-row"><strong>{line.count}× {line.name}</strong>{line.details.length > 0 && <small>{line.details.join(' · ')}</small>}</div>)}</div>
         : <p className="kds-workspace__demand-empty">Nenhum item pendente.</p>}
     </section>}
-    {errorNotice && <div className="kds-workspace__error" role="alert">{errorNotice}<button type="button" onClick={() => setErrorNotice(null)} aria-label="Dispensar aviso"><X size={17}/></button></div>}
+    {errorNotice && <div className="kds-workspace__error" role="alert">
+      <span className="kds-workspace__error-text">{errorNotice}</span>
+      <div className="kds-workspace__error-actions">
+        {onRefreshOrders && <button type="button" className="kds-workspace__error-retry" disabled={refreshing} onClick={() => void refreshQueue()}>{refreshing ? 'Atualizando…' : 'Atualizar fila'}</button>}
+        <button type="button" onClick={() => setErrorNotice(null)} aria-label="Dispensar aviso"><X size={17}/></button>
+      </div>
+    </div>}
     {projection.tickets.length === 0
       ? <div className="kds-workspace__empty"><strong>Fila vazia</strong><p>Sem pedidos aguardando preparo.</p></div>
       : visible.length === 0

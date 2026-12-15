@@ -55,7 +55,7 @@ export function CashierCancelConsumptionDialog({
   return (
     <>
       {cancelConsumptionTarget && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-4">
           <div
             role="dialog"
             aria-modal="true"

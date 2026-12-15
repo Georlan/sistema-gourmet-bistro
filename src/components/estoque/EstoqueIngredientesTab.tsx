@@ -111,9 +111,9 @@ export function EstoqueIngredientesTab({
                 <strong className={clsx('hidden font-mono text-xs lg:block', low ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300')}>{current.toFixed(2)} <span className="text-[9px] text-koma-muted">{insumo.unidade_medida}</span></strong>
                 <span className="hidden font-mono text-[10px] text-koma-secondary lg:block">{minimum.toFixed(2)} {insumo.unidade_medida}</span>
                 <span className="hidden font-mono text-[10px] text-koma-secondary lg:block">{currency.format(Number(insumo.preco_medio_custo || 0))}</span>
-                <div className="flex items-center justify-end gap-0.5">
-                  <button type="button" onClick={() => onAdjust(insumo)} className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-[9px] font-bold text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground"><SlidersHorizontal size={13} /> Ajustar</button>
-                  <button type="button" onClick={() => onEdit(insumo)} className="rounded-lg p-2 text-koma-muted hover:bg-koma-raised hover:text-koma-foreground" aria-label={`Editar ${insumo.nome}`} title="Editar ingrediente"><Edit3 size={13} /></button>
+                <div className="flex items-center justify-end gap-1">
+                  <button type="button" onClick={() => onAdjust(insumo)} className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2.5 text-[10px] font-bold text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground"><SlidersHorizontal size={13} /> Ajustar</button>
+                  <button type="button" onClick={() => onEdit(insumo)} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 text-koma-muted hover:bg-koma-raised hover:text-koma-foreground" aria-label={`Editar ${insumo.nome}`} title="Editar ingrediente"><Edit3 size={14} /></button>
                 </div>
               </article>
             );

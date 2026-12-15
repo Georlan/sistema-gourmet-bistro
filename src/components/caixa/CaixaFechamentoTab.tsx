@@ -102,7 +102,7 @@ const CountField: React.FC<CountFieldProps> = ({
           onValueChange={onChange}
           allowNegative={allowNegative}
           selectOnFocus
-          className="min-w-0 flex-1 bg-transparent px-2 py-3 text-lg font-semibold tabular-nums text-koma-foreground outline-none placeholder:text-zinc-700"
+          className="min-w-0 flex-1 bg-transparent px-2 py-3 text-lg font-semibold tabular-nums text-koma-foreground outline-none placeholder:text-koma-muted"
         />
       </label>
       <div className="mt-2 flex min-w-0 items-center justify-between gap-3 text-xs">
@@ -209,6 +209,10 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
   const handlePreSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     setErrorMsg(null);
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setErrorMsg('Sem conexão com a internet. Reconecte antes de fechar o caixa.');
+      return;
+    }
     if (hasMissingDeclarations) {
       setErrorMsg('Confira os três meios de pagamento antes de continuar.');
       return;
@@ -225,6 +229,12 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
   };
 
   const handleExecuteFechamento = async () => {
+    if (isSubmitting) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setErrorMsg('Sem conexão com a internet. Reconecte antes de confirmar o fechamento.');
+      setShowConfirmModal(false);
+      return;
+    }
     try {
       setIsSubmitting(true);
       setErrorMsg(null);
@@ -467,7 +477,7 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
               value={declaradoDinheiro}
               expected={expectedCash}
               required
-              hideExpected={closingMode === 'cega' || declaradoDinheiro === ''}
+              hideExpected={closingMode === 'cega'}
               onChange={setDeclaradoDinheiro}
             />
             <CountField
@@ -510,7 +520,7 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
               value={observacao}
               onChange={(event) => setObservacao(event.target.value)}
               required={isDivergent}
-              className={clsx('mt-2 w-full resize-none rounded-xl border bg-koma-panel px-3 py-3 text-sm text-koma-foreground outline-none placeholder:text-zinc-700 focus:border-[#2a9f7d]', isDivergent && !observacao.trim() ? 'border-rose-300 dark:border-rose-900/50' : 'border-koma-border')}
+              className={clsx('mt-2 w-full resize-none rounded-xl border bg-koma-panel px-3 py-3 text-sm text-koma-foreground outline-none placeholder:text-koma-muted focus:border-[#2a9f7d]', isDivergent && !observacao.trim() ? 'border-rose-300 dark:border-rose-900/50' : 'border-koma-border')}
             />
           </label>
 
@@ -533,7 +543,7 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
                 <span className="mt-1 block text-xs text-koma-muted">A comparação com o sistema só aparece depois de fechar.</span>
               </div>
             )}
-            <button type="submit" disabled={hasBlockingPending || hasMissingDeclarations || isSubmitting} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-600 px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-emerald-500 disabled:cursor-not-allowed disabled:border-koma-border-subtle disabled:bg-koma-raised disabled:text-zinc-600">
+            <button type="submit" disabled={hasBlockingPending || hasMissingDeclarations || isSubmitting} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--koma-action-bg)] px-5 py-3 text-sm font-bold text-[var(--koma-action-text)] transition-colors hover:bg-[var(--koma-action-hover)] disabled:cursor-not-allowed disabled:border disabled:border-koma-border-subtle disabled:bg-koma-raised disabled:text-koma-muted cursor-pointer">
               <Lock size={15} /> Revisar fechamento <ArrowRight size={15} />
             </button>
           </div>
@@ -606,7 +616,7 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
       </aside>
 
       {showConfirmModal && (
-        <div onClick={(event) => { if (event.target === event.currentTarget && !isSubmitting) setShowConfirmModal(false); }} className="fixed inset-0 z-50 flex cursor-pointer items-center justify-center overflow-y-auto bg-black/80 p-4 backdrop-blur-sm">
+        <div onClick={(event) => { if (event.target === event.currentTarget && !isSubmitting) setShowConfirmModal(false); }} className="fixed inset-0 z-50 flex cursor-pointer items-center justify-center overflow-y-auto bg-black/80 p-4">
           <div role="dialog" aria-modal="true" aria-labelledby="confirm-closing-title" className="my-8 w-full max-w-md cursor-default rounded-3xl border border-koma-border-subtle bg-koma-panel p-5 shadow-2xl">
             <div className="flex items-start gap-3 border-b border-koma-border pb-4">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-emerald-300 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300"><Lock size={18} /></span>
@@ -650,8 +660,8 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
             )}
 
             <div className="mt-4 flex gap-2">
-              <button type="button" onClick={() => setShowConfirmModal(false)} disabled={isSubmitting} className="flex-1 rounded-xl border border-koma-border-subtle bg-koma-panel px-3 py-3 text-sm font-bold text-koma-secondary hover:text-koma-foreground disabled:opacity-50">Voltar</button>
-              <button type="button" onClick={handleExecuteFechamento} disabled={isSubmitting} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-600 px-3 py-3 text-sm font-bold text-white hover:bg-emerald-500 disabled:opacity-50">
+              <button type="button" onClick={() => setShowConfirmModal(false)} disabled={isSubmitting} className="min-h-11 flex-1 rounded-xl border border-koma-border-subtle bg-koma-panel px-3 py-3 text-sm font-bold text-koma-secondary hover:text-koma-foreground disabled:opacity-50 cursor-pointer">Voltar</button>
+              <button type="button" onClick={handleExecuteFechamento} disabled={isSubmitting} className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--koma-action-bg)] px-3 py-3 text-sm font-bold text-[var(--koma-action-text)] hover:bg-[var(--koma-action-hover)] disabled:opacity-50 cursor-pointer">
                 <Check size={15} /> {isSubmitting ? 'Fechando...' : 'Fechar caixa'}
               </button>
             </div>

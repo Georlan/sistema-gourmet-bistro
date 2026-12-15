@@ -76,7 +76,6 @@ def supported_explicit_endpoint_paper_width(endpoint: Mapping[str, Any]) -> Opti
 def _configured_print_route(db: Session, restaurant_id: int, destination: Optional[str]) -> Optional[Mapping]:
     if not destination:
         return None
-    query = db.query(Restaurante.print_destination_routing).filter(Restaurante.id == restaurant_id)
 
     def route_in(routing):
         if isinstance(routing, Mapping) and isinstance(routes := routing.get("routes"), Mapping):
@@ -84,6 +83,14 @@ def _configured_print_route(db: Session, restaurant_id: int, destination: Option
             return pair if isinstance(pair, Mapping) else None
         return None
 
+    db_info = getattr(db, "info", None)
+    cached_rests = db_info.get("_koma_restaurant_snapshot_by_rid") if isinstance(db_info, dict) else None
+    cached_rest = cached_rests.get(restaurant_id) if isinstance(cached_rests, dict) else None
+    if isinstance(cached_rest, dict) and "print_destination_routing" in cached_rest:
+        if not route_in(cached_rest["print_destination_routing"]):
+            return None
+
+    query = db.query(Restaurante.print_destination_routing).filter(Restaurante.id == restaurant_id)
     if route_in(query.scalar()):
         # Keep an explicit wide layout and its destination together until
         # the PrintJob commit. Default legacy rendering does not take a lock.

@@ -465,11 +465,21 @@
   align-items: center;
   justify-content: space-between;
   gap: .7rem;
-  padding: .3rem .3rem .3rem .75rem;
+  padding: .35rem .35rem .35rem .75rem;
   border: 1px solid var(--kds-error);
   border-radius: .6rem;
   color: var(--kds-error);
   font-size: .82rem;
+}
+.kds-workspace__error-text { flex: 1 1 auto; min-width: 0; font: 600 .84rem/1.35 var(--koma-font-body); }
+.kds-workspace__error-actions { display: flex; align-items: center; gap: .25rem; flex: 0 0 auto; }
+.kds-workspace__error .kds-workspace__error-retry {
+  width: auto;
+  min-height: 44px;
+  padding: 0 .75rem;
+  border: 1px solid var(--kds-error);
+  border-radius: .5rem;
+  font: 700 .78rem/1 var(--koma-font-body);
 }
 /* KDS focus: optional operational mode, never hides the exit control. */
 .cashier-shell:has(.kds-workspace[data-focus="true"]) { height: 100svh !important; overflow: hidden !important; }

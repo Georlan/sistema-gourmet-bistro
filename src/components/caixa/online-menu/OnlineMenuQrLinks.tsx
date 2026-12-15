@@ -1,9 +1,10 @@
-import { CheckCircle2, Copy, Download, ExternalLink, Link2, QrCode, Share2 } from 'lucide-react';
+import { CheckCircle2, Copy, Download, ExternalLink, Link2, MessageCircle, QrCode, Share2 } from 'lucide-react';
 import React, { useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 
 interface Props {
   publicMenuUrl: string | null;
+  restaurantName?: string | null;
 }
 
 function absolutePublicUrl(publicMenuUrl: string | null): string | null {
@@ -15,32 +16,85 @@ function absolutePublicUrl(publicMenuUrl: string | null): string | null {
   }
 }
 
-export function OnlineMenuQrLinks({ publicMenuUrl }: Props) {
+export function buildMenuShareMessage(publicUrl: string, restaurantName?: string | null): string {
+  const cleanName = restaurantName?.trim();
+  const intro = cleanName
+    ? `Confira o cardápio digital de ${cleanName} e faça seu pedido sem fila:`
+    : 'Confira nosso cardápio digital e faça seu pedido sem fila:';
+  return `${intro} ${publicUrl}`;
+}
+
+export function OnlineMenuQrLinks({ publicMenuUrl, restaurantName }: Props) {
   const qrRef = useRef<HTMLDivElement>(null);
-  const [copied, setCopied] = useState(false);
+  const [copiedTarget, setCopiedTarget] = useState<'link' | 'message' | null>(null);
+  const [shareFeedback, setShareFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const publicUrl = useMemo(() => absolutePublicUrl(publicMenuUrl), [publicMenuUrl]);
+  const shareMessage = useMemo(
+    () => (publicUrl ? buildMenuShareMessage(publicUrl, restaurantName) : ''),
+    [publicUrl, restaurantName],
+  );
+  const whatsappShareUrl = useMemo(
+    () => (shareMessage ? `https://wa.me/?text=${encodeURIComponent(shareMessage)}` : ''),
+    [shareMessage],
+  );
+
+  const copyText = async (text: string, target: 'link' | 'message', successText: string) => {
+    setShareFeedback(null);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const helper = document.createElement('textarea');
+        helper.value = text;
+        helper.setAttribute('readonly', 'true');
+        helper.style.position = 'fixed';
+        helper.style.opacity = '0';
+        document.body.appendChild(helper);
+        helper.select();
+        const ok = document.execCommand('copy');
+        helper.remove();
+        if (!ok) throw new Error('copy_failed');
+      }
+      setCopiedTarget(target);
+      setShareFeedback({ kind: 'success', text: successText });
+      window.setTimeout(() => setCopiedTarget((current) => (current === target ? null : current)), 2000);
+    } catch {
+      setShareFeedback({
+        kind: 'error',
+        text: 'Não foi possível copiar automaticamente. Selecione a URL acima e copie manualmente.',
+      });
+    }
+  };
 
   const copyLink = async () => {
     if (!publicUrl) return;
-    await navigator.clipboard.writeText(publicUrl);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
+    await copyText(publicUrl, 'link', 'Link copiado para a área de transferência.');
+  };
+
+  const copyInviteMessage = async () => {
+    if (!shareMessage) return;
+    await copyText(shareMessage, 'message', 'Mensagem com link copiada para colar no WhatsApp ou Instagram.');
   };
 
   const shareLink = async () => {
     if (!publicUrl) return;
+    setShareFeedback(null);
     if (navigator.share) {
-      await navigator.share({
-        title: 'Cardápio Kôma',
-        text: 'Acesse nosso cardápio online:',
-        url: publicUrl,
-      });
-      return;
+      try {
+        await navigator.share({
+          title: restaurantName?.trim() ? `Cardápio ${restaurantName.trim()}` : 'Cardápio Kôma',
+          text: 'Acesse nosso cardápio online:',
+          url: publicUrl,
+        });
+        return;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') return;
+      }
     }
     await copyLink();
   };
 
-  const downloadQr = () => {
+  const downloadQrSvg = () => {
     const svg = qrRef.current?.querySelector('svg');
     if (!svg || !publicUrl) return;
     const serialized = new XMLSerializer().serializeToString(svg);
@@ -55,6 +109,52 @@ export function OnlineMenuQrLinks({ publicMenuUrl }: Props) {
     URL.revokeObjectURL(href);
   };
 
+  const downloadQrPng = () => {
+    const svg = qrRef.current?.querySelector('svg');
+    if (!svg || !publicUrl) return;
+    setShareFeedback(null);
+    const serialized = new XMLSerializer().serializeToString(svg);
+    const svgBlob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' });
+    const svgUrl = URL.createObjectURL(svgBlob);
+    const img = new Image();
+    img.onload = () => {
+      const size = 768;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        URL.revokeObjectURL(svgUrl);
+        downloadQrSvg();
+        return;
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, size, size);
+      ctx.drawImage(img, 0, 0, size, size);
+      URL.revokeObjectURL(svgUrl);
+      canvas.toBlob((pngBlob) => {
+        if (!pngBlob) {
+          setShareFeedback({ kind: 'error', text: 'Falha ao gerar PNG. Tente baixar em SVG.' });
+          return;
+        }
+        const pngUrl = URL.createObjectURL(pngBlob);
+        const anchor = document.createElement('a');
+        anchor.href = pngUrl;
+        anchor.download = 'koma-cardapio-qr.png';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        URL.revokeObjectURL(pngUrl);
+        setShareFeedback({ kind: 'success', text: 'QR Code salvo em PNG para celular, WhatsApp e impressão.' });
+      }, 'image/png');
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(svgUrl);
+      setShareFeedback({ kind: 'error', text: 'Não foi possível gerar o PNG neste navegador. Use Baixar QR em SVG.' });
+    };
+    img.src = svgUrl;
+  };
+
   return (
     <div className="space-y-4 animate-fade-in">
       <header className="rounded-2xl border border-koma-border bg-koma-panel px-4 py-4 sm:px-5">
@@ -66,7 +166,7 @@ export function OnlineMenuQrLinks({ publicMenuUrl }: Props) {
             Link e QR Code
           </h2>
           <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
-            Use o mesmo endereço do cardápio em todos os canais.
+            Divulgue um único endereço oficial para mesa, balcão, WhatsApp e Instagram. Todo pedido chega direto no PDV, com 0% de comissão KÔMA.
           </p>
         </div>
       </header>
@@ -85,7 +185,7 @@ export function OnlineMenuQrLinks({ publicMenuUrl }: Props) {
       ) : (
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
           <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5">
-            <div className="mb-5 flex items-start gap-3">
+            <div className="mb-4 flex items-start gap-3">
               <div
                 className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border"
                 style={{
@@ -104,7 +204,7 @@ export function OnlineMenuQrLinks({ publicMenuUrl }: Props) {
                   Link oficial do cardápio
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-koma-muted">
-                  Não existe link paralelo por campanha ou QR. Todos apontam para o mesmo restaurante e o mesmo cardápio público.
+                  Todos os canais apontam para o mesmo cardápio público do restaurante, sem precisar atualizar links separados.
                 </p>
               </div>
             </div>
@@ -130,8 +230,8 @@ export function OnlineMenuQrLinks({ publicMenuUrl }: Props) {
                   color: 'var(--koma-action-text)',
                 }}
               >
-                {copied ? <CheckCircle2 size={14} /> : <Copy size={14} />}
-                <span>{copied ? 'Copiado' : 'Copiar link'}</span>
+                {copiedTarget === 'link' ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                <span>{copiedTarget === 'link' ? 'Copiado' : 'Copiar link'}</span>
               </button>
               <button
                 type="button"
@@ -152,11 +252,73 @@ export function OnlineMenuQrLinks({ publicMenuUrl }: Props) {
               </a>
             </div>
 
-            <div className="mt-5 hidden rounded-xl border border-koma-border bg-koma-card p-4 text-xs leading-relaxed text-koma-muted lg:block">
-              <strong className="block font-semibold text-koma-foreground">Onde usar</strong>
-              <span className="mt-1 block">
-                Bio do Instagram, Google Meu Negócio, mensagem automática, materiais impressos e qualquer canal que precise abrir a vitrine pública.
-              </span>
+            <div className="mt-4 rounded-xl border border-koma-border bg-koma-card p-3.5">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <strong className="block text-xs font-semibold text-koma-foreground">
+                    Convite pronto para enviar aos clientes
+                  </strong>
+                  <p className="mt-1 text-xs leading-relaxed text-koma-muted">
+                    {shareMessage}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <a
+                  href={whatsappShareUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-panel"
+                >
+                  <MessageCircle size={14} aria-hidden="true" />
+                  <span>Enviar no WhatsApp</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void copyInviteMessage()}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-panel"
+                >
+                  {copiedTarget === 'message' ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+                  <span>{copiedTarget === 'message' ? 'Convite copiado' : 'Copiar convite'}</span>
+                </button>
+              </div>
+            </div>
+
+            {shareFeedback && (
+              <p
+                role={shareFeedback.kind === 'error' ? 'alert' : 'status'}
+                className="mt-3 rounded-xl border px-3 py-2.5 text-xs font-semibold"
+                style={
+                  shareFeedback.kind === 'error'
+                    ? {
+                        background: 'var(--koma-danger-bg)',
+                        borderColor: 'var(--koma-danger-border)',
+                        color: 'var(--koma-danger-text)',
+                      }
+                    : {
+                        background: 'var(--koma-success-bg)',
+                        borderColor: 'var(--koma-success-border)',
+                        color: 'var(--koma-success-text)',
+                      }
+                }
+              >
+                {shareFeedback.text}
+              </p>
+            )}
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-koma-border bg-koma-card p-3.5 text-xs leading-relaxed text-koma-muted">
+                <strong className="block font-semibold text-koma-foreground">Onde usar</strong>
+                <span className="mt-1 block">
+                  Bio do Instagram, Google Meu Negócio, resposta automática no WhatsApp, balcão, mesas e embalagens.
+                </span>
+              </div>
+              <div className="rounded-xl border border-koma-border bg-koma-card p-3.5 text-xs leading-relaxed text-koma-muted">
+                <strong className="block font-semibold text-koma-foreground">Antes de divulgar</strong>
+                <span className="mt-1 block">
+                  Confira se há ao menos 1 produto ativo e se o caixa está aberto para receber novos pedidos online.
+                </span>
+              </div>
             </div>
           </section>
 
@@ -200,16 +362,30 @@ export function OnlineMenuQrLinks({ publicMenuUrl }: Props) {
               />
             </div>
 
-            <button
-              type="button"
-              onClick={downloadQr}
-              className="mt-4 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-4 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card"
-            >
-              <Download size={14} aria-hidden="true" />
-              <span>Baixar QR em SVG</span>
-            </button>
+            <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
+              <button
+                type="button"
+                onClick={downloadQrPng}
+                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition"
+                style={{
+                  background: 'var(--koma-action-bg)',
+                  color: 'var(--koma-action-text)',
+                }}
+              >
+                <Download size={14} aria-hidden="true" />
+                <span>Baixar QR em PNG</span>
+              </button>
+              <button
+                type="button"
+                onClick={downloadQrSvg}
+                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-4 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card"
+              >
+                <Download size={14} aria-hidden="true" />
+                <span>Baixar QR em SVG</span>
+              </button>
+            </div>
             <p className="mt-2 text-center text-xs leading-relaxed text-koma-muted">
-              SVG mantém nitidez para balcão, mesa, embalagem e material gráfico.
+              Use PNG para celular, WhatsApp e redes sociais; SVG para gráfica e artes vetoriais.
             </p>
           </section>
         </div>

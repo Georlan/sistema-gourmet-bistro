@@ -1,3 +1,4 @@
+import { useCashierSalesRestriction } from './caixa/settings/useCashierSalesRestriction';
 import { operatorBrowserSessionEnabled, operatorBrowserSessionForget } from '../utils/operatorBrowserSession';
 import './caixa/orders/fulfillmentBoard.css';
 import { useCashierNotice } from './caixa/navigation/useCashierNotice';
@@ -231,6 +232,8 @@ export function CaixaPanel({
     setShowAbrirModal,
     caixaMovimentacoes,
     isCaixaMovimentacoesLoading,
+    movimentacoesError,
+    isOpeningShift,
     fechamentoResult,
     showSangriaModal,
     setShowSangriaModal,
@@ -278,8 +281,16 @@ export function CaixaPanel({
     setMobileOrdersStage,
     handleTabChange,
     isSidebarTabActive,
-    handleSidebarNavigation,
+    handleSidebarNavigation: navigateCashier,
   } = useCashierNavigation({ hasOnlineMenu, planId: currentPlanId, entitlements: planEntitlements, showToast });
+  const isOperationalShiftBlocked = activeTab === 'operacao' && cashShiftUiState !== 'open' && ['pedidos', 'balcao', 'mesas', 'kds', 'preparo', 'cozinha', 'retiradas'].includes(activeSubTab);
+
+  const billingIdentity = `${restId}:${authHeaders.Authorization ?? ''}`;
+  const { paymentBlock, onSalesRestriction } = useCashierSalesRestriction(billingIdentity);
+  const handleSidebarNavigation = (id: string, closeMobile = false) => {
+    if (paymentBlock && id === 'vendas_novo_pedido') return;
+    navigateCashier(id, closeMobile);
+  };
 
   const cashierContentRef = useRef<HTMLDivElement>(null);
   const billingToolbarRef = useRef<HTMLDivElement>(null);
@@ -752,6 +763,7 @@ export function CaixaPanel({
           <FeatureErrorBoundary label="Menu principal">
             <React.Suspense fallback={null}>
               <CashierMobileSidebar
+                newSalesBlocked={Boolean(paymentBlock)}
                 isMobileSidebarOpen={isMobileSidebarOpen}
                 setIsMobileSidebarOpen={setIsMobileSidebarOpen}
                 setIsOperatorDrawerOpen={setIsOperatorDrawerOpen}
@@ -774,6 +786,7 @@ export function CaixaPanel({
         )}
 
         <CashierDesktopSidebar
+          newSalesBlocked={Boolean(paymentBlock)}
           setIsOperatorDrawerOpen={setIsOperatorDrawerOpen}
           turno={turno}
           turnoLoadState={turnoLoadState}
@@ -877,7 +890,9 @@ export function CaixaPanel({
           <FeatureErrorBoundary label="Aviso de cobrança">
             <React.Suspense fallback={null}>
               <KomaBillingNotice
+                key={billingIdentity}
                 desktopSlotRef={billingToolbarRef}
+                onSalesRestriction={onSalesRestriction}
                 apiBaseUrl={apiBaseUrl}
                 authHeaders={authHeaders}
                 onOpenBilling={(_consolidated, focusContent) => {
@@ -893,7 +908,27 @@ export function CaixaPanel({
             <CashierQaMenuActions apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} showToast={showToast} />
           )}
 
+          {paymentBlock && (
+            <section data-testid="koma-sales-restriction" className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-rose-500/40 bg-rose-500/10 px-4 py-2 sm:px-6">
+              <div className="min-w-0" role="status">
+                <div className="flex items-center gap-2 text-sm font-bold text-koma-foreground">
+                  <Lock size={15} className="shrink-0 text-rose-600 dark:text-rose-300" aria-hidden="true" />
+                  <span>Novas vendas bloqueadas por falta de pagamento</span>
+                </div>
+                <p className="mt-0.5 text-xs text-koma-secondary">Pedidos em andamento, recebimentos e fechamento de caixa continuam disponíveis.{!paymentBlock.canManageBilling && ' Procure o administrador do restaurante.'}</p>
+              </div>
+              {paymentBlock.canManageBilling && (
+                <button type="button" className="min-h-11 rounded-lg border border-rose-500/40 bg-koma-panel px-3 text-xs font-bold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]" onClick={() => {
+                  setActiveTab('assinatura_pix');
+                  setActiveSubTab('meu_plano');
+                  cashierContentRef.current?.focus({ preventScroll: true });
+                }}>Ver Meu Plano</button>
+              )}
+            </section>
+          )}
+
           <CashierSubNavigation
+            newSalesBlocked={Boolean(paymentBlock)}
             activeTab={activeTab}
             activeSubTab={activeSubTab}
             planId={currentPlanId}
@@ -905,33 +940,49 @@ export function CaixaPanel({
           />
 
           <div ref={cashierContentRef} tabIndex={-1} className={"cashier-content min-w-0 min-h-0 flex-1 p-5 pb-20 lg:pb-5 relative"}>
-            {activeTab === 'operacao' && cashShiftUiState !== 'open' && ['pedidos', 'balcao', 'mesas', 'kds'].includes(activeSubTab) && (
-              <div data-testid="cashier-shift-blocker" className={"cashier-shift-blocker absolute inset-0 bg-black/90 backdrop-blur-xs z-50 flex flex-col items-center justify-center text-center p-6 space-y-4"}>
-                <div className={clsx('p-4 bg-koma-panel rounded-full border', cashShiftUiState === 'closed' ? 'border-amber-500/20 text-amber-500' : 'border-koma-border text-koma-muted')}>
+            {isOperationalShiftBlocked && (
+              <div data-testid="cashier-shift-blocker" className={"cashier-shift-blocker absolute inset-0 bg-koma-page z-50 flex flex-col items-center justify-center text-center p-6 space-y-4"}>
+                <div className={clsx('p-4 bg-koma-panel rounded-full border', cashShiftUiState === 'closed' ? 'border-koma-warning-border text-koma-warning-text' : 'border-koma-border text-koma-muted')}>
                   {cashShiftUiState === 'loading' ? <Loader2 size={32} className="animate-spin" /> : <Lock size={32} />}
                 </div>
-                <h3 className={"text-base font-bold text-white"}>
-                  {cashShiftUiState === 'closed'
-                    ? 'Turno de caixa fechado'
-                    : cashShiftUiState === 'error'
-                      ? 'Não foi possível confirmar o turno'
-                      : 'Sincronizando turno de caixa'}
-                </h3>
+                <div className="space-y-1 max-w-sm">
+                  <h3 className={"text-base font-bold text-koma-foreground"}>
+                    {cashShiftUiState === 'closed'
+                      ? 'Turno de caixa fechado'
+                      : cashShiftUiState === 'error'
+                        ? 'Não foi possível confirmar o turno'
+                        : 'Sincronizando turno de caixa'}
+                  </h3>
+                  <p className="text-xs text-koma-muted leading-relaxed">
+                    {cashShiftUiState === 'closed'
+                      ? 'Abra o turno para registrar pedidos, operar o salão e confirmar preparos.'
+                      : cashShiftUiState === 'error'
+                        ? 'Confira a conexão antes de registrar vendas ou alterar pedidos.'
+                        : 'Confirmando o estado real do caixa antes de liberar a operação.'}
+                  </p>
+                </div>
                 {cashShiftUiState === 'closed' && (
-                  <button type="button" onClick={() => setShowAbrirModal(true)} className="min-h-11 rounded-xl bg-[var(--koma-action-bg)] px-5 py-2.5 text-sm font-bold text-[var(--koma-action-text)] hover:bg-[var(--koma-action-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]">
+                  <button type="button" onClick={() => setShowAbrirModal(true)} className="min-h-11 rounded-xl bg-[var(--koma-action-bg)] px-5 py-2.5 text-sm font-bold text-[var(--koma-action-text)] hover:bg-[var(--koma-action-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] cursor-pointer">
                     Abrir caixa
                   </button>
                 )}
                 {cashShiftUiState === 'error' && (
-                  <button type="button" onClick={() => void fetchTurno()} className="min-h-11 rounded-xl border border-koma-border bg-koma-raised px-5 py-2.5 text-sm font-bold text-koma-foreground hover:bg-koma-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]">
+                  <button type="button" onClick={() => { void fetchTurno(); void fetchTurnoResumo(); }} className="min-h-11 rounded-xl border border-koma-border bg-koma-raised px-5 py-2.5 text-sm font-bold text-koma-foreground hover:bg-koma-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] cursor-pointer">
                     Tentar novamente
                   </button>
                 )}
               </div>
             )}
 
+            <div className="contents" inert={isOperationalShiftBlocked}>
             {activeTab === 'operacao' && activeSubTab === 'pedidos' && (
               <>
+                {fetchError && (
+                  <div role="alert" className="orders-digital-sync">
+                    <p>Não foi possível atualizar mesas e pedidos ({fetchError}).</p>
+                    {onRefreshOrders && <button type="button" onClick={() => void onRefreshOrders()}>Tentar novamente</button>}
+                  </div>
+                )}
                 {deliveryOrdersLoadState === 'loading' && (
                   <div role="status" data-testid={hasDeliverySnapshot ? undefined : 'cashier-orders-loading'} className="orders-digital-sync">
                     {hasDeliverySnapshot ? 'Atualizando pedidos digitais…' : 'Carregando pedidos…'}
@@ -1017,7 +1068,12 @@ export function CaixaPanel({
               </>
             )}
 
-            <DeferredCashierSection active={activeTab === 'operacao' && activeSubTab === 'balcao'} label="Novo pedido" load={loadCashierPdvView} sectionProps={{ activeSubTab, catalogReady, isLoading, pdvTableOptions, pdv }} />
+            <div className="contents" inert={Boolean(paymentBlock)}>
+              <DeferredCashierSection active={activeTab === 'operacao' && activeSubTab === 'balcao'} label="Novo pedido" load={loadCashierPdvView} sectionProps={{ activeSubTab, catalogReady, isLoading, pdvTableOptions, pdv, newSalesBlocked: Boolean(paymentBlock) }} />
+            </div>
+            {paymentBlock && activeTab === 'operacao' && activeSubTab === 'balcao' && (
+              <div className="pointer-events-none absolute inset-0 z-40 bg-koma-canvas/80" aria-hidden="true" />
+            )}
 
             {activeTab === 'operacao' && activeSubTab === 'mesas' && (
               <FeatureErrorBoundary label="Salão">
@@ -1031,18 +1087,17 @@ export function CaixaPanel({
                     search={tableSearch}
                     onSearchChange={setTableSearch}
                     fetchError={fetchError}
+                    onRetry={() => {
+                      if (typeof document !== 'undefined' && fetchError?.toLowerCase().includes('mesa')) {
+                        document.dispatchEvent(new Event('visibilitychange'));
+                      }
+                      return onRefreshOrders?.();
+                    }}
                     actions={{ inspectTable: handleInspectSalonTable, openTableOrder: handleOpenSalonTableOrder }}
                   />
                 </React.Suspense>
               </FeatureErrorBoundary>
             )}
-
-            <DeferredCashierSection
-              active={hasAdvancedReports && (activeTab === 'relatorios' || activeTab === 'dashboard' || activeSubTab === 'desempenho')}
-              label="Relatórios"
-              load={loadCashierReports}
-              sectionProps={{ apiBaseUrl, authHeaders, activeTab, activeSubTab, setActiveSubTab, showToast, deliveryOrders, activeKitchenItems, apiCategorias }}
-            />
 
             <DeferredCashierSection
               active={activeTab === 'operacao' && (activeSubTab === 'kds' || activeSubTab === 'preparo' || activeSubTab === 'cozinha')}
@@ -1079,6 +1134,14 @@ export function CaixaPanel({
                 />
               </React.Suspense>
             )}
+            </div>
+
+            <DeferredCashierSection
+              active={hasAdvancedReports && (activeTab === 'relatorios' || activeTab === 'dashboard' || activeSubTab === 'desempenho')}
+              label="Relatórios"
+              load={loadCashierReports}
+              sectionProps={{ apiBaseUrl, authHeaders, activeTab, activeSubTab, setActiveSubTab, showToast, deliveryOrders, activeKitchenItems, apiCategorias }}
+            />
 
             <DeferredCashierSection active={activeTab === 'permissoes_cargos'} label="Equipe" load={loadCashierTeam} sectionProps={{ apiBaseUrl, authHeaders, activeTab, activeSubTab, setActiveSubTab, showToast }} />
 
@@ -1211,7 +1274,9 @@ export function CaixaPanel({
                 sectionProps={{
                   onRefundSuccess: async () => { await Promise.allSettled([onRefreshTurnoResumo(), onRefreshOrders()]); },
                   turnoResumo,
-                  isLoading: !isTurnoResumoReady || isTurnoResumoLoading,
+                  isLoading: Boolean(isTurnoResumoLoading),
+                  hasError: !isTurnoResumoLoading && !turnoResumo && turnoLoadState !== 'loading',
+                  onRetry: () => { void fetchTurno(); void fetchTurnoResumo(); void fetchCaixaMovimentacoes(); },
                   pendingPaymentsCount: pagamentosPendentes.length,
                   pendingPaymentsTotal,
                   onNavigateToFechamento: () => setActiveSubTab('fechamento'),
@@ -1239,6 +1304,8 @@ export function CaixaPanel({
                 movimentacoes: caixaMovimentacoes,
                 turnoResumo,
                 isLoading: isCaixaMovimentacoesLoading,
+                hasError: Boolean(movimentacoesError),
+                onRetry: fetchCaixaMovimentacoes,
               }}
             />
 
@@ -1265,10 +1332,25 @@ export function CaixaPanel({
                     ]}
                   />
                   {!isTurnoResumoReady && (
-                    <div className="rounded-2xl border border-koma-border bg-koma-panel p-8 text-center text-koma-muted">
-                      <Loader2 size={22} className="mx-auto mb-3 animate-spin" />
-                      <p className="text-xs font-bold">Sincronizando turno antes do fechamento...</p>
-                    </div>
+                    !isTurnoResumoLoading && turnoLoadState !== 'loading' ? (
+                      <div role="alert" className="rounded-2xl border border-koma-danger-border bg-koma-panel p-8 text-center text-koma-foreground space-y-3">
+                        <Lock size={22} className="mx-auto text-koma-danger-text" aria-hidden="true" />
+                        <p className="text-sm font-bold">Não foi possível confirmar o turno para fechamento</p>
+                        <p className="text-xs text-koma-muted">Confira a conexão e tente novamente antes de encerrar o caixa.</p>
+                        <button
+                          type="button"
+                          onClick={() => { void fetchTurno(); void fetchTurnoResumo(); }}
+                          className="inline-flex min-h-11 items-center rounded-xl border border-koma-border bg-koma-raised px-4 py-2 text-xs font-bold text-koma-foreground hover:bg-koma-card cursor-pointer"
+                        >
+                          Tentar novamente
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="rounded-2xl border border-koma-border bg-koma-panel p-8 text-center text-koma-muted">
+                        <Loader2 size={22} className="mx-auto mb-3 animate-spin" />
+                        <p className="text-xs font-bold">Sincronizando turno antes do fechamento...</p>
+                      </div>
+                    )
                   )}
                 </>
               )}
@@ -1354,6 +1436,7 @@ export function CaixaPanel({
               handleAbrirCaixa={handleAbrirCaixa}
               saldoInicial={saldoInicial}
               setSaldoInicial={setSaldoInicial}
+              isOpeningShift={isOpeningShift}
               errorMsg={errorMsg}
             />
           </React.Suspense>
@@ -1529,6 +1612,7 @@ export function CaixaPanel({
         />
 
         <CashierMobileBottomBar
+          newSalesBlocked={Boolean(paymentBlock)}
           activeTab={activeTab}
           activeSubTab={activeSubTab}
           dedicatedKds={hasDedicatedKds}

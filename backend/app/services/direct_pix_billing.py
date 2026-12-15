@@ -160,11 +160,25 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
             Restaurante.billing_mode,
             SaaSSubscription.delinquency_block_enabled,
             SaaSSubscription.delinquency_block_after_at,
+            Restaurante.plano,
+            Restaurante.nome,
+            Restaurante.print_destination_routing,
         )
         .join(Restaurante, Restaurante.id == SaaSSubscription.restaurante_id)
         .filter(SaaSSubscription.restaurante_id == restaurant_id)
         .one_or_none()
     )
+    db_info = getattr(db, "info", None)
+    if isinstance(db_info, dict):
+        db_info.setdefault("_koma_sub_exists_by_rid", {})[restaurant_id] = (
+            sub_grace_info is not None
+        )
+        if sub_grace_info is not None:
+            db_info.setdefault("_koma_restaurant_snapshot_by_rid", {})[restaurant_id] = {
+                "plano": sub_grace_info[6],
+                "nome": sub_grace_info[7],
+                "print_destination_routing": sub_grace_info[8],
+            }
     if sub_grace_info is not None and str(sub_grace_info[2] or "").lower() == "onboarding":
         from .restaurant_provisioning import is_prepared_tenant_awaiting_commercial_release
 

@@ -521,7 +521,7 @@ export default function ComplementosTab({
           <p className="text-xs text-koma-muted mt-1 max-w-2xl">
             {marmitariaCadastro
               ? 'Cadastre proteínas e acompanhamentos. Ajuste os limites das quentinhas em Produtos.'
-              : 'Organize escolhas incluídas e adicionais pagos.'}
+              : 'Organize escolhas incluídas (R$ 0) e adicionais pagos (+R$). Para tamanhos ou sabores com preço próprio, use Variações dentro do produto.'}
           </p>
         </div>
 
@@ -585,19 +585,29 @@ export default function ComplementosTab({
               <div>
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    {!marmitariaCadastro && (
-                      <p className="text-xs font-semibold text-koma-muted">
-                        {group.tipo === 'meio_a_meio'
-                          ? `Meio a meio · ${meioAMeioPricingRuleLabel(group.regra_preco_meio_a_meio)}`
-                          : group.opcoes.some(option => Number(option.preco_adicional) > 0)
-                            ? group.opcoes.every(option => Number(option.preco_adicional) > 0)
-                              ? 'Adicionais pagos'
-                              : 'Escolhas gratuitas e pagas'
-                            : 'Escolhas incluídas no preço'}
-                        {' · '}
-                        {group.min_selecoes > 0 ? 'Seleção obrigatória' : 'Seleção opcional'}
-                      </p>
-                    )}
+                    {!marmitariaCadastro && (() => {
+                      const hasPaid = group.opcoes.some(option => Number(option.preco_adicional) > 0);
+                      const allPaid = hasPaid && group.opcoes.every(option => Number(option.preco_adicional) > 0);
+                      const typeLabel = group.tipo === 'meio_a_meio'
+                        ? `Meio a meio · ${meioAMeioPricingRuleLabel(group.regra_preco_meio_a_meio)}`
+                        : hasPaid
+                          ? allPaid
+                            ? 'Adicionais pagos'
+                            : 'Escolhas gratuitas e pagas'
+                          : 'Escolhas incluídas no preço';
+                      return (
+                        <p
+                          className="inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
+                          style={
+                            hasPaid
+                              ? { background: 'var(--koma-warning-bg)', borderColor: 'var(--koma-warning-border)', color: 'var(--koma-warning-text)' }
+                              : { background: 'var(--koma-info-bg)', borderColor: 'var(--koma-info-border)', color: 'var(--koma-info-text)' }
+                          }
+                        >
+                          {`${typeLabel} · ${group.min_selecoes > 0 ? 'Seleção obrigatória' : 'Seleção opcional'}`}
+                        </p>
+                      );
+                    })()}
                     <h4
                       className="mt-1 font-bold text-sm text-koma-foreground"
                       style={{ fontFamily: 'var(--koma-font-display)' }}

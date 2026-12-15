@@ -170,11 +170,13 @@ export function KomaBillingNotice({
   authHeaders,
   onOpenBilling,
   desktopSlotRef,
+  onSalesRestriction,
 }: {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   onOpenBilling: (consolidated: boolean, focusContent: boolean) => void;
   desktopSlotRef: RefObject<HTMLDivElement | null>;
+  onSalesRestriction: (restriction: { canManageBilling: boolean } | null) => void;
 }) {
   const [billing, setBilling] = useState<Billing | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -218,6 +220,12 @@ export function KomaBillingNotice({
         const data = (await response.json()) as Billing;
         if (seq !== requestSeqRef.current || controller.signal.aborted) return;
         setBilling(data);
+        if (!data.gateway_error && data.payment_state !== 'gateway_error') {
+          const isPaymentBlock = data.status === 'restricted' && data.new_sales_allowed === false
+            && !data.contract_acceptance_pending && !data.delinquency_block_suppressed
+            && !refundedPaidCycleRestrictsSales(data);
+          onSalesRestriction(isPaymentBlock ? { canManageBilling: data.can_manage_billing === true } : null);
+        }
       } else if (response.status >= 500) {
         setBilling(prev =>
           prev
@@ -241,7 +249,7 @@ export function KomaBillingNotice({
         inFlightRef.current = false;
       }
     }
-  }, [apiBaseUrl, authHeaders]);
+  }, [apiBaseUrl, authHeaders, onSalesRestriction]);
 
   const pollingActive = shouldPollPendingBillingNotice(billing);
 

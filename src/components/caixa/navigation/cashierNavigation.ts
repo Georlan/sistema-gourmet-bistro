@@ -211,6 +211,12 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
         children: [
           { id: 'equipe_pessoas', label: 'Pessoas', target: { tab: 'permissoes_cargos', subTab: 'pessoas' } },
           { id: 'equipe_funcoes_acessos', label: 'Funções e acessos', target: { tab: 'permissoes_cargos', subTab: 'cargos_permissoes' } },
+          {
+            id: 'equipe_entregadores',
+            label: 'Entregadores',
+            target: { tab: 'operacao', subTab: 'entregadores' },
+            searchAliases: ['motoboy', 'motoboys', 'entregador', 'entregadores', 'cadastro entregador', 'link entregador'],
+          },
         ],
       },
       {
@@ -527,7 +533,7 @@ export function normalizeCashierNavigationState(
 
   if (parent?.children?.length) {
     const matchingChild = parent.children.find((child) => childOwnsSubTab(child, normalizedSubTab));
-    return matchingChild ? { tab, subTab: normalizedSubTab } : parent.target;
+    return matchingChild ? { tab: matchingChild.target.tab, subTab: normalizedSubTab } : parent.target;
   }
 
   return { tab, subTab: normalizedSubTab };
@@ -583,7 +589,6 @@ export function isCashierNavigationActive(
   activeSubTab: string,
 ): boolean {
   const state = normalizeCashierNavigationState(activeTab, activeSubTab);
-  if (navigationId === 'vendas_pedidos' && state.tab === 'operacao' && ['retiradas', 'entregadores'].includes(state.subTab)) return true;
   const parentId = getCashierNavigationParentId(navigationId);
   const target = getCashierNavigationTarget(navigationId);
   if (!target) return false;
@@ -591,7 +596,13 @@ export function isCashierNavigationActive(
     const child = getCashierNavigationChild(navigationId);
     return Boolean(child && state.tab === target.tab && childOwnsSubTab(child, state.subTab));
   }
-  return state.tab === target.tab;
+  if (navigationId === 'operacao' && state.tab === 'operacao' && state.subTab === 'entregadores') {
+    return false;
+  }
+  const parent = getCashierNavigationItem(navigationId);
+  return state.tab === target.tab || Boolean(
+    parent?.children?.some((child) => !child.navigationHidden && state.tab === child.target.tab && childOwnsSubTab(child, state.subTab)),
+  );
 }
 
 export function getCashierNavigationItem(id: string): CashierNavigationItem | undefined {

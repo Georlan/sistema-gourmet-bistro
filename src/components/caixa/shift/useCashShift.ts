@@ -35,6 +35,11 @@ export function useCashShift({
   const [showSangriaModal, setShowSangriaModal] = useState<boolean>(false);
   const [showSuprimentoModal, setShowSuprimentoModal] = useState<boolean>(false);
   const [saldoInicial, setSaldoInicial] = useState<number | ''>(100);
+  const [isOpeningShift, setIsOpeningShift] = useState(false);
+  const [movimentacoesError, setMovimentacoesError] = useState<string | null>(null);
+  const isOpeningShiftRef = useRef(false);
+  const isMovingCashRef = useRef(false);
+  const isClosingShiftRef = useRef(false);
 
   const fetchTurno = async () => {
     const requestId = ++turnoRequestIdRef.current;
@@ -70,13 +75,20 @@ export function useCashShift({
   const fetchCaixaMovimentacoes = useCallback(async () => {
     const requestId = ++caixaMovimentacoesRequestRef.current;
     setIsCaixaMovimentacoesLoading(true);
+    setMovimentacoesError(null);
     try {
       const res = await fetch(`${apiBaseUrl}/caixa/movimentacoes`, { headers: authHeaders });
       if (!res.ok) throw new Error(`Falha ao consultar movimentações (${res.status})`);
       const data: CaixaMovimentacao[] = await res.json();
-      if (requestId === caixaMovimentacoesRequestRef.current) setCaixaMovimentacoes(data);
+      if (requestId === caixaMovimentacoesRequestRef.current) {
+        setCaixaMovimentacoes(data);
+        setMovimentacoesError(null);
+      }
     } catch (error) {
-      if (requestId === caixaMovimentacoesRequestRef.current) console.error('Erro ao buscar movimentações de caixa:', error);
+      if (requestId === caixaMovimentacoesRequestRef.current) {
+        console.error('Erro ao buscar movimentações de caixa:', error);
+        setMovimentacoesError(error instanceof Error ? error.message : 'Não foi possível carregar as movimentações.');
+      }
     } finally {
       if (requestId === caixaMovimentacoesRequestRef.current) setIsCaixaMovimentacoesLoading(false);
     }
@@ -89,33 +101,45 @@ export function useCashShift({
   }, [fetchCaixaMovimentacoes]);
 
   const handleRegistrarSangria = async (payload: { valor: number; motivo: string; observacao: string }) => {
-    const res = await fetch(`${apiBaseUrl}/caixa/sangria`, {
-      method: 'POST',
-      headers: { ...authHeaders, 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.detail || 'Erro ao registrar sangria.');
+    if (isMovingCashRef.current) return;
+    isMovingCashRef.current = true;
+    try {
+      const res = await fetch(`${apiBaseUrl}/caixa/sangria`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Erro ao registrar sangria.');
+      }
+      showToast('Sangria registrada com sucesso!');
+      await fetchTurnoResumo();
+      await fetchCaixaMovimentacoes();
+    } finally {
+      isMovingCashRef.current = false;
     }
-    showToast('Sangria registrada com sucesso!');
-    await fetchTurnoResumo();
-    await fetchCaixaMovimentacoes();
   };
 
   const handleRegistrarSuprimento = async (payload: { valor: number; motivo: string; observacao: string }) => {
-    const res = await fetch(`${apiBaseUrl}/caixa/suprimento`, {
-      method: 'POST',
-      headers: { ...authHeaders, 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.detail || 'Erro ao registrar suprimento.');
+    if (isMovingCashRef.current) return;
+    isMovingCashRef.current = true;
+    try {
+      const res = await fetch(`${apiBaseUrl}/caixa/suprimento`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Erro ao registrar suprimento.');
+      }
+      showToast('Suprimento registrado com sucesso!');
+      await fetchTurnoResumo();
+      await fetchCaixaMovimentacoes();
+    } finally {
+      isMovingCashRef.current = false;
     }
-    showToast('Suprimento registrado com sucesso!');
-    await fetchTurnoResumo();
-    await fetchCaixaMovimentacoes();
   };
 
   const handleConfirmarFechamento = async (payload: {
@@ -124,30 +148,43 @@ export function useCashShift({
     declarado_pix: number;
     observacao: string;
   }) => {
-    const res = await fetch(`${apiBaseUrl}/caixa/fechamento`, {
-      method: 'POST',
-      headers: { ...authHeaders, 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.detail || 'Erro ao fechar caixa.');
+    if (isClosingShiftRef.current) return;
+    isClosingShiftRef.current = true;
+    try {
+      const res = await fetch(`${apiBaseUrl}/caixa/fechamento`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Erro ao fechar caixa.');
+      }
+      const resultData = await res.json();
+      // A confirmação do servidor é autoritativa; invalida leituras anteriores
+      // para que uma resposta atrasada não restaure o turno já encerrado.
+      ++turnoRequestIdRef.current;
+      setTurno(null);
+      setTurnoLoadState('loaded');
+      setIsLoading(false);
+      setFechamentoResult(resultData);
+      showToast('Turno de caixa encerrado com sucesso!');
+      await fetchTurnoResumo();
+    } finally {
+      isClosingShiftRef.current = false;
     }
-    const resultData = await res.json();
-    // A confirmação do servidor é autoritativa; invalida leituras anteriores
-    // para que uma resposta atrasada não restaure o turno já encerrado.
-    ++turnoRequestIdRef.current;
-    setTurno(null);
-    setTurnoLoadState('loaded');
-    setIsLoading(false);
-    setFechamentoResult(resultData);
-    showToast('Turno de caixa encerrado com sucesso!');
-    await fetchTurnoResumo();
   };
 
   const handleAbrirCaixa = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isOpeningShiftRef.current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setErrorMsg('Sem conexão com a internet. Reconecte antes de abrir o caixa.');
+      return;
+    }
     setErrorMsg('');
+    isOpeningShiftRef.current = true;
+    setIsOpeningShift(true);
     try {
       const res = await fetch(`${apiBaseUrl}/caixa/turno/abrir`, {
         method: 'POST',
@@ -157,12 +194,16 @@ export function useCashShift({
       if (res.ok) {
         setShowAbrirModal(false);
         void fetchTurno();
+        void fetchTurnoResumo();
       } else {
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         setErrorMsg(data.detail || 'Erro ao abrir caixa');
       }
     } catch (err) {
       setErrorMsg('Erro de conexão ao servidor.');
+    } finally {
+      isOpeningShiftRef.current = false;
+      setIsOpeningShift(false);
     }
   };
 
@@ -173,6 +214,8 @@ export function useCashShift({
     setShowAbrirModal,
     caixaMovimentacoes,
     isCaixaMovimentacoesLoading,
+    movimentacoesError,
+    isOpeningShift,
     fechamentoResult,
     setFechamentoResult,
     showSangriaModal,

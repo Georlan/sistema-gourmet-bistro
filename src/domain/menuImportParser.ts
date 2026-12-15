@@ -77,6 +77,34 @@ function parseBrlNumber(raw: string): number | null {
   return Math.round(num * 100) / 100;
 }
 
+/**
+ * Interpreta preço positivo digitado em formato brasileiro ou decimal simples
+ * (ex.: "24,90", "1.299,90", "24.90", "25"), rejeitando negativos e formatos ambíguos.
+ */
+export function parsePositiveBrlPrice(raw: string): number | null {
+  const cleaned = raw.trim().replace(/^r\$\s*/i, '').replace(/\s+/g, '');
+  if (!cleaned) return null;
+
+  let normalized = '';
+  if (cleaned.includes(',') && cleaned.includes('.')) {
+    if (!/^\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(cleaned)) return null;
+    normalized = cleaned.replace(/\./g, '').replace(',', '.');
+  } else if (cleaned.includes(',')) {
+    if (!/^\d+(?:,\d{1,2})?$/.test(cleaned)) return null;
+    normalized = cleaned.replace(',', '.');
+  } else if (cleaned.includes('.')) {
+    if (!/^\d+(?:\.\d{1,2})?$/.test(cleaned)) return null;
+    normalized = cleaned;
+  } else {
+    if (!/^\d+$/.test(cleaned)) return null;
+    normalized = cleaned;
+  }
+
+  const num = Number(normalized);
+  if (!Number.isFinite(num) || num <= 0 || num > 100_000) return null;
+  return Math.round(num * 100) / 100;
+}
+
 function splitDelimitedLine(line: string, delimiter: string): string[] {
   if (delimiter === '\t') return line.split('\t').map((col) => col.trim());
   const out: string[] = [];

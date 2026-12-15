@@ -1041,7 +1041,14 @@ export default function CardapioDigital({
             </div>
           ) : orderingBlocked ? (
             <div className="mx-auto flex min-h-[360px] w-full max-w-md flex-col items-center justify-center py-8 text-center animate-scale-up">
-              <div className="grid h-16 w-16 place-items-center rounded-2xl border border-rose-500/25 bg-rose-500/10 text-rose-500 dark:text-rose-400">
+              <div
+                className="grid h-16 w-16 place-items-center rounded-2xl border"
+                style={{
+                  borderColor: "var(--km-alert-border)",
+                  backgroundColor: "var(--km-alert-soft)",
+                  color: "var(--km-alert-text)",
+                }}
+              >
                 <AlertCircle className="h-9 w-9" />
               </div>
               <h3 className="mt-5 font-display text-xl font-black tracking-tight text-[var(--km-ink)]">Não é possível enviar um novo pedido agora</h3>
@@ -1171,7 +1178,11 @@ export default function CardapioDigital({
                       <label htmlFor="scheduled-order-time" className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-[var(--km-muted)]">Data e horário</label>
                       <input id="scheduled-order-time" type="datetime-local" min={scheduleMin} max={scheduleMax} value={scheduledFor} onChange={(event) => { setScheduledFor(event.target.value); setErrorMessage(""); }} className="h-11 w-full rounded-xl border border-[var(--km-line)] bg-[var(--km-input)] px-3 text-xs font-semibold text-[var(--km-ink)] outline-none focus:border-[var(--km-focus)]" />
                       <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--km-subtle)]">Entre 30 minutos e 7 dias.</p>
-                      {schedulePaymentError && <p className="mt-2 text-xs font-bold text-rose-500 dark:text-rose-300">{schedulePaymentError}</p>}
+                      {schedulePaymentError && (
+                        <p className="mt-2 text-xs font-bold" style={{ color: "var(--km-alert-text)" }}>
+                          {schedulePaymentError}
+                        </p>
+                      )}
                     </div>
                   )}
                 </section>
@@ -1211,16 +1222,54 @@ export default function CardapioDigital({
 
         {!createdOrder && !orderingBlocked && (
           <footer className="shrink-0 border-t border-[var(--km-line-subtle)] bg-[var(--km-panel)] p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] sm:px-6 sm:py-4">
-            {errorMessage && <div className="mb-3 rounded-2xl border border-rose-500/25 bg-rose-500/10 p-3 text-xs text-rose-500 dark:text-rose-300" role="alert" id="checkout-submit-error">
-              <div className="flex items-start gap-2"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><div>
-                <p className="font-black">Não foi possível enviar o pedido</p>
-                <p className="mt-1 max-h-[15dvh] overflow-y-auto font-semibold">{errorMessage}</p>
-                {supportCode && <button type="button" className="mt-1 min-h-11 text-left text-[var(--km-ink)] underline underline-offset-4 cursor-pointer" onClick={async () => {
-                  try { await navigator.clipboard.writeText(supportCode); setSupportCopied(true); } catch { setSupportCopied(false); }
-                }} aria-label={`Copiar código de suporte ${supportCode}`}>{supportCopied ? `Copiado: ${supportCode}` : `Suporte: ${supportCode}`}</button>}
-              </div></div>
-              {canCorrectSubmission && !requiresCartReview && <button type="button" onClick={returnToCart} className="mt-2 min-h-11 w-full rounded-full border border-rose-500/30 px-3 font-bold cursor-pointer">Voltar à sacola e corrigir</button>}
-            </div>}
+            {errorMessage && (
+              <div
+                className="mb-3 rounded-2xl border p-3 text-xs"
+                style={{
+                  backgroundColor: "var(--km-alert-soft)",
+                  borderColor: "var(--km-alert-border)",
+                  color: "var(--km-alert-text)",
+                }}
+                role="alert"
+                id="checkout-submit-error"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <p className="font-black">
+                      {requiresCartReview ? "Confira os itens antes de enviar" : "Não foi possível enviar o pedido"}
+                    </p>
+                    <p className="mt-1 max-h-[15dvh] overflow-y-auto font-semibold text-[var(--km-ink)]">{errorMessage}</p>
+                    {supportCode && (
+                      <button
+                        type="button"
+                        className="mt-1 min-h-11 text-left text-[var(--km-ink)] underline underline-offset-4 cursor-pointer"
+                        onClick={async () => {
+                          try { await navigator.clipboard.writeText(supportCode); setSupportCopied(true); } catch { setSupportCopied(false); }
+                        }}
+                        aria-label={`Copiar código de suporte ${supportCode}`}
+                      >
+                        {supportCopied ? `Copiado: ${supportCode}` : `Suporte: ${supportCode}`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {canCorrectSubmission && !requiresCartReview && (
+                  <button
+                    type="button"
+                    onClick={returnToCart}
+                    className="mt-2 min-h-11 w-full rounded-full border px-3 font-bold transition hover:opacity-90 cursor-pointer"
+                    style={{
+                      borderColor: "var(--km-alert-border)",
+                      backgroundColor: "var(--km-dialog)",
+                      color: "var(--km-alert-text)",
+                    }}
+                  >
+                    Voltar à sacola e corrigir
+                  </button>
+                )}
+              </div>
+            )}
             {!requiresCartReview && (
               <div className="mb-2 flex items-baseline justify-between">
                 <span className="text-sm font-bold text-[var(--km-ink)]">Total</span>
