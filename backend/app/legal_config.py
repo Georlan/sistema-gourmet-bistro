@@ -16,6 +16,13 @@ LEGAL_SOURCE_BLOB_SHA = "db431d6aa89a8d9173c066d5b5161105006f29e7"
 # A futura publicação jurídica deve apontar para o pacote efetivamente
 # aprovado para PJ. Alterar apenas variáveis de ambiente não habilita a PJ.
 PJ_APPROVED_LEGAL_BUNDLE: tuple[str, str, str] | None = None
+# Lista fechada. Uma troca parcial de versão, commit ou blob não pode
+# fazer a configuração PF validar um candidato ainda em revisão.
+_PF_BUNDLE = (
+    "3.8",
+    "be7f6014f4cdcf41516bc76a1cb774bfb71c9665",
+    "db431d6aa89a8d9173c066d5b5161105006f29e7",
+)
 _PJ_PREFIX = "KOMA_LEGAL_PROVIDER_PJ_"
 
 
@@ -73,6 +80,9 @@ def get_legal_provider_identity(*, at: dt.datetime | None = None) -> LegalProvid
         # O rollback operacional precisa recuperar também os termos PF: não
         # emitir comprovante PF sob termos que descrevem uma contraparte PJ.
         raise RuntimeError("O pacote jurídico vigente exige prestador PJ ativo.")
+
+    if bundle != _PF_BUNDLE:
+        raise RuntimeError("Pacote jurídico não aprovado para o prestador PF.")
 
     name = os.getenv("KOMA_LEGAL_PROVIDER_NAME", DEFAULT_PROVIDER_NAME).strip()
     raw_tax_id = os.getenv("KOMA_LEGAL_PROVIDER_TAX_ID", "").strip()
