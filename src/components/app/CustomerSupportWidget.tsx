@@ -107,6 +107,21 @@ const QUICK_TOPICS: readonly QuickTopicOption[] = [
     label: 'Mesas',
     prompt: 'Estou com dúvida ou problema no mapa ou lançamento de mesas.',
   },
+  {
+    id: 'implantacao',
+    label: 'Implantação / Migração',
+    prompt: 'Preciso de ajuda nos primeiros passos da implantação ou na importação do cardápio.',
+  },
+  {
+    id: 'fiscal',
+    label: 'Fiscal (NFC-e)',
+    prompt: 'Estou com dúvida sobre cadastro fiscal, certificado A1, CSC ou NFC-e do restaurante.',
+  },
+  {
+    id: 'conta_assinatura',
+    label: 'Conta & assinatura',
+    prompt: 'Estou com dúvida sobre meu plano, módulos, fatura ou contrato KÔMA.',
+  },
 ] as const;
 
 const EVIDENCE_BADGES: Record<SupportEvidenceStatus, { label: string; tone: 'error' | 'warning' | 'accent' }> = {

@@ -1219,8 +1219,10 @@ export function CaixaPanel({
                 currentPlanId,
                 hasPrinting,
                 hasOnlineMenu,
+                entitlements: planEntitlements,
                 activeSubTab,
                 setActiveSubTab,
+                onOpenFiscal: () => handleSidebarNavigation('config_fiscal'),
                 isTestPlan: restauranteConfig?.plano_modo_teste === true,
                 bannerNotice: planNoticeBanner,
               }}

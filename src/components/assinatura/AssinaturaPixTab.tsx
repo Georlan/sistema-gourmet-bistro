@@ -21,7 +21,9 @@ import {
   SUBSCRIPTION_PLANS,
   PLAN_COMPARISON_MATRIX,
   SubscriptionPlanId,
+  SubscriptionEntitlements,
   getSubscriptionPlan,
+  resolveAccountCapabilityMatrix,
   FeatureComparisonRow,
   ANNUAL_DISCOUNT_RATE,
   ONBOARDING_OFFER,
@@ -37,8 +39,10 @@ interface AssinaturaPixTabProps {
   currentPlanId: SubscriptionPlanId;
   hasPrinting: boolean;
   hasOnlineMenu: boolean;
+  entitlements?: SubscriptionEntitlements;
   activeSubTab: string;
   setActiveSubTab: (tab: string) => void;
+  onOpenFiscal?: () => void;
   isTestPlan?: boolean;
   bannerNotice?: string | null;
 }
@@ -98,8 +102,10 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
   currentPlanId,
   hasPrinting,
   hasOnlineMenu,
+  entitlements,
   activeSubTab,
   setActiveSubTab,
+  onOpenFiscal,
   isTestPlan = false,
   bannerNotice
 }) => {
@@ -109,6 +115,9 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
 
   const pricingRef = useRef<HTMLDivElement>(null);
   const currentPlan = getSubscriptionPlan(currentPlanId);
+  const capabilityMatrix = resolveAccountCapabilityMatrix(currentPlanId, entitlements);
+  const activeCapabilities = capabilityMatrix.filter((cap) => (cap.authoritative ? cap.active : cap.includedInPlan));
+  const upgradeCapabilities = capabilityMatrix.filter((cap) => !(cap.authoritative ? cap.active : cap.includedInPlan));
 
   useEffect(() => {
     if (bannerNotice) {
@@ -153,29 +162,34 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
       {activeSubTab === 'meu_plano' && (
         <div className="space-y-6">
           <SubscriptionControl />
-          {/* RESUMO COMPACTO DO PLANO ATUAL */}
-          <div className="bg-koma-panel border border-koma-border p-5 rounded-3xl space-y-4 shadow-sm">
+          {/* RESUMO CONSOLIDADO DO PLANO E MÓDULOS DA CONTA */}
+          <section
+            aria-label="Recursos e módulos da conta"
+            className="bg-koma-panel border border-koma-border p-5 rounded-3xl space-y-4 shadow-sm"
+          >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-koma-border pb-4">
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h4 className="font-serif text-base font-bold text-koma-foreground">{currentPlan.name}</h4>
-                  <span className="koma-badge-success px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider flex items-center gap-1">
-                    <CheckCircle2 size={11} />
+                  <span className="koma-badge-success px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider flex items-center gap-1">
+                    <CheckCircle2 size={12} aria-hidden="true" />
                     <span>Plano Ativo</span>
                   </span>
                 </div>
                 <p className="text-xs text-koma-muted mt-1">{currentPlan.tagline}</p>
               </div>
 
-              <div className="text-left sm:max-w-[220px] sm:text-right">
-                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Recursos do plano</span>
-                <span className="mt-1 block text-[10px] leading-4 text-koma-muted">
-                  Valores originalmente contratados ficam no comprovante vinculado. Comissão KÔMA efetiva: 0% nos próximos pagamentos online.
+              <div className="text-left sm:max-w-[240px] sm:text-right">
+                <span className="block text-xs font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                  {entitlements ? 'Permissões autorizadas pelo servidor' : 'Catálogo do plano'}
+                </span>
+                <span className="mt-1 block text-xs leading-4 text-koma-muted">
+                  Valores contratados ficam no comprovante. Comissão KÔMA: 0% nos pagamentos online.
                 </span>
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2 text-[10px] font-mono">
+            <div className="flex flex-wrap gap-2 text-xs">
               {isTestPlan && (
                 <span className="px-3 py-1 rounded-xl border border-sky-500/30 bg-sky-500/10 text-sky-800 dark:text-sky-300 font-bold">
                   Modo de teste Premium — assinatura não alterada
@@ -200,18 +214,83 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
               </span>
             </div>
 
-            <div className="pt-2">
-              <p className="mb-3 text-[10px] text-koma-muted">Este cartão identifica o plano de recursos. Consulte “Contrato e documentos” para ver os valores originais do aceite. Comissão KÔMA efetiva: 0% nos próximos pagamentos online.</p>
+            <div className="grid gap-4 md:grid-cols-2 pt-1">
+              <div className="rounded-2xl border border-koma-border bg-koma-page p-4 space-y-2.5">
+                <h5 className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                  Módulos ativos na loja ({activeCapabilities.length})
+                </h5>
+                <ul className="space-y-2 text-xs">
+                  {activeCapabilities.map((cap) => (
+                    <li key={cap.id} className="flex items-start gap-2">
+                      <Check size={14} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+                      <div>
+                        <span className="font-semibold text-koma-foreground">{cap.name}</span>
+                        <span className="block text-koma-muted">{cap.description}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="rounded-2xl border border-koma-border bg-koma-page p-4 space-y-2.5">
+                <h5 className="text-xs font-bold uppercase tracking-wider text-koma-muted">
+                  Disponíveis em outros planos ({upgradeCapabilities.length})
+                </h5>
+                {upgradeCapabilities.length === 0 ? (
+                  <p className="text-xs text-koma-muted">Todos os módulos do catálogo atual estão ativos nesta conta.</p>
+                ) : (
+                  <ul className="space-y-2 text-xs">
+                    {upgradeCapabilities.map((cap) => (
+                      <li key={cap.id} className="flex items-start gap-2">
+                        <X size={14} className="mt-0.5 shrink-0 text-koma-muted" aria-hidden="true" />
+                        <div>
+                          <span className="font-semibold text-koma-foreground">{cap.name}</span>
+                          <span className="block text-koma-muted">{cap.description}</span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            <div className="pt-2 space-y-3">
+              <p className="text-xs text-koma-muted">
+                Este cartão resume as capacidades do restaurante. Consulte “Contrato e documentos” para ver os valores originais do aceite. Comissão KÔMA efetiva: 0% nos próximos pagamentos online.
+              </p>
               <button
                 type="button"
                 onClick={() => setActiveSubTab('planos_upgrade')}
-                className="w-full py-3 koma-btn-success rounded-2xl text-xs uppercase tracking-wider transition-all cursor-pointer shadow-sm flex items-center justify-center gap-2"
+                className="w-full min-h-11 py-3 koma-btn-success rounded-2xl text-xs uppercase tracking-wider transition-all cursor-pointer shadow-sm flex items-center justify-center gap-2"
               >
                 <span>Comparar planos</span>
                 <ArrowUpRight size={16} />
               </button>
             </div>
-          </div>
+          </section>
+
+          <section
+            aria-label="Separação entre faturamento KÔMA e fiscal do restaurante"
+            className="rounded-2xl border border-koma-border bg-koma-panel p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="min-w-0">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-koma-secondary">
+                Faturamento SaaS do KÔMA ≠ Fiscal do restaurante
+              </h4>
+              <p className="mt-1 text-xs leading-relaxed text-koma-muted">
+                Esta área trata exclusivamente da mensalidade, faturas e contrato de licenciamento do KÔMA. A configuração de NFC-e, certificado A1, CSC e tributação dos pratos fica separada em Configurações → Fiscal.
+              </p>
+            </div>
+            {onOpenFiscal && (
+              <button
+                type="button"
+                onClick={onOpenFiscal}
+                className="min-h-11 shrink-0 rounded-xl border border-koma-border bg-koma-raised px-4 py-2 text-xs font-bold text-koma-foreground hover:border-emerald-500/40 cursor-pointer"
+              >
+                Abrir Fiscal do restaurante
+              </button>
+            )}
+          </section>
         </div>
       )}
 
