@@ -337,3 +337,31 @@ test('mensalidade bloqueada fica explícita sem travar pedidos existentes', asyn
   await restriction.getByRole('button', { name: 'Ver Meu Plano' }).click();
   await expect(page.getByRole('heading', { name: /Meu Plano|Conta e assinatura|Assinatura/i }).first()).toBeVisible();
 });
+
+test('bloqueio que chega com personalização aberta libera a tela e preserva o carrinho', async ({ page }) => {
+  let restricted = false;
+  await mockPdv(page);
+  await page.route('**/payments/direct-pix/billing-status', route => route.fulfill({ json: {
+    ...billingStatus, status: restricted ? 'restricted' : 'current', new_sales_allowed: !restricted,
+    can_manage_billing: true, contract_acceptance_pending: false,
+  } }));
+  await page.goto('/?view=caixa');
+  const initialOverflow = await page.locator('body').evaluate(body => body.style.overflow);
+  await page.getByRole('button', { name: 'Adicionar Risoto da casa rapidamente', exact: true }).click();
+  await page.getByRole('button', { name: 'Personalizar Risoto da casa', exact: true }).click();
+  const overlay = page.locator('.cashier-pdv-config-overlay');
+  await expect(overlay).toBeVisible();
+  await expect.poll(() => page.locator('body').evaluate(body => body.style.overflow)).toBe('hidden');
+  restricted = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
+  const restriction = page.getByTestId('koma-sales-restriction');
+  await expect(restriction).toBeVisible();
+  await expect(overlay).toHaveCount(0);
+  await expect.poll(() => page.locator('body').evaluate(body => body.style.overflow)).toBe(initialOverflow);
+  await restriction.getByRole('button', { name: 'Ver Meu Plano' }).click({ trial: true });
+  restricted = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
+  await expect(restriction).toHaveCount(0);
+  await expect(overlay).toHaveCount(0);
+  await expect(page.getByLabel('1 unidade no pedido', { exact: true })).toBeVisible();
+});

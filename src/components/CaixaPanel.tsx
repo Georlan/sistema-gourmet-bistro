@@ -1050,7 +1050,7 @@ export function CaixaPanel({
             )}
 
             <div className="contents" inert={Boolean(paymentBlock)}>
-              <DeferredCashierSection active={activeTab === 'operacao' && activeSubTab === 'balcao'} label="Novo pedido" load={loadCashierPdvView} sectionProps={{ activeSubTab, catalogReady, isLoading, pdvTableOptions, pdv }} />
+              <DeferredCashierSection active={activeTab === 'operacao' && activeSubTab === 'balcao'} label="Novo pedido" load={loadCashierPdvView} sectionProps={{ activeSubTab, catalogReady, isLoading, pdvTableOptions, pdv, newSalesBlocked: Boolean(paymentBlock) }} />
             </div>
             {paymentBlock && activeTab === 'operacao' && activeSubTab === 'balcao' && (
               <div className="pointer-events-none absolute inset-0 z-40 bg-koma-canvas/80" aria-hidden="true" />
