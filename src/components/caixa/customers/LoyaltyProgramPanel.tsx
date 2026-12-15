@@ -49,10 +49,17 @@ export function LoyaltyProgramPanel({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h3 className="text-lg font-bold text-koma-foreground">Programa de fidelidade</h3>
+            <p className="mt-0.5 text-xs text-koma-muted">
+              {saved
+                ? saved.tipo_recompensa === 'PONTOS'
+                  ? 'Modelo vigente: acúmulo de pontos por valor pago.'
+                  : 'Modelo vigente: cashback em saldo para próximos pedidos.'
+                : 'Configuração de pontos ou cashback por pedido concluído.'}
+            </p>
           </div>
           {saved && (
-            <span className={`rounded-lg px-3 py-1.5 text-sm font-semibold ${saved.ativo
-              ? 'bg-emerald-500/10 text-emerald-400' : 'bg-koma-raised text-koma-muted'}`}>
+            <span className={`koma-status-badge px-3 py-1.5 text-xs ${saved.ativo
+              ? 'koma-badge-success' : 'koma-badge-neutral'}`}>
               {saved.ativo ? 'Ativo' : 'Pausado'}
             </span>
           )}
@@ -60,7 +67,7 @@ export function LoyaltyProgramPanel({
 
         {loading && !saved && <p role="status" className="text-sm text-koma-muted">Consultando configuração vigente…</p>}
         {error && (
-          <div role="alert" className="text-sm text-rose-400">
+          <div role="alert" className="text-sm text-rose-700 dark:text-rose-300">
             {error}
             <button type="button" onClick={onRetry} className="ml-3 min-h-10 font-semibold underline">Tentar novamente</button>
           </div>
@@ -68,7 +75,7 @@ export function LoyaltyProgramPanel({
 
         {saved && (
           <>
-            <div aria-label="Como o cliente ganha" className="flex flex-wrap items-center gap-3 rounded-xl bg-koma-raised px-4 py-3 text-sm">
+            <div aria-label="Como o cliente ganha" className="flex flex-wrap items-center gap-3 rounded-xl bg-koma-raised px-4 py-3 text-sm tabular-nums">
               <span className="inline-flex items-center gap-2"><ShoppingBag size={16} aria-hidden="true"/>R$ 100 em compras</span>
               <ArrowRight size={16} aria-hidden="true" className="text-koma-muted"/>
               {saved.ativo ? <>
@@ -87,7 +94,7 @@ export function LoyaltyProgramPanel({
         )}
 
         {dirty && (
-          <p role="status" className="border-l-2 border-amber-400 pl-3 text-sm font-medium text-amber-300">
+          <p role="status" className="border-l-2 border-amber-500 pl-3 text-sm font-medium text-amber-700 dark:text-amber-300">
             Alterações pendentes · programa vigente até confirmar.
           </p>
         )}
@@ -176,7 +183,7 @@ export function LoyaltyProgramPanel({
                 <p className="text-sm text-koma-foreground">
                   Proposta: {draft.ativo ? 'ativo' : 'pausado'} · {draft.tipo_recompensa === 'PONTOS' ? 'pontos' : 'cashback'} · {percent(effectiveLoyaltyPercent(draft))}% equivalente.
                 </p>
-                <p className="text-sm text-amber-300">
+                <p className="text-sm text-amber-700 dark:text-amber-300">
                   Afeta vendas futuras. Saldos já registrados não são zerados, mas alterações no valor do ponto podem afetar seu equivalente monetário.
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -193,17 +200,15 @@ export function LoyaltyProgramPanel({
       </section>
 
       {saved && (
-        <section aria-label="Simulação financeira" className="space-y-3">
-          <h3 className="text-sm font-semibold">Simulação financeira</h3>
-          <div className="mt-3 space-y-3">
+        <section aria-label="Simulação financeira" className="space-y-3 rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-
+            <h3 className="text-sm font-semibold text-koma-foreground">Simulação financeira</h3>
             {dirty && (
               <div role="group" aria-label="Cenário da simulação" className="flex gap-1 rounded-lg bg-koma-raised p-1">
                 {(['vigente', 'rascunho'] as const).map(mode => (
                   <button key={mode} type="button" aria-pressed={simulation === mode}
                     onClick={() => setSimulation(mode)}
-                    className={`min-h-10 rounded-md px-3 text-sm font-semibold ${simulation === mode ? 'bg-koma-panel text-emerald-400' : 'text-koma-muted'}`}>
+                    className={`min-h-10 rounded-md px-3 text-sm font-semibold ${simulation === mode ? 'bg-koma-panel text-emerald-700 dark:text-emerald-300' : 'text-koma-muted'}`}>
                     {mode === 'vigente' ? 'Vigente' : 'Rascunho'}
                   </button>
                 ))}
@@ -214,7 +219,6 @@ export function LoyaltyProgramPanel({
             active={simulated?.ativo ?? false}
             rewardPercent={simulated ? effectiveLoyaltyPercent(simulated) : 0}
           />
-          </div>
         </section>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-koma-muted">
