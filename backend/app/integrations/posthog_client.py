@@ -9,6 +9,8 @@ from typing import Any, Dict, Optional
 
 import httpx
 
+from ..services.worker_telemetry import record_connector_status
+
 logger = logging.getLogger("PostHogClient")
 
 POSTHOG_DEFAULT_PROJECT_ID = "648305"
@@ -62,6 +64,12 @@ class PostHogClient:
                 if resp.status_code == 200:
                     data = resp.json()
                     proj_name = data.get("name", "KÔMA Production")
+                    record_connector_status(
+                        "posthog",
+                        status="connected",
+                        source="posthog_api",
+                        latency_ms=elapsed_ms,
+                    )
                     return {
                         "status": "connected",
                         "configured": True,
@@ -70,6 +78,18 @@ class PostHogClient:
                         "detail": f"Projeto '{proj_name}' (ID {self.project_id}): acesso verificado. Ingestão de eventos não verificada por esta consulta.",
                     }
                 else:
+                    logger.warning(
+                        "PostHog health probe degraded project_id=%s status_code=%s",
+                        self.project_id,
+                        resp.status_code,
+                    )
+                    record_connector_status(
+                        "posthog",
+                        status="degraded",
+                        source="posthog_api",
+                        error_code=f"http_{resp.status_code}",
+                        latency_ms=elapsed_ms,
+                    )
                     return {
                         "status": "degraded",
                         "configured": True,
@@ -77,17 +97,36 @@ class PostHogClient:
                         "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                         "detail": f"PostHog API retornou HTTP {resp.status_code}.",
                     }
-            except Exception:
+            except Exception as exc:
+                elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
+                logger.warning(
+                    "PostHog health probe unavailable project_id=%s error_type=%s",
+                    self.project_id,
+                    type(exc).__name__,
+                )
+                record_connector_status(
+                    "posthog",
+                    status="unavailable",
+                    source="posthog_api",
+                    error_code=type(exc).__name__,
+                    latency_ms=elapsed_ms,
+                )
                 return {
                     "status": "disconnected",
                     "configured": True,
-                    "latency_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                    "latency_ms": elapsed_ms,
                     "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                     "detail": "Consulta do projeto PostHog indisponível; tente novamente.",
                 }
 
         # Deep links remain useful without enabling private project verification.
         # A host response (including HTTP 400) cannot prove project health or ingestion.
+        record_connector_status(
+            "posthog",
+            status="unverified",
+            source="posthog_api",
+            error_code="missing_api_key",
+        )
         return {
             "status": "unverified",
             "configured": self.is_configured,

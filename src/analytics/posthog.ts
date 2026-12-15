@@ -20,24 +20,81 @@ const BANNED_PII_KEYS = new Set([
   'nome',
   'cliente_nome',
   'customer_name',
+  'nome_cliente',
   'phone',
   'telefone',
+  'celular',
+  'whatsapp',
   'cliente_telefone',
   'customer_phone',
+  'telefone_cliente',
   'email',
   'cliente_email',
   'customer_email',
   'address',
   'endereco',
   'endereco_entrega',
+  'cep',
+  'bairro',
+  'complemento',
+  'rua',
   'cpf',
+  'cpf_cliente',
   'cnpj',
+  'documento',
+  'document',
+  'document_number',
+  'cliente_id',
+  'customer_id',
   'token',
   'access_token',
+  'refresh_token',
+  'id_token',
+  'recovery_token',
+  'invite_token',
+  'signup_token',
+  'delivery_token',
+  'customer_token',
+  'agent_token',
   'password',
   'senha',
   'secret',
+  'secret_key',
+  'api_key',
+  'apikey',
+  'bearer',
+  'authorization',
+  'cookie',
+  'chave_pix',
+  'pix_key',
+  'link_publico',
 ]);
+
+const INLINE_JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
+const INLINE_BEARER_RE = /\bBearer\s+[A-Za-z0-9._-]{12,}/gi;
+const INLINE_CPF_RE = /\b\d{3}\.?\d{3}\.?\d{3}[-\s]?\d{2}\b/g;
+const INLINE_EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const INLINE_PHONE_RE = /(?:\+?55\s*)?(?:\(?\d{2}\)?[\s.-]?)?9?\d{4}[-\s]\d{4}\b|\b(?:\+?55)?\d{2}9\d{8}\b/g;
+const INLINE_SENSITIVE_QUERY_RE = /([?&])(token|access_token|refresh_token|telefone|phone|email|cpf|cnpj|key|secret|password|senha)=([^&\s"']+)/gi;
+
+function sanitizeStringValue(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  if (/^https?:\/\//i.test(value)) {
+    return cleanUrl(value);
+  }
+  let sanitized = value;
+  if (sanitized.startsWith('/')) {
+    sanitized = cleanCapabilityPath(sanitized);
+  }
+  sanitized = sanitized
+    .replace(INLINE_JWT_RE, '[TOKEN_REDACTED]')
+    .replace(INLINE_BEARER_RE, 'Bearer [TOKEN_REDACTED]')
+    .replace(INLINE_SENSITIVE_QUERY_RE, '$1$2=[REDACTED]')
+    .replace(INLINE_CPF_RE, '[CPF_REDACTED]')
+    .replace(INLINE_EMAIL_RE, '[EMAIL_REDACTED]')
+    .replace(INLINE_PHONE_RE, '[TELEFONE_REDACTED]');
+  return sanitized;
+}
 
 function sanitizeProperties<T extends Record<string, any>>(props?: T, depth = 0): Record<string, any> {
   if (!props || typeof props !== 'object') return {};
@@ -51,11 +108,13 @@ function sanitizeProperties<T extends Record<string, any>>(props?: T, depth = 0)
     if (val !== undefined && typeof val !== 'function') {
       if (Array.isArray(val)) {
         clean[key] = val.map(item => item && typeof item === 'object'
-          ? sanitizeProperties(item, depth + 1) : cleanUrl(item));
+          ? sanitizeProperties(item, depth + 1) : sanitizeStringValue(item));
       } else if (val && typeof val === 'object') {
         clean[key] = sanitizeProperties(val, depth + 1);
       } else {
-        clean[key] = lowerKey === '$pathname' && typeof val === 'string' ? cleanCapabilityPath(val) : cleanUrl(val);
+        clean[key] = lowerKey === '$pathname' && typeof val === 'string'
+          ? cleanCapabilityPath(val)
+          : sanitizeStringValue(val);
       }
     }
   }
@@ -68,7 +127,12 @@ export function sanitizePostHogProperties(properties: Record<string, any> | unde
 }
 
 function cleanCapabilityPath(path: string): string {
-  return path.split(/[?#]/, 1)[0].replace(/\/(acompanhar|ativar|recuperar-senha|confirmar-cadastro)(?:\/[^/]+)+/g, '/$1/:id');
+  return path
+    .split(/[?#]/, 1)[0]
+    .replace(
+      /\/(acompanhar|ativar|recuperar-senha|confirmar-cadastro|aceitar-contrato|entregador|motoboy)(?:\/[^/]+)+/g,
+      '/$1/:id',
+    );
 }
 
 function cleanUrl(value: unknown): unknown {
@@ -86,10 +150,29 @@ function cleanUrl(value: unknown): unknown {
   }
 }
 
+export type AnalyticsHealthStatus = 'uninitialized' | 'disabled_unconfigured' | 'active' | 'unavailable';
+
+export interface AnalyticsHealthSnapshot {
+  status: AnalyticsHealthStatus;
+  active: boolean;
+  reason: string | null;
+  last_error_at: number | null;
+  capture_failures: number;
+  dropped_events: number;
+  queued_events: number;
+}
+
+const MAX_PENDING_EVENTS_QUEUE = 100;
+
 let posthogInstance: any = null;
 let initialized = false;
 let analyticsActive = false;
 let initPromise: Promise<boolean> | null = null;
+let analyticsStatus: AnalyticsHealthStatus = 'uninitialized';
+let analyticsFailureReason: string | null = null;
+let analyticsLastErrorAt: number | null = null;
+let captureFailures = 0;
+let droppedEvents = 0;
 
 const pendingEventsQueue: Array<{
   type: 'capture' | 'identify' | 'group' | 'reset';
@@ -99,6 +182,49 @@ const pendingEventsQueue: Array<{
   groupType?: string;
   groupKey?: string;
 }> = [];
+
+function enqueuePendingEvent(item: (typeof pendingEventsQueue)[number]) {
+  if (pendingEventsQueue.length >= MAX_PENDING_EVENTS_QUEUE) {
+    pendingEventsQueue.shift();
+    droppedEvents += 1;
+  }
+  pendingEventsQueue.push(item);
+}
+
+function recordAnalyticsFailure(reason: string, statusOverride?: AnalyticsHealthStatus) {
+  if (statusOverride) {
+    analyticsStatus = statusOverride;
+  }
+  analyticsFailureReason = reason;
+  analyticsLastErrorAt = Date.now();
+  captureFailures += 1;
+}
+
+export function getAnalyticsHealth(): AnalyticsHealthSnapshot {
+  return {
+    status: analyticsStatus,
+    active: analyticsActive,
+    reason: analyticsFailureReason,
+    last_error_at: analyticsLastErrorAt,
+    capture_failures: captureFailures,
+    dropped_events: droppedEvents,
+    queued_events: pendingEventsQueue.length,
+  };
+}
+
+export function resetAnalyticsRuntimeForTests(): void {
+  posthogInstance = null;
+  initialized = false;
+  analyticsActive = false;
+  initPromise = null;
+  analyticsStatus = 'uninitialized';
+  analyticsFailureReason = null;
+  analyticsLastErrorAt = null;
+  captureFailures = 0;
+  droppedEvents = 0;
+  pendingEventsQueue.length = 0;
+  lastOperationalScreen = '';
+}
 
 declare global {
   interface Window {
@@ -136,6 +262,9 @@ function flushPendingQueue() {
         posthogInstance.reset();
       }
     } catch (err) {
+      captureFailures += 1;
+      analyticsFailureReason = 'pending_flush_failed';
+      analyticsLastErrorAt = Date.now();
       console.warn('[analytics] Falha ao processar evento pendente:', err);
     }
   }
@@ -167,6 +296,9 @@ export function initAnalytics(): Promise<boolean> {
 
     if (typeof window === 'undefined') {
       analyticsActive = false;
+      analyticsStatus = 'disabled_unconfigured';
+      analyticsFailureReason = 'non_browser_environment';
+      pendingEventsQueue.length = 0;
       return false;
     }
 
@@ -176,6 +308,9 @@ export function initAnalytics(): Promise<boolean> {
 
     if (!projectToken) {
       analyticsActive = false;
+      analyticsStatus = 'disabled_unconfigured';
+      analyticsFailureReason = 'missing_project_token';
+      pendingEventsQueue.length = 0;
       return false;
     }
 
@@ -222,6 +357,8 @@ export function initAnalytics(): Promise<boolean> {
 
       posthogInstance = posthog;
       analyticsActive = true;
+      analyticsStatus = 'active';
+      analyticsFailureReason = null;
       window.fetch = observeOperationalFetch(window.fetch.bind(window), new URL(API_BASE_URL, window.location.href).origin,
         window.location.href, signal => trackAnalyticsEvent('operational_api_signal', enrichOperationalSignal(signal, resolveKomaHost().surface)));
       flushPendingQueue();
@@ -235,6 +372,10 @@ export function initAnalytics(): Promise<boolean> {
     } catch (error) {
       console.warn('[analytics] Falha ao inicializar PostHog:', error);
       analyticsActive = false;
+      analyticsStatus = 'unavailable';
+      analyticsFailureReason = 'sdk_init_failed';
+      analyticsLastErrorAt = Date.now();
+      pendingEventsQueue.length = 0;
       return false;
     }
   })();
@@ -277,10 +418,11 @@ export function trackAnalyticsEvent<E extends AnalyticsEventName>(
     try {
       posthogInstance.capture(event, sanitized);
     } catch (error) {
+      recordAnalyticsFailure('capture_failed');
       console.warn(`[analytics] Falha ao enviar evento ${event}:`, error);
     }
   } else if (!initialized) {
-    pendingEventsQueue.push({
+    enqueuePendingEvent({
       type: 'capture',
       event,
       properties: sanitized,
@@ -311,10 +453,11 @@ export function identifyOperator(
     try {
       posthogInstance.identify(distinctId, traits);
     } catch (error) {
+      recordAnalyticsFailure('identify_failed');
       console.warn('[analytics] Falha ao identificar operador:', error);
     }
   } else if (!initialized) {
-    pendingEventsQueue.push({
+    enqueuePendingEvent({
       type: 'identify',
       distinctId,
       properties: traits,
@@ -349,10 +492,11 @@ export function setRestaurantGroup(
     try {
       posthogInstance.group('restaurant', groupKey, groupProps);
     } catch (error) {
+      recordAnalyticsFailure('group_failed');
       console.warn('[analytics] Falha ao definir grupo de restaurante:', error);
     }
   } else if (!initialized) {
-    pendingEventsQueue.push({
+    enqueuePendingEvent({
       type: 'group',
       groupType: 'restaurant',
       groupKey,
@@ -376,10 +520,11 @@ export function resetAnalytics(): void {
     try {
       posthogInstance.reset();
     } catch (error) {
+      recordAnalyticsFailure('reset_failed');
       console.warn('[analytics] Falha ao reiniciar contexto de analytics:', error);
     }
   } else if (!initialized) {
-    pendingEventsQueue.push({
+    enqueuePendingEvent({
       type: 'reset',
     });
   }

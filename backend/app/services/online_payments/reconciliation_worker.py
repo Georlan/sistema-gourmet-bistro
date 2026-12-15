@@ -4,12 +4,14 @@ import asyncio
 import datetime
 import logging
 import os
+import time
 from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 
 from ...database import SessionLocal, tenant_session_scope
 from ...models import OnlinePaymentIntent, RestaurantPaymentAccount
 from ...websocket_manager import manager
+from ..worker_telemetry import record_worker_cycle
 from .pagbank.provider import PagBankError
 from .service import (
     UNRESOLVED_ONLINE_PAYMENT_STATUSES,
@@ -219,8 +221,14 @@ async def run_worker(poll_interval_seconds: float = 20.0) -> None:
     current_interval = base_interval
     while True:
         reconciled = 0
+        cycle_started = time.monotonic()
         try:
             reconciled = int(await asyncio.to_thread(reconcile_pending_intents) or 0)
+            record_worker_cycle(
+                "online_payment_reconciliation",
+                ok=True,
+                duration_ms=(time.monotonic() - cycle_started) * 1000.0,
+            )
             if reconciled > 0:
                 current_interval = base_interval
             else:
@@ -228,7 +236,13 @@ async def run_worker(poll_interval_seconds: float = 20.0) -> None:
             await asyncio.sleep(current_interval)
         except asyncio.CancelledError:
             break
-        except Exception:
+        except Exception as exc:
+            record_worker_cycle(
+                "online_payment_reconciliation",
+                ok=False,
+                duration_ms=(time.monotonic() - cycle_started) * 1000.0,
+                error_code=type(exc).__name__,
+            )
             logger.exception("Error in online payment reconciliation worker loop")
             try:
                 await asyncio.sleep(base_interval)

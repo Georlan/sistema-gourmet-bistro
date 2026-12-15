@@ -18,6 +18,7 @@ from ...database import TenantSession, engine, tenant_session_scope
 from ..scheduled_orders import release_due_scheduled_orders_in_session
 from ..operator_browser_registry import purge_expired_operator_browser_grants
 from ..order_chat_retention import purge_expired_order_chat_content
+from ..worker_telemetry import record_worker_cycle
 from .dispatcher import DEFAULT_STALE_TIMEOUT_SECONDS, dispatch_pending_outbox_events
 
 logger = logging.getLogger("koma.outbox.worker")
@@ -252,10 +253,16 @@ class OutboxWorker:
         idle_delay = self.poll_interval_seconds
 
         while self.is_running and not self._stop_event.is_set():
+            cycle_started = time.monotonic()
             try:
                 loop = asyncio.get_running_loop()
                 self._wake_event.clear()
                 stats = await loop.run_in_executor(None, self.run_once)
+                record_worker_cycle(
+                    "outbox_worker",
+                    ok=True,
+                    duration_ms=(time.monotonic() - cycle_started) * 1000.0,
+                )
                 now = time.monotonic()
                 if (
                     now >= self._next_operator_browser_retention_at
@@ -282,6 +289,12 @@ class OutboxWorker:
                 logger.info("[OUTBOX WORKER] Recebido cancelamento no worker %s.", self.worker_id)
                 break
             except Exception as exc:
+                record_worker_cycle(
+                    "outbox_worker",
+                    ok=False,
+                    duration_ms=(time.monotonic() - cycle_started) * 1000.0,
+                    error_code=type(exc).__name__,
+                )
                 logger.error("[OUTBOX WORKER] Erro não tratado no ciclo do worker %s: %s", self.worker_id, exc, exc_info=True)
                 await asyncio.sleep(2.0)
 

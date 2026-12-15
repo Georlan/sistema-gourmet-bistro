@@ -26,6 +26,7 @@ from ..integrations.sanitizer import sanitize_text
 from ..mcp_catalog import CORE_TOOL_SPECS, MCP_CATALOG_VERSION
 from ..mcp_coordination import get_agent_coordination_board
 from ..mcp_observability import get_mcp_self_health
+from ..services.worker_telemetry import get_worker_and_connector_health
 from ..models import (
     ExternalIssueLink,
     PrintAgentToken,
@@ -473,7 +474,7 @@ async def get_integration_registry(admin: dict = Depends(require_super_admin_per
         "latency_ms": linear_health.get("latency_ms") if isinstance(linear_health, dict) else None,
         "last_checked_at": linear_health.get("checked_at") if isinstance(linear_health, dict) else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "console_url": "https://linear.app/komafood",
-        "detail": linear_health.get("detail", "Falha de execução") if isinstance(linear_health, dict) else str(linear_health),
+        "detail": sanitize_text(str(linear_health.get("detail", "Falha de execução"))) if isinstance(linear_health, dict) else sanitize_text(str(linear_health)),
     }
 
     posthog_entry = {
@@ -486,17 +487,17 @@ async def get_integration_registry(admin: dict = Depends(require_super_admin_per
         "latency_ms": posthog_health.get("latency_ms") if isinstance(posthog_health, dict) else None,
         "last_checked_at": posthog_health.get("checked_at") if isinstance(posthog_health, dict) else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "console_url": posthog_client.get_dashboard_url(),
-        "detail": posthog_health.get("detail", "Falha de execução") if isinstance(posthog_health, dict) else str(posthog_health),
+        "detail": sanitize_text(str(posthog_health.get("detail", "Falha de execução"))) if isinstance(posthog_health, dict) else sanitize_text(str(posthog_health)),
     }
 
     services = [
         linear_entry,
         posthog_entry,
-        github_info if isinstance(github_info, dict) else {"id": "github", "name": "GitHub", "status": "disconnected", "detail": str(github_info)},
-        railway_info if isinstance(railway_info, dict) else {"id": "railway", "name": "Railway", "status": "disconnected", "detail": str(railway_info)},
-        cf_info if isinstance(cf_info, dict) else {"id": "cloudflare", "name": "Cloudflare", "status": "disconnected", "detail": str(cf_info)},
-        resend_info if isinstance(resend_info, dict) else {"id": "resend", "name": "Resend", "status": "disconnected", "detail": str(resend_info)},
-        koma_mcp_info if isinstance(koma_mcp_info, dict) else {"id": "koma_mcp", "name": "KÔMA MCP V2", "status": "warning", "detail": str(koma_mcp_info)},
+        github_info if isinstance(github_info, dict) else {"id": "github", "name": "GitHub", "status": "disconnected", "detail": sanitize_text(str(github_info))},
+        railway_info if isinstance(railway_info, dict) else {"id": "railway", "name": "Railway", "status": "disconnected", "detail": sanitize_text(str(railway_info))},
+        cf_info if isinstance(cf_info, dict) else {"id": "cloudflare", "name": "Cloudflare", "status": "disconnected", "detail": sanitize_text(str(cf_info))},
+        resend_info if isinstance(resend_info, dict) else {"id": "resend", "name": "Resend", "status": "disconnected", "detail": sanitize_text(str(resend_info))},
+        koma_mcp_info if isinstance(koma_mcp_info, dict) else {"id": "koma_mcp", "name": "KÔMA MCP V2", "status": "warning", "detail": sanitize_text(str(koma_mcp_info))},
     ]
 
     return {
@@ -517,6 +518,7 @@ async def get_mcp_integration_health(
     return {
         "probe": probe,
         "self_health": self_health,
+        "worker_telemetry": get_worker_and_connector_health(),
         "catalog_version": MCP_CATALOG_VERSION,
         "registered_tools_count": len(CORE_TOOL_SPECS),
         "tools": [{"name": spec.name, "category": spec.category, "introduced_in": spec.introduced_in} for spec in CORE_TOOL_SPECS],

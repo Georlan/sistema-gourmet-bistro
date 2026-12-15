@@ -16,6 +16,7 @@ from ..crypt import decrypt_field, encrypt_field
 from ..database import SessionLocal
 from ..signup_models import RestaurantSignup, SignupNotification
 from .email_delivery import send_email, provider_email_id, record_acceptance
+from .worker_telemetry import record_connector_status, record_worker_cycle
 
 logger = logging.getLogger(__name__)
 
@@ -588,25 +589,84 @@ def enqueue_billing_owner(db, *, tenant_id, invoice_id, period, event, amount):
 
 
 def _deliver(payload, delivery_id):
+    started = _monotonic()
     if payload["channel"] == "email":
         if not settings.RESEND_API_KEY or not settings.EMAIL_FROM:
+            record_connector_status(
+                "resend",
+                status="not_configured",
+                source="signup_notifications",
+                error_code="email_not_configured",
+            )
             raise RuntimeError("email_not_configured")
-        response = send_email({'from': settings.EMAIL_FROM, 'to': [payload['recipient']],
-            'subject': payload['subject'], 'text': payload['message']}, delivery_id, timeout=15)
+        try:
+            response = send_email({'from': settings.EMAIL_FROM, 'to': [payload['recipient']],
+                'subject': payload['subject'], 'text': payload['message']}, delivery_id, timeout=15)
+        except Exception as exc:
+            record_connector_status(
+                "resend",
+                status="unavailable",
+                source="signup_notifications",
+                error_code=type(exc).__name__,
+                latency_ms=(_monotonic() - started) * 1000.0,
+            )
+            raise
         if not response.is_success:
+            record_connector_status(
+                "resend",
+                status="unavailable" if response.status_code >= 500 else "degraded",
+                source="signup_notifications",
+                error_code=f"http_{response.status_code}",
+                latency_ms=(_monotonic() - started) * 1000.0,
+            )
             raise RuntimeError("email_provider_rejected")
+        record_connector_status(
+            "resend",
+            status="connected",
+            source="signup_notifications",
+            latency_ms=(_monotonic() - started) * 1000.0,
+        )
         return provider_email_id(response)
     elif payload["channel"] == "telegram":
         bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
         if not bot_token or not payload["recipient"]:
+            record_connector_status(
+                "telegram",
+                status="not_configured",
+                source="signup_notifications",
+                error_code="telegram_not_configured",
+            )
             raise RuntimeError("telegram_not_configured")
-        response = httpx.post(
-            f"https://api.telegram.org/bot{bot_token}/sendMessage",
-            timeout=15,
-            json={"chat_id": payload["recipient"], "text": payload["message"]},
-        )
+        try:
+            response = httpx.post(
+                f"https://api.telegram.org/bot{bot_token}/sendMessage",
+                timeout=15,
+                json={"chat_id": payload["recipient"], "text": payload["message"]},
+            )
+        except Exception as exc:
+            record_connector_status(
+                "telegram",
+                status="unavailable",
+                source="signup_notifications",
+                error_code=type(exc).__name__,
+                latency_ms=(_monotonic() - started) * 1000.0,
+            )
+            raise
         if not response.is_success or not response.json().get("ok"):
+            record_connector_status(
+                "telegram",
+                status="unavailable" if response.status_code >= 500 else "degraded",
+                source="signup_notifications",
+                error_code=f"http_{response.status_code}",
+                latency_ms=(_monotonic() - started) * 1000.0,
+            )
             raise RuntimeError("telegram_provider_rejected")
+        record_connector_status(
+            "telegram",
+            status="connected",
+            source="signup_notifications",
+            latency_ms=(_monotonic() - started) * 1000.0,
+        )
     else:
         raise RuntimeError("unknown_notification_channel")
 
@@ -733,9 +793,21 @@ async def run_worker():
                 except Exception:
                     logger.exception("Contract offer reminders cycle failed")
             processed = 0
+            cycle_started = _monotonic()
             try:
                 processed = int(await asyncio.to_thread(dispatch_batch) or 0)
-            except Exception:
+                record_worker_cycle(
+                    "signup_notifications",
+                    ok=True,
+                    duration_ms=(_monotonic() - cycle_started) * 1000.0,
+                )
+            except Exception as exc:
+                record_worker_cycle(
+                    "signup_notifications",
+                    ok=False,
+                    duration_ms=(_monotonic() - cycle_started) * 1000.0,
+                    error_code=type(exc).__name__,
+                )
                 logger.exception("Signup notification worker failed")
             if processed > 0:
                 idle_seconds = _WORKER_MIN_IDLE_SECONDS
