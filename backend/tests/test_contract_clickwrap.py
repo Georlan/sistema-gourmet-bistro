@@ -726,3 +726,28 @@ def test_cnpj_acceptance_freezes_new_provider_and_preserves_pf_receipt(client_an
             assert current["acceptedDocuments"] == _documents()
     finally:
         current_restaurante_id.reset(token)
+
+
+def test_review_candidate_rejected_without_changing_pf_copy(client_and_session):
+    client, Session = client_and_session
+    accepted = client.post("/api/contracts/accept", json=_payload())
+    assert accepted.status_code == 201, accepted.text
+    receipt = accepted.json()["receipt"]
+    assert receipt["documents"]["version"] == "3.8"
+    assert receipt["provider"]["taxIdKind"] == "cpf"
+    assert receipt["provider"]["identityVersion"] == "pf-v1"
+    with Session() as db:
+        row = db.execute(select(ContractAcceptance)).scalar_one()
+        original = (row.protocol, row.accepted_at, row.receipt_snapshot_encrypted)
+
+    candidate = _payload()
+    candidate["legal_version"] = "3.9"
+    for document in candidate["documents"].values():
+        document["version"] = "3.9"
+    rejected = client.post("/api/contracts/accept", json=candidate)
+    assert rejected.status_code == 409, rejected.text
+    assert "versão jurídica" in rejected.json()["detail"].lower()
+    with Session() as db:
+        row = db.execute(select(ContractAcceptance)).scalar_one()
+        assert (row.protocol, row.accepted_at, row.receipt_snapshot_encrypted) == original
+        assert contracts._receipt_from_row(row) == receipt

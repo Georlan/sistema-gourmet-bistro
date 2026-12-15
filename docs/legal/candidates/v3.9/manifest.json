@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "candidateRevision": "3.9.0-rc.1",
+  "candidateRevision": "3.9.0-rc.2",
   "targetLegalVersion": "3.9",
   "status": "review-only",
   "publishable": false,
@@ -23,7 +23,10 @@
     "processorInventory",
     "transferMechanisms",
     "fiscalAndRecipientEvidence",
-    "effectiveAt"
+    "effectiveAt",
+    "noticeAndReacceptance",
+    "cancellationAndExport",
+    "supportAndIncidentCommitments"
   ],
   "documents": [
     {
@@ -34,7 +37,7 @@
         "1. Identificação das partes e formação do contrato",
         "25. Aceite eletrônico e evidências"
       ],
-      "reviewTopic": "Identificação, formação e vigência"
+      "reviewTopic": "Identidade por aceite, aviso e vigência prospectiva"
     },
     {
       "slug": "planos",
@@ -44,7 +47,7 @@
         "6. Métodos de pagamento da assinatura",
         "10. Estornos, contestação e acesso por ciclo"
       ],
-      "reviewTopic": "Condições comerciais"
+      "reviewTopic": "Ciclo, preço bruto, tolerância, restrição de novas vendas e estorno"
     },
     {
       "slug": "privacidade",
@@ -55,7 +58,7 @@
         "7. Finalidades e bases legais",
         "12. Segurança, incidentes e contato"
       ],
-      "reviewTopic": "Papéis e canal do SaaS"
+      "reviewTopic": "Papéis, finalidade, retenção e canal por operação"
     },
     {
       "slug": "dpa",
@@ -66,7 +69,7 @@
         "6. Obrigações do KÔMA Operador",
         "10. Incidentes"
       ],
-      "reviewTopic": "Incorporação, papéis e obrigações"
+      "reviewTopic": "Instruções, cooperação e incidentes sem presumir assinatura"
     },
     {
       "slug": "suboperadores",
@@ -76,7 +79,7 @@
         "1. Como interpretar esta lista",
         "12. Transferência internacional e mecanismos"
       ],
-      "reviewTopic": "Inventário e transferência"
+      "reviewTopic": "Compartilhamento por serviço e transferências a verificar"
     },
     {
       "slug": "cookies",
@@ -87,7 +90,7 @@
         "4. Analíticos e marketing",
         "5. Terceiros e controle pelo usuário"
       ],
-      "reviewTopic": "Identidade, retenção e preferências"
+      "reviewTopic": "Finalidade e duração por tecnologia e preferência"
     },
     {
       "slug": "cardapio-termos",
@@ -97,7 +100,7 @@
         "1. Quem vende o produto",
         "10. Suporte e lei aplicável"
       ],
-      "reviewTopic": "Vendedor do pedido, plataforma e atendimento"
+      "reviewTopic": "Responsável pela venda e atendimento do pedido"
     },
     {
       "slug": "cardapio-privacidade",
@@ -108,7 +111,7 @@
         "9. Direitos do titular",
         "10. Segurança e contato"
       ],
-      "reviewTopic": "Papéis de tratamento do cardápio"
+      "reviewTopic": "Direitos, retenção e encaminhamento por agente"
     }
   ],
   "gates": [
