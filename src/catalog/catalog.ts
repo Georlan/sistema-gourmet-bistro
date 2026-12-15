@@ -39,6 +39,7 @@ export interface CatalogProduct extends Product {
   grupos_modificadores?: CatalogModifierGroup[];
   ativo: boolean;
   cardapio_id?: string | null;
+  cardapios_extras_ids?: string[];
 }
 
 export interface CatalogSnapshot {
@@ -141,6 +142,9 @@ export function normalizeCatalogSnapshot(payload: unknown): CatalogSnapshot {
         grupos_modificadores: normalizeModifierGroups(item.grupos_modificadores),
         ativo: item.ativo !== false,
         cardapio_id: typeof item.cardapio_id === 'string' ? item.cardapio_id : null,
+        cardapios_extras_ids: Array.isArray(item.cardapios_extras_ids)
+          ? item.cardapios_extras_ids.filter((id): id is string => typeof id === 'string')
+          : [],
         // Preserve explicit family identity through the one operational catalog
         // owner. Losing this field makes the editor open a variant as a product.
         familia_id: typeof item.familia_id === 'string' ? item.familia_id : null,
@@ -160,7 +164,14 @@ export function normalizeCatalogSnapshot(payload: unknown): CatalogSnapshot {
   };
 }
 
-export function isProductSellable<T extends { ativo?: boolean; cardapio_id?: string | null; somente_promocao?: boolean }>(
+type ProductMenuMembership = { cardapio_id?: string | null; cardapios_extras_ids?: string[] };
+type SellableProduct = ProductMenuMembership & { ativo?: boolean; somente_promocao?: boolean };
+
+export function productIsInMenu(product: ProductMenuMembership, menuId: string): boolean {
+  return product.cardapio_id === menuId || product.cardapios_extras_ids?.includes(menuId) === true;
+}
+
+export function isProductSellable<T extends SellableProduct>(
   product: T | null | undefined,
   activeCardapioId?: string | null,
   activeIds?: string[],
@@ -168,15 +179,10 @@ export function isProductSellable<T extends { ativo?: boolean; cardapio_id?: str
   if (!product || product.ativo === false || product.somente_promocao === true) return false;
   const ids = (activeIds?.length ? activeIds : activeCardapioId ? [activeCardapioId] : [])
     .filter((id): id is string => Boolean(id && typeof id === 'string' && id.trim()));
-  if (ids.length > 0) {
-    if (!product.cardapio_id || !ids.includes(product.cardapio_id)) {
-      return false;
-    }
-  }
-  return true;
+  return ids.length === 0 || ids.some((id) => productIsInMenu(product, id));
 }
 
-export function getSellableProducts<T extends { ativo?: boolean; cardapio_id?: string | null; somente_promocao?: boolean }>(
+export function getSellableProducts<T extends SellableProduct>(
   products: T[],
   activeCardapioId?: string | null,
   activeIds?: string[],

@@ -102,13 +102,13 @@
 [data-koma-theme="dark"] .orders-workspace .orders-column--closing { --kc-column-body: #192f2d; --kc-column-edge: #426862; }
 /* Choose stage tabs by actual workspace width, including the sidebar and text scale. */
 @container cashier-content (max-width: 58rem) {
-  .orders-workspace .orders-mobile-stages { display: grid; }
+  .orders-workspace { --orders-wide-controls: none; --orders-tabs: grid; --orders-filtered-active: flex; }
   .orders-workspace .orders-board { grid-template-columns: minmax(0,1fr); }
   .orders-workspace .orders-column { display: none; }
   .orders-workspace .orders-column.is-mobile-active { display: flex; }
 }
 @container cashier-content (max-width: 66rem) {
-  html[data-koma-text-size="grande"] .orders-workspace .orders-mobile-stages { display: grid; }
+  html[data-koma-text-size="grande"] .orders-workspace { --orders-wide-controls: none; --orders-tabs: grid; --orders-filtered-active: flex; }
   html[data-koma-text-size="grande"] .orders-workspace .orders-board { grid-template-columns: minmax(0,1fr); }
   html[data-koma-text-size="grande"] .orders-workspace .orders-column { display: none; }
   html[data-koma-text-size="grande"] .orders-workspace .orders-column.is-mobile-active { display: flex; }
@@ -117,7 +117,7 @@
 .orders-workspace .orders-card__number { width: calc(3.5rem * var(--koma-text-scale,1)); flex-shrink: 0; }
 .orders-workspace .orders-card__number strong,.orders-workspace .orders-card__fulfillment-tag { white-space: nowrap; overflow-wrap: normal; word-break: normal; }
 @container cashier-content (max-width: 76rem) {
-  html[data-koma-text-size="gigante"] .orders-workspace .orders-mobile-stages { display: grid; }
+  html[data-koma-text-size="gigante"] .orders-workspace { --orders-wide-controls: none; --orders-tabs: grid; --orders-filtered-active: flex; }
   html[data-koma-text-size="gigante"] .orders-workspace .orders-board { grid-template-columns: minmax(0,1fr); }
   html[data-koma-text-size="gigante"] .orders-workspace .orders-column { display: none; }
   html[data-koma-text-size="gigante"] .orders-workspace .orders-column.is-mobile-active { display: flex; }

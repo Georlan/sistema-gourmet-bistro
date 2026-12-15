@@ -21,6 +21,15 @@
 
 ---
 
+### Manutenção rápida de um catálogo existente
+
+1. **Separe cadastro de mudança de regra.** Para cadastrar itens, identifique o restaurante, o cardápio em edição e o publicado, os produtos que já existem e os dados que faltam. Prepare apenas nome, categoria, preço confirmado e estado. Preço pendente fica visível na prévia como pendente; um rascunho de preço zero continua pausado. Cadastrar não significa publicar, abrir atendimento ou iniciar cobrança.
+2. **Reutilize identidade.** Ao mover ou compartilhar um produto, confira a semântica no contrato de catálogo e na API da versão publicada. Não transforme preço, foto, complementos ou histórico em uma cópia para driblar uma limitação. Separe a prévia de inclusões, alterações e itens sem mudança. Se houver autorização de aplicação, execute pela API apropriada e verifique o estado resultante; não use o assistente de implantação de uma nova loja para editar um turno, nem altere o banco manualmente. ID 6 permanece protegido.
+3. **Para mudança de código, use bancada repetível.** Abra worktree do SHA de `origin/main`; use dependências frontend do lockfile (`npm ci` na preparação do worktree), fixtures sintéticas, porta de navegador exclusiva e banco local descartável. Não reutilize o ambiente da loja. Para Alembic/RLS, prepare o PostgreSQL local antes dos testes e confirme explicitamente ambas as URLs de banco e as chaves fictícias antes de iniciar a API ou migrar.
+4. **Selecione os testes cedo.** Rode `npm run focus:check -- --dry-run` para ver o plano e depois `npm run focus:check -- --e2e`. Alterações nas rotas de produtos/famílias/menu público e nas telas do catálogo agora selecionam cenários existentes de publicação e edição; quando o spec de compartilhamento já estiver na branch, ele entra no mesmo plano. A prova de navegador cobre o fluxo do operador; a API em bancada cobre vitrine e rejeição de item indisponível no checkout. A suíte focal não substitui o gate de PostgreSQL nem os checks obrigatórios.
+5. **Meça o processo, não atribua toda a velocidade à IA.** Registre início, tempo até primeira prova, retrabalho de ambiente, tempo de testes e espera de CI separadamente. Para operação, conte quantos itens eram novos, reutilizados ou ficaram com preço pendente. Compare só tarefas de mesmo escopo e guarde a evidência no PR, sem credenciais ou dados privados.
+
+
 ## 2. Mapa de Autenticação, Escopos, Rotação e Revogação
 
 ### 2.1 Variáveis de Ambiente no Railway (`passionate-truth` / `Kôma`)

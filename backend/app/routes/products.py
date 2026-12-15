@@ -1,7 +1,10 @@
 from decimal import Decimal, ROUND_HALF_UP
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 from typing import List, Optional, Union, Literal
+from ..application.orders.pricing_loader import effective_product_price
+from ..promotions import active_promotions
+from ..catalog_menu_membership import matches_any_menu
 from ..catalog_addons import (
     effective_modifier_payloads_by_product,
     lock_catalog,
@@ -18,7 +21,7 @@ from ..catalog_ordering import (
 from ..marmitaria_catalog import enabled as marmitaria_enabled, size_category, size_key
 import uuid
 from ..database import get_db, require_tenant_id
-from ..models import Produto, Categoria, ObservacaoPredefinida, Usuario, Cardapio, ConfiguracaoRestaurante, GrupoModificador, ProdutoGrupoModificador
+from ..models import Produto, ProdutoCardapioExtra, Categoria, ObservacaoPredefinida, Usuario, Cardapio, ConfiguracaoRestaurante, GrupoModificador, ProdutoGrupoModificador
 from ..security import get_current_user, require_permission
 from ..schemas import (
     ProdutoResponse,
@@ -380,7 +383,7 @@ def reordenar_produtos(
 ):
     """Reordena produtos do restaurante autenticado de forma determinística."""
     rest_id = require_tenant_id()
-    produtos = db.query(Produto).filter_by(restaurante_id=rest_id).all()
+    produtos = db.query(Produto).options(selectinload(Produto.vinculos_cardapios_extras)).filter_by(restaurante_id=rest_id).all()
     prod_by_id = {prod.id: prod for prod in produtos}
 
     if data.produto_ids is not None:
@@ -406,7 +409,7 @@ def get_produtos(db: Session = Depends(get_db), current_user: Usuario = Depends(
     rest_id = require_tenant_id()
     products = (
         db.query(Produto)
-        .options(joinedload(Produto.categoria))
+        .options(joinedload(Produto.categoria), selectinload(Produto.vinculos_cardapios_extras))
         .filter(Produto.restaurante_id == rest_id)
         .all()
     )
@@ -437,7 +440,7 @@ def get_catalogo(
     )
     products = (
         db.query(Produto)
-        .options(joinedload(Produto.categoria))
+        .options(joinedload(Produto.categoria), selectinload(Produto.vinculos_cardapios_extras))
         .filter(Produto.restaurante_id == rest_id)
         .all()
     )
@@ -535,6 +538,54 @@ def create_cardapio(
     return novo_cardapio
 
 
+def _menu_selection_has_sellable_items(
+    db: Session, restaurante_id: int, menu_ids: list[str], config: ConfiguracaoRestaurante | None,
+) -> bool:
+    products = db.query(
+        Produto.id, Produto.ativo, Produto.somente_promocao, Produto.preco, Produto.preco_promocional,
+    ).filter(
+        Produto.restaurante_id == restaurante_id,
+        matches_any_menu(menu_ids),
+        Produto.ativo.is_(True),
+    ).all()
+    priced = [product for product in products if effective_product_price(product) > 0]
+    return any(not product.somente_promocao for product in priced) or bool(
+        priced and active_promotions(config, priced)
+    )
+
+
+def _require_sellable_menu_selection(
+    db: Session, restaurante_id: int, menu_ids: list[str], config: ConfiguracaoRestaurante | None,
+) -> None:
+    """Prevent replacing the active selection with nothing that checkout can sell."""
+    if not _menu_selection_has_sellable_items(db, restaurante_id, menu_ids, config):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ative pelo menos um produto com preço antes de publicar. O cardápio atual não foi alterado.",
+        )
+
+
+def _live_menu_before_membership_removal(
+    db: Session, product: Produto, primary: str | None, extras: list[str],
+) -> tuple[list[str], ConfiguracaoRestaurante] | None:
+    """Only guard an edit that would remove a currently sellable item's live membership."""
+    if not product.ativo or effective_product_price(product) <= 0:
+        return None
+    before = {product.cardapio_id, *product.cardapios_extras_ids}
+    after = {primary, *extras}
+    if not before - after:
+        return None
+    config = db.query(ConfiguracaoRestaurante).filter_by(restaurante_id=product.restaurante_id).first()
+    if not config or not config.cardapio_ativo_id:
+        return None
+    ids = [config.cardapio_ativo_id, *(config.cardapios_adicionais_ids or [])]
+    if not before.intersection(ids) or after.intersection(ids):
+        return None
+    if not _menu_selection_has_sellable_items(db, product.restaurante_id, ids, config):
+        return None
+    return ids, config
+
+
 @router.post("/menus/{cardapio_id}/publicar")
 def publish_cardapio(
     cardapio_id: str,
@@ -553,10 +604,12 @@ def publish_cardapio(
     if not cardapio:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Cardápio não encontrado.")
 
+    lock_catalog(db, rest_id)
     query = db.query(ConfiguracaoRestaurante).filter(ConfiguracaoRestaurante.restaurante_id == rest_id)
     if db.bind and db.bind.dialect.name == "postgresql":
         query = query.with_for_update(of=ConfiguracaoRestaurante)
     config = query.first()
+    _require_sellable_menu_selection(db, rest_id, [cardapio.id], config)
 
     if not config:
         config = ConfiguracaoRestaurante(
@@ -596,6 +649,7 @@ def set_active_cardapios(
     ids = list(dict.fromkeys(data))
     if not ids or len(ids) > 50 or len(ids) != len(data):
         raise HTTPException(status_code=400, detail="Selecione ao menos um cardápio, sem duplicações.")
+    lock_catalog(db, rest_id)
     query = db.query(ConfiguracaoRestaurante).filter(ConfiguracaoRestaurante.restaurante_id == rest_id)
     if db.bind and db.bind.dialect.name == "postgresql":
         query = query.with_for_update(of=ConfiguracaoRestaurante)
@@ -603,6 +657,7 @@ def set_active_cardapios(
     menus = db.query(Cardapio.id).filter(Cardapio.restaurante_id == rest_id, Cardapio.id.in_(ids)).all()
     if len(menus) != len(ids):
         raise HTTPException(status_code=404, detail="Cardápio não encontrado.")
+    _require_sellable_menu_selection(db, rest_id, ids, config)
     if not config:
         config = ConfiguracaoRestaurante(restaurante_id=rest_id)
         db.add(config)
@@ -624,6 +679,7 @@ def move_produto_cardapio(
     """Move um produto para outro cardápio do estabelecimento mantendo seu ID e histórico."""
     del current_user
     rest_id = require_tenant_id()
+    lock_catalog(db, rest_id)
 
     produto = db.query(Produto).filter(
         Produto.restaurante_id == rest_id,
@@ -645,6 +701,7 @@ def move_produto_cardapio(
     else:
         produto.cardapio_id = None
 
+    _set_extra_product_menus(db, produto, produto.cardapios_extras_ids)
     db.commit()
     db.refresh(produto)
     notify_catalog_update(background_tasks, "Produto movido de cardápio", rest_id)
@@ -852,8 +909,6 @@ def update_produtos_lote(
         dict.fromkeys(gid.strip() for gid in (data.remover_grupos_modificadores_ids or []) if gid.strip())
     )
     modifier_scope_changed = bool(data.categoria_id or add_group_ids or remove_group_ids)
-    if modifier_scope_changed:
-        lock_catalog(db, rest_id)
     price_ops = [
         op is not None
         for op in (data.reajuste_percentual, data.reajuste_valor, data.preco_fixo)
@@ -863,6 +918,9 @@ def update_produtos_lote(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Escolha apenas um tipo de alteração de preço por operação.",
         )
+
+    if modifier_scope_changed or any(price_ops):
+        lock_catalog(db, rest_id)
 
     has_any_change = (
         any(price_ops)
@@ -1122,6 +1180,55 @@ def duplicar_produto(
     notify_catalog_update(background_tasks, "Produto duplicado", rest_id)
     return cloned
 
+def _set_extra_product_menus(db: Session, product: Produto, raw_ids: list[str]) -> None:
+    ids = set(raw_ids) - {product.cardapio_id}
+    if len(ids) > 50:
+        raise HTTPException(400, "Selecione no máximo 50 cardápios extras para o produto.")
+    if ids:
+        available = db.query(Cardapio.id).filter(
+            Cardapio.restaurante_id == product.restaurante_id, Cardapio.id.in_(ids),
+        ).all()
+        if len(available) != len(ids):
+            raise HTTPException(400, "Um dos cardápios selecionados não existe neste restaurante.")
+    previous = {link.cardapio_id: link for link in product.vinculos_cardapios_extras}
+    product.vinculos_cardapios_extras = [
+        previous[menu] if menu in previous else ProdutoCardapioExtra(cardapio_id=menu)
+        for menu in sorted(ids)
+    ]
+
+
+@router.put("/{produto_id}/cardapios/{cardapio_id}", response_model=ProdutoResponse)
+def add_existing_product_to_menu(
+    produto_id: str,
+    cardapio_id: str,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("catalogo:administrar")),
+):
+    """Add only a membership; do not resave price, media, modifiers or activity."""
+    del current_user
+    rest_id = require_tenant_id()
+    lock_catalog(db, rest_id)
+    product = db.query(Produto).filter_by(restaurante_id=rest_id, id=produto_id).first()
+    if not product:
+        raise HTTPException(404, "Produto não encontrado.")
+    if product.familia_id:
+        raise HTTPException(409, "Produtos com variações usam o cardápio da família.")
+    if cardapio_id == product.cardapio_id or cardapio_id in product.cardapios_extras_ids:
+        return product
+    if not product.cardapio_id:
+        menu = db.query(Cardapio.id).filter_by(restaurante_id=rest_id, id=cardapio_id).first()
+        if not menu:
+            raise HTTPException(400, "O cardápio informado não existe neste restaurante.")
+        product.cardapio_id = cardapio_id
+        _set_extra_product_menus(db, product, product.cardapios_extras_ids)
+    else:
+        _set_extra_product_menus(db, product, [*product.cardapios_extras_ids, cardapio_id])
+    db.commit()
+    notify_catalog_update(background_tasks, "Produto incluído em outro cardápio", rest_id)
+    return product
+
+
 @router.post("/", response_model=ProdutoResponse, status_code=status.HTTP_201_CREATED)
 def create_produto(
     produto_data: ProdutoCreate,
@@ -1156,6 +1263,7 @@ def create_produto(
         )
 
     payload = produto_data.model_dump()
+    extra_ids = payload.pop("cardapios_extras_ids")
     clean_img, clean_gal = _validate_product_media_fields(
         rest_id,
         payload.get("imagem"),
@@ -1192,6 +1300,7 @@ def create_produto(
         **payload,
         restaurante_id=rest_id,
     )
+    _set_extra_product_menus(db, novo_produto, extra_ids)
     db.add(novo_produto)
     db.flush()
     validate_feasible_required_modifier_groups(db, rest_id, [novo_produto])
@@ -1211,7 +1320,8 @@ def update_produto(
     """Atualiza as informações de um produto, incluindo seu preço ou status de ativação."""
     rest_id = require_tenant_id()
     data = update_data.model_dump(exclude_unset=True)
-    if {"ativo", "categoria_id", "familia_id"} & data.keys():
+    extra_ids = data.pop("cardapios_extras_ids", None)
+    if extra_ids is not None or {"ativo", "categoria_id", "familia_id", "cardapio_id", "preco", "preco_promocional", "somente_promocao"} & data.keys():
         lock_catalog(db, rest_id)
     db_produto = db.query(Produto).filter(
         Produto.restaurante_id == rest_id,
@@ -1223,7 +1333,7 @@ def update_produto(
             detail="Produto não encontrado"
         )
 
-    if db_produto.familia_id and any(key in data for key in ("categoria_id", "cardapio_id", "somente_promocao")):
+    if db_produto.familia_id and (extra_ids is not None or any(key in data for key in ("categoria_id", "cardapio_id", "somente_promocao"))):
         raise HTTPException(409, "As variantes usam categoria e cardápio comuns. Edite a família.")
     if "imagem" in data or "imagens_galeria" in data:
         clean_img, clean_gal = _validate_product_media_fields(
@@ -1294,13 +1404,30 @@ def update_produto(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Preço promocional deve ser menor que o preço normal do produto.",
                 )
+    protected_selection = (
+        _live_menu_before_membership_removal(
+            db, db_produto, data.get("cardapio_id", db_produto.cardapio_id), extra_ids,
+        )
+        if extra_ids is not None else None
+    )
     scope_changed = any(key in data and data[key] != getattr(db_produto, key)
                         for key in ("ativo", "categoria_id", "familia_id"))
     before = snapshot_required_modifier_feasibility(db, rest_id, [db_produto]) if scope_changed else None
     for key, value in data.items():
         setattr(db_produto, key, value)
 
+    if extra_ids is not None:
+        _set_extra_product_menus(db, db_produto, extra_ids)
+    elif "cardapio_id" in data:
+        # Legacy editor can still move the primary without touching other memberships.
+        _set_extra_product_menus(db, db_produto, db_produto.cardapios_extras_ids)
     db.flush()
+    if protected_selection is not None:
+        ids, config = protected_selection
+        if not _menu_selection_has_sellable_items(db, rest_id, ids, config):
+            raise HTTPException(
+                409, "Este é o último produto à venda nos cardápios publicados. Inclua outro produto com preço antes de removê-lo.",
+            )
     if scope_changed and db_produto.ativo:
         validate_feasible_required_modifier_groups(db, rest_id, [db_produto], before=before)
     db.commit()
@@ -1317,6 +1444,7 @@ def delete_produto(
 ):
     """Remove um produto dos canais de venda preservando o histórico."""
     rest_id = require_tenant_id()
+    lock_catalog(db, rest_id)
     db_produto = db.query(Produto).filter(
         Produto.restaurante_id == rest_id,
         Produto.id == produto_id,

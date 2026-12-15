@@ -82,11 +82,14 @@ test('cadastro em massa, criação inline de categoria, complementos em lote, du
   await expect(page.getByText('X-Burguer')).toBeVisible({ timeout: 15_000 });
 
   // 1. Duplicação rápida 1-clique
+  await page.getByRole('button', { name: 'Ações de X-Burguer', exact: true }).click();
   await page.getByRole('button', { name: 'Duplicar X-Burguer', exact: true }).click();
   await expect.poll(() => duplicatedId).toBe('p-1-copy');
   await expect(page.getByText('X-Burguer (Cópia)')).toBeVisible();
 
   // 2. Seleção múltipla + grupo de complementos em lote + criação inline de categoria
+  const moreActions = page.getByRole('button', { name: 'Mais ações', exact: true });
+  if (await moreActions.isVisible() && await moreActions.getAttribute('aria-expanded') === 'false') await moreActions.click();
   await page.getByRole('button', { name: 'Selecionar produtos', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Selecionar X-Burguer', exact: true }).check();
   await page.getByRole('checkbox', { name: 'Selecionar X-Bacon', exact: true }).check();
@@ -96,6 +99,7 @@ test('cadastro em massa, criação inline de categoria, complementos em lote, du
   await expect.poll(() => (batchPayload?.adicionar_grupos_modificadores_ids as string[] | undefined)?.[0]).toBe('grp-1');
 
   // Reabre seleção para criar categoria inline e mover os selecionados
+  if (await moreActions.isVisible() && await moreActions.getAttribute('aria-expanded') === 'false') await moreActions.click();
   await page.getByRole('button', { name: 'Selecionar produtos', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Selecionar X-Burguer', exact: true }).check();
   await page.getByRole('button', { name: '+ Nova', exact: true }).click();
@@ -104,6 +108,7 @@ test('cadastro em massa, criação inline de categoria, complementos em lote, du
   await expect.poll(() => batchPayload?.categoria_id).toBe('cat-especiais');
 
   // 3. Importação rápida em massa (WhatsApp -> Prévia editável -> Publicar merge)
+  if (await moreActions.isVisible() && await moreActions.getAttribute('aria-expanded') === 'false') await moreActions.click();
   await page.getByRole('button', { name: 'Importar em massa', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Importar cardápio em massa', exact: true });
   await expect(dialog).toBeVisible();

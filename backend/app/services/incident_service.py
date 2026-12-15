@@ -4,7 +4,7 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel
-from sqlalchemy import and_, inspect as sa_inspect, or_
+from sqlalchemy import and_, case, inspect as sa_inspect, literal, or_
 from sqlalchemy.orm import Session
 
 from ..application.printing.diagnostics import TARGETED_TEST_PRINT_SOURCE_TYPES
@@ -21,6 +21,7 @@ from ..models import (
     SuperAdminAuditLog,
     Usuario,
 )
+from ..super_admin_finance_models import SaaSBillingWebhookEvent
 from .outbox.dispatcher import recover_stale_outbox_claims
 
 logger = logging.getLogger("koma.services.incident_service")
@@ -37,6 +38,7 @@ class IncidentSeverity(str, Enum):
 class IncidentSource(str, Enum):
     OUTBOX = "outbox"
     MERCADO_PAGO = "mercado_pago"
+    ASAAS_SAAS = "asaas_saas"
     IMPRESSAO = "impressao"
     ACESSO = "acesso"
     TENANT = "tenant"
@@ -130,6 +132,58 @@ def diagnose_all_incidents(
         reverse=False,
     )
     return incidents
+
+
+
+def _asaas_saas_incidents(db: Session, tenant_id: int) -> list[IncidentItem]:
+    from ..central_control_models import SuperAdminIncidentState
+
+    inbox = SaaSBillingWebhookEvent
+    operational_state = SuperAdminIncidentState
+    inbox_id_prefix = "saas_asaas_webhook_"
+    # Some SQLite benches do not install billing metadata. Production provides it
+    # via migrations; do not swallow an unavailable source there.
+    inspector = sa_inspect(db.connection()) if db.get_bind().dialect.name == "sqlite" else None
+    if inspector is not None and not inspector.has_table(inbox.__tablename__):
+        return []
+
+    candidates = db.query(inbox.id, inbox.processing_status, inbox.received_at).filter(
+        inbox.restaurante_id == tenant_id,
+        inbox.provider == "asaas",
+        inbox.processing_status.in_(("failed", "disputed")),
+    )
+    if inspector is None or inspector.has_table(operational_state.__tablename__):
+        # Resolve state in the existing tenant + incident unique index before
+        # LIMIT: 50 recent closed incidents must not hide an older open one.
+        candidates = candidates.outerjoin(
+            operational_state,
+            and_(
+                operational_state.restaurante_id == tenant_id,
+                operational_state.incident_key == literal(inbox_id_prefix) + inbox.id,
+            ),
+        ).order_by(case((operational_state.state == "resolved", 1), else_=0))
+    rows = candidates.order_by(inbox.received_at.desc(), inbox.id.desc()).limit(50).all()
+    return [
+        IncidentItem(
+            id=f"{inbox_id_prefix}{inbox_id}",
+            tenant_id=tenant_id,
+            tenant_name=f"Tenant #{tenant_id}",
+            source=IncidentSource.ASAAS_SAAS,
+            severity=IncidentSeverity.HIGH,
+            title=(
+                "Asaas: divergência em evento da assinatura"
+                if status == "disputed"
+                else "Asaas: falha ao processar evento da assinatura"
+            ),
+            detail="O estado foi registrado na fila de eventos de cobrança do KÔMA.",
+            evidence={"inbox_id": inbox_id, "processing_status": status},
+            detected_at=_as_utc(received_at).isoformat(),
+            recommended_action="Conferir o evento no painel Asaas do KÔMA antes de registrar a resolução.",
+            hypothesis="A fila de cobrança registrou uma falha ou divergência ainda não tratada nesta triagem.",
+            recovery_evidence_hint="Registrar a evidência da conferência; resolver o incidente não altera a cobrança.",
+        )
+        for inbox_id, status, received_at in rows
+    ]
 
 
 def _diagnose_tenant_incidents(
@@ -628,6 +682,9 @@ def _diagnose_tenant_incidents(
                         playbook_key="reconcile_subscription_status",
                     )
                 )
+
+    if not filter_source or filter_source == IncidentSource.ASAAS_SAAS.value:
+        incidents.extend(_asaas_saas_incidents(db, tenant_id))
 
     states_map = _load_incident_states(db, tenant_id)
     if states_map:

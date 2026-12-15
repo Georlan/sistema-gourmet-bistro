@@ -1,6 +1,8 @@
 import datetime
+import json
 import uuid
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -19,6 +21,7 @@ from app.models import (
     ConfigFidelizacao,
     ConfiguracaoRestaurante,
     Cupom,
+    DirectPixFeeInvoice,
     HistoricoFidelidade,
     Insumo,
     IntegrationOutbox,
@@ -41,6 +44,8 @@ from app.security import create_access_token
 from app.services.cash_reconciliation import cash_shift_totals
 from app.services.financial_read import count_period_sales, load_period_totals
 from app.services.fiscal_documents import FiscalDocumentPersistenceError, create_numbered_fiscal_document
+from app.services import saas_asaas, saas_subscription_admin
+from app.services.saas_asaas import ASAAS_SANDBOX_BASE_URL, SaasAsaasService
 from app.services.restaurant_provisioning import (
     is_provisional_preparation,
     is_superadmin_operational_qa_active,
@@ -158,7 +163,7 @@ def setup_db(monkeypatch):
         _cleanup(db)
 
 
-def test_qa_token_isolates_public_traffic_shields_side_effects_and_transitions_cleanly():
+def test_qa_token_isolates_public_traffic_shields_side_effects_and_transitions_cleanly(monkeypatch):
     client = TestClient(app)
     sa_headers = _superadmin_headers()
 
@@ -471,6 +476,36 @@ def test_qa_token_isolates_public_traffic_shields_side_effects_and_transitions_c
     assert res_invite.status_code == 201, res_invite.text
     invite_token = res_invite.json()["token"]
 
+    # Simula apenas a borda HTTP do Asaas: usa o handler e a persistência reais
+    # do KÔMA, com a mesma loja sintética que aceitou e começou o trial.
+    customer_reference = f"KOMA-TENANT-{TENANT_QA}"
+    simulated_customer = {}
+    provider_calls = []
+
+    def provider(request):
+        assert str(request.url).startswith(f"{ASAAS_SANDBOX_BASE_URL}/")
+        assert request.url.path == "/v3/customers", "QA não pode criar cobrança ou recorrência"
+        provider_calls.append(request.method)
+        if request.method == "GET":
+            assert request.url.params["externalReference"] == customer_reference
+            return httpx.Response(200, json={"data": [simulated_customer] if simulated_customer else []})
+        assert request.method == "POST" and not simulated_customer
+        customer_payload = json.loads(request.content)
+        assert customer_payload["externalReference"] == customer_reference
+        assert customer_payload["email"] == "qa-aceite@koma.test"
+        assert customer_payload["notificationDisabled"] is True
+        simulated_customer.update(id="cus_jornada_b_simulated", externalReference=customer_reference)
+        return httpx.Response(201, json=simulated_customer)
+
+    mocked_asaas = SaasAsaasService(
+        api_key="fixture", webhook_token="fixture-webhook", asaas_env="sandbox",
+        enabled=True, transport=httpx.MockTransport(provider),
+    )
+    monkeypatch.setattr(saas_asaas, "default_saas_asaas_service", mocked_asaas)
+    monkeypatch.setattr(saas_subscription_admin, "default_saas_asaas_service", mocked_asaas)
+    monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
+    monkeypatch.setenv("KOMA_SAAS_CHECKOUT_CUTOVER_ENABLED", "true")
+
     res_accept = client.post(
         "/api/contracts/invite/accept",
         json={
@@ -498,6 +533,7 @@ def test_qa_token_isolates_public_traffic_shields_side_effects_and_transitions_c
     assert accepted["autoReleased"] is True
     assert accepted["trialStarted"] is True
     assert accepted["subscriptionStatus"] == "trialing"
+    assert accepted["payerSynced"] is True
 
     with SessionLocal() as db:
         assert is_superadmin_operational_qa_active(db, TENANT_QA) is False
@@ -506,6 +542,24 @@ def test_qa_token_isolates_public_traffic_shields_side_effects_and_transitions_c
         sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == TENANT_QA).one()
         assert sub.status == "trialing"
         assert sub.payment_method_type == "pix"
+
+    sync_url = f"/api/super-admin/billing/restaurants/{TENANT_QA}/subscription/sync-asaas"
+    payload = {
+        "create_recurring_subscription": False, "replace_existing_subscription": False,
+        "reason": "Simulação local da Jornada B sem cobrança",
+    }
+    for _ in range(2):
+        synced = client.post(sync_url, headers=sa_headers, json=payload)
+        assert synced.status_code == 200, synced.text
+        assert synced.json()["providerCustomerId"] == "cus_jornada_b_simulated"
+        assert synced.json()["providerSubscriptionId"] is None
+    assert provider_calls == ["GET", "POST", "GET", "GET"]
+    with SessionLocal() as db:
+        sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == TENANT_QA).one()
+        assert sub.status == "trialing"
+        assert sub.provider_customer_id == "cus_jornada_b_simulated"
+        assert sub.provider_subscription_id is None
+        assert db.query(DirectPixFeeInvoice).filter(DirectPixFeeInvoice.restaurante_id == TENANT_QA).count() == 0
 
     # Sem regressão no onboarding após aceite e operação comercial liberada para visitantes
     res_status = client.get("/api/onboarding/status", headers=admin_headers)

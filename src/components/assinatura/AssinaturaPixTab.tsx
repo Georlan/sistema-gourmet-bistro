@@ -144,7 +144,7 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
   };
 
   return (
-    <div className="space-y-6 text-left animate-fade-in pb-12">
+    <div className={`space-y-6 text-left pb-12 ${activeSubTab === 'meu_plano' ? '' : 'animate-fade-in'}`}>
       {/* BANNER FIXO PARA AVISO DE REDIRECIONAMENTO */}
       {bannerNotice && activeSubTab === 'planos_upgrade' && (
         <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-3xl flex items-center justify-between gap-3 text-amber-200 text-xs shadow-lg">
@@ -167,7 +167,7 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
 
       {/* 2. SUB-ABA 1: MEU PLANO & CONSUMO DO MÊS */}
       {activeSubTab === 'meu_plano' && (
-        <div className="space-y-6 animate-fade-in">
+        <div className="space-y-6">
           <SubscriptionControl />
           {/* RESUMO COMPACTO DO PLANO ATUAL */}
           <div className="bg-koma-panel border border-koma-border p-5 rounded-3xl space-y-4 shadow-sm">

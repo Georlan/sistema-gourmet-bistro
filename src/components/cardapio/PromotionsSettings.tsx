@@ -813,18 +813,14 @@ export default function PromotionsSettings({
             </span>
           </div>
           <p className="mt-1 text-xs text-koma-muted">
-            Crie descontos em 1 item, ofertas Compre N e ganhe M ou combos com preço fechado para o topo do cardápio.
+            Desconto em um item, combo ou oferta de brinde.
           </p>
         </div>
         {!showEditor && (
           <button
             type="button"
             onClick={newOffer}
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition"
-            style={{
-              background: 'var(--koma-action-bg)',
-              color: 'var(--koma-action-text)',
-            }}
+            className="koma-catalog-button koma-catalog-primary inline-flex min-h-11 w-full items-center justify-center gap-2 px-4 text-sm font-bold sm:w-auto"
           >
             <Plus size={17} aria-hidden="true" /> Nova oferta
           </button>
@@ -1542,7 +1538,7 @@ export default function PromotionsSettings({
           />
           <p className="text-sm font-bold text-koma-foreground">Nenhuma promoção cadastrada</p>
           <p className="mt-1 max-w-sm text-xs text-koma-muted">
-            Crie uma oferta Compre e Ganhe, monte um combo com preço fechado ou aplique desconto em 1 item.
+            Use Nova oferta para começar.
           </p>
         </div>
       ) : (

@@ -75,6 +75,16 @@ interface Props {
 }
 
 export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, pdvTableOptions, pdv }: Props) {
+  const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && !navigator.onLine);
+  useEffect(() => {
+    const update = () => setOffline(!navigator.onLine);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => {
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
   const {
     activePromotions,
     configuringPromotion,
@@ -90,6 +100,8 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
     pdvSelectedCategory,
     setPdvSelectedCategory,
     pdvCart,
+    pdvRecovery,
+    acknowledgeEditedDraft,
     setPdvCart,
     pdvCustomerName,
     setPdvCustomerName,
@@ -1025,6 +1037,21 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
                       </div>
                     </div>
                   )}
+                  {pdvRecovery && (
+                    <div className="col-span-full pr-14 text-xs leading-4 text-koma-foreground" data-testid="pdv-unconfirmed">
+                      <p id="pdv-retry-status" role="status">
+                        <strong>Sem confirmação. </strong>
+                        {pdvRecovery === 'edited' ? 'O pedido mudou. Confira o anterior em Pedidos antes de lançar outro.'
+                          : offline ? 'Aguarde a rede e confira em Pedidos.'
+                            : 'Confira em Pedidos ou tente novamente sem alterar os dados.'}
+                      </p>
+                      {pdvRecovery === 'edited' && (
+                        <button type="button" className="min-h-11 font-bold underline" onClick={acknowledgeEditedDraft}>
+                          Já conferi em Pedidos
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <div className="cashier-pdv-cart__total mb-2 flex items-center justify-between font-bold text-koma-foreground">
                     <span className="cashier-pdv-cart__footer-left">Total do pedido</span>
                     <span className="cashier-pdv-cart__total-value tabular-nums"><strong>{formatCurrency(cartTotal)}</strong></span>
@@ -1041,14 +1068,15 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
                   <button
                     id="pdv-submit-btn"
                     type="submit"
-                    disabled={pdvCart.length === 0 || isLoading || cartHasUnavailableItems}
+                    aria-describedby={pdvRecovery ? 'pdv-retry-status' : undefined}
+                    disabled={offline || pdvRecovery === 'edited' || pdvCart.length === 0 || isLoading || cartHasUnavailableItems}
                     title={cartHasUnavailableItems ? 'Remova os itens indisponíveis antes de lançar o pedido' : undefined}
                     aria-label={cartHasUnavailableItems ? 'Remova os itens indisponíveis para lançar' : undefined}
                     className="cashier-pdv-cart__submit w-full min-h-11 rounded-xl border font-bold cursor-pointer flex flex-col items-center justify-center gap-0.5"
                   >
                     <div className="flex items-center gap-2">
                       <Check size={16} aria-hidden="true" />
-                      <span>Lançar Pedido</span>
+                      <span>{offline ? 'Sem conexão' : pdvRecovery ? 'Tentar novamente' : 'Lançar Pedido'}</span>
                     </div>
                   </button>
                 </div>

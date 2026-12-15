@@ -48,6 +48,7 @@ class ValidationProduct:
     price: Decimal
     is_active: bool
     cardapio_id: str | None = None
+    cardapios_extras_ids: tuple[str, ...] = ()
     is_promotion_exclusive: bool = False
     allowed_modifier_group_ids: tuple[str, ...] = ()
     modifier_selection_limits: tuple[tuple[str, int, int, str], ...] = ()
@@ -256,7 +257,8 @@ class OrderValidationService:
 
             if context.active_cardapio_id:
                 prod_menu = str(prod.cardapio_id).strip() if prod.cardapio_id else None
-                if not prod_menu or prod_menu not in (context.active_cardapio_id, *context.additional_cardapio_ids):
+                active_ids = (context.active_cardapio_id, *context.additional_cardapio_ids)
+                if prod_menu not in active_ids and not any(menu in active_ids for menu in prod.cardapios_extras_ids):
                     raise ProductMenuInactiveError(raw_item.product_id, prod.name)
 
             base_price = to_money_decimal(prod.price)

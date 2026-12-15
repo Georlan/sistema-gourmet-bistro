@@ -87,6 +87,18 @@ export default function PendingContractOfferForm({ token, pendingOffer, onAccept
     else if (offerTaxKind === 'cnpj') setOfferSameRep(false);
   }, [offerTaxKind]);
 
+  const emailField = useRef<HTMLInputElement>(null);
+  const [emailValid, setEmailValid] = useState(false);
+  useEffect(() => {
+    setEmailValid(Boolean(emailField.current?.validity.valid));
+  }, [offerEmail]);
+
+  const useSame = offerSameRep && offerTaxKind === 'cpf';
+  const finalRepName = useSame ? offerPartyName.trim() : offerRepName.trim();
+  const finalRepCpf = useSame ? offerTaxId.trim() : offerRepCpf.trim();
+  const ready = Boolean(token && pendingOffer.canAccept && offerPartyName.trim() && offerTaxKind
+    && emailValid && offerEmail.trim() && offerPhone.trim() && finalRepName && isValidCpf(finalRepCpf) && offerPowers);
+
   const submitSelfContractAccept = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!token || offerBusy || submitInFlightRef.current) return;
@@ -95,9 +107,6 @@ export default function PendingContractOfferForm({ token, pendingOffer, onAccept
       setOfferError('Informe um CPF ou CNPJ válido.');
       return;
     }
-    const useSame = offerSameRep && offerTaxKind === 'cpf';
-    const finalRepName = useSame ? offerPartyName.trim() : offerRepName.trim();
-    const finalRepCpf = useSame ? offerTaxId.trim() : offerRepCpf.trim();
     if (!finalRepName || !isValidCpf(finalRepCpf)) {
       setOfferError('Informe o nome e o CPF válido do responsável legal.');
       return;
@@ -106,6 +115,7 @@ export default function PendingContractOfferForm({ token, pendingOffer, onAccept
       setOfferError('Confirme a declaração de poderes e aceite os documentos.');
       return;
     }
+    if (!ready) return;
     submitInFlightRef.current = true;
     setOfferBusy(true);
     try {
@@ -154,7 +164,7 @@ export default function PendingContractOfferForm({ token, pendingOffer, onAccept
   };
 
   return (
-    <form onSubmit={e => void submitSelfContractAccept(e)} className="space-y-3 border-t border-amber-500/20 pt-3 text-xs">
+    <form onSubmit={e => void submitSelfContractAccept(e)} className="min-h-[41rem] sm:min-h-[31rem] space-y-3 border-t border-amber-500/20 pt-3 text-xs">
       <div className="space-y-1.5">
         {Object.entries(legalDocs).map(([docKey, doc]) => (
           <details key={docKey} className="rounded-lg border border-koma-border bg-koma-page px-3 py-2">
@@ -187,7 +197,7 @@ export default function PendingContractOfferForm({ token, pendingOffer, onAccept
         </label>
         <label className="block">
           <span className="block text-koma-muted mb-1">E-mail</span>
-          <input type="email" required value={offerEmail} onChange={e => { dirtyRef.current.email = true; setOfferEmail(e.target.value); }} className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
+          <input ref={emailField} type="email" required value={offerEmail} onChange={e => { dirtyRef.current.email = true; setOfferEmail(e.target.value); }} className="min-h-10 w-full rounded-lg border border-koma-border bg-koma-page px-3" />
         </label>
         <label className="block">
           <span className="block text-koma-muted mb-1">WhatsApp</span>
@@ -216,8 +226,11 @@ export default function PendingContractOfferForm({ token, pendingOffer, onAccept
         <input type="checkbox" checked={offerPowers} onChange={e => setOfferPowers(e.target.checked)} className="mt-0.5" />
         <span>Declaro ter poderes para representar o restaurante e aceito integralmente os Termos de Uso, Condições Comerciais, DPA e Política de Privacidade.</span>
       </label>
+      {offerTaxId && !offerTaxKind && <p role="status" className="text-koma-muted">Confira o CPF ou CNPJ informado.</p>}
+      {!useSame && offerRepCpf && !isValidCpf(offerRepCpf) && <p role="status" className="text-koma-muted">Confira o CPF do responsável.</p>}
+      {offerEmail && !emailValid && <p role="status" className="text-koma-muted">Confira o e-mail informado.</p>}
       {offerError && <p className="text-rose-500 font-semibold">{offerError}</p>}
-      <button type="submit" disabled={offerBusy} className="min-h-10 rounded-xl koma-btn-success px-4 text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50">
+      <button type="submit" disabled={!ready || offerBusy} className="min-h-11 rounded-xl koma-btn-success px-4 text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50">
         {offerBusy ? 'Registrando aceite…' : 'Confirmar aceite contratual'}
       </button>
     </form>

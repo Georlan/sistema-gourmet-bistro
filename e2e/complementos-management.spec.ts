@@ -210,3 +210,43 @@ test('o dono diferencia escolhas incluídas de adicionais pagos sem mexer em reg
   });
   await expect(page.getByText('Adicionais pagos · Seleção opcional', { exact: true })).toBeVisible();
 });
+
+test('busca sem resultado não confunde com catálogo vazio e pode ser limpa', async ({ page }, info) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab', 'cardapio');
+    sessionStorage.setItem('koma_active_subtab', 'complementos');
+  });
+  await page.route('**/caixa/configuracoes', route => route.fulfill({ json: { ...cashierConfig, operation_profile: 'generic' } }));
+  const groups = [{ id: 'sauces', nome: 'Molhos', tipo: 'opcional', min_selecoes: 0, max_selecoes: 2, produto_ids: [], opcoes: [
+    { id: 'bbq', nome: 'Barbecue', preco_adicional: 0, ativo: true },
+  ] }];
+  let writes = 0;
+  await page.route('**/cardapio/modificadores/grupos', route => {
+    if (route.request().method() !== 'GET') writes++;
+    return route.fulfill({ json: groups });
+  });
+  await page.route('**/cardapio/modificadores/categorias-hierarquia', route => route.fulfill({ json: [] }));
+  await page.goto('/?view=caixa');
+  const search = page.getByPlaceholder(/^Buscar grupo/);
+  const group = page.getByRole('heading', { name: 'Molhos', exact: true });
+  await expect(group).toBeVisible();
+  await search.fill('Barbecue');
+  await expect(group).toBeVisible();
+  await search.fill('sem correspondência');
+  await expect(page.getByText('Nenhum resultado', { exact: true })).toBeVisible();
+  await expect(page.getByText('Nenhum grupo cadastrado', { exact: true })).toHaveCount(0);
+  if (process.env.KOMA_ADD_SCREENSHOTS) {
+    await page.screenshot({ path: info.outputPath('Complementos-busca.png'), animations: 'disabled' });
+  }
+  await page.getByRole('button', { name: 'Limpar busca', exact: true }).click();
+  await expect(search).toHaveValue('');
+  await expect(search).toBeFocused();
+  await expect(group).toBeVisible();
+  expect(writes).toBe(0);
+  groups.length = 0;
+  await page.reload();
+  await expect(page.getByText('Nenhum grupo cadastrado', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Limpar busca', exact: true })).toHaveCount(0);
+});

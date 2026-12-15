@@ -291,6 +291,8 @@ test('MesaConsumptionPanel preserves historical items and disables repeat for in
 });
 
 const createMockPdv = (overrides: Partial<ReturnType<typeof useCashierPdv>> = {}): ReturnType<typeof useCashierPdv> => ({
+  pdvRecovery: null,
+  acknowledgeEditedDraft: () => {},
   activePromotions: [],
   configuringPromotion: null,
   setConfiguringPromotion: () => {},
@@ -452,13 +454,24 @@ test('CashierCatalog marks all active simultaneous menus with indicator in carda
     }),
   );
 
-  // 1. Ambos os cardápios operacionais ativos (Manhã e Meio-Dia) exibem o indicador visual de ativo
-  assert.match(html, /<span>Manhã<\/span>[^<]*<span[^>]*>[^<]*<\/span>[^<]*<span[^>]*title="Cardápio ativo no momento"/);
-  assert.match(html, /<span>Meio-Dia<\/span>[^<]*<span[^>]*>[^<]*<\/span>[^<]*<span[^>]*title="Cardápio ativo no momento"/);
-
-  // 2. O cardápio 'Noite' (inativo) não tem o indicador visual de ativo
-  assert.doesNotMatch(html, /<span>Noite<\/span>[^<]*<span[^>]*>[^<]*<\/span>[^<]*<span[^>]*title="Cardápio ativo no momento"/);
+  // Publication is independent from the menu currently selected for editing.
+  const menuButtons = [...html.matchAll(/<button\b[^>]*aria-pressed="(true|false)"[^>]*>\s*<span>(Manhã|Meio-Dia|Noite)<\/span>(.*?)<\/button>/g)];
+  assert.deepEqual(
+    menuButtons.map(([, selected, name, content]) => [name, selected === 'true', content.includes('>Publicado</span>')]),
+    [['Manhã', true, true], ['Meio-Dia', false, true], ['Noite', false, false]],
+  );
 
   // 3. O botão de gestão de cardápios adicionais ativos reflete o estado
   assert.match(html, /Retirar Manhã dos ativos/);
+});
+
+test('shared product retains the same ID and is offered once in the active menu union', () => {
+  const catalog = normalizeCatalogSnapshot({
+    categorias: [{ id: 'doces', nome: 'Sobremesas' }],
+    produtos: [{ id: 'pudim', nome: 'Pudim', categoria_id: 'doces', preco: 12.5,
+      cardapio_id: 'almoco', cardapios_extras_ids: ['noite'] }],
+  });
+  assert.equal(getSellableProducts(catalog.produtos, 'noite')[0].id, 'pudim');
+  assert.equal(getSellableProducts(catalog.produtos, 'almoco', ['almoco', 'noite']).length, 1);
+  assert.equal(getSellableProducts(catalog.produtos, 'manha').length, 0);
 });

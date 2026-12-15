@@ -94,3 +94,12 @@ test('caixa envia o ID exato e só fecha detalhe após confirmação do servidor
  await expect(page.locator('.orders-board')).toBeVisible();
  expect(writes).toHaveLength(2);
 });
+
+test('diferença do primeiro fechamento cabe junto dos valores contados', async ({ page }) => {
+  await page.goto('/e2e/fixtures/cash-register.html?tab=fechamento&closed=1');
+  const table = page.getByRole('table');
+  await expect(table.getByRole('columnheader', { name: 'Diferença' })).toBeVisible();
+  await expect(table.locator('tfoot td')).toHaveText(['Total', 'R$ 22,00', 'R$ 22,00', 'R$ 0,00']);
+  await page.evaluate(() => document.fonts.ready);
+  expect(await table.evaluate(el => el.scrollWidth - el.parentElement!.clientWidth)).toBeLessThanOrEqual(1);
+});

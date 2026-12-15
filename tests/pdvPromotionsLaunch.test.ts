@@ -186,6 +186,8 @@ test('CashierPdvView renders Ofertas filter and both promotion cards from backen
   const activePromotions = filterActivePdvPromotions(promotions);
 
   const mockPdv: ReturnType<typeof useCashierPdv> = {
+    pdvRecovery: null,
+    acknowledgeEditedDraft: () => {},
     activePromotions,
     configuringPromotion: null,
     setConfiguringPromotion: () => {},

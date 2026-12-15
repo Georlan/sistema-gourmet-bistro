@@ -41,7 +41,11 @@ test('KomaBillingNotice nunca exibe R$ 0,00 para valor zerado ou ausente e prote
 test('SubscriptionControl diferencia Carregando, Atualizando, Indisponível, política ausente e bloqueia clique duplo', () => {
   assert.match(subscriptionControl, /loadSeqRef/);
   assert.match(subscriptionControl, /loadAbortRef/);
-  assert.match(subscriptionControl, /data-testid="subscription-control-loading"/);
+  assert.match(subscriptionControl, /<SubscriptionLoading review=\{offerOpen\}/);
+  const loading = readSource('../src/components/assinatura/ContractLoading.tsx');
+  assert.match(loading, /data-testid="subscription-control-loading"/);
+  assert.match(loading, /aria-busy="true"/);
+  assert.doesNotMatch(loading, /<(button|input)\b/);
   assert.match(subscriptionControl, /data-testid="subscription-control-unavailable"/);
   assert.match(subscriptionControl, /Atualizando…/);
   assert.match(subscriptionControl, /Política de restrição de vendas indisponível no momento/);

@@ -48,9 +48,10 @@ for (const profile of ['generic', 'marmitaria'] as const) {
       has: page.getByRole('heading', { name: 'Prato promocional', exact: true }),
     });
     await expect(row).toHaveCount(1);
-    await row.getByRole('button', { name: 'Editar', exact: true }).click();
+    await row.getByRole('button', { name: 'Editar Prato promocional', exact: true }).click();
 
     const editor = page.getByRole('dialog', { name: 'Editar produto' });
+    if (profile === 'generic') await editor.getByRole('tab', { name: 'Venda', exact: true }).click();
     const promoInput = editor.getByLabel('Preço promocional (Por R$)');
     await expect(promoInput).toHaveValue('14,00');
     await expect(editor.getByRole('button', { name: 'Remover desconto' })).toBeVisible();
@@ -73,8 +74,8 @@ for (const profile of ['generic', 'marmitaria'] as const) {
     await expect(editor).toHaveCount(0);
     expect(product.preco_promocional).toBeNull();
 
-    await row.getByRole('button', { name: 'Editar', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: 'Editar produto' })
-      .getByLabel('Preço promocional (Por R$)')).toHaveValue('');
+    await row.getByRole('button', { name: 'Editar Prato promocional', exact: true }).click();
+    if (profile === 'generic') await editor.getByRole('tab', { name: 'Venda', exact: true }).click();
+    await expect(editor.getByLabel('Preço promocional (Por R$)')).toHaveValue('');
   });
 }

@@ -241,15 +241,16 @@ test('mobile orders prioritize actionable controls above the fold', () => {
 });
 
 
-test('mobile catalog prioritizes create preview and bulk actions', () => {
+test('mobile catalog prioritizes creation and keeps preview and bulk actions in overflow', () => {
   const products = readFileSync(new URL('../src/components/cardapio/CardapioProdutosTab.tsx', import.meta.url), 'utf8');
-  const cashierCss = readFileSync(new URL('../src/components/shared/operationalWorkspace.css', import.meta.url), 'utf8');
 
-  assert.match(products, /cardapio-products-actions/);
-  assert.match(products, /cardapio-products-create/);
-  assert.match(products, /cardapio-products-preview/);
-  assert.match(cashierCss, /\.cardapio-products-create/);
-  assert.match(cashierCss, /grid-column: 1 \/ -1/);
+  const create = products.indexOf('onClick={onCreateProduct}');
+  const overflow = products.indexOf('id={actionsId}', create);
+  assert.ok(create >= 0 && overflow > create);
+  assert.match(products, /aria-controls=\{actionsId\}/);
+  assert.match(products.slice(overflow), /cardapio-products-preview/);
+  assert.match(products.slice(overflow), /Selecionar produtos/);
+  assert.match(products.slice(overflow), /Importar em massa/);
 });
 
 test('online menu keeps edit and publish actions in their canonical editor without a duplicated shortcut card', () => {

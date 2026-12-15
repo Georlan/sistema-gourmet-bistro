@@ -27,6 +27,7 @@ import { useCashierCatalog } from './caixa/catalog/useCashierCatalog';
 import { useCheckoutController } from './caixa/checkout/useCheckoutController';
 import { useCashierCustomers } from './caixa/customers/useCashierCustomers';
 import { isKdsKitchenOrderEligible } from './caixa/kitchen/kdsProjection';
+import { SubscriptionLoading } from './assinatura/ContractLoading';
 import { DeferredCashierSection } from './caixa/loading/DeferredCashierSection';
 import { useCashierChat } from './caixa/chat/useCashierChat';
 import { CashierDesktopSidebar } from './caixa/navigation/CashierDesktopSidebar';
@@ -43,6 +44,7 @@ import { useCashierOrders } from './caixa/orders/useCashierOrders';
 import { useCourierReassignment } from './caixa/orders/useCourierReassignment';
 import { useFulfillmentConversion } from './caixa/orders/useFulfillmentConversion';
 import { fulfillmentEligibilityRevision } from './caixa/orders/fulfillmentEligibilityRevision';
+import { useOrdersScroll } from './caixa/orders/useOrdersScroll';
 import { useOnlineOrderAutoAcceptPolicy } from './caixa/orders/useOnlineOrderAutoAcceptPolicy';
 import { useCashierPdv } from './caixa/pdv/useCashierPdv';
 import { useCashierAlerts } from './caixa/realtime/useCashierAlerts';
@@ -483,11 +485,15 @@ export function CaixaPanel({
     return true;
   };
 
-  const { autoAccept, updateAutoAccept } = useOnlineOrderAutoAcceptPolicy({
+  const ordersVisible = activeTab === 'operacao' && activeSubTab === 'pedidos'
+    && (cashShiftUiState === 'open' || cashShiftUiState === 'closed') && hasDeliverySnapshot;
+  useOrdersScroll(cashierContentRef, ordersVisible, authHeaders.Authorization, mobileOrdersStage);
+  const acceptancePolicy = useOnlineOrderAutoAcceptPolicy({
     apiBaseUrl,
     authHeaders,
     showToast,
   });
+  const { autoAccept, updateAutoAccept } = acceptancePolicy;
 
   useEffect(() => {
     const handleOpenSangria = () => {
@@ -900,7 +906,7 @@ export function CaixaPanel({
 
           <div ref={cashierContentRef} tabIndex={-1} className={"cashier-content min-w-0 min-h-0 flex-1 p-5 pb-20 lg:pb-5 relative"}>
             {activeTab === 'operacao' && cashShiftUiState !== 'open' && ['pedidos', 'balcao', 'mesas', 'kds'].includes(activeSubTab) && (
-              <div data-testid="cashier-shift-blocker" className={"absolute inset-0 bg-black/90 backdrop-blur-xs z-50 flex flex-col items-center justify-center text-center p-6 space-y-4"}>
+              <div data-testid="cashier-shift-blocker" className={"cashier-shift-blocker absolute inset-0 bg-black/90 backdrop-blur-xs z-50 flex flex-col items-center justify-center text-center p-6 space-y-4"}>
                 <div className={clsx('p-4 bg-koma-panel rounded-full border', cashShiftUiState === 'closed' ? 'border-amber-500/20 text-amber-500' : 'border-koma-border text-koma-muted')}>
                   {cashShiftUiState === 'loading' ? <Loader2 size={32} className="animate-spin" /> : <Lock size={32} />}
                 </div>
@@ -931,13 +937,17 @@ export function CaixaPanel({
                     {hasDeliverySnapshot ? 'Atualizando pedidos digitais…' : 'Carregando pedidos…'}
                   </div>
                 )}
-                {deliveryOrdersLoadState === 'error' && (
+                {deliveryOrdersLoadState === 'error' && !navigator.onLine && (
+                  <div role="alert" className="orders-digital-sync">Sem rede · Exibindo a última leitura</div>
+                )}
+                {deliveryOrdersLoadState === 'error' && navigator.onLine && (
                   <div role="alert" className="orders-digital-sync">
                     <p>{hasDeliverySnapshot ? 'Pedidos digitais desatualizados. Os últimos dados continuam visíveis.' : 'Não foi possível carregar os pedidos digitais.'}</p>
                     <button type="button" onClick={() => void fetchDeliveryOrders()}>Tentar novamente</button>
                   </div>
                 )}
-                {hasDeliverySnapshot && <CaixaOrdersWorkspace
+                {ordersVisible && <CaixaOrdersWorkspace
+                  blocked={cashShiftUiState !== 'open'}
                   pixConferenceTrigger={
                     <DirectPixPendingPanel apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onRefreshOrders={onRefreshOrders} />
                   }
@@ -960,6 +970,9 @@ export function CaixaPanel({
                     orders: pendingAcceptanceOrders,
                     pendingOrderIds: pendingDeliveryOrderIds,
                     automatic: autoAccept,
+                    state: acceptancePolicy.acceptanceState,
+                    onRetry: acceptancePolicy.retryAutoAccept,
+                    stale: deliveryOrdersLoadState !== 'loaded',
                     drawerOpen: isDrawerOpen,
                     onAutomaticChange: (enabled) => { void updateAutoAccept(enabled); },
                     onDrawerChange: setIsDrawerOpen,
@@ -1099,6 +1112,7 @@ export function CaixaPanel({
               active={activeTab === 'assinatura_pix'}
               label="Assinatura"
               load={loadAssinaturaPixTab}
+              fallback={activeSubTab === 'meu_plano' ? <SubscriptionLoading /> : undefined}
               sectionProps={{
                 currentPlanId,
                 hasPrinting,

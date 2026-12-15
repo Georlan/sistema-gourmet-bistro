@@ -306,6 +306,16 @@ jobs:
           DATABASE_URL=postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_saas_billing_test \
             python -m pytest -q -x backend/tests/test_saas_asaas_billing_v5.py -k '(refund and not webhook_security) or rollback_sweep'
 
+      - name: Verify Asaas incident tenant isolation and capped visibility
+        if: steps.pg_domains.outputs.saas_billing == 'true'
+        env:
+          DATABASE_URL: postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_saas_billing_test
+          KOMA_PYTEST_USE_EXTERNAL_DATABASE: 'true'
+        run: |
+          set -euo pipefail
+          python -m pytest -q -ra -x backend/tests/test_saas_asaas_postgres_security.py::test_postgres_asaas_incident_window_preserves_open_tenant_alert | tee /tmp/koma-asaas-incidents-pg.log
+          grep -Eq '^1 passed' /tmp/koma-asaas-incidents-pg.log
+
       - name: Verify inventory concurrency races
         if: steps.pg_domains.outputs.inventory == 'true'
         env:

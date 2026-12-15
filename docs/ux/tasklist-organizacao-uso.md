@@ -16,6 +16,65 @@ Este tracker é executável: cada item deve resultar em mudança concreta, teste
 - [ ] App do Garçom — onda 3: consumo → itens prontos → pagamento/fechamento, removendo estados ambíguos e ações redundantes.
 - [ ] Impressão — onda única: consolidar diagnóstico, configuração, teste e status da fila em uma sequência operacional curta.
 
+### B2 · PDV com resposta perdida · 12/12/2026
+
+Dono Astra 6.3, [#1827](https://github.com/Georlan/sistema-gourmet-bistro/pull/1827). Base [#1826](https://github.com/Georlan/sistema-gourmet-bistro/pull/1826) em `b9f1e5f`. Bancada isolada, sem dispositivos ou serviços externos.
+
+- [x] **Antes** em 390 px, após perder a resposta 200 de uma venda já gravada, o carrinho voltava a oferecer “Lançar Pedido”. O reenvio idêntico já era idempotente. Faltava informar a incerteza. Na regressão Playwright, uma resposta 200 sem ID também chegava a ser tratada como sucesso.
+- [x] **Depois** em Chromium 360, 390 e 1366 px, Vite + FastAPI + PG17.9, uma base limpa por largura. Playwright aguardou o POST real, descartou a resposta, desligou a rede e reconectou. “Sem confirmação”, envio bloqueado sem conexão e “Tentar novamente” na volta. Nenhum envio automático. Após ação manual, dois POSTs idênticos devolveram o mesmo ID em cada execução. Um cartão #100 em Retiradas, em preparo, R$ 35 a cobrar. Uma comanda aberta, um lançamento, um item, um evento, um job lógico e R$ 0 pagos por execução.
+- [x] **Cliente novo, 390 px, API e PG17 reais**. Em `47789da`, ao perder só a resposta, a consulta do telefone mudava de 404 para 200 após o cadastro e o PDV acusava edição sem o operador ter alterado o pedido. Com a correção, o carrinho restaurado não refaz essa consulta para o mesmo telefone. Mesmo com toque duplo houve só um reenvio, com corpo e chave originais. Um cartão, uma comanda, R$ 0 pagos. Regressão falhou antes e passou em 390 e 1366 px.
+- [x] **Prioridade de aviso**. O rastreamento de 502/503 mostrou o erro de venda substituído por um aviso de ofertas inválidas no retorno ao PDV. Regressão reproduzida em 390 px. Corrigido o aviso concorrente durante a operação pendente, preservando a leitura de ofertas. Validação focal final com 56 testes de navegador aprovados e 12 pulados por projeto. A seleção complementar sobre a árvore combinada com `37360b3` passou 39/39 em 360, 390 e 1366 px, com sobreposição.
+- [x] **Só com respostas controladas** em `e2e/cashier-pdv-product-card.spec.ts` também cobrimos 200 incompleto e edição após perda. Uma alteração exige confirmação de que o operador conferiu Pedidos antes de permitir nova chave. O botão de conferência não envia venda.
+- [ ] A proteção do carrinho vale na sessão montada. Após recarregar ou encerrar o app, consultar Pedidos antes de começar outra venda. Sem fila offline. Próximo ensaio em pico sustentado com pedidos de vários itens.
+
+### B11 Onda 2 e B2 · 12/12/2026 · QA isolado
+
+Dono Astra 6.3, base `71b84be`, correção `85d322c`. Um par por escala, PG 17.9 descartável migrado, `worker_test` membro de `koma_app` sem bypass, Uvicorn com um worker. Mesmo script `backend/scripts/benchmark_b11_scale_1_10_100.py --sim-rtt-ms 25 --extra-stages`, pool 4 + 0, timeout 15 s. Ordem histórica 1, 10, 100, 25, 50. Sem agente físico. O mix tem seis operações, apenas uma em cada seis é venda direta de retirada. Escala indica lojas do mix, não vendas simultâneas em todas as lojas.
+
+| Lojas / concorrência | HTTP 2xx / total | p95 mix ms | HTTP 500 | Timeouts pool | PDV 2xx / envios | p95 PDV ms | Banco C/L/I |
+|---|---|---|---|---|---|---|---|
+| 1 / 8 | 24→24 /24 | 3392→2841 | 0→0 | 0→0 | 4→4 /4 | 3654→3248 | 4→4 |
+| 10 / 24 | 60→60 /60 | 6286→5129 | 0→0 | 0→0 | 10→10 /10 | 7180→5719 | 10→10 |
+| 25 / 24 | 50→50 /50 | 5998→5076 | 0→0 | 0→0 | 8→8 /8 | 7495→5866 | 8→8 |
+| 50 / 50 | 49→100 /100 | 30561→9269 | 51→0 | 51→0 | 7→16 /16 | 33417→10273 | 7→16 |
+| 100 / 50 | 89→180 /180 | 30607→10431 | 91→0 | 98→0 | 11→30 /30 | 32297→11123 | 11→30 |
+
+Contagem por prefixo da chave da etapa. Comandas, lançamentos, itens e chaves distintas tiveram a mesma contagem em cada célula C/L/I. Nenhuma falha do cliente HTTP. Timeouts contam tentativas de conexão, inclusive internas. Em 100 lojas, 19 dos 91 erros eram do PDV. As quatro conexões ficaram retidas por cerca de 14 s entre detalhes do Caixa e autenticação dos agentes. A fila assíncrona agora limita a disputa por threads antes da sessão nas rotas síncronas PG. Ao exceder o limite de espera, responde 503 antes de criar a sessão.
+
+| Lojas | Fila antes da sessão ms | Espera no pool ms | Transação de gravação ms | SQL ms | SQLs por envio OK | SQLs em create_order |
+|---|---|---|---|---|---|---|
+| 1 | —→0 | 1211→766 | 2817→2643 | 2696→2317 | 53→52 | 23→22 |
+| 10 | —→3290 | 5304→1096 | 2132→1842 | 1892→1442 | 55,8→53,6 | 25,8→23,6 |
+| 25 | —→2973 | 5360→1588 | 1988→1847 | 1544→1441 | 58,25→54 | 28,25→24 |
+| 50 | —→7631 | 18155→1409 | 2046→1875 | 1572→1444 | 59→53,5 | 29→23,5 |
+| 100 | —→8120 | 27390→1276 | 2083→2133 | 1561→1511 | 60→55,6 | 30→25,6 |
+
+Tempos p95 dos envios PDV concluídos. Instrumentação local por requisição, espera somada em QueuePool, última transação de begin até commit, SQL do HTTP inteiro incluindo RTT simulado. Tempos sobrepostos, não somar. Contagens médias de execuções de cursor. Sonda isolada com cadastro novo caiu de 60 para 56 no HTTP e de 30 para 26 no serviço. A composição dos sucessos mudou. O p50 do mix piorou de 649 para 819 ms, 2553 para 3095 ms e 2865 para 3339 ms em 1/10/25. A transação p95 em 100 cresceu 50 ms.
+
+- [x] PG17 real, duas tentativas concorrentes e replay entregaram a mesma conta. Um lançamento de R$ 35 em produção, saldo pago zero, estoque 10→8, um evento e um job lógico. Chave conflitante 409, item de outra loja 422 sem gravação parcial, leitura por outra loja 404 e invisível sob RLS.
+- [ ] Repetir com carga sustentada e mais itens. A fila p95 de 8,12 s em 100 continua cara. Teste histórico de InitPlan encontrou as mesmas 90 políticas fora do padrão na base e após o patch. Sem alteração de políticas.
+
+### Vendas → Pedidos · QA de 11/12/2026
+
+Dono da correção e da prova: Astra 6.3, branch `fix/pedidos-sincronia-1112`, base `87a28e59`. Estado local de QA, sem publicação.
+
+- [x] **Abertura e retorno** · `da6a7e46`. Antes, a barra já existia sob o bloqueio de turno e o autoaceite permitia alterar “Manual” com a consulta em trânsito. Agora, filtros e cartões entram juntos após a leitura do turno e da fila. O turno fechado deixa o quadro inerte. O aceite aguarda a política e a confirmação da alteração. Ao voltar de Preparo, a fila de Retiradas preservou os 286 px de rolagem nas três larguras. Antes voltava a zero.
+- [x] **Reconciliação** · `32acd918`. A volta da rede, o catálogo e o socket provocavam três leituras de `/comandas/delivery/ativos`. Agora houve uma. O socket existente retoma imediatamente e o HTTP cobre uma abertura demorada a partir de 250 ms. Sem rede, a tela sinaliza a última leitura e bloqueia avanço e aceite digitais. Um aviso digital invalida a leitura em curso antes de publicar a próxima. O backend e as regras de quitação permanecem iguais.
+- [x] **Navegador com persistência real** · Build local, Chromium, Playwright e DevTools. Dois contextos autenticados por login na mesma loja sintética isolada, FastAPI e SQLite descartável. A sessão B marcou #10 pronto com A online e #09 pronto com A offline. A passou de um para dois prontos sem F5. Dois PUTs 200. A leitura do banco confirmou dez números distintos, dez lançamentos, dois prontos ainda abertos, zero pagos e zero jobs de impressão. Nenhuma perda ou duplicação reproduzida em nenhuma das versões.
+
+Um par por largura, mesma cópia inicial com dez retiradas. Latência acrescentada às respostas reais na abertura de A em ms — salão 160, digitais 330, turno 1000, resumo 1150, política 1350, demais 65. Depois, 35 ms. Sem cache de navegador ou service worker. Queda por modo offline e encerramento do socket de A. CDP para o handshake e DOM para os cartões. Valores antes → depois em ms, exceto contagens.
+
+| Tela | Abrir até ação utilizável | GETs abrir / voltar | B → A online | Volta da rede até #09 pronto | Até WS aberto | GETs na reconexão |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| 360 × 844 | 2207 → 2213 | 16 / 0 → 16 / 0 | 718 → 734 | 442 → 545 | 1179 → 19 | 21 → 16 |
+| 390 × 844 | 2321 → 2418 | 16 / 0 → 16 / 0 | 692 → 793 | 168 → 584 | 1196 → 15 | 21 → 16 |
+| 1366 × 768 | 2271 → 2231 | 16 / 0 → 16 / 0 | 745 → 763 | 519 → 282 | 1127 → 21 | 22 → 17 |
+
+Abertura inclui selecionar Retiradas e confirmar que “Pronto para retirada” aceita interação sem disparar a ação. GETs de A incluem a abertura do stream de conversas, excluem assets e login. Retorno medido até 850 ms após a barra reaparecer. Reconexão observada até 1550 ms após cartão e socket voltarem. Um WS ativo por sessão antes e depois, zero em A durante a queda. O cartão isolado demorou mais nos celulares. A fila atualizada com o canal restabelecido ficou disponível mais cedo nas três telas. Amostras individuais não medem capacidade de pico.
+
+- [x] **Só automação controlada** · Cinco regressões em `e2e/cashier-orders-resume.spec.ts` falharam na base e passaram em 390 e 1366. Incluem resposta vazia antiga entre dois avisos e política atrasada. `tests/onlineOrdersControlRace.test.ts` cobre cache e isolamento entre autorizações. TypeScript, unitários, build e 34 cenários focais passaram. Aplicação local sobre #1820 (`b0afc637`) sem conflito, 29 passaram e o redimensionamento exclusivo de desktop foi ignorado no celular. Na área compartilhada, só o contrato e a disponibilidade dos controles mudaram. Layout e filtros seguem com #1820.
+- [ ] **Liberação** · Engenharia revisa a composição com #1820 e os checks do SHA final antes de integrar. QA deve repetir em PWA física com sinal instável e carga de pico, acompanhando o tempo do cartão nos celulares. Este ensaio não homologa produção, hardware, PostgreSQL remoto ou operação simultânea de várias lojas.
+
 ## P1 — Organização do produto
 
 - [ ] Cardápio Online — onda 1: reconstruir bloqueio do cliente + motivo da recusa do PR #328 sobre a main atual.

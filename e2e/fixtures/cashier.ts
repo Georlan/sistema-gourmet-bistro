@@ -125,6 +125,7 @@ async function mockCashierBackend(page: Page) {
     let body: unknown = {};
 
     if (pathname === '/mesas/') body = tables;
+    else if (pathname === '/api/online-orders/control') body = { auto_accept: false };
     else if (pathname === '/comandas/detalhes/todos') body = commands;
     else if (pathname === '/produtos/catalogo') body = {
       categorias: [

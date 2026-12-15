@@ -317,7 +317,7 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
             </span>
           </header>
 
-          <div className="p-5">
+          <div className="px-2 py-5 sm:px-5">
             {errorMsg && (
               <div className="mb-4 flex items-start gap-2 rounded-xl border border-rose-300 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 p-3 text-sm text-rose-800 dark:text-rose-300" role="alert">
                 <AlertCircle size={16} className="mt-0.5 shrink-0" />
@@ -342,8 +342,8 @@ export const CaixaFechamentoTab: React.FC<CaixaFechamentoTabProps> = ({
             </div>
 
             <div className="overflow-x-auto overscroll-x-contain rounded-2xl border border-koma-border">
-              <table className="w-full min-w-[360px] text-left text-sm">
-                <thead className="bg-koma-panel text-xs uppercase tracking-wider text-koma-muted">
+              <table className="w-full text-left text-sm max-sm:[&_th]:px-1 max-sm:[&_td]:px-1">
+                <thead className="bg-koma-panel text-xs uppercase sm:tracking-wider text-koma-muted">
                   <tr>
                     <th className="p-3">Meio</th>
                     <th className="p-3">Sistema</th>

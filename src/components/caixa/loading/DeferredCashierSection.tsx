@@ -4,6 +4,7 @@ import { FeatureErrorBoundary } from '../../shared/FeatureErrorBoundary';
 interface Props<P extends object> {
   active: boolean;
   label: string;
+  fallback?: React.ReactNode;
   load: () => Promise<{ default: React.ComponentType<P> }>;
   sectionProps: P;
   /** Pure mount-read sections retain their selected editable subtree while hidden. */
@@ -14,7 +15,7 @@ interface Props<P extends object> {
  * from the operational shell. Inactive owners must pause their own subscriptions.
  * Tenant/session changes are handled by the authenticated parent lifecycle.
  */
-export function DeferredCashierSection<P extends object>({ active, label, load, sectionProps, retainInactiveProps = false }: Props<P>) {
+export function DeferredCashierSection<P extends object>({ active, label, load, fallback, sectionProps, retainInactiveProps = false }: Props<P>) {
   const [visited, setVisited] = useState(active);
   const lastActiveProps = useRef(sectionProps);
   if (active) lastActiveProps.current = sectionProps;
@@ -58,7 +59,7 @@ export function DeferredCashierSection<P extends object>({ active, label, load, 
     <div hidden={!active} className={active ? 'contents' : undefined} data-cashier-section={label}>
       <FeatureErrorBoundary label={label}>
         <Suspense
-          fallback={
+          fallback={fallback ??
             <div role="status" className="p-5 text-koma-muted">
               Carregando {label}…
             </div>
