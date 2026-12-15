@@ -1,13 +1,14 @@
-import { Users } from 'lucide-react';
+import { CalendarClock, Users } from 'lucide-react';
 import { BoardLane, BoardSearch, BoardSync, FulfillmentTicket, matchesSearch } from './FulfillmentBoard';
 import { useIdleReconciliation } from '../realtime/useIdleReconciliation';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
-import { localCalendarDate, parseBackendTimestamp } from '../../../utils/dateTime';
+import { getDigitalOrderActionCapability } from '../../../domain/cashierOrderProjection';
+import { formatBackendDateTime, localCalendarDate, parseBackendTimestamp } from '../../../utils/dateTime';
 import type { useCashierOrders } from './useCashierOrders';
 import type { DeliveryOrderView } from './cashierWorkspaceTypes';
 import { bucketCourierDeliveryOrders } from './deliveryOrderProjection';
-import { getDigitalOrderPaymentSummary } from './digitalOrderPresentation';
+import { getDigitalOrderPaymentSummary, getDigitalOrderSourceLabel } from './digitalOrderPresentation';
 
 type BoundaryProps = Pick<
   ReturnType<typeof useCashierOrders>,
@@ -102,6 +103,7 @@ export function CashierCouriers({
     [deliveryOrders],
   );
   const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
+  const [scheduledOnly, setScheduledOnly] = useState(false);
   const pendingIdsRef = useRef<Set<string>>(new Set());
   const [completedRecent, setCompletedRecent] = useState<CompletedDeliveryApiOrder[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -162,6 +164,17 @@ export function CashierCouriers({
     };
   }, [courierBuckets.awaitingPayment, courierBuckets.inTransit]);
 
+  const scheduledCount = useMemo(
+    () => [
+      ...courierBuckets.preparing,
+      ...courierBuckets.ready,
+      ...courierBuckets.inTransit,
+      ...courierBuckets.awaitingPayment,
+    ].filter((order) => Boolean(order.scheduledFor || order.ifoodPreparationStartsAt)).length,
+    [courierBuckets.awaitingPayment, courierBuckets.inTransit, courierBuckets.preparing, courierBuckets.ready],
+  );
+  const effectiveScheduledOnly = scheduledOnly && scheduledCount > 0;
+
   if (!isDeliveriesTab) return null;
 
   const setPending = (orderId: string, pending: boolean) => {
@@ -213,9 +226,12 @@ export function CashierCouriers({
   };
 
   const snapshot = hasDeliverySnapshot ?? (deliveryOrdersLoadState === 'loaded' || deliveryOrders.length > 0);
-  const visible = (orders: DeliveryOrderView[]) => orders.filter(order => matchesSearch(query, [
-    order.numeroPedido, order.id, order.cliente, order.telefone, order.itens, order.endereco, courierName(order.motoboyId),
-  ]));
+  const visible = (orders: DeliveryOrderView[]) => orders.filter(order => (
+    (!effectiveScheduledOnly || Boolean(order.scheduledFor || order.ifoodPreparationStartsAt))
+    && matchesSearch(query, [
+      order.numeroPedido, order.id, order.cliente, order.telefone, order.itens, order.endereco, courierName(order.motoboyId),
+    ])
+  ));
   const stages = [
     { title: 'Aguardando e em preparo', kind: 'digital', rows: courierBuckets.preparing, empty: 'Nenhuma entrega aguardando preparo.' },
     { title: 'Prontos para sair', kind: 'closing', rows: courierBuckets.ready, empty: 'Nenhuma entrega aguardando saída.' },
@@ -227,18 +243,68 @@ export function CashierCouriers({
     const transit = order.status === 'transito';
     const delivered = order.status === 'finalizado';
     const ready = order.status === 'pronto';
+    const isMarketplaceDelivery = order.deliveredBy === 'marketplace';
     const motoboyId = selectedMotoboys[order.id] || (order.motoboyId ? String(order.motoboyId) : '');
+    const capability = getDigitalOrderActionCapability(order, {
+      isPendingMutation: pending,
+      selectedCourierId: motoboyId,
+      couriersLoaded: motoboysLoadState === 'loaded',
+      nowTimestamp: now,
+    });
+    const waitingPrepWindow = capability.action === 'start_preparation' && !capability.isAllowed;
     const status = delivered ? 'Entregue · falta receber' : transit ? 'Em rota' : ready ? 'Pronto' : acceptance ? 'Aguardando aceite' : order.status === 'aceito' ? 'Aceito · aguardando preparo' : 'Em preparo';
+    const sourceLabel = getDigitalOrderSourceLabel(order);
+    const hasMetaDetails = transit || delivered || isMarketplaceDelivery || Boolean(order.scheduledFor || order.ifoodPreparationStartsAt);
+
     return <FulfillmentTicket key={order.id} order={order} status={status} customer={order.cliente} payment={getDigitalOrderPaymentSummary(order)}
-      meta={(transit || delivered) && <p>Entregador: {courierName(order.motoboyId) || (order.motoboyId ? `#${order.motoboyId}` : 'não identificado')}</p>}>
-      {ready && renderCourierSelect(order, 'Entregador')}
+      meta={hasMetaDetails ? (
+        <div className="space-y-1.5">
+          {(transit || delivered || isMarketplaceDelivery) && (
+            <p className="fulfillment-meta">
+              {isMarketplaceDelivery
+                ? `${sourceLabel} · Entrega pelo parceiro`
+                : `Entregador: ${courierName(order.motoboyId) || (order.motoboyId ? `#${order.motoboyId}` : 'não identificado')}`}
+            </p>
+          )}
+          {(order.scheduledFor || order.ifoodPreparationStartsAt) && (
+            <div className="flex items-start gap-2 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-2.5 py-2 text-xs text-koma-warning-text">
+              <CalendarClock size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <div className="min-w-0 space-y-0.5">
+                {order.scheduledFor && (
+                  <p className="font-bold leading-snug">
+                    Agendado para {formatBackendDateTime(order.scheduledFor)}
+                  </p>
+                )}
+                {order.ifoodPreparationStartsAt && (
+                  <p className="font-semibold leading-snug">
+                    Preparo a partir de {formatBackendDateTime(order.ifoodPreparationStartsAt)}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : undefined}>
+      {ready && !isMarketplaceDelivery && renderCourierSelect(order, 'Entregador')}
       <button type="button" onClick={() => openDeliveryOrderDetails(order)}>Ver pedido</button>
       {!transit && !delivered && <button type="button" disabled={pending} onClick={() => onRequestFulfillmentConversion(order)}>Alterar para retirada</button>}
-      {transit && <button type="button" disabled={pending} onClick={() => onRequestCourierReassignment(order)}>Trocar entregador</button>}
+      {transit && !isMarketplaceDelivery && <button type="button" disabled={pending} onClick={() => onRequestCourierReassignment(order)}>Trocar entregador</button>}
       {acceptance && <button type="button" disabled={pending} onClick={() => void runOrderAction(order.id, () => handleRejectPendingDeliveryOrder(order))}>Recusar</button>}
       {transit || delivered ? <button type="button" className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => handleFinalizarPedido(order.id))}>{delivered ? 'Receber saldo' : order.pago ? 'Marcar entregue' : 'Receber e marcar entregue'}</button>
-       : ready ? <button type="button" className="primary" disabled={pending || !motoboyId || motoboysLoadState !== 'loaded'} onClick={() => void runOrderAction(order.id, () => handleDespacharKanban(order.id, motoboyId))}>Despachar pedido</button>
-       : <button type="button" className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => acceptance ? handleAcceptPendingDeliveryOrder(order) : handleAdvanceDigitalOrder(order))}>{acceptance ? 'Aceitar pedido' : 'Marcar como pronto'}</button>}
+       : ready ? (
+         isMarketplaceDelivery ? (
+           <button type="button" className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => handleDespacharKanban(order.id, ''))}>
+             {pending ? 'Despachando…' : 'Entregar ao parceiro'}
+           </button>
+         ) : (
+           <button type="button" className="primary" disabled={pending || !motoboyId || motoboysLoadState !== 'loaded'} onClick={() => void runOrderAction(order.id, () => handleDespacharKanban(order.id, motoboyId))}>Despachar pedido</button>
+         )
+       )
+       : (
+         <button type="button" className="primary" disabled={pending || waitingPrepWindow} title={waitingPrepWindow ? capability.disabledReason : undefined} onClick={() => void runOrderAction(order.id, () => acceptance ? handleAcceptPendingDeliveryOrder(order) : handleAdvanceDigitalOrder(order))}>
+           {waitingPrepWindow ? (capability.disabledReason || 'Aguarde o horário de preparo') : acceptance ? 'Aceitar pedido' : 'Marcar como pronto'}
+         </button>
+       )}
     </FulfillmentTicket>;
   };
   const completedVisible = completedToday.filter(order => matchesSearch(query, [
@@ -263,17 +329,35 @@ export function CashierCouriers({
         {shiftSettlementSummary.awaitingCount === 0 && shiftSettlementSummary.inRouteCount === 0 ? (
           <span>Sem pendências de acerto de entrega no turno.</span>
         ) : null}
+        {scheduledCount > 0 && (
+          <span className="inline-flex items-center gap-1.5 font-semibold text-koma-warning-text">
+            <CalendarClock size={14} aria-hidden="true" />
+            <span>{scheduledCount} agendada(s)</span>
+          </span>
+        )}
       </div>
-      {onOpenCourierTeam && (
-        <button
-          type="button"
-          onClick={onOpenCourierTeam}
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-card px-3 py-2 text-xs font-semibold text-koma-secondary transition-colors hover:bg-koma-raised hover:text-koma-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] cursor-pointer"
-        >
-          <Users size={14} aria-hidden="true" />
-          <span>Gerenciar entregadores</span>
-        </button>
-      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {scheduledCount > 0 && (
+          <button
+            type="button"
+            aria-pressed={effectiveScheduledOnly}
+            onClick={() => setScheduledOnly((current) => !current)}
+            className="inline-flex min-h-11 items-center rounded-xl border border-koma-border bg-koma-card px-3 py-2 text-xs font-semibold text-koma-secondary transition-colors hover:bg-koma-raised hover:text-koma-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] cursor-pointer"
+          >
+            {effectiveScheduledOnly ? 'Ver todas' : 'Filtrar agendadas'}
+          </button>
+        )}
+        {onOpenCourierTeam && (
+          <button
+            type="button"
+            onClick={onOpenCourierTeam}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-card px-3 py-2 text-xs font-semibold text-koma-secondary transition-colors hover:bg-koma-raised hover:text-koma-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] cursor-pointer"
+          >
+            <Users size={14} aria-hidden="true" />
+            <span>Gerenciar entregadores</span>
+          </button>
+        )}
+      </div>
     </div>
     <BoardSync snapshot={snapshot} state={deliveryOrdersLoadState} label="entregas" retry={onRetry} />
     {snapshot && <>
