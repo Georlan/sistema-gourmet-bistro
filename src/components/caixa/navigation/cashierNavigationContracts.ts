@@ -12,6 +12,7 @@ export type CashierSidebarProps = Pick<ReturnType<typeof useCashShift>, 'turno' 
     planId: SubscriptionPlanId;
     entitlements?: SubscriptionEntitlements;
     hasOnlineMenu: boolean;
+    newSalesBlocked?: boolean;
     showSalon?: boolean;
     sidebarOrderCount: number;
     restaurantName?: string;

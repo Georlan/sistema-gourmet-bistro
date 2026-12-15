@@ -72,9 +72,10 @@ interface Props {
   isLoading: boolean;
   pdvTableOptions: Array<ReturnType<typeof projectCashierSalonTables>[number] & { label: string }>;
   pdv: ReturnType<typeof useCashierPdv>;
+  newSalesBlocked?: boolean;
 }
 
-export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, pdvTableOptions, pdv }: Props) {
+export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, pdvTableOptions, pdv, newSalesBlocked = false }: Props) {
   const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && !navigator.onLine);
   useEffect(() => {
     const update = () => setOffline(!navigator.onLine);
@@ -277,11 +278,19 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
   const configUnitTotal = configBasePrice + configModifierTotal;
   const configValid = configGroups.every((group) => modifierGroupSelectionValid(group, configModifierIds));
 
-  const closeConfig = () => {
+  const closeConfig = useCallback(() => {
     setConfigProduct(null);
     setConfigCartIndex(null);
     setConfigModifierIds([]);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!newSalesBlocked) return;
+    // Discard only transient dialogs. The saved cart stays in useCashierPdv.
+    closeConfig();
+    setConfiguringPromotion(null);
+    setPdvProductDetailId(null);
+  }, [newSalesBlocked, closeConfig, setConfiguringPromotion, setPdvProductDetailId]);
 
   const openConfig = (product: Product, cartIndex: number | null = null) => {
     const item = cartIndex === null ? null : pdvCart[cartIndex];
@@ -1115,7 +1124,7 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
         onSelect={setPdvTargetMesaId}
       />
 
-      {configuringPromotion && (
+      {!newSalesBlocked && configuringPromotion && (
         <FeatureErrorBoundary label="Montagem de oferta">
           <Suspense fallback={null}>
             <CardapioPromotionWizard
@@ -1140,7 +1149,7 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
         </FeatureErrorBoundary>
       )}
 
-      {configProduct && (
+      {!newSalesBlocked && configProduct && (
         <CashierPdvConfigurator
           key={String(configProduct.id) + ':' + String(configCartIndex ?? 'new')}
           product={configProduct}
