@@ -11,7 +11,7 @@ import {
   RESTAURANT_SEGMENT_PRESETS,
   type RestaurantSegmentPresetId,
 } from '../../domain/segmentCategoryPresets';
-import { inferCategoryPrintDestination, slugifyCategoryId } from '../../domain/menuImportParser';
+import { inferCategoryPrintDestination, parsePositiveBrlPrice, slugifyCategoryId } from '../../domain/menuImportParser';
 import type { CatalogCategory } from '../../catalog/catalog';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -378,18 +378,25 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
     }
   }, [applySnapshot, headers, returnToLogin]);
 
-  const loadExistingCategories = useCallback(async (): Promise<CatalogCategory[]> => {
+  const loadExistingCategories = useCallback(async (): Promise<{ ok: boolean; categories: CatalogCategory[] }> => {
     try {
       const response = await fetch(`${API_BASE_URL}/produtos/categorias`, { headers, cache: 'no-store' });
-      if (!response.ok) return existingCategories;
+      if (!response.ok) return { ok: false, categories: [] };
       const data = await response.json();
       const list = Array.isArray(data) ? (data as CatalogCategory[]) : [];
       setExistingCategories(list);
-      return list;
+      return { ok: true, categories: list };
     } catch {
-      return existingCategories;
+      return { ok: false, categories: [] };
     }
-  }, [headers, existingCategories]);
+  }, [headers]);
+
+  const categoriesPreloadedRef = useRef(false);
+  useEffect(() => {
+    if (state !== 'ready' || categoriesPreloadedRef.current) return;
+    categoriesPreloadedRef.current = true;
+    void loadExistingCategories();
+  }, [state, loadExistingCategories]);
 
   const openQuickImport = async () => {
     await loadExistingCategories();
@@ -404,7 +411,12 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
     setPresetNotice('');
     setPresetError('');
     try {
-      const current = await loadExistingCategories();
+      const currentResult = await loadExistingCategories();
+      if (!currentResult.ok) {
+        setPresetError('Não foi possível conferir as categorias existentes antes de criar novas. Tente novamente.');
+        return;
+      }
+      const current = currentResult.categories;
       const existingNames = new Set(current.map((c) => c.nome.trim().toLowerCase()));
       const existingIds = new Set(current.map((c) => c.id));
       const toCreate = preset.categories.filter(
@@ -452,34 +464,41 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
       return;
     }
 
-    const normalizedPrice = quickItemPrice.trim().replace(/\s+/g, '').replace(',', '.').replace(/[^\d.]/g, '');
-    const preco = Number.parseFloat(normalizedPrice);
-    if (!Number.isFinite(preco) || preco <= 0) {
-      setQuickItemError('Informe um preço válido maior que zero (ex.: 24,90).');
+    const preco = parsePositiveBrlPrice(quickItemPrice);
+    if (preco === null) {
+      setQuickItemError('Informe um preço válido maior que zero (ex.: 24,90 ou 1.299,90).');
       return;
     }
 
-    const categoryName = quickItemCategory.trim() || defaultQuickCategoryName;
-    const matchedCategory = existingCategories.find(
-      (cat) => cat.nome.trim().toLowerCase() === categoryName.toLowerCase(),
-    );
-    const categoryId = matchedCategory?.id || slugifyCategoryId(categoryName);
-    const destinoImpressao = (matchedCategory?.destino_impressao as 'COZINHA' | 'BAR' | 'NENHUM')
-      || inferCategoryPrintDestination(categoryName);
-    const itemId = `prod-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-
     setPublishingQuickItem(true);
     try {
+      const catLoad = await loadExistingCategories();
+      if (!catLoad.ok) {
+        setQuickItemError('Não foi possível confirmar as categorias existentes antes de publicar. Confira sua conexão e tente novamente.');
+        return;
+      }
+
+      const fallbackCategoryName = catLoad.categories[0]?.nome?.trim() || defaultQuickCategoryName;
+      const categoryName = quickItemCategory.trim() || fallbackCategoryName;
+      const candidateSlugId = slugifyCategoryId(categoryName);
+      const matchedCategory = catLoad.categories.find(
+        (cat) => cat.nome.trim().toLowerCase() === categoryName.toLowerCase() || cat.id === candidateSlugId,
+      );
+      const categoryId = matchedCategory?.id || candidateSlugId;
+      const destinoImpressao = matchedCategory?.destino_impressao
+        || inferCategoryPrintDestination(categoryName);
+      const itemId = `prod-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
       const response = await fetch(`${API_BASE_URL}/produtos/importar`, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode: 'merge',
-          categories: [{ id: categoryId, nome: matchedCategory?.nome || categoryName, destino_impressao: destinoImpressao }],
+          ...(matchedCategory ? {} : { categories: [{ id: categoryId, nome: categoryName, destino_impressao: destinoImpressao }] }),
           products: [{
             id: itemId,
             nome,
-            preco: Math.round(preco * 100) / 100,
+            preco,
             categoria_id: categoryId,
             descricao: '',
             ativo: true,
@@ -993,8 +1012,32 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
             <Plus size={15} /> {publishingQuickItem ? 'Publicando…' : 'Publicar 1º item'}
           </button>
         </div>
-        {quickItemNotice && <p role="status" className="text-[11px] font-bold text-emerald-300">{quickItemNotice}</p>}
-        {quickItemError && <p role="alert" className="text-[11px] font-bold text-rose-400">{quickItemError}</p>}
+        {quickItemNotice && (
+          <p
+            role="status"
+            className="rounded-xl border px-3 py-2 text-[11px] font-bold"
+            style={{
+              background: 'var(--koma-success-bg)',
+              borderColor: 'var(--koma-success-border)',
+              color: 'var(--koma-success-text)',
+            }}
+          >
+            {quickItemNotice}
+          </p>
+        )}
+        {quickItemError && (
+          <p
+            role="alert"
+            className="rounded-xl border px-3 py-2 text-[11px] font-bold"
+            style={{
+              background: 'var(--koma-danger-bg)',
+              borderColor: 'var(--koma-danger-border)',
+              color: 'var(--koma-danger-text)',
+            }}
+          >
+            {quickItemError}
+          </p>
+        )}
       </form>
 
       <div className="flex flex-col gap-3 border-t border-emerald-500/20 pt-3 sm:flex-row sm:items-center sm:justify-between">

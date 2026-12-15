@@ -76,6 +76,77 @@ test('onboarding publica o 1º item sem sair da tela e libera atalho imediato de
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 });
 
+test('onboarding preserva categoria existente e valida preço brasileiro no 1º item', async ({ page }) => {
+  let importRequests = 0;
+  let importedBody: Record<string, unknown> | null = null;
+  const existingCategories = [
+    { id: 'cat-drinks-bar', nome: 'Bebidas', destino_impressao: 'BAR' },
+  ];
+
+  await page.route('**/auth/ativar', route => route.fulfill({
+    json: {
+      access_token: `test.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, role: 'admin', restaurante_id: 5 })).toString('base64url')}.test`,
+      usuario: { id: 'admin', cargo: 'admin', role: 'admin', nome: 'Ana', restaurante_id: 5 },
+    },
+  }));
+  await page.route('**/api/subscription', route => route.fulfill({ json: { subscription: null } }));
+  await page.route('**/api/onboarding/status', route => route.fulfill({
+    json: {
+      restaurant: { id: '5', name: 'Bistro Teste', slug: 'bistro-teste', plan: 'pocket', operationProfile: 'generic' },
+      trial: { status: 'setup', startsAt: null, endsAt: null, daysRemaining: 7 },
+      trialCanStart: false,
+      readyForRelease: false,
+      onboarding: { mode: 'commercial', releaseState: 'configuring', operationReleased: false, requiresKomaRelease: true },
+      payments: { mercadoPagoConnected: false, pixOnlineAvailable: false },
+      counts: { products: 0, activeProducts: 0, orders: 0, tables: 0 },
+      operations: { configured: true, ready: true, legacyPolicy: false, orderTypes: ['retirada'], tableMapEnabled: false, serviceChargeEnabled: false, serviceChargePercent: 0, blockers: [] },
+      catalogAssistance: null,
+      steps: { profile: true, hours: true, catalog: false, operations: true, mercadoPago: false, firstOrder: false },
+      progress: { completed: 3, total: 4, percent: 75 },
+      readiness: { configurationComplete: false, trialStarted: false, operationReleased: false, readyToOperate: false, blockers: ['catalog'] },
+    },
+  }));
+  await page.route('**/produtos/categorias', route => route.fulfill({ json: existingCategories }));
+  await page.route('**/produtos/importar', async route => {
+    importRequests += 1;
+    importedBody = route.request().postDataJSON();
+    return route.fulfill({ status: 200, json: importedBody?.products || [] });
+  });
+
+  await page.goto('/?view=ativar#token=test-invitation');
+  await page.getByLabel('E-mail de Login', { exact: true }).fill('ana@example.com');
+  await page.getByLabel('Nova Senha', { exact: true }).fill('test-only-password');
+  await page.getByLabel('Confirme a Senha', { exact: true }).fill('test-only-password');
+  await page.locator('button[type=submit]').click();
+  await expect(page).toHaveURL(/\?view=caixa$/);
+  await page.goto('/ativar?resume=1');
+
+  await expect(page.getByText('Publicar 1º item agora (sem sair desta tela)')).toBeVisible({ timeout: 15_000 });
+  await page.getByLabel('Nome do produto', { exact: true }).fill('Combo Evento');
+  await page.getByLabel('Categoria', { exact: true }).fill('Bebidas');
+
+  // Rejeita negativo e formato inválido sem chamar a API
+  await page.getByLabel('Preço (R$)', { exact: true }).fill('-10');
+  await page.getByRole('button', { name: 'Publicar 1º item', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('preço válido');
+  expect(importRequests).toBe(0);
+
+  // Aceita separador de milhar brasileiro e preserva categoria existente sem sobrescrever destino BAR
+  await page.getByLabel('Preço (R$)', { exact: true }).fill('1.299,90');
+  await page.getByRole('button', { name: 'Publicar 1º item', exact: true }).click();
+
+  await expect.poll(() => importRequests).toBe(1);
+  expect(importedBody?.categories).toBeUndefined();
+  expect(importedBody?.products).toEqual([
+    expect.objectContaining({
+      nome: 'Combo Evento',
+      preco: 1299.9,
+      categoria_id: 'cat-drinks-bar',
+      ativo: true,
+    }),
+  ]);
+});
+
 test('divulgação exibe link, WhatsApp, checklist mobile e exportação PNG/SVG do QR', async ({ page, baseURL }) => {
   const token = `test.${Buffer.from(JSON.stringify({
     exp: Math.floor(Date.now() / 1000) + 3600,
