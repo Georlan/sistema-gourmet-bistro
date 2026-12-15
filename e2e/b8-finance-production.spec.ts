@@ -53,15 +53,15 @@ test.describe('B8 Finance & Production Engine (Full-Stack Real sem mocks)', () =
     // 1. Abrir Relatórios -> Contas a pagar e receber
     await openSection(page, /Relatórios/i, 'Contas a pagar e receber');
 
-    await expect(page.getByRole('button', { name: /^Contas a Pagar \(/ })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('tab', { name: /^Contas a Pagar \(/ })).toBeVisible({ timeout: 15_000 });
     const initBtn = page.getByRole('button', { name: /Inicializar plano de contas padrão/i });
     if (await initBtn.isVisible().catch(() => false)) {
       await initBtn.click();
     }
-    await expect(page.locator('form select').first().locator('option').first()).toBeAttached({ timeout: 10_000 });
 
     // Abrir formulário sob demanda e lançar conta a pagar real via UI
     await page.getByRole('button', { name: 'Nova conta a pagar' }).click();
+    await expect(page.locator('form select').first().locator('option').first()).toBeAttached({ timeout: 10_000 });
     await page.getByPlaceholder('Ex.: Aluguel').fill(contaDesc);
     await page.getByPlaceholder('Fornecedor ou locador').fill('Enel CE');
     await page.getByLabel(/Valor \(R\$\)/i).fill('200');

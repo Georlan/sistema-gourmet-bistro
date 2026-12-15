@@ -9,6 +9,7 @@ test('Estoque Lotes/Perdas e Produção mantêm formulário único sob demanda s
   assert.match(lotes, /type ActiveComposer = 'compra' \| 'perda' \| null/);
   assert.match(lotes, /activeComposer === 'compra'/);
   assert.match(lotes, /activeComposer === 'perda'/);
+  assert.match(lotes, /status === 'recebido_parcial'/);
   assert.doesNotMatch(lotes, /backdrop-blur/);
 
   const producao = read('src/components/estoque/EstoqueProducaoTab.tsx');

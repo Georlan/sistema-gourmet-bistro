@@ -3,7 +3,7 @@ import { cashierConfig, mockCashierBackend, seedCashierSession } from './fixture
 
 async function setupOnda5Mocks(page: Page) {
   await mockCashierBackend(page);
-  await seedCashierSession(page, { preserveNavigationOnReload: true });
+  await seedCashierSession(page);
   await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
   await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ contentType: 'text/css', body: '' }));
 
@@ -48,6 +48,17 @@ async function setupOnda5Mocks(page: Page) {
       { id: 'c2', codigo: 'PAUSADO15', tipo_desconto: 'fixo', valor_desconto: 15, valor_minimo_pedido: 60, limite_usos: null, usos_atuais: 2, valido_ate: null, apenas_primeira_compra: true, ativo: false, criado_em: '2026-11-20T10:00:00Z' },
     ],
   }));
+  await page.route('**/fidelidade/clientes*', route => route.fulfill({
+    json: [
+      { id: 'cli-1', nome: 'Ana Frequente', telefone: '85999998888', saldo_pontos: 120, saldo_cashback: 0, pedidos_concluidos: 8, dias_sem_comprar: 4, segmento_relacionamento: 'ATIVO', valor_pago_total: 400, ticket_medio_pago: 50, elegivel_resgate: true, valor_resgatavel_brl: 6, status_beneficio: 'RESGATAVEL' },
+    ],
+    headers: {
+      'X-Total-Count': '1',
+      'X-Has-More': 'false',
+      'X-Products-Included': 'true',
+      'Access-Control-Expose-Headers': 'X-Total-Count, X-Has-More, X-Products-Included',
+    },
+  }));
   await page.route('**/fidelidade/crm/whatsapp/policy', route => route.fulfill({ json: { enabled: false, consent_available: true } }));
   await page.route('**/fidelidade/crm/resumo*', route => route.fulfill({
     json: {
@@ -58,21 +69,31 @@ async function setupOnda5Mocks(page: Page) {
   }));
 }
 
-async function openTab(page: Page, tab: string, subTab: string) {
-  await page.goto('/?view=caixa', { waitUntil: 'domcontentloaded' });
-  await page.evaluate(([t, s]) => {
-    sessionStorage.setItem('koma_active_tab', t);
-    sessionStorage.setItem('koma_active_subtab', s);
-  }, [tab, subTab]);
-  await page.goto('/?view=caixa', { waitUntil: 'networkidle' });
+async function openSidebarSection(page: Page, moduleLabel: RegExp, subLabel: string) {
+  if (!(await page.locator('.cashier-sidebar:visible').count())) {
+    const full = page.getByRole('button', { name: 'Abrir menu completo', exact: true });
+    if (await full.isVisible()) await full.click();
+    else await page.getByRole('button', { name: 'Abrir menu principal', exact: true }).click();
+  }
+  await page.locator('.cashier-sidebar:visible').getByRole('button', { name: moduleLabel }).click();
+  await openSubnav(page, subLabel);
+}
+
+async function openSubnav(page: Page, subLabel: string) {
+  const btn = page.locator('.cashier-subnav__button, nav[aria-label="Telas desta área"] button').filter({ hasText: subLabel }).first();
+  await expect(btn).toBeVisible({ timeout: 15_000 });
+  await btn.click();
 }
 
 test('Onda 5 Gestão/B5/B8/B9: Estoque sob demanda, Conciliação separada do Caixa e CRM/Cupons com estados claros', async ({ page }) => {
+  test.setTimeout(60_000);
   await setupOnda5Mocks(page);
+  await page.goto('/?view=caixa');
+  await expect(page.locator('.orders-board')).toBeVisible({ timeout: 20_000 });
 
   // 1. Estoque -> Lotes e perdas: 1 CTA primário e formulário sob demanda
-  await openTab(page, 'estoque', 'lotes');
-  await expect(page.getByRole('button', { name: 'Novo pedido de compra' })).toBeVisible();
+  await openSidebarSection(page, /^Estoque & compras/i, 'Lotes e perdas');
+  await expect(page.getByRole('button', { name: 'Novo pedido de compra' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByPlaceholder('Observação')).toHaveCount(0);
   await page.getByRole('button', { name: 'Registrar perda' }).click();
   await expect(page.getByPlaceholder('Observação')).toBeVisible();
@@ -81,35 +102,36 @@ test('Onda 5 Gestão/B5/B8/B9: Estoque sob demanda, Conciliação separada do Ca
   await expect(page.getByRole('button', { name: 'Criar pedido' })).toBeVisible();
 
   // 2. Estoque -> Produção: 1 formulário por vez sob demanda
-  await openTab(page, 'estoque', 'producao');
-  await expect(page.getByRole('button', { name: 'Executar produção' })).toBeVisible();
+  await openSubnav(page, 'Produção');
+  await expect(page.getByRole('button', { name: 'Executar produção' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByPlaceholder('Nome (ex.: Molho da casa)')).toHaveCount(0);
   await page.getByRole('button', { name: 'Nova sub-receita' }).click();
   await expect(page.getByPlaceholder('Nome (ex.: Molho da casa)')).toBeVisible();
 
   // 3. Relatórios -> Recebimentos: separação explícita de Conciliação por Período vs Fechamento de Turno
-  await openTab(page, 'relatorios', 'financeiro');
-  await expect(page.getByText('Esta tela: Conciliação por período')).toBeVisible();
+  await openSidebarSection(page, /^Relatórios/i, 'Recebimentos');
+  await expect(page.getByText('Esta tela: Conciliação por período')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Aba Caixa: Fechamento de turno')).toBeVisible();
 
   // 4. Relatórios -> Contas a pagar e receber: formulário sob demanda + totais
-  await openTab(page, 'relatorios', 'contas_financeiras');
-  await expect(page.getByRole('button', { name: 'Nova conta a pagar' })).toBeVisible();
+  await openSubnav(page, 'Contas a pagar e receber');
+  await expect(page.getByRole('button', { name: 'Nova conta a pagar' })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByPlaceholder('Ex.: Aluguel')).toHaveCount(0);
   await page.getByRole('button', { name: 'Nova conta a pagar' }).click();
   await expect(page.getByPlaceholder('Ex.: Aluguel')).toBeVisible();
 
-  // 5. CRM -> Cupons: estados Ativo e Pausado + filtros
-  await openTab(page, 'clientes', 'cupons');
-  await expect(page.getByText('VOLTE10')).toBeVisible();
+  // 5. CRM -> Benefícios -> Cupons: estados Ativo e Pausado + filtros
+  await openSidebarSection(page, /^Relacionamento/i, 'Benefícios');
+  await page.getByRole('tab', { name: 'Cupons', exact: true }).click();
+  await expect(page.getByText('VOLTE10')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('PAUSADO15')).toBeVisible();
   await page.getByRole('button', { name: /^Pausados \(1\)$/ }).click();
   await expect(page.getByText('PAUSADO15')).toBeVisible();
   await expect(page.getByText('VOLTE10')).toHaveCount(0);
 
   // 6. CRM -> Campanhas: estado de ambiente autorizado explícito sem disparo automático
-  await openTab(page, 'clientes', 'campanhas');
-  await expect(page.getByText('Envio KÔMA pausado · apenas ambiente autorizado')).toBeVisible();
+  await openSubnav(page, 'Campanhas');
+  await expect(page.getByText('Envio KÔMA pausado · apenas ambiente autorizado')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Modo rascunho · sem disparo automático')).toBeVisible();
 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);

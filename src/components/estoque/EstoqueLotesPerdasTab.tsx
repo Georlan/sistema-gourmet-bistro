@@ -40,7 +40,7 @@ function todayIso(): string {
 
 function purchaseStatusBadge(status: string) {
   if (status === 'recebido') return { label: 'Recebido', className: 'koma-badge-success' };
-  if (status === 'parcial') return { label: 'Recebido parcial', className: 'koma-badge-warning' };
+  if (status === 'recebido_parcial') return { label: 'Recebido parcial', className: 'koma-badge-warning' };
   if (status === 'cancelado') return { label: 'Cancelado', className: 'koma-badge-neutral' };
   return { label: 'Aberto', className: 'koma-badge-info' };
 }
