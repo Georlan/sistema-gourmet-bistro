@@ -13,11 +13,14 @@ import { RelatoriosVisaoGeralTab } from '../../relatorios/RelatoriosVisaoGeralTa
 const RelatorioDreTab = lazy(() => import('../../relatorios/RelatorioDreTab'));
 const RelatorioFluxoCaixaTab = lazy(() => import('../../relatorios/RelatorioFluxoCaixaTab'));
 const FinanceiroGestaoTab = lazy(() => import('../../relatorios/FinanceiroGestaoTab'));
+import { RelatoriosEntregasTab } from './RelatoriosEntregasTab';
+import type { CourierPerson } from '../team/EquipeEntregadoresTab';
 import type { CashierNotice } from '../cashierContracts';
 import type { useCashierOrders } from '../orders/useCashierOrders';
 
 interface Props {
   deliveryOrders: ReturnType<typeof useCashierOrders>['deliveryOrders'];
+  motoboys?: CourierPerson[];
   activeKitchenItems: readonly { status: string }[];
   apiCategorias: CatalogCategory[];
   apiBaseUrl: string;
@@ -26,6 +29,7 @@ interface Props {
   activeSubTab: string;
   setActiveSubTab: (tab: string) => void;
   showToast: CashierNotice;
+  onOpenDeliveriesOperation?: () => void;
 }
 
 export default function CashierReports({
@@ -36,8 +40,10 @@ export default function CashierReports({
   setActiveSubTab,
   showToast,
   deliveryOrders,
+  motoboys,
   activeKitchenItems,
   apiCategorias,
+  onOpenDeliveriesOperation,
 }: Props) {
   const [waitersPerformance, setWaitersPerformance] = useState<
     { nome_garcon: string; pedidos_atendidos: number; comissao_acumulada: number }[]
@@ -472,6 +478,16 @@ export default function CashierReports({
       )}
       {(activeTab === 'relatorios' || activeTab === 'dashboard') && activeSubTab === 'equipe' && (
         <EquipeDesempenhoTab apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} showToast={showToast} />
+      )}
+      {(activeTab === 'relatorios' || activeTab === 'dashboard') && ['entregas', 'entregadores', 'historico_entregas'].includes(activeSubTab) && (
+        <RelatoriosEntregasTab
+          apiBaseUrl={apiBaseUrl}
+          authHeaders={authHeaders}
+          deliveryOrders={deliveryOrders}
+          motoboys={motoboys}
+          showToast={showToast}
+          onOpenDeliveriesOperation={onOpenDeliveriesOperation}
+        />
       )}
     </>
   );

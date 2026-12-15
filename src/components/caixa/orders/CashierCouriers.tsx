@@ -1,3 +1,4 @@
+import { Users } from 'lucide-react';
 import { BoardLane, BoardSearch, BoardSync, FulfillmentTicket, matchesSearch } from './FulfillmentBoard';
 import { useIdleReconciliation } from '../realtime/useIdleReconciliation';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -17,13 +18,6 @@ type BoundaryProps = Pick<
   | 'motoboys'
   | 'motoboysLoadState'
   | 'handleDespacharKanban'
-  | 'handleRevogarAcessoMotoboy'
-  | 'handleGerarLinkMotoboy'
-  | 'handleAddMotoboy'
-  | 'novoMotoboyNome'
-  | 'novoMotoboyTelefone'
-  | 'setNewMotoboyNome'
-  | 'setNewMotoboyTelefone'
   | 'handleAcceptPendingDeliveryOrder'
   | 'handleRejectPendingDeliveryOrder'
   | 'handleAdvanceDigitalOrder'
@@ -38,10 +32,10 @@ type BoundaryProps = Pick<
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   now: number;
-  hasCourierApp: boolean;
   handleFinalizarPedido: (orderId: string) => Promise<boolean>;
   onRequestCourierReassignment: (order: DeliveryOrderView) => void;
   onRequestFulfillmentConversion: (order: DeliveryOrderView) => void;
+  onOpenCourierTeam?: () => void;
 };
 
 type CompletedDeliveryApiOrder = {
@@ -80,7 +74,7 @@ const completedTotal = (order: CompletedDeliveryApiOrder) => {
   return itemTotal + Number(order.delivery_taxa || 0);
 };
 
-/** Delivery workspace; state transitions remain owned by useCashierOrders/backend. */
+/** Delivery operational queue; courier registration lives in Equipe -> Entregadores. */
 export function CashierCouriers({
   query, setQuery, activeSubTab, hasDeliverySnapshot, onRetry,
   isWsConnected = false,
@@ -91,14 +85,7 @@ export function CashierCouriers({
   motoboys,
   motoboysLoadState,
   handleDespacharKanban,
-  handleGerarLinkMotoboy,
-  handleRevogarAcessoMotoboy,
   handleFinalizarPedido,
-  handleAddMotoboy,
-  novoMotoboyNome,
-  novoMotoboyTelefone,
-  setNewMotoboyNome,
-  setNewMotoboyTelefone,
   handleAcceptPendingDeliveryOrder,
   handleRejectPendingDeliveryOrder,
   handleAdvanceDigitalOrder,
@@ -106,9 +93,9 @@ export function CashierCouriers({
   apiBaseUrl,
   authHeaders,
   now,
-  hasCourierApp,
   onRequestCourierReassignment,
   onRequestFulfillmentConversion,
+  onOpenCourierTeam,
 }: BoundaryProps) {
   const courierBuckets = useMemo(
     () => bucketCourierDeliveryOrders(deliveryOrders),
@@ -116,24 +103,25 @@ export function CashierCouriers({
   );
   const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
   const pendingIdsRef = useRef<Set<string>>(new Set());
-  const [pendingMotoboyIds, setPendingMotoboyIds] = useState<Set<string>>(() => new Set());
-  const pendingMotoboyIdsRef = useRef<Set<string>>(new Set());
-  const [addingMotoboy, setAddingMotoboy] = useState(false);
-  const addingMotoboyRef = useRef(false);
   const [completedRecent, setCompletedRecent] = useState<CompletedDeliveryApiOrder[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [historyError, setHistoryError] = useState(false);
+
+  const isDeliveriesTab = activeSubTab === 'entregas' || activeSubTab === 'entregadores';
 
   const courierName = (motoboyId?: number | null) => {
     if (!motoboyId) return null;
     return motoboys.find((motoboy) => Number(motoboy.id) === Number(motoboyId))?.nome || null;
   };
 
+  const authHeadersRef = useRef(authHeaders);
+  authHeadersRef.current = authHeaders;
+
   const refreshCompleted = useCallback(async () => {
     try {
       const response = await fetch(`${apiBaseUrl}/comandas/delivery/entregas/concluidas-recentes`, {
-        headers: authHeaders,
+        headers: authHeadersRef.current,
       });
       if (!response.ok) throw new Error('delivery-history');
       const payload = await response.json();
@@ -144,10 +132,10 @@ export function CashierCouriers({
     } catch {
       setHistoryError(true);
     }
-  }, [apiBaseUrl, authHeaders]);
+  }, [apiBaseUrl, authHeaders.Authorization]);
 
   useIdleReconciliation({
-    enabled: historyOpen && activeSubTab === 'entregadores',
+    enabled: historyOpen && isDeliveriesTab,
     isWsConnected,
     eventName: 'koma_orders_updated',
     refresh: refreshCompleted,
@@ -161,7 +149,20 @@ export function CashierCouriers({
     });
   }, [completedRecent, now]);
 
-  if (activeSubTab !== 'entregadores') return null;
+  const shiftSettlementSummary = useMemo(() => {
+    const unpaidInRoute = courierBuckets.inTransit.filter((order) => !order.pago);
+    const awaitingSettlement = courierBuckets.awaitingPayment;
+    const inRouteAmount = unpaidInRoute.reduce((sum, order) => sum + Math.max(0, Number(order.amountDue ?? order.total) || 0), 0);
+    const awaitingAmount = awaitingSettlement.reduce((sum, order) => sum + Math.max(0, Number(order.amountDue ?? order.total) || 0), 0);
+    return {
+      inRouteCount: unpaidInRoute.length,
+      inRouteAmount,
+      awaitingCount: awaitingSettlement.length,
+      awaitingAmount,
+    };
+  }, [courierBuckets.awaitingPayment, courierBuckets.inTransit]);
+
+  if (!isDeliveriesTab) return null;
 
   const setPending = (orderId: string, pending: boolean) => {
     const next = new Set(pendingIdsRef.current);
@@ -181,26 +182,10 @@ export function CashierCouriers({
     }
   };
 
-  const runMotoboyAction = async (motoboyId: string, action: () => Promise<unknown> | unknown) => {
-    if (pendingMotoboyIdsRef.current.has(motoboyId)) return;
-    const next = new Set(pendingMotoboyIdsRef.current);
-    next.add(motoboyId);
-    pendingMotoboyIdsRef.current = next;
-    setPendingMotoboyIds(next);
-    try {
-      await action();
-    } finally {
-      const done = new Set(pendingMotoboyIdsRef.current);
-      done.delete(motoboyId);
-      pendingMotoboyIdsRef.current = done;
-      setPendingMotoboyIds(done);
-    }
-  };
-
   const renderCourierSelect = (order: DeliveryOrderView, label: string) => {
     const selectedId = selectedMotoboys[order.id] || (order.motoboyId ? String(order.motoboyId) : '');
     return (
-      <label className="flex min-w-0 flex-col gap-1 text-[8px] font-bold uppercase tracking-wider text-koma-muted">
+      <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-koma-secondary">
         {label}
         <select
           aria-label={`Entregador do pedido ${order.numeroPedido || order.id}`}
@@ -210,7 +195,7 @@ export function CashierCouriers({
             ...current,
             [order.id]: event.target.value,
           }))}
-          className="min-h-9 rounded-xl border border-koma-border bg-koma-card px-2 text-[10px] font-bold normal-case tracking-normal text-koma-foreground outline-none focus:border-emerald-500/60 disabled:opacity-60"
+          className="min-h-11 rounded-xl border border-koma-border bg-koma-card px-3 text-sm font-semibold text-koma-foreground outline-none focus:border-emerald-500/60 disabled:opacity-60"
         >
           <option value="">
             {motoboysLoadState === 'error' ? 'Falha ao carregar entregadores' : motoboysLoadState === 'loaded' ? 'Selecionar entregador...' : 'Sincronizando entregadores...'}
@@ -247,13 +232,13 @@ export function CashierCouriers({
     return <FulfillmentTicket key={order.id} order={order} status={status} customer={order.cliente} payment={getDigitalOrderPaymentSummary(order)}
       meta={(transit || delivered) && <p>Entregador: {courierName(order.motoboyId) || (order.motoboyId ? `#${order.motoboyId}` : 'não identificado')}</p>}>
       {ready && renderCourierSelect(order, 'Entregador')}
-      <button onClick={() => openDeliveryOrderDetails(order)}>Ver pedido</button>
-      {!transit && !delivered && <button disabled={pending} onClick={() => onRequestFulfillmentConversion(order)}>Alterar para retirada</button>}
-      {transit && <button disabled={pending} onClick={() => onRequestCourierReassignment(order)}>Trocar entregador</button>}
-      {acceptance && <button disabled={pending} onClick={() => void runOrderAction(order.id, () => handleRejectPendingDeliveryOrder(order))}>Recusar</button>}
-      {transit || delivered ? <button className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => handleFinalizarPedido(order.id))}>{delivered ? 'Receber saldo' : order.pago ? 'Marcar entregue' : 'Receber e marcar entregue'}</button>
-       : ready ? <button className="primary" disabled={pending || !motoboyId || motoboysLoadState !== 'loaded'} onClick={() => void runOrderAction(order.id, () => handleDespacharKanban(order.id, motoboyId))}>Despachar pedido</button>
-       : <button className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => acceptance ? handleAcceptPendingDeliveryOrder(order) : handleAdvanceDigitalOrder(order))}>{acceptance ? 'Aceitar pedido' : 'Marcar como pronto'}</button>}
+      <button type="button" onClick={() => openDeliveryOrderDetails(order)}>Ver pedido</button>
+      {!transit && !delivered && <button type="button" disabled={pending} onClick={() => onRequestFulfillmentConversion(order)}>Alterar para retirada</button>}
+      {transit && <button type="button" disabled={pending} onClick={() => onRequestCourierReassignment(order)}>Trocar entregador</button>}
+      {acceptance && <button type="button" disabled={pending} onClick={() => void runOrderAction(order.id, () => handleRejectPendingDeliveryOrder(order))}>Recusar</button>}
+      {transit || delivered ? <button type="button" className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => handleFinalizarPedido(order.id))}>{delivered ? 'Receber saldo' : order.pago ? 'Marcar entregue' : 'Receber e marcar entregue'}</button>
+       : ready ? <button type="button" className="primary" disabled={pending || !motoboyId || motoboysLoadState !== 'loaded'} onClick={() => void runOrderAction(order.id, () => handleDespacharKanban(order.id, motoboyId))}>Despachar pedido</button>
+       : <button type="button" className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => acceptance ? handleAcceptPendingDeliveryOrder(order) : handleAdvanceDigitalOrder(order))}>{acceptance ? 'Aceitar pedido' : 'Marcar como pronto'}</button>}
     </FulfillmentTicket>;
   };
   const completedVisible = completedToday.filter(order => matchesSearch(query, [
@@ -262,7 +247,34 @@ export function CashierCouriers({
   ]));
   const balances = visible(courierBuckets.awaitingPayment);
   return <div className="fulfillment-board" id="cashier-deliveries-workspace">
-    <BoardSearch title="Entregas próprias" query={query} onChange={setQuery} placeholder="Buscar pedido, cliente, endereço ou entregador" />
+    <BoardSearch title="Entregas do turno" query={query} onChange={setQuery} placeholder="Buscar pedido, cliente, endereço ou entregador" />
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-koma-border bg-koma-panel px-3.5 py-2.5 text-xs">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-koma-secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>
+        {shiftSettlementSummary.awaitingCount > 0 ? (
+          <span className="font-semibold text-koma-warning-text">
+            Entregues a acertar: {shiftSettlementSummary.awaitingCount} ({money(shiftSettlementSummary.awaitingAmount)})
+          </span>
+        ) : null}
+        {shiftSettlementSummary.inRouteCount > 0 ? (
+          <span>
+            Em rota a cobrar: <strong className="text-koma-foreground">{shiftSettlementSummary.inRouteCount}</strong> ({money(shiftSettlementSummary.inRouteAmount)})
+          </span>
+        ) : null}
+        {shiftSettlementSummary.awaitingCount === 0 && shiftSettlementSummary.inRouteCount === 0 ? (
+          <span>Sem pendências de acerto de entrega no turno.</span>
+        ) : null}
+      </div>
+      {onOpenCourierTeam && (
+        <button
+          type="button"
+          onClick={onOpenCourierTeam}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-card px-3 py-2 text-xs font-semibold text-koma-secondary transition-colors hover:bg-koma-raised hover:text-koma-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] cursor-pointer"
+        >
+          <Users size={14} aria-hidden="true" />
+          <span>Gerenciar entregadores</span>
+        </button>
+      )}
+    </div>
     <BoardSync snapshot={snapshot} state={deliveryOrdersLoadState} label="entregas" retry={onRetry} />
     {snapshot && <>
       <div className="fulfillment-lanes">{stages.map(stage => {
@@ -274,139 +286,41 @@ export function CashierCouriers({
     <details className="fulfillment-history" onToggle={event => setHistoryOpen(event.currentTarget.open)}>
       <summary>Entregas concluídas hoje {historyOpen && historyLoaded && ` · ${completedVisible.length}`}</summary>
       {!historyLoaded && !historyError && <p role="status">Buscando histórico…</p>}
-        {historyError && (
-          <div className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
-            Não foi possível atualizar o histórico agora. As entregas ativas continuam disponíveis normalmente.
-          </div>
-        )}
+      {historyError && (
+        <div className="mb-3 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-3 py-2 text-sm text-koma-warning-text">
+          Não foi possível atualizar o histórico agora. As entregas ativas continuam disponíveis normalmente.
+        </div>
+      )}
 
-        {historyLoaded && completedVisible.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-koma-border py-9 text-center text-sm text-koma-muted">
-            Nenhuma entrega concluída hoje.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
-            {completedVisible.map((order) => (
-              <article key={order.id} className="rounded-xl border border-koma-border bg-koma-panel/45 p-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <strong className="text-sm text-koma-foreground">Pedido {order.numero_pedido ? `#${order.numero_pedido}` : order.id}</strong>
-                    <p className="mt-1 text-sm font-bold text-koma-secondary">
-                      {order.identificador || 'Cliente sem nome'}{order.delivery_telefone ? ` · ${order.delivery_telefone}` : ''}
-                    </p>
-                    <p className="mt-1 truncate text-sm text-koma-muted">{order.delivery_endereco || 'Endereço não informado'}</p>
-                    {order.motoboy_id && (
-                      <p className="mt-1 text-sm text-koma-muted">Entregador: {courierName(order.motoboy_id) || `#${order.motoboy_id}`}</p>
-                    )}
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <span className="block text-sm font-extrabold uppercase text-emerald-500">Entregue</span>
-                    <span className="mt-1 block font-mono text-sm text-koma-muted">{clock(order.fechado_em)}</span>
-                    <span className="mt-1 block text-sm font-bold text-koma-foreground">{money(completedTotal(order))}</span>
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-    </details>
-
-      <details className="rounded-2xl border border-koma-border bg-koma-card/40 p-4">
-        <summary className="cursor-pointer text-sm font-extrabold uppercase tracking-wider text-koma-secondary">
-          Gerenciar entregadores
-        </summary>
-        <p className="mt-2 text-sm text-koma-muted">
-          {hasCourierApp
-            ? 'Cadastro e acesso ao App do Entregador ficam aqui como manutenção secundária; a atribuição diária permanece nos pedidos.'
-            : 'Cadastre os entregadores da operação; atribuição e despacho continuam disponíveis sem o App do Entregador.'}
-        </p>
-
-        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="space-y-2">
-            {motoboysLoadState === 'idle' || motoboysLoadState === 'loading' ? (
-              <span className="text-xs italic text-koma-muted">Sincronizando entregadores...</span>
-            ) : motoboysLoadState === 'error' ? (
-              <span className="text-xs italic text-amber-800 dark:text-amber-300">Não foi possível confirmar a lista de entregadores.</span>
-            ) : motoboys.length === 0 ? (
-              <span className="text-xs italic text-koma-muted">Nenhum entregador cadastrado.</span>
-            ) : motoboys.map((motoboy) => {
-              const motoboyPending = pendingMotoboyIds.has(String(motoboy.id));
-              return (
-              <div key={motoboy.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-koma-border bg-koma-panel p-3">
-                <div className="min-w-0 text-xs">
-                  <strong className="block truncate text-koma-foreground">{motoboy.nome}</strong>
-                  <span className="block font-mono text-sm text-koma-muted">{motoboy.telefone}</span>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <span className={`rounded px-1.5 py-0.5 text-xs font-bold uppercase ${motoboy.ativo ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300' : 'bg-rose-500/15 text-rose-800 dark:text-rose-300'}`}>
-                    {motoboy.ativo ? 'Ativo' : 'Inativo'}
-                  </span>
-                  {hasCourierApp && motoboy.ativo && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={motoboyPending}
-                        onClick={() => void runMotoboyAction(String(motoboy.id), () => handleGerarLinkMotoboy?.(String(motoboy.id)))}
-                        className="min-h-11 rounded-lg border border-emerald-500/35 px-3 py-1 text-xs font-bold uppercase text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50"
-                        title="Copiar link de acesso ao PWA do entregador"
-                      >
-                        Copiar link
-                      </button>
-                      <button
-                        type="button"
-                        disabled={motoboyPending}
-                        onClick={() => void runMotoboyAction(String(motoboy.id), () => handleRevogarAcessoMotoboy(String(motoboy.id)))}
-                        className="min-h-11 rounded-lg border border-rose-500/35 px-3 py-1 text-xs font-bold uppercase text-rose-800 dark:text-rose-300 hover:bg-rose-500/10 disabled:opacity-50"
-                      >
-                        Revogar acesso
-                      </button>
-                    </>
+      {historyLoaded && completedVisible.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-koma-border py-9 text-center text-sm text-koma-muted">
+          Nenhuma entrega concluída hoje.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
+          {completedVisible.map((order) => (
+            <article key={order.id} className="rounded-xl border border-koma-border bg-koma-panel/45 p-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <strong className="text-sm text-koma-foreground">Pedido {order.numero_pedido ? `#${order.numero_pedido}` : order.id}</strong>
+                  <p className="mt-1 text-sm font-bold text-koma-secondary">
+                    {order.identificador || 'Cliente sem nome'}{order.delivery_telefone ? ` · ${order.delivery_telefone}` : ''}
+                  </p>
+                  <p className="mt-1 truncate text-sm text-koma-muted">{order.delivery_endereco || 'Endereço não informado'}</p>
+                  {order.motoboy_id && (
+                    <p className="mt-1 text-sm text-koma-muted">Entregador: {courierName(order.motoboy_id) || `#${order.motoboy_id}`}</p>
                   )}
                 </div>
+                <div className="shrink-0 text-right" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  <span className="block text-sm font-extrabold uppercase text-koma-success-text">Entregue</span>
+                  <span className="mt-1 block font-mono text-sm text-koma-muted">{clock(order.fechado_em)}</span>
+                  <span className="mt-1 block text-sm font-bold text-koma-foreground">{money(completedTotal(order))}</span>
+                </div>
               </div>
-              );
-            })}
-          </div>
-
-          <form
-            onSubmit={async (event) => {
-              event.preventDefault();
-              if (addingMotoboyRef.current || motoboysLoadState !== 'loaded') return;
-              addingMotoboyRef.current = true;
-              setAddingMotoboy(true);
-              try {
-                await handleAddMotoboy(event, novoMotoboyNome, novoMotoboyTelefone);
-              } finally {
-                addingMotoboyRef.current = false;
-                setAddingMotoboy(false);
-              }
-            }}
-            className="space-y-3"
-          >
-            <span className="text-sm font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-400">Novo entregador</span>
-            <input
-              type="text"
-              required
-              disabled={addingMotoboy}
-              placeholder="Nome do entregador"
-              value={novoMotoboyNome}
-              onChange={(event) => setNewMotoboyNome(event.target.value)}
-              className="w-full min-h-11 rounded-xl border border-koma-border bg-koma-page px-3 py-2 text-xs text-koma-foreground outline-none focus:border-emerald-500 disabled:opacity-60"
-            />
-            <input
-              type="text"
-              required
-              disabled={addingMotoboy}
-              placeholder="Telefone"
-              value={novoMotoboyTelefone}
-              onChange={(event) => setNewMotoboyTelefone(event.target.value)}
-              className="w-full min-h-11 rounded-xl border border-koma-border bg-koma-page px-3 py-2 font-mono text-xs text-koma-foreground outline-none focus:border-emerald-500 disabled:opacity-60"
-            />
-            <button type="submit" disabled={motoboysLoadState !== 'loaded' || addingMotoboy} className="w-full min-h-11 rounded-xl bg-[var(--koma-action-bg)] hover:bg-[var(--koma-action-hover)] py-2 text-sm font-bold uppercase tracking-wider text-[var(--koma-action-text)] disabled:opacity-50">
-              {addingMotoboy ? 'Adicionando…' : 'Adicionar entregador'}
-            </button>
-          </form>
+            </article>
+          ))}
         </div>
-      </details>
-    </div>;
+      )}
+    </details>
+  </div>;
 }

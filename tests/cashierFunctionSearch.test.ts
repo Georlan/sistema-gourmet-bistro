@@ -130,7 +130,10 @@ test('report aliases open the canonical report section directly', () => {
   assert.equal(searchCashierFunctions(entries, 'estornos')[0]?.id, 'relatorios_financeiro');
   assert.equal(searchCashierFunctions(entries, 'mais vendidos')[0]?.id, 'relatorios_produtos');
   assert.equal(searchCashierFunctions(entries, 'desempenho equipe')[0]?.id, 'relatorios_equipe');
+  assert.equal(searchCashierFunctions(entries, 'relatório entregas')[0]?.id, 'relatorios_entregas');
   assert.equal(searchCashierFunctions(entries, 'visão geral')[0]?.id, 'relatorios_visao_geral');
+  assert.equal(searchCashierFunctions(entries, 'entregas')[0]?.id, 'vendas_entregas');
+  assert.equal(searchCashierFunctions(entries, 'entregadores')[0]?.id, 'equipe_entregadores');
 });
 
 test('exact function names outrank broader related labels', () => {

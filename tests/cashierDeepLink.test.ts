@@ -163,6 +163,10 @@ test('resolveCurrentCashierNavigationId reverses canonical tab/subTab pairs dete
   assert.equal(resolveCurrentCashierNavigationId('cardapio_digital', 'cardapio_bloqueios'), 'online_pedidos');
   assert.equal(resolveCurrentCashierNavigationId('impressao_salao', 'impressao'), 'config_impressao');
   assert.equal(resolveCurrentCashierNavigationId('operacao', 'preparo'), 'vendas_cozinha');
+  assert.equal(resolveCurrentCashierNavigationId('operacao', 'entregas'), 'vendas_entregas');
+  assert.equal(resolveCurrentCashierNavigationId('operacao', 'entregadores'), 'vendas_entregas');
+  assert.equal(resolveCurrentCashierNavigationId('permissoes_cargos', 'entregadores'), 'equipe_entregadores');
+  assert.equal(resolveCurrentCashierNavigationId('relatorios', 'entregas'), 'relatorios_entregas');
   assert.equal(resolveCurrentCashierNavigationId('financeiro', 'turno_atual'), 'caixa_turno_atual');
 });
 

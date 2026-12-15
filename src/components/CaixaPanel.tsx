@@ -721,7 +721,10 @@ export function CaixaPanel({
     hasInitialDigitalSnapshot: Boolean(initialDigitalSnapshot),
     isWsConnected,
     activeTab,
-    needsCouriers: activeTab === 'operacao' && (['motoboys', 'entregadores'].includes(activeSubTab) || deliveryOrders.some(order => order.modalidade === 'delivery')),
+    needsCouriers:
+      (activeTab === 'operacao' && (['motoboys', 'entregadores', 'entregas'].includes(activeSubTab) || deliveryOrders.some(order => order.modalidade === 'delivery')))
+      || (activeTab === 'permissoes_cargos' && ['entregadores', 'motoboys'].includes(activeSubTab))
+      || (activeTab === 'relatorios' && activeSubTab === 'entregas'),
     motoboysLoadState,
     fetchTurno,
     fetchDeliveryOrders,
@@ -1140,10 +1143,46 @@ export function CaixaPanel({
               active={hasAdvancedReports && (activeTab === 'relatorios' || activeTab === 'dashboard' || activeSubTab === 'desempenho')}
               label="Relatórios"
               load={loadCashierReports}
-              sectionProps={{ apiBaseUrl, authHeaders, activeTab, activeSubTab, setActiveSubTab, showToast, deliveryOrders, activeKitchenItems, apiCategorias }}
+              sectionProps={{
+                apiBaseUrl,
+                authHeaders,
+                activeTab,
+                activeSubTab,
+                setActiveSubTab,
+                showToast,
+                deliveryOrders,
+                motoboys,
+                activeKitchenItems,
+                apiCategorias,
+                onOpenDeliveriesOperation: () => handleSidebarNavigation('vendas_entregas'),
+              }}
             />
 
-            <DeferredCashierSection active={activeTab === 'permissoes_cargos'} label="Equipe" load={loadCashierTeam} sectionProps={{ apiBaseUrl, authHeaders, activeTab, activeSubTab, setActiveSubTab, showToast }} />
+            <DeferredCashierSection
+              active={activeTab === 'permissoes_cargos'}
+              label="Equipe"
+              load={loadCashierTeam}
+              sectionProps={{
+                apiBaseUrl,
+                authHeaders,
+                activeTab,
+                activeSubTab,
+                setActiveSubTab,
+                showToast,
+                motoboys,
+                motoboysLoadState,
+                hasCourierApp,
+                novoMotoboyNome,
+                novoMotoboyTelefone,
+                setNewMotoboyNome,
+                setNewMotoboyTelefone,
+                onAddMotoboy: handleAddMotoboy,
+                onGenerateCourierLink: handleGerarLinkMotoboy,
+                onRevokeCourierAccess: handleRevogarAcessoMotoboy,
+                onRefreshMotoboys: fetchMotoboys,
+                onOpenDeliveriesOperation: () => handleSidebarNavigation('vendas_entregas'),
+              }}
+            />
 
             <DeferredCashierSection
               active={activeTab === 'impressao_salao'}
@@ -1381,8 +1420,8 @@ export function CaixaPanel({
               />
             </div>
 
-            {activeTab === 'operacao' && activeSubTab === 'entregadores' && (
-              <React.Suspense fallback={<div role="status" className="p-5 text-koma-muted">Carregando Entregadores…</div>}>
+            {activeTab === 'operacao' && (activeSubTab === 'entregas' || activeSubTab === 'entregadores') && (
+              <React.Suspense fallback={<div role="status" className="p-5 text-koma-muted">Carregando Entregas…</div>}>
                 <CashierCouriers
                   query={searchQuery} setQuery={setSearchQuery}
                   isWsConnected={isWsConnected}
@@ -1395,10 +1434,7 @@ export function CaixaPanel({
                   setSelectedMotoboys={setSelectedMotoboys}
                   motoboys={motoboys}
                   motoboysLoadState={motoboysLoadState}
-                  hasCourierApp={hasCourierApp}
                   handleDespacharKanban={handleDespacharKanban}
-                  handleGerarLinkMotoboy={handleGerarLinkMotoboy}
-                  handleRevogarAcessoMotoboy={handleRevogarAcessoMotoboy}
                   handleFinalizarPedido={handleFinalizeCourierOrder}
                   handleAcceptPendingDeliveryOrder={handleAcceptPendingDeliveryOrder}
                   handleRejectPendingDeliveryOrder={handleRejectPendingDeliveryOrder}
@@ -1406,14 +1442,10 @@ export function CaixaPanel({
                   openDeliveryOrderDetails={openDeliveryOrderDetails}
                   onRequestCourierReassignment={courierReassignment.request}
                   onRequestFulfillmentConversion={fulfillmentConversion.request}
+                  onOpenCourierTeam={() => handleSidebarNavigation('equipe_entregadores')}
                   apiBaseUrl={apiBaseUrl}
                   authHeaders={authHeaders}
                   now={nowTimestamp}
-                  handleAddMotoboy={handleAddMotoboy}
-                  novoMotoboyNome={novoMotoboyNome}
-                  novoMotoboyTelefone={novoMotoboyTelefone}
-                  setNewMotoboyNome={setNewMotoboyNome}
-                  setNewMotoboyTelefone={setNewMotoboyTelefone}
                 />
               </React.Suspense>
             )}

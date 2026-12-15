@@ -91,7 +91,7 @@ test('vendas and caixa expose existing operational views as children', () => {
 
   assert.deepEqual(getCashierNavigationTarget('vendas_cozinha'), { tab: 'operacao', subTab: 'kds' });
   assert.deepEqual(getCashierNavigationTarget('vendas_retiradas'), { tab: 'operacao', subTab: 'retiradas' });
-  assert.deepEqual(getCashierNavigationTarget('vendas_entregas'), { tab: 'operacao', subTab: 'entregadores' });
+  assert.deepEqual(getCashierNavigationTarget('vendas_entregas'), { tab: 'operacao', subTab: 'entregas' });
   assert.deepEqual(getCashierNavigationTarget('caixa_fechamento'), { tab: 'financeiro', subTab: 'fechamento' });
   assert.equal(getCashierNavigationParentId('vendas_salao'), 'operacao');
   assert.equal(getCashierNavigationParentId('caixa_movimentacoes'), 'financeiro');
@@ -173,6 +173,7 @@ test('gestão expõe relatórios e equipe como destinos canônicos', () => {
     'Vendas por produto',
     'Inteligência do Cardápio',
     'Desempenho da equipe',
+    'Entregas',
   ]);
   assert.deepEqual(equipe?.children?.map((child) => child.label), [
     'Pessoas',
@@ -194,6 +195,9 @@ test('gestão expõe relatórios e equipe como destinos canônicos', () => {
   assert.deepEqual(getCashierNavigationTarget('relatorios_equipe'), {
     tab: 'relatorios', subTab: 'equipe',
   });
+  assert.deepEqual(getCashierNavigationTarget('relatorios_entregas'), {
+    tab: 'relatorios', subTab: 'entregas',
+  });
   assert.deepEqual(getCashierNavigationTarget('permissoes_cargos'), {
     tab: 'permissoes_cargos', subTab: 'pessoas',
   });
@@ -204,7 +208,7 @@ test('gestão expõe relatórios e equipe como destinos canônicos', () => {
     tab: 'permissoes_cargos', subTab: 'cargos_permissoes',
   });
   assert.deepEqual(getCashierNavigationTarget('equipe_entregadores'), {
-    tab: 'operacao', subTab: 'entregadores',
+    tab: 'permissoes_cargos', subTab: 'entregadores',
   });
 });
 
@@ -344,15 +348,32 @@ test('every nested parent always has exactly one active child', () => {
   }
 });
 
-test('retiradas e entregadores não marcam Pedidos como ativo e entregadores ativa Equipe', () => {
+test('Vendas -> Entregas, Equipe -> Entregadores e Relatórios -> Entregas são destinos separados', () => {
   assert.equal(isCashierNavigationActive('vendas_pedidos', 'operacao', 'retiradas'), false);
-  assert.equal(isCashierNavigationActive('vendas_pedidos', 'operacao', 'entregadores'), false);
+  assert.equal(isCashierNavigationActive('vendas_pedidos', 'operacao', 'entregas'), false);
   assert.equal(isCashierNavigationActive('operacao', 'operacao', 'retiradas'), true);
-  assert.equal(isCashierNavigationActive('operacao', 'operacao', 'entregadores'), false);
-  assert.equal(isCashierNavigationActive('permissoes_cargos', 'operacao', 'entregadores'), true);
-  assert.equal(isCashierNavigationActive('equipe_entregadores', 'operacao', 'entregadores'), true);
+  assert.equal(isCashierNavigationActive('operacao', 'operacao', 'entregas'), true);
+  assert.equal(isCashierNavigationActive('vendas_entregas', 'operacao', 'entregas'), true);
+  assert.equal(isCashierNavigationActive('vendas_entregas', 'operacao', 'entregadores'), true);
+  assert.equal(isCashierNavigationActive('permissoes_cargos', 'operacao', 'entregas'), false);
+  assert.equal(isCashierNavigationActive('equipe_entregadores', 'operacao', 'entregas'), false);
+
+  assert.equal(isCashierNavigationActive('permissoes_cargos', 'permissoes_cargos', 'entregadores'), true);
+  assert.equal(isCashierNavigationActive('equipe_entregadores', 'permissoes_cargos', 'entregadores'), true);
+  assert.equal(isCashierNavigationActive('operacao', 'permissoes_cargos', 'entregadores'), false);
+  assert.equal(isCashierNavigationActive('vendas_entregas', 'permissoes_cargos', 'entregadores'), false);
+
+  assert.equal(isCashierNavigationActive('relatorios', 'relatorios', 'entregas'), true);
+  assert.equal(isCashierNavigationActive('relatorios_entregas', 'relatorios', 'entregas'), true);
+
+  assert.deepEqual(normalizeCashierNavigationState('operacao', 'entregadores'), {
+    tab: 'operacao', subTab: 'entregas',
+  });
   assert.deepEqual(normalizeCashierNavigationState('permissoes_cargos', 'entregadores'), {
-    tab: 'operacao', subTab: 'entregadores',
+    tab: 'permissoes_cargos', subTab: 'entregadores',
+  });
+  assert.deepEqual(normalizeCashierNavigationState('relatorios', 'entregas'), {
+    tab: 'relatorios', subTab: 'entregas',
   });
 });
 
