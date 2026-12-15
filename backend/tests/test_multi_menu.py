@@ -731,3 +731,98 @@ def test_publish_requires_sellable_selection_and_preserves_previous_menus():
             assert "sopa" in {p["id"] for p in client.get(public).json()["produtos"]}
         finally:
             current_restaurante_id.reset(ctx)
+
+
+def test_shared_product_has_one_identity_and_checkout_follows_active_memberships():
+    db = SessionLocal()
+    tenant = 870
+    token_var = current_restaurante_id.set(tenant)
+    try:
+        rest, _, _, token = _ensure_tenant(db, tenant, "Bancada Pudim", "bancada-pudim")
+        headers = {"Authorization": f"Bearer {token}"}
+        db.add(Categoria(id="doces", restaurante_id=tenant, nome="Sobremesas"))
+        db.commit()
+
+        def menu(name, ident, auth=headers):
+            response = client.post(
+                "/produtos/menus", json={"nome": name, "identificador": ident}, headers=auth,
+            )
+            assert response.status_code == 201, response.text
+            return response.json()["id"]
+
+        lunch, dinner, morning = menu("Meio-Dia", "almoco"), menu("Noite", "noite"), menu("Manhã", "manha")
+        current_restaurante_id.set(871)
+        _, _, _, other = _ensure_tenant(db, 871, "Outra bancada", "outra-bancada")
+        foreign_menu = menu("Fora", "fora", {"Authorization": f"Bearer {other}"})
+        current_restaurante_id.set(tenant)
+        product = {"id": "pudim", "nome": "Pudim", "categoria_id": "doces", "cardapio_id": lunch, "preco": 12.50}
+        create = client.post("/produtos/", headers=headers, json=product)
+        assert create.status_code == 201, create.text
+        bad = client.put(f"/produtos/pudim/cardapios/{foreign_menu}", headers=headers)
+        assert bad.status_code == 400, bad.text
+        bad_edit = client.put("/produtos/pudim", headers=headers, json={
+            "preco": 1, "cardapios_extras_ids": [dinner, foreign_menu],
+        })
+        assert bad_edit.status_code == 400, bad_edit.text
+
+        for _ in range(2):
+            added = client.put(f"/produtos/pudim/cardapios/{dinner}", headers=headers)
+            assert added.status_code == 200, added.text
+            assert added.json()["cardapio_id"] == lunch
+            assert added.json()["cardapios_extras_ids"] == [dinner]
+            assert added.json()["preco"] == 12.50
+        created = client.post("/produtos/", headers=headers, json={
+            **product, "id": "bolo", "nome": "Bolo", "cardapios_extras_ids": [dinner, dinner, lunch], "ativo": False,
+        })
+        assert created.status_code == 201, created.text
+        assert created.json()["cardapios_extras_ids"] == [dinner]
+
+        # Noite has no sellable product with Noite as its primary ID.
+        pub = client.post(f"/produtos/menus/{dinner}/publicar", headers=headers)
+        assert pub.status_code == 200, pub.text
+        assert pub.json()["cardapio_ativo_id"] == dinner
+        public = f"/api/cardapio-digital/public?slug={rest.slug}"
+        assert [x["id"] for x in client.get(public).json()["produtos"]] == ["pudim"]
+        assert [x["id"] for x in client.get(public).json()["categorias"]] == ["doces"]
+        with patch("app.routes.products.notify_catalog_update") as notify:
+            blocked = client.put("/produtos/pudim", headers=headers, json={
+                "cardapios_extras_ids": [], "preco": 99.0,
+            })
+            assert blocked.status_code == 409, blocked.text
+            assert "último produto" in blocked.json()["detail"]
+            notify.assert_not_called()
+        still_live = client.get(public).json()
+        assert still_live["restaurante"]["cardapio_ativo_id"] == dinner
+        assert [x["id"] for x in still_live["produtos"]] == ["pudim"]
+        assert still_live["produtos"][0]["preco"] == 12.50
+        order = {
+            "restaurante_id": tenant, "itens": [{"produto_id": "pudim", "quantidade": 1}],
+            "cliente_nome": "Cliente Teste", "cliente_telefone": "11988887777",
+            "endereco_entrega": "Rua Teste, 100", "forma_pagamento": "na_entrega", "tipo_pedido": "delivery",
+        }
+        accepted = client.post("/cardapio/pedidos", json=order)
+        assert accepted.status_code in (200, 201), accepted.text
+
+        combined = client.put("/produtos/menus/ativos", headers=headers, json=[dinner, lunch])
+        assert combined.status_code == 200, combined.text
+        assert [x["id"] for x in client.get(public).json()["produtos"]] == ["pudim"]
+        catalog = client.get("/produtos/catalogo", headers=headers).json()["produtos"]
+        assert [x["cardapios_extras_ids"] for x in catalog if x["id"] == "pudim"] == [[dinner]]
+
+        # Add an independent Noite item so the menu can remain published when Pudim is removed.
+        standin = client.post("/produtos/", headers=headers, json={
+            **product, "id": "sopa", "nome": "Sopa", "cardapio_id": dinner,
+        })
+        assert standin.status_code == 201, standin.text
+        assert client.post(f"/produtos/menus/{dinner}/publicar", headers=headers).status_code == 200
+        unlinked = client.put("/produtos/pudim", headers=headers, json={"cardapios_extras_ids": []})
+        assert unlinked.status_code == 200, unlinked.text
+        assert unlinked.json()["cardapio_id"] == lunch
+        assert [x["id"] for x in client.get(public).json()["produtos"]] == ["sopa"]
+        rejected = client.post("/cardapio/pedidos", json={**order, "cliente_telefone": "11988887778"})
+        assert rejected.status_code == 400, rejected.text
+        assert "cardápio inativo" in rejected.json()["detail"]
+        assert client.post(f"/produtos/menus/{morning}/publicar", headers=headers).status_code == 409
+    finally:
+        current_restaurante_id.reset(token_var)
+        db.close()

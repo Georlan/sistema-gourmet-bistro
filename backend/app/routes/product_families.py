@@ -285,6 +285,8 @@ def _write_family(
         raise HTTPException(404, "Um dos produtos selecionados não existe neste restaurante.")
 
     for product in products_by_id.values():
+        if product.cardapios_extras_ids:
+            raise HTTPException(409, "Deixe o produto em um só cardápio antes de criar variações.")
         if product.marmitaria_tamanho:
             raise HTTPException(409, "Tamanhos de marmita não podem ser usados como variantes genéricas.")
         if product.familia_id and (existing is None or product.familia_id != existing.id):

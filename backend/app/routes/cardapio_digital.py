@@ -32,6 +32,7 @@ from ..application.orders.pricing_loader import effective_product_price
 from ..catalog_addons import effective_modifier_payloads_by_product
 from ..services.catalog_family_metadata import family_metadata_for_products
 from ..marmitaria_catalog import enabled as marmitaria_enabled, size_category
+from ..catalog_menu_membership import matches_any_menu
 from ..restaurant_profile_models import RestauranteOperationProfile
 from ..services.customer_whatsapp_dispatch import customer_notices_enabled, customer_notice_transport_config
 from ..config import settings
@@ -535,7 +536,7 @@ def obter_categorias_cardapio_digital(
             Produto.somente_promocao.is_(False),
         )
         if configuracao and configuracao.cardapio_ativo_id:
-            cat_query = cat_query.filter(Produto.cardapio_id.in_([configuracao.cardapio_ativo_id, *(configuracao.cardapios_adicionais_ids or [])]))
+            cat_query = cat_query.filter(matches_any_menu([configuracao.cardapio_ativo_id, *(configuracao.cardapios_adicionais_ids or [])]))
         active_category_ids = {row[0] for row in cat_query.distinct().all()}
         categorias = db.query(Categoria).filter(Categoria.restaurante_id == rest_id).all()
         categorias_com_produtos = [category for category in categorias if category.id in active_category_ids]
@@ -558,7 +559,7 @@ def obter_produtos_cardapio_digital(
             Produto.somente_promocao.is_(False),
         )
         if configuracao and configuracao.cardapio_ativo_id:
-            prod_query = prod_query.filter(Produto.cardapio_id.in_([configuracao.cardapio_ativo_id, *(configuracao.cardapios_adicionais_ids or [])]))
+            prod_query = prod_query.filter(matches_any_menu([configuracao.cardapio_ativo_id, *(configuracao.cardapios_adicionais_ids or [])]))
         produtos = prod_query.all()
         produtos = _ordered_products(produtos)
         modifier_payloads = effective_modifier_payloads_by_product(db, rest_id, produtos)
@@ -621,7 +622,7 @@ def obter_cardapio_publico(
             Produto.ativo.is_(True),
         )
         if configuracao and configuracao.cardapio_ativo_id:
-            prod_query = prod_query.filter(Produto.cardapio_id.in_([configuracao.cardapio_ativo_id, *(configuracao.cardapios_adicionais_ids or [])]))
+            prod_query = prod_query.filter(matches_any_menu([configuracao.cardapio_ativo_id, *(configuracao.cardapios_adicionais_ids or [])]))
 
         produtos = prod_query.all()
         produtos = _ordered_products(produtos)
