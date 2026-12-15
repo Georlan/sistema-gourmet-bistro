@@ -670,6 +670,11 @@
   }
 }
 
+/* A closed shift covers the sales workspace, not account controls or dialogs. */
+.cashier-shell .cashier-content:has(> .cashier-shift-blocker) {
+  isolation: isolate;
+}
+
 /* Mobile subscription notices disclose details without a backdrop or focus trap. */
 .cashier-shell .cashier-billing-notice__chip {
   display: grid;
@@ -756,6 +761,12 @@
 
 /* Desktop: the account status belongs to the Cashier utility toolbar. */
 @media (min-width: 1024px) {
+  /* The blurred toolbar is its own stacking context; raise it above the subnav only while open. */
+  .cashier-shell .cashier-topbar:has(.cashier-billing-notice__chip[aria-expanded="true"]) {
+    position: relative;
+    z-index: 1;
+  }
+
   .cashier-shell .cashier-billing-notice {
     position: relative;
     right: auto;
