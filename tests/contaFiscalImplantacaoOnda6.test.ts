@@ -125,6 +125,8 @@ test('B13/B14: implantação, migração assistida e ajuda mantêm fluxo direto 
   assert.match(setupPanel, /1\. Primeiros passos da implantação/);
   assert.match(setupPanel, /2\. Importação de cardápio e migração assistida/);
   assert.match(setupPanel, /3\. Ajuda operacional e suporte/);
+  assert.match(setupPanel, /loadState === 'loaded' && summary !== null/);
+  assert.match(setupPanel, /catalog-assistance-unavailable/);
   assert.match(setupPanel, /CatalogAssistanceUpload/);
   assert.match(setupPanel, /openCustomerSupport/);
   assert.match(support, /id: 'implantacao'/);

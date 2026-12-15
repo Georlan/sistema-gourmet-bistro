@@ -1,4 +1,4 @@
-import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -52,34 +52,40 @@ export function CashierInitialSetupPanel({
 }: CashierInitialSetupPanelProps) {
   const [summary, setSummary] = useState<OnboardingSummary | null>(null);
   const [loadState, setLoadState] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const loadControllerRef = useRef<AbortController | null>(null);
   const token = extractBearerToken(authHeaders);
   const qaPreviewsEnabled = isQaPreviewsEnabled();
 
-  const loadSummary = useCallback(async (signal?: AbortSignal) => {
+  const loadSummary = useCallback(async () => {
+    loadControllerRef.current?.abort();
+    const controller = new AbortController();
+    loadControllerRef.current = controller;
     setLoadState('loading');
     try {
       const response = await fetch(`${apiBaseUrl}/api/onboarding/status`, {
         headers: authHeaders,
         cache: 'no-store',
-        signal,
+        signal: controller.signal,
       });
       if (!response.ok) throw new Error('STATUS_UNAVAILABLE');
       const payload = (await response.json()) as OnboardingSummary;
-      if (!signal?.aborted) {
+      if (!controller.signal.aborted) {
         setSummary(payload);
         setLoadState('loaded');
       }
     } catch {
-      if (!signal?.aborted) {
+      if (!controller.signal.aborted) {
+        setSummary(null);
         setLoadState('error');
       }
     }
   }, [apiBaseUrl, authHeaders]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void loadSummary(controller.signal);
-    return () => controller.abort();
+    void loadSummary();
+    return () => {
+      loadControllerRef.current?.abort();
+    };
   }, [loadSummary]);
 
   const steps = [
@@ -272,13 +278,40 @@ export function CashierInitialSetupPanel({
           </div>
         </div>
 
-        {token && (
+        {token && loadState === 'loaded' && summary !== null ? (
           <CatalogAssistanceUpload
             accessToken={token}
-            assistance={summary?.catalogAssistance ?? null}
+            assistance={summary.catalogAssistance ?? null}
             onSubmitted={() => void loadSummary()}
           />
-        )}
+        ) : token && loadState === 'loading' ? (
+          <div
+            role="status"
+            data-testid="catalog-assistance-loading"
+            className="mt-6 flex items-center gap-2 rounded-2xl border border-koma-border bg-koma-page p-4 text-xs text-koma-muted"
+          >
+            <Loader2 size={15} className="animate-spin shrink-0" aria-hidden="true" />
+            <span>Consultando estado da migração assistida do cardápio…</span>
+          </div>
+        ) : token && loadState === 'error' ? (
+          <div
+            role="alert"
+            data-testid="catalog-assistance-unavailable"
+            className="mt-6 flex flex-col gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <p className="text-xs leading-relaxed text-amber-950 dark:text-amber-100">
+              Não foi possível verificar se já existe cardápio enviado para migração assistida. Consulte novamente antes de enviar outro arquivo para evitar substituição indevida.
+            </p>
+            <button
+              type="button"
+              onClick={() => void loadSummary()}
+              className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-panel px-3.5 text-xs font-bold text-koma-foreground cursor-pointer"
+            >
+              <RefreshCw size={13} aria-hidden="true" />
+              <span>Tentar novamente</span>
+            </button>
+          </div>
+        ) : null}
       </section>
 
       <section

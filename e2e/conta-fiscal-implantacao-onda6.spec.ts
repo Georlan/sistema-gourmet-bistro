@@ -225,3 +225,48 @@ test('Prévias QA (opt-in local): navega em Totem/tablet, Balança/peso e Rodíz
   expect(writes).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
 });
+
+test('Implantação inicial bloqueia CatalogAssistanceUpload até confirmar /api/onboarding/status e recupera após falha', async ({ page }) => {
+  await openAuthenticatedCashier(page, { qaPreviews: false, theme: 'light' });
+
+  let failOnboarding = true;
+  await page.unroute('**/api/onboarding/status');
+  await page.route('**/api/onboarding/status', (route) => {
+    if (failOnboarding) {
+      return route.fulfill({ status: 503, json: { detail: 'Indisponível' } });
+    }
+    return route.fulfill({
+      json: {
+        restaurant: { id: 99001, name: 'Restaurante E2E', slug: 'restaurante-e2e', plan: 'pro', operationProfile: 'generic' },
+        progress: { completed: 3, total: 4, percent: 75 },
+        steps: { profile: true, hours: true, catalog: false, operations: true, mercadoPago: false, firstOrder: false },
+        operations: { orderTypes: ['retirada', 'delivery'], blockers: [] },
+        counts: { tables: 10, activeProducts: 0, categories: 2 },
+        trial: { status: 'setup', daysRemaining: 7 },
+        readiness: { configurationComplete: false, operationReleased: false, readyToOperate: false, trialStarted: false },
+        onboarding: { mode: 'commercial', releaseState: 'configuring', operationReleased: false, contractLinked: true, provisionalPreparation: false },
+        catalogAssistance: {
+          id: 'assist-99001',
+          filename: 'cardapio-existente.pdf',
+          contentType: 'application/pdf',
+          fileSize: 12345,
+          status: 'pending',
+          createdAt: '2026-12-15T12:00:00Z',
+          updatedAt: '2026-12-15T12:00:00Z',
+        },
+      },
+    });
+  });
+
+  await openSidebarItem(page, 'Configurações');
+  await page.locator('.cashier-subnav').getByRole('button', { name: 'Implantação inicial', exact: true }).click();
+
+  await expect(page.getByTestId('catalog-assistance-unavailable')).toBeVisible();
+  await expect(page.getByLabel('Arquivo do cardápio para implantação assistida')).toHaveCount(0);
+
+  failOnboarding = false;
+  await page.getByTestId('catalog-assistance-unavailable').getByRole('button', { name: 'Tentar novamente' }).click();
+
+  await expect(page.getByText('cardapio-existente.pdf')).toBeVisible();
+  await expect(page.getByText('Cardápio recebido ✓')).toBeVisible();
+});
