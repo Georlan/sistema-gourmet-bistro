@@ -59,7 +59,26 @@ def test_b11_pg17_zero_non_initplan_policies_and_hotpath_indexes():
                 "ix_contract_invites_token_hash",
                 "ix_contract_invites_restaurante_id",
                 "ix_cardapios_tenant",
+                "ix_order_conversations_token_hash",
+                "ix_saas_plan_changes_acceptance_id",
+                "ix_saas_billing_setups_protocol",
+                "ix_saas_subscriptions_restaurante_id",
             ):
                 assert dropped not in indexes, f"Índice redundante ainda presente: {dropped}"
+
+            dup_indexes = conn.execute(
+                text(
+                    """
+                    SELECT indrelid::regclass::text AS tbl, array_agg(indexrelid::regclass::text) AS idxs
+                    FROM pg_index
+                    JOIN pg_class c ON c.oid = indrelid
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = 'public' AND indisvalid
+                    GROUP BY indrelid, indkey, indclass, indpred, indisunique
+                    HAVING COUNT(*) > 1
+                    """
+                )
+            ).all()
+            assert dup_indexes == [], f"Índices duplicados encontrados: {dup_indexes}"
     finally:
         engine.dispose()

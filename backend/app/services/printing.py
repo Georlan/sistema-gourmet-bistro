@@ -63,18 +63,29 @@ class TableReceiptSnapshot:
 
 
 def get_print_preferences(db: Session, restaurante_id: int) -> PrintPreferences:
-    config = (
-        db.query(ConfiguracaoRestaurante)
-        .options(joinedload(ConfiguracaoRestaurante.restaurante))
-        .filter(ConfiguracaoRestaurante.restaurante_id == restaurante_id)
-        .first()
-    )
+    db_info = getattr(db, "info", None)
+    cached_configs = db_info.get("_koma_config_by_rid") if isinstance(db_info, dict) else None
+    config = cached_configs.get(restaurante_id) if isinstance(cached_configs, dict) else None
+    if config is None:
+        config = (
+            db.query(ConfiguracaoRestaurante)
+            .options(joinedload(ConfiguracaoRestaurante.restaurante))
+            .filter(ConfiguracaoRestaurante.restaurante_id == restaurante_id)
+            .first()
+        )
 
     restaurant_name = "Kôma Gourmet Bistrô"
     if config:
+        cached_rests = db_info.get("_koma_restaurant_snapshot_by_rid") if isinstance(db_info, dict) else None
+        cached_rest = cached_rests.get(restaurante_id) if isinstance(cached_rests, dict) else None
+        fallback_name = (
+            cached_rest.get("nome")
+            if isinstance(cached_rest, dict) and cached_rest.get("nome")
+            else (config.restaurante.nome if config.restaurante else None)
+        )
         restaurant_name = (
             config.impressao_nome_restaurante
-            or (config.restaurante.nome if config.restaurante else None)
+            or fallback_name
             or restaurant_name
         )
 
@@ -559,14 +570,21 @@ def render_table_source_receipt(
 
 
 def _printing_allowed(db: Session, restaurante_id: int) -> bool:
-    restaurante = db.query(Restaurante).filter(Restaurante.id == restaurante_id).first()
-    if restaurante is None:
-        raise PrintingRequestError("Restaurante não encontrado", status_code=404)
+    db_info = getattr(db, "info", None)
+    cached_rests = db_info.get("_koma_restaurant_snapshot_by_rid") if isinstance(db_info, dict) else None
+    cached_rest = cached_rests.get(restaurante_id) if isinstance(cached_rests, dict) else None
+    if isinstance(cached_rest, dict) and "plano" in cached_rest:
+        stored_plan = cached_rest["plano"]
+    else:
+        restaurante = db.query(Restaurante).filter(Restaurante.id == restaurante_id).first()
+        if restaurante is None:
+            raise PrintingRequestError("Restaurante não encontrado", status_code=404)
+        stored_plan = restaurante.plano
     return has_plan_entitlement(
         db,
         restaurante_id,
         ENTITLEMENT_PRINTING,
-        stored_plan=restaurante.plano,
+        stored_plan=stored_plan,
     )
 
 
@@ -609,10 +627,24 @@ def enqueue_print_job(
     if not allowed:
         return None
 
-    existing = db.query(PrintJob).filter(
-        PrintJob.restaurante_id == restaurante_id,
-        PrintJob.idempotency_key == idempotency_key,
-    ).first()
+    db_info = getattr(db, "info", None)
+    fresh_launch_ids = db_info.get("_koma_fresh_launch_ids") if isinstance(db_info, dict) else None
+    is_fresh_launch = isinstance(fresh_launch_ids, set) and str(source_id) in fresh_launch_ids
+    existing = None
+    if is_fresh_launch:
+        for pending in getattr(db, "new", ()):
+            if (
+                isinstance(pending, PrintJob)
+                and pending.restaurante_id == restaurante_id
+                and pending.idempotency_key == idempotency_key
+            ):
+                existing = pending
+                break
+    else:
+        existing = db.query(PrintJob).filter(
+            PrintJob.restaurante_id == restaurante_id,
+            PrintJob.idempotency_key == idempotency_key,
+        ).first()
     if existing:
         return existing
 

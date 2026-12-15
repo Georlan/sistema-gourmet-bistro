@@ -896,11 +896,15 @@ def _is_base_provisional_preparation(db: Session, restaurante_id: int) -> bool:
         if not isinstance(after_data, dict) or after_data.get("trial_status") != "pending_setup":
             base_provisional = _cache_base(False)
         else:
-            sub_exists = (
-                db.query(SaaSSubscription.id)
-                .filter(SaaSSubscription.restaurante_id == rid)
-                .first()
-            )
+            sub_cache = db_info.get("_koma_sub_exists_by_rid") if isinstance(db_info, dict) else None
+            if isinstance(sub_cache, dict) and rid in sub_cache:
+                sub_exists = True if sub_cache[rid] else None
+            else:
+                sub_exists = (
+                    db.query(SaaSSubscription.id)
+                    .filter(SaaSSubscription.restaurante_id == rid)
+                    .first()
+                )
             if sub_exists is not None:
                 base_provisional = _cache_base(False)
             else:

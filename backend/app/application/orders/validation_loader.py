@@ -10,7 +10,7 @@ from __future__ import annotations
 import datetime
 from decimal import Decimal
 from typing import Sequence
-from sqlalchemy.orm import Session, load_only, raiseload
+from sqlalchemy.orm import Session, joinedload, load_only, raiseload
 
 from ...catalog_addons import effective_modifier_rules_by_product
 from ...domain.orders.pricing import to_money_decimal
@@ -99,7 +99,16 @@ class ValidationDataLoader:
         if prod_ids:
             # Buscar produtos sem filtro inicial de tenant preserva a detecção explícita
             # de ProductTenantMismatchError no serviço de domínio.
-            prods = db.query(Produto).filter(Produto.id.in_(prod_ids)).all()
+            prods = (
+                db.query(Produto)
+                .options(joinedload(Produto.categoria))
+                .filter(Produto.id.in_(prod_ids))
+                .all()
+            )
+            if isinstance(db_info, dict):
+                loaded_prods = db_info.setdefault("_koma_loaded_products_by_id", {})
+                for prod_obj in prods:
+                    loaded_prods[str(prod_obj.id)] = prod_obj
             extra_by_product: dict[str, list[str]] = {}
             if active_cardapio_id:
                 menu_ids = (active_cardapio_id, *(config.cardapios_adicionais_ids or ()))

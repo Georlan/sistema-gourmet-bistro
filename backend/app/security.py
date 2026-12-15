@@ -1,3 +1,4 @@
+import asyncio
 import jwt
 from datetime import datetime, timedelta, timezone
 from types import MappingProxyType
@@ -8,7 +9,7 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
 from .config import settings
-from .database import get_db
+from .database import _effective_tenant_id, get_db
 from .models import Restaurante, Usuario
 from .session_models import UserSessionVersion
 from .support_models import SupportOperatorUser, SupportSession
@@ -200,7 +201,12 @@ def create_access_token(
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=False)
 
 
-def _authenticated_user_from_token(token: str, db: Session) -> Usuario:
+def _authenticated_user_from_token(
+    token: str,
+    db: Session,
+    *,
+    release_transaction: bool = True,
+) -> Usuario:
     """Valida assinatura, tenant, geração de sessão e estado atual da conta.
 
     O JWT seleciona o escopo RLS da requisição, mas nunca é a fonte final de
@@ -355,12 +361,21 @@ def _authenticated_user_from_token(token: str, db: Session) -> Usuario:
         )
 
     # O restante da requisição só precisa dos campos já carregados do usuário.
-    # Destacar antes do rollback preserva esses escalares sem manter a conexão
-    # ocupada durante a fila entre a dependência de autenticação e a rota.
+    # Em rotas síncronas cujo tenant já está vinculado na sessão e no contexto,
+    # preservar a transação aberta evita um segundo checkout no QueuePool e uma
+    # segunda chamada a set_config() na execução imediata da rota.
     db.expunge(user)
-    if db.in_transaction():
+    keep_open = not release_transaction and _effective_tenant_id(db) == restaurante_id
+    if not keep_open and db.in_transaction():
         db.rollback()
     return user
+
+def _should_release_auth_transaction(request: Request | None) -> bool:
+    if request is None:
+        return True
+    endpoint = request.scope.get("endpoint") if hasattr(request, "scope") else None
+    return endpoint is None or asyncio.iscoroutinefunction(endpoint)
+
 
 def get_current_garcom_optional(
     request: Request,
@@ -375,7 +390,9 @@ def get_current_garcom_optional(
     """
     if not token:
         return None
-    current_user = _authenticated_user_from_token(token, db)
+    current_user = _authenticated_user_from_token(
+        token, db, release_transaction=_should_release_auth_transaction(request),
+    )
     _enforce_support_read_only(request, current_user)
     return current_user
 
@@ -383,6 +400,8 @@ def get_current_garcom_optional(
 def _required_authenticated_user(
     token: Optional[str],
     db: Session,
+    *,
+    release_transaction: bool = True,
 ) -> Usuario:
     if not token:
         raise HTTPException(
@@ -390,7 +409,9 @@ def _required_authenticated_user(
             detail="Credenciais inválidas ou ausentes.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return _authenticated_user_from_token(token, db)
+    return _authenticated_user_from_token(
+        token, db, release_transaction=release_transaction,
+    )
 
 
 def get_current_user(
@@ -404,7 +425,9 @@ def get_current_user(
     dependem diretamente de get_current_user em vez dos factories de permissão.
     A única mutação própria do suporte usa uma dependência separada e explícita.
     """
-    current_user = _required_authenticated_user(token, db)
+    current_user = _required_authenticated_user(
+        token, db, release_transaction=_should_release_auth_transaction(request),
+    )
     _enforce_support_read_only(request, current_user)
     return current_user
 
