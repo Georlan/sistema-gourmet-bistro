@@ -10,6 +10,8 @@ export type MoreHubView = "platform" | "reports" | "diagnostics" | "evolution";
 
 interface SuperAdminMoreHubProps {
   tenants: Tenant[];
+  tenantsAvailable?: boolean;
+  tenantsStatus?: "loading" | "ready" | "refreshing" | "error";
   activeView: MoreHubView;
   onChangeView: (view: MoreHubView) => void;
   platformView: PlatformView;
@@ -27,6 +29,8 @@ interface SuperAdminMoreHubProps {
 
 export function SuperAdminMoreHub({
   tenants,
+  tenantsAvailable = false,
+  tenantsStatus = "loading",
   activeView,
   onChangeView,
   platformView,
@@ -170,6 +174,8 @@ export function SuperAdminMoreHub({
       {activeView === "evolution" && (
         <SuperAdminEvolutionTab
           tenants={tenants}
+          tenantsAvailable={tenantsAvailable}
+          tenantsStatus={tenantsStatus}
           runtimeEnvironment={runtimeEnvironment}
           actionQueue={actionQueue}
           onNavigateToArea={onNavigateToArea}

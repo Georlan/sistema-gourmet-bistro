@@ -23,18 +23,31 @@ test("evolutionContract protege prévias B15/B17 em produção e lê contrato ca
   }
 });
 
-test("summarizeRealOperationalSignals não inventa zero quando fila está indisponível", () => {
-  const unavailable = summarizeRealOperationalSignals(
+test("summarizeRealOperationalSignals não inventa zero quando fila ou restaurantes estão indisponíveis", () => {
+  const loadingOrError = summarizeRealOperationalSignals([], { items: [], status: "unavailable" }, false);
+  assert.equal(loadingOrError.tenantsAvailable, false);
+  assert.equal(loadingOrError.realTenantsCount, null);
+  assert.equal(loadingOrError.activeRealCount, null);
+  assert.equal(loadingOrError.operatingRealCount, null);
+  assert.equal(loadingOrError.queueItemsCount, null);
+  assert.equal(loadingOrError.criticalOrHighCount, null);
+
+  const unavailableQueue = summarizeRealOperationalSignals(
     [
       { id: "1", name: "Real", plan: "pro", status: "ACTIVE", accountType: "real", operationalStage: "operating" },
       { id: "2", name: "Teste", plan: "pocket", status: "ACTIVE", accountType: "test" },
     ],
     { items: [], status: "unavailable" },
+    true,
   );
-  assert.equal(unavailable.realTenantsCount, 1);
-  assert.equal(unavailable.operatingRealCount, 1);
-  assert.equal(unavailable.queueItemsCount, null);
-  assert.equal(unavailable.criticalOrHighCount, null);
+  assert.equal(unavailableQueue.realTenantsCount, 1);
+  assert.equal(unavailableQueue.operatingRealCount, 1);
+  assert.equal(unavailableQueue.queueItemsCount, null);
+  assert.equal(unavailableQueue.criticalOrHighCount, null);
+
+  const emptyReady = summarizeRealOperationalSignals([], { items: [], status: "ready" }, true);
+  assert.equal(emptyReady.realTenantsCount, 0);
+  assert.equal(emptyReady.operatingRealCount, 0);
 
   const ready = summarizeRealOperationalSignals(
     [{ id: "1", name: "Real", plan: "pro", status: "ACTIVE", accountType: "real" }],
@@ -45,6 +58,7 @@ test("summarizeRealOperationalSignals não inventa zero quando fila está indisp
         { id: "b", severity: "low", title: "Aviso", detail: "Informativo" },
       ],
     },
+    true,
   );
   assert.equal(ready.queueItemsCount, 2);
   assert.equal(ready.criticalOrHighCount, 1);

@@ -21,6 +21,8 @@ type EvolutionSection = "networks" | "suggestions";
 
 interface SuperAdminEvolutionTabProps {
   tenants: Tenant[];
+  tenantsAvailable?: boolean;
+  tenantsStatus?: "loading" | "ready" | "refreshing" | "error";
   runtimeEnvironment: string | null;
   actionQueue?: { items: ActionQueueItem[]; status: "loading" | "ready" | "unavailable" };
   onNavigateToArea?: (area: "restaurants" | "overview" | "incidents") => void;
@@ -28,6 +30,8 @@ interface SuperAdminEvolutionTabProps {
 
 export function SuperAdminEvolutionTab({
   tenants,
+  tenantsAvailable = false,
+  tenantsStatus = "loading",
   runtimeEnvironment,
   actionQueue,
   onNavigateToArea,
@@ -39,9 +43,11 @@ export function SuperAdminEvolutionTab({
   );
   const b15Modules = useMemo(() => getB15ContractModules(), []);
   const signals = useMemo(
-    () => summarizeRealOperationalSignals(tenants, actionQueue),
-    [tenants, actionQueue],
+    () => summarizeRealOperationalSignals(tenants, actionQueue, tenantsAvailable),
+    [tenants, actionQueue, tenantsAvailable],
   );
+  const tenantSignalFallback =
+    tenantsStatus === "error" ? "Cadastro de restaurantes indisponível" : "Consultando restaurantes…";
 
   return (
     <div className="space-y-5" data-testid="superadmin-evolution-tab">
@@ -104,7 +110,9 @@ export function SuperAdminEvolutionTab({
                     Operacional hoje
                   </span>
                   <span className="sa-tabular text-xs font-semibold text-koma-muted">
-                    {signals.realTenantsCount} restaurante(s) real(is) cadastrado(s)
+                    {signals.realTenantsCount !== null
+                      ? `${signals.realTenantsCount} restaurante(s) real(is) cadastrado(s)`
+                      : tenantSignalFallback}
                   </span>
                 </div>
                 <h3 className="font-display text-base font-bold text-koma-foreground">
@@ -265,9 +273,11 @@ export function SuperAdminEvolutionTab({
               <div className="sa-kpi-cell">
                 <span className="text-xs text-koma-muted">Restaurantes reais</span>
                 <strong className="sa-tabular font-display mt-1 block text-xl font-bold text-koma-foreground">
-                  {signals.realTenantsCount}
+                  {signals.realTenantsCount ?? "—"}
                 </strong>
-                <span className="text-[11px] text-koma-subtle">{signals.operatingRealCount} operando</span>
+                <span className="text-[11px] text-koma-subtle">
+                  {signals.operatingRealCount !== null ? `${signals.operatingRealCount} operando` : tenantSignalFallback}
+                </span>
               </div>
               <div className="sa-kpi-cell">
                 <span className="text-xs text-koma-muted">Fila de ação hoje</span>

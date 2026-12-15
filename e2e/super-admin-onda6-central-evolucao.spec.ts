@@ -227,7 +227,29 @@ test("B15/B17 com flag QA fora de produção exibe prévia somente leitura e Ace
   await expect(page.getByText("ge***@cantina-qa.test")).toBeVisible();
   await expect(page.getByText("gestor@cantina-qa.test")).toHaveCount(0);
   const controlBtn = page.getByRole("button", { name: "Controlar", exact: true });
+  await expect(controlBtn).toBeVisible();
   expect((await controlBtn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await controlBtn.click();
   await expect(page.getByRole("dialog")).toBeVisible();
+});
+
+test("B15/B17 exibe indisponibilidade sem falsos zeros quando /restaurantes falha", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("koma_superadmin_theme", "light");
+    sessionStorage.setItem("koma_super_admin_token", "e2e-token");
+  });
+  await installOnda6Mocks(page, "production");
+  await page.route("**/api/super-admin/restaurantes", route =>
+    route.fulfill({ status: 503, json: { detail: "Indisponível" } }),
+  );
+
+  await page.goto("/super-admin");
+  const isMobile = (page.viewportSize()?.width ?? 1366) < 768;
+  if (isMobile) await page.getByRole("button", { name: "Abrir menu lateral" }).click();
+  await page.locator("#superadmin-sidebar").getByRole("button", { name: "Configurações", exact: true }).click();
+  await page.getByRole("tab", { name: "Redes & Sugestões", exact: true }).click();
+  await expect(page.getByText("Cadastro de restaurantes indisponível")).toBeVisible();
+  await expect(page.getByText(/0 restaurante\(s\) real\(is\)/)).toHaveCount(0);
+  await page.getByRole("tab", { name: /Sugestões operacionais/i }).click();
+  await expect(page.getByText("Cadastro de restaurantes indisponível")).toBeVisible();
 });

@@ -989,6 +989,8 @@ export default function SuperAdminPanel() {
           {activeTab === "more" && (
             <SuperAdminMoreHub
               tenants={tenants}
+              tenantsAvailable={tenantsAvailable}
+              tenantsStatus={tenantSnapshot.status}
               activeView={moreView}
               onChangeView={setMoreView}
               platformView={platformView}

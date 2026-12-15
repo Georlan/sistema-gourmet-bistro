@@ -94,19 +94,27 @@ export const B17_PLANNED_CAPABILITIES = [
 export function summarizeRealOperationalSignals(
   tenants: Tenant[],
   actionQueue?: { items: ActionQueueItem[]; status: "loading" | "ready" | "unavailable" },
+  tenantsAvailable = false,
 ) {
-  const realTenants = tenants.filter(t => (t.accountType || "real") === "real");
-  const activeRealCount = realTenants.filter(t => t.status === "ACTIVE").length;
-  const operatingRealCount = realTenants.filter(
-    t => t.operationalStage === "operating" || Number(t.monthlyOrders || 0) > 0 || Boolean(t.lastActivity),
-  ).length;
+  const realTenants = tenantsAvailable
+    ? tenants.filter(t => (t.accountType || "real") === "real")
+    : null;
+  const activeRealCount = realTenants
+    ? realTenants.filter(t => t.status === "ACTIVE").length
+    : null;
+  const operatingRealCount = realTenants
+    ? realTenants.filter(
+        t => t.operationalStage === "operating" || Number(t.monthlyOrders || 0) > 0 || Boolean(t.lastActivity),
+      ).length
+    : null;
   const queueItems = actionQueue?.status === "ready" ? actionQueue.items : null;
   const criticalCount = queueItems
     ? queueItems.filter(item => item.severity === "critical" || item.severity === "high").length
     : null;
 
   return {
-    realTenantsCount: realTenants.length,
+    tenantsAvailable,
+    realTenantsCount: realTenants ? realTenants.length : null,
     activeRealCount,
     operatingRealCount,
     queueStatus: actionQueue?.status ?? "unavailable",
