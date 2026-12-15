@@ -10,7 +10,7 @@ import { OrderItemComposition } from '../../shared/OrderItemComposition';
 import { itemCompositionSignature, type CompositionSource } from '../../../domain/orderItemComposition';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { AlertTriangle, ArrowRightLeft, Bell, Check, CheckCircle2, ChevronUp, Clock, Link2, MapPin, Search, Smartphone, X } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, Bell, CalendarClock, Check, CheckCircle2, ChevronUp, Clock, Link2, MapPin, Search, Smartphone, X } from 'lucide-react';
 import type { OrderItem } from '../../../types';
 import { trapOverlayTab } from '../../shared/trapOverlayTab';
 import { normalizeOperationalTimestamp } from '../../../domain/operationalTime';
@@ -190,6 +190,29 @@ const renderCompactItemsList = (
 };
 
 
+const renderScheduleWindow = (
+  order: Pick<DeliveryOrderView, 'scheduledFor' | 'ifoodPreparationStartsAt'>,
+) => {
+  if (!order.scheduledFor && !order.ifoodPreparationStartsAt) return null;
+  return (
+    <div className="flex items-start gap-2 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-2.5 py-2 text-xs text-koma-warning-text">
+      <CalendarClock size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+      <div className="min-w-0 space-y-0.5">
+        {order.scheduledFor && (
+          <p className="font-bold leading-snug">
+            Agendado para {formatBackendDateTime(order.scheduledFor)}
+          </p>
+        )}
+        {order.ifoodPreparationStartsAt && (
+          <p className="font-semibold leading-snug">
+            Preparo a partir de {formatBackendDateTime(order.ifoodPreparationStartsAt)}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+};
+
 const orderFilterIcons = { salon: 'mesa', digital: 'retirada', delivery: 'entrega', all: 'todos' } as const;
 
 function OrderFilterContent({ lane, label, count }: { lane: keyof typeof orderFilterIcons; label: string; count?: number }) {
@@ -208,6 +231,7 @@ function buildOrderLanes(
   { tableProduction, tableClosing, digitalProduction, digitalFinalization }: CaixaOrdersWorkspaceProps['columns'],
   policy: NonNullable<CaixaOrdersWorkspaceProps['restaurantConfig']>['tipos_pedido_ativos'] | undefined,
   hasLocalServiceWork: boolean,
+  scheduledOnly = false,
 ) {
   const showSalon = shouldShowSalon(policy, hasLocalServiceWork || tableProduction.length > 0 || tableClosing.length > 0);
   const enabledPickup = !Array.isArray(policy) || policy.includes('retirada');
@@ -215,16 +239,19 @@ function buildOrderLanes(
   type TableCard = { kind: 'salon' | 'closing'; card: CashierTableCard; time: number; key: string };
   type DigitalCard = { kind: 'digital' | 'finalization'; card: DeliveryOrderView; time: number; key: string };
   const tableCards = (cards: readonly CashierTableCard[], kind: TableCard['kind']): TableCard[] =>
-    cards.map(card => ({
+    scheduledOnly ? [] : cards.map(card => ({
       kind, card, key: `${kind}:${card.order.id}`,
       time: Math.max(normalizeOperationalTimestamp(card.order.created_at) ?? 0,
         ...card.order.itens.map(item => normalizeOperationalTimestamp(item.timestamp) ?? 0)),
     }));
+  const isScheduledOrder = (order: DeliveryOrderView) => Boolean(order.scheduledFor || order.ifoodPreparationStartsAt);
   const digitalCards = (cards: readonly DeliveryOrderView[], kind: DigitalCard['kind']): DigitalCard[] =>
-    cards.map(card => ({
-      kind, card, key: `${kind}:${card.id}`,
-      time: normalizeOperationalTimestamp(card.created_at) ?? normalizeOperationalTimestamp(card.criadoEm) ?? 0,
-    }));
+    cards
+      .filter(card => !scheduledOnly || isScheduledOrder(card))
+      .map(card => ({
+        kind, card, key: `${kind}:${card.id}`,
+        time: normalizeOperationalTimestamp(card.created_at) ?? normalizeOperationalTimestamp(card.criadoEm) ?? 0,
+      }));
 
   const tables = [...tableCards(tableProduction, 'salon'), ...tableCards(tableClosing, 'closing')];
   const tableCount = new Set(tables.map(({ card }) => card.order.mesaId)).size;
@@ -262,8 +289,18 @@ export function CaixaOrdersWorkspace(props: CaixaOrdersWorkspaceProps) {
   const orderTypes = props.restaurantConfig?.tipos_pedido_ativos;
   const hasLocalServiceWork = Boolean(props.hasLocalServiceWork)
     || props.pendingCashPayments.some(payment => Number(payment.mesaNum) > 0);
-  const orderLanes = useMemo(() => buildOrderLanes(columns, orderTypes, hasLocalServiceWork),
-    [columns, orderTypes, hasLocalServiceWork]);
+  const [scheduledOnly, setScheduledOnly] = useState(false);
+  const scheduledActiveCount = useMemo(
+    () => [...columns.digitalProduction, ...columns.digitalFinalization].filter(
+      (order) => Boolean(order.scheduledFor || order.ifoodPreparationStartsAt),
+    ).length,
+    [columns.digitalProduction, columns.digitalFinalization],
+  );
+  const effectiveScheduledOnly = scheduledOnly && scheduledActiveCount > 0;
+  const orderLanes = useMemo(
+    () => buildOrderLanes(columns, orderTypes, hasLocalServiceWork, effectiveScheduledOnly),
+    [columns, orderTypes, hasLocalServiceWork, effectiveScheduledOnly],
+  );
   const previousStages = useRef<{ digital: Set<string>; items: Set<string> } | null>(null);
   const [arrivals, setArrivals] = useState<Set<string>>(new Set());
   const arrivalTimer = useRef<number | undefined>(undefined);
@@ -288,7 +325,14 @@ export function CaixaOrdersWorkspace(props: CaixaOrdersWorkspaceProps) {
     setArrivals(moved);
 
   }, [columns.digitalProduction, columns.digitalFinalization, columns.tableProduction, columns.tableClosing, search.query, isLoading]);
-  return <CaixaOrdersWorkspaceView {...props} arrivals={arrivals} orderLanes={orderLanes} />;
+  return <CaixaOrdersWorkspaceView
+    {...props}
+    arrivals={arrivals}
+    orderLanes={orderLanes}
+    scheduledActiveCount={scheduledActiveCount}
+    scheduledOnly={effectiveScheduledOnly}
+    onToggleScheduledOnly={() => setScheduledOnly((current) => !current)}
+  />;
 }
 
 /** Stateless rendering boundary; callbacks remain owned by CaixaPanel. */
@@ -296,7 +340,14 @@ export function CaixaOrdersWorkspaceView({
   pixConferenceTrigger, columns, pendingCashPayments: pagamentosPendentes,
   search, acceptance, navigation, couriers, actions, isLoading, blocked, now: nowTimestamp,
   queueNotices, hasPrinting = true, hasLocalServiceWork, restaurantConfig, onToast, arrivals = new Set<string>(), orderLanes,
-}: CaixaOrdersWorkspaceProps & { arrivals?: ReadonlySet<string>; orderLanes?: ReturnType<typeof buildOrderLanes> }) {
+  scheduledActiveCount: injectedScheduledCount, scheduledOnly = false, onToggleScheduledOnly,
+}: CaixaOrdersWorkspaceProps & {
+  arrivals?: ReadonlySet<string>;
+  orderLanes?: ReturnType<typeof buildOrderLanes>;
+  scheduledActiveCount?: number;
+  scheduledOnly?: boolean;
+  onToggleScheduledOnly?: () => void;
+}) {
   const { query: searchQuery, onChange: setSearchQuery } = search;
   const { orders: deliveryOrders, pendingOrderIds, automatic: autoAccept, drawerOpen: isDrawerOpen,
     onAutomaticChange: setAutoAccept, onDrawerChange: setIsDrawerOpen } = acceptance;
@@ -367,9 +418,14 @@ export function CaixaOrdersWorkspaceView({
     );
   };
 
+  const scheduledCount = injectedScheduledCount ?? [...columns.digitalProduction, ...columns.digitalFinalization].filter(
+    (order) => Boolean(order.scheduledFor || order.ifoodPreparationStartsAt),
+  ).length;
+
   const { channelLanes, latestCardKey, totalResultadosBusca, withoutSalon } = orderLanes ?? buildOrderLanes(
     columns, restaurantConfig?.tipos_pedido_ativos,
     Boolean(hasLocalServiceWork) || pagamentosPendentes.some(payment => Number(payment.mesaNum) > 0),
+    scheduledOnly,
   );
   const ordersStages = channelLanes.map(lane => ({ id: lane.id, label: lane.title, count: lane.count }));
   const effectiveMobileOrdersStage = ordersStages.some(stage => stage.id === mobileOrdersStage)
@@ -546,7 +602,9 @@ export function CaixaOrdersWorkspaceView({
       couriersLoaded: couriers.loadState === 'loaded',
       nowTimestamp,
     });
-    const buttonText = capability.label;
+    const buttonText = !capability.isAllowed && capability.action === 'start_preparation' && capability.disabledReason
+      ? capability.disabledReason
+      : capability.label;
     const tableBlockLabel = getDigitalOrderTableBlockLabel(order);
     const orderNumber = humanOrderNumber(order);
     return (
@@ -619,21 +677,21 @@ export function CaixaOrdersWorkspaceView({
         </div>
         <div className="orders-card__identity-chips">
           <span className="orders-card__state" data-state={order.status}>{badgeText}</span>
+          {(order.scheduledFor || order.ifoodPreparationStartsAt) && (
+            <span className="orders-card__chip font-semibold text-koma-warning-text">Agendado</span>
+          )}
+          {order.modalidade === 'delivery' && order.deliveredBy === 'marketplace' && (
+            <span className="orders-card__chip">Entrega parceiro</span>
+          )}
+          {order.isQuickSale && (
+            <span className="orders-card__chip">Balcão rápido</span>
+          )}
           {!order.partner && !isSmartPosOrigin(order) && (
             <span className={"orders-card__chip is-muted"}>{getDigitalOrderSourceLabel(order)}</span>
           )}
           <span className="orders-card__chip">{getDigitalOrderPaymentSummary(order)}</span>
         </div>
-        {order.ifoodPreparationStartsAt && (
-          <p className="text-xs font-semibold orders-payment-note">
-            Preparo a partir de {formatBackendDateTime(order.ifoodPreparationStartsAt)}
-          </p>
-        )}
-        {order.scheduledFor && (
-          <p className="text-sm font-bold orders-payment-note">
-            Agendado para {formatBackendDateTime(order.scheduledFor)}
-          </p>
-        )}
+        {renderScheduleWindow(order)}
         {isDeliveryOrder && order.endereco && (
           <div className="orders-card__destination">
             <MapPin size={16} aria-hidden="true" />
@@ -644,6 +702,7 @@ export function CaixaOrdersWorkspaceView({
         <button
           type="button"
           disabled={acceptance.stale || !capability.isAllowed}
+          title={capability.disabledReason}
           onClick={(e) => {
             e.stopPropagation();
             if (!capability.isAllowed) return;
@@ -874,21 +933,21 @@ export function CaixaOrdersWorkspaceView({
         )}
         <div className="orders-card__identity-chips">
           <span className="orders-card__state" data-state={order.status}>{badgeText}</span>
+          {(order.scheduledFor || order.ifoodPreparationStartsAt) && (
+            <span className="orders-card__chip font-semibold text-koma-warning-text">Agendado</span>
+          )}
+          {order.modalidade === 'delivery' && order.deliveredBy === 'marketplace' && (
+            <span className="orders-card__chip">Entrega parceiro</span>
+          )}
+          {order.isQuickSale && (
+            <span className="orders-card__chip">Balcão rápido</span>
+          )}
           {!order.partner && !isSmartPosOrigin(order) && (
             <span className={"orders-card__chip is-muted"}>{getDigitalOrderSourceLabel(order)}</span>
           )}
           <span className="orders-card__chip">{getDigitalOrderPaymentSummary(order)}</span>
         </div>
-        {order.ifoodPreparationStartsAt && (
-          <p className="text-xs font-semibold orders-payment-note">
-            Preparo a partir de {formatBackendDateTime(order.ifoodPreparationStartsAt)}
-          </p>
-        )}
-        {order.scheduledFor && (
-          <p className="text-sm font-bold orders-payment-note">
-            Agendado para {formatBackendDateTime(order.scheduledFor)}
-          </p>
-        )}
+        {renderScheduleWindow(order)}
         {isDeliveryOrder && order.endereco && (
           <div className="orders-card__destination">
             <MapPin size={16} aria-hidden="true" />
@@ -1077,6 +1136,28 @@ export function CaixaOrdersWorkspaceView({
           </button>
         </div>
       </div>
+      {scheduledCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-koma-warning-border bg-koma-warning-bg px-3.5 py-2 text-xs text-koma-warning-text">
+          <div className="flex items-center gap-2 font-semibold" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            <CalendarClock size={15} className="shrink-0" aria-hidden="true" />
+            <span>
+              {scheduledCount === 1
+                ? '1 pedido agendado ou em janela de preparo no turno'
+                : `${scheduledCount} pedidos agendados ou em janela de preparo no turno`}
+            </span>
+          </div>
+          {onToggleScheduledOnly && (
+            <button
+              type="button"
+              aria-pressed={scheduledOnly}
+              onClick={onToggleScheduledOnly}
+              className="inline-flex min-h-11 items-center rounded-xl border border-koma-warning-border bg-koma-panel px-3 py-1.5 text-xs font-bold text-koma-foreground hover:bg-koma-raised cursor-pointer transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+            >
+              {scheduledOnly ? 'Ver toda a fila' : `Filtrar agendados (${scheduledCount})`}
+            </button>
+          )}
+        </div>
+      )}
       <div className="orders-workspace__scroll-region">
       {/* ── FLOATING DRAWER: Pedidos Pendentes ─────────────────────────────── */}
       {isDrawerOpen && (
@@ -1148,16 +1229,7 @@ export function CaixaOrdersWorkspaceView({
                       </div>
                       <strong className="orders-pending-total">{formatCurrency(order.total)}</strong>
                     </div>
-                    {order.ifoodPreparationStartsAt && (
-                      <p className="text-xs font-semibold orders-payment-note">
-                        Preparo a partir de {formatBackendDateTime(order.ifoodPreparationStartsAt)}
-                      </p>
-                    )}
-                    {order.scheduledFor && (
-                      <p className="text-sm font-bold orders-payment-note">
-                        Agendado para {formatBackendDateTime(order.scheduledFor)}
-                      </p>
-                    )}
+                    {renderScheduleWindow(order)}
                     {renderCompactItemsList(order.detailItems?.length ? order.detailItems : order.itens, `pending-${order.id}`, true, toggleCardExpansion)}
                     {order.endereco && (
                       <span className={"text-[10px] text-koma-subtle flex items-start gap-1"}>
