@@ -7,7 +7,27 @@ const FRONTEND_PATTERN = /^(src|tests|public|functions|scripts)\/|^package(-lock
 const BACKEND_PATTERN = /^backend\//;
 const ALEMBIC_PATTERN = /^backend\/(alembic\/|app\/.*models\.py$)/;
 
+const BACKEND_CATALOG_PATTERN = /^backend\/app\/(?:routes\/(?:products|product_families|cardapio_digital)\.py|catalog_(?:addons|menu_membership|ordering)\.py)$/;
+const FRONTEND_CATALOG_PATTERN = /^src\/(?:catalog\/|components\/caixa\/catalog\/)/;
+const CATALOG_E2E_SPECS = [
+  'e2e/catalog-menu-publication.spec.ts',
+  'e2e/catalog-share-product.spec.ts',
+  'e2e/catalog-direct-promo-removal.spec.ts',
+];
+
 const BACKEND_DOMAIN_TESTS = [
+  {
+    match: /^backend\/app\/(?:application\/orders\/validation_loader|domain\/orders\/validation)\.py$/,
+    tests: ['backend/tests/test_multi_menu.py'],
+  },
+  {
+    match: BACKEND_CATALOG_PATTERN,
+    tests: [
+      'backend/tests/test_multi_menu.py',
+      'backend/tests/test_catalog_display_order.py',
+      'backend/tests/test_product_family_addon_inheritance.py',
+    ],
+  },
   {
     match: /^backend\/app\/(routes\/(auth|onboarding|saas|signup|super_admin)|services\/(saas|signup|onboarding|plan_entitlements)|security\.py|permissions\.py)/,
     tests: ['backend/tests/test_critical_auth_flow.py', 'backend/tests/test_plan_entitlements.py'],
@@ -27,6 +47,8 @@ const BACKEND_DOMAIN_TESTS = [
 ];
 
 const E2E_DOMAIN_SPECS = [
+  { match: BACKEND_CATALOG_PATTERN, specs: CATALOG_E2E_SPECS },
+  { match: FRONTEND_CATALOG_PATTERN, specs: CATALOG_E2E_SPECS },
   { match: /^src\/(cardapio|components\/cardapio)\//, specs: ['e2e/public-menu-order.spec.ts', 'e2e/cardapio-promotions.spec.ts'] },
   { match: /^src\/components\/caixa\/(pdv|checkout)\//, specs: ['e2e/cashier-pdv-product-card.spec.ts', 'e2e/cashier-mixed-payment.spec.ts'] },
   { match: /^src\/components\/(caixa\/orders|courier)\//, specs: ['e2e/cashier-fulfillment-workspaces.spec.ts', 'e2e/cashier-delivery-stages.spec.ts'] },
