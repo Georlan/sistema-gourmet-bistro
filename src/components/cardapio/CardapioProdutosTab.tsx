@@ -888,8 +888,8 @@ export function CardapioProdutosTab({
   }
 
   return (
-    <div className="cardapio-products-mobile grid grid-cols-1 gap-3">
-      <aside className="cardapio-products-categories flex min-w-0 items-center gap-1.5 rounded-2xl border border-koma-border bg-koma-panel p-2.5">
+    <div className="cardapio-products-mobile grid grid-cols-1 gap-1.5 sm:gap-3">
+      <aside className="cardapio-products-categories flex min-w-0 items-center gap-1.5 rounded-2xl border border-koma-border bg-koma-panel p-1.5 sm:p-2.5">
         <div className="hidden shrink-0 items-center gap-2 border-r border-koma-border pr-2 pl-1.5 lg:flex">
           <h2
             className="text-xs font-bold uppercase tracking-wider text-koma-muted"
@@ -996,8 +996,8 @@ export function CardapioProdutosTab({
         )}
       </aside>
 
-      <div className="min-w-0 space-y-3">
-        <section className="cardapio-products-toolbar rounded-2xl border border-koma-border bg-koma-panel p-3 space-y-3">
+      <div className="min-w-0 space-y-1.5 sm:space-y-3">
+        <section className="cardapio-products-toolbar rounded-2xl border border-koma-border bg-koma-panel p-2 sm:p-3 space-y-1.5 sm:space-y-3">
           <div className="koma-catalog-toolbar-main flex flex-col gap-2">
             <label className="relative min-w-0 flex-1">
               <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
@@ -1156,6 +1156,54 @@ export function CardapioProdutosTab({
             </div>
           </div>
 
+          {!showMobileFilters && (statusCounts.zeroPrice > 0 || otherMenusZeroPrice.length > 0) && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 md:hidden" aria-label="Filtros rápidos de preço">
+              {statusCounts.zeroPrice > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter(statusFilter === 'SEM_PRECO' ? 'TODOS' : 'SEM_PRECO')}
+                  aria-pressed={statusFilter === 'SEM_PRECO'}
+                  className="koma-catalog-button inline-flex min-h-11 shrink-0 items-center gap-1.5 border px-2.5 text-xs font-semibold tabular-nums"
+                  style={
+                    statusFilter === 'SEM_PRECO'
+                      ? {
+                          background: 'var(--koma-warning-bg)',
+                          borderColor: 'var(--koma-warning-border)',
+                          color: 'var(--koma-warning-text)',
+                        }
+                      : {
+                          background: 'var(--koma-surface-card)',
+                          borderColor: 'var(--koma-warning-border)',
+                          color: 'var(--koma-warning-text)',
+                        }
+                  }
+                >
+                  <AlertCircle size={13} aria-hidden="true" />
+                  <span>
+                    {statusCounts.zeroPrice} sem preço{currentMenuName ? ` em ${currentMenuName}` : ''}
+                  </span>
+                </button>
+              )}
+              {otherMenusZeroPrice.map(({ menu, count }) => (
+                <button
+                  key={menu.id}
+                  type="button"
+                  onClick={() => {
+                    pendingMenuZeroPriceIdRef.current = menu.id;
+                    setSearch('');
+                    setCategoryFilter('TODAS');
+                    setStatusFilter('SEM_PRECO');
+                    onSelectMenu?.(menu.id);
+                  }}
+                  className="koma-catalog-button inline-flex min-h-11 shrink-0 items-center gap-1.5 border border-koma-border bg-koma-card px-2.5 text-xs font-semibold text-koma-foreground hover:bg-koma-raised tabular-nums"
+                >
+                  <AlertCircle size={13} style={{ color: 'var(--koma-warning-text)' }} aria-hidden="true" />
+                  <span>{count} sem preço em {menu.nome}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
           <div id={filtersId} className={clsx('space-y-2', !showMobileFilters && 'hidden md:block')}>
             <div className="flex flex-wrap items-center gap-2 border-t border-koma-border pt-3">
               <div
@@ -1203,17 +1251,27 @@ export function CardapioProdutosTab({
                     type="button"
                     onClick={() => setStatusFilter(statusFilter === 'SEM_PRECO' ? 'TODOS' : 'SEM_PRECO')}
                     aria-pressed={statusFilter === 'SEM_PRECO'}
-                    className="koma-catalog-button koma-catalog-segment min-h-11 px-2.5 py-1.5 text-xs font-semibold"
+                    className={clsx(
+                      'koma-catalog-button koma-catalog-segment inline-flex min-h-11 items-center gap-1.5 border px-2.5 py-1.5 text-xs tabular-nums',
+                      statusFilter === 'SEM_PRECO' ? 'font-bold' : 'font-semibold',
+                    )}
                     style={
                       statusFilter === 'SEM_PRECO'
                         ? {
                             background: 'var(--koma-warning-bg)',
+                            borderColor: 'var(--koma-warning-border)',
                             color: 'var(--koma-warning-text)',
                           }
-                        : { color: 'var(--koma-warning-text)' }
+                        : {
+                            borderColor: 'transparent',
+                            color: 'var(--koma-warning-text)',
+                          }
                     }
                   >
-                    Sem preço <span className="ml-0.5 opacity-80 tabular-nums">{statusCounts.zeroPrice}</span>
+                    <AlertCircle size={13} aria-hidden="true" />
+                    <span>
+                      {statusCounts.zeroPrice} sem preço{currentMenuName ? ` em ${currentMenuName}` : ''}
+                    </span>
                   </button>
                 )}
               </div>
@@ -1232,6 +1290,23 @@ export function CardapioProdutosTab({
                 )}
               </button>
 
+              {otherMenusZeroPrice.map(({ menu, count }) => (
+                <button
+                  key={menu.id}
+                  type="button"
+                  onClick={() => {
+                    pendingMenuZeroPriceIdRef.current = menu.id;
+                    setSearch('');
+                    setCategoryFilter('TODAS');
+                    setStatusFilter('SEM_PRECO');
+                    onSelectMenu?.(menu.id);
+                  }}
+                  className="koma-catalog-button inline-flex min-h-11 items-center gap-1.5 border border-koma-border bg-koma-card px-2.5 text-xs font-semibold text-koma-foreground transition-colors hover:bg-koma-raised tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                >
+                  <AlertCircle size={13} style={{ color: 'var(--koma-warning-text)' }} aria-hidden="true" />
+                  <span>{count} sem preço em {menu.nome}</span>
+                </button>
+              ))}
             </div>
 
             {showPhotoFilters && (
@@ -1275,50 +1350,6 @@ export function CardapioProdutosTab({
               </div>
             )}
           </div>
-
-          {(statusCounts.zeroPrice > 0 || otherMenusZeroPrice.length > 0) && (
-            <div
-              className="flex flex-wrap items-center gap-2 border-t border-koma-border pt-2.5"
-              role="region"
-              aria-label="Pendências de preço"
-            >
-              {statusCounts.zeroPrice > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setStatusFilter(statusFilter === 'SEM_PRECO' ? 'TODOS' : 'SEM_PRECO')}
-                  aria-pressed={statusFilter === 'SEM_PRECO'}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
-                  style={{
-                    background: 'var(--koma-warning-bg)',
-                    borderColor: 'var(--koma-warning-border)',
-                    color: 'var(--koma-warning-text)',
-                  }}
-                >
-                  <AlertCircle size={14} aria-hidden="true" />
-                  <span>
-                    {statusCounts.zeroPrice} sem preço{currentMenuName ? ` em ${currentMenuName}` : ''}
-                  </span>
-                </button>
-              )}
-              {otherMenusZeroPrice.map(({ menu, count }) => (
-                <button
-                  key={menu.id}
-                  type="button"
-                  onClick={() => {
-                    pendingMenuZeroPriceIdRef.current = menu.id;
-                    setSearch('');
-                    setCategoryFilter('TODAS');
-                    setStatusFilter('SEM_PRECO');
-                    onSelectMenu?.(menu.id);
-                  }}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-card px-3 text-xs font-semibold text-koma-foreground transition hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
-                >
-                  <AlertCircle size={14} style={{ color: 'var(--koma-warning-text)' }} aria-hidden="true" />
-                  <span>{count} sem preço em {menu.nome}</span>
-                </button>
-              ))}
-            </div>
-          )}
         </section>
 
         {selectedCategory && selectedCategoryStats && selectedRoute && SelectedRouteIcon && (
@@ -1829,7 +1860,7 @@ export function CardapioProdutosTab({
                   <article
                     key={product.id}
                     className={clsx(
-                      'koma-catalog-product-card flex min-w-0 flex-col gap-3 border p-3.5',
+                      'koma-catalog-product-card flex min-w-0 flex-col gap-2 border p-2.5 sm:gap-3 sm:p-3.5',
                         'border-koma-border',
                       isSelected && 'ring-2 ring-[color:var(--koma-focus-ring)]',
                     )}
@@ -1891,7 +1922,7 @@ export function CardapioProdutosTab({
 
                     {renderProductBadges(product)}
 
-                    <div className="mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-koma-border pt-2">
+                    <div className="mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-koma-border pt-1.5 sm:pt-2">
                       {renderInlinePrice(product)}
                       {!selectionMode && (
                         <div className="ml-auto flex items-center gap-1">
