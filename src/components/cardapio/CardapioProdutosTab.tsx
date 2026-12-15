@@ -130,6 +130,10 @@ function readStoredViewMode(): ViewMode {
   }
 }
 
+function isProductMissingPrice(product: Product): boolean {
+  return !product.somente_promocao && !product.familia_id && Number(product.preco || 0) <= 0;
+}
+
 function formatBRL(value: number): string {
   return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
@@ -276,7 +280,7 @@ export function CardapioProdutosTab({
       if (getEffectiveProductPrice(product.preco, product.preco_promocional).hasDiscount) {
         discounted += 1;
       }
-      if (Number(product.preco || 0) <= 0) zeroPrice += 1;
+      if (isProductMissingPrice(product)) zeroPrice += 1;
     }
     return {
       total: categoryScopedProducts.length,
@@ -322,7 +326,7 @@ export function CardapioProdutosTab({
           || (statusFilter === 'PAUSADOS' && !isAvailable)
           || (statusFilter === 'DESTAQUES' && product.destaque === true)
           || (statusFilter === 'EM_PROMOCAO' && hasPromoPrice)
-          || (statusFilter === 'SEM_PRECO' && Number(product.preco || 0) <= 0);
+          || (statusFilter === 'SEM_PRECO' && isProductMissingPrice(product));
         const mediaCount = productMediaCount(product);
         const matchesMedia = mediaFilter === 'TODAS'
           || (mediaFilter === 'SEM_FOTO' && mediaCount === 0)
@@ -398,9 +402,7 @@ export function CardapioProdutosTab({
         count: allProducts.filter(
           (product) =>
             productIsInMenu(product, menu.id)
-            && !product.somente_promocao
-            && !product.familia_id
-            && Number(product.preco || 0) <= 0,
+            && isProductMissingPrice(product),
         ).length,
       }))
       .filter((entry) => entry.count > 0);

@@ -592,25 +592,20 @@ export default function ComplementosTab({
                         ? `Meio a meio · ${meioAMeioPricingRuleLabel(group.regra_preco_meio_a_meio)}`
                         : hasPaid
                           ? allPaid
-                            ? 'Adicional pago (+R$)'
-                            : 'Escolhas incluídas + pagas'
-                          : 'Escolha inclusa (R$ 0)';
+                            ? 'Adicionais pagos'
+                            : 'Escolhas gratuitas e pagas'
+                          : 'Escolhas incluídas no preço';
                       return (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className="rounded-full border px-2 py-0.5 text-[11px] font-semibold"
-                            style={
-                              hasPaid
-                                ? { background: 'var(--koma-warning-bg)', borderColor: 'var(--koma-warning-border)', color: 'var(--koma-warning-text)' }
-                                : { background: 'var(--koma-info-bg)', borderColor: 'var(--koma-info-border)', color: 'var(--koma-info-text)' }
-                            }
-                          >
-                            {typeLabel}
-                          </span>
-                          <span className="rounded-full border border-koma-border bg-koma-raised px-2 py-0.5 text-[11px] font-semibold text-koma-secondary">
-                            {group.min_selecoes > 0 ? 'Obrigatória' : 'Opcional'}
-                          </span>
-                        </div>
+                        <p
+                          className="inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
+                          style={
+                            hasPaid
+                              ? { background: 'var(--koma-warning-bg)', borderColor: 'var(--koma-warning-border)', color: 'var(--koma-warning-text)' }
+                              : { background: 'var(--koma-info-bg)', borderColor: 'var(--koma-info-border)', color: 'var(--koma-info-text)' }
+                          }
+                        >
+                          {`${typeLabel} · ${group.min_selecoes > 0 ? 'Seleção obrigatória' : 'Seleção opcional'}`}
+                        </p>
                       );
                     })()}
                     <h4
