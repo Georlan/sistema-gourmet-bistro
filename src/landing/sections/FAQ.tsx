@@ -35,7 +35,7 @@ const QUESTIONS = [
   },
   {
     question: 'Quanto tempo leva para começar?',
-    answer: 'Depende do cardápio, da equipe e dos equipamentos. O período de teste de 7 dias grátis no componente fixo só começa após a implantação dos 4 itens essenciais e liberação pelo SuperAdmin.',
+    answer: 'Você já pode entrar pelo celular para montar perfil, horários, modalidades e o primeiro produto no mesmo dia. Os 7 dias grátis da assinatura começam somente após esses 4 itens essenciais e a liberação pela equipe KÔMA.',
   },
   {
     question: 'Como funciona o suporte?',
