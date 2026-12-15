@@ -154,3 +154,47 @@ test('CORS and legal readiness remain strict and are never hidden by an asset re
     });
   }
 });
+
+test('production smoke emits structured JSON trace when --json is passed', async t => {
+  const originalArgv = process.argv;
+  process.argv = [...originalArgv, '--json'];
+  t.after(() => { process.argv = originalArgv; });
+  for (const [key, value] of Object.entries({
+    KOMA_FRONTEND_URL: front, KOMA_API_URL: api, KOMA_CENTRAL_URL: central,
+    KOMA_EXPECTED_FRONTEND_SHA: '', KOMA_EXPECTED_API_SHA: '',
+    KOMA_SMOKE_TIMEOUT_MS: '15000', KOMA_CORS_PATH: '/cardapio/pedidos',
+  })) {
+    const original = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (original === undefined) delete process.env[key]; else process.env[key] = original; });
+  }
+  const printed = [];
+  t.mock.method(console, 'log', line => { printed.push(line); });
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input);
+    if (url.pathname === '/api/contracts/readiness') {
+      return json({ deploymentGitSha: sha, ready: true, providerIdentityConfigured: true, legalVersion: 'fixture' });
+    }
+    if (url.pathname === '/health/live' || url.pathname === '/health/ready') return json({ status: 'ok' });
+    if (url.pathname === '/cardapio/pedidos') return new Response(null, { status: 200, headers: corsHeaders });
+    if (url.pathname === '/assets/app-fixture.js') {
+      return new Response(null, { status: 200, headers: { 'content-type': 'application/javascript' } });
+    }
+    if (url.pathname.startsWith('/assets/')) {
+      return new Response(null, { status: 404, headers: { 'content-type': 'text/plain', 'cache-control': 'no-store' } });
+    }
+    if (url.origin === front && url.pathname === '/') {
+      return new Response(appHtml, { headers: { 'content-type': 'text/html', 'cache-control': 'no-store' } });
+    }
+    return html.clone();
+  });
+
+  await main();
+  assert.equal(printed.length, 1);
+  const trace = JSON.parse(printed[0]);
+  assert.equal(trace.schema_version, '1.0');
+  assert.equal(trace.command, 'production-smoke');
+  assert.equal(trace.mode, 'read');
+  assert.equal(trace.ok, true);
+  assert.ok(trace.steps.some(s => s.name === 'checkoutCors' && s.status === 'ok'));
+});

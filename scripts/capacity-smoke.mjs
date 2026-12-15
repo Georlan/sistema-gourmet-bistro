@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { assertNonProductionTarget } from './lib/ops-contract.mjs';
 
 const DEFAULT_CONCURRENCY = 10;
 const DEFAULT_REQUESTS_PER_WORKER = 12;
@@ -28,28 +29,7 @@ function percentile(values, ratio) {
   return sorted[index];
 }
 
-function assertNonProductionTarget(url) {
-  const host = url.hostname.toLowerCase();
-  const forbidden = [
-    'sistema-gourmet-bistro-production.up.railway.app',
-    'sistema-gourmet-bistro.pages.dev',
-  ];
-  if (forbidden.some(value => host === value || host.endsWith(`.${value}`))) {
-    throw new Error('Capacity smoke bloqueado contra produção. Use somente homologação.');
-  }
-
-  const allowedHint = (process.env.KOMA_CAPACITY_ALLOW_HOST || '').trim().toLowerCase();
-  if (!allowedHint) {
-    throw new Error(
-      'Defina KOMA_CAPACITY_ALLOW_HOST explicitamente para o hostname de homologação.',
-    );
-  }
-  if (host !== allowedHint) {
-    throw new Error(
-      `Host ${host} difere de KOMA_CAPACITY_ALLOW_HOST=${allowedHint}`,
-    );
-  }
-}
+// assertNonProductionTarget imported from ./lib/ops-contract.mjs
 
 function parseTokens() {
   return (process.env.KOMA_CAPACITY_TOKENS || '')
