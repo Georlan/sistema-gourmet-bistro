@@ -30,6 +30,8 @@ def _attach_item_modifiers(
     from .order_item_composition import load_item_modifiers, uses_grouped_composition
 
     modifiers_by_item = load_item_modifiers(db, restaurante_id, item_ids)
+    if not modifiers_by_item:
+        return
     grouped = uses_grouped_composition(db, restaurante_id)
     for detail in details:
         for item in detail.itens:

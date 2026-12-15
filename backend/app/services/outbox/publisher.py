@@ -82,6 +82,7 @@ def enqueue_outbox_event_in_session(
     aggregate_type: str = "order",
     aggregate_id: Optional[str] = None,
     event_name: Optional[str] = None,
+    fresh_event_id: bool = False,
 ) -> IntegrationOutbox:
     """Grava o evento na tabela IntegrationOutbox na mesma sessão/transação ACID do domínio.
 
@@ -100,7 +101,7 @@ def enqueue_outbox_event_in_session(
         payload["external_origin"] = external_origin
     ev_name = event_name or resolve_event_name(event)
     raw_event_id = getattr(event, "event_id", None)
-    generated_fresh_uuid = not raw_event_id
+    generated_fresh_uuid = (not raw_event_id) or fresh_event_id
     ev_id = str(raw_event_id) if raw_event_id else str(uuid.uuid4())
     rest_id = getattr(event, "restaurant_id", payload.get("restaurant_id"))
 
