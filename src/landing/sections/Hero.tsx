@@ -51,6 +51,7 @@ const HERO_BENEFITS = [
   'PEDIDO ENTRA UMA VEZ',
   'OPERAÇÃO ATUALIZADA AO VIVO',
   'CARDÁPIO DIGITAL DESDE O POCKET',
+  'PREPARE NO CELULAR ANTES DOS 7 DIAS',
 ];
 
 export function Hero() {
@@ -109,7 +110,7 @@ export function Hero() {
           </div>
 
           <p className="koma-hero-cta-note">
-            Sem compromisso. Veja se funciona para o seu restaurante.
+            R$ 0 hoje. Os 7 dias grátis começam somente após a configuração inicial pelo celular.
           </p>
 
           <div className="koma-hero-brand-signature">
