@@ -127,9 +127,8 @@ test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION
     await page.goto('/?view=caixa');
 
     // 1. The responsive control must open the same existing review path.
-    const notice = page.getByTestId('koma-billing-notice');
     const compact = page.getByTestId('koma-contract-trigger');
-    await expect(notice.locator('.cashier-billing-notice__details')).toBeHidden();
+    await expect(page.locator('.cashier-billing-notice__details')).toBeHidden();
     await expect(compact).toBeVisible({ timeout: 15_000 });
     await expect(compact).toHaveAccessibleName('Revisar contrato');
     await page.screenshot({ path: evidencePath(testInfo, '01-aviso-global-dark'), fullPage: false });
@@ -292,11 +291,12 @@ test.describe('Interface contratual — bundle jurídico real v' + LEGAL_VERSION
     const notice = page.getByTestId('koma-billing-notice');
     await expect(notice).toBeVisible({ timeout: 15_000 });
     await page.getByTestId('koma-billing-trigger').click();
-    await expect(notice.getByText('Regularize sua assinatura', { exact: true })).toBeVisible();
-    await expect(notice).toContainText('Seu período gratuito terminou.');
-    await expect(notice).not.toContainText('7 dias grátis');
+    const details = page.getByTestId('koma-billing-details');
+    await expect(details.getByText('Regularize sua assinatura', { exact: true })).toBeVisible();
+    await expect(details).toContainText('Seu período gratuito terminou.');
+    await expect(details).not.toContainText('7 dias grátis');
 
-    await notice.getByRole('button', { name: 'Revisar e aceitar contrato' }).click();
+    await details.getByRole('button', { name: 'Revisar e aceitar contrato' }).click();
 
     const panel = page.getByTestId('subscription-control-panel');
     await expect(panel).toBeVisible({ timeout: 15_000 });

@@ -135,14 +135,15 @@ test('admin visualiza aviso de último dia grátis Founder, abre Meu Plano e ger
   const notice = page.getByTestId('koma-billing-notice');
   await expect(notice).toBeVisible();
   await page.getByTestId('koma-billing-trigger').click();
-  await expect(notice).toContainText('Hoje é o último dia do seu período grátis');
-  await expect(notice).toContainText(/KÔMA Founders — R\$\s*79,90/);
+  const details = page.getByTestId('koma-billing-details');
+  await expect(details).toContainText('Hoje é o último dia do seu período grátis');
+  await expect(details).toContainText(/KÔMA Founders — R\$\s*79,90/);
   await page.screenshot({ path: evidencePath(testInfo, 'notice-last-free-day') });
 
   // Nunca cria cobrança automaticamente antes do clique explícito
   expect(autoChargeCalled).toBe(0);
 
-  await notice.getByRole('button', { name: 'Ir para Meu Plano' }).click();
+  await details.getByRole('button', { name: 'Ir para Meu Plano' }).click();
   const panel = page.getByTestId('subscription-control-panel');
   await expect(panel).toBeVisible();
   expect(autoChargeCalled).toBe(0);
@@ -181,9 +182,10 @@ test('funcionário não-admin não vê valores financeiros nem botão de cobran�
   const notice = page.getByTestId('koma-billing-notice');
   await expect(notice).toBeVisible();
   await page.getByTestId('koma-billing-trigger').click();
-  await expect(notice).toContainText('Novas vendas temporariamente restringidas');
-  await expect(notice).not.toContainText('79,90');
-  await expect(notice.getByRole('button', { name: /Meu Plano/ })).toHaveCount(0);
+  const details = page.getByTestId('koma-billing-details');
+  await expect(details).toContainText('Novas vendas temporariamente restringidas');
+  await expect(details).not.toContainText('79,90');
+  await expect(details.getByRole('button', { name: /Meu Plano/ })).toHaveCount(0);
 });
 
 test('Super Admin exibe painel Asaas com assinaturas, bruto/taxa/líquido e webhooks', async ({ page }, testInfo) => {
