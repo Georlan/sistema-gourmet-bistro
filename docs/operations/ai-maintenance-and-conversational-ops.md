@@ -31,26 +31,26 @@
 
 ## 2. Pontos de Entrada, Scripts de Smoke e Rastreabilidade
 
-Para evitar duplicação de URLs, divergência de comparação de SHA e scripts órfãos fora de `package.json`, a base compartilhada vive em [`scripts/lib/ops-contract.mjs`](../../scripts/lib/ops-contract.mjs) e o catálogo descobrível vive em [`scripts/ops-index.mjs`](../../scripts/ops-index.mjs) (`npm run ops:help` / `npm run ops:help -- --json`).
+Para evitar duplicação de URLs, divergência de comparação de SHA e scripts dispersos sem descoberta, a base compartilhada vive em [`scripts/lib/ops-contract.mjs`](../../scripts/lib/ops-contract.mjs) e o catálogo + despachante unificado vive em [`scripts/ops-index.mjs`](../../scripts/ops-index.mjs) (`node scripts/ops-index.mjs` / `--json` / `run <id>`), preservando `package.json` inalterado para manter o PR desacoplado de auditoria de dependências.
 
-### 2.1 Mapa unificado de comandos (`npm run ...`)
-| Comando | Script | Modo | Uso principal e contrato de CI |
+### 2.1 Mapa unificado de comandos (`npm run ...` e `node scripts/ops-index.mjs run ...`)
+| ID / Comando canônico | Script | Modo | Uso principal e contrato de CI |
 |---|---|---|---|
-| `npm run ops:help` | `scripts/ops-index.mjs` | `read-only` | Lista todos os pontos de entrada, nível de segurança e pré-requisitos (`--json`, `--verify`). |
+| `node scripts/ops-index.mjs` (`ops:help`) | `scripts/ops-index.mjs` | `read-only` | Lista todos os pontos de entrada, nível de segurança e pré-requisitos (`--json`, `--verify`, `run <id>`). |
 | `npm run ops:locate -- "<relato>"` | `scripts/ops-locate.mjs` | `read-only` | Localiza arquivos frontend/backend, rotas FastAPI e testes em ~60–90 ms. |
 | `npm run ops:preflight` | `scripts/support-preflight.mjs` | `preview-and-apply` | Coleta baseline, cria/limpa worktree `/tmp/koma-fix-<escopo>`, abre PR (`--ship`) e vigia deploy (`--watch-deploy`). |
 | `npm run focus:check` | `scripts/focus-check.mjs` | `read-only` | Seleciona e roda somente `lint`/`test:unit`/`build`/`pytest`/`--e2e` pertinentes ao diff (`quality-gate.yml`). |
-| `npm run smoke:prod` | `scripts/production-smoke.mjs` | `read-only` | Smoke não destrutivo (`GET`/`OPTIONS`) de `/health/*`, readiness jurídica, assets hashed, 404 real e CORS (`--json` emite trace). Preserva `production-smoke.yml` e `production-deploy-gate.yml`. |
+| `node scripts/production-smoke.mjs` (`run smoke:prod`) | `scripts/production-smoke.mjs` | `read-only` | Smoke não destrutivo (`GET`/`OPTIONS`) de `/health/*`, readiness jurídica, assets hashed, 404 real e CORS (`--json` emite trace). Preserva `production-smoke.yml` e `production-deploy-gate.yml`. |
 | `npm run ops:doctor` | `scripts/ops-doctor.mjs` | `read-only` | Diagnóstico consolidado de frontend, `/health/ready`, `db_pool`, WebSocket, smoke e backup (`--deep` inclui logs Railway). |
 | `npm run ops:triage` | `scripts/ops-triage.mjs` | `read-only` | Triagem estruturada `schema 1.0` com encapsulamento `{ untrusted: true }` e comparação de SHA por prefixo (`shaMatches`). |
 | `npm run ops:trace -- <codigo>` | `scripts/ops-trace.mjs` | `read-only` | Consulta logs estruturados Railway por `support_code` ou `request_id`. |
 | `npm run ops:investigate` | `scripts/ops-agent-run.mjs` | `read-only` | Executa investigação sobre pacote de triagem (`dry-run`, `simulated` ou `codex-readonly`). |
 | `npm run ops:memory:promote` | `scripts/ops-memory-promote.mjs` | `preview-and-apply` | Promove padrão resolvido sem PII/segredos para `docs/operations/incident-memory/index.json` (`--dry-run` primeiro). |
-| `npm run ops:backup` | `scripts/check-backup-freshness.mjs` | `read-only` | Confere frescor/integridade do backup Postgres S3 (`backup-freshness-monitor.yml`). |
-| `npm run ops:mcp:soak` | `scripts/mcp-continuity-soak.mjs` | `read-only` | Verifica metadata OAuth/MCP e desafio `401` sem injetar keep-alive artificial. |
+| `node scripts/ops-index.mjs run ops:backup` | `scripts/check-backup-freshness.mjs` | `read-only` | Confere frescor/integridade do backup Postgres S3 (`backup-freshness-monitor.yml`). |
+| `node scripts/ops-index.mjs run ops:mcp:soak` | `scripts/mcp-continuity-soak.mjs` | `read-only` | Verifica metadata OAuth/MCP e desafio `401` sem injetar keep-alive artificial. |
 | `npm run ops:onboarding` | `scripts/ops-onboarding.mjs` | `preview-and-apply` | Suporta `--dry-run` (gera prévia com fingerprint e bloqueia `qa-start` no ID 6) antes da chamada Super Admin. |
-| `npm run ops:provision` | `scripts/koma-provision.mjs` | `preview-and-apply` | Provisionamento expresso idempotente (`--dry-run` → `--apply`). |
-| `npm run ops:deprovision` | `scripts/koma-deprovision.mjs` | `preview-and-apply` | Desligamento ou `qa_purge` auditado (`--dry-run` → `--execute` com `--fingerprint` → `--verify`). |
+| `node scripts/ops-index.mjs run ops:provision` | `scripts/koma-provision.mjs` | `preview-and-apply` | Provisionamento expresso idempotente (`--dry-run` → `--apply`). |
+| `node scripts/ops-index.mjs run ops:deprovision` | `scripts/koma-deprovision.mjs` | `preview-and-apply` | Desligamento ou `qa_purge` auditado (`--dry-run` → `--execute` com `--fingerprint` → `--verify`). |
 | `npm run capacity:smoke` | `scripts/capacity-smoke.mjs` | `isolated-qa-only` | Carga GET somente em homologação (`assertNonProductionTarget` bloqueia produção). |
 | `npm run capacity:five-tenants` | `scripts/capacity-five-tenants.mjs` | `isolated-qa-only` | Gate multi-tenant isolado exclusivamente em homologação. |
 

@@ -1,16 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { OPS_ENTRYPOINTS, verifyOpsCatalog } from '../scripts/ops-index.mjs';
+import { OPS_ENTRYPOINTS, resolveDispatcherCommand, verifyOpsCatalog } from '../scripts/ops-index.mjs';
 import { buildOnboardingPreview, parseArgs } from '../scripts/ops-onboarding.mjs';
 
-test('ops-index catalog maps exclusively to valid package.json scripts and existing files', () => {
+test('ops-index catalog maps all package.json ops scripts and existing script files cleanly', () => {
   const check = verifyOpsCatalog(process.cwd());
   assert.equal(check.ok, true, `Catalog drift: ${JSON.stringify(check)}`);
   assert.ok(OPS_ENTRYPOINTS.length >= 15);
   for (const entry of OPS_ENTRYPOINTS) {
     assert.ok(['read-only', 'preview-and-apply', 'isolated-qa-only'].includes(entry.safety));
+    assert.ok(entry.command.startsWith('npm run ') || entry.command.startsWith('node scripts/'));
   }
+});
+
+test('ops-index dispatcher resolves non-package scripts safely without touching package.json', () => {
+  const smoke = resolveDispatcherCommand('smoke:prod', ['--json']);
+  assert.equal(smoke.entry.npmScript, null);
+  assert.deepEqual(smoke.args, ['scripts/production-smoke.mjs', '--json']);
+
+  const soak = resolveDispatcherCommand('ops:mcp:soak', ['--once']);
+  assert.deepEqual(soak.args, ['scripts/mcp-continuity-soak.mjs', '--preflight', '--once']);
+
+  assert.throws(() => resolveDispatcherCommand('nao-existe'), /Ponto de entrada desconhecido/);
 });
 
 test('ops-onboarding parseArgs handles dry-run, json and flags cleanly', () => {
