@@ -446,6 +446,8 @@ export function CashierFiscalSettings({ apiBaseUrl, authHeaders }: Props) {
   const credentialsConfigured = Boolean(profile?.certificateConfigured && profile?.cscConfigured);
   const certificateExpiry = profile?.certificateExpiresAt ? Date.parse(profile.certificateExpiresAt) : NaN;
   const certificateExpired = Number.isFinite(certificateExpiry) && certificateExpiry <= Date.now();
+  const restaurantIssuesCount = preflight ? preflight.issues.filter((issue) => !issue.sourceKey).length : 0;
+  const systemIssuesCount = preflight ? preflight.issues.filter((issue) => Boolean(issue.sourceKey)).length : 0;
   const nextStep: FiscalStep = !profile?.id ? 'profile' : !credentialsConfigured || certificateExpired ? 'credentials' : 'review';
   const nextAction = {
     profile: ['Comece pelos dados da empresa', 'Use o cadastro oficial e confirme o regime tributário com o responsável fiscal.', 'Preencher cadastro'],
@@ -463,16 +465,41 @@ export function CashierFiscalSettings({ apiBaseUrl, authHeaders }: Props) {
 
   return (
     <div className="space-y-5">
-      <CashierFiscalProducts apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-lg font-black text-koma-foreground">Configuração fiscal</h1>
-          <p className="mt-1 text-sm text-koma-muted">Prepare os dados do restaurante para a emissão de notas no Ceará.</p>
+          <h1 className="text-lg font-black text-koma-foreground" style={{ fontFamily: 'var(--koma-font-display)' }}>
+            Configuração fiscal
+          </h1>
+          <p className="mt-1 text-sm text-koma-muted">
+            Prepare o cadastro, certificado A1, CSC e tributação dos produtos para emissão de NFC-e do restaurante no Ceará.
+          </p>
         </div>
         <span className="rounded-full border border-koma-border bg-koma-raised px-3 py-1.5 text-xs font-bold text-koma-secondary">
           {profile?.environment === 'producao' ? 'Ambiente de produção' : 'Ambiente de testes'}
         </span>
       </header>
+
+      <section
+        aria-label="Separação entre fiscal do restaurante e faturamento SaaS"
+        className="grid gap-3 rounded-2xl border border-koma-border bg-koma-panel p-4 md:grid-cols-2"
+      >
+        <div className="rounded-xl border border-koma-border bg-koma-page p-3">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+            Fiscal do restaurante (NFC-e · SEFAZ)
+          </h2>
+          <p className="mt-1 text-xs leading-relaxed text-koma-muted">
+            Dados da empresa, certificado A1, CSC e classificação tributária dos pratos. Esta tela prepara e verifica pendências reais sem simular emissão de nota.
+          </p>
+        </div>
+        <div className="rounded-xl border border-koma-border bg-koma-page p-3">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-koma-secondary">
+            Faturamento SaaS do KÔMA (separado)
+          </h2>
+          <p className="mt-1 text-xs leading-relaxed text-koma-muted">
+            Mensalidades, faturas Pix/Asaas e contrato do KÔMA ficam em Conta &amp; assinatura. Pagar a assinatura não habilita emissão fiscal nem gera NFC-e automática.
+          </p>
+        </div>
+      </section>
 
       <section aria-label="Resumo fiscal do restaurante" className="rounded-xl border border-koma-border bg-koma-panel p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -480,16 +507,28 @@ export function CashierFiscalSettings({ apiBaseUrl, authHeaders }: Props) {
             <h2 className="text-sm font-bold text-koma-foreground">{profile?.razaoSocial || 'Cadastro do restaurante'}</h2>
             <p className="mt-1 text-xs text-koma-muted">{profile?.id ? `Série NFC-e ${profile.series ?? 'não informada'} · Ceará` : 'Dados fiscais ainda não salvos'}</p>
           </div>
-          <span className="rounded-full border border-amber-500/30 px-2 py-1 text-xs font-bold text-amber-900 dark:text-amber-200">Emissão em preparação</span>
+          <span className="rounded-full border border-amber-500/30 px-2.5 py-1 text-xs font-bold text-amber-900 dark:text-amber-200">
+            {profile?.enabled ? 'Preparação habilitada · sem emissão real' : 'Emissão em preparação'}
+          </span>
         </div>
-        <dl className="mt-4 grid gap-3 sm:grid-cols-3 text-xs">
+        <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
           <div><dt className="text-koma-muted">Cadastro da empresa</dt><dd className="mt-1 font-bold text-koma-foreground">{profile?.id ? 'Salvo' : 'Pendente'}</dd></div>
           <div><dt className="text-koma-muted">Certificado A1</dt><dd className="mt-1 font-bold text-koma-foreground">{certificateExpired ? 'Vencido — precisa atualizar' : profile?.certificateConfigured ? 'Armazenado' : 'Pendente'}</dd></div>
           <div><dt className="text-koma-muted">Código de segurança (CSC)</dt><dd className="mt-1 font-bold text-koma-foreground">{profile?.cscConfigured ? 'Armazenado com proteção' : 'Pendente'}</dd></div>
+          <div>
+            <dt className="text-koma-muted">Pendências atuais</dt>
+            <dd className="mt-1 font-bold text-koma-foreground">
+              {!preflight
+                ? 'Aguardando conferência'
+                : preflight.ready
+                  ? 'Cadastro e verificações conferidos'
+                  : `${restaurantIssuesCount} do restaurante · ${systemIssuesCount} do sistema`}
+            </dd>
+          </div>
         </dl>
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-koma-border pt-4">
           <div><p className="text-sm font-bold text-koma-foreground">{nextAction[0]}</p><p className="mt-1 text-xs text-koma-muted">{nextAction[1]}</p></div>
-          <button type="button" onClick={() => setActiveStep(nextStep)} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white">{nextAction[2]}</button>
+          <button type="button" onClick={() => setActiveStep(nextStep)} className="min-h-11 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-bold text-white cursor-pointer">{nextAction[2]}</button>
         </div>
       </section>
 
@@ -842,6 +881,8 @@ export function CashierFiscalSettings({ apiBaseUrl, authHeaders }: Props) {
           </>
         )}
       </section>
+
+      <CashierFiscalProducts apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />
 
       <details className="rounded-xl border border-koma-border bg-koma-panel p-4">
         <summary className="cursor-pointer text-sm font-bold text-koma-foreground">Como vamos chegar à emissão de notas</summary>

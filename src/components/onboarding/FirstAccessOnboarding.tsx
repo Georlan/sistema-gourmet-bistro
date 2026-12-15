@@ -944,6 +944,9 @@ export function FirstAccessOnboarding({ accessToken, user }: Props) {
   const remainingEssentials = snapshot.progress.total - snapshot.progress.completed;
   const catalogQuickStart = (
     <div className="mb-4 rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.06] p-4 space-y-4">
+      <div className="rounded-xl border border-koma-border bg-koma-page/70 px-3 py-2.5 text-[11px] leading-relaxed text-koma-muted">
+        <strong className="text-koma-foreground">3 caminhos diretos para começar:</strong> (1) publique 1 item agora, (2) importe lista por texto/planilha ou (3) envie foto/PDF abaixo para migração assistida pela equipe KÔMA.
+      </div>
       <form onSubmit={(e) => void publishQuickFirstItem(e)} className="space-y-3" aria-label="Publicar primeiro item rápido">
         <div>
           <strong className="block text-xs font-black text-koma-foreground">
