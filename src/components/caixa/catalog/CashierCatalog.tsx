@@ -1310,6 +1310,11 @@ export default function CashierCatalog({
 
                   const savedProduct = await res.json().catch(() => ({}));
                   if (!res.ok) {
+                    if (res.status === 409 && typeof savedProduct.detail === 'string'
+                        && savedProduct.detail.includes('último produto à venda')) {
+                      flagField('venda', 'product-menu-memberships', savedProduct.detail);
+                      return;
+                    }
                     showToast(savedProduct.detail || 'Não foi possível salvar o produto.', 'error');
                     return;
                   }
@@ -1753,7 +1758,8 @@ export default function CashierCatalog({
               </div>}
 
               {cardapios && cardapios.length > 0 && !hasVariants && (
-                <fieldset className="space-y-1.5">
+                <fieldset id="product-menu-memberships" tabIndex={-1} {...issueProps('product-menu-memberships')}
+                  className="space-y-1.5">
                   <legend className="text-xs font-bold text-koma-secondary">Disponível em</legend>
                   <p className="text-xs text-koma-muted">
                     Marque onde este produto pode aparecer. Preço e opções são os mesmos em todos.

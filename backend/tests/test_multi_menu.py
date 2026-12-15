@@ -784,6 +784,17 @@ def test_shared_product_has_one_identity_and_checkout_follows_active_memberships
         public = f"/api/cardapio-digital/public?slug={rest.slug}"
         assert [x["id"] for x in client.get(public).json()["produtos"]] == ["pudim"]
         assert [x["id"] for x in client.get(public).json()["categorias"]] == ["doces"]
+        with patch("app.routes.products.notify_catalog_update") as notify:
+            blocked = client.put("/produtos/pudim", headers=headers, json={
+                "cardapios_extras_ids": [], "preco": 99.0,
+            })
+            assert blocked.status_code == 409, blocked.text
+            assert "último produto" in blocked.json()["detail"]
+            notify.assert_not_called()
+        still_live = client.get(public).json()
+        assert still_live["restaurante"]["cardapio_ativo_id"] == dinner
+        assert [x["id"] for x in still_live["produtos"]] == ["pudim"]
+        assert still_live["produtos"][0]["preco"] == 12.50
         order = {
             "restaurante_id": tenant, "itens": [{"produto_id": "pudim", "quantidade": 1}],
             "cliente_nome": "Cliente Teste", "cliente_telefone": "11988887777",

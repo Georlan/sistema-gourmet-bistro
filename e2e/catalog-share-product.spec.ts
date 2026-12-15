@@ -12,6 +12,7 @@ test('the owner adds one existing product to the evening without duplicating or 
   let shared = false;
   let saves = 0;
   let updated: Record<string, unknown> | null = null;
+  let allowUnlink = false;
   const product = { id: 'pudim', nome: 'Pudim', categoria_id: 'doces', cardapio_id: 'almoco', preco: 12.5, ativo: true };
   await page.route('**/produtos/catalogo', route => route.fulfill({ json: {
     cardapio_ativo_id: 'almoco',
@@ -32,6 +33,9 @@ test('the owner adds one existing product to the evening without duplicating or 
   await page.route('**/produtos/pudim', route => {
     expect(route.request().method()).toBe('PUT');
     updated = route.request().postDataJSON();
+    if (!allowUnlink) return route.fulfill({ status: 409, json: {
+      detail: 'Este é o último produto à venda nos cardápios publicados. Inclua outro produto com preço antes de removê-lo.',
+    } });
     shared = false;
     return route.fulfill({ json: { ...product, cardapios_extras_ids: [] } });
   });
@@ -61,6 +65,10 @@ test('the owner adds one existing product to the evening without duplicating or 
   await expect(editor.getByRole('checkbox', { name: 'Meio-Dia' })).toBeChecked();
   await expect(editor.getByRole('checkbox', { name: 'Noite' })).toBeChecked();
   await editor.getByRole('checkbox', { name: 'Noite' }).uncheck();
+  await editor.getByRole('button', { name: 'Salvar alterações' }).click();
+  await expect(editor.getByRole('alert')).toContainText('último produto à venda');
+  await expect(editor.getByRole('group', { name: 'Disponível em' })).toBeFocused();
+  allowUnlink = true;
   await editor.getByRole('button', { name: 'Salvar alterações' }).click();
   await expect.poll(() => updated).toMatchObject({ cardapio_id: 'almoco', cardapios_extras_ids: [], preco: 12.5 });
   await expect(night).toHaveText(/Noite\s*0/);

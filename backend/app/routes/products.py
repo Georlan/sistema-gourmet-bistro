@@ -538,10 +538,9 @@ def create_cardapio(
     return novo_cardapio
 
 
-def _require_sellable_menu_selection(
+def _menu_selection_has_sellable_items(
     db: Session, restaurante_id: int, menu_ids: list[str], config: ConfiguracaoRestaurante | None,
-) -> None:
-    """Prevent replacing the active selection with nothing that checkout can sell."""
+) -> bool:
     products = db.query(
         Produto.id, Produto.ativo, Produto.somente_promocao, Produto.preco, Produto.preco_promocional,
     ).filter(
@@ -550,14 +549,41 @@ def _require_sellable_menu_selection(
         Produto.ativo.is_(True),
     ).all()
     priced = [product for product in products if effective_product_price(product) > 0]
-    if any(not product.somente_promocao for product in priced):
-        return
-    if priced and active_promotions(config, priced):
-        return
-    raise HTTPException(
-        status_code=status.HTTP_409_CONFLICT,
-        detail="Ative pelo menos um produto com preço antes de publicar. O cardápio atual não foi alterado.",
+    return any(not product.somente_promocao for product in priced) or bool(
+        priced and active_promotions(config, priced)
     )
+
+
+def _require_sellable_menu_selection(
+    db: Session, restaurante_id: int, menu_ids: list[str], config: ConfiguracaoRestaurante | None,
+) -> None:
+    """Prevent replacing the active selection with nothing that checkout can sell."""
+    if not _menu_selection_has_sellable_items(db, restaurante_id, menu_ids, config):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ative pelo menos um produto com preço antes de publicar. O cardápio atual não foi alterado.",
+        )
+
+
+def _live_menu_before_membership_removal(
+    db: Session, product: Produto, primary: str | None, extras: list[str],
+) -> tuple[list[str], ConfiguracaoRestaurante] | None:
+    """Only guard an edit that would remove a currently sellable item's live membership."""
+    if not product.ativo or effective_product_price(product) <= 0:
+        return None
+    before = {product.cardapio_id, *product.cardapios_extras_ids}
+    after = {primary, *extras}
+    if not before - after:
+        return None
+    config = db.query(ConfiguracaoRestaurante).filter_by(restaurante_id=product.restaurante_id).first()
+    if not config or not config.cardapio_ativo_id:
+        return None
+    ids = [config.cardapio_ativo_id, *(config.cardapios_adicionais_ids or [])]
+    if not before.intersection(ids) or after.intersection(ids):
+        return None
+    if not _menu_selection_has_sellable_items(db, product.restaurante_id, ids, config):
+        return None
+    return ids, config
 
 
 @router.post("/menus/{cardapio_id}/publicar")
@@ -1378,6 +1404,12 @@ def update_produto(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Preço promocional deve ser menor que o preço normal do produto.",
                 )
+    protected_selection = (
+        _live_menu_before_membership_removal(
+            db, db_produto, data.get("cardapio_id", db_produto.cardapio_id), extra_ids,
+        )
+        if extra_ids is not None else None
+    )
     scope_changed = any(key in data and data[key] != getattr(db_produto, key)
                         for key in ("ativo", "categoria_id", "familia_id"))
     before = snapshot_required_modifier_feasibility(db, rest_id, [db_produto]) if scope_changed else None
@@ -1390,6 +1422,12 @@ def update_produto(
         # Legacy editor can still move the primary without touching other memberships.
         _set_extra_product_menus(db, db_produto, db_produto.cardapios_extras_ids)
     db.flush()
+    if protected_selection is not None:
+        ids, config = protected_selection
+        if not _menu_selection_has_sellable_items(db, rest_id, ids, config):
+            raise HTTPException(
+                409, "Este é o último produto à venda nos cardápios publicados. Inclua outro produto com preço antes de removê-lo.",
+            )
     if scope_changed and db_produto.ativo:
         validate_feasible_required_modifier_groups(db, rest_id, [db_produto], before=before)
     db.commit()
