@@ -160,4 +160,54 @@ test('preview -> confirm -> apply contract enforces Tenant ID 6 block, fingerpri
   assert.equal(applied.result.createdCount, 1);
   assert.equal(applied.trace.ok, true);
   assert.equal(applied.trace.steps.length, 2);
+
+  // Post-confirmation immutability (deepFreeze)
+  assert.throws(() => {
+    (confirmed.changes[0] as { price: number }).price = 0.01;
+  }, TypeError);
+});
+
+test('preview and confirmed plans reject payload mutations before confirm and before apply', async () => {
+  const now = Date.parse('2026-12-15T10:00:00.000Z');
+  const preview = createPreviewPlan({
+    action: 'catalog:upsert',
+    targetEnv: 'homologation',
+    tenantId: 15,
+    actor: 'komandinha',
+    summary: 'Atualizar preço de item na loja 15',
+    changes: [{ op: 'update', id: 'x-bacon', price: 29.9 }],
+    riskLevel: 'high',
+    idempotencyKey: 'cat-15-v2',
+    now,
+  });
+
+  // Mutating preview.changes before confirmation must be caught by fingerprint recomputation
+  const mutatedPreview = structuredClone(preview);
+  (mutatedPreview.changes[0] as { price: number }).price = 0.01;
+  assert.throws(
+    () => confirmPreviewPlan(mutatedPreview, {
+      expectedFingerprint: preview.fingerprint,
+      confirmationPhrase: 'APLICAR_LOJA_15',
+      now: now + 10_000,
+    }),
+    /Fingerprint divergente/,
+  );
+
+  // Confirming clean preview and then passing a tampered unfrozen clone to executeConfirmedPlan must fail
+  const confirmed = confirmPreviewPlan(preview, {
+    expectedFingerprint: preview.fingerprint,
+    confirmationPhrase: 'APLICAR_LOJA_15',
+    now: now + 10_000,
+  });
+  const tamperedConfirmed = structuredClone(confirmed);
+  (tamperedConfirmed.changes[0] as { price: number }).price = 0.01;
+  let executorCalled = false;
+  await assert.rejects(
+    () => executeConfirmedPlan(tamperedConfirmed, async () => {
+      executorCalled = true;
+      return {};
+    }, { now: now + 20_000 }),
+    /Fingerprint divergente/,
+  );
+  assert.equal(executorCalled, false);
 });

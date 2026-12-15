@@ -165,6 +165,27 @@ export function computePlanFingerprint(payload) {
   return createHash('sha256').update(stableStringify(payload)).digest('hex');
 }
 
+function buildPlanFingerprintPayload(plan) {
+  return {
+    action: String(plan?.action || '').trim(),
+    targetEnv: String(plan?.target_env ?? plan?.targetEnv ?? ''),
+    tenantId: plan?.tenant_id ?? plan?.tenantId ?? null,
+    changes: Array.isArray(plan?.changes) ? plan.changes : [],
+    idempotencyKey: plan?.idempotency_key ? String(plan.idempotency_key).trim() : null,
+  };
+}
+
+function deepFreeze(value) {
+  if (value === null || typeof value !== 'object') return value;
+  Object.freeze(value);
+  for (const prop of Object.values(value)) {
+    if (prop !== null && typeof prop === 'object' && !Object.isFrozen(prop)) {
+      deepFreeze(prop);
+    }
+  }
+  return value;
+}
+
 const VALID_RISK_LEVELS = new Set(['low', 'medium', 'high', 'critical']);
 
 /**
@@ -271,6 +292,10 @@ export function confirmPreviewPlan(
   if (!expectedFingerprint || expectedFingerprint !== plan.fingerprint) {
     throw new Error('Fingerprint divergente: o plano mudou desde a última prévia.');
   }
+  const recomputedFingerprint = computePlanFingerprint(buildPlanFingerprintPayload(plan));
+  if (recomputedFingerprint !== plan.fingerprint || recomputedFingerprint !== expectedFingerprint) {
+    throw new Error('Fingerprint divergente: o plano mudou desde a última prévia.');
+  }
   const cleanPhrase = String(confirmationPhrase || '').trim();
   if (plan.requires_explicit_confirmation && !cleanPhrase) {
     throw new Error('Confirmação explícita obrigatória (confirmationPhrase ausente).');
@@ -279,13 +304,14 @@ export function confirmPreviewPlan(
     throw new Error(`Frase de confirmação inválida (esperado '${expectedPhrase}').`);
   }
 
-  return {
-    ...plan,
+  const cloned = structuredClone(plan);
+  return deepFreeze({
+    ...cloned,
     stage: 'confirmed',
-    confirmed_by: redactSensitiveText(actor || plan.actor),
+    confirmed_by: redactSensitiveText(actor || cloned.actor),
     confirmed_at: new Date(now).toISOString(),
     confirmation_phrase: redactSensitiveText(cleanPhrase),
-  };
+  });
 }
 
 /**
@@ -301,35 +327,40 @@ export async function executeConfirmedPlan(confirmedPlan, executor, { now = Date
   if (Date.parse(confirmedPlan.expires_at) < now) {
     throw new Error('Confirmação expirada; gere e confirme uma nova prévia.');
   }
+  const recomputedFingerprint = computePlanFingerprint(buildPlanFingerprintPayload(confirmedPlan));
+  if (!confirmedPlan.fingerprint || recomputedFingerprint !== confirmedPlan.fingerprint) {
+    throw new Error('Fingerprint divergente: o plano confirmado foi alterado antes da aplicação.');
+  }
   if (typeof executor !== 'function') {
     throw new Error('executor deve ser uma função.');
   }
 
+  const frozenPlan = deepFreeze(structuredClone(confirmedPlan));
   const trace = createOpsTrace({
-    command: confirmedPlan.action,
+    command: frozenPlan.action,
     mode: 'apply',
-    targetEnv: confirmedPlan.target_env,
-    actor: confirmedPlan.confirmed_by || confirmedPlan.actor,
-    tenantId: confirmedPlan.tenant_id,
+    targetEnv: frozenPlan.target_env,
+    actor: frozenPlan.confirmed_by || frozenPlan.actor,
+    tenantId: frozenPlan.tenant_id,
   });
 
   try {
-    const result = await executor(confirmedPlan, trace);
-    trace.addStep('apply', 'ok', confirmedPlan.summary);
+    const result = await executor(frozenPlan, trace);
+    trace.addStep('apply', 'ok', frozenPlan.summary);
     const finishedTrace = trace.finish({
       ok: true,
-      summary: confirmedPlan.summary,
+      summary: frozenPlan.summary,
       artifacts: {
-        plan_id: confirmedPlan.plan_id,
-        fingerprint: confirmedPlan.fingerprint,
-        idempotency_key: confirmedPlan.idempotency_key,
+        plan_id: frozenPlan.plan_id,
+        fingerprint: frozenPlan.fingerprint,
+        idempotency_key: frozenPlan.idempotency_key,
       },
     });
     return {
       schema_version: '1.0',
       stage: 'applied',
-      plan_id: confirmedPlan.plan_id,
-      fingerprint: confirmedPlan.fingerprint,
+      plan_id: frozenPlan.plan_id,
+      fingerprint: frozenPlan.fingerprint,
       result,
       trace: finishedTrace,
     };
@@ -340,11 +371,11 @@ export async function executeConfirmedPlan(confirmedPlan, executor, { now = Date
       ok: false,
       summary: message,
       artifacts: {
-        plan_id: confirmedPlan.plan_id,
-        fingerprint: confirmedPlan.fingerprint,
+        plan_id: frozenPlan.plan_id,
+        fingerprint: frozenPlan.fingerprint,
       },
     });
-    const wrapped = new Error(`Falha ao aplicar plano ${confirmedPlan.plan_id}: ${redactSensitiveText(message)}`);
+    const wrapped = new Error(`Falha ao aplicar plano ${frozenPlan.plan_id}: ${redactSensitiveText(message)}`);
     wrapped.trace = failedTrace;
     throw wrapped;
   }
