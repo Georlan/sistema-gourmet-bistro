@@ -176,3 +176,96 @@ def test_integration_registry_sanitizes_exception_details(monkeypatch):
     assert "123.456.789-00" not in ph["detail"]
     assert "[TOKEN_REDACTED]" in ph["detail"]
     assert "[CPF_REDACTED]" in ph["detail"]
+
+
+def test_async_alert_dispatch_runs_off_event_loop_thread(monkeypatch):
+    import threading
+
+    loop_thread_ids: list[int] = []
+    notify_thread_ids: list[int] = []
+
+    def _fake_notify(**_kwargs):
+        notify_thread_ids.append(threading.get_ident())
+        return {"sent": True, "channels": ["slack"]}
+
+    monkeypatch.setattr(worker_telemetry, "notify_ops_channels", _fake_notify)
+
+    async def _scenario():
+        loop_thread_ids.append(threading.get_ident())
+        failing_client = PostHogClient(api_key="dummy-test-key")
+        with patch("httpx.AsyncClient.get", new=AsyncMock(side_effect=httpx.ConnectError("connect"))):
+            for _ in range(3):
+                await failing_client.check_health()
+
+        for _ in range(3):
+            await worker_telemetry.record_worker_cycle_async(
+                "outbox_worker", ok=False, duration_ms=10.0, error_code="TimeoutError"
+            )
+
+    asyncio.run(_scenario())
+    assert len(notify_thread_ids) == 2
+    assert all(tid != loop_thread_ids[0] for tid in notify_thread_ids)
+
+
+def test_handled_worker_failures_count_toward_degradation_and_threshold_alerts(monkeypatch):
+    dispatched: list[dict] = []
+    monkeypatch.setattr(worker_telemetry, "notify_ops_channels", lambda **kw: dispatched.append(kw) or {"sent": True})
+
+    # 1. OutboxWorker.run_once com falhas tratadas (tenant_errors / failed) sem lançar exceção
+    async def _run_outbox():
+        worker = OutboxWorker(poll_interval_seconds=0.01, max_idle_seconds=0.02)
+        cycles = 0
+
+        def _handled_failure_once():
+            nonlocal cycles
+            cycles += 1
+            if cycles >= 3:
+                worker.is_running = False
+            return {
+                "claimed": 1,
+                "delivered": 0,
+                "failed": 1,
+                "dead_letter": 0,
+                "recovered_stale": 0,
+                "total": 1,
+                "scheduled_released": 0,
+                "chat_conversations_purged": 0,
+                "tenant_errors": 1,
+                "handled_error_codes": ["OperationalError"],
+            }
+
+        monkeypatch.setattr(worker, "run_once", _handled_failure_once)
+        worker.is_running = True
+        worker._stop_event = asyncio.Event()
+        await worker.run_loop()
+
+    asyncio.run(_run_outbox())
+    snap = worker_telemetry.get_worker_and_connector_health()
+    assert snap["workers"]["outbox_worker"]["status"] == "degraded"
+    assert snap["workers"]["outbox_worker"]["consecutive_failures"] == 3
+    assert snap["workers"]["outbox_worker"]["last_error_code"] == "OperationalError"
+    assert any(d["event_type"] == "WORKER_DEGRADED" and d["details"]["worker"] == "outbox_worker" for d in dispatched)
+
+    # 2. reconciliation_worker com falhas tratadas por tenant/intent propagadas sem levantar exceção
+    dispatched.clear()
+    sweep_calls = 0
+
+    def _handled_reconcile():
+        nonlocal sweep_calls
+        sweep_calls += 1
+        if sweep_calls <= 3:
+            reconciliation_worker._record_sweep_summary(1, ["pagbank_divergence"])
+            return 0
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(reconciliation_worker, "reconcile_pending_intents", _handled_reconcile)
+    asyncio.run(reconciliation_worker.run_worker(poll_interval_seconds=0.01))
+
+    snap2 = worker_telemetry.get_worker_and_connector_health()
+    assert snap2["workers"]["online_payment_reconciliation"]["status"] == "degraded"
+    assert snap2["workers"]["online_payment_reconciliation"]["consecutive_failures"] == 3
+    assert snap2["workers"]["online_payment_reconciliation"]["last_error_code"] == "pagbank_divergence"
+    assert any(
+        d["event_type"] == "WORKER_DEGRADED" and d["details"]["worker"] == "online_payment_reconciliation"
+        for d in dispatched
+    )

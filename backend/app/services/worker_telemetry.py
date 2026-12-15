@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import logging
-import threading
-import time
+import asyncio
 from collections import deque
 from datetime import UTC, datetime
+import functools
+import logging
+import threading
 from typing import Any
 
 from .sanitized_ops_notifier import mask_operational_text, notify_ops_channels
@@ -53,7 +54,34 @@ def _safe_code(raw: str | None, fallback: str = "unknown") -> str:
     return cleaned[:80]
 
 
-def record_worker_cycle(
+def _send_alert_sync(alert_payload: dict[str, Any]) -> None:
+    meta = alert_payload.pop("_meta")
+    result = notify_ops_channels(**alert_payload)
+    if result.get("sent"):
+        with _LOCK:
+            _ALERTS_EMITTED.append(meta)
+            if len(_ALERTS_EMITTED) > 32:
+                del _ALERTS_EMITTED[:-32]
+
+
+def _dispatch_alert_nonblocking_if_async(alert_payload: dict[str, Any] | None) -> None:
+    if not alert_payload:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        _send_alert_sync(alert_payload)
+        return
+    loop.run_in_executor(None, functools.partial(_send_alert_sync, alert_payload))
+
+
+async def _dispatch_alert_async(alert_payload: dict[str, Any] | None) -> None:
+    if not alert_payload:
+        return
+    await asyncio.to_thread(_send_alert_sync, alert_payload)
+
+
+def _prepare_worker_cycle(
     worker_name: str,
     *,
     ok: bool,
@@ -61,8 +89,7 @@ def record_worker_cycle(
     error_code: str | None = None,
     threshold: int = DEFAULT_FAILURE_THRESHOLD,
     cooldown_seconds: float = DEFAULT_ALERT_COOLDOWN_SECONDS,
-) -> dict[str, Any]:
-    """Registra execução de ciclo de worker e dispara alerta somente acima do limiar."""
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
     name = str(worker_name or "worker").strip()[:64] or "worker"
     now_iso = datetime.now(UTC).isoformat()
     safe_error = _safe_code(error_code, "worker_error") if not ok else None
@@ -121,35 +148,76 @@ def record_worker_cycle(
             safe_error,
         )
 
-    if should_alert:
-        result = notify_ops_channels(
-            event_type="WORKER_DEGRADED",
-            severity="error",
-            summary=f"Worker '{name}' degradado após {streak} falha(s) consecutiva(s).",
-            details={
-                "worker": name,
-                "consecutive_failures": streak,
-                "threshold": safe_threshold,
-                "error_code": safe_error,
-            },
-            cooldown_seconds=cooldown_seconds,
-            dedup_key=f"worker:{name}",
-        )
-        if result.get("sent"):
-            with _LOCK:
-                _ALERTS_EMITTED.append({
-                    "kind": "worker",
-                    "target": name,
-                    "event_type": "WORKER_DEGRADED",
-                    "emitted_at": now_iso,
-                })
-                if len(_ALERTS_EMITTED) > 32:
-                    del _ALERTS_EMITTED[:-32]
+    if not should_alert:
+        return snapshot, None
 
+    alert_payload = {
+        "event_type": "WORKER_DEGRADED",
+        "severity": "error",
+        "summary": f"Worker '{name}' degradado após {streak} falha(s) consecutiva(s).",
+        "details": {
+            "worker": name,
+            "consecutive_failures": streak,
+            "threshold": safe_threshold,
+            "error_code": safe_error,
+        },
+        "cooldown_seconds": cooldown_seconds,
+        "dedup_key": f"worker:{name}",
+        "_meta": {
+            "kind": "worker",
+            "target": name,
+            "event_type": "WORKER_DEGRADED",
+            "emitted_at": now_iso,
+        },
+    }
+    return snapshot, alert_payload
+
+
+def record_worker_cycle(
+    worker_name: str,
+    *,
+    ok: bool,
+    duration_ms: float | None = None,
+    error_code: str | None = None,
+    threshold: int = DEFAULT_FAILURE_THRESHOLD,
+    cooldown_seconds: float = DEFAULT_ALERT_COOLDOWN_SECONDS,
+) -> dict[str, Any]:
+    """Registra execução de ciclo de worker e dispara alerta sem bloquear event loop."""
+    snapshot, alert_payload = _prepare_worker_cycle(
+        worker_name,
+        ok=ok,
+        duration_ms=duration_ms,
+        error_code=error_code,
+        threshold=threshold,
+        cooldown_seconds=cooldown_seconds,
+    )
+    _dispatch_alert_nonblocking_if_async(alert_payload)
     return snapshot
 
 
-def record_connector_status(
+async def record_worker_cycle_async(
+    worker_name: str,
+    *,
+    ok: bool,
+    duration_ms: float | None = None,
+    error_code: str | None = None,
+    threshold: int = DEFAULT_FAILURE_THRESHOLD,
+    cooldown_seconds: float = DEFAULT_ALERT_COOLDOWN_SECONDS,
+) -> dict[str, Any]:
+    """Variante assíncrona que despacha alertas em thread executor sem bloquear o loop."""
+    snapshot, alert_payload = _prepare_worker_cycle(
+        worker_name,
+        ok=ok,
+        duration_ms=duration_ms,
+        error_code=error_code,
+        threshold=threshold,
+        cooldown_seconds=cooldown_seconds,
+    )
+    await _dispatch_alert_async(alert_payload)
+    return snapshot
+
+
+def _prepare_connector_status(
     connector: str,
     *,
     status: str,
@@ -158,8 +226,7 @@ def record_connector_status(
     latency_ms: float | None = None,
     threshold: int = DEFAULT_FAILURE_THRESHOLD,
     cooldown_seconds: float = DEFAULT_ALERT_COOLDOWN_SECONDS,
-) -> dict[str, Any]:
-    """Registra explicitamente saúde de conector externo (ausência de dado != ausência de erro)."""
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
     name = str(connector or "connector").strip().lower()[:64] or "connector"
     normalized_status = str(status or "unverified").strip().lower()
     if normalized_status not in _VALID_CONNECTOR_STATUSES:
@@ -232,33 +299,78 @@ def record_connector_status(
             safe_error,
         )
 
-    if should_alert:
-        result = notify_ops_channels(
-            event_type="CONNECTOR_UNAVAILABLE",
-            severity="warning" if normalized_status == "degraded" else "error",
-            summary=f"Conector '{name}' com status '{normalized_status}' em '{safe_source}' (streak={streak}).",
-            details={
-                "connector": name,
-                "status": normalized_status,
-                "source": safe_source,
-                "consecutive_failures": streak,
-                "threshold": safe_threshold,
-                "error_code": safe_error,
-            },
-            cooldown_seconds=cooldown_seconds,
-            dedup_key=f"connector:{name}:{safe_source}",
-        )
-        if result.get("sent"):
-            with _LOCK:
-                _ALERTS_EMITTED.append({
-                    "kind": "connector",
-                    "target": name,
-                    "event_type": "CONNECTOR_UNAVAILABLE",
-                    "emitted_at": now_iso,
-                })
-                if len(_ALERTS_EMITTED) > 32:
-                    del _ALERTS_EMITTED[:-32]
+    if not should_alert:
+        return snapshot, None
 
+    alert_payload = {
+        "event_type": "CONNECTOR_UNAVAILABLE",
+        "severity": "warning" if normalized_status == "degraded" else "error",
+        "summary": f"Conector '{name}' com status '{normalized_status}' em '{safe_source}' (streak={streak}).",
+        "details": {
+            "connector": name,
+            "status": normalized_status,
+            "source": safe_source,
+            "consecutive_failures": streak,
+            "threshold": safe_threshold,
+            "error_code": safe_error,
+        },
+        "cooldown_seconds": cooldown_seconds,
+        "dedup_key": f"connector:{name}:{safe_source}",
+        "_meta": {
+            "kind": "connector",
+            "target": name,
+            "event_type": "CONNECTOR_UNAVAILABLE",
+            "emitted_at": now_iso,
+        },
+    }
+    return snapshot, alert_payload
+
+
+def record_connector_status(
+    connector: str,
+    *,
+    status: str,
+    source: str,
+    error_code: str | None = None,
+    latency_ms: float | None = None,
+    threshold: int = DEFAULT_FAILURE_THRESHOLD,
+    cooldown_seconds: float = DEFAULT_ALERT_COOLDOWN_SECONDS,
+) -> dict[str, Any]:
+    """Registra explicitamente saúde de conector externo sem bloquear event loop."""
+    snapshot, alert_payload = _prepare_connector_status(
+        connector,
+        status=status,
+        source=source,
+        error_code=error_code,
+        latency_ms=latency_ms,
+        threshold=threshold,
+        cooldown_seconds=cooldown_seconds,
+    )
+    _dispatch_alert_nonblocking_if_async(alert_payload)
+    return snapshot
+
+
+async def record_connector_status_async(
+    connector: str,
+    *,
+    status: str,
+    source: str,
+    error_code: str | None = None,
+    latency_ms: float | None = None,
+    threshold: int = DEFAULT_FAILURE_THRESHOLD,
+    cooldown_seconds: float = DEFAULT_ALERT_COOLDOWN_SECONDS,
+) -> dict[str, Any]:
+    """Variante assíncrona que despacha alertas em thread executor sem bloquear o loop."""
+    snapshot, alert_payload = _prepare_connector_status(
+        connector,
+        status=status,
+        source=source,
+        error_code=error_code,
+        latency_ms=latency_ms,
+        threshold=threshold,
+        cooldown_seconds=cooldown_seconds,
+    )
+    await _dispatch_alert_async(alert_payload)
     return snapshot
 
 

@@ -9,7 +9,7 @@ from typing import Any, Dict, Optional
 
 import httpx
 
-from ..services.worker_telemetry import record_connector_status
+from ..services.worker_telemetry import record_connector_status_async
 
 logger = logging.getLogger("PostHogClient")
 
@@ -64,7 +64,7 @@ class PostHogClient:
                 if resp.status_code == 200:
                     data = resp.json()
                     proj_name = data.get("name", "KÔMA Production")
-                    record_connector_status(
+                    await record_connector_status_async(
                         "posthog",
                         status="connected",
                         source="posthog_api",
@@ -83,7 +83,7 @@ class PostHogClient:
                         self.project_id,
                         resp.status_code,
                     )
-                    record_connector_status(
+                    await record_connector_status_async(
                         "posthog",
                         status="degraded",
                         source="posthog_api",
@@ -104,7 +104,7 @@ class PostHogClient:
                     self.project_id,
                     type(exc).__name__,
                 )
-                record_connector_status(
+                await record_connector_status_async(
                     "posthog",
                     status="unavailable",
                     source="posthog_api",
@@ -121,7 +121,7 @@ class PostHogClient:
 
         # Deep links remain useful without enabling private project verification.
         # A host response (including HTTP 400) cannot prove project health or ingestion.
-        record_connector_status(
+        await record_connector_status_async(
             "posthog",
             status="unverified",
             source="posthog_api",

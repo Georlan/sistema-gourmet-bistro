@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import uuid
 
@@ -16,7 +17,7 @@ from ..crypt import decrypt_field, encrypt_field
 from ..database import SessionLocal
 from ..signup_models import RestaurantSignup, SignupNotification
 from .email_delivery import send_email, provider_email_id, record_acceptance
-from .worker_telemetry import record_connector_status, record_worker_cycle
+from .worker_telemetry import record_connector_status, record_worker_cycle_async
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,25 @@ _WORKER_ACTIVE_POLL_SECONDS = 2.0
 _CONTRACT_REMINDER_INTERVAL_SECONDS = 1800.0
 _CONTRACT_REMINDER_ID_RE = re.compile(r"^contract-offer-(\d+):contract-reminder-")
 _monotonic = time.monotonic
+_DISPATCH_SUMMARY_LOCK = threading.Lock()
+_LAST_DISPATCH_SUMMARY: dict[str, object] = {"handled_errors": 0, "error_codes": []}
+
+
+def _record_dispatch_summary(handled_errors: int, error_codes: list[str]) -> None:
+    with _DISPATCH_SUMMARY_LOCK:
+        _LAST_DISPATCH_SUMMARY["handled_errors"] = int(handled_errors)
+        _LAST_DISPATCH_SUMMARY["error_codes"] = list(error_codes[:5])
+
+
+def consume_last_signup_dispatch_summary() -> dict[str, object]:
+    with _DISPATCH_SUMMARY_LOCK:
+        summary = {
+            "handled_errors": int(_LAST_DISPATCH_SUMMARY.get("handled_errors") or 0),
+            "error_codes": list(_LAST_DISPATCH_SUMMARY.get("error_codes") or []),
+        }
+        _LAST_DISPATCH_SUMMARY["handled_errors"] = 0
+        _LAST_DISPATCH_SUMMARY["error_codes"] = []
+        return summary
 
 
 def _signal_worker_wakeup() -> None:
@@ -717,6 +737,8 @@ def dispatch_batch():
         else:
             db.rollback()
 
+    handled_errors = 0
+    error_codes: list[str] = []
     for row in rows:
         error = None
         email_id = None
@@ -729,6 +751,9 @@ def dispatch_batch():
             except Exception as exc:
                 error = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
                 error = error[:100]
+                handled_errors += 1
+                if error not in error_codes and len(error_codes) < 5:
+                    error_codes.append(error)
             state = (
                 "sent"
                 if error is None
@@ -764,6 +789,7 @@ def dispatch_batch():
                     }
                 )
             db.commit()
+    _record_dispatch_summary(handled_errors, error_codes)
     return len(rows)
 
 
@@ -794,15 +820,20 @@ async def run_worker():
                     logger.exception("Contract offer reminders cycle failed")
             processed = 0
             cycle_started = _monotonic()
+            consume_last_signup_dispatch_summary()
             try:
                 processed = int(await asyncio.to_thread(dispatch_batch) or 0)
-                record_worker_cycle(
+                summary = consume_last_signup_dispatch_summary()
+                handled_errors = int(summary.get("handled_errors") or 0)
+                codes = summary.get("error_codes") or []
+                await record_worker_cycle_async(
                     "signup_notifications",
-                    ok=True,
+                    ok=handled_errors == 0,
                     duration_ms=(_monotonic() - cycle_started) * 1000.0,
+                    error_code=str(codes[0]) if handled_errors > 0 and codes else None,
                 )
             except Exception as exc:
-                record_worker_cycle(
+                await record_worker_cycle_async(
                     "signup_notifications",
                     ok=False,
                     duration_ms=(_monotonic() - cycle_started) * 1000.0,

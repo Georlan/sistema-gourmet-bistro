@@ -4,6 +4,7 @@ import asyncio
 import datetime
 import logging
 import os
+import threading
 import time
 from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 from ...database import SessionLocal, tenant_session_scope
 from ...models import OnlinePaymentIntent, RestaurantPaymentAccount
 from ...websocket_manager import manager
-from ..worker_telemetry import record_worker_cycle
+from ..worker_telemetry import record_worker_cycle_async
 from .pagbank.provider import PagBankError
 from .service import (
     UNRESOLVED_ONLINE_PAYMENT_STATUSES,
@@ -42,6 +43,26 @@ def discover_active_tenant_ids(db: Session) -> list[int]:
 # Process-local pagination cursor. Cross-instance financial deduplication remains
 # authoritative in claim_poll_reconciliation's atomic database update.
 _last_scanned_tenant_id = 0
+_SWEEP_SUMMARY_LOCK = threading.Lock()
+_LAST_SWEEP_SUMMARY: dict[str, object] = {"handled_errors": 0, "error_codes": []}
+
+
+def _record_sweep_summary(handled_errors: int, error_codes: list[str]) -> None:
+    with _SWEEP_SUMMARY_LOCK:
+        _LAST_SWEEP_SUMMARY["handled_errors"] = int(handled_errors)
+        _LAST_SWEEP_SUMMARY["error_codes"] = list(error_codes[:5])
+
+
+def consume_last_reconciliation_summary() -> dict[str, object]:
+    """Lê e zera o resumo limitado de falhas tratadas na última varredura."""
+    with _SWEEP_SUMMARY_LOCK:
+        summary = {
+            "handled_errors": int(_LAST_SWEEP_SUMMARY.get("handled_errors") or 0),
+            "error_codes": list(_LAST_SWEEP_SUMMARY.get("error_codes") or []),
+        }
+        _LAST_SWEEP_SUMMARY["handled_errors"] = 0
+        _LAST_SWEEP_SUMMARY["error_codes"] = []
+        return summary
 
 
 def _allowed_reconciliation_tenants() -> set[int]:
@@ -75,11 +96,20 @@ def reconcile_pending_intents(
     now = datetime.datetime.now(datetime.timezone.utc)
     cutoff_created = now - datetime.timedelta(hours=72)
     total_reconciled = 0
+    handled_errors = 0
+    error_codes: list[str] = []
+
+    def _note_handled_error(code: str) -> None:
+        nonlocal handled_errors
+        handled_errors += 1
+        if code and code not in error_codes and len(error_codes) < 5:
+            error_codes.append(code)
 
     with SessionLocal() as scan_db:
         available_ids = discover_active_tenant_ids(scan_db)
     tenant_ids = sorted({rid for rid in available_ids if connected_onboarding or rid in allowed_tenants})
     if not tenant_ids:
+        _record_sweep_summary(0, [])
         return 0
 
     # Round-robin avoids starving later restaurants when the number of
@@ -176,6 +206,7 @@ def reconcile_pending_intents(
                                 isinstance(exc, (OnlinePaymentValidationError, OnlinePaymentOriginalShiftError))
                                 or isinstance(exc, PagBankError) and exc.reason == "paid_amount_mismatch"
                             ):
+                                _note_handled_error("pagbank_divergence")
                                 # A parallel webhook can settle after the failed query. Only
                                 # mark a still-open intent and alert once per divergence.
                                 marked = db.query(OnlinePaymentIntent).filter(
@@ -198,16 +229,19 @@ def reconcile_pending_intents(
                                         intent_id, rid, type(exc).__name__,
                                     )
                             else:
+                                _note_handled_error(type(exc).__name__)
                                 logger.warning(
                                     "Autonomous reconciliation failed intent=%s tenant=%s provider=%s type=%s",
                                     intent_id, rid, provider_name, type(exc).__name__,
                                 )
         except Exception as exc:
+            _note_handled_error(type(exc).__name__)
             logger.warning(
                 "Autonomous reconciliation tenant scan failed tenant=%s type=%s",
                 rid, type(exc).__name__,
             )
 
+    _record_sweep_summary(handled_errors, error_codes)
     return total_reconciled
 
 async def run_worker(poll_interval_seconds: float = 20.0) -> None:
@@ -222,12 +256,17 @@ async def run_worker(poll_interval_seconds: float = 20.0) -> None:
     while True:
         reconciled = 0
         cycle_started = time.monotonic()
+        consume_last_reconciliation_summary()
         try:
             reconciled = int(await asyncio.to_thread(reconcile_pending_intents) or 0)
-            record_worker_cycle(
+            summary = consume_last_reconciliation_summary()
+            handled_errors = int(summary.get("handled_errors") or 0)
+            codes = summary.get("error_codes") or []
+            await record_worker_cycle_async(
                 "online_payment_reconciliation",
-                ok=True,
+                ok=handled_errors == 0,
                 duration_ms=(time.monotonic() - cycle_started) * 1000.0,
+                error_code=str(codes[0]) if handled_errors > 0 and codes else None,
             )
             if reconciled > 0:
                 current_interval = base_interval
@@ -237,7 +276,7 @@ async def run_worker(poll_interval_seconds: float = 20.0) -> None:
         except asyncio.CancelledError:
             break
         except Exception as exc:
-            record_worker_cycle(
+            await record_worker_cycle_async(
                 "online_payment_reconciliation",
                 ok=False,
                 duration_ms=(time.monotonic() - cycle_started) * 1000.0,
