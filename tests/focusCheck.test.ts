@@ -41,3 +41,32 @@ test('selectE2eSpecs caps multi-domain specs at 4 while preserving directly modi
   assert.equal(specs[0], 'e2e/custom-regression.spec.ts');
   assert.equal(specs.length, 4);
 });
+
+test('catalog changes select the existing menu and checkout checks even without a changed spec', () => {
+  const selected = classifyChangedFiles(['backend/app/routes/products.py'], alwaysExists);
+  assert.ok(selected.backendTests.includes('backend/tests/test_multi_menu.py'));
+  assert.ok(selected.backendTests.includes('backend/tests/test_catalog_display_order.py'));
+  assert.deepEqual(selected.e2eSpecs, [
+    'e2e/catalog-menu-publication.spec.ts',
+    'e2e/catalog-share-product.spec.ts',
+    'e2e/catalog-direct-promo-removal.spec.ts',
+  ]);
+});
+
+test('cashier catalog uses the same browser checks without requiring specs that have not landed', () => {
+  const selected = classifyChangedFiles(
+    ['src/components/caixa/catalog/CashierCatalog.tsx', 'src/catalog/catalog.ts'],
+    (name: string) => name !== 'e2e/catalog-share-product.spec.ts',
+  );
+  assert.deepEqual(selected.e2eSpecs, [
+    'e2e/catalog-menu-publication.spec.ts',
+    'e2e/catalog-direct-promo-removal.spec.ts',
+  ]);
+  assert.deepEqual(selected.backendTests, []);
+});
+
+test('menu membership helper changes exercise public menu and checkout regressions', () => {
+  const selected = classifyChangedFiles(['backend/app/catalog_menu_membership.py'], alwaysExists);
+  assert.ok(selected.backendTests.includes('backend/tests/test_multi_menu.py'));
+  assert.ok(selected.e2eSpecs.includes('e2e/catalog-menu-publication.spec.ts'));
+});
