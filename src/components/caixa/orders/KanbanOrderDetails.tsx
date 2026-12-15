@@ -581,7 +581,7 @@ function KanbanDetailFrame({ close, children }: { close: () => void; children: R
     };
   }, []);
   return <div onClick={event => { if (event.target === event.currentTarget) close(); }}
-    className="fixed inset-0 bg-black/85 backdrop-blur-xs z-[80] flex items-center justify-center p-4 cursor-pointer">
+    className="fixed inset-0 bg-black/80 z-[80] flex items-center justify-center p-4 cursor-pointer">
     <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="kanban-detail-title"
       className="orders-detail-modal w-[min(96vw,82rem)] max-w-[82rem] max-h-[calc(100dvh-2rem)] overflow-hidden rounded-3xl flex flex-col text-left relative animate-scale-in"
       onKeyDown={event => {

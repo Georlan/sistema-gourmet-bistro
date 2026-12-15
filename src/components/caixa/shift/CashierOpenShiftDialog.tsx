@@ -6,7 +6,7 @@ import type { useCashShift } from './useCashShift';
 
 type BoundaryProps = Pick<
   ReturnType<typeof useCashShift>,
-  'showAbrirModal' | 'setShowAbrirModal' | 'handleAbrirCaixa' | 'saldoInicial' | 'setSaldoInicial'
+  'showAbrirModal' | 'setShowAbrirModal' | 'handleAbrirCaixa' | 'saldoInicial' | 'setSaldoInicial' | 'isOpeningShift'
 > & { errorMsg: string };
 
 /** Open-shift view controlled by the persistent cash-shift owner. */
@@ -16,6 +16,7 @@ export function CashierOpenShiftDialog({
   handleAbrirCaixa,
   saldoInicial,
   setSaldoInicial,
+  isOpeningShift,
   errorMsg,
 }: BoundaryProps) {
   return (
@@ -23,9 +24,9 @@ export function CashierOpenShiftDialog({
       {showAbrirModal && (
         <div
           onClick={(e) => {
-            if (e.target === e.currentTarget) setShowAbrirModal(false);
+            if (e.target === e.currentTarget && !isOpeningShift) setShowAbrirModal(false);
           }}
-          className={"fixed inset-0 bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-4 cursor-pointer"}
+          className={"fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 cursor-pointer"}
         >
           <form
             role="dialog" aria-modal="true" aria-label="Abrir caixa"
@@ -79,16 +80,18 @@ export function CashierOpenShiftDialog({
             <div className={"flex gap-2.5"}>
               <button
                 type="button"
+                disabled={isOpeningShift}
                 onClick={() => setShowAbrirModal(false)}
-                className={"flex-1 py-2.5 bg-koma-card hover:bg-koma-raised border border-koma-border text-koma-foreground rounded-xl transition-all cursor-pointer font-bold"}
+                className={"flex-1 min-h-11 py-2.5 bg-koma-card hover:bg-koma-raised border border-koma-border text-koma-foreground rounded-xl transition-all cursor-pointer font-bold disabled:opacity-50"}
               >
                 Cancelar
               </button>
               <button
                 type="submit"
-                className={"flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition-all cursor-pointer font-bold shadow-md"}
+                disabled={isOpeningShift}
+                className={"flex-1 min-h-11 py-2.5 bg-[var(--koma-action-bg)] hover:bg-[var(--koma-action-hover)] text-[var(--koma-action-text)] rounded-xl transition-all cursor-pointer font-bold shadow-md disabled:opacity-60 disabled:cursor-wait"}
               >
-                Confirmar Abertura
+                {isOpeningShift ? 'Abrindo…' : 'Confirmar Abertura'}
               </button>
             </div>
           </form>

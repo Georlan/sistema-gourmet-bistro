@@ -14,6 +14,7 @@ export interface CaixaSalonTabProps {
   readonly search?: string;
   readonly onSearchChange?: (query: string) => void;
   readonly fetchError?: string | null;
+  readonly onRetry?: () => void | Promise<unknown>;
   readonly actions: SalonActions;
 }
 
@@ -27,7 +28,7 @@ const filters: { id: SalonStatusFilter; label: string; description: string }[] =
 /** Filtros e busca primeiro; a própria mesa é a área de toque para a ação. */
 export function CaixaSalonTab({
   cards, visibleCards, counts, filter, onFilterChange,
-  search = '', onSearchChange = () => {}, fetchError, actions,
+  search = '', onSearchChange = () => {}, fetchError, onRetry, actions,
 }: CaixaSalonTabProps) {
   const reset = () => {
     onFilterChange('all');
@@ -77,12 +78,20 @@ export function CaixaSalonTab({
         {visibleCards.length} {visibleCards.length === 1 ? 'mesa encontrada' : 'mesas encontradas'}
       </p>
 
+      {fetchError && cards.length > 0 && (
+        <div role="alert" className="orders-digital-sync">
+          <p>Mesas podem estar desatualizadas ({fetchError}). Os últimos dados continuam visíveis.</p>
+          {onRetry && <button type="button" onClick={() => void onRetry()}>Tentar novamente</button>}
+        </div>
+      )}
+
       <div className="koma-salon__results">
         {fetchError && cards.length === 0 ? (
           <div className="koma-salon__empty">
             <AlertTriangle size={24} aria-hidden="true" />
             <strong>Não foi possível carregar as mesas</strong>
             <p>{fetchError}</p>
+            {onRetry && <button type="button" className="koma-salon__clear" onClick={() => void onRetry()}>Tentar novamente</button>}
           </div>
         ) : cards.length === 0 ? (
           <div className="koma-salon__empty">

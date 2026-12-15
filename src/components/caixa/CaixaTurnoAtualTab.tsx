@@ -30,6 +30,8 @@ interface CaixaTurnoAtualTabProps {
   onOpenNovoTurnoModal?: () => void;
   onNavigateToPaymentIntegrations?: () => void;
   onRefundSuccess?: () => Promise<void> | void;
+  hasError?: boolean;
+  onRetry?: () => void | Promise<unknown>;
 }
 
 const currencyFormatter = new Intl.NumberFormat('pt-BR', {
@@ -138,10 +140,34 @@ export const CaixaTurnoAtualTab: React.FC<CaixaTurnoAtualTabProps> = ({
   onOpenNovoTurnoModal,
   onNavigateToPaymentIntegrations,
   onRefundSuccess,
+  hasError = false,
+  onRetry,
 }) => {
   const [refundPaymentId, setRefundPaymentId] = useState<string | null>(null);
 
-  if (!turnoResumo) return <CaixaSummarySkeleton />;
+  if (!turnoResumo) {
+    if (hasError && !isLoading) {
+      return (
+        <section role="alert" className="rounded-[18px] border border-koma-danger-border bg-koma-panel px-5 py-10 text-center animate-fade-in">
+          <AlertCircle size={24} className="mx-auto text-koma-danger-text" aria-hidden="true" />
+          <h2 className="mt-3 text-sm font-bold text-koma-foreground">Não foi possível carregar o resumo do turno</h2>
+          <p className="mx-auto mt-1 max-w-md text-sm leading-relaxed text-koma-muted">
+            Confira a conexão e tente sincronizar novamente antes de registrar movimentações ou fechar o caixa.
+          </p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={() => void onRetry()}
+              className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-5 py-2.5 text-sm font-bold text-koma-foreground hover:bg-koma-card cursor-pointer"
+            >
+              Tentar novamente
+            </button>
+          )}
+        </section>
+      );
+    }
+    return <CaixaSummarySkeleton />;
+  }
 
   const isTurnoAberto = turnoResumo.status === 'aberto';
   const isTurnoEsquecido = isTurnoAberto && (
