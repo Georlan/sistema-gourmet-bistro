@@ -10,6 +10,7 @@ import { DirectPixCustomerConfirm } from "./DirectPixCustomerConfirm";
 import React from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
+  AlertCircle,
   Bike,
   Check,
   CheckCircle2,
@@ -120,6 +121,8 @@ export default function CardapioOrdersDrawer({
   const [pixModalOrder, setPixModalOrder] = React.useState<StoredOrder | null>(null);
   const [receiptByOrder, setReceiptByOrder] = React.useState<Record<string, string | null>>({});
   const [unreadByOrder, setUnreadByOrder] = React.useState<Record<string, number>>({});
+  const [refreshError, setRefreshError] = React.useState(false);
+  const refreshSeqRef = React.useRef(0);
   const [requestedPushOrder, setRequestedPushOrder] = React.useState<RequestedPushOrder | null>(
     () => requestedPushOrderFromHash(),
   );
@@ -154,6 +157,7 @@ export default function CardapioOrdersDrawer({
   );
 
   const refreshUnreadCounts = React.useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
     const currentOrders = activeChatOrdersRef.current;
     const targets = currentOrders
       .map((order) => ({ order, token: resolveTrackingToken(order) }))
@@ -161,9 +165,11 @@ export default function CardapioOrdersDrawer({
 
     if (targets.length === 0) {
       setUnreadByOrder({});
+      setRefreshError(false);
       return;
     }
 
+    let hadTransientError = false;
     const results = await Promise.all(
       targets.map(async ({ order, token }) => {
         try {
@@ -171,10 +177,13 @@ export default function CardapioOrdersDrawer({
             `${API_BASE_URL}/api/cardapio/pedidos/acompanhar/${encodeURIComponent(token)}/summary`,
             { cache: "no-store" },
           );
+          if (seq !== refreshSeqRef.current) return null;
           if (!response.ok) {
             if ([401, 403, 404].includes(response.status)) {
               setReceiptByOrder(current => ({ ...current, [order.id]: null }));
               onRealtimeStatus?.(order.id, order.status || 'pendente', null, order.tipo, order.state, null);
+            } else {
+              hadTransientError = true;
             }
             return null;
           }
@@ -186,6 +195,7 @@ export default function CardapioOrdersDrawer({
             closed_at?: string | null;
             conversa?: { unread_count?: number };
           };
+          if (seq !== refreshSeqRef.current) return null;
           setReceiptByOrder(current => ({ ...current, [order.id]: payload.delivery_receipt_code || null }));
           if (payload.status) {
             onRealtimeStatus?.(
@@ -199,11 +209,14 @@ export default function CardapioOrdersDrawer({
           }
           return [order.id, Math.max(0, Number(payload?.conversa?.unread_count || 0))] as const;
         } catch {
+          hadTransientError = true;
           return null;
         }
       }),
     );
 
+    if (seq !== refreshSeqRef.current) return;
+    setRefreshError(hadTransientError);
     setUnreadByOrder((current) => {
       const next = { ...current };
       results.forEach((result) => {
@@ -665,6 +678,32 @@ export default function CardapioOrdersDrawer({
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-4 pt-4 pb-[calc(90px+env(safe-area-inset-bottom,0px))] sm:px-5 sm:pt-5 md:pb-5 no-scrollbar">
+          {refreshError && orders.length > 0 && (
+            <div
+              role="status"
+              className="flex items-center justify-between gap-2 rounded-2xl border px-3.5 py-2.5 text-xs"
+              style={{
+                backgroundColor: "var(--km-alert-soft)",
+                borderColor: "var(--km-alert-border)",
+                color: "var(--km-alert-text)",
+              }}
+            >
+              <span className="flex items-center gap-2 font-semibold">
+                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                Não foi possível atualizar agora.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onRefresh();
+                  void refreshUnreadCounts();
+                }}
+                className="shrink-0 font-bold underline underline-offset-2 cursor-pointer"
+              >
+                Tentar novamente
+              </button>
+            </div>
+          )}
           {orders.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 sm:py-12 text-center">
               <KomaOrderStatusAsset className="h-20 w-20" />

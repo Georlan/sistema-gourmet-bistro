@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 from fastapi import HTTPException, Request, status
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -42,6 +43,46 @@ def consume_rate_limit(
     """Consome uma cota e persiste somente o fingerprint da chave."""
     now = datetime.datetime.now(datetime.timezone.utc)
     key_hash = hash_public_rate_key(restaurante_id, scope, raw_key)
+    bind = db.get_bind() if hasattr(db, "get_bind") else None
+    if getattr(getattr(bind, "dialect", None), "name", "") == "postgresql":
+        cutoff = now - datetime.timedelta(seconds=window_seconds)
+        row = db.execute(
+            text(
+                """
+                INSERT INTO public_rate_limits (
+                    restaurante_id, scope, key_hash, janela_iniciada_em, requisicoes
+                ) VALUES (:rid, :scope, :key_hash, :now, 1)
+                ON CONFLICT ON CONSTRAINT uq_public_rate_limits_tenant_scope_key
+                DO UPDATE SET
+                    requisicoes = CASE
+                        WHEN public_rate_limits.janela_iniciada_em <= :cutoff THEN 1
+                        ELSE public_rate_limits.requisicoes + 1
+                    END,
+                    janela_iniciada_em = CASE
+                        WHEN public_rate_limits.janela_iniciada_em <= :cutoff THEN :now
+                        ELSE public_rate_limits.janela_iniciada_em
+                    END
+                WHERE public_rate_limits.janela_iniciada_em <= :cutoff
+                   OR public_rate_limits.requisicoes < :max_requests
+                RETURNING requisicoes
+                """
+            ),
+            {
+                "rid": restaurante_id,
+                "scope": scope,
+                "key_hash": key_hash,
+                "now": now,
+                "cutoff": cutoff,
+                "max_requests": max_requests,
+            },
+        ).first()
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=detail or "Limite de pedidos excedido temporariamente. Tente novamente mais tarde.",
+            )
+        return
+
     rate = (
         db.query(PublicRateLimit)
         .filter(

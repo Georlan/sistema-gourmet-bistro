@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 import {
@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Trash2,
   UserPlus,
+  UserX,
   Users,
   X,
 } from 'lucide-react';
@@ -61,6 +62,7 @@ export function EquipePessoasTab({ users, onCreate, onResendInvite, onUpdateAcce
   const [email, setEmail] = useState('');
   const [inviteEmails, setInviteEmails] = useState<Record<string, string>>({});
   const [cargo, setCargo] = useState<(typeof INVITABLE_ROLES)[number]>('garcom');
+  const inviteTriggerRef = useRef<HTMLButtonElement>(null);
 
   const activeCount = users.filter((user) => memberStatus(user) === 'ativo').length;
   const pendingCount = users.filter((user) => memberStatus(user) === 'pendente').length;
@@ -89,6 +91,7 @@ export function EquipePessoasTab({ users, onCreate, onResendInvite, onUpdateAcce
     if (submitting) return;
     setInviteOpen(false);
     setFormError('');
+    requestAnimationFrame(() => inviteTriggerRef.current?.focus());
   };
 
   useEffect(() => {
@@ -219,7 +222,7 @@ export function EquipePessoasTab({ users, onCreate, onResendInvite, onUpdateAcce
               </button>
             ))}
           </div>
-          <button type="button" onClick={() => setInviteOpen(true)} className="koma-btn-success inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold">
+          <button ref={inviteTriggerRef} type="button" onClick={() => setInviteOpen(true)} className="koma-btn-success inline-flex min-h-11 items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold">
             <UserPlus size={15} /> Convidar pessoa
           </button>
         </div>
@@ -287,9 +290,9 @@ export function EquipePessoasTab({ users, onCreate, onResendInvite, onUpdateAcce
                         )}
                         <p className="mt-0.5 text-[9px] text-koma-muted">{roleMeta.description}</p>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         {status === 'pendente' && (
-                          <button type="button" disabled={Boolean(busyUserAction) || !(inviteEmails[user.id] ?? user.email ?? '').trim()} onClick={() => void handleResend(user)} className="koma-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-[10px] font-bold disabled:cursor-not-allowed disabled:opacity-60">
+                          <button type="button" disabled={Boolean(busyUserAction) || !(inviteEmails[user.id] ?? user.email ?? '').trim()} onClick={() => void handleResend(user)} className="koma-btn-secondary inline-flex min-h-11 items-center gap-1.5 px-3 py-2 text-[10px] font-bold disabled:cursor-not-allowed disabled:opacity-60">
                             <Send size={13} /> {busyUserAction === `invite-${user.id}` ? 'Enviando...' : 'Reenviar convite'}
                           </button>
                         )}
@@ -298,10 +301,10 @@ export function EquipePessoasTab({ users, onCreate, onResendInvite, onUpdateAcce
                             type="button"
                             disabled={Boolean(busyUserAction)}
                             onClick={() => void handleRemove(user.id)}
-                            className="inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-[10px] font-bold text-rose-700 transition-colors hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-60 dark:text-rose-300"
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2.5 py-2 text-[10px] font-bold text-amber-800 transition-colors hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-60 dark:text-amber-300"
                             aria-label={`Desativar ${user.nome}`}
                           >
-                            <Trash2 size={13} /> <span className="hidden sm:inline">Desativar</span>
+                            <UserX size={13} aria-hidden="true" /> <span>Desativar</span>
                           </button>
                         )}
                         {!isAdmin && (
@@ -309,10 +312,10 @@ export function EquipePessoasTab({ users, onCreate, onResendInvite, onUpdateAcce
                             type="button"
                             disabled={Boolean(busyUserAction)}
                             onClick={() => void handleRemove(user.id, true)}
-                            className="inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-[10px] font-bold text-rose-700 hover:bg-rose-500/10 disabled:opacity-60 dark:text-rose-300"
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2.5 py-2 text-[10px] font-bold text-rose-700 hover:bg-rose-500/10 disabled:opacity-60 dark:text-rose-300"
                             aria-label={`Remover ${user.nome} da equipe`}
                           >
-                            <Trash2 size={13} /> Remover da equipe
+                            <Trash2 size={13} aria-hidden="true" /> Remover da equipe
                           </button>
                         )}
                       </div>
@@ -334,7 +337,7 @@ export function EquipePessoasTab({ users, onCreate, onResendInvite, onUpdateAcce
       )}
 
       {inviteOpen && createPortal(
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) closeInvite(); }}>
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-koma-overlay p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) closeInvite(); }}>
           <div role="dialog" aria-modal="true" aria-labelledby="invite-team-title" className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-3xl border border-koma-border bg-koma-dialog p-5 text-left shadow-2xl sm:p-6">
             <div className="flex items-start justify-between gap-3 border-b border-koma-border pb-4">
               <div>

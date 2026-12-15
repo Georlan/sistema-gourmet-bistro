@@ -509,7 +509,14 @@ export function useCashierPdv({
 
   const handlePdvSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!navigator.onLine || pdvRecovery === 'edited') return;
+    if (!navigator.onLine) {
+      showToast('Sem conexão com a internet. Reconecte antes de lançar o pedido.', 'error');
+      return;
+    }
+    if (pdvRecovery === 'edited') {
+      showToast('O pedido mudou. Confirme em "Já conferi em Pedidos" antes de lançar.', 'info');
+      return;
+    }
     if (isPdvSubmittingRef.current) return; // Sync ref guard (faster than isLoading state check)
     if (pdvCart.length === 0) {
       showToast('Seu carrinho de vendas está vazio.', 'info');

@@ -49,7 +49,7 @@ export function FulfillmentConversionDialog({ target, isSubmitting, onClose, onP
   if (!target) return null;
   const busy = isSubmitting || calculating;
   const payload = { fulfillment, telefone: phone || undefined, address_snapshot: fulfillment === 'delivery' ? deliveryAddressDraftToSnapshot(address) : undefined };
-  return <div onClick={event => { if (event.target === event.currentTarget && !busy) onClose(); }} className="fixed inset-0 z-[92] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
+  return <div onClick={event => { if (event.target === event.currentTarget && !busy) onClose(); }} className="fixed inset-0 z-[92] flex items-center justify-center bg-black/75 p-4">
     <section ref={dialog} onKeyDown={event => { trapOverlayTab(event); if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); if (!busy) onClose(); } }} role="dialog" aria-modal="true" aria-labelledby="fulfillment-conversion-title"
       className="fulfillment-dialog max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-koma-border bg-koma-card p-5 shadow-2xl">
       <header className="fulfillment-dialog__header"><CashierDetailActionArt kind="change" /><div><h2 id="fulfillment-conversion-title">Alterar tipo do pedido</h2><p>{target.orderLabel}</p></div></header>

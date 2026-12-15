@@ -40,9 +40,9 @@ export function MesaPrintDialogs({
               setShowPrintPreview(false);
             }
           }}
-          className="fixed inset-0 bg-black/85 flex items-center justify-center p-4 z-50 animate-fade-in cursor-pointer"
+          className="fixed inset-0 bg-black/85 flex items-center justify-center p-4 z-50 cursor-pointer"
         >
-          <div className="bg-koma-panel border border-koma-border rounded-3xl shadow-2xl max-w-sm w-full p-6 space-y-4 max-h-[85vh] flex flex-col justify-between">
+          <div className="bg-koma-panel border border-koma-border rounded-3xl shadow-2xl max-w-sm w-full p-6 space-y-4 max-h-[85vh] flex flex-col justify-between cursor-default">
 
             {/* Invoice Header */}
             <div className="space-y-2 pb-3 border-b border-koma-border">
@@ -50,10 +50,12 @@ export function MesaPrintDialogs({
                 <span className="text-[10px] font-bold text-koma-subtle uppercase tracking-wider">Reimpressão da Mesa</span>
                 <button
                   id="close-print-preview-btn"
+                  type="button"
+                  aria-label="Fechar prévia de impressão"
                   onClick={() => setShowPrintPreview(false)}
-                  className="p-1 hover:bg-koma-raised border border-transparent hover:border-koma-border rounded-full transition-colors text-koma-subtle hover:text-koma-foreground cursor-pointer"
+                  className="min-h-11 min-w-11 flex items-center justify-center hover:bg-koma-raised border border-transparent hover:border-koma-border rounded-full transition-colors text-koma-subtle hover:text-koma-foreground cursor-pointer"
                 >
-                  <X size={14} />
+                  <X size={16} />
                 </button>
               </div>
             </div>
@@ -231,19 +233,22 @@ export function MesaPrintDialogs({
               setSelectedOrderToPrint(null);
             }
           }}
-          className="fixed inset-0 bg-black/85 flex items-center justify-center p-4 z-50 animate-fade-in cursor-pointer"
+          className="fixed inset-0 bg-black/85 flex items-center justify-center p-4 z-50 cursor-pointer"
         >
-          <div className="bg-koma-panel border border-koma-border rounded-3xl shadow-2xl max-w-sm w-full p-6 space-y-4 max-h-[85vh] flex flex-col justify-between">
+          <div className="bg-koma-panel border border-koma-border rounded-3xl shadow-2xl max-w-sm w-full p-6 space-y-4 max-h-[85vh] flex flex-col justify-between cursor-default">
 
             {/* Invoice Header */}
             <div className="space-y-2 pb-3 border-b border-koma-border">
               <div className="flex justify-between items-center font-sans">
                 <span className="text-[10px] font-bold text-koma-subtle uppercase tracking-wider">Reimpressão de Lote (Cozinha)</span>
                 <button
+                  id="close-kitchen-reprint-btn"
+                  type="button"
+                  aria-label="Fechar reimpressão da cozinha"
                   onClick={() => setSelectedOrderToPrint(null)}
-                  className="p-1 hover:bg-koma-raised border border-transparent hover:border-koma-border rounded-full transition-colors text-koma-subtle hover:text-koma-foreground cursor-pointer"
+                  className="min-h-11 min-w-11 flex items-center justify-center hover:bg-koma-raised border border-transparent hover:border-koma-border rounded-full transition-colors text-koma-subtle hover:text-koma-foreground cursor-pointer"
                 >
-                  <X size={14} />
+                  <X size={16} />
                 </button>
               </div>
             </div>
@@ -252,7 +257,7 @@ export function MesaPrintDialogs({
             <div className="flex-1 overflow-y-auto bg-koma-page border border-koma-border rounded-2xl p-5 font-mono text-[11px] text-koma-muted space-y-4 shadow-inner max-h-[50vh] scrollbar-thin">
               <div className="text-center space-y-1 border-b border-dashed border-koma-border pb-3">
                 <p className="font-serif font-bold text-base text-koma-foreground tracking-tight">{restaurantName.toUpperCase()}</p>
-                <p className="text-[9px] text-rose-400 leading-normal font-sans font-bold">REIMPRESSÃO • VIA COZINHA</p>
+                <p className="text-[9px] text-rose-700 dark:text-rose-400 leading-normal font-sans font-bold">REIMPRESSÃO • VIA COZINHA</p>
               </div>
 
               <div className="space-y-1 border-b border-dashed border-koma-border pb-3">

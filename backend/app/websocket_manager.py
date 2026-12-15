@@ -108,6 +108,18 @@ class ConnectionManager:
         envelope["origin"] = None
         self.bus.queue_committed(db, envelope)
 
+    def queue_committed_super_admin_sync(self, db, scope: str = "all", *, reason: str | None = None) -> None:
+        """Queue a Super Admin sync broadcast inside the caller's DB transaction."""
+        message: dict[str, str] = {"type": "central_sync", "scope": scope}
+        if reason:
+            message["reason"] = reason
+        envelope = self._envelope("super_admin_broadcast", 0, message=message)
+        envelope["origin"] = None
+        if not self.bus:
+            db.info.setdefault("operational_realtime_after_commit", []).append(envelope)
+            return
+        self.bus.queue_committed(db, envelope)
+
     async def connect(
         self,
         websocket: WebSocket,

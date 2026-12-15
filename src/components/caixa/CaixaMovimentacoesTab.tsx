@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import clsx from 'clsx';
 import {
+  AlertCircle,
   ArrowDownRight,
   ArrowUpRight,
   CalendarDays,
@@ -21,6 +22,8 @@ interface CaixaMovimentacoesTabProps {
   movimentacoes: CaixaMovimentacao[];
   turnoResumo?: CaixaTurnoResumo | null;
   isLoading: boolean;
+  hasError?: boolean;
+  onRetry?: () => void | Promise<unknown>;
 }
 
 const currencyFormatter = new Intl.NumberFormat('pt-BR', {
@@ -40,6 +43,8 @@ export const CaixaMovimentacoesTab: React.FC<CaixaMovimentacoesTabProps> = ({
   movimentacoes,
   turnoResumo,
   isLoading,
+  hasError = false,
+  onRetry,
 }) => {
   const [filterTipo, setFilterTipo] = useState('todos');
   const [filterDataInicio, setFilterDataInicio] = useState('');
@@ -175,7 +180,28 @@ export const CaixaMovimentacoesTab: React.FC<CaixaMovimentacoesTabProps> = ({
             <div><h3 className="text-sm font-bold text-koma-foreground">Resultados</h3><p className="mt-0.5 text-xs text-koma-muted">Do mais recente ao mais antigo</p></div>
             <span className="rounded-full border border-koma-border bg-koma-card px-2.5 py-1 text-xs font-bold text-koma-muted">{filteredMovs.length} {filteredMovs.length === 1 ? 'movimentação' : 'movimentações'}</span>
           </header>
-          {filteredMovs.length === 0 ? (
+          {hasError && movimentacoes.length > 0 && (
+            <div role="alert" className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-koma-danger-border bg-koma-danger-bg px-3 py-2 text-xs text-koma-danger-text sm:mx-5">
+              <span>Não foi possível atualizar as movimentações. Exibindo a última leitura.</span>
+              {onRetry && (
+                <button type="button" onClick={() => void onRetry()} className="min-h-11 px-2 font-bold underline cursor-pointer">
+                  Tentar novamente
+                </button>
+              )}
+            </div>
+          )}
+          {hasError && movimentacoes.length === 0 ? (
+            <div role="alert" className="flex min-h-64 flex-col items-center justify-center px-5 text-center">
+              <AlertCircle size={24} className="text-koma-danger-text" aria-hidden="true" />
+              <strong className="mt-3 text-sm text-koma-foreground">Não foi possível carregar as movimentações</strong>
+              <span className="mt-1 max-w-sm text-xs leading-relaxed text-koma-muted">Confira a conexão e tente novamente.</span>
+              {onRetry && (
+                <button type="button" onClick={() => void onRetry()} className="mt-4 inline-flex min-h-11 items-center rounded-xl border border-koma-border bg-koma-raised px-4 py-2 text-xs font-bold text-koma-foreground hover:bg-koma-card cursor-pointer">
+                  Tentar novamente
+                </button>
+              )}
+            </div>
+          ) : filteredMovs.length === 0 ? (
             <div className="flex min-h-64 flex-col items-center justify-center px-5 text-center"><History size={24} className="text-koma-muted" /><strong className="mt-3 text-sm text-koma-subtle">Nenhuma movimentação encontrada</strong><span className="mt-1 max-w-sm text-xs leading-relaxed text-koma-muted">Revise os filtros ou use o Turno atual para adicionar ou retirar dinheiro.</span></div>
           ) : (
             <ul className="divide-y divide-koma-border">

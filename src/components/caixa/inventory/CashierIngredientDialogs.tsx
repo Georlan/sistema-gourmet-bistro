@@ -50,7 +50,7 @@ export function CashierIngredientDialogs({
           onClick={(e) => {
             if (e.target === e.currentTarget) setShowNewInsumoModal(false);
           }}
-          className={"fixed inset-0 bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"}
+          className={"fixed inset-0 bg-koma-overlay z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"}
         >
           <div
             className={"w-full max-w-md bg-koma-dialog border border-koma-border rounded-3xl p-6 space-y-4 text-left shadow-2xl relative animate-scale-in my-8"}
@@ -166,13 +166,13 @@ export function CashierIngredientDialogs({
                 <button
                   type="button"
                   onClick={() => setShowNewInsumoModal(false)}
-                  className={"flex-1 py-2 border border-koma-border hover:border-koma-border bg-koma-raised text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
+                  className={"flex-1 min-h-11 py-2 border border-koma-border hover:border-koma-border bg-koma-raised text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className={"flex-1 py-2 bg-[#10b981] hover:bg-[#059669] text-zinc-950 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
+                  className={"flex-1 min-h-11 py-2 koma-btn-success rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
                 >
                   Criar Ingrediente
                 </button>
@@ -186,7 +186,7 @@ export function CashierIngredientDialogs({
           onClick={(e) => {
             if (e.target === e.currentTarget) setShowEditInsumoModal(false);
           }}
-          className={"fixed inset-0 bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"}
+          className={"fixed inset-0 bg-koma-overlay z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"}
         >
           <div
             className={"w-full max-w-md bg-koma-dialog border border-koma-border rounded-3xl p-6 space-y-4 text-left shadow-2xl relative animate-scale-in my-8"}
@@ -300,13 +300,13 @@ export function CashierIngredientDialogs({
                 <button
                   type="button"
                   onClick={() => setShowEditInsumoModal(false)}
-                  className={"flex-1 py-2 border border-koma-border hover:border-koma-border bg-koma-raised text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
+                  className={"flex-1 min-h-11 py-2 border border-koma-border hover:border-koma-border bg-koma-raised text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className={"flex-1 py-2 bg-[#10b981] hover:bg-[#059669] text-zinc-950 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
+                  className={"flex-1 min-h-11 py-2 koma-btn-success rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
                 >
                   Salvar Alterações
                 </button>

@@ -21,7 +21,8 @@ interface Props {
 }
 
 export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlements, showSalon = true, setupMode, onNavigate, counts = {}, newSalesBlocked = false }: Props) {
-  const items = getCashierHorizontalItems(activeTab, planId, entitlements, setupMode, showSalon);
+  const horizontalTab = activeTab === 'operacao' && activeSubTab === 'entregadores' ? 'permissoes_cargos' : activeTab;
+  const items = getCashierHorizontalItems(horizontalTab, planId, entitlements, setupMode, showSalon);
   const scrollRef = useRef<HTMLDivElement>(null);
   const position = useRef({ userPositioned: false, revealed: 0 });
   useEffect(() => { position.current = { userPositioned: false, revealed: 0 }; }, [activeTab, activeSubTab]);
@@ -107,7 +108,7 @@ export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlem
         {items.map(item => {
           const selected = isCashierNavigationActive(item.id, activeTab, activeSubTab);
           const locked = newSalesBlocked && item.id === 'vendas_novo_pedido';
-          return <button disabled={locked} title={locked ? 'Bloqueado por falta de pagamento' : undefined} key={item.id} type="button" id={`${activeTab}-subtab-${item.target.subTab}`} data-navigation-id={item.id} className={`cashier-subnav__button${selected ? ' is-active' : ''}`} aria-current={selected ? 'page' : undefined} aria-label={isCatalog ? item.label : undefined} onClick={() => onNavigate(item.id)}>
+          return <button disabled={locked} title={locked ? 'Bloqueado por falta de pagamento' : undefined} key={item.id} type="button" id={`${item.target.tab}-subtab-${item.target.subTab}`} data-navigation-id={item.id} className={`cashier-subnav__button${selected ? ' is-active' : ''}`} aria-current={selected ? 'page' : undefined} aria-label={isCatalog ? item.label : undefined} onClick={() => onNavigate(item.id)}>
             {isCatalog && catalogShortLabels[item.id] ? (
               <>
                 <span className="koma-menu-tab-short">{catalogShortLabels[item.id]}</span>

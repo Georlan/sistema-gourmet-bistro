@@ -477,13 +477,14 @@ test('Equipe concentra convites e acessos sem funções ou consultas duplicadas'
   await inviteDialog.getByRole('button', { name: 'Fechar convite' }).click();
 
   const teamSubnav = page.locator('.cashier-subnav');
-  await expect(teamSubnav.getByRole('button')).toHaveCount(2);
+  await expect(teamSubnav.getByRole('button')).toHaveCount(3);
 
   const visibleSidebar = page.locator('.cashier-sidebar:visible');
   if (await visibleSidebar.isVisible()) {
     const teamShortcuts = visibleSidebar.getByLabel('Atalhos de Equipe');
     await expect(teamShortcuts.getByRole('button', { name: 'Pessoas', exact: true })).toBeVisible();
     await expect(teamShortcuts.getByRole('button', { name: 'Funções e acessos', exact: true })).toBeVisible();
+    await expect(teamShortcuts.getByRole('button', { name: 'Entregadores', exact: true })).toBeVisible();
   }
 
   await teamSubnav.getByRole('button', { name: 'Funções e acessos', exact: true }).click();

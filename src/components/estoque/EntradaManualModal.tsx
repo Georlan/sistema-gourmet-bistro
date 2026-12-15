@@ -130,7 +130,7 @@ export const EntradaManualModal: React.FC<EntradaManualModalProps> = ({
   return (
     <div
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-      className="fixed inset-0 bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"
+      className="fixed inset-0 bg-koma-overlay z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"
     >
       <div className="w-full max-w-4xl bg-koma-dialog border border-koma-border rounded-3xl p-6 space-y-4 text-left shadow-2xl relative animate-scale-in my-8 max-h-[90vh] flex flex-col">
         {/* Header */}
@@ -159,7 +159,7 @@ export const EntradaManualModal: React.FC<EntradaManualModalProps> = ({
                 <button
                   type="button"
                   onClick={() => { setIsNovoDistribuidor(!isNovoDistribuidor); setDistribuidorId(''); }}
-                  className="text-[9px] text-emerald-400 hover:underline cursor-pointer"
+                  className="text-[9px] text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer"
                 >
                   {isNovoDistribuidor ? 'Selecionar Existente' : '+ Criar Fornecedor'}
                 </button>
@@ -226,7 +226,7 @@ export const EntradaManualModal: React.FC<EntradaManualModalProps> = ({
               <button
                 type="button"
                 onClick={handleAddItem}
-                className="px-2.5 py-1 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-400 rounded-lg text-[9px] font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1"
+                className="px-2.5 py-1 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 rounded-lg text-[9px] font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1"
               >
                 <Plus size={12} />
                 <span>Adicionar Item</span>
@@ -345,7 +345,7 @@ export const EntradaManualModal: React.FC<EntradaManualModalProps> = ({
 
             <div className="text-right bg-koma-raised p-3 rounded-2xl border border-koma-border">
               <span className="text-[9px] uppercase tracking-wider text-koma-subtle font-bold block">Valor Total Automático</span>
-              <strong className="text-sm font-mono text-emerald-400">R$ {valorTotal.toFixed(2)}</strong>
+              <strong className="text-sm font-mono text-emerald-700 dark:text-emerald-300">R$ {valorTotal.toFixed(2)}</strong>
             </div>
           </div>
 

@@ -10,7 +10,7 @@ import { OrderItemComposition } from '../../shared/OrderItemComposition';
 import { itemCompositionSignature, type CompositionSource } from '../../../domain/orderItemComposition';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { AlertTriangle, Bell, Check, CheckCircle2, Clock, MapPin, Search, Smartphone } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, Bell, Check, CheckCircle2, ChevronUp, Clock, Link2, MapPin, Search, Smartphone, X } from 'lucide-react';
 import type { OrderItem } from '../../../types';
 import { trapOverlayTab } from '../../shared/trapOverlayTab';
 import { normalizeOperationalTimestamp } from '../../../domain/operationalTime';
@@ -182,7 +182,7 @@ const renderCompactItemsList = (
           onClick={(e) => onToggle(cardId, e)}
           className={"mt-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:text-emerald-600 dark:text-emerald-300 underline cursor-pointer block transition-all"}
         >
-          {isExpanded ? "▲ Recolher itens" : `+ ${hiddenCount} mais itens (expandir)`}
+          {isExpanded ? <span className="inline-flex items-center gap-1"><ChevronUp size={12} aria-hidden="true" /> Recolher itens</span> : `+ ${hiddenCount} mais itens (expandir)`}
         </button>
       )}
     </div>
@@ -469,12 +469,12 @@ export function CaixaOrdersWorkspaceView({
           )}
           {tableMovement.transferredFromMesaIds.length > 0 && (
             <span className={"orders-card__chip is-muted"}>
-              ↪ Transferida da M{tableMovement.transferredFromMesaIds.join(', M')}
+              <ArrowRightLeft size={12} aria-hidden="true" /> Transferida da M{tableMovement.transferredFromMesaIds.join(', M')}
             </span>
           )}
           {tableMovement.mergedMesaIds.length > 0 && (
             <span className={"orders-card__chip is-muted"}>
-              ⛓ Mesclada com M{tableMovement.mergedMesaIds.join(', M')}
+              <Link2 size={12} aria-hidden="true" /> Mesclada com M{tableMovement.mergedMesaIds.join(', M')}
             </span>
           )}
         </div>
@@ -757,12 +757,12 @@ export function CaixaOrdersWorkspaceView({
           )}
           {tableMovement.transferredFromMesaIds.length > 0 && (
             <span className={"orders-card__chip is-muted"}>
-              ↪ Transferida da M{tableMovement.transferredFromMesaIds.join(', M')}
+              <ArrowRightLeft size={12} aria-hidden="true" /> Transferida da M{tableMovement.transferredFromMesaIds.join(', M')}
             </span>
           )}
           {tableMovement.mergedMesaIds.length > 0 && (
             <span className={"orders-card__chip is-muted"}>
-              ⛓ Mesclada com M{tableMovement.mergedMesaIds.join(', M')}
+              <Link2 size={12} aria-hidden="true" /> Mesclada com M{tableMovement.mergedMesaIds.join(', M')}
             </span>
           )}
         </div>
@@ -1025,7 +1025,7 @@ export function CaixaOrdersWorkspaceView({
               title="Limpar busca"
               aria-label="Limpar busca"
             >
-              ✕
+              <X size={14} aria-hidden="true" />
             </button>
           )}
         </div>

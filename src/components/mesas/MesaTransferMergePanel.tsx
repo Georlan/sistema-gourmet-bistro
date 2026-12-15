@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { Move, GitMerge, AlertTriangle } from 'lucide-react';
+import { Move, GitMerge, AlertTriangle, Ban } from 'lucide-react';
 import type { Order, Table } from '../../types';
 import { getTableTotal } from '../../domain/tableConsumption';
 import { isActiveOperationalOrder } from '../../domain/operationalState';
@@ -146,7 +146,7 @@ export function MesaTransferMergePanel({
                   return (
                     <label
                       key={item.id}
-                      className={`flex items-center justify-between p-2 rounded-lg border border-koma-border hover:bg-koma-raised/50 transition-all text-xs ${
+                      className={`flex items-center justify-between min-h-11 p-2.5 rounded-lg border border-koma-border hover:bg-koma-raised/50 transition-all text-xs ${
                         isMoving ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
                       }`}
                     >
@@ -164,10 +164,10 @@ export function MesaTransferMergePanel({
                               setSelectedItemsForTransfer(prev => [...prev, item.id]);
                             }
                           }}
-                          className="rounded border-koma-border text-emerald-500 focus:ring-emerald-500 h-3.5 w-3.5 bg-koma-input disabled:cursor-not-allowed"
+                          className="rounded border-koma-border text-emerald-500 focus:ring-emerald-500 h-4 w-4 bg-koma-input disabled:cursor-not-allowed"
                         />
                         <span>{item.nome}</span>
-                        {item.clienteNome && <span className="text-[9px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-1 rounded">Para: {item.clienteNome}</span>}
+                        {item.clienteNome && <span className="text-[9px] text-emerald-700 dark:text-emerald-400 bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 rounded">Para: {item.clienteNome}</span>}
                       </div>
                       <span className="font-mono text-koma-subtle">R$ {(item.preco ?? 0).toFixed(2)}</span>
                     </label>
@@ -203,17 +203,17 @@ export function MesaTransferMergePanel({
                         ? onTransferTable(t.id)
                         : onTransferItems(selectedItemsForTransfer, t.id), transferType === 'parcial')}
                       onMouseLeave={() => {
-                        if (isConfirming && !isMoving) setConfirmTransferTo(null);
+                        if (!compact && isConfirming && !isMoving) setConfirmTransferTo(null);
                       }}
                       className={`p-4 border rounded-2xl text-center transition-all flex flex-col items-center justify-center gap-1 group ${
                         isDisabled
-                          ? 'bg-koma-panel/40 border-koma-border/40 text-gray-600 cursor-not-allowed'
+                          ? 'bg-koma-panel/40 border-koma-border/40 text-koma-muted opacity-55 cursor-not-allowed'
                           : isConfirming
-                            ? 'bg-cyan-500/20 border border-cyan-500/40 animate-pulse text-cyan-300 cursor-pointer hover:scale-102 font-bold'
-                            : 'bg-koma-panel hover:bg-emerald-500/15 border border-koma-border hover:border-emerald-500/40 text-koma-foreground cursor-pointer hover:scale-102'
+                            ? 'bg-sky-500/15 border-2 border-sky-500/60 text-sky-900 dark:text-sky-200 cursor-pointer font-bold'
+                            : 'bg-koma-panel hover:bg-emerald-500/15 border border-koma-border hover:border-emerald-500/40 text-koma-foreground cursor-pointer'
                       }`}
                     >
-                      <span className={`text-base font-bold ${!isDisabled ? 'text-koma-foreground group-hover:text-emerald-700 dark:text-emerald-400' : 'text-gray-600'}`}>
+                      <span className={`text-base font-bold ${!isDisabled ? 'text-koma-foreground group-hover:text-emerald-700 dark:group-hover:text-emerald-400' : 'text-koma-muted'}`}>
                         {destinationName(t)}
                         {isTransferringToThis ? ' · Transferindo...' : isConfirming ? ' · Confirmar?' : ''}
                       </span>
@@ -222,11 +222,9 @@ export function MesaTransferMergePanel({
                       </span>
                       {destinationDetails(t.id)}
                       {isConfirming && (
-                        !compact && (
-                          <span className="text-[9px] text-koma-muted font-sans">
-                            {isTransferringToThis ? 'Aguardando confirmação...' : 'Toque para confirmar'}
-                          </span>
-                        )
+                        <span className="text-[10px] text-koma-muted font-sans">
+                          {isTransferringToThis ? 'Aguardando confirmação...' : 'Toque novamente para confirmar'}
+                        </span>
                       )}
                     </button>
                   );
@@ -254,16 +252,16 @@ export function MesaTransferMergePanel({
 
           {/* Info banner ou bloqueio por limite de mesclagem */}
           {originIds.length > 0 ? (
-            <div className="bg-rose-500/10 border border-rose-500/20 rounded-2xl p-4 text-xs text-rose-600 dark:text-rose-300 font-sans flex items-start gap-2 max-w-md mx-auto">
-              <span className="text-sm shrink-0">🚫</span>
+            <div className="bg-rose-500/10 border border-rose-500/30 rounded-2xl p-4 text-xs text-rose-800 dark:text-rose-300 font-sans flex items-start gap-2.5 max-w-md mx-auto">
+              <Ban size={16} className="shrink-0 mt-0.5 text-rose-700 dark:text-rose-300" aria-hidden="true" />
               <div>
-                <strong className="block text-rose-400 font-bold mb-0.5">{compact ? 'Mesclagem indisponível' : 'Limite de Mesclagem Excedido'}</strong>
+                <strong className="block text-rose-800 dark:text-rose-300 font-bold mb-0.5">{compact ? 'Mesclagem indisponível' : 'Limite de Mesclagem Excedido'}</strong>
                 <span>{compact ? `Já está unida à mesa ${originIds.join(', ')}. Limite de 2 mesas.` : <>Esta mesa já possui consumo mesclado da <strong>Mesa {originIds.join(', ')}</strong>. O limite máximo é de 2 mesas mescladas juntas.</>}</span>
               </div>
             </div>
           ) : !compact && (
-            <div className="bg-cyan-500/10 border border-cyan-500/20 rounded-2xl p-3.5 text-xs text-cyan-300 font-sans flex items-start gap-2">
-              <AlertTriangle size={15} className="shrink-0 mt-0.5 text-cyan-400" />
+            <div className="bg-sky-500/10 border border-sky-500/25 rounded-2xl p-3.5 text-xs text-sky-900 dark:text-sky-200 font-sans flex items-start gap-2">
+              <AlertTriangle size={15} className="shrink-0 mt-0.5 text-sky-700 dark:text-sky-300" />
               <span>A mesclagem une as comandas. Use a aba <strong>Transferência → Selecionar Itens</strong> se quiser mover itens específicos sem mesclar a conta.</span>
             </div>
           )}
@@ -291,16 +289,16 @@ export function MesaTransferMergePanel({
                           id={`merge-target-mesa-${t.id}`}
                           disabled={isMoving || isTargetAlreadyMerged}
                           onClick={() => !isTargetAlreadyMerged && move(t.id, () => onMergeTables?.(table.id, t.id))}
-                          onMouseLeave={() => { if (isConfirming && !isMoving) setConfirmTransferTo(null); }}
+                          onMouseLeave={() => { if (!compact && isConfirming && !isMoving) setConfirmTransferTo(null); }}
                           className={`p-4 border rounded-2xl text-center transition-all flex flex-col items-center justify-center gap-1 group ${
                             isTargetAlreadyMerged
                               ? 'bg-koma-panel border-koma-border text-koma-muted cursor-not-allowed opacity-40'
                               : isConfirming
-                                ? 'bg-rose-900/40 border border-rose-800/50 animate-pulse text-koma-foreground cursor-pointer'
-                                : 'bg-koma-raised hover:bg-emerald-500/10 border border-rose-500/30 hover:border-emerald-500 text-koma-foreground cursor-pointer hover:scale-102'
+                                ? 'bg-rose-500/15 border-2 border-rose-500/60 text-rose-900 dark:text-rose-200 cursor-pointer font-bold'
+                                : 'bg-koma-raised hover:bg-emerald-500/10 border border-rose-500/30 hover:border-emerald-500 text-koma-foreground cursor-pointer'
                           }`}
                         >
-                          <span className={`text-base font-bold text-koma-foreground ${!isTargetAlreadyMerged && 'group-hover:text-emerald-400'}`}>
+                          <span className={`text-base font-bold text-koma-foreground ${!isTargetAlreadyMerged && 'group-hover:text-emerald-700 dark:group-hover:text-emerald-400'}`}>
                             {destinationName(t)}{isConfirming && (isMoving ? ' · Mesclando...' : ' · Confirmar?')}
                           </span>
                           <span className="text-[10px] font-bold text-rose-700 dark:text-rose-300">● Ocupada</span>
@@ -308,7 +306,7 @@ export function MesaTransferMergePanel({
                           {isTargetAlreadyMerged ? (
                             <span className="text-[8px] text-koma-muted font-bold uppercase tracking-wider">Limite Atingido</span>
                           ) : isConfirming ? (
-                            !compact && <span className="text-[9px] text-koma-muted font-sans">Toque para confirmar</span>
+                            <span className="text-[10px] text-koma-muted font-sans">Toque novamente para confirmar</span>
                           ) : null}
                         </button>
                       );
@@ -333,23 +331,23 @@ export function MesaTransferMergePanel({
                           id={`merge-target-mesa-free-${t.id}`}
                           disabled={isMoving || isTargetAlreadyMerged}
                           onClick={() => !isTargetAlreadyMerged && move(t.id, () => onMergeTables?.(table.id, t.id))}
-                          onMouseLeave={() => { if (isConfirming && !isMoving) setConfirmTransferTo(null); }}
-                          className={`p-4 border rounded-2xl text-center transition-all flex flex-col items-center justify-center gap-1 group opacity-60 ${
+                          onMouseLeave={() => { if (!compact && isConfirming && !isMoving) setConfirmTransferTo(null); }}
+                          className={`p-4 border rounded-2xl text-center transition-all flex flex-col items-center justify-center gap-1 group opacity-75 ${
                             isTargetAlreadyMerged
                               ? 'bg-koma-panel border-koma-border text-koma-muted cursor-not-allowed opacity-40'
                               : isConfirming
-                                ? 'bg-rose-900/40 border border-rose-800/50 animate-pulse text-koma-foreground opacity-100 cursor-pointer'
+                                ? 'bg-rose-500/15 border-2 border-rose-500/60 text-rose-900 dark:text-rose-200 opacity-100 cursor-pointer font-bold'
                                 : 'bg-koma-raised hover:bg-emerald-500/10 border border-koma-border hover:border-emerald-500 text-koma-foreground hover:opacity-100 cursor-pointer'
                           }`}
                         >
-                          <span className="text-base font-bold text-koma-foreground group-hover:text-emerald-400">
+                          <span className="text-base font-bold text-koma-foreground group-hover:text-emerald-700 dark:group-hover:text-emerald-400">
                             {destinationName(t)}{isConfirming && (isMoving ? ' · Mesclando...' : ' · Confirmar?')}
                           </span>
                           <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">○ Livre</span>
                           {isTargetAlreadyMerged ? (
                             <span className="text-[8px] text-koma-muted font-bold uppercase tracking-wider">Limite Atingido</span>
                           ) : isConfirming ? (
-                            !compact && <span className="text-[9px] text-koma-muted font-sans">Toque para confirmar</span>
+                            <span className="text-[10px] text-koma-muted font-sans">Toque novamente para confirmar</span>
                           ) : null}
                         </button>
                       );

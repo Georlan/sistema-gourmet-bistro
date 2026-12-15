@@ -43,6 +43,45 @@ test('content search does not expose features absent from effective entitlements
   assert.equal(searchCashierFunctions(setup, 'nota fiscal')[0]?.id, 'config_fiscal');
 });
 
+test('sidebar search indexes higher-plan features with Pro/Premium badge pointing to Planos & Upgrade', () => {
+  const pocketEntitlements = {
+    printing: false, kds: false, waiter_app: true, inventory: false, advanced_reports: false, loyalty: false, coupons: false, courier_app: false,
+  };
+  const pocketSearch = buildCashierFunctionSearchEntries(
+    getCashierSidebarGroupsForPlan('pocket', pocketEntitlements),
+    true,
+    { includeUpgradeEntries: true, entitlements: pocketEntitlements },
+  );
+
+  const cmv = searchCashierFunctions(pocketSearch, 'cmv')[0];
+  assert.equal(cmv?.upgradePlanLabel, 'Pro');
+  assert.equal(cmv?.navigationId, 'assinatura_planos_upgrade');
+
+  const printer = searchCashierFunctions(pocketSearch, 'impressora')[0];
+  assert.equal(printer?.upgradePlanLabel, 'Pro');
+  assert.equal(printer?.navigationId, 'assinatura_planos_upgrade');
+
+  const loyalty = searchCashierFunctions(pocketSearch, 'fidelidade')[0];
+  assert.equal(loyalty?.upgradePlanLabel, 'Premium');
+  assert.equal(loyalty?.navigationId, 'assinatura_planos_upgrade');
+
+  const proEntitlements = {
+    printing: true, kds: true, waiter_app: true, inventory: true, advanced_reports: true, loyalty: false, coupons: false, courier_app: true,
+  };
+  const proSearch = buildCashierFunctionSearchEntries(
+    getCashierSidebarGroupsForPlan('pro', proEntitlements),
+    true,
+    { includeUpgradeEntries: true, entitlements: proEntitlements },
+  );
+  const proCmv = searchCashierFunctions(proSearch, 'cmv')[0];
+  assert.equal(proCmv?.upgradePlanLabel, undefined);
+  assert.equal(proCmv?.navigationId, 'relatorios_cardapio');
+
+  const proCoupon = searchCashierFunctions(proSearch, 'cupom desconto')[0];
+  assert.equal(proCoupon?.upgradePlanLabel, 'Premium');
+  assert.equal(proCoupon?.navigationId, 'assinatura_planos_upgrade');
+});
+
 test('function search ignores accents and ranks App do Garçom as the primary garçom result', () => {
   assert.equal(normalizeCashierFunctionSearch('Garçom'), 'garcom');
 

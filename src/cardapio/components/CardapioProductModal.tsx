@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock3,
   Minus,
   Plus,
   Search,
@@ -64,6 +65,10 @@ interface CardapioProductModalProps {
     notes: string,
   ) => void;
   restaurantId?: string | number;
+  orderingEnabled?: boolean;
+  orderingMessage?: string;
+  nextOpeningLabel?: string;
+  availabilitySource?: string;
   // Reutiliza a montagem existente quando um pacote exige produtos em sequência.
   compositionStep?: {
     current: number;
@@ -190,6 +195,10 @@ export default function CardapioProductModal({
   onClose,
   onAddToCart,
   restaurantId,
+  orderingEnabled = true,
+  orderingMessage,
+  nextOpeningLabel,
+  availabilitySource,
   compositionStep,
 }: CardapioProductModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -649,6 +658,13 @@ export default function CardapioProductModal({
   const hasUnsatisfied = needsVariantSelection || unsatisfiedModifiers.length > 0;
 
   const handleAdd = () => {
+    if (!orderingEnabled && !compositionStep) {
+      const closedSummary = availabilitySource === "schedule" && nextOpeningLabel
+        ? `Estabelecimento fechado. Abre ${nextOpeningLabel}.`
+        : orderingMessage || "Pedidos pausados no momento.";
+      setFeedback(`${closedSummary} Você ainda pode consultar opções e preços.`);
+      return;
+    }
     if (needsVariantSelection) {
       setFeedback(isSizeVariant
         ? 'Escolha o tamanho antes de adicionar.'
@@ -658,7 +674,12 @@ export default function CardapioProductModal({
       return;
     }
     if (unsatisfiedModifiers.length > 0) {
-      setFeedback(`Confira as escolhas em ${unsatisfiedModifiers.map((m) => m.title).join(", ")} antes de ${compositionStep ? "continuar" : initialItem ? "salvar" : "adicionar"}.`);
+      const firstUnsatisfied = unsatisfiedModifiers[0];
+      const firstRules = rulesForModifier(firstUnsatisfied);
+      const firstSelected = (selectedOptions[firstUnsatisfied.id] || []).map((s) => s.id);
+      const missingCount = Math.max(0, (firstRules.minSelection || 0) - selectionCount(firstRules, firstSelected));
+      const missingHint = missingCount > 0 ? ` (falta${missingCount === 1 ? "" : "m"} ${missingCount})` : "";
+      setFeedback(`Confira as escolhas em ${unsatisfiedModifiers.map((m) => m.title).join(", ")}${missingHint} antes de ${compositionStep ? "continuar" : initialItem ? "salvar" : "adicionar"}.`);
       scrollToModifierGroup(unsatisfiedModifiers[0].id, "error");
       return;
     }
@@ -926,6 +947,33 @@ export default function CardapioProductModal({
             </div>
           </div>
 
+          {!orderingEnabled && !compositionStep && (
+            <div
+              className="mt-4 flex items-start gap-2.5 rounded-2xl border p-3.5 text-xs leading-relaxed"
+              style={{
+                backgroundColor: "var(--km-alert-soft)",
+                borderColor: "var(--km-alert-border)",
+                color: "var(--km-ink)",
+              }}
+              role="status"
+            >
+              <Clock3 className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--km-alert-text)" }} aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="font-extrabold" style={{ color: "var(--km-alert-text)" }}>
+                  {availabilitySource === "schedule" && nextOpeningLabel
+                    ? `Estabelecimento fechado · Abre ${nextOpeningLabel}`
+                    : availabilitySource === "cash_closed"
+                      ? "Estabelecimento fechado no momento"
+                      : "Pedidos pausados no momento"}
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--km-muted)]">
+                  {orderingMessage || "Você pode consultar itens e valores enquanto a loja não recebe pedidos."}
+                  {availabilitySource !== "schedule" && nextOpeningLabel ? ` Próxima abertura: ${nextOpeningLabel}.` : ""}
+                </p>
+              </div>
+            </div>
+          )}
+
           {isGrouped && product.variants && product.variants.length > 0 && (
             <div
               ref={variantRef}
@@ -1015,6 +1063,11 @@ export default function CardapioProductModal({
                             {formatPrice(v.price)}
                           </strong>
                         </div>
+                        {!isAvail && (
+                          <span className="rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[var(--km-muted)]">
+                            Esgotado
+                          </span>
+                        )}
                         <span
                           className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors ${
                             isSelected
@@ -1251,6 +1304,26 @@ export default function CardapioProductModal({
                           </span>
                         </label>
                       )}
+                      {visibleOptions.length === 0 && !normalizedQuery && (
+                        <p
+                          className="rounded-xl border px-3.5 py-3 text-xs font-medium"
+                          style={modifier.required
+                            ? {
+                                backgroundColor: "var(--km-alert-soft)",
+                                borderColor: "var(--km-alert-border)",
+                                color: "var(--km-alert-text)",
+                              }
+                            : {
+                                backgroundColor: "var(--km-panel)",
+                                borderColor: "var(--km-line-subtle)",
+                                color: "var(--km-muted)",
+                              }}
+                        >
+                          {modifier.required
+                            ? "Nenhuma opção disponível neste grupo obrigatório no momento. Escolha outro produto ou fale com o restaurante."
+                            : "Nenhuma opção disponível no momento."}
+                        </p>
+                      )}
                       {visibleOptions.length === 0 && normalizedQuery && (
                         <p className="rounded-xl border border-[var(--km-line-subtle)] bg-[var(--km-panel)] px-3.5 py-3 text-xs text-[var(--km-muted)]">
                           Nenhuma opção encontrada para "{rawQuery}".
@@ -1460,27 +1533,39 @@ export default function CardapioProductModal({
             type="button"
             onClick={handleAdd}
             className={`flex min-h-12 min-w-0 touch-manipulation flex-1 items-center justify-between gap-3 rounded-full px-5 transition active:scale-[0.99] cursor-pointer ${
-              hasUnsatisfied
+              !orderingEnabled || hasUnsatisfied
                 ? "border"
                 : "koma-action-primary bg-[var(--km-accent)] text-[var(--km-on-accent)] hover:bg-[var(--km-accent-hover)]"
             }`}
             style={
-              hasUnsatisfied
+              !orderingEnabled
                 ? {
-                    backgroundColor: "var(--km-alert-soft)",
-                    borderColor: "var(--km-alert-border)",
-                    color: "var(--km-alert-text)",
+                    backgroundColor: "var(--km-raised)",
+                    borderColor: "var(--km-line)",
+                    color: "var(--km-muted)",
                   }
-                : { boxShadow: "var(--km-shadow-cta)" }
+                : hasUnsatisfied
+                  ? {
+                      backgroundColor: "var(--km-alert-soft)",
+                      borderColor: "var(--km-alert-border)",
+                      color: "var(--km-alert-text)",
+                    }
+                  : { boxShadow: "var(--km-shadow-cta)" }
             }
             id="btn-add-to-cart-action"
             aria-label={`${initialItem ? "Salvar" : "Adicionar"} ${quantity} × ${product.name} · ${formatPrice(totalPrice)}`}
           >
             <span className="flex items-center gap-2 text-xs font-black">
               <ShoppingBag className="h-4 w-4 shrink-0" />
-              <span>{initialItem ? "Salvar" : "Adicionar"} {quantity}×</span>
+              <span>{!orderingEnabled ? "Loja fechada" : `${initialItem ? "Salvar" : "Adicionar"} ${quantity}×`}</span>
             </span>
-            <strong className="text-sm font-black tabular-nums">{needsVariantSelection ? "Escolha uma opção" : formatPrice(totalPrice)}</strong>
+            <strong className="text-sm font-black tabular-nums">
+              {!orderingEnabled
+                ? (nextOpeningLabel ? `Abre ${nextOpeningLabel}` : "Só consulta")
+                : needsVariantSelection
+                  ? "Escolha uma opção"
+                  : formatPrice(totalPrice)}
+            </strong>
           </button>
           </div>
           </>
