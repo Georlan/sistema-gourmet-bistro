@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   CalendarClock,
   Check,
@@ -16,6 +17,7 @@ import {
   ToggleRight,
   Trash2,
 } from 'lucide-react';
+import type { FichaTecnicaProduto, Insumo } from '../../types';
 import { campaignInstant, campaignLocalTime } from '../../utils/promotionSchedule';
 import { prepareImageUpload } from '../../utils/imageUpload';
 import {
@@ -97,6 +99,39 @@ const createEmptyForm = (tipo: PromotionType = 'compre_ganhe'): PromotionFormSta
 const money = (value: number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
 
+const TIMEZONE_LABELS: Record<string, string> = {
+  'America/Fortaleza': 'America/Fortaleza (Horário de Brasília / NE)',
+  'America/Sao_Paulo': 'America/Sao_Paulo (Horário de Brasília)',
+  'America/Manaus': 'America/Manaus (Horário do Amazonas)',
+  'America/Rio_Branco': 'America/Rio_Branco (Horário do Acre)',
+};
+
+const formatLocalDateTimeCompact = (localValue: string) => {
+  const [datePart, timePart] = localValue.split('T');
+  if (!datePart) return localValue;
+  const [, month, day] = datePart.split('-');
+  if (!month || !day) return localValue.replace('T', ' ');
+  return timePart ? `${day}/${month} às ${timePart.slice(0, 5)}` : `${day}/${month}`;
+};
+
+const formatPromotionWindow = (
+  inicioEm?: string | null,
+  fimEm?: string | null,
+  fuso = 'America/Fortaleza',
+) => {
+  if (!inicioEm && !fimEm) return 'Vigência contínua (enquanto ativa)';
+  const startText = inicioEm ? `De ${formatLocalDateTimeCompact(campaignLocalTime(inicioEm, fuso))}` : 'Início imediato';
+  const endText = fimEm ? ` até ${formatLocalDateTimeCompact(campaignLocalTime(fimEm, fuso))}` : ' · sem prazo final';
+  return `${startText}${endText}`;
+};
+
+const STATUS_SORT_ORDER: Record<'ativa' | 'agendada' | 'pausada' | 'encerrada', number> = {
+  ativa: 0,
+  agendada: 1,
+  pausada: 2,
+  encerrada: 3,
+};
+
 const SCHEDULE_PRESETS: ReadonlyArray<{ id: ScheduleQuickPreset; label: string }> = [
   { id: 'agora', label: 'Agora (sem fim)' },
   { id: 'hoje', label: 'Hoje' },
@@ -155,6 +190,12 @@ export default function PromotionsSettings({
   const [noticeTone, setNoticeTone] = useState<'info' | 'warning' | 'success'>('info');
   const [showEditor, setShowEditor] = useState(false);
   const [forbidden, setForbidden] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'todas' | 'ativa' | 'agendada' | 'pausada' | 'encerrada'>('todas');
+  const [recipeSnapshots, setRecipeSnapshots] = useState<{
+    loaded: boolean;
+    fichas: FichaTecnicaProduto[];
+    insumos: Insumo[];
+  }>({ loaded: false, fichas: [], insumos: [] });
 
   const api = `${apiBaseUrl}/api/cardapio-digital/promocoes`;
 
@@ -187,10 +228,57 @@ export default function PromotionsSettings({
     void load();
   }, [api, authHeaders.Authorization, authHeaders.authorization, catalogVersion]);
 
+  useEffect(() => {
+    if (!showEditor || recipeSnapshots.loaded) return;
+    let active = true;
+    void Promise.all([
+      fetch(`${apiBaseUrl}/estoque/fichas-tecnicas`, { headers: authHeaders }).catch(() => null),
+      fetch(`${apiBaseUrl}/estoque/insumos`, { headers: authHeaders }).catch(() => null),
+    ]).then(async ([fichasRes, insumosRes]) => {
+      if (!active) return;
+      const fichasJson = fichasRes?.ok ? await fichasRes.json().catch(() => null) : null;
+      const insumosJson = insumosRes?.ok ? await insumosRes.json().catch(() => null) : null;
+      setRecipeSnapshots({
+        loaded: true,
+        fichas: Array.isArray(fichasJson) ? fichasJson : [],
+        insumos: Array.isArray(insumosJson) ? insumosJson : [],
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [apiBaseUrl, authHeaders, recipeSnapshots.loaded, showEditor]);
+
   const productById = useMemo(
     () => new Map(products.map((product) => [product.id, product])),
     [products],
   );
+
+  const recipeCostByProductId = useMemo(() => {
+    const insumoCostMap = new Map(
+      recipeSnapshots.insumos.map((item) => [item.id, Number(item.preco_medio_custo || 0)]),
+    );
+    const map = new Map<string, number | null>();
+    for (const ficha of recipeSnapshots.fichas) {
+      if (!ficha.itens || ficha.itens.length === 0) {
+        map.set(ficha.produto_id, null);
+        continue;
+      }
+      let total = 0;
+      let complete = true;
+      for (const item of ficha.itens) {
+        const unitCost = insumoCostMap.get(item.insumo_id) ?? Number(item.insumo?.preco_medio_custo || 0);
+        const qty = Number(item.quantidade || 0);
+        if (unitCost <= 0 || qty <= 0) {
+          complete = false;
+        } else {
+          total += unitCost * qty;
+        }
+      }
+      map.set(ficha.produto_id, complete && total > 0 ? total : null);
+    }
+    return map;
+  }, [recipeSnapshots]);
 
   const applyAutoSuggestion = (
     nextForm: PromotionFormState,
@@ -511,6 +599,14 @@ export default function PromotionsSettings({
       return;
     }
 
+    const inicioIso = campaignInstant(form.inicio, form.fuso);
+    const fimIso = campaignInstant(form.fim, form.fuso);
+    if (inicioIso && fimIso && Date.parse(fimIso) <= Date.parse(inicioIso)) {
+      setNoticeTone('warning');
+      setNotice('O encerramento da campanha precisa ser posterior ao início programado.');
+      return;
+    }
+
     const previousPromotion = editing ? promotions.find((p) => p.id === editing) : undefined;
     const componentes = finalSlotIds.map((id, index) => {
       const previous = previousPromotion?.componentes?.[index];
@@ -531,8 +627,8 @@ export default function PromotionsSettings({
           componentes,
           quantidades: finalQuantities,
           ativo: form.ativo,
-          inicio_em: campaignInstant(form.inicio, form.fuso),
-          fim_em: campaignInstant(form.fim, form.fuso),
+          inicio_em: inicioIso,
+          fim_em: fimIso,
           fuso_horario: form.fuso,
           imagem_url: form.imagemUrl.trim() || null,
         }),
@@ -620,6 +716,70 @@ export default function PromotionsSettings({
     setNotice('');
   };
 
+  const normalizedFormQtys = normalizeSlotQuantities(form.slotIds.length, form.slotQuantities);
+  const selectedSlots = useMemo(
+    () =>
+      form.slotIds
+        .map((id, index) => {
+          const product = productById.get(id);
+          if (!product) return null;
+          return {
+            product,
+            qty: normalizedFormQtys[index] ?? 1,
+          };
+        })
+        .filter((entry): entry is { product: CatalogProduct; qty: number } => Boolean(entry)),
+    [form.slotIds, normalizedFormQtys, productById],
+  );
+
+  const previewRecipeCostSummary = useMemo(() => {
+    if (!recipeSnapshots.loaded || selectedSlots.length === 0) return null;
+    if (recipeSnapshots.fichas.length === 0 && recipeSnapshots.insumos.length === 0) return null;
+    if (form.tipo === 'compre_ganhe' && form.giftSource === 'brinde_simples') {
+      return { complete: false as const, cost: null, missingNames: [form.brindeNome.trim() || 'brinde livre'] };
+    }
+    let totalCost = 0;
+    let complete = true;
+    const missingNames: string[] = [];
+    for (const entry of selectedSlots) {
+      const unitCost = recipeCostByProductId.get(entry.product.id) ?? null;
+      if (unitCost == null || unitCost <= 0) {
+        complete = false;
+        missingNames.push(entry.product.nome);
+      } else {
+        totalCost += unitCost * entry.qty;
+      }
+    }
+    return {
+      complete,
+      cost: complete && totalCost > 0 ? totalCost : null,
+      missingNames,
+    };
+  }, [form.brindeNome, form.giftSource, form.tipo, recipeCostByProductId, recipeSnapshots.fichas.length, recipeSnapshots.insumos.length, recipeSnapshots.loaded, selectedSlots]);
+
+  const sortedPromotions = useMemo(() => {
+    return [...promotions].sort((a, b) => {
+      const stA = a.status || (a.ativo ? 'ativa' : 'pausada');
+      const stB = b.status || (b.ativo ? 'ativa' : 'pausada');
+      const rankDiff = STATUS_SORT_ORDER[stA] - STATUS_SORT_ORDER[stB];
+      return rankDiff !== 0 ? rankDiff : a.nome.localeCompare(b.nome, 'pt-BR');
+    });
+  }, [promotions]);
+
+  const promotionStatusCounts = useMemo(() => {
+    const counts = { todas: promotions.length, ativa: 0, agendada: 0, pausada: 0, encerrada: 0 };
+    for (const p of promotions) {
+      const st = p.status || (p.ativo ? 'ativa' : 'pausada');
+      counts[st] += 1;
+    }
+    return counts;
+  }, [promotions]);
+
+  const visiblePromotions = useMemo(() => {
+    if (statusFilter === 'todas') return sortedPromotions;
+    return sortedPromotions.filter((p) => (p.status || (p.ativo ? 'ativa' : 'pausada')) === statusFilter);
+  }, [sortedPromotions, statusFilter]);
+
   if (loading && !available) {
     return (
       <div className="rounded-2xl border border-koma-border bg-koma-panel p-4 text-sm text-koma-muted">
@@ -659,18 +819,6 @@ export default function PromotionsSettings({
     );
   }
 
-  const normalizedFormQtys = normalizeSlotQuantities(form.slotIds.length, form.slotQuantities);
-  const selectedSlots = form.slotIds
-    .map((id, index) => {
-      const product = productById.get(id);
-      if (!product) return null;
-      return {
-        product,
-        qty: normalizedFormQtys[index] ?? 1,
-      };
-    })
-    .filter((entry): entry is { product: CatalogProduct; qty: number } => Boolean(entry));
-
   const previewPrice = Number(form.preco);
   const hasValidPreviewPrice = Boolean(form.preco.trim()) && Number.isFinite(previewPrice) && previewPrice > 0;
 
@@ -700,6 +848,10 @@ export default function PromotionsSettings({
     selectedSlots.map((entry) => ({ nome: entry.product.nome, qty: entry.qty })),
     form.tipo === 'compre_ganhe' && form.giftSource === 'brinde_simples' ? form.brindeNome : null,
   );
+
+  const previewPausedProducts = selectedSlots
+    .filter((entry) => entry.product.ativo === false)
+    .map((entry) => entry.product.nome);
 
   const mainProductForBuyGet = productById.get(form.slotIds[0] || '');
   const mainBuyQty = clampPromotionQuantity(normalizedFormQtys[0] ?? 1, 20);
@@ -1384,12 +1536,15 @@ export default function PromotionsSettings({
                         new Set([form.fuso, 'America/Fortaleza', 'America/Sao_Paulo', 'America/Manaus', 'America/Rio_Branco']),
                       ).map((zone) => (
                         <option key={zone} value={zone}>
-                          {zone}
+                          {TIMEZONE_LABELS[zone] || zone}
                         </option>
                       ))}
                     </select>
                   </label>
                 </div>
+                <p className="rounded-lg border border-koma-border bg-koma-card px-3 py-2 text-xs font-semibold text-koma-secondary tabular-nums">
+                  Vigência: {formatPromotionWindow(campaignInstant(form.inicio, form.fuso), campaignInstant(form.fim, form.fuso), form.fuso)}
+                </p>
                 <p className="text-xs text-koma-muted">
                   Sem início, a oferta habilitada entra no ar ao salvar. Sem encerramento, permanece válida até ser pausada.
                 </p>
@@ -1500,6 +1655,56 @@ export default function PromotionsSettings({
                 </div>
               </div>
 
+              <p className="text-xs font-semibold text-koma-secondary tabular-nums">
+                {formatPromotionWindow(campaignInstant(form.inicio, form.fuso), campaignInstant(form.fim, form.fuso), form.fuso)}
+              </p>
+
+              {previewPausedProducts.length > 0 && (
+                <p
+                  className="flex items-start gap-2 rounded-xl border px-3 py-2 text-xs font-semibold"
+                  style={{
+                    background: 'var(--koma-warning-bg)',
+                    borderColor: 'var(--koma-warning-border)',
+                    color: 'var(--koma-warning-text)',
+                  }}
+                >
+                  <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  <span>Item pausado no catálogo ({previewPausedProducts.join(', ')}): reative no catálogo para exibir esta oferta.</span>
+                </p>
+              )}
+
+              {previewRecipeCostSummary && (
+                <div className="rounded-xl border border-koma-border bg-koma-card px-3 py-2.5 text-xs tabular-nums">
+                  {previewRecipeCostSummary.complete && previewRecipeCostSummary.cost != null ? (
+                    <>
+                      <span className="block text-koma-muted">
+                        Custo estimado das fichas: <strong className="text-koma-foreground">{money(previewRecipeCostSummary.cost)}</strong>
+                      </span>
+                      {hasValidPreviewPrice ? (
+                        <span
+                          className="mt-0.5 block font-semibold"
+                          style={{
+                            color:
+                              previewPrice - previewRecipeCostSummary.cost <= 0
+                                ? 'var(--koma-danger-text)'
+                                : 'var(--koma-success-text)',
+                          }}
+                        >
+                          Margem teórica da oferta: {money(previewPrice - previewRecipeCostSummary.cost)} (
+                          {(((previewPrice - previewRecipeCostSummary.cost) / previewPrice) * 100).toFixed(1)}%)
+                        </span>
+                      ) : (
+                        <span className="mt-0.5 block text-koma-muted">Informe o preço da oferta para conferir a margem teórica.</span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="block font-semibold" style={{ color: 'var(--koma-warning-text)' }}>
+                      Custo das fichas: Sem custo cadastrado em {previewRecipeCostSummary.missingNames.join(', ')} (não tratado como zero).
+                    </span>
+                  )}
+                </div>
+              )}
+
               <p className="text-xs leading-relaxed text-koma-muted">
                 O servidor confirma o preço da oferta no checkout. Adicionais pagos e entrega são cobrados à parte.
               </p>
@@ -1542,106 +1747,187 @@ export default function PromotionsSettings({
           </p>
         </div>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2" aria-label="Ofertas cadastradas">
-          {promotions.map((p) => {
-            const tipo = inferPromotionType(p);
-            const qtys = normalizeSlotQuantities(p.componentes.length, p.quantidades);
-            const itemsSummary = formatPromotionItemsSummary(
-              p.componentes.map((slot, index) => ({
-                nome: productById.get(slot?.[0] || '')?.nome || '',
-                qty: qtys[index] ?? 1,
-              })),
-              p.brinde_nome,
-            );
-            const statusKey = p.status || (p.ativo ? 'ativa' : 'pausada');
-            const statusLabel = {
-              agendada: 'Agendada',
-              ativa: 'Ativa',
-              pausada: 'Pausada',
-              encerrada: 'Encerrada',
-            }[statusKey];
-            const statusStyle =
-              statusKey === 'ativa'
-                ? {
-                    background: 'var(--koma-success-bg)',
-                    borderColor: 'var(--koma-success-border)',
-                    color: 'var(--koma-success-text)',
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar ofertas por status">
+            {([
+              { id: 'todas', label: 'Todas' },
+              { id: 'ativa', label: 'Ativas' },
+              { id: 'agendada', label: 'Agendadas' },
+              { id: 'pausada', label: 'Pausadas' },
+              { id: 'encerrada', label: 'Encerradas' },
+            ] as const).map((item) => {
+              const count = promotionStatusCounts[item.id];
+              if (item.id !== 'todas' && count === 0) return null;
+              const active = statusFilter === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setStatusFilter(item.id)}
+                  className="min-h-10 rounded-xl border px-3 text-xs font-semibold tabular-nums transition"
+                  style={
+                    active
+                      ? {
+                          background: 'var(--koma-action-bg)',
+                          borderColor: 'var(--koma-action-bg)',
+                          color: 'var(--koma-action-text)',
+                        }
+                      : {
+                          background: 'var(--koma-surface-card)',
+                          borderColor: 'var(--koma-border-default)',
+                          color: 'var(--koma-text-secondary)',
+                        }
                   }
-                : statusKey === 'agendada'
-                  ? {
-                      background: 'var(--koma-info-bg)',
-                      borderColor: 'var(--koma-info-border)',
-                      color: 'var(--koma-info-text)',
-                    }
-                  : {
-                      background: 'var(--koma-surface-panel)',
-                      borderColor: 'var(--koma-border-default)',
-                      color: 'var(--koma-text-muted)',
-                    };
+                >
+                  {item.label} ({count})
+                </button>
+              );
+            })}
+          </div>
 
-            return (
-              <article key={p.id} className="flex flex-col gap-3 rounded-xl border border-koma-border bg-koma-card p-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-1">
-                    <span className="inline-block rounded-full border border-koma-border bg-koma-panel px-2.5 py-0.5 text-xs font-semibold text-koma-secondary">
-                      {getPromotionTypeLabel(tipo)}
+          <div className="grid gap-3 sm:grid-cols-2" aria-label="Ofertas cadastradas">
+            {visiblePromotions.map((p) => {
+              const tipo = inferPromotionType(p);
+              const qtys = normalizeSlotQuantities(p.componentes.length, p.quantidades);
+              const itemsSummary = formatPromotionItemsSummary(
+                p.componentes.map((slot, index) => ({
+                  nome: productById.get(slot?.[0] || '')?.nome || '',
+                  qty: qtys[index] ?? 1,
+                })),
+                p.brinde_nome,
+              );
+              const pausedCatalogItems = p.componentes
+                .map((slot) => productById.get(slot?.[0] || ''))
+                .filter((prod): prod is CatalogProduct => Boolean(prod && prod.ativo === false))
+                .map((prod) => prod.nome);
+              const regularTotal = calculatePromotionRegularTotal(
+                p.componentes
+                  .map((slot, index) => {
+                    const prod = productById.get(slot?.[0] || '');
+                    return prod ? { preco: prod.preco, qty: qtys[index] ?? 1 } : null;
+                  })
+                  .filter((entry): entry is { preco: number; qty: number } => Boolean(entry)),
+              );
+              const discountPct =
+                regularTotal > p.preco && regularTotal > 0
+                  ? Math.round(((regularTotal - p.preco) / regularTotal) * 100)
+                  : null;
+              const statusKey = p.status || (p.ativo ? 'ativa' : 'pausada');
+              const statusLabel = {
+                agendada: 'Agendada',
+                ativa: 'Ativa',
+                pausada: 'Pausada',
+                encerrada: 'Encerrada',
+              }[statusKey];
+              const statusStyle =
+                statusKey === 'ativa'
+                  ? {
+                      background: 'var(--koma-success-bg)',
+                      borderColor: 'var(--koma-success-border)',
+                      color: 'var(--koma-success-text)',
+                    }
+                  : statusKey === 'agendada'
+                    ? {
+                        background: 'var(--koma-info-bg)',
+                        borderColor: 'var(--koma-info-border)',
+                        color: 'var(--koma-info-text)',
+                      }
+                    : {
+                        background: 'var(--koma-surface-panel)',
+                        borderColor: 'var(--koma-border-default)',
+                        color: 'var(--koma-text-muted)',
+                      };
+
+              return (
+                <article key={p.id} className="flex flex-col gap-3 rounded-xl border border-koma-border bg-koma-card p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="inline-block rounded-full border border-koma-border bg-koma-panel px-2.5 py-0.5 text-xs font-semibold text-koma-secondary">
+                          {getPromotionTypeLabel(tipo)}
+                        </span>
+                        {discountPct != null && discountPct > 0 && (
+                          <span
+                            className="inline-block rounded-full border px-2 py-0.5 text-xs font-bold tabular-nums"
+                            style={{
+                              background: 'var(--koma-success-bg)',
+                              borderColor: 'var(--koma-success-border)',
+                              color: 'var(--koma-success-text)',
+                            }}
+                          >
+                            {discountPct}% OFF
+                          </span>
+                        )}
+                      </div>
+                      <h3
+                        className="text-sm font-bold text-koma-foreground"
+                        style={{ fontFamily: 'var(--koma-font-display)' }}
+                      >
+                        {p.nome}
+                      </h3>
+                    </div>
+                    <span
+                      className="shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold"
+                      style={statusStyle}
+                    >
+                      {statusLabel}
                     </span>
-                    <h3
-                      className="text-sm font-bold text-koma-foreground"
-                      style={{ fontFamily: 'var(--koma-font-display)' }}
-                    >
-                      {p.nome}
-                    </h3>
                   </div>
-                  <span
-                    className="shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold"
-                    style={statusStyle}
-                  >
-                    {statusLabel}
-                  </span>
-                </div>
-                {itemsSummary && (
-                  <p className="rounded-lg border border-koma-border bg-koma-panel px-2.5 py-1.5 text-xs font-semibold text-koma-secondary tabular-nums">
-                    Inclui: {itemsSummary}
-                  </p>
-                )}
-                {(p.inicio_em || p.fim_em) && (
+                  {itemsSummary && (
+                    <p className="rounded-lg border border-koma-border bg-koma-panel px-2.5 py-1.5 text-xs font-semibold text-koma-secondary tabular-nums">
+                      Inclui: {itemsSummary}
+                    </p>
+                  )}
+                  {pausedCatalogItems.length > 0 && (
+                    <p
+                      className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold"
+                      style={{
+                        background: 'var(--koma-warning-bg)',
+                        borderColor: 'var(--koma-warning-border)',
+                        color: 'var(--koma-warning-text)',
+                      }}
+                    >
+                      <AlertTriangle size={13} className="shrink-0" aria-hidden="true" />
+                      Produto pausado no catálogo: {pausedCatalogItems.join(', ')}
+                    </p>
+                  )}
                   <p className="text-xs text-koma-muted tabular-nums">
-                    {p.inicio_em
-                      ? 'De ' + campaignLocalTime(p.inicio_em, p.fuso_horario || 'America/Fortaleza').replace('T', ' ')
-                      : 'Sem início definido'}
-                    {p.fim_em
-                      ? ' até ' + campaignLocalTime(p.fim_em, p.fuso_horario || 'America/Fortaleza').replace('T', ' ')
-                      : ' · sem término'}
+                    {formatPromotionWindow(p.inicio_em, p.fim_em, p.fuso_horario || 'America/Fortaleza')}
                   </p>
-                )}
-                {p.descricao && <p className="line-clamp-2 text-xs text-koma-muted">{p.descricao}</p>}
-                <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-koma-border pt-3">
-                  <strong className="text-base font-bold text-koma-foreground tabular-nums">{money(p.preco)}</strong>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() => edit(p)}
-                      className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3 text-xs font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50"
-                    >
-                      Editar
-                    </button>
-                    <button
-                      type="button"
-                      disabled={saving || p.status === 'encerrada'}
-                      onClick={() => void toggle(p)}
-                      aria-label={p.ativo ? 'Pausar ' + p.nome : 'Publicar ' + p.nome}
-                      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-panel px-3 text-xs font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50"
-                    >
-                      {p.ativo ? <ToggleRight size={18} aria-hidden="true" /> : <ToggleLeft size={18} aria-hidden="true" />}
-                      {p.ativo ? 'Pausar' : 'Publicar'}
-                    </button>
+                  {p.descricao && <p className="line-clamp-2 text-xs text-koma-muted">{p.descricao}</p>}
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-koma-border pt-3">
+                    <div className="tabular-nums">
+                      {regularTotal > p.preco && (
+                        <span className="block text-xs text-koma-muted line-through">De {money(regularTotal)}</span>
+                      )}
+                      <strong className="text-base font-bold text-koma-foreground">{money(p.preco)}</strong>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => edit(p)}
+                        className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3 text-xs font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50"
+                      >
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving || p.status === 'encerrada'}
+                        onClick={() => void toggle(p)}
+                        aria-label={p.ativo ? 'Pausar ' + p.nome : 'Publicar ' + p.nome}
+                        className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-panel px-3 text-xs font-semibold text-koma-foreground hover:bg-koma-raised disabled:opacity-50"
+                      >
+                        {p.ativo ? <ToggleRight size={18} aria-hidden="true" /> : <ToggleLeft size={18} aria-hidden="true" />}
+                        {p.ativo ? 'Pausar' : 'Publicar'}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </article>
-            );
-          })}
+                </article>
+              );
+            })}
+          </div>
         </div>
       )}
     </section>
