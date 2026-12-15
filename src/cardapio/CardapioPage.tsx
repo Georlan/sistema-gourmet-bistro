@@ -166,6 +166,7 @@ export default function CardapioPage() {
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [cartAnnouncement, setCartAnnouncement] = useState("");
   const lastReportedMenuIdRef = useRef<string | number | null>(null);
+  const loadRequestSeqRef = useRef(0);
 
   const showNotification = useCallback((message: string) => {
     setNotice(message);
@@ -298,6 +299,7 @@ export default function CardapioPage() {
   }, []);
 
   const loadRestaurantData = useCallback(async (background = false, force = background) => {
+    const requestSeq = ++loadRequestSeqRef.current;
     const loadStartedAt = performance.now();
     if (!background) {
       setIsLoading(true);
@@ -305,7 +307,7 @@ export default function CardapioPage() {
     }
     const identifier = getPublicMenuIdentifier();
     if (!identifier) {
-      if (!background) {
+      if (!background && requestSeq === loadRequestSeqRef.current) {
         setErrorMsg("Cardápio não encontrado ou ainda não publicado.");
         setIsLoading(false);
       }
@@ -326,6 +328,7 @@ export default function CardapioPage() {
         identifier,
         force,
       });
+      if (requestSeq !== loadRequestSeqRef.current) return;
       const qaActive = payload.modo_homologacao_qa === true
         || payload.restaurante?.origem_disponibilidade === 'qa_expired';
       setIsQaMode(qaActive);
@@ -615,6 +618,7 @@ export default function CardapioPage() {
         }
       }
     } catch (error) {
+      if (requestSeq !== loadRequestSeqRef.current) return;
       if (background) {
         console.warn("Falha ao atualizar cardápio público em segundo plano; mantendo snapshot atual:", error);
       } else {
@@ -1415,11 +1419,18 @@ export default function CardapioPage() {
   if (errorMsg || !activeBrand) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-koma-page p-6 text-koma-foreground">
-        <div className="max-w-md rounded-3xl border border-rose-500/20 bg-koma-panel p-8 text-center">
-          <XCircle className="mx-auto h-10 w-10 text-rose-400" />
-          <h2 className="mt-4 text-lg font-black">Não conseguimos abrir este cardápio</h2>
+        <div className="w-full max-w-md rounded-3xl border border-koma-border bg-koma-panel p-8 text-center shadow-xl">
+          <XCircle className="mx-auto h-10 w-10" style={{ color: "var(--koma-danger-text)" }} aria-hidden="true" />
+          <h2 className="mt-4 font-display text-lg font-black text-koma-foreground">Não conseguimos abrir este cardápio</h2>
           <p className="mt-2 text-xs leading-relaxed text-koma-muted">{errorMsg}</p>
-          <button type="button" onClick={() => void loadRestaurantData()} className="mt-5 rounded-xl bg-emerald-500 px-5 py-3 text-xs font-black text-white">Tentar novamente</button>
+          <button
+            type="button"
+            onClick={() => void loadRestaurantData(false, true)}
+            style={{ background: "var(--koma-action-bg)", color: "var(--koma-action-text)" }}
+            className="mt-5 min-h-11 rounded-xl px-5 py-3 text-xs font-black transition hover:opacity-90 cursor-pointer"
+          >
+            Tentar novamente
+          </button>
         </div>
       </div>
     );
@@ -1560,6 +1571,10 @@ export default function CardapioPage() {
           product={selectedProduct}
           restaurantId={activeBrand.id}
           initialItem={editingCartItem || undefined}
+          orderingEnabled={cartAssemblyEnabled}
+          orderingMessage={orderingMessage}
+          nextOpeningLabel={activeBrand.nextOpeningLabel}
+          availabilitySource={activeBrand.availabilitySource}
           onClose={closeProductModal}
           onAddToCart={handleAddToCart}
         />
@@ -1637,6 +1652,8 @@ export default function CardapioPage() {
             onAuthClick={() => setIsAuthOpen(true)}
             orderingEnabled={orderingEnabled}
             orderingMessage={orderingMessage}
+            nextOpeningLabel={activeBrand.nextOpeningLabel}
+            availabilitySource={activeBrand.availabilitySource}
             draftRestoreIssues={draftRestoreIssues}
             onDismissDraftRestoreIssues={() => setDraftRestoreIssues([])}
           />
