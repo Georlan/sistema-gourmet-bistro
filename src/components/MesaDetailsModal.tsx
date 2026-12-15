@@ -40,13 +40,26 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = (props) => {
   } = props;
   const [orderReprintRequests] = React.useState(createPrintActionRequests);
   const [launchIdentities, setLaunchIdentities] = React.useState<LaunchIdentityMap>({});
+  const [billRequested, setBillRequested] = React.useState(false);
+  const [isRequestingBill, setIsRequestingBill] = React.useState(false);
+  const requestingBillRef = React.useRef(false);
   // A check with no launch still occupies the table. Compute table facts from
   // the original checks, before the consumption view splits them into launches.
-  const tableOperationalState = React.useMemo(() => deriveTableOperationalState({
+  const baseTableOperationalState = React.useMemo(() => deriveTableOperationalState({
     table,
     orders,
     now: props.currentTime,
   }), [table, orders, props.currentTime]);
+  const tableOperationalState = React.useMemo(() => {
+    if (!billRequested || baseTableOperationalState.financial === 'AWAITING_PAYMENT') {
+      return baseTableOperationalState;
+    }
+    return {
+      ...baseTableOperationalState,
+      financial: 'AWAITING_PAYMENT' as const,
+      hasPaymentRequest: true,
+    };
+  }, [baseTableOperationalState, billRequested]);
 
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -141,6 +154,39 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = (props) => {
       }
     : undefined;
 
+  React.useEffect(() => {
+    setBillRequested(false);
+    setIsRequestingBill(false);
+    requestingBillRef.current = false;
+  }, [table?.id, familyMembershipKey]);
+
+  const handleRequestBill = React.useCallback(async () => {
+    if (requestingBillRef.current || orders.length === 0) return;
+    const token = currentAuthToken();
+    if (!token) throw new Error('Sessão expirada. Entre novamente para solicitar a conta.');
+    const checkIds = Array.from(new Set(orders.map(order => getOrderCheckId(order)).filter(Boolean)));
+    if (checkIds.length === 0) return;
+
+    requestingBillRef.current = true;
+    setIsRequestingBill(true);
+    try {
+      for (const checkId of checkIds) {
+        const response = await fetch(`${API_BASE_URL}/comandas/${encodeURIComponent(checkId)}/pedir-conta`, {
+          method: 'PUT',
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!response.ok) {
+          const detail = await response.json().catch(() => null);
+          throw new Error(detail?.detail || 'Não foi possível solicitar a conta desta mesa.');
+        }
+      }
+      setBillRequested(true);
+    } finally {
+      requestingBillRef.current = false;
+      setIsRequestingBill(false);
+    }
+  }, [orders]);
+
   return (
     <MesaDetailsModalBase
       {...props}
@@ -150,6 +196,8 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = (props) => {
       onUnmergeTable={handleUnmergeTable}
       onPrintKitchenLaunch={handlePrintLaunch}
       onTransferItems={onTransferItems}
+      onRequestBill={orders.length > 0 ? handleRequestBill : undefined}
+      isRequestingBill={isRequestingBill}
     />
   );
 };

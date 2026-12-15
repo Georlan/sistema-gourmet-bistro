@@ -163,15 +163,15 @@ test('Onda 2: erro inicial com nova tentativa, retorno fluido, edição na sacol
   await modal.locator('#btn-add-to-cart-action').click();
   await expect(modal).toBeHidden();
 
-  // Abre sacola e confere mínimo + retorno fluido ("Adicionar mais itens")
+  // Abre sacola e confere mínimo no botão principal + retorno fluido
   const cart = page.locator('#cart-drawer-container');
   if (!(await cart.isVisible())) {
     await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
   }
   await expect(cart).toBeVisible();
-  await expect(cart).toContainText('Faltam R$ 7,00 para o pedido mínimo');
+  await expect(cart.locator('#btn-confirm-order')).toContainText('Faltam R$ 7,00 para entrega · Adicionar itens');
 
-  await cart.locator('#btn-cart-add-more').click();
+  await cart.locator('#btn-confirm-order').click();
   await expect(cart).toBeHidden();
 
   // Adiciona bebida e volta para a sacola

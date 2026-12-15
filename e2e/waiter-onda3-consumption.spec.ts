@@ -142,6 +142,10 @@ async function setupWaiterOnda3(page: Page, options: ScenarioOptions = {}) {
       closed = true;
       return route.fulfill({ json: { ok: true } });
     }
+    if (method === 'PUT' && path === '/comandas/chk-onda3/pedir-conta') {
+      writes.push({ method, path });
+      return route.fulfill({ json: { ...currentCheck(), status_comanda: 'aguardando_pagamento' } });
+    }
     if (method === 'PUT' && path === '/comandas/itens/item-prep-2') {
       writes.push({ method, path, body: request.postDataJSON() });
       if (options.failEdit) {
@@ -201,24 +205,37 @@ test('Onda 3: consumo -> só prontos -> servir sem duplo disparo -> Escape em su
   await expect(page.locator('.kw-consumption')).toBeVisible();
 });
 
-test('Onda 3: pagamento em fechamento bloqueia novo lançamento, exibe já pago/falta e trava duplo fechamento', async ({ page }) => {
-  const state = await setupWaiterOnda3(page, {
+test('Onda 3: pagamento em fechamento bloqueia novo lançamento, exibe Aguardar recebimento no Caixa sem Fechar Mesa', async ({ page }) => {
+  await setupWaiterOnda3(page, {
     awaitingPayment: true,
     partialPaid: 20,
+    canCloseTable: true,
+  });
+  await page.locator('#mesa-card-2').click();
+  await expect(page.locator('.kw-consumption')).toBeVisible();
+
+  // Estado financeiro claro, bloqueio de novo lançamento e zero contradição com "Fechar Mesa"
+  await expect(page.locator('.kw-consumption-payment-state')).toContainText('Conta em fechamento · pagamento no Caixa.');
+  await expect(page.locator('.kw-consumption-payment-state')).toContainText('Já pago: R$ 20,00');
+  await expect(page.locator('.kw-consumption-payment-state')).toContainText('Falta: R$ 42,70');
+  await expect(page.locator('#waiter-next-action-awaiting')).toContainText('Aguardar recebimento no Caixa');
+  await expect(page.locator('#close-table-btn-consumo')).toHaveCount(0);
+  await expect(page.locator('#tab-lancamento-btn')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Adicionar Itens', exact: true })).toHaveCount(0);
+});
+
+test('Onda 4: fechar mesa quando permitido trava duplo fechamento e exibe aviso de itens pendentes', async ({ page }) => {
+  const state = await setupWaiterOnda3(page, {
+    awaitingPayment: false,
     canCloseTable: true,
     deferClose: true,
   });
   await page.locator('#mesa-card-2').click();
   await expect(page.locator('.kw-consumption')).toBeVisible();
 
-  // Estado financeiro claro e bloqueio de novo lançamento
-  await expect(page.locator('.kw-consumption-payment-state')).toContainText('Conta em fechamento · pagamento no Caixa.');
-  await expect(page.locator('.kw-consumption-payment-state')).toContainText('Já pago: R$ 20,00');
-  await expect(page.locator('.kw-consumption-payment-state')).toContainText('Falta: R$ 42,70');
-  await expect(page.locator('#tab-lancamento-btn')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Adicionar Itens', exact: true })).toHaveCount(0);
+  await expect(page.locator('#waiter-serve-ready-btn')).toContainText('Servir prontos');
 
-  // Fechar mesa: 1º clique pede confirmação e avisa itens pendentes; 2º clique trava duplo toque
+  // Fechar mesa (secundário quando permitido): 1º clique pede confirmação e avisa itens pendentes; 2º clique trava duplo toque
   const closeBtn = page.locator('#close-table-btn-consumo');
   await closeBtn.click();
   await expect(closeBtn).toContainText('Confirmar encerramento?');
@@ -233,4 +250,18 @@ test('Onda 3: pagamento em fechamento bloqueia novo lançamento, exibe já pago/
   await expect.poll(() => state.writes.filter(w => w.path.endsWith('/fechar')).length).toBe(1);
   state.releaseClose();
   await expect(page.locator('.kw-consumption')).toHaveCount(0);
+});
+
+test('Onda 4: solicitar conta transiciona para Aguardar recebimento no Caixa sem destacar Fechar Mesa', async ({ page }) => {
+  const state = await setupWaiterOnda3(page, {
+    awaitingPayment: false,
+    canCloseTable: true,
+  });
+  await page.locator('#mesa-card-2').click();
+  await expect(page.locator('.kw-consumption')).toBeVisible();
+
+  await page.locator('#waiter-request-bill-secondary-btn').click();
+  await expect.poll(() => state.writes.filter(w => w.path.endsWith('/pedir-conta')).length).toBe(1);
+  await expect(page.locator('#waiter-next-action-awaiting')).toContainText('Aguardar recebimento no Caixa');
+  await expect(page.locator('#close-table-btn-consumo')).toHaveCount(0);
 });

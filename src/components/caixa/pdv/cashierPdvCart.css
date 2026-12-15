@@ -62,17 +62,17 @@
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  gap: .5rem;
+  gap: .375rem;
   min-height: 0;
-  padding: .625rem;
+  padding: .5rem .625rem;
   overflow: visible;
 }
 .cashier-pdv-view .cashier-pdv-cart__line {
   display: flex;
   flex-direction: column;
-  gap: .5rem;
+  gap: .3125rem;
   min-width: 0;
-  padding: .625rem;
+  padding: .5rem .625rem;
   border: 1px solid var(--koma-border-default);
   border-radius: .875rem;
   background: var(--koma-surface-card);
@@ -177,15 +177,15 @@
 }
 .cashier-pdv-view .cashier-pdv-cart__notes {
   min-width: 0;
-  padding-top: .4rem;
+  padding-top: .25rem;
   border-top: 1px solid var(--koma-border-default);
 }
 .cashier-pdv-view .cashier-pdv-cart__notes > summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: .625rem;
-  min-height: 2.5rem;
+  gap: .5rem;
+  min-height: 2rem;
   color: var(--koma-text-secondary);
   cursor: pointer;
   font-size: .75rem;
@@ -265,6 +265,8 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding-top: .5rem;
+  scroll-padding-bottom: 1rem;
 }
 .cashier-pdv-view .cashier-pdv-cart__review-fields {
   flex: 0 0 auto;
@@ -272,6 +274,7 @@
   padding: .625rem .75rem .75rem;
   border-top: 1px solid var(--koma-border-default);
   overflow: visible;
+  scroll-padding-bottom: 1rem;
 }
 .cashier-pdv-view .cashier-pdv-cart__review-fields > * + * { margin-top: .875rem; }
 .cashier-pdv-view .cashier-pdv-cart__review-fields label {
@@ -297,7 +300,7 @@
 }
 .cashier-pdv-view .cashier-pdv-cart__total > span:last-child { font-size: 1.25rem; }
 .cashier-pdv-view #pdv-submit-btn {
-  min-height: 3rem;
+  min-height: 44px;
   border-radius: .75rem;
   font-size: .875rem;
 }
@@ -312,7 +315,24 @@
 @media (min-width: 1280px) {
   .cashier-pdv-view .cashier-pdv-cart {
     align-self: flex-start;
-    max-height: min(calc(100dvh - 9.5rem), 49rem);
+    max-height: min(calc(100dvh - 8.5rem), 52rem);
+  }
+  .cashier-pdv-view .cashier-pdv-cart:not(.is-empty-cart) .cashier-pdv-cart__body {
+    overflow: hidden;
+  }
+  .cashier-pdv-view .cashier-pdv-cart:not(.is-empty-cart) .cashier-pdv-cart-scroll {
+    flex: 1 1 0%;
+    min-height: 9rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+  .cashier-pdv-view .cashier-pdv-cart:not(.is-empty-cart) .cashier-pdv-cart__review-fields {
+    flex: 0 0 auto;
+    max-height: 62%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
   }
 }
 @media (max-width: 1279px) {

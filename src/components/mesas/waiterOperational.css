@@ -160,6 +160,10 @@ html[data-koma-text-context="garcom"][data-koma-text-size] {font-size:100%}
 .waiter-shell .kw-consumption-total {background:var(--kw-raised);border-radius:22px;border:0}
 .waiter-shell .kw-consumption-total > div {flex-wrap:wrap;gap:12px}
 .waiter-shell .kw-consumption-summary button {border-radius:999px;min-height:44px;text-transform:none;letter-spacing:0}
+.waiter-shell .kw-waiter-cta-primary {background:var(--kw-accent);color:var(--kw-accent-ink);border:1px solid transparent}
+.waiter-shell .kw-waiter-cta-secondary {background:var(--kw-raised);color:var(--kw-ink);border:1px solid var(--kw-line)}
+.waiter-shell .kw-waiter-cta-danger {background:var(--koma-danger-bg);color:var(--koma-danger-text);border-color:var(--koma-danger-border)}
+.waiter-shell .kw-waiter-awaiting-cta {background:var(--kw-raised);color:var(--kw-ink);border:1px solid var(--kw-line);border-radius:14px}
 .waiter-shell .kw-consumption [id^="placed-order-"] {background:var(--kw-surface);border-radius:24px;border:1px solid var(--kw-line)}
 .waiter-shell .kw-flow [data-testid="waiter-product-config"] {background:var(--kw-surface);border-radius:26px}
 @media(max-width:639px) {
