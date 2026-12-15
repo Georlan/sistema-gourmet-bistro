@@ -51,6 +51,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = (props) => {
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      if (event.defaultPrevented || document.querySelector('dialog[open], #edit-item-modal-overlay, #close-print-preview-btn, #close-kitchen-reprint-btn')) return;
       event.preventDefault();
       props.onClose();
     };
