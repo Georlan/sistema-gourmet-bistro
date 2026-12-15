@@ -3,7 +3,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import clsx from 'clsx';
 import { motion } from 'motion/react';
 import { Card, CardContent, CardHeader } from '../ui/card';
-import { TimelineContent } from '../ui/timeline-animation';
 import {
   CheckCircle2,
   Sparkles,
@@ -50,15 +49,16 @@ const PricingSwitch = ({ isYearly, onSwitch }: { isYearly: boolean; onSwitch: (y
       <div className="relative z-10 mx-auto flex w-fit rounded-full bg-koma-panel border border-koma-border p-1">
         <button
           type="button"
+          aria-pressed={!isYearly}
           onClick={() => onSwitch(false)}
-          className={`relative z-10 w-fit sm:h-10 h-9 rounded-full sm:px-5 px-3 sm:py-1 py-0.5 text-xs font-bold transition-colors cursor-pointer ${
+          className={`relative z-10 w-fit min-h-11 rounded-full sm:px-5 px-4 py-1 text-xs font-bold transition-colors cursor-pointer ${
             !isYearly ? "text-zinc-950" : "text-koma-subtle hover:text-koma-foreground"
           }`}
         >
           {!isYearly && (
             <motion.span
               layoutId="switch_koma"
-              className="absolute top-0 left-0 sm:h-10 h-9 w-full rounded-full bg-emerald-500 shadow-md shadow-emerald-950/50"
+              className="absolute inset-0 rounded-full bg-emerald-500 shadow-md shadow-emerald-950/50"
               transition={{ type: "spring", stiffness: 500, damping: 30 }}
             />
           )}
@@ -67,22 +67,23 @@ const PricingSwitch = ({ isYearly, onSwitch }: { isYearly: boolean; onSwitch: (y
 
         <button
           type="button"
+          aria-pressed={isYearly}
           onClick={() => onSwitch(true)}
-          className={`relative z-10 w-fit sm:h-10 h-9 flex-shrink-0 rounded-full sm:px-5 px-3 sm:py-1 py-0.5 text-xs font-bold transition-colors cursor-pointer ${
+          className={`relative z-10 w-fit min-h-11 flex-shrink-0 rounded-full sm:px-5 px-4 py-1 text-xs font-bold transition-colors cursor-pointer ${
             isYearly ? "text-zinc-950" : "text-koma-subtle hover:text-koma-foreground"
           }`}
         >
           {isYearly && (
             <motion.span
               layoutId="switch_koma"
-              className="absolute top-0 left-0 sm:h-10 h-9 w-full rounded-full bg-emerald-500 shadow-md shadow-emerald-950/50"
+              className="absolute inset-0 rounded-full bg-emerald-500 shadow-md shadow-emerald-950/50"
               transition={{ type: "spring", stiffness: 500, damping: 30 }}
             />
           )}
           <span className="relative flex items-center gap-1.5">
             Anual
             <span className={`rounded-full px-2 py-0.5 text-[9px] font-extrabold transition-colors ${
-              isYearly ? "bg-zinc-950/30 text-zinc-950" : "bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30"
+              isYearly ? "bg-zinc-950/20 text-zinc-950" : "bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
             }`}>
               Economize {ANNUAL_DISCOUNT_RATE * 100}%
             </span>
@@ -121,23 +122,6 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
     return acc;
   }, {} as Record<string, FeatureComparisonRow[]>);
 
-  const revealVariants = {
-    visible: (i: number) => ({
-      y: 0,
-      opacity: 1,
-      filter: "blur(0px)",
-      transition: {
-        delay: i * 0.15,
-        duration: 0.4,
-      },
-    }),
-    hidden: {
-      filter: "blur(6px)",
-      y: -15,
-      opacity: 0,
-    },
-  };
-
   const getPlanContactUrl = (planName: string) => {
     const message = `Olá! Quero falar sobre o ${planName} para o meu restaurante.`;
     return `https://wa.me/${KOMA_LANDING_CONFIG.whatsappNumber}?text=${encodeURIComponent(message)}`;
@@ -147,9 +131,9 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
     <div className={`space-y-6 text-left pb-12 ${activeSubTab === 'meu_plano' ? '' : 'animate-fade-in'}`}>
       {/* BANNER FIXO PARA AVISO DE REDIRECIONAMENTO */}
       {bannerNotice && activeSubTab === 'planos_upgrade' && (
-        <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-3xl flex items-center justify-between gap-3 text-amber-200 text-xs shadow-lg">
+        <div className="p-4 bg-amber-500/10 border border-amber-500/35 rounded-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-amber-950 dark:text-amber-200 text-xs shadow-sm">
           <div className="flex items-center gap-2.5">
-            <Info size={20} className="shrink-0 text-amber-400" />
+            <Info size={20} className="shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
             <span>{bannerNotice}</span>
           </div>
           <button
@@ -158,7 +142,7 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
               const el = document.getElementById('koma-plans-grid');
               if (el) el.scrollIntoView({ behavior: 'smooth' });
             }}
-            className="px-3.5 py-1.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold rounded-xl text-[10px] uppercase tracking-wider transition-all shrink-0 cursor-pointer shadow"
+            className="min-h-11 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold rounded-xl text-[10px] uppercase tracking-wider transition-all shrink-0 cursor-pointer shadow-xs"
           >
             Ver Planos Disponíveis
           </button>
@@ -183,7 +167,7 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
                 <p className="text-xs text-koma-muted mt-1">{currentPlan.tagline}</p>
               </div>
 
-              <div className="max-w-[220px] text-right">
+              <div className="text-left sm:max-w-[220px] sm:text-right">
                 <span className="block text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Recursos do plano</span>
                 <span className="mt-1 block text-[10px] leading-4 text-koma-muted">
                   Valores originalmente contratados ficam no comprovante vinculado. Comissão KÔMA efetiva: 0% nos próximos pagamentos online.
@@ -198,12 +182,13 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
                 </span>
               )}
               <span className={clsx(
-                'px-3 py-1 rounded-xl border font-bold',
+                'inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border font-bold',
                 hasPrinting
                   ? 'koma-badge-success'
                   : 'bg-koma-raised border-koma-border text-koma-muted'
               )}>
-                {hasPrinting ? '✓ Impressão Automática Incluída' : '✕ Sem Impressão Automática'}
+                {hasPrinting ? <Check size={12} aria-hidden="true" /> : <X size={12} aria-hidden="true" />}
+                <span>{hasPrinting ? 'Impressão Automática Incluída' : 'Sem Impressão Automática'}</span>
               </span>
               <span className={clsx(
                 'px-3 py-1 rounded-xl border font-bold',
@@ -237,54 +222,31 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
       {/* 3. SUB-ABA 2: PLANOS & UPGRADE */}
       {activeSubTab === 'planos_upgrade' && (
         <div className="space-y-6 animate-fade-in" ref={pricingRef}>
-          {/* TOPO COM ANIMAÇÃO TIMELINE */}
+          {/* TOPO SEM BLUR OU ATRASO DE VISIBILIDADE */}
           <div id="koma-plans-grid" className="text-center max-w-2xl mx-auto space-y-2">
-            <TimelineContent
-              as="h3"
-              animationNum={0}
-              timelineRef={pricingRef}
-              customVariants={revealVariants}
-              className="text-2xl sm:text-3xl font-serif font-bold text-koma-foreground"
-            >
+            <h3 className="text-2xl sm:text-3xl font-serif font-bold text-koma-foreground">
               Planos que escalam com o seu{" "}
-              <TimelineContent
-                as="span"
-                animationNum={1}
-                timelineRef={pricingRef}
-                customVariants={revealVariants}
-                className="border border-dashed border-emerald-500 px-2 py-0.5 rounded-xl bg-emerald-500/10 text-emerald-400 inline-block"
-              >
+              <span className="border border-dashed border-emerald-600 dark:border-emerald-500 px-2 py-0.5 rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 inline-block">
                 restaurante
-              </TimelineContent>
-            </TimelineContent>
+              </span>
+            </h3>
 
-            <TimelineContent
-              as="p"
-              animationNum={2}
-              timelineRef={pricingRef}
-              customVariants={revealVariants}
-              className="text-xs text-koma-subtle"
-            >
+            <p className="text-xs text-koma-subtle">
               Implantação padrão gratuita. Adicionais avulsos em preparação. 0% de comissão KÔMA nos pedidos online dos três planos.
-            </TimelineContent>
+            </p>
 
-            {/* CHAVEADOR ANIMADO DE PERÍODO (MENSAL / ANUAL) */}
-            <TimelineContent
-              as="div"
-              animationNum={3}
-              timelineRef={pricingRef}
-              customVariants={revealVariants}
-            >
+            {/* CHAVEADOR DE PERÍODO (MENSAL / ANUAL) */}
+            <div>
               <PricingSwitch isYearly={isYearly} onSwitch={setIsYearly} />
               <p className="min-h-4 text-[10px] text-koma-muted">
                 {isYearly ? 'Pocket, Pro e Premium: 10% de desconto somente no componente fixo; a taxa KÔMA por pedido online não muda' : 'Oferta atual mensal para comparação'}
               </p>
-            </TimelineContent>
+            </div>
           </div>
 
           {/* GRID RESPONSIVO DE PLANOS */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-5 items-stretch max-w-7xl mx-auto pt-4 pb-2">
-            {SUBSCRIPTION_PLANS.map((plan, index) => {
+            {SUBSCRIPTION_PLANS.map((plan) => {
               const isCurrent = currentPlanId === plan.id;
               const isSelected = selectedPlanId === plan.id;
               const isPopular = plan.recommended;
@@ -295,12 +257,8 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
                 : pricing.monthly;
 
               return (
-                <TimelineContent
+                <div
                   key={plan.id}
-                  as="div"
-                  animationNum={4 + index}
-                  timelineRef={pricingRef}
-                  customVariants={revealVariants}
                   className={clsx('flex flex-col', isPopular && 'mt-3 md:mt-0')}
                 >
                   <Card
@@ -364,7 +322,7 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
                             rel="noopener noreferrer"
                             aria-label={`Falar sobre o ${plan.name} no WhatsApp`}
                             className={clsx(
-                              'w-full py-2.5 rounded-xl font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors shadow-xs',
+                              'w-full min-h-11 py-2.5 rounded-xl font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors shadow-xs',
                               isPopular
                                 ? 'koma-btn-success'
                                 : 'bg-koma-raised text-koma-foreground border border-koma-border hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400'
@@ -411,7 +369,7 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
                       </div>
                     </CardContent>
                   </Card>
-                </TimelineContent>
+                </div>
               );
             })}
           </div>
@@ -441,8 +399,9 @@ export const AssinaturaPixTab: React.FC<AssinaturaPixTabProps> = ({
           <div className="bg-koma-panel border border-koma-border rounded-3xl overflow-hidden transition-all shadow-sm">
             <button
               type="button"
+              aria-expanded={isAccordionOpen}
               onClick={() => setIsAccordionOpen(!isAccordionOpen)}
-              className="w-full p-5 border border-transparent hover:bg-koma-raised flex items-center justify-between transition-colors cursor-pointer text-left"
+              className="w-full min-h-11 p-5 border border-transparent hover:bg-koma-raised flex items-center justify-between transition-colors cursor-pointer text-left"
             >
               <div className="flex items-center gap-2.5">
                 <Layers size={18} className="text-emerald-700 dark:text-emerald-400" />

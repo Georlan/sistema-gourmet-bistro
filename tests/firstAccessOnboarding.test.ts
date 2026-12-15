@@ -62,10 +62,7 @@ test('setup mode exposes practical configuration without exposing normal operati
   assert.match(mobileSidebar, /getCashierSetupSidebarGroupsForPlan/);
   assert.match(mobileSidebar, /Configure o essencial para o primeiro turno/);
   assert.match(mobileSidebar, /<CashierOnboardingShortcut mobile/);
-  assert.match(onboardingShortcut, /Abrir configuração fiscal/);
-  assert.match(onboardingShortcut, /setItem\('koma_active_tab', 'impressao_salao'\)/);
-  assert.match(onboardingShortcut, /setItem\('koma_active_subtab', 'fiscal'\)/);
-  assert.match(onboardingShortcut, /window\.location\.href = '\/\?view=caixa'/);
+  assert.doesNotMatch(onboardingShortcut, /Abrir configuração fiscal|window\.location\.href\s*=\s*'\/\?view=caixa'/);
   assert.match(integrationsSettings, /CashierFiscalSettings/);
   assert.match(integrationsSettings, /section === 'fiscal'/);
 });

@@ -373,7 +373,7 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
       return;
     }
 
-    if (navigationId === 'operacao' && activeTab === 'operacao') {
+    if (navigationId === 'operacao' && activeTab === 'operacao' && activeSubTab !== 'entregadores') {
       if (target) trackOperationalAction('cashier_navigation', navigationId, 'succeeded');
       return;
     }
@@ -402,7 +402,7 @@ export function useCashierNavigation({ hasOnlineMenu, planId, entitlements, show
       if (target) trackOperationalAction('cashier_navigation', navigationId, 'succeeded');
       return;
     }
-    if (navigationId === 'permissoes_cargos' && activeTab === 'permissoes_cargos') {
+    if (navigationId === 'permissoes_cargos' && (activeTab === 'permissoes_cargos' || (activeTab === 'operacao' && activeSubTab === 'entregadores'))) {
       if (target) trackOperationalAction('cashier_navigation', navigationId, 'succeeded');
       return;
     }

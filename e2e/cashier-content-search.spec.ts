@@ -49,3 +49,21 @@ test('search respects effective capabilities and can reach loyalty without a sam
   await expect(page.locator('.cashier-subnav__button', { hasText: 'Benefícios' })).toHaveAttribute('aria-current', 'page');
   await page.screenshot({ path: test.info().outputPath('clientes-organizados.png') });
 });
+
+test('search on Pro indexes Premium features with badge leading to Planos & Upgrade', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await page.goto('/?view=caixa');
+  const search = await openMenu(page);
+  await search.fill('fidelidade');
+  const firstOption = page.getByRole('option').first();
+  await expect(firstOption).toContainText('Fidelidade');
+  await expect(firstOption).toContainText('Premium');
+  await firstOption.click();
+  await expect.poll(() => page.evaluate(() => [
+    sessionStorage.getItem('koma_active_tab'),
+    sessionStorage.getItem('koma_active_subtab'),
+  ])).toEqual(['assinatura_pix', 'planos_upgrade']);
+  await expect(page.locator('.cashier-subnav__button', { hasText: 'Planos & Upgrade' })).toHaveAttribute('aria-current', 'page');
+});

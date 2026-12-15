@@ -64,7 +64,7 @@ export function CashierPrintingSettings({
 
         {!hasPrinting ? (
           <div className="bg-koma-card border border-amber-500/20 rounded-3xl p-8 text-center max-w-xl mx-auto space-y-3">
-            <Lock size={24} className="text-amber-400 mx-auto" />
+            <Lock size={24} className="text-amber-700 dark:text-amber-300 mx-auto" />
             <h4 className="text-koma-foreground font-bold">Impressão não incluída no Kôma Pocket</h4>
             <p className="text-[11px] text-koma-subtle leading-relaxed">
               O Pocket acompanha o preparo pela tela, sem impressora. Migre para o Kôma Pro ou Premium para

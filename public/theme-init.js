@@ -19,6 +19,7 @@
   var params = new URLSearchParams(window.location.search);
   var parts = hostname.split('.');
   var ignoredSubdomains = ['www', 'localhost', 'sistema-gourmet-bistro', 'komafood'];
+  var isIpAddress = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname) || hostname.indexOf(':') !== -1;
   var isPlatformHost = hostname.endsWith('.pages.dev')
     || hostname === 'komafood.com.br'
     || hostname === 'www.komafood.com.br'
@@ -35,6 +36,7 @@
       && ignoredSubdomains.indexOf(parts[0]) === -1
       && parts[0].indexOf('ais-dev') !== 0
       && parts[0].indexOf('ais-pre') !== 0
+      && !isIpAddress
       && !isPlatformHost
       && !isOperationalAppHost
     );
