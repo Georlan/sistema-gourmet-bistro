@@ -42,6 +42,9 @@ class PreviewTest(unittest.TestCase):
         self.assertFalse(previews([self.inv], self.terms, 41, None))
         duplicate = previews([self.inv, self.inv], self.terms, 42, None)
         self.assertIn("Possível duplicidade", duplicate["x"]["issues"])
+        self.inv.provider_status = "CHARGEBACK_REQUESTED"
+        self.assertIn("Estorno ou contestação a conferir", self.view()["issues"])
+        self.inv.provider_status = "RECEIVED"
         self.inv.payment_payload["asaas_settled_partial_refund_total"] = "3"
         self.inv.external_reference = None
         self.terms = None

@@ -1539,7 +1539,7 @@ export function SuperAdminSubscriptionManagerModal({
                                   {inv.nfsePreview.issues.map(issue => <li key={issue}>{issue}</li>)}
                                 </ul>
                               </details>
-                            )
+                            )}
                             <span className="block font-mono text-[11px] text-koma-muted">
                               {inv.provider || 'local'} {inv.providerPaymentId ? `· ${inv.providerPaymentId}` : ''}
                             </span>

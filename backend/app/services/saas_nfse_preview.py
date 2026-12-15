@@ -44,7 +44,7 @@ def previews(invoices, terms, tenant_id, conflict):
         if (inv.status == "refunded" or payload.get("refundedAt")
                 or payload.get("asaas_settled_partial_refund_total")
                 or not isinstance(refund, dict) or refund.get("status") not in (None, "none")
-                or "REFUND" in str(inv.provider_status).upper()):
+                or any(tag in str(inv.provider_status).upper() for tag in ("REFUND", "CHARGEBACK"))):
             issues.append("Estorno ou contestação a conferir")
         if inv.status != "paid":
             issues.append("Conferir situação da cobrança")
