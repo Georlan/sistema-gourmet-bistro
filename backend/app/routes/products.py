@@ -1,6 +1,8 @@
 from decimal import Decimal, ROUND_HALF_UP
+import json
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.exc import IntegrityError
 from typing import List, Optional, Union, Literal
 from ..application.orders.pricing_loader import effective_product_price
 from ..promotions import active_promotions
@@ -12,6 +14,7 @@ from ..catalog_addons import (
     validate_feasible_required_modifier_groups,
 )
 from ..services.catalog_family_metadata import family_metadata_for_products
+from ..services.catalog_draft_import import DraftRequest, prepare_draft, save_draft
 from ..catalog_ordering import (
     LEGACY_CATEGORY_DISPLAY_ORDER as CATEGORY_DISPLAY_ORDER,
     ordered_categories,
@@ -21,7 +24,7 @@ from ..catalog_ordering import (
 from ..marmitaria_catalog import enabled as marmitaria_enabled, size_category, size_key
 import uuid
 from ..database import get_db, require_tenant_id
-from ..models import Produto, ProdutoCardapioExtra, Categoria, ObservacaoPredefinida, Usuario, Cardapio, ConfiguracaoRestaurante, GrupoModificador, ProdutoGrupoModificador
+from ..models import ActivityLog, Produto, ProdutoCardapioExtra, Categoria, ObservacaoPredefinida, Usuario, Cardapio, ConfiguracaoRestaurante, GrupoModificador, ProdutoGrupoModificador
 from ..security import get_current_user, require_permission
 from ..schemas import (
     ProdutoResponse,
@@ -1498,6 +1501,37 @@ _NO_PRINT_CATEGORY_TERMS = ("suco", "refri", "cerveja", "bebida", "agua", "drink
 
 def _default_import_destination(category_slug: str) -> str:
     return "NENHUM" if any(term in category_slug for term in _NO_PRINT_CATEGORY_TERMS) else "COZINHA"
+
+@router.post("/importar/rascunho")
+def importar_cardapio_rascunho(
+    payload: DraftRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("catalogo:administrar")),
+):
+    """Only add paused products after confirmation of the server's exact preview."""
+    rest_id = require_tenant_id()
+    if payload.confirmacao is not None:
+        lock_catalog(db, rest_id)
+    plan = prepare_draft(db, rest_id, payload)
+    if payload.confirmacao is None:
+        return {**plan, "status": "previa"}
+    if payload.confirmacao != plan["confirmacao"]:
+        raise HTTPException(409, "O catálogo ou a proposta mudou. Gere uma nova prévia antes de salvar.")
+    try:
+        created_ids = save_draft(db, rest_id, plan)
+        if created_ids:
+            db.add(ActivityLog(
+                restaurante_id=rest_id, garcom_id=current_user.id, action="CATALOG_DRAFT_IMPORT",
+                details=json.dumps({"cardapio_id": payload.cardapio_id, "produtos_ids": created_ids}),
+            ))
+            db.commit()
+            notify_catalog_update(background_tasks, "Produtos pausados adicionados ao catálogo", rest_id)
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "O catálogo mudou durante o salvamento. Gere uma nova prévia.") from exc
+    return {**plan, "status": "salvo", "produtos_criados_ids": created_ids}
+
 
 @router.post("/importar", response_model=List[ProdutoResponse])
 def importar_cardapio(
