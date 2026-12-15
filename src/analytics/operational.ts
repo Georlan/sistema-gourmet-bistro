@@ -28,9 +28,10 @@ export function enrichOperationalSignal(
 }
 
 const ROUTE_WORDS = new Set(('api caixa comandas itens lancamentos cardapio cardapio-digital assets promotion pedidos produtos categorias '
-  + 'clientes fidelidade lookup auth login logout refresh turno-atual resumo pagamentos pendentes fechar status '
+  + 'clientes fidelidade lookup auth login logout refresh turno turnos turno-atual resumo pagamentos pendentes fechar abrir cancelar reabrir aprovar recusar pagar status prontos '
   + 'print-agents heartbeat jobs claim-batch register configuracoes restaurantes relatorios '
-  + 'promocoes dashboard financeiro estoque motoboys entregadores mesas capabilities '
+  + 'promocoes dashboard financeiro estoque motoboys entregadores mesas atendimentos cozinha kds garcom salao capabilities '
+  + 'onboarding fiscal cupons support diagnostics assist incidents integrations '
   + 'contracts payment-methods-v2 subscription billing setup pix select accept activate-free signups current print-jobs print impressao imprimir reimprimir recibo delivery deliveries entregas payments intents refunds simulator '
   + 'teste_extremo health ping simulador sources diagnostico diagnostic').split(' '));
 
@@ -83,7 +84,7 @@ export function operationalArea(endpoint: string): 'printing' | 'payments' | 'or
   if (has('print-agents', 'print-jobs', 'print', 'impressao', 'imprimir', 'reimprimir', 'recibo', 'simulator')) return 'printing';
   if (has('pagamentos', 'payments', 'billing', 'pix', 'intents', 'refunds')) return 'payments';
   if (has('motoboys', 'entregadores', 'delivery', 'deliveries', 'entregas')) return 'delivery';
-  if (has('pedidos', 'comandas', 'mesas', 'lancamentos')) return 'orders';
+  if (has('pedidos', 'comandas', 'mesas', 'lancamentos', 'atendimentos', 'kds', 'cozinha')) return 'orders';
   if (has('cardapio', 'cardapio-digital', 'produtos', 'categorias', 'promocoes', 'promotion')) return 'catalog';
   if (has('auth', 'login', 'logout', 'refresh')) return 'auth';
   return 'other';

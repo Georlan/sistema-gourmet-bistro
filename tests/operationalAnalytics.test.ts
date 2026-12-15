@@ -128,3 +128,16 @@ test('isKnownExternalWebViewNoise drops Android WebView Java object is gone exce
     false,
   );
 });
+
+test('critical operational routes keep diagnostic route names while stripping dynamic IDs', () => {
+  assert.equal(
+    operationalEndpoint('https://api.test/comandas/kds/itens/prontos', 'https://api.test', 'https://app.test/'),
+    '/comandas/kds/itens/prontos',
+  );
+  assert.equal(
+    operationalEndpoint('https://api.test/atendimentos/mesas/42?token=secret', 'https://api.test', 'https://app.test/'),
+    '/atendimentos/mesas/:id',
+  );
+  assert.equal(operationalArea('/comandas/kds/itens/prontos'), 'orders');
+  assert.equal(operationalArea('/atendimentos/mesas/:id'), 'orders');
+});

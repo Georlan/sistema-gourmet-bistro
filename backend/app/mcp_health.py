@@ -10,6 +10,7 @@ from sqlalchemy.pool import QueuePool
 
 from .database import engine as default_engine
 from .database_diagnostics import get_pool_metrics_snapshot
+from .services.worker_telemetry import get_worker_and_connector_health
 
 
 def _deployment_commit() -> str | None:
@@ -162,8 +163,9 @@ def build_in_memory_system_health(
         "outbox_worker": _outbox_worker_flow(resolved_outbox_worker),
     }
 
+    worker_telemetry = get_worker_and_connector_health()
     flow_statuses = {flow["status"] for flow in flows.values()}
-    if "degraded" in flow_statuses:
+    if "degraded" in flow_statuses or worker_telemetry.get("overall_status") == "degraded":
         overall_status = "degraded"
     elif flow_statuses == {"normal"}:
         overall_status = "normal"
@@ -175,6 +177,7 @@ def build_in_memory_system_health(
         "observed_at": observed_at,
         "commit": commit if commit is not None else _deployment_commit(),
         "flows": flows,
+        "worker_telemetry": worker_telemetry,
         "coverage": {
             "db_queries_executed": 0,
             "process_local_only": True,

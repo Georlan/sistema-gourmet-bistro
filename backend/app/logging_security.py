@@ -12,9 +12,10 @@ _SENSITIVE_QUERY_KEYS = frozenset({
     "signup_token", "delivery_token", "customer_token", "agent_token", "secret",
     "telefone", "phone", "phone_number", "celular", "whatsapp",
     "email", "e_mail", "cpf", "cnpj", "documento", "document", "document_number",
-    "nome", "name", "endereco", "address", "cliente_id", "customer_id",
+    "nome", "name", "endereco", "address", "cep", "cliente_id", "customer_id",
     "usuario_id", "user_id", "cliente_telefone", "cliente_nome", "cliente_email",
     "cpf_cliente", "nome_cliente", "customer_phone", "customer_email", "customer_name",
+    "chave_pix", "pix_key", "id_token",
 })
 _SENSITIVE_HEADER_NAMES = frozenset({
     "authorization",
