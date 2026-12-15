@@ -98,7 +98,74 @@ Abertura inclui selecionar Retiradas e confirmar que “Pronto para retirada” 
 ## P2 — Limpeza e simplificação
 
 - [ ] Chat: reavaliar e reconstruir a retenção de 90 dias do PR #317 sobre a arquitetura atual.
-- [ ] Navegação do Caixa: validar agrupamentos, nomes e destinos com uso real; remover rotas/atalhos redundantes (Fricções 2 e 3 integradas no PR [#1840](https://github.com/Georlan/sistema-gourmet-bistro/pull/1840) / `662c564ae`; segue pendente ajuste do cabeçalho superior ao abrir `Equipe -> Entregadores` via `operacao:entregadores` e validação com uso real).
+- [ ] Navegação do Caixa: validar agrupamentos, nomes e destinos com uso real; remover rotas/atalhos redundantes (Fricções 2 e 3 integradas no PR [#1840](https://github.com/Georlan/sistema-gourmet-bistro/pull/1840) / `662c564ae`; separação canônica de `Entregas` em `Vendas → Entregas`, `Equipe → Entregadores` e `Relatórios → Entregas` aplicada na Onda 4, pendente apenas validação com uso real).
+
+### Classificação canônica das rotas da `main` (Onda 4)
+
+Classificação prévia de todas as rotas da árvore operacional da `main` (`CASHIER_SIDEBAR_GROUPS`, base `0eb56869b`) nas 4 categorias de uso (`operação do turno`, `cadastro e configuração`, `relatórios e histórico`, `conta e administração`), no formato `tarefa → destino correto → manter/mover/unificar → prova`:
+
+#### 1. Operação do turno
+- Acompanhar fila unificada do turno (`operacao:pedidos` / `vendas_pedidos`) → `Vendas → Pedidos` → `manter` → Centraliza Salão, Retiradas e Entregas sem duplicar máquina de estados.
+- Lançar pedido rápido no balcão/PDV (`operacao:balcao` / `vendas_novo_pedido`) → `Vendas → Novo pedido` → `manter` → Ação `open-counter` preserva inicialização exclusiva do PDV.
+- Operar ocupação e consumo de mesas (`operacao:mesas` / `vendas_salao`) → `Vendas → Salão` → `manter` → Estado em tempo real das mesas separado do cadastro de mesas.
+- Produzir e despachar itens na cozinha (`operacao:kds` ou `operacao:preparo` / `vendas_cozinha`) → `Vendas → Cozinha` → `manter` → Adapta KDS/Preparo conforme capability sem duplicar rota.
+- Acompanhar retiradas do turno (`operacao:retiradas` / `vendas_retiradas`, oculta na barra principal) → `Vendas → Retiradas` → `manter` → Visão derivada do Kanban acessível por busca e deep-link.
+- Operar fila de entregas, despacho e acerto do turno (`operacao:entregadores` na `main` / `vendas_entregas`) → `Vendas → Entregas` (`operacao:entregas`, alias `operacao:entregadores`) → `mover` → Expõe a fila operacional em `Vendas`, separada de cadastro de motoboys e histórico.
+- Abrir e acompanhar turno de caixa (`financeiro:turno_atual` / `caixa_turno_atual`) → `Caixa → Turno atual` → `manter` → Controla abertura, resumo e bloqueio operacional do turno.
+- Registrar sangrias e suprimentos (`financeiro:movimentacoes` / `caixa_movimentacoes`) → `Caixa → Movimentações` → `manter` → Fluxo diário de ajustes de gaveta sem sair de Caixa.
+- Conferir e fechar o turno (`financeiro:fechamento` / `caixa_fechamento`) → `Caixa → Fechamento` → `manter` → Consolida pendências e conferência cega no encerramento.
+- Controlar lotes, validade e perdas (`estoque:lotes` / `estoque_lotes`) → `Estoque & compras → Lotes e perdas` → `manter` → Rotina diária FEFO e registro operacional de avarias.
+- Registrar produção interna e sub-receitas (`estoque:producao` / `estoque_producao`) → `Estoque & compras → Produção` → `manter` → Execução operacional de preparo e rendimento.
+- Realizar contagem de inventário (`estoque:inventario` / `estoque_inventario`) → `Estoque & compras → Inventário` → `manter` → Ajuste operacional periódico de saldos.
+- Executar ações diárias de CRM (`clientes:oportunidades` / `clientes_oportunidades`) → `Relacionamento → Hoje` → `manter` → Lista acionável de reativação e contato do dia.
+
+#### 2. Cadastro e configuração
+- Gerir produtos, preços e disponibilidade (`cardapio:produtos` / `cardapio_produtos`) → `Cardápio → Produtos` → `manter` → Cadastro principal de catálogo e turnos.
+- Configurar grupos de complementos (`cardapio:complementos` / `cardapio_complementos`) → `Cardápio → Complementos` → `manter` → Separação clara entre variação, escolha e adicional pago.
+- Configurar ofertas e vitrine (`cardapio:promocoes` / `cardapio_promocoes`) → `Cardápio → Promoções e vitrine` → `manter` → Regras promocionais sem misturar com edição de produto.
+- Definir categorias e destinos de preparo (`cardapio:categorias` / `cardapio_preparo`) → `Cardápio → Preparo e impressão` → `manter` → Roteamento de cozinha/bar por categoria.
+- Configurar loja e aparência online (`cardapio_digital:cardapio_perfil` / `online_perfil`) → `Cardápio online → Loja e aparência` → `manter` → Identidade, logo, capa e perfil público.
+- Editar marca e tema da loja online (`cardapio_digital:cardapio_marca` / `online_marca`, oculta) → `Cardápio online → Loja e aparência` → `unificar` → Já consolidada em `online_perfil`, preservada como deep-link.
+- Configurar horários e regras de pedido online (`cardapio_digital:cardapio_pedidos` / `online_pedidos`) → `Cardápio online → Horários e pedidos` → `manter` → Janelas de funcionamento, agendamento e pedido mínimo.
+- Consultar bloqueios de clientes online (`cardapio_digital:cardapio_bloqueios` / `online_bloqueios`, oculta) → `Cardápio online → Horários e pedidos` → `unificar` → Mantida em `online_pedidos` com busca e deep-link sem tab extra.
+- Configurar taxas e área de entrega (`cardapio_digital:cardapio_entrega` / `online_entrega`) → `Cardápio online → Entrega` → `manter` → Regras de frete e raio do cardápio digital.
+- Configurar pagamentos online (`cardapio_digital:cardapio_pagamentos` / `online_pagamentos`) → `Cardápio online → Pagamentos` → `manter` → Meios habilitados no checkout público.
+- Gerar link público e QR Code (`cardapio_digital:cardapio_qr_links` / `online_divulgacao`) → `Cardápio online → Divulgação` → `manter` → Materiais de compartilhamento da loja.
+- Cadastrar ingredientes e fichas técnicas (`estoque:insumos` / `estoque_ingredientes`) → `Estoque & compras → Ingredientes` → `manter` → Base de insumos e composição de produtos.
+- Cadastrar fornecedores (`estoque:fornecedores` / `estoque_fornecedores`) → `Estoque & compras → Fornecedores` → `manter` → Catálogo de distribuidores e lead time.
+- Manter base de clientes (`clientes:clientes` / `clientes_cadastro`) → `Relacionamento → Clientes` → `manter` → Cadastro e ficha individual do cliente.
+- Configurar campanhas de relacionamento (`clientes:campanhas` / `clientes_campanhas`) → `Relacionamento → Campanhas` → `manter` → Criação e disparo de campanhas.
+- Configurar fidelidade e cupons (`clientes:beneficios` / `clientes_beneficios`) → `Relacionamento → Benefícios` → `manter` → Unifica regras de pontos e descontos sob capability.
+- Acessar fidelidade legada (`clientes:fidelidade` / `clientes_fidelidade`, oculta) → `Relacionamento → Benefícios` → `unificar` → Consolidada em `clientes_beneficios` com deep-link preservado.
+- Acessar cupons legados (`clientes:cupons` / `clientes_cupons`, oculta) → `Relacionamento → Benefícios` → `unificar` → Consolidada em `clientes_beneficios` com deep-link preservado.
+- Cadastrar mesas físicas e capacidade (`impressao_salao:mesas` / `config_mesas`) → `Configurações → Mesas` → `manter` → Cadastro estrutural isolado do estado operacional do Salão.
+- Configurar taxa de serviço e App do Garçom (`impressao_salao:atendimento` / `config_atendimento`) → `Configurações → Atendimento` → `manter` → Unifica gorjeta e permissões de atendimento.
+- Configurar impressoras e layout de cupom (`impressao_salao:impressao` / `config_impressao`) → `Configurações → Impressão` → `manter` → Diagnóstico de agente, teste curto e vias de delivery.
+- Configurar emissão fiscal NFC-e (`impressao_salao:fiscal` / `config_fiscal`) → `Configurações → Fiscal` → `manter` → Certificado, tributação e emissão eletrônica.
+- Configurar gateways e WhatsApp (`impressao_salao:integracoes` / `config_integracoes`) → `Configurações → Integrações` → `manter` → Conexões externas e avisos operacionais.
+- Configurar tema e tamanho de texto local (`impressao_salao:aparencia` / `config_aparencia`) → `Configurações → Aparência` → `manter` → Preferências locais claro/escuro e escala tipográfica.
+
+#### 3. Relatórios e histórico
+- Consultar histórico de entradas e compras XML (`estoque:historico` / `estoque_historico`) → `Estoque & compras → Compras` → `manter` → Registro histórico de notas e entradas de estoque.
+- Medir conversão de campanhas e benefícios (`clientes:resultados` / `clientes_resultados`) → `Relacionamento → Resultados` → `manter` → Retorno histórico das ações de CRM.
+- Analisar visão geral de vendas e metas (`relatorios:visao_geral` / `relatorios_visao_geral`) → `Relatórios → Visão geral` → `manter` → Receita líquida, picos e projeção de meta.
+- Conciliar recebimentos e estornos (`relatorios:financeiro` / `relatorios_financeiro`) → `Relatórios → Recebimentos` → `manter` → Bruto, estornos e líquido por meio de pagamento.
+- Consultar DRE gerencial (`relatorios:dre` / `relatorios_dre`) → `Relatórios → DRE Gerencial` → `manter` → Resultado financeiro por competência.
+- Consultar fluxo de caixa (`relatorios:fluxo_caixa` / `relatorios_fluxo_caixa`) → `Relatórios → Fluxo de Caixa` → `manter` → Saldo realizado, previsto e liquidez.
+- Gerir histórico e baixas de contas (`relatorios:contas_financeiras` / `relatorios_contas_financeiras`) → `Relatórios → Contas a pagar e receber` → `manter` → Lançamentos e liquidações financeiras.
+- Analisar vendas por produto (`relatorios:produtos` / `relatorios_produtos`) → `Relatórios → Vendas por produto` → `manter` → Volume e margem estimada por item.
+- Simular preços e CMV do cardápio (`relatorios:gestao_cardapio` / `relatorios_cardapio`) → `Relatórios → Inteligência do Cardápio` → `manter` → Matriz de popularidade, margem e simulador.
+- Avaliar desempenho da equipe (`relatorios:equipe` / `relatorios_equipe`) → `Relatórios → Desempenho da equipe` → `manter` → Atendimentos, ticket médio e serviço proporcional por membro.
+- Analisar histórico, tempos, desempenho e acertos de entregas *(nova subaba da separação)* → `Relatórios → Entregas` (`relatorios:entregas` / `relatorios_entregas`) → `mover` → Extrai histórico e acertos da tela operacional para análise por período.
+
+#### 4. Conta e administração
+- Cadastrar e gerenciar pessoas da equipe (`permissoes_cargos:pessoas` / `equipe_pessoas`) → `Equipe → Pessoas` → `manter` → Convites, status e acesso dos colaboradores.
+- Consultar cargos e matriz de permissões (`permissoes_cargos:cargos_permissoes` / `equipe_funcoes_acessos`) → `Equipe → Funções e acessos` → `manter` → Visão explícita do escopo de cada cargo.
+- Cadastrar entregadores e gerenciar acesso PWA (`operacao:entregadores` via `equipe_entregadores` na `main`) → `Equipe → Entregadores` (`permissoes_cargos:entregadores`) → `mover` → Desacopla gestão de pessoas/PWA da fila do turno e corrige cabeçalho `"Equipe"`.
+- Reabrir fluxo de implantação inicial (`impressao_salao:implantacao` / `config_implantacao`) → `Configurações → Implantação inicial` → `manter` → Administração do setup guiado da loja.
+- Gerenciar plano atual e faturas KÔMA (`assinatura_pix:meu_plano` / `assinatura_meu_plano`) → `Conta & assinatura → Meu Plano` → `manter` → Situação comercial e cobranças SaaS.
+- Comparar planos e contratar upgrade (`assinatura_pix:planos_upgrade` / `assinatura_planos_upgrade`) → `Conta & assinatura → Planos & Upgrade` → `manter` → Mudança de plano e capacidades.
+- Consultar contrato e documentos (`assinatura_pix:contrato_documentos` / `assinatura_contrato_documentos`) → `Conta & assinatura → Contrato e documentos` → `manter` → Aceite contratual e documentos jurídicos vigentes.
 - [x] Conta & assinatura: espelhar Meu Plano, Planos & Upgrade e Contrato e documentos na mesma árvore canônica do menu vertical e da barra horizontal, removendo as pills internas paralelas.
 - [x] Relatórios: espelhar Visão Geral, Financeiro, Produtos e Equipe na mesma árvore canônica do menu vertical e da barra horizontal.
 - [ ] Relatórios: manter somente atalhos e indicadores que levam a decisão operacional clara.

@@ -87,7 +87,7 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           { id: 'vendas_salao', label: 'Salão', target: { tab: 'operacao', subTab: 'mesas' } },
           { id: 'vendas_cozinha', label: 'Cozinha', target: { tab: 'operacao', subTab: 'kds' } },
           { id: 'vendas_retiradas', navigationHidden: true, label: 'Retiradas', target: { tab: 'operacao', subTab: 'retiradas' } },
-          { id: 'vendas_entregas', navigationHidden: true, label: 'Entregas', target: { tab: 'operacao', subTab: 'entregadores' } },
+          { id: 'vendas_entregas', label: 'Entregas', target: { tab: 'operacao', subTab: 'entregas' } },
         ],
       },
       {
@@ -196,6 +196,12 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           { id: 'relatorios_produtos', label: 'Vendas por produto', target: { tab: 'relatorios', subTab: 'produtos' } },
           { id: 'relatorios_cardapio', label: 'Inteligência do Cardápio', target: { tab: 'relatorios', subTab: 'gestao_cardapio' } },
           { id: 'relatorios_equipe', label: 'Desempenho da equipe', target: { tab: 'relatorios', subTab: 'equipe' } },
+          {
+            id: 'relatorios_entregas',
+            label: 'Entregas',
+            target: { tab: 'relatorios', subTab: 'entregas' },
+            searchAliases: ['entregadores', 'motoboys', 'historico entregas', 'acertos entregas', 'tempos entrega'],
+          },
         ],
       },
     ],
@@ -214,7 +220,7 @@ export const CASHIER_SIDEBAR_GROUPS: readonly CashierNavigationGroup[] = [
           {
             id: 'equipe_entregadores',
             label: 'Entregadores',
-            target: { tab: 'operacao', subTab: 'entregadores' },
+            target: { tab: 'permissoes_cargos', subTab: 'entregadores' },
             searchAliases: ['motoboy', 'motoboys', 'entregador', 'entregadores', 'cadastro entregador', 'link entregador'],
           },
         ],
@@ -313,6 +319,7 @@ const SETUP_ALLOWED_CHILD_IDS = new Set([
   'online_divulgacao',
   'equipe_pessoas',
   'equipe_funcoes_acessos',
+  'equipe_entregadores',
   'config_aparencia',
   'config_impressao',
   'config_mesas',
@@ -381,7 +388,9 @@ const SUBTAB_ALIASES: Readonly<Partial<Record<CashierTab, Readonly<Record<string
     retirada: 'retiradas',
     retiradas: 'retiradas',
     pickup: 'retiradas',
-    entregas: 'entregadores',
+    entregas: 'entregas',
+    entregadores: 'entregas',
+    motoboys: 'entregas',
     chat_copiloto: 'pedidos',
     chat: 'pedidos',
     robo_ia: 'pedidos',
@@ -446,12 +455,17 @@ const SUBTAB_ALIASES: Readonly<Partial<Record<CashierTab, Readonly<Record<string
     desempenho: 'equipe',
     relatorio_garcons: 'equipe',
     'relatorio_garçons': 'equipe',
+    entregas: 'entregas',
+    entregadores: 'entregas',
+    historico_entregas: 'entregas',
   },
   permissoes_cargos: {
     equipe: 'pessoas',
     convites: 'pessoas',
     cargos: 'cargos_permissoes',
     permissoes: 'cargos_permissoes',
+    entregadores: 'entregadores',
+    motoboys: 'entregadores',
   },
   cardapio_digital: {
     cardapio_digital: 'cardapio_perfil',
@@ -475,6 +489,7 @@ const SUBTAB_ALIASES: Readonly<Partial<Record<CashierTab, Readonly<Record<string
 const VALID_TABS = new Set<CashierTab>(CASHIER_PARENT_ITEMS.map((item) => item.target.tab));
 
 const CHILD_DETAIL_SUBTABS: Readonly<Record<string, readonly string[]>> = {
+  vendas_entregas: ['entregas', 'entregadores'],
   clientes_beneficios: ['beneficios', 'fidelidade', 'cupons'],
   vendas_cozinha: ['kds', 'preparo'],
   config_atendimento: ['atendimento', 'garcom', 'taxa'],
@@ -486,8 +501,10 @@ const CHILD_DETAIL_SUBTABS: Readonly<Record<string, readonly string[]>> = {
   relatorios_produtos: ['produtos', 'produtos_mais_vendidos', 'top10', 'mais_vendidos'],
   relatorios_cardapio: ['gestao_cardapio'],
   relatorios_equipe: ['equipe', 'desempenho_equipe', 'desempenho', 'relatorio_garcons', 'relatorio_garçons'],
+  relatorios_entregas: ['entregas', 'entregadores', 'historico_entregas'],
   equipe_pessoas: ['pessoas', 'equipe', 'convites'],
   equipe_funcoes_acessos: ['cargos_permissoes', 'cargos', 'permissoes'],
+  equipe_entregadores: ['entregadores', 'motoboys'],
   assinatura_meu_plano: ['meu_plano', 'planos', 'plano'],
   assinatura_planos_upgrade: ['planos_upgrade', 'upgrade'],
   assinatura_contrato_documentos: ['contrato_documentos', 'contrato', 'documentos'],
@@ -505,7 +522,7 @@ function childOwnsSubTab(child: CashierNavigationChild, subTab: string): boolean
 }
 
 function normalizeLegacySettingsTab(savedSubTab: string): CashierTab {
-  if (['equipe', 'pessoas', 'convites', 'cargos', 'cargos_permissoes', 'permissoes'].includes(savedSubTab)) {
+  if (['equipe', 'pessoas', 'convites', 'cargos', 'cargos_permissoes', 'permissoes', 'entregadores'].includes(savedSubTab)) {
     return 'permissoes_cargos';
   }
   if (savedSubTab === 'planos') return 'assinatura_pix';
@@ -595,9 +612,6 @@ export function isCashierNavigationActive(
   if (parentId) {
     const child = getCashierNavigationChild(navigationId);
     return Boolean(child && state.tab === target.tab && childOwnsSubTab(child, state.subTab));
-  }
-  if (navigationId === 'operacao' && state.tab === 'operacao' && state.subTab === 'entregadores') {
-    return false;
   }
   const parent = getCashierNavigationItem(navigationId);
   return state.tab === target.tab || Boolean(

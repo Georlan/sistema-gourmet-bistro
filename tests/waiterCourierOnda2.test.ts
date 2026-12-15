@@ -117,7 +117,8 @@ test('painel de mesclagem não contém emojis e CashierCouriers protege ações 
   assert.match(mergedHtml, /Mesclagem indisponível/);
 
   const couriersSrc = readFileSync(new URL('../src/components/caixa/orders/CashierCouriers.tsx', import.meta.url), 'utf8');
+  const teamCouriersSrc = readFileSync(new URL('../src/components/caixa/team/EquipeEntregadoresTab.tsx', import.meta.url), 'utf8');
   assert.match(couriersSrc, /runOrderAction\(order\.id,\s*\(\)\s*=>\s*handleRejectPendingDeliveryOrder\(order\)\)/);
-  assert.match(couriersSrc, /runMotoboyAction\(String\(motoboy\.id\)/);
-  assert.match(couriersSrc, /if \(addingMotoboyRef\.current \|\| motoboysLoadState !== 'loaded'\) return;/);
+  assert.match(teamCouriersSrc, /runCourierAction\(courierKey/);
+  assert.match(teamCouriersSrc, /if \(addingCourierRef\.current\) return;/);
 });

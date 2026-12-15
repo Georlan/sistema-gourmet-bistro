@@ -21,8 +21,7 @@ interface Props {
 }
 
 export function CashierSubNavigation({ activeTab, activeSubTab, planId, entitlements, showSalon = true, setupMode, onNavigate, counts = {}, newSalesBlocked = false }: Props) {
-  const horizontalTab = activeTab === 'operacao' && activeSubTab === 'entregadores' ? 'permissoes_cargos' : activeTab;
-  const items = getCashierHorizontalItems(horizontalTab, planId, entitlements, setupMode, showSalon);
+  const items = getCashierHorizontalItems(activeTab, planId, entitlements, setupMode, showSalon);
   const scrollRef = useRef<HTMLDivElement>(null);
   const position = useRef({ userPositioned: false, revealed: 0 });
   useEffect(() => { position.current = { userPositioned: false, revealed: 0 }; }, [activeTab, activeSubTab]);
