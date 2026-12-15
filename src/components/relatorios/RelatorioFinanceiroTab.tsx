@@ -1,6 +1,6 @@
 import { ReportPeriodButton } from './ReportPeriodButton';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Calendar as CalendarIcon, RefreshCw, WalletCards } from 'lucide-react';
+import { AlertCircle, ArrowLeftRight, CalendarCheck2, RefreshCw, WalletCards } from 'lucide-react';
 import { OperationalBanner } from '../shared/OperationalBanner';
 import { fetchReportJson, useReportRealtimeRefresh } from './useReportRealtimeRefresh';
 import { PeriodoCalendarioModal } from './PeriodoCalendarioModal';
@@ -86,34 +86,59 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
     <div className="space-y-5 text-left animate-fade-in">
       <OperationalBanner
         id="reports-financial-heading"
-        eyebrow="FINANCEIRO"
+        eyebrow="CONCILIAÇÃO FINANCEIRA POR PERÍODO"
         title="Recebimentos"
-        accent="sob controle"
-        description={`O que foi aprovado e devolvido, pela data de cada pagamento e estorno · ${operationalRange}.`}
+        accent="por período"
+        description={`Pagamentos aprovados e estornos conciliados pela data do evento financeiro (${operationalRange}) — independente do fechamento de turno do Caixa.`}
         metrics={[
           { label: 'recebido após estornos', value: formatMoney(net) },
           { label: 'pagamentos aprovados', value: formatMoney(gross) },
-          { label: 'valor devolvido', value: formatMoney(refunds), valueClassName: refunds > 0 ? 'text-rose-600 dark:text-rose-300' : undefined },
+          { label: 'valor devolvido', value: formatMoney(refunds), valueClassName: refunds > 0 ? 'text-rose-700 dark:text-rose-300' : undefined },
           { label: 'média por conta', value: formatMoney(netAverageTicket) },
         ]}
       />
 
+      {/* Separação explícita entre Conciliação por Período vs. Fechamento de Turno do Caixa */}
+      <section
+        aria-label="Diferença entre conciliação por período e fechamento de turno"
+        className="grid gap-3 rounded-2xl border border-koma-border bg-koma-panel p-4 text-xs sm:grid-cols-2"
+      >
+        <div className="flex items-start gap-2.5">
+          <CalendarCheck2 size={16} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+          <div>
+            <strong className="block text-koma-foreground">Esta tela: Conciliação por período</strong>
+            <p className="mt-0.5 leading-relaxed text-koma-muted">
+              Soma pagamentos aprovados e devoluções pela data de liquidação/evento no intervalo escolhido, para conferência com Pix, adquirente e banco.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-start gap-2.5 border-t border-koma-border pt-3 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0">
+          <ArrowLeftRight size={16} className="mt-0.5 shrink-0 text-koma-secondary" aria-hidden="true" />
+          <div>
+            <strong className="block text-koma-foreground">Aba Caixa: Fechamento de turno</strong>
+            <p className="mt-0.5 leading-relaxed text-koma-muted">
+              Confere gaveta física em dinheiro, suprimentos, sangrias e totais do turno aberto/fechado pelo operador. Para resultado de competência, use o DRE Gerencial.
+            </p>
+          </div>
+        </div>
+      </section>
+
       <ReportActionBar info={(
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
           <span><strong className="text-koma-foreground">{totalAccounts}</strong> {totalAccounts === 1 ? 'conta recebida' : 'contas recebidas'}</span>
           <span>Hoje: <strong className="text-emerald-700 dark:text-emerald-300">{formatMoney(todayNet)}</strong></span>
           {hasPrevious && <span className={netDelta < 0 ? 'font-bold text-rose-700 dark:text-rose-300' : 'font-bold text-emerald-700 dark:text-emerald-300'}>Recebido {netDelta >= 0 ? '+' : ''}{netDelta.toLocaleString('pt-BR')}% vs. período anterior</span>}
         </div>
       )}>
           <ReportPeriodButton inicio={dataInicio} fim={dataFim} onClick={() => setShowCalendarModal(true)} />
-          <button type="button" onClick={() => void fetchFinanceiroData()} className="cursor-pointer rounded-xl border border-koma-border bg-koma-raised p-2 text-koma-subtle transition-all hover:text-koma-foreground" title="Atualizar relatório" aria-label="Atualizar relatório financeiro">
-            <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} />
+          <button type="button" onClick={() => void fetchFinanceiroData()} className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-xl border border-koma-border bg-koma-raised p-2 text-koma-subtle transition-all hover:text-koma-foreground" title="Atualizar relatório" aria-label="Atualizar relatório financeiro">
+            <RefreshCw size={14} className={isLoading ? 'animate-spin' : ''} aria-hidden="true" />
           </button>
       </ReportActionBar>
 
       {errorMsg && (
-        <div className="flex items-center gap-2 rounded-2xl border border-koma-danger-border bg-koma-danger-bg p-3 text-xs text-koma-danger-text">
-          <AlertCircle size={16} className="shrink-0" /> {errorMsg}
+        <div role="alert" className="flex items-center gap-2 rounded-2xl border border-koma-danger-border bg-koma-danger-bg p-3 text-xs text-koma-danger-text">
+          <AlertCircle size={16} className="shrink-0" aria-hidden="true" /> {errorMsg}
         </div>
       )}
 
@@ -121,11 +146,11 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
         <div className="flex flex-col gap-1 border-b border-koma-border p-4 sm:flex-row sm:items-end sm:justify-between sm:p-5">
           <div>
             <h3 id="payment-methods-heading" className="flex items-center gap-2 font-serif text-sm font-bold text-koma-foreground">
-              <WalletCards size={16} className="text-emerald-700 dark:text-emerald-300" /> Recebimentos por meio
+              <WalletCards size={16} className="text-emerald-700 dark:text-emerald-300" aria-hidden="true" /> Conciliação por meio de pagamento
             </h3>
-            <p className="mt-1 text-[10px] text-koma-muted">A barra mostra a participação no líquido; os valores permitem conferir bruto e estorno sem repetir gráficos.</p>
+            <p className="mt-1 text-[11px] text-koma-muted">Participação no líquido do período com conferência direta de bruto e estornos.</p>
           </div>
-          <strong className="font-mono text-sm text-emerald-700 dark:text-emerald-300">{formatMoney(net)}</strong>
+          <strong className="font-mono tabular-nums text-sm text-emerald-700 dark:text-emerald-300">{formatMoney(net)}</strong>
         </div>
 
         <div className="divide-y divide-koma-border">
@@ -135,31 +160,31 @@ export const RelatorioFinanceiroTab: React.FC<RelatorioFinanceiroTabProps> = ({
               <article key={method.key} className="grid gap-3 p-4 transition-colors hover:bg-koma-raised/40 sm:grid-cols-[minmax(8rem,0.8fr)_minmax(12rem,2fr)_repeat(3,minmax(7rem,0.8fr))] sm:items-center sm:px-5">
                 <div className="flex items-center justify-between sm:block">
                   <strong className="text-xs text-koma-foreground">{method.name}</strong>
-                  <span className="text-[10px] font-bold text-koma-muted sm:hidden">{share.toFixed(0)}%</span>
+                  <span className="font-mono tabular-nums text-[11px] font-bold text-koma-muted sm:hidden">{share.toFixed(0)}%</span>
                 </div>
                 <div className="space-y-1.5">
                   <div className="h-2 overflow-hidden rounded-full bg-koma-input">
                     <div className="h-full rounded-full bg-emerald-600 transition-all duration-500" style={{ width: `${share}%` }} />
                   </div>
-                  <span className="hidden text-[9px] text-koma-muted sm:block">{share.toFixed(0)}% da receita líquida</span>
+                  <span className="hidden font-mono tabular-nums text-[10px] text-koma-muted sm:block">{share.toFixed(0)}% da receita líquida</span>
                 </div>
-                <div className="flex justify-between gap-2 sm:block sm:text-right"><span className="text-[9px] uppercase text-koma-muted">Bruto</span><strong className="block font-mono text-xs text-koma-foreground">{formatMoney(method.gross)}</strong></div>
-                <div className="flex justify-between gap-2 sm:block sm:text-right"><span className="text-[9px] uppercase text-koma-muted">Estornos</span><strong className="block font-mono text-xs text-rose-700 dark:text-rose-300">− {formatMoney(method.refunds)}</strong></div>
-                <div className="flex justify-between gap-2 sm:block sm:text-right"><span className="text-[9px] uppercase text-koma-muted">Líquido</span><strong className="block font-mono text-xs text-emerald-700 dark:text-emerald-300">{formatMoney(method.net)}</strong></div>
+                <div className="flex justify-between gap-2 sm:block sm:text-right"><span className="text-[10px] uppercase text-koma-muted">Bruto</span><strong className="block font-mono tabular-nums text-xs text-koma-foreground">{formatMoney(method.gross)}</strong></div>
+                <div className="flex justify-between gap-2 sm:block sm:text-right"><span className="text-[10px] uppercase text-koma-muted">Estornos</span><strong className="block font-mono tabular-nums text-xs text-rose-700 dark:text-rose-300">− {formatMoney(method.refunds)}</strong></div>
+                <div className="flex justify-between gap-2 sm:block sm:text-right"><span className="text-[10px] uppercase text-koma-muted">Líquido</span><strong className="block font-mono tabular-nums text-xs text-emerald-700 dark:text-emerald-300">{formatMoney(method.net)}</strong></div>
               </article>
             );
           })}
         </div>
 
         <div className="flex flex-col gap-1 border-t border-koma-border bg-koma-raised px-4 py-3 text-xs font-bold text-koma-foreground sm:flex-row sm:items-center sm:justify-between sm:px-5">
-          <span>Conferência do período</span>
-          <span className="font-mono">{formatMoney(gross)} − {formatMoney(refunds)} = {formatMoney(net)}</span>
+          <span>Conferência do período ({operationalRange})</span>
+          <span className="font-mono tabular-nums">{formatMoney(gross)} − {formatMoney(refunds)} = {formatMoney(net)}</span>
         </div>
       </section>
 
-      <div className="flex items-start gap-2 rounded-2xl border border-koma-border bg-koma-panel p-3 text-[10px] leading-relaxed text-koma-muted">
-        <AlertCircle size={14} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-300" />
-        <span><strong className="text-koma-foreground">Sobre o valor exibido:</strong> taxas da maquininha, antecipação e delivery ainda não são descontadas. O total mostra pagamentos aprovados menos devoluções registradas.</span>
+      <div className="flex items-start gap-2 rounded-2xl border border-koma-border bg-koma-panel p-3.5 text-[11px] leading-relaxed text-koma-muted">
+        <AlertCircle size={14} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+        <span><strong className="text-koma-foreground">Sobre o valor exibido:</strong> taxas da maquininha, antecipação e delivery ainda não são descontadas automaticamente. O total reflete pagamentos aprovados menos devoluções registradas no período.</span>
       </div>
 
       {showCalendarModal && (

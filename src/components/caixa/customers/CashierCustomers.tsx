@@ -864,7 +864,7 @@ export default function CashierCustomers({
                             <h4 className="mt-1.5 text-base font-bold text-koma-foreground">{opp.titulo}</h4>
                           </div>
                           <div className="text-right shrink-0">
-                            <strong className="block font-mono text-2xl font-black text-emerald-400">
+                            <strong className="block font-mono tabular-nums text-2xl font-black text-emerald-700 dark:text-emerald-300">
                               {opp.elegiveis_count}
                             </strong>
                             <span className="text-[10px] text-koma-muted">
@@ -911,7 +911,7 @@ export default function CashierCustomers({
                           <div className="mt-2 space-y-1">
                             <p>{opp.abordagem_sem_desconto || opp.abordagem_recomendada}</p>
                         {opp.retidos_contato_recente_count > 0 && (
-                          <p className="text-xs text-amber-300">
+                          <p className="text-xs text-amber-700 dark:text-amber-300">
                             {opp.retidos_contato_recente_count} cliente(s) deste perfil foram retidos por já terem sido abordados nos últimos 7 dias.
                           </p>
                         )}
@@ -1024,6 +1024,23 @@ export default function CashierCustomers({
                   </button>
                 </div>
               </section>
+
+              {/* Resumo rápido de segmentos e fidelidade da base carregada */}
+              <div
+                aria-label="Resumo de segmentos e fidelidade"
+                className="flex flex-wrap items-center gap-2 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs text-koma-muted"
+              >
+                <span className="font-semibold text-koma-foreground">Segmentos:</span>
+                <span className="koma-status-badge koma-badge-success">Ativos {relationshipSummary.ativos}</span>
+                <span className="koma-status-badge koma-badge-warning">Atenção {relationshipSummary.atencao}</span>
+                <span className="koma-status-badge koma-badge-danger">Reativar {relationshipSummary.reativar}</span>
+                {hasLoyalty && (
+                  <span className="ml-auto font-mono tabular-nums text-[11px] text-koma-secondary">
+                    Fidelidade: <strong className="text-emerald-700 dark:text-emerald-300">{relationshipSummary.resgataveis}</strong> resgatável ·{' '}
+                    <strong className="text-amber-700 dark:text-amber-300">{relationshipSummary.emFormacao}</strong> em formação
+                  </span>
+                )}
+              </div>
 
               {/* Atalhos principais. Segmentos menos comuns ficam em Mais filtros. */}
               <div className="flex flex-nowrap gap-1.5 overflow-x-auto pb-1 [&>button]:shrink-0 sm:flex-wrap" aria-label="Filtrar clientes">
@@ -1200,19 +1217,19 @@ export default function CashierCustomers({
                     </button>
                   </div>
                 )}
-                {activeSearch && queryResult?.error && listUsers.length > 0 && <p role="alert" className="text-sm text-amber-300">{queryResult.error} <button type="button" className="ml-2 underline" onClick={() => setSearchRetry(value => value + 1)}>Tentar novamente</button></p>}
+                {activeSearch && queryResult?.error && listUsers.length > 0 && <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">{queryResult.error} <button type="button" className="ml-2 underline" onClick={() => setSearchRetry(value => value + 1)}>Tentar novamente</button></p>}
                 {productQuery.trim() && favoriteSnapshot.scope === searchScope && favoriteSnapshot.loading && (
                   <p role="status" className="my-2 text-sm text-koma-muted">Consultando os produtos dos clientes carregados para aplicar este filtro…</p>
                 )}
                 {productQuery.trim() && favoriteSnapshot.scope === searchScope && favoriteSnapshot.error && (
-                  <div role="alert" className="my-2 text-sm text-amber-300">{favoriteSnapshot.error}
+                  <div role="alert" className="my-2 text-sm text-amber-700 dark:text-amber-300">{favoriteSnapshot.error}
                     <button type="button" className="ml-2 underline" onClick={() => { setFavoriteSnapshot(prev => ({ ...prev, error: null })); setFavoriteRetry(n => n + 1); }}>Tentar novamente</button>
                   </div>
                 )}
                 {activeSearch && (!queryResult || (queryResult.loading && !listUsers.length)) ? (
                   <p role="status" className="rounded-xl border border-koma-border bg-koma-panel p-4 text-sm text-koma-muted">Carregando clientes na ordem selecionada…</p>
                 ) : activeSearch && queryResult?.error && !listUsers.length ? (
-                  <div role="alert" className="rounded-xl border border-amber-500/30 bg-koma-panel p-4 text-sm text-amber-300">{queryResult.error} <button type="button" className="ml-2 underline" onClick={() => setSearchRetry(value => value + 1)}>Tentar novamente</button></div>
+                  <div role="alert" className="rounded-xl border border-amber-500/30 bg-koma-panel p-4 text-sm text-amber-700 dark:text-amber-300">{queryResult.error} <button type="button" className="ml-2 underline" onClick={() => setSearchRetry(value => value + 1)}>Tentar novamente</button></div>
                 ) : filteredLoyaltyUsers.length > 0 ? (
                   <>
                     {/* Lista Mobile Compacta */}
@@ -1293,7 +1310,7 @@ export default function CashierCustomers({
                                     ? `${user.pontos} pts`
                                     : `R$ ${user.saldoCashback.toFixed(2)}`}
                                   {user.status_beneficio === 'SALDO_EM_FORMACAO' && (
-                                    <span className="ml-1.5 text-[10px] font-normal text-amber-300">
+                                    <span className="ml-1.5 text-[10px] font-normal text-amber-700 dark:text-amber-300">
                                       (Saldo em formação — ainda não permite resgate)
                                     </span>
                                   )}
@@ -1327,7 +1344,7 @@ export default function CashierCustomers({
                                 <button
                                   type="button"
                                   onClick={() => setSelectedProfileCustomerId(user.id)}
-                                  className="text-left font-bold text-koma-foreground hover:text-emerald-400 hover:underline"
+                                  className="text-left font-bold text-koma-foreground hover:text-emerald-700 dark:hover:text-emerald-300 hover:underline"
                                 >
                                   <strong>{user.cliente}</strong>
                                 </button>
@@ -1336,15 +1353,15 @@ export default function CashierCustomers({
                               <td className="p-3.5 font-mono text-koma-muted text-xs">
                                 {formatarTelefoneTabela(user.telefone)}
                                 {user.opt_out_marketing ? (
-                                  <span className="mt-1 block text-[10px] font-sans font-bold text-rose-400">
+                                  <span className="mt-1 block text-[10px] font-sans font-bold text-rose-700 dark:text-rose-300">
                                     Opt-out de campanhas
                                   </span>
                                 ) : user.contato_recente ? (
-                                  <span className="mt-1 block text-[10px] font-sans font-semibold text-amber-300">
+                                  <span className="mt-1 block text-[10px] font-sans font-semibold text-amber-700 dark:text-amber-300">
                                     Abordado há {user.dias_desde_ultimo_contato ?? 0}d
                                   </span>
                                 ) : user.voltou_apos_ultimo_contato ? (
-                                  <span className="mt-1 block text-[10px] font-sans font-semibold text-emerald-400">
+                                  <span className="mt-1 block text-[10px] font-sans font-semibold text-emerald-700 dark:text-emerald-300">
                                     Voltou após contato
                                   </span>
                                 ) : null}
@@ -1382,11 +1399,11 @@ export default function CashierCustomers({
                                       : `R$ ${user.saldoCashback.toFixed(2)}`}
                                   </span>
                                   {user.elegivel_resgate ? (
-                                    <span className="text-[10px] font-sans text-emerald-400">
+                                    <span className="text-[10px] font-sans text-emerald-700 dark:text-emerald-300">
                                       Resgatável ({money(user.valor_resgatavel_brl)})
                                     </span>
                                   ) : user.pontos > 0 || user.saldoCashback > 0 ? (
-                                    <span className="text-[10px] font-sans text-amber-300">
+                                    <span className="text-[10px] font-sans text-amber-700 dark:text-amber-300">
                                       Saldo em formação
                                     </span>
                                   ) : (

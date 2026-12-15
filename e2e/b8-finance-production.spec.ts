@@ -53,14 +53,15 @@ test.describe('B8 Finance & Production Engine (Full-Stack Real sem mocks)', () =
     // 1. Abrir Relatórios -> Contas a pagar e receber
     await openSection(page, /Relatórios/i, 'Contas a pagar e receber');
 
-    await expect(page.getByRole('button', { name: /^Contas a Pagar \(/ })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('tab', { name: /^Contas a Pagar \(/ })).toBeVisible({ timeout: 15_000 });
     const initBtn = page.getByRole('button', { name: /Inicializar plano de contas padrão/i });
     if (await initBtn.isVisible().catch(() => false)) {
       await initBtn.click();
     }
-    await expect(page.locator('form select').first().locator('option').first()).toBeAttached({ timeout: 10_000 });
 
-    // Lançar conta a pagar real via UI
+    // Abrir formulário sob demanda e lançar conta a pagar real via UI
+    await page.getByRole('button', { name: 'Nova conta a pagar' }).click();
+    await expect(page.locator('form select').first().locator('option').first()).toBeAttached({ timeout: 10_000 });
     await page.getByPlaceholder('Ex.: Aluguel').fill(contaDesc);
     await page.getByPlaceholder('Fornecedor ou locador').fill('Enel CE');
     await page.getByLabel(/Valor \(R\$\)/i).fill('200');
@@ -100,26 +101,32 @@ test.describe('B8 Finance & Production Engine (Full-Stack Real sem mocks)', () =
     await openSection(page, /Estoque/i, 'Lotes e perdas');
     await expect(page.getByText('Compras, XML De-Para, Lotes FEFO e Perdas')).toBeVisible({ timeout: 10_000 });
 
+    await page.getByRole('button', { name: 'Registrar perda' }).click();
     await page.getByPlaceholder('Quantidade').fill('0.5');
     await page.getByPlaceholder('Observação').fill(perdaObs);
-    await page.getByRole('button', { name: 'Registrar perda' }).click();
+    await page.getByRole('button', { name: 'Confirmar perda' }).click();
     await expect(page.getByText(perdaObs).first()).toBeVisible({ timeout: 10_000 });
 
     // 5. Estoque & compras -> Produção (Sub-receita + Ordem de Produção + Buffet)
     await openSection(page, /Estoque/i, 'Produção');
     await expect(page.getByText('Produção Interna, Sub-receitas e Buffet')).toBeVisible({ timeout: 10_000 });
 
+    await page.getByRole('button', { name: 'Nova sub-receita' }).click();
     await page.getByPlaceholder('Nome (ex.: Molho da casa)').fill(subNome);
     await page.getByRole('button', { name: 'Salvar sub-receita' }).click();
+    await expect(page.getByText(subNome).first()).toBeVisible({ timeout: 10_000 });
+
+    await page.getByRole('button', { name: 'Executar produção' }).click();
     const subOption = page.locator('option', { hasText: subNome }).first();
     await expect(subOption).toBeAttached({ timeout: 10_000 });
     const subVal = await subOption.getAttribute('value');
     expect(subVal).toBeTruthy();
     await page.locator('form').filter({ hasText: 'Executar Ordem de Produção' }).locator('select').selectOption(subVal!);
 
-    await page.getByRole('button', { name: 'Executar produção' }).click();
+    await page.getByRole('button', { name: 'Confirmar produção' }).click();
     await expect(page.getByText('Ordens de Produção Executadas')).toBeVisible({ timeout: 10_000 });
 
+    await page.getByRole('button', { name: 'Lote de buffet' }).click();
     await page.getByPlaceholder('Preparação (ex.: Buffet Almoço)').fill(buffetNome);
     await page.getByPlaceholder('Produzido (kg)').fill('5');
     await page.getByRole('button', { name: 'Registrar lote de buffet' }).click();
