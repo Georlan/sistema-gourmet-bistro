@@ -110,6 +110,14 @@ type SubscriptionDetailResponse = {
     meta?: Record<string, string>;
   };
   invoices: Array<{
+    externalReference?: string | null;
+    nfsePreview?: {
+      provider: string | null;
+      customer: string | null;
+      gross: string | null;
+      cycleMonth: string | null;
+      issues: string[];
+    } | null;
     id: string;
     period: string;
     status: string;
@@ -1519,6 +1527,19 @@ export function SuperAdminSubscriptionManagerModal({
                         <tr key={inv.id}>
                           <td className="p-2">
                             <span className="font-semibold">{inv.period}</span>
+                            {inv.nfsePreview && (
+                              <details className="max-w-xs whitespace-normal break-words text-xs">
+                                <summary className="cursor-pointer">Prévia NFS-e · sem emissão</summary>
+                                <p>Referência · {inv.externalReference || inv.id}</p>
+                                <p>Competência a validar · início do ciclo {inv.nfsePreview.cycleMonth || 'desconhecido'}</p>
+                                <p>Prestador do aceite · {inv.nfsePreview.provider || 'não confirmado'}</p>
+                                <p>Tomador do aceite · {inv.nfsePreview.customer || 'não confirmado'}</p>
+                                <p>Mensalidade bruta · {inv.nfsePreview.gross ? formatCurrency(Number(inv.nfsePreview.gross)) : 'não confirmada'}</p>
+                                <ul className="list-disc pl-4">
+                                  {inv.nfsePreview.issues.map(issue => <li key={issue}>{issue}</li>)}
+                                </ul>
+                              </details>
+                            )
                             <span className="block font-mono text-[11px] text-koma-muted">
                               {inv.provider || 'local'} {inv.providerPaymentId ? `· ${inv.providerPaymentId}` : ''}
                             </span>
