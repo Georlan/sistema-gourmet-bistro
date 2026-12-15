@@ -380,9 +380,9 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   await page.keyboard.press('ArrowRight');
   const sale = productEditor.getByRole('tabpanel', { name: 'Venda' });
   await expect(sale.getByRole('switch', { name: 'Produto à venda' })).toBeChecked();
-  const menus = sale.getByRole('group', { name: 'Disponível em' });
-  await expect(menus.getByRole('checkbox', { name: /Meio-Dia/ })).toBeChecked();
-  await expect(menus.getByRole('checkbox', { name: /Manhã/ })).not.toBeChecked();
+  const saleMemberships = sale.getByRole('group', { name: 'Disponível em' });
+  await expect(saleMemberships.getByRole('checkbox', { name: /Meio-Dia/ })).toBeChecked();
+  await expect(saleMemberships.getByRole('checkbox', { name: /Manhã/ })).not.toBeChecked();
   await expect(sale.getByRole('checkbox', { name: 'Vender somente em promoções' })).toBeVisible();
   if (process.env.KOMA_CATALOG_EVIDENCE === '1') {
     await page.screenshot({ path: info.outputPath(`Editor-venda-${info.project.name}.png`), animations: 'disabled' });
