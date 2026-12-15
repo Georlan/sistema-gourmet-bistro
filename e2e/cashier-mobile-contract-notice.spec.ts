@@ -365,3 +365,23 @@ test('bloqueio que chega com personalização aberta libera a tela e preserva o 
   await expect(overlay).toHaveCount(0);
   await expect(page.getByLabel('1 unidade no pedido', { exact: true })).toBeVisible();
 });
+
+test('contrato pendente não esconde bloqueio por falta de pagamento confirmado', async ({ page }) => {
+  let status = 'restricted';
+  await mockPdv(page);
+  await page.addInitScript(() => sessionStorage.setItem('koma_active_subtab', 'pedidos'));
+  await page.route('**/payments/direct-pix/billing-status', route => route.fulfill({ json: {
+    ...billingStatus, status, new_sales_allowed: status !== 'restricted', contract_acceptance_pending: true,
+    invoice_id: null, payment_state: 'none', restriction_reason: null,
+  } }));
+  await page.goto('/?view=caixa');
+  const banner = page.getByTestId('koma-sales-restriction');
+  const newOrder = page.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Novo pedido', exact: true });
+  await expect(banner).toContainText('Novas vendas bloqueadas por falta de pagamento');
+  await expect(newOrder).toBeDisabled();
+  status = 'current';
+  await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
+  await expect(banner).toHaveCount(0);
+  await expect(newOrder).toBeEnabled();
+  await expect(page.getByTestId('koma-contract-trigger')).toBeVisible();
+});
