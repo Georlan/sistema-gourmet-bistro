@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { SuperAdminAuditLogEntry } from "./superAdminTypes";
 import { filterAuditLogs } from "./auditFilters";
+import { redactSensitiveData } from "./redaction";
 import { superAdminFetch, superAdminErrorMessage } from "./superAdminApi";
 
 export interface AuditLogItem {
@@ -81,25 +82,25 @@ export function SuperAdminAuditTab({ tenantId }: { tenantId?: string }) {
     switch (action) {
       case "SUPERADMIN_TENANT_SUSPEND":
         return (
-          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-950/60 text-rose-300 border border-rose-800/40">
+          <span className="rounded-full border border-koma-danger-border bg-koma-danger-bg px-2.5 py-0.5 text-[10px] font-bold text-koma-danger-text">
             SUSPENSÃO
           </span>
         );
       case "SUPERADMIN_TENANT_REACTIVATE":
         return (
-          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950/60 text-emerald-300 border border-emerald-800/40">
+          <span className="rounded-full border border-koma-success-border bg-koma-success-bg px-2.5 py-0.5 text-[10px] font-bold text-koma-success-text">
             REATIVAÇÃO
           </span>
         );
       case "SUPERADMIN_TENANT_UPDATE":
         return (
-          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-blue-950/60 text-blue-300 border border-blue-800/40">
+          <span className="rounded-full border border-koma-info-border bg-koma-info-bg px-2.5 py-0.5 text-[10px] font-bold text-koma-info-text">
             EDIÇÃO
           </span>
         );
       default:
         return (
-          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-zinc-800 text-koma-secondary">
+          <span className="rounded-full border border-koma-border bg-koma-raised px-2.5 py-0.5 text-[10px] font-bold text-koma-secondary">
             {action}
           </span>
         );
@@ -128,6 +129,7 @@ export function SuperAdminAuditTab({ tenantId }: { tenantId?: string }) {
 
           <div className="flex items-center gap-2">
             <select
+              aria-label="Filtrar ação de auditoria"
               value={actionFilter}
               onChange={e => setActionFilter(e.target.value)}
               className="sa-focus-ring rounded-xl border border-koma-border bg-koma-input px-2.5 text-xs text-koma-foreground"
@@ -142,8 +144,9 @@ export function SuperAdminAuditTab({ tenantId }: { tenantId?: string }) {
               type="button"
               onClick={fetchAuditLogs}
               disabled={isLoading}
-              className="sa-btn-secondary min-w-11 px-2.5"
+              className="sa-btn-secondary min-h-11 min-w-11 px-3"
               title="Atualizar trilha de auditoria"
+              aria-label="Atualizar trilha de auditoria"
             >
               <RefreshCw className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} aria-hidden="true" />
             </button>
@@ -190,9 +193,9 @@ export function SuperAdminAuditTab({ tenantId }: { tenantId?: string }) {
         {filteredLogs.length === 0 ? (
           <div className="py-12 text-center space-y-2">
             {error ? (
-              <AlertCircle className="w-8 h-8 text-rose-400 mx-auto opacity-90" />
+              <AlertCircle className="w-8 h-8 text-koma-danger-text mx-auto" aria-hidden="true" />
             ) : (
-              <ShieldCheck className="w-8 h-8 text-[#00b894] mx-auto opacity-80" />
+              <ShieldCheck className="w-8 h-8 mx-auto" style={{ color: "var(--koma-accent-text)" }} aria-hidden="true" />
             )}
             <p className="text-xs font-semibold text-koma-foreground">
               {isLoading
@@ -218,13 +221,13 @@ export function SuperAdminAuditTab({ tenantId }: { tenantId?: string }) {
               return (
                 <div
                   key={log.id}
-                  className="p-4 rounded-xl border border-zinc-800 bg-koma-page/70 space-y-3 text-xs"
+                  className="space-y-3 rounded-xl border border-koma-border bg-koma-page p-4 text-xs"
                 >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 flex-wrap">
                       {actionBadge(log.action)}
                       <span className="font-bold text-koma-foreground flex items-center gap-1">
-                        <Store className="w-3.5 h-3.5 text-[#00b894]" />
+                        <Store className="w-3.5 h-3.5" style={{ color: "var(--koma-accent-text)" }} aria-hidden="true" />
                         {log.restaurantName || `Restaurante #${log.restauranteId}`}
                       </span>
                       <span className="text-[11px] text-koma-subtle font-mono">
@@ -232,22 +235,22 @@ export function SuperAdminAuditTab({ tenantId }: { tenantId?: string }) {
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-3 text-koma-muted font-mono text-[11px]">
+                    <div className="sa-tabular flex flex-wrap items-center gap-2 text-koma-muted font-mono text-[11px]">
                       <span className="flex items-center gap-1">
-                        <User className="w-3 h-3 text-koma-subtle" />
+                        <User className="w-3 h-3 text-koma-subtle" aria-hidden="true" />
                         {log.actor}
                       </span>
-                      <span>•</span>
+                      <span aria-hidden="true">·</span>
                       <span>{formatDate(log.createdAt)}</span>
                     </div>
                   </div>
 
                   <p className="font-mono text-[11px] text-koma-muted">Registro #{log.id}</p>
-                  <div className="flex items-start gap-2 bg-zinc-900/60 p-2.5 rounded-lg border border-zinc-800/80">
-                    <FileText className="w-3.5 h-3.5 text-koma-subtle shrink-0 mt-0.5" />
+                  <div className="flex items-start gap-2 rounded-xl border border-koma-border bg-koma-panel p-2.5">
+                    <FileText className="w-3.5 h-3.5 text-koma-subtle shrink-0 mt-0.5" aria-hidden="true" />
                     <div>
                       <span className="text-koma-muted font-medium">Motivo: </span>
-                      <span className="text-koma-secondary">{log.reason}</span>
+                      <span className="text-koma-foreground">{log.reason}</span>
                     </div>
                   </div>
 
@@ -256,24 +259,25 @@ export function SuperAdminAuditTab({ tenantId }: { tenantId?: string }) {
                       <button
                         type="button"
                         onClick={() => toggleExpand(log.id)}
-                        className="text-[11px] text-koma-muted hover:text-[#00b894] flex items-center gap-1 font-semibold cursor-pointer"
+                        aria-expanded={isExpanded}
+                        className="sa-btn-secondary min-h-11 px-3 text-xs"
                       >
-                        {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                        {isExpanded ? <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" /> : <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />}
                         {isExpanded ? "Ocultar snapshot dos dados" : "Ver alterações (before / after)"}
                       </button>
 
                       {isExpanded && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2 pt-2 border-t border-zinc-800/60 font-mono text-[11px]">
-                          <div className="bg-zinc-950 p-3 rounded-lg border border-zinc-800">
-                            <span className="text-koma-muted font-bold block mb-1">Estado Anterior (Before):</span>
-                            <pre className="text-amber-300/80 whitespace-pre-wrap">
-                              {JSON.stringify(log.beforeData || {}, null, 2)}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 pt-3 border-t border-koma-border-subtle font-mono text-[11px]">
+                          <div className="rounded-xl border border-koma-border bg-koma-panel p-3 overflow-x-auto">
+                            <span className="text-koma-warning-text font-bold block mb-1">Estado Anterior (Before):</span>
+                            <pre className="text-koma-secondary whitespace-pre-wrap break-words">
+                              {JSON.stringify(redactSensitiveData(log.beforeData || {}), null, 2)}
                             </pre>
                           </div>
-                          <div className="bg-zinc-950 p-3 rounded-lg border border-zinc-800">
-                            <span className="text-koma-muted font-bold block mb-1">Novo Estado (After):</span>
-                            <pre className="text-emerald-300/80 whitespace-pre-wrap">
-                              {JSON.stringify(log.afterData || {}, null, 2)}
+                          <div className="rounded-xl border border-koma-border bg-koma-panel p-3 overflow-x-auto">
+                            <span className="text-koma-success-text font-bold block mb-1">Novo Estado (After):</span>
+                            <pre className="text-koma-foreground whitespace-pre-wrap break-words">
+                              {JSON.stringify(redactSensitiveData(log.afterData || {}), null, 2)}
                             </pre>
                           </div>
                         </div>

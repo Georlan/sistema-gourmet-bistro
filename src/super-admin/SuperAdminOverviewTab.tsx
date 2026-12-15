@@ -131,7 +131,7 @@ export function SuperAdminOverviewTab({
             type="button"
             onClick={() => setIncludeTest(prev => !prev)}
             aria-pressed={includeTest}
-            className={`sa-focus-ring min-h-10 rounded-xl border px-3 text-xs font-bold transition-colors ${
+            className={`sa-focus-ring min-h-11 rounded-xl border px-3 text-xs font-bold transition-colors ${
               includeTest
                 ? "border-koma-warning-border bg-koma-warning-bg text-koma-warning-text"
                 : "border-transparent"
@@ -152,7 +152,7 @@ export function SuperAdminOverviewTab({
             type="button"
             onClick={() => void loadActionQueue()}
             disabled={queueState === "loading"}
-            className="sa-btn-secondary min-h-10 px-3 text-xs"
+            className="sa-btn-secondary min-h-11 px-3 text-xs"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${queueState === "loading" ? "animate-spin" : ""}`} aria-hidden="true" />
             Atualizar fila
@@ -282,7 +282,7 @@ export function SuperAdminOverviewTab({
                   <button
                     type="button"
                     onClick={() => onNavigateToTab(mapQueueTarget(item))}
-                    className="sa-btn-secondary min-h-9 shrink-0 px-3 py-1.5 text-xs"
+                    className="sa-btn-secondary min-h-11 shrink-0 px-3 py-1.5 text-xs"
                   >
                     {(item as { actionLabel?: string }).actionLabel || item.cta_label || "Abrir"}
                   </button>
@@ -305,7 +305,7 @@ export function SuperAdminOverviewTab({
           <button
             type="button"
             onClick={() => onNavigateToTab("tenants")}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-koma-accent hover:underline"
+            className="sa-focus-ring inline-flex min-h-11 items-center gap-1 rounded-xl px-2 text-xs font-semibold text-koma-accent hover:underline"
           >
             Ver todos em Restaurantes <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -343,7 +343,7 @@ export function SuperAdminOverviewTab({
                       ? onSelectTenantDetails(tenant)
                       : onNavigateToTab("tenants")
                   }
-                  className="sa-btn-secondary min-h-9 px-3 py-1.5 text-xs"
+                  className="sa-btn-secondary min-h-11 px-3 py-1.5 text-xs"
                 >
                   Abrir 360°
                 </button>
