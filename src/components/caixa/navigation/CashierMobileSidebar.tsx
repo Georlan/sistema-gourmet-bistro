@@ -64,7 +64,7 @@ export function CashierMobileSidebar({
         <div className="fixed inset-0 z-[90] flex lg:hidden animate-fade-in">
           <div
             onClick={() => setIsMobileSidebarOpen(false)}
-            className="fixed inset-0 bg-black/80 backdrop-blur-sm"
+            className="fixed inset-0 bg-koma-overlay"
           />
           <aside
             {...swipe}
@@ -144,6 +144,7 @@ export function CashierMobileSidebar({
                 ) : (
                   <CashierSidebarSearch
                     groups={getCashierSidebarGroupsForPlan(planId, entitlements, showSalon)}
+                    entitlements={entitlements}
                     hasOnlineMenu={hasOnlineMenu}
                     handleSidebarNavigation={handleSidebarNavigation}
                     closeMobile

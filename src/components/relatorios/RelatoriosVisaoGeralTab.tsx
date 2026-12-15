@@ -145,7 +145,7 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
         body: JSON.stringify({ meta_mensal: val }),
       });
       if (res.ok) {
-        showToast('✓ Meta mensal atualizada com sucesso!');
+        showToast('Meta mensal atualizada com sucesso!');
         setEditingMeta(false);
         fetchVisaoGeral(dataInicio, dataFim);
       }
@@ -275,8 +275,8 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
       </ReportActionBar>
 
       {hasError && !isLoading && (
-        <div className="bg-koma-panel border border-rose-900/50 rounded-3xl p-8 text-center space-y-4 max-w-md mx-auto my-6 animate-fade-in">
-          <div className="w-12 h-12 rounded-full bg-rose-500/10 border border-rose-500/20 text-rose-400 flex items-center justify-center mx-auto">
+        <div className="bg-koma-panel border border-koma-danger-border rounded-3xl p-8 text-center space-y-4 max-w-md mx-auto my-6 animate-fade-in">
+          <div className="w-12 h-12 rounded-full bg-rose-500/10 border border-rose-500/25 text-rose-700 dark:text-rose-300 flex items-center justify-center mx-auto">
             <span className="font-bold text-lg">!</span>
           </div>
           <div className="space-y-1">
@@ -284,8 +284,9 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
             <p className="text-koma-subtle text-xs">Ocorreu uma falha ao comunicar com o servidor. Por favor, tente novamente.</p>
           </div>
           <button
+            type="button"
             onClick={() => fetchVisaoGeral(dataInicio, dataFim)}
-            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-koma-foreground font-bold text-xs rounded-xl transition-all cursor-pointer"
+            className="koma-btn-success min-h-11 px-4 py-2 font-bold text-xs rounded-xl transition-all cursor-pointer"
           >
             Tentar novamente
           </button>
@@ -490,13 +491,13 @@ export const RelatoriosVisaoGeralTab: React.FC<RelatoriosVisaoGeralTabProps> = (
               </div>
               <div className="bg-koma-raised/60 border border-koma-border/60 p-3 rounded-2xl space-y-1">
                 <span className="text-koma-subtle text-[8px] font-bold uppercase tracking-wider block">Projeção no Ritmo Atual</span>
-                <strong className="text-sm font-mono text-emerald-400 block">
+                <strong className="text-sm font-mono text-emerald-700 dark:text-emerald-300 block">
                   {formatMoney(data?.meta_projecao)}
                 </strong>
               </div>
               <div className="bg-koma-raised/60 border border-koma-border/60 p-3 rounded-2xl space-y-1">
                 <span className="text-koma-subtle text-[8px] font-bold uppercase tracking-wider block">Média Diária Necessária</span>
-                <strong className="text-sm font-mono text-amber-400 block">
+                <strong className="text-sm font-mono text-amber-700 dark:text-amber-300 block">
                   {formatMoney(data?.meta_media_diaria_necessaria)} / dia
                 </strong>
               </div>

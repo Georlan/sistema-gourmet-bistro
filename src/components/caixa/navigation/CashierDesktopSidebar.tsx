@@ -124,6 +124,7 @@ export function CashierDesktopSidebar({
           ) : (
             <CashierSidebarSearch
               groups={getCashierSidebarGroupsForPlan(planId, entitlements, showSalon)}
+              entitlements={entitlements}
               hasOnlineMenu={hasOnlineMenu}
               handleSidebarNavigation={handleSidebarNavigation}
             />

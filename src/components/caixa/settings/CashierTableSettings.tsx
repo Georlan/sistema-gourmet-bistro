@@ -104,7 +104,7 @@ export function CashierTableSettings({
                         setTableFormError('');
                       }}
                       aria-label={`Editar Mesa ${table.id}`}
-                      className={"flex h-10 w-10 items-center justify-center rounded-xl border border-koma-border bg-koma-raised text-koma-secondary transition-colors hover:border-emerald-500/30 hover:text-emerald-800 dark:text-emerald-300"}
+                      className={"flex h-11 w-11 items-center justify-center rounded-xl border border-koma-border bg-koma-raised text-koma-secondary transition-colors hover:border-emerald-500/30 hover:text-emerald-800 dark:hover:text-emerald-300"}
                     >
                       <Edit3 size={15} />
                     </button>
