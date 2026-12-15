@@ -9,7 +9,7 @@ import {
   type CashierFunctionSearchEntry,
 } from './cashierFunctionSearch';
 
-type Props = Pick<CashierSidebarProps, 'hasOnlineMenu' | 'handleSidebarNavigation'> & {
+type Props = Pick<CashierSidebarProps, 'hasOnlineMenu' | 'newSalesBlocked' | 'handleSidebarNavigation'> & {
   groups: readonly CashierNavigationGroup[];
   closeMobile?: boolean;
 };
@@ -17,6 +17,7 @@ type Props = Pick<CashierSidebarProps, 'hasOnlineMenu' | 'handleSidebarNavigatio
 export function CashierSidebarSearch({
   groups,
   hasOnlineMenu,
+  newSalesBlocked = false,
   handleSidebarNavigation,
   closeMobile = false,
 }: Props) {
@@ -36,6 +37,7 @@ export function CashierSidebarSearch({
   }, [query, results.length]);
 
   const openResult = (entry: CashierFunctionSearchEntry) => {
+    if (newSalesBlocked && entry.navigationId === 'vendas_novo_pedido') return;
     handleSidebarNavigation(entry.navigationId, closeMobile);
     setQuery('');
   };
@@ -91,6 +93,7 @@ export function CashierSidebarSearch({
           {results.length > 0 ? (
             results.map((entry, index) => {
               const active = index === activeIndex;
+              const locked = newSalesBlocked && entry.navigationId === 'vendas_novo_pedido';
               return (
                 <button
                   id={`${resultsId}-${entry.id}`}
@@ -98,6 +101,8 @@ export function CashierSidebarSearch({
                   type="button"
                   role="option"
                   aria-selected={active}
+                  disabled={locked}
+                  title={locked ? 'Bloqueado por falta de pagamento' : undefined}
                   onMouseEnter={() => setActiveIndex(index)}
                   onClick={() => openResult(entry)}
                   className={clsx(
@@ -107,11 +112,11 @@ export function CashierSidebarSearch({
                   )}
                 >
                   <span className="min-w-0">
-                    <span className="block whitespace-normal text-xs font-bold leading-snug text-koma-foreground">{entry.label}</span>
+                    <span className={clsx("block whitespace-normal text-xs font-bold leading-snug text-koma-foreground", locked && "line-through")}>{entry.label}</span>
                     <span className="mt-0.5 block truncate text-[10px] font-medium text-koma-muted">{entry.context}</span>
                     {entry.description && <span className="mt-0.5 block truncate text-[10px] text-koma-muted">{entry.description}</span>}
                   </span>
-                  {active && (
+                  {active && !locked && (
                     <span className="shrink-0 rounded-md border border-koma-border bg-koma-panel px-1.5 py-0.5 text-[8px] font-bold text-koma-muted">
                       Enter
                     </span>

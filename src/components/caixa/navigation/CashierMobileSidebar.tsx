@@ -37,6 +37,7 @@ export function CashierMobileSidebar({
   entitlements,
   showSalon = true,
   hasOnlineMenu,
+  newSalesBlocked,
   isWsConnected,
   isSidebarTabActive,
   sidebarOrderCount,
@@ -145,6 +146,7 @@ export function CashierMobileSidebar({
                   <CashierSidebarSearch
                     groups={getCashierSidebarGroupsForPlan(planId, entitlements, showSalon)}
                     hasOnlineMenu={hasOnlineMenu}
+                    newSalesBlocked={newSalesBlocked}
                     handleSidebarNavigation={handleSidebarNavigation}
                     closeMobile
                   />
@@ -162,6 +164,7 @@ export function CashierMobileSidebar({
                 closeMobile
                 expandActiveChildren={showSalon && isSidebarTabActive('vendas_pedidos')}
                 hasOnlineMenu={hasOnlineMenu}
+                newSalesBlocked={newSalesBlocked}
                 isSidebarTabActive={isSidebarTabActive}
                 sidebarOrderCount={sidebarOrderCount}
                 handleSidebarNavigation={handleSidebarNavigation}

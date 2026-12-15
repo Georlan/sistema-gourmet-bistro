@@ -174,7 +174,13 @@ test('mensalidade tem detalhes flutuantes sem mexer na dock e sem mudança de pe
   status = 'restricted';
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
   await expect(chip).toHaveText('Novas vendas restritas');
-  expect(await visibleBox(tables)).toEqual(beforeRestriction);
+  const notice = page.getByTestId('koma-sales-restriction');
+  await expect(notice.getByText(/Procure o administrador/)).toBeVisible();
+  await expect(notice.getByRole('button')).toHaveCount(0);
+  const afterRestriction = await visibleBox(tables);
+  const { height } = await visibleBox(notice);
+  expect(afterRestriction).toEqual({ ...beforeRestriction, y: beforeRestriction.y + height });
+  expect(await visibleBox(dock)).toEqual(dockBefore);
 });
 
 test('lembrete some sem recarregar após o aceite', async ({ page }, testInfo) => {
@@ -292,4 +298,42 @@ test('ícone pula só com mensalidade pendente e some ao confirmar sem recarrega
   const contract = page.getByTestId('koma-contract-trigger');
   await expect(contract).toBeVisible();
   expect(await contract.locator('.cashier-billing-notice__icon').evaluate(el => el.getAnimations().length)).toBe(0);
+});
+
+
+test('mensalidade bloqueada fica explícita sem travar pedidos existentes', async ({ page }) => {
+  let state = 'restricted';
+  await mockPdv(page);
+  await page.addInitScript(() => sessionStorage.setItem('koma_active_subtab', 'pedidos'));
+  await page.route('**/payments/direct-pix/billing-status', route => route.fulfill({ json: {
+    ...billingStatus, status: state, new_sales_allowed: state !== 'restricted',
+    can_manage_billing: true, contract_acceptance_pending: false,
+  } }));
+  await page.goto('/?view=caixa');
+  const restriction = page.getByTestId('koma-sales-restriction');
+  await expect(restriction.getByText('Novas vendas bloqueadas por falta de pagamento')).toBeVisible();
+  await expect(restriction.getByRole('button', { name: 'Ver Meu Plano' })).toBeVisible();
+  const nav = page.getByRole('navigation', { name: 'Telas desta área' });
+  const newOrder = nav.getByRole('button', { name: /Novo pedido/ });
+  await expect(newOrder).toBeDisabled();
+  await expect(newOrder.getByText('Novo pedido', { exact: true })).toHaveCSS('text-decoration-line', 'line-through');
+  await expect(nav.getByRole('button', { name: 'Pedidos', exact: true })).toBeEnabled();
+  await expect(nav.getByRole('button', { name: 'Salão', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: /Pedido #700.*ver detalhes/ }).first()).toBeEnabled();
+  const mobileDock = page.getByRole('navigation', { name: 'Navegação móvel principal' });
+  if (await mobileDock.isVisible()) {
+    await expect(mobileDock.getByRole('button', { name: '+ Pedido', exact: true })).toBeDisabled();
+  }
+  state = 'current';
+  await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
+  await expect(restriction).toHaveCount(0);
+  await expect(newOrder).toBeEnabled();
+  await newOrder.click();
+  await expect(page.getByPlaceholder('Buscar item, descrição ou código')).toBeVisible();
+  state = 'restricted';
+  await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
+  await expect(restriction).toBeVisible();
+  await expect(page.locator('[inert]').getByPlaceholder('Buscar item, descrição ou código')).toBeAttached();
+  await restriction.getByRole('button', { name: 'Ver Meu Plano' }).click();
+  await expect(page.getByRole('heading', { name: /Meu Plano|Conta e assinatura|Assinatura/i }).first()).toBeVisible();
 });

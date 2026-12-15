@@ -1,3 +1,4 @@
+import { useCashierSalesRestriction } from './caixa/settings/useCashierSalesRestriction';
 import { operatorBrowserSessionEnabled, operatorBrowserSessionForget } from '../utils/operatorBrowserSession';
 import './caixa/orders/fulfillmentBoard.css';
 import { useCashierNotice } from './caixa/navigation/useCashierNotice';
@@ -278,8 +279,15 @@ export function CaixaPanel({
     setMobileOrdersStage,
     handleTabChange,
     isSidebarTabActive,
-    handleSidebarNavigation,
+    handleSidebarNavigation: navigateCashier,
   } = useCashierNavigation({ hasOnlineMenu, planId: currentPlanId, entitlements: planEntitlements, showToast });
+
+  const billingIdentity = `${restId}:${authHeaders.Authorization ?? ''}`;
+  const { paymentBlock, onSalesRestriction } = useCashierSalesRestriction(billingIdentity);
+  const handleSidebarNavigation = (id: string, closeMobile = false) => {
+    if (paymentBlock && id === 'vendas_novo_pedido') return;
+    navigateCashier(id, closeMobile);
+  };
 
   const cashierContentRef = useRef<HTMLDivElement>(null);
   const billingToolbarRef = useRef<HTMLDivElement>(null);
@@ -752,6 +760,7 @@ export function CaixaPanel({
           <FeatureErrorBoundary label="Menu principal">
             <React.Suspense fallback={null}>
               <CashierMobileSidebar
+                newSalesBlocked={Boolean(paymentBlock)}
                 isMobileSidebarOpen={isMobileSidebarOpen}
                 setIsMobileSidebarOpen={setIsMobileSidebarOpen}
                 setIsOperatorDrawerOpen={setIsOperatorDrawerOpen}
@@ -774,6 +783,7 @@ export function CaixaPanel({
         )}
 
         <CashierDesktopSidebar
+          newSalesBlocked={Boolean(paymentBlock)}
           setIsOperatorDrawerOpen={setIsOperatorDrawerOpen}
           turno={turno}
           turnoLoadState={turnoLoadState}
@@ -877,7 +887,9 @@ export function CaixaPanel({
           <FeatureErrorBoundary label="Aviso de cobrança">
             <React.Suspense fallback={null}>
               <KomaBillingNotice
+                key={billingIdentity}
                 desktopSlotRef={billingToolbarRef}
+                onSalesRestriction={onSalesRestriction}
                 apiBaseUrl={apiBaseUrl}
                 authHeaders={authHeaders}
                 onOpenBilling={(_consolidated, focusContent) => {
@@ -893,7 +905,27 @@ export function CaixaPanel({
             <CashierQaMenuActions apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} showToast={showToast} />
           )}
 
+          {paymentBlock && (
+            <section data-testid="koma-sales-restriction" className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-rose-500/40 bg-rose-500/10 px-4 py-2 sm:px-6">
+              <div className="min-w-0" role="status">
+                <div className="flex items-center gap-2 text-sm font-bold text-koma-foreground">
+                  <Lock size={15} className="shrink-0 text-rose-600 dark:text-rose-300" aria-hidden="true" />
+                  <span>Novas vendas bloqueadas por falta de pagamento</span>
+                </div>
+                <p className="mt-0.5 text-xs text-koma-secondary">Pedidos em andamento, recebimentos e fechamento de caixa continuam disponíveis.{!paymentBlock.canManageBilling && ' Procure o administrador do restaurante.'}</p>
+              </div>
+              {paymentBlock.canManageBilling && (
+                <button type="button" className="min-h-11 rounded-lg border border-rose-500/40 bg-koma-panel px-3 text-xs font-bold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]" onClick={() => {
+                  setActiveTab('assinatura_pix');
+                  setActiveSubTab('meu_plano');
+                  cashierContentRef.current?.focus({ preventScroll: true });
+                }}>Ver Meu Plano</button>
+              )}
+            </section>
+          )}
+
           <CashierSubNavigation
+            newSalesBlocked={Boolean(paymentBlock)}
             activeTab={activeTab}
             activeSubTab={activeSubTab}
             planId={currentPlanId}
@@ -1017,7 +1049,12 @@ export function CaixaPanel({
               </>
             )}
 
-            <DeferredCashierSection active={activeTab === 'operacao' && activeSubTab === 'balcao'} label="Novo pedido" load={loadCashierPdvView} sectionProps={{ activeSubTab, catalogReady, isLoading, pdvTableOptions, pdv }} />
+            <div className="contents" inert={Boolean(paymentBlock)}>
+              <DeferredCashierSection active={activeTab === 'operacao' && activeSubTab === 'balcao'} label="Novo pedido" load={loadCashierPdvView} sectionProps={{ activeSubTab, catalogReady, isLoading, pdvTableOptions, pdv }} />
+            </div>
+            {paymentBlock && activeTab === 'operacao' && activeSubTab === 'balcao' && (
+              <div className="pointer-events-none absolute inset-0 z-40 bg-koma-canvas/80" aria-hidden="true" />
+            )}
 
             {activeTab === 'operacao' && activeSubTab === 'mesas' && (
               <FeatureErrorBoundary label="Salão">
@@ -1529,6 +1566,7 @@ export function CaixaPanel({
         />
 
         <CashierMobileBottomBar
+          newSalesBlocked={Boolean(paymentBlock)}
           activeTab={activeTab}
           activeSubTab={activeSubTab}
           dedicatedKds={hasDedicatedKds}
