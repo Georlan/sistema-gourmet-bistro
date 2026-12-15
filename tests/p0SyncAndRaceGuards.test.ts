@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { register } from 'node:module';
 import test from 'node:test';
-import {
+import type { Billing } from '../src/components/caixa/settings/KomaBillingNotice';
+
+register('./helpers/staticAssetsLoader.mjs', import.meta.url);
+const {
   billingNoticeDescription,
   billingNoticeTitle,
-  type Billing,
-} from '../src/components/caixa/settings/KomaBillingNotice';
+} = await import('../src/components/caixa/settings/KomaBillingNotice');
 
 const readSource = (relativePath: string) =>
   readFileSync(new URL(relativePath, import.meta.url), 'utf8');

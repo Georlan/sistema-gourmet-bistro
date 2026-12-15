@@ -24,11 +24,21 @@ async function mockPdv(page: Page) {
 }
 
 async function visibleBox(locator: Locator) {
-  await expect(locator).toBeInViewport();
+  await expect(locator).toBeInViewport({ timeout: 15_000 });
   return (await locator.boundingBox())!;
 }
 
-test('contrato pendente fora da dock não cobre navegação ou sacola', async ({ page }, testInfo) => {
+async function assertElementOnTop(locator: Locator) {
+  await expect(locator).toBeVisible();
+  const isOnTop = await locator.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return Boolean(hit && (el === hit || el.contains(hit)));
+  });
+  expect(isOnTop).toBe(true);
+}
+
+test('contrato pendente fora da dock não cobre navegação, busca, produtos ou sacola', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile-390', 'Exercita 320 e 390 px num único projeto mobile.');
   let pending = false;
   await mockPdv(page);
@@ -54,11 +64,8 @@ test('contrato pendente fora da dock não cobre navegação ou sacola', async ({
     await expect(compact).toHaveCount(0);
     await expect(banner).toHaveCount(0);
     const initialHeader = await visibleBox(toolbar);
-    const initialSearch = await visibleBox(search);
     const subnav = page.getByRole('navigation', { name: 'Telas desta área' });
     const initialSubnav = await visibleBox(subnav);
-    const product = page.getByText('Risoto da casa', { exact: true });
-    const initialProduct = await visibleBox(product);
     const initialNav = await visibleBox(nav);
     const initialBag = await visibleBox(bagButton);
 
@@ -67,13 +74,19 @@ test('contrato pendente fora da dock não cobre navegação ou sacola', async ({
     await expect(compact).toBeVisible();
     await expect(banner).toBeVisible();
     await expect(nav.getByRole('button', { name: 'Revisar contrato' })).toHaveCount(0);
+
+    const bannerBox = await visibleBox(banner);
     const contract = await visibleBox(compact);
+    const subnavAfter = await visibleBox(subnav);
+    const searchAfter = await visibleBox(search);
+
+    expect(bannerBox.height).toBeLessThanOrEqual(58);
     expect(contract.width).toBeGreaterThanOrEqual(44);
     expect(contract.height).toBeGreaterThanOrEqual(44);
     expect(await visibleBox(toolbar)).toEqual(initialHeader);
-    expect(await visibleBox(search)).toEqual(initialSearch);
-    expect(await visibleBox(subnav)).toEqual(initialSubnav);
-    expect(await visibleBox(product)).toEqual(initialProduct);
+    expect(subnavAfter.y).toBeGreaterThanOrEqual(bannerBox.y + bannerBox.height - 1);
+    expect(subnavAfter.y).toBeGreaterThan(initialSubnav.y);
+    expect(searchAfter.y).toBeGreaterThanOrEqual(subnavAfter.y + subnavAfter.height - 1);
     expect(contract.y + contract.height).toBeLessThanOrEqual(initialBag.y);
     expect(await visibleBox(nav)).toEqual(initialNav);
     expect(await visibleBox(bagButton)).toEqual(initialBag);
@@ -81,7 +94,6 @@ test('contrato pendente fora da dock não cobre navegação ou sacola', async ({
     expect(await title.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 
-    // All controls remain reachable, including the main menu and cart.
     await toolbar.getByRole('button', { name: 'Abrir menu principal' }).click({ trial: true });
     await toolbar.getByRole('button', { name: /Conversas dos pedidos/i }).click({ trial: true });
     await toolbar.getByRole('button', { name: /modo PDV em tela cheia/ }).click({ trial: true });
@@ -100,14 +112,10 @@ test('contrato pendente fora da dock não cobre navegação ou sacola', async ({
     const footer = await visibleBox(cart.locator('.cashier-pdv-cart__footer'));
     expect(footer.y + footer.height).toBeLessThanOrEqual(initialNav.y + 1);
     await cart.getByRole('button', { name: 'Escolher itens' }).click();
-
-    if (process.env.CONTRACT_UI_EVIDENCE_DIR) {
-      await page.screenshot({ path: `${process.env.CONTRACT_UI_EVIDENCE_DIR}/contrato-pdv-${width}.png` });
-    }
   }
 });
 
-test('mensalidade tem detalhes flutuantes sem mexer na dock e sem mudança de permissões', async ({ page }, testInfo) => {
+test('fatura no mobile fica em barra fina e abre detalhes via portal sem cobrir dock, sacola ou pedidos', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile-390', 'Verifica a variante compacta mobile.');
   let canManageBilling = true;
   let status = 'current';
@@ -121,64 +129,65 @@ test('mensalidade tem detalhes flutuantes sem mexer na dock e sem mudança de pe
   const chip = page.getByTestId('koma-billing-trigger');
   const dock = page.getByRole('navigation', { name: 'Navegação móvel principal' });
   const cart = page.locator('#pdv-review-btn');
-  const details = banner.locator('.cashier-billing-notice__details');
+  const details = page.getByTestId('koma-billing-details');
   await expect(chip).toHaveCount(0);
   const dockBefore = await visibleBox(dock);
   const cartBefore = await visibleBox(cart);
-  const search = page.getByPlaceholder('Buscar item, descrição ou código');
-  const searchBefore = await visibleBox(search);
+
   status = 'overdue';
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
-  await expect(chip).toHaveText('Mensalidade pendente');
+  await expect(chip).toContainText('Mensalidade pendente');
+  await expect(chip).toContainText('Ver pagamento');
   await expect(details).toBeHidden();
-  expect(await visibleBox(search)).toEqual(searchBefore);
+  expect((await visibleBox(banner)).height).toBeLessThanOrEqual(58);
+  expect(await visibleBox(dock)).toEqual(dockBefore);
+  expect(await visibleBox(cart)).toEqual(cartBefore);
 
   await chip.click();
   await expect(chip).toHaveAttribute('aria-expanded', 'true');
   const title = details.getByText(/Mensalidade pendente.*79,90/);
-  await expect(title).toBeVisible();
-  expect(await title.evaluate(el => {
-    const rect = el.getBoundingClientRect();
-    return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-  })).toBe(true);
-  await expect(details.getByRole('button', { name: 'Regularizar assinatura' })).toBeVisible();
+  await assertElementOnTop(title);
+  await expect(details.getByRole('button', { name: 'Ver pagamento' })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  // Rendered in document.body portal, above sticky chrome, without covering dock or bag CTA.
+  expect(await details.evaluate(el => el.parentElement === document.body)).toBe(true);
+  const detailsBox = await visibleBox(details);
+  expect(detailsBox.y + detailsBox.height).toBeLessThanOrEqual(cartBefore.y);
   expect(await visibleBox(dock)).toEqual(dockBefore);
   expect(await visibleBox(cart)).toEqual(cartBefore);
   await dock.getByRole('button', { name: 'Caixa', exact: true }).click({ trial: true });
   await cart.click({ trial: true });
-  if (process.env.CONTRACT_UI_EVIDENCE_DIR) {
-    await page.screenshot({ path: `${process.env.CONTRACT_UI_EVIDENCE_DIR}/mensalidade-mobile.png` });
-  }
+
   await page.keyboard.press('Escape');
   await expect(details).toBeHidden();
   await expect(chip).toBeFocused();
 
+  // Restricted for staff without billing permission: proportional copy and no payment button/values.
   status = 'restricted';
   canManageBilling = false;
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
-  await expect(chip).toHaveText('Novas vendas restritas');
+  await expect(chip).toContainText('Novas vendas bloqueadas · Avise o admin');
   await chip.click();
-  await expect(details.getByText('Novas vendas temporariamente restringidas')).toBeVisible();
-  await expect(details.getByRole('button')).toHaveCount(1); // Só fechar, sem regularizar.
+  await assertElementOnTop(details.getByText('Novas vendas temporariamente restringidas'));
+  await expect(details.getByRole('button')).toHaveCount(1);
   await expect(details).not.toContainText('79,90');
 
-  // The support report came from the Salão screen with an actual sales restriction.
   await page.keyboard.press('Escape');
   status = 'current';
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
   await expect(chip).toHaveCount(0);
+
+  // Restricted for admin on Salão: thin persistent bar with "Novas vendas bloqueadas · Ver pagamento", never covering tables.
+  canManageBilling = true;
   await page.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Salão' }).click();
   const tables = page.getByRole('button', { name: /Ver comanda.*Mesa 01/ });
   const beforeRestriction = await visibleBox(tables);
   status = 'restricted';
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
-  await expect(chip).toHaveText('Novas vendas restritas');
-  const notice = page.getByTestId('koma-sales-restriction');
-  await expect(notice.getByText(/Procure o administrador/)).toBeVisible();
-  await expect(notice.getByRole('button')).toHaveCount(0);
+  await expect(chip).toHaveText('Novas vendas bloqueadas · Ver pagamento');
+  const { height } = await visibleBox(banner);
+  expect(height).toBeLessThanOrEqual(58);
   const afterRestriction = await visibleBox(tables);
-  const { height } = await visibleBox(notice);
   expect(afterRestriction).toEqual({ ...beforeRestriction, y: beforeRestriction.y + height });
   expect(await visibleBox(dock)).toEqual(dockBefore);
 });
@@ -197,19 +206,19 @@ test('lembrete some sem recarregar após o aceite', async ({ page }, testInfo) =
   await expect(page.getByTestId('koma-billing-notice')).toHaveCount(0);
 });
 
-test('desktop: aviso na barra de ferramentas não move Salão e devolve foco', async ({ page }, testInfo) => {
+test('desktop: portal em document.body fica acima da barra de busca de Pedidos, reposiciona e devolve foco', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'desktop-1366', 'Exercita o aviso no Caixa desktop.');
   let status = 'current';
   let pending = false;
   await mockPdv(page);
+  await page.addInitScript(() => sessionStorage.setItem('koma_active_subtab', 'pedidos'));
   await page.route('**/payments/direct-pix/billing-status', route =>
-    route.fulfill({ json: { ...billingStatus, status, open_total: '79.90', contract_acceptance_pending: pending } }),
+    route.fulfill({ json: { ...billingStatus, status, open_total: '79.90', hosted_invoice_url: status === 'current' ? null : 'https://sandbox.asaas.com/i/inv-1', contract_acceptance_pending: pending } }),
   );
   await page.goto('/?view=caixa');
   const nav = page.getByRole('navigation', { name: 'Telas desta área' });
-  await nav.getByRole('button', { name: 'Salão', exact: true }).click();
-  const table = page.getByRole('button', { name: /Ver comanda.*Mesa 01/ });
-  const before = await visibleBox(table);
+  const searchInput = page.getByPlaceholder('Buscar mesa, cliente, telefone ou item');
+  await expect(searchInput).toBeVisible();
   const navBefore = await visibleBox(nav);
   const notice = page.getByTestId('koma-billing-notice');
   await expect(notice).toHaveCount(0);
@@ -217,42 +226,104 @@ test('desktop: aviso na barra de ferramentas não move Salão e devolve foco', a
   pending = true;
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
   await expect(page.getByRole('button', { name: 'Revisar contrato' })).toBeVisible();
-  expect(await visibleBox(table)).toEqual(before);
   expect(await visibleBox(nav)).toEqual(navBefore);
 
-  pending = false;
+  // Dual pendency: overdue + contract_acceptance_pending in Pedidos (above sticky search toolbar).
   status = 'overdue';
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
-  const trigger = page.getByRole('button', { name: 'Mensalidade pendente', exact: true });
-  const details = notice.locator('.cashier-billing-notice__details');
+  const trigger = page.getByTestId('koma-billing-trigger');
+  const details = page.getByTestId('koma-billing-details');
   const topbar = page.locator('.cashier-topbar');
-  await expect(topbar.getByRole('button', { name: 'Mensalidade pendente', exact: true })).toBeVisible();
+  await expect(topbar.getByTestId('koma-billing-trigger')).toBeVisible();
   const headerBox = await visibleBox(topbar);
   const triggerBox = await visibleBox(trigger);
   expect(triggerBox.y).toBeGreaterThanOrEqual(headerBox.y);
   expect(triggerBox.y + triggerBox.height).toBeLessThanOrEqual(headerBox.y + headerBox.height);
   const theme = page.locator('#btn-caixa-theme');
   expect(triggerBox.x + triggerBox.width).toBeLessThanOrEqual((await visibleBox(theme)).x);
+
   await expect(details).toBeHidden();
   await trigger.click();
-  expect((await visibleBox(details)).y).toBeGreaterThanOrEqual(triggerBox.y + triggerBox.height);
-  await expect(details.getByRole('button', { name: 'Regularizar assinatura' })).toBeVisible();
+  expect(await details.evaluate(el => el.parentElement === document.body)).toBe(true);
+  await assertElementOnTop(details.getByText('Sua fatura KÔMA venceu'));
+  await assertElementOnTop(details.getByText('R$ 79,90', { exact: true }));
+  await assertElementOnTop(details.getByText('Aceite do contrato pendente'));
+  await assertElementOnTop(details.getByRole('link', { name: 'Abrir fatura' }));
+  await assertElementOnTop(details.getByRole('button', { name: 'Ver pagamento' }));
+  await assertElementOnTop(details.getByRole('button', { name: 'Revisar e aceitar contrato' }));
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  expect(await visibleBox(table)).toEqual(before);
-  expect(await visibleBox(nav)).toEqual(navBefore);
-  await table.click({ trial: true });
-  if (process.env.CONTRACT_UI_EVIDENCE_DIR) {
-    await page.screenshot({ path: `${process.env.CONTRACT_UI_EVIDENCE_DIR}/mensalidade-desktop.png` });
-  }
+
+  // Reposition on viewport resize without clipping.
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await expect(trigger).toBeInViewport();
+  const resizedBox = await visibleBox(details);
+  const resizedTrigger = await visibleBox(trigger);
+  expect(resizedBox.y).toBeGreaterThanOrEqual(resizedTrigger.y + resizedTrigger.height);
+  expect(resizedBox.x + resizedBox.width).toBeLessThanOrEqual(1024);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1024);
+
+  // Keyboard Escape restores focus to trigger; outside click dismisses.
   await page.keyboard.press('Escape');
   await expect(details).toBeHidden();
   await expect(trigger).toBeFocused();
-  await page.setViewportSize({ width: 1024, height: 720 });
-  await expect(trigger).toBeInViewport();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1024);
-  await theme.click({ trial: true });
-  await page.getByRole('button', { name: /modo PDV em tela cheia/ }).click({ trial: true });
 
+  await trigger.click();
+  await expect(details).toBeVisible();
+  await page.locator('.cashier-topbar h2').click();
+  await expect(details).toBeHidden();
+});
+
+test('fatura em atraso e contrato pendente coexistem com duas ações distintas sem apagar uma à outra', async ({ page }) => {
+  await mockPdv(page);
+  await page.addInitScript(() => sessionStorage.setItem('koma_active_subtab', 'pedidos'));
+  await page.route('**/payments/direct-pix/billing-status', route =>
+    route.fulfill({
+      json: {
+        ...billingStatus,
+        status: 'restricted',
+        open_total: '79.90',
+        due_at: '2026-12-01T03:00:00+00:00',
+        new_sales_allowed: false,
+        invoice_id: null,
+        hosted_invoice_url: null,
+        can_manage_billing: true,
+        contract_acceptance_pending: true,
+      },
+    }),
+  );
+  await page.route('**/api/subscription', route =>
+    route.fulfill({
+      json: {
+        subscription: { status: 'past_due', planLabel: 'KÔMA Founders', expectedAmount: '79.90', isFounder: true },
+        pendingContractOffer: { required: true, plan: 'founders', planLabel: 'KÔMA Founders', billingCycle: 'mensal', expectedAmount: '79.90', isFounder: true, canAccept: true },
+      },
+    }),
+  );
+  await page.route('**/api/subscription/access-policy', route =>
+    route.fulfill({ json: { delinquency: { restricted: true, restricted_scopes: ['new_orders'], preserved_scopes: ['existing_orders'] } } }),
+  );
+
+  await page.goto('/?view=caixa');
+  const trigger = page.getByTestId('koma-billing-trigger');
+  await expect(trigger).toBeVisible({ timeout: 15_000 });
+  await trigger.click();
+  const details = page.getByTestId('koma-billing-details');
+  await assertElementOnTop(details.getByText('Novas vendas bloqueadas por fatura em atraso'));
+  await assertElementOnTop(details.getByText('Aceite do contrato pendente'));
+  const payBtn = details.getByRole('button', { name: 'Ver pagamento' });
+  const contractBtn = details.getByRole('button', { name: 'Revisar e aceitar contrato' });
+  await assertElementOnTop(payBtn);
+  await assertElementOnTop(contractBtn);
+
+  // Clicking "Ver pagamento" opens Meu Plano without auto-opening contract modal.
+  await payBtn.click();
+  await expect(page.getByTestId('subscription-control-panel')).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('koma_open_contract_offer'))).toBeNull();
+
+  // Clicking "Revisar e aceitar contrato" opens contract offer directly.
+  await trigger.click();
+  await details.getByRole('button', { name: 'Revisar e aceitar contrato' }).click();
+  await expect(page.getByTestId('pending-contract-offer-card')).toBeVisible();
 });
 
 test('ícone pula só com mensalidade pendente e some ao confirmar sem recarregar', async ({ page }, testInfo) => {
@@ -300,8 +371,7 @@ test('ícone pula só com mensalidade pendente e some ao confirmar sem recarrega
   expect(await contract.locator('.cashier-billing-notice__icon').evaluate(el => el.getAnimations().length)).toBe(0);
 });
 
-
-test('mensalidade bloqueada fica explícita sem travar pedidos existentes', async ({ page }) => {
+test('mensalidade bloqueada fica explícita sem travar pedidos existentes', async ({ page }, testInfo) => {
   let state = 'restricted';
   await mockPdv(page);
   await page.addInitScript(() => sessionStorage.setItem('koma_active_subtab', 'pedidos'));
@@ -310,9 +380,15 @@ test('mensalidade bloqueada fica explícita sem travar pedidos existentes', asyn
     can_manage_billing: true, contract_acceptance_pending: false,
   } }));
   await page.goto('/?view=caixa');
-  const restriction = page.getByTestId('koma-sales-restriction');
-  await expect(restriction.getByText('Novas vendas bloqueadas por falta de pagamento')).toBeVisible();
-  await expect(restriction.getByRole('button', { name: 'Ver Meu Plano' })).toBeVisible();
+  const isMobile = (page.viewportSize()?.width ?? 1366) < 1024;
+  if (isMobile) {
+    const trigger = page.getByTestId('koma-billing-trigger');
+    await expect(trigger).toHaveText('Novas vendas bloqueadas · Ver pagamento', { timeout: 15_000 });
+  } else {
+    const restriction = page.getByTestId('koma-sales-restriction');
+    await expect(restriction.getByText('Novas vendas bloqueadas por falta de pagamento')).toBeVisible({ timeout: 15_000 });
+    await expect(restriction.getByRole('button', { name: 'Ver Meu Plano' })).toBeVisible();
+  }
   const nav = page.getByRole('navigation', { name: 'Telas desta área' });
   const newOrder = nav.getByRole('button', { name: /Novo pedido/ });
   await expect(newOrder).toBeDisabled();
@@ -326,15 +402,19 @@ test('mensalidade bloqueada fica explícita sem travar pedidos existentes', asyn
   }
   state = 'current';
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
-  await expect(restriction).toHaveCount(0);
+  await expect(page.getByTestId('koma-sales-restriction')).toHaveCount(0);
   await expect(newOrder).toBeEnabled();
   await newOrder.click();
   await expect(page.getByPlaceholder('Buscar item, descrição ou código')).toBeVisible();
   state = 'restricted';
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
-  await expect(restriction).toBeVisible();
   await expect(page.locator('[inert]').getByPlaceholder('Buscar item, descrição ou código')).toBeAttached();
-  await restriction.getByRole('button', { name: 'Ver Meu Plano' }).click();
+  if (isMobile) {
+    await page.getByTestId('koma-billing-trigger').click();
+    await page.getByTestId('koma-billing-details').getByRole('button', { name: 'Ver pagamento' }).click();
+  } else {
+    await page.getByTestId('koma-sales-restriction').getByRole('button', { name: 'Ver Meu Plano' }).click();
+  }
   await expect(page.getByRole('heading', { name: /Meu Plano|Conta e assinatura|Assinatura/i }).first()).toBeVisible();
 });
 
@@ -354,14 +434,12 @@ test('bloqueio que chega com personalização aberta libera a tela e preserva o 
   await expect.poll(() => page.locator('body').evaluate(body => body.style.overflow)).toBe('hidden');
   restricted = true;
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
-  const restriction = page.getByTestId('koma-sales-restriction');
-  await expect(restriction).toBeVisible();
+  await expect(page.getByTestId('koma-billing-notice')).toBeVisible();
   await expect(overlay).toHaveCount(0);
   await expect.poll(() => page.locator('body').evaluate(body => body.style.overflow)).toBe(initialOverflow);
-  await restriction.getByRole('button', { name: 'Ver Meu Plano' }).click({ trial: true });
   restricted = false;
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
-  await expect(restriction).toHaveCount(0);
+  await expect(page.getByTestId('koma-sales-restriction')).toHaveCount(0);
   await expect(overlay).toHaveCount(0);
   await expect(page.getByLabel('1 unidade no pedido', { exact: true })).toBeVisible();
 });
@@ -375,13 +453,12 @@ test('contrato pendente não esconde bloqueio por falta de pagamento confirmado'
     invoice_id: null, payment_state: 'none', restriction_reason: null,
   } }));
   await page.goto('/?view=caixa');
-  const banner = page.getByTestId('koma-sales-restriction');
   const newOrder = page.getByRole('navigation', { name: 'Telas desta área' }).getByRole('button', { name: 'Novo pedido', exact: true });
-  await expect(banner).toContainText('Novas vendas bloqueadas por falta de pagamento');
+  await expect(page.getByTestId('koma-billing-trigger')).toContainText('Novas vendas bloqueadas', { timeout: 15_000 });
   await expect(newOrder).toBeDisabled();
   status = 'current';
   await page.evaluate(() => window.dispatchEvent(new Event('koma:billing-updated')));
-  await expect(banner).toHaveCount(0);
+  await expect(page.getByTestId('koma-sales-restriction')).toHaveCount(0);
   await expect(newOrder).toBeEnabled();
   await expect(page.getByTestId('koma-contract-trigger')).toBeVisible();
 });

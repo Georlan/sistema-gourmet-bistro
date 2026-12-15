@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
+import { register } from 'node:module';
+import { readFileSync } from 'node:fs';
+import type { Billing } from '../src/components/caixa/settings/KomaBillingNotice';
+
+register('./helpers/staticAssetsLoader.mjs', import.meta.url);
+const {
   billingNoticeDescription,
   billingNoticeTitle,
+  computeBillingPopoverStyle,
   shouldRenderBillingNotice,
-  type Billing,
-} from '../src/components/caixa/settings/KomaBillingNotice';
+} = await import('../src/components/caixa/settings/KomaBillingNotice');
 
 const base: Billing = {
   status: 'due_soon',
@@ -90,4 +95,65 @@ test('distingue estorno integral vigente de inadimplência sem revelar cobrança
   const staff = { ...refunded, can_manage_billing: false };
   assert.equal(billingNoticeTitle(staff), 'Novas vendas temporariamente restringidas');
   assert.doesNotMatch(billingNoticeDescription(staff), /estorn|79,90/i);
+});
+
+test('fatura em atraso ou restrita com contrato pendente preserva ambas as pendências', () => {
+  const overdueWithContract: Billing = {
+    ...base,
+    status: 'overdue',
+    invoice_id: 'inv-dual-1',
+    contract_acceptance_pending: true,
+  };
+  assert.equal(billingNoticeTitle(overdueWithContract), 'Sua fatura KÔMA venceu');
+  const overdueDesc = billingNoticeDescription(overdueWithContract);
+  assert.match(overdueDesc, /Seu período gratuito terminou\./);
+  assert.match(overdueDesc, /R\$\s*79,90/);
+  assert.match(overdueDesc, /revise e aceite o contrato/i);
+
+  const restrictedWithContract: Billing = {
+    ...overdueWithContract,
+    status: 'restricted',
+    new_sales_allowed: false,
+  };
+  assert.equal(billingNoticeTitle(restrictedWithContract), 'Regularize sua assinatura');
+  const restrictedDesc = billingNoticeDescription(restrictedWithContract);
+  assert.match(restrictedDesc, /novas vendas bloqueadas/i);
+  assert.match(restrictedDesc, /R\$\s*79,90/);
+  assert.match(restrictedDesc, /revise e aceite o contrato/i);
+});
+
+test('computeBillingPopoverStyle ancora no gatilho sem vazar da viewport em desktop, mobile e teclado virtual', () => {
+  const desktop = computeBillingPopoverStyle(
+    { top: 8, bottom: 48, left: 780, right: 1010 },
+    { width: 1366, height: 768 },
+  );
+  assert.equal(desktop.top, '56px');
+  assert.equal(desktop.width, '368px');
+  assert.equal(desktop.left, `${1010 - 368}px`);
+
+  const mobile = computeBillingPopoverStyle(
+    { top: 52, bottom: 96, left: 10, right: 350 },
+    { width: 360, height: 640 },
+  );
+  assert.equal(mobile.top, '104px');
+  assert.equal(mobile.left, '8px');
+  assert.equal(mobile.width, '344px');
+  assert.equal(mobile.maxHeight, '460px');
+
+  const keyboardOpen = computeBillingPopoverStyle(
+    { top: 52, bottom: 96, left: 10, right: 380 },
+    { width: 390, height: 320, offsetTop: 0 },
+  );
+  assert.equal(keyboardOpen.top, '104px');
+  assert.equal(keyboardOpen.maxHeight, `${320 - 104 - 8}px`);
+});
+
+test('KomaBillingNotice importa CSS dedicado sem blur nem transition all', () => {
+  const tsx = readFileSync('src/components/caixa/settings/KomaBillingNotice.tsx', 'utf8');
+  const css = readFileSync('src/components/caixa/settings/komaBillingNotice.css', 'utf8');
+  assert.match(tsx, /import '\.\/komaBillingNotice\.css';/);
+  assert.match(tsx, /createPortal\([\s\S]*document\.body/);
+  assert.match(css, /z-index:\s*75;/);
+  assert.doesNotMatch(css, /backdrop-filter\s*:\s*blur/i);
+  assert.doesNotMatch(css, /transition\s*:[^;]*\ball\b/i);
 });

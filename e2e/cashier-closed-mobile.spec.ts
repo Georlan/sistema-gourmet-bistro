@@ -48,9 +48,9 @@ test('mensalidade vencida continua acessível com o turno fechado', async ({ pag
 
   const trigger = page.getByTestId('koma-billing-trigger');
   await trigger.click({ timeout: 3000 });
-  const notice = page.getByTestId('koma-billing-notice');
-  await expect(notice.getByText('Sua fatura KÔMA venceu')).toBeVisible();
-  const action = notice.getByRole('button', { name: 'Revisar e aceitar contrato' });
+  const details = page.getByTestId('koma-billing-details');
+  await expect(details.getByText('Sua fatura KÔMA venceu')).toBeVisible();
+  const action = details.getByRole('button', { name: 'Revisar e aceitar contrato' });
   await expect.poll(() => action.evaluate(button => {
     const { x, y, width, height } = button.getBoundingClientRect();
     return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
