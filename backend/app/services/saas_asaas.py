@@ -488,6 +488,43 @@ class SaasAsaasService:
         items = data.get("data") or []
         return [item for item in items if isinstance(item, dict) and item.get("id")]
 
+    def list_payments(
+        self,
+        *,
+        due_date_ge: dt.date | None = None,
+        due_date_le: dt.date | None = None,
+        date_created_ge: dt.date | None = None,
+        date_created_le: dt.date | None = None,
+        status: str | None = None,
+        limit: int = 100,
+        max_pages: int = 10,
+    ) -> list[dict[str, Any]]:
+        """Lista cobranças no Asaas (/v3/payments) com paginação limitada para conciliação."""
+        page_size = max(1, min(int(limit), 100))
+        pages = max(1, min(int(max_pages), 20))
+        collected: list[dict[str, Any]] = []
+        offset = 0
+        for _ in range(pages):
+            params: dict[str, Any] = {"limit": page_size, "offset": offset}
+            if due_date_ge is not None:
+                params["dueDate[ge]"] = due_date_ge.isoformat()
+            if due_date_le is not None:
+                params["dueDate[le]"] = due_date_le.isoformat()
+            if date_created_ge is not None:
+                params["dateCreated[ge]"] = date_created_ge.isoformat()
+            if date_created_le is not None:
+                params["dateCreated[le]"] = date_created_le.isoformat()
+            if status:
+                params["status"] = status.strip().upper()
+            data = self._request("GET", "/payments", params=params)
+            items = [item for item in (data.get("data") or []) if isinstance(item, dict) and item.get("id")]
+            collected.extend(items)
+            has_more = bool(data.get("hasMore"))
+            if not has_more or len(items) < page_size:
+                break
+            offset += page_size
+        return collected
+
     def normalize_payment(
         self,
         payment: dict[str, Any],
