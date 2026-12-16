@@ -170,7 +170,11 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
       return;
     }
 
-    void fetchUnread();
+    // Defer unread badge fetch slightly so it does not compete with critical
+    // cashier bootstrap reads (tables/orders/config) when multiple stores open.
+    const initialUnreadTimer = window.setTimeout(() => {
+      if (!stopped) void fetchUnread();
+    }, 350);
     const controller = new AbortController();
     const base = apiBaseUrl || API_BASE_URL;
     let fallbackInterval: number | null = null;
@@ -255,6 +259,7 @@ export function useCashierChat(apiBaseUrl: string, authorization: string) {
 
     return () => {
       stopped = true;
+      window.clearTimeout(initialUnreadTimer);
       requestGeneration.current += 1;
       clearUnreadRetry();
       controller.abort();

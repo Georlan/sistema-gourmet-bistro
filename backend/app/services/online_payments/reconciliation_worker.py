@@ -105,8 +105,11 @@ def reconcile_pending_intents(
         if code and code not in error_codes and len(error_codes) < 5:
             error_codes.append(code)
 
-    with SessionLocal() as scan_db:
-        available_ids = discover_active_tenant_ids(scan_db)
+    from ...database_diagnostics import db_operation_scope
+
+    with db_operation_scope("worker:online_payment_reconciliation"):
+        with SessionLocal() as scan_db:
+            available_ids = discover_active_tenant_ids(scan_db)
     tenant_ids = sorted({rid for rid in available_ids if connected_onboarding or rid in allowed_tenants})
     if not tenant_ids:
         _record_sweep_summary(0, [])
@@ -121,125 +124,135 @@ def reconcile_pending_intents(
     selected_ids = ordered_ids[:max_tenants_per_sweep]
     _last_scanned_tenant_id = selected_ids[-1]
 
-    for rid in selected_ids:
-        try:
-            with SessionLocal() as db:
-                with tenant_session_scope(db, rid):
-                    has_active_account = db.query(RestaurantPaymentAccount.id).filter(
-                        RestaurantPaymentAccount.restaurante_id == rid,
-                        RestaurantPaymentAccount.status == "active",
-                    ).first()
-                    if not has_active_account:
-                        continue
-                    if rid not in allowed_tenants:
-                        # General enrollment is only for one usable automatic
-                        # receiver. Never query money for Sandbox or ambiguous
-                        # connections through this production release switch.
-                        accounts = db.query(RestaurantPaymentAccount).filter(
+    with db_operation_scope("worker:online_payment_reconciliation"):
+        for rid in selected_ids:
+            try:
+                intent_targets: list[tuple[str, str]] = []
+                with SessionLocal() as db:
+                    with tenant_session_scope(db, rid):
+                        has_active_account = db.query(RestaurantPaymentAccount.id).filter(
                             RestaurantPaymentAccount.restaurante_id == rid,
-                            RestaurantPaymentAccount.status == 'active').all()
-                        if (len(accounts) != 1
-                            or accounts[0].provider == 'pagbank' and accounts[0].provider_environment != 'production'
-                            or not OnlinePaymentService.has_active_account(db, rid)):
+                            RestaurantPaymentAccount.status == "active",
+                        ).first()
+                        if not has_active_account:
                             continue
-
-                    intents = (
-                        db.query(OnlinePaymentIntent)
-                        .filter(
-                            OnlinePaymentIntent.restaurante_id == rid,
-                            OnlinePaymentIntent.status.in_(("created", "pending", "error")),
-                            OnlinePaymentIntent.provider.in_(("pagbank", "mercado_pago")),
-                            OnlinePaymentIntent.external_payment_id.isnot(None),
-                            OnlinePaymentIntent.created_at >= cutoff_created,
-                        )
-                        .order_by(
-                            OnlinePaymentIntent.reconciliation_attempted_at.asc().nullsfirst(),
-                            OnlinePaymentIntent.created_at.asc(),
-                            OnlinePaymentIntent.id.asc(),
-                        )
-                        .limit(max_per_tenant)
-                        .all()
-                    )
-
-                    for intent in intents:
-                        intent_id, provider_name = intent.id, intent.provider
-                        try:
-                            if not OnlinePaymentService.claim_poll_reconciliation(db, intent):
-                                continue
-                            account = OnlinePaymentService.account_for_intent(db, intent)
-                            if account is None or account.status != "active":
+                        if rid not in allowed_tenants:
+                            # General enrollment is only for one usable automatic
+                            # receiver. Never query money for Sandbox or ambiguous
+                            # connections through this production release switch.
+                            accounts = db.query(RestaurantPaymentAccount).filter(
+                                RestaurantPaymentAccount.restaurante_id == rid,
+                                RestaurantPaymentAccount.status == 'active').all()
+                            if (len(accounts) != 1
+                                or accounts[0].provider == 'pagbank' and accounts[0].provider_environment != 'production'
+                                or not OnlinePaymentService.has_active_account(db, rid)):
                                 continue
 
-                            result, approved = OnlinePaymentService.reconcile_provider_payment(
-                                db,
-                                account=account,
-                                external_payment_id=intent.external_payment_id,
+                        intents = (
+                            db.query(OnlinePaymentIntent.id, OnlinePaymentIntent.provider)
+                            .filter(
+                                OnlinePaymentIntent.restaurante_id == rid,
+                                OnlinePaymentIntent.status.in_(("created", "pending", "error")),
+                                OnlinePaymentIntent.provider.in_(("pagbank", "mercado_pago")),
+                                OnlinePaymentIntent.external_payment_id.isnot(None),
+                                OnlinePaymentIntent.created_at >= cutoff_created,
                             )
-                            if approved:
-                                total_reconciled += 1
-                                manager.queue_committed_broadcast(
-                                    db, {"event": "tables_updated"}, int(rid)
-                                )
-                                manager.queue_committed_broadcast(
+                            .order_by(
+                                OnlinePaymentIntent.reconciliation_attempted_at.asc().nullsfirst(),
+                                OnlinePaymentIntent.created_at.asc(),
+                                OnlinePaymentIntent.id.asc(),
+                            )
+                            .limit(max_per_tenant)
+                            .all()
+                        )
+                        intent_targets = [(str(row.id), str(row.provider)) for row in intents]
+
+                for intent_id, provider_name in intent_targets:
+                    with SessionLocal() as db:
+                        with tenant_session_scope(db, rid):
+                            intent = db.query(OnlinePaymentIntent).filter(
+                                OnlinePaymentIntent.restaurante_id == rid,
+                                OnlinePaymentIntent.id == intent_id,
+                            ).first()
+                            if intent is None:
+                                continue
+                            try:
+                                if not OnlinePaymentService.claim_poll_reconciliation(db, intent):
+                                    continue
+                                account = OnlinePaymentService.account_for_intent(db, intent)
+                                if account is None or account.status != "active":
+                                    continue
+
+                                result, approved = OnlinePaymentService.reconcile_provider_payment(
                                     db,
-                                    {
-                                        "event": "new_delivery_order",
-                                        "message": "Novo pedido online pago recebido!",
-                                    },
-                                    int(rid),
+                                    account=account,
+                                    external_payment_id=intent.external_payment_id,
                                 )
-                                db.commit()
-                                logger.info(
-                                    "Autonomous reconciliation approved intent=%s tenant=%s provider=%s",
-                                    intent_id, rid, provider_name,
-                                )
-                            elif (
-                                not db.new
-                                and not db.dirty
-                                and not db.deleted
-                                and db.in_transaction()
-                            ):
-                                db.rollback()
-                        except Exception as exc:
-                            db.rollback()
-                            if provider_name == "pagbank" and (
-                                isinstance(exc, (OnlinePaymentValidationError, OnlinePaymentOriginalShiftError))
-                                or isinstance(exc, PagBankError) and exc.reason == "paid_amount_mismatch"
-                            ):
-                                _note_handled_error("pagbank_divergence")
-                                # A parallel webhook can settle after the failed query. Only
-                                # mark a still-open intent and alert once per divergence.
-                                marked = db.query(OnlinePaymentIntent).filter(
-                                    OnlinePaymentIntent.restaurante_id == rid,
-                                    OnlinePaymentIntent.id == intent_id,
-                                    OnlinePaymentIntent.provider == provider_name,
-                                    OnlinePaymentIntent.status.in_(UNRESOLVED_ONLINE_PAYMENT_STATUSES),
-                                    or_(
-                                        OnlinePaymentIntent.last_error.is_(None),
-                                        OnlinePaymentIntent.last_error != _PAGBANK_REVIEW_MESSAGE,
-                                    ),
-                                ).update(
-                                    {OnlinePaymentIntent.last_error: _PAGBANK_REVIEW_MESSAGE},
-                                    synchronize_session=False,
-                                )
-                                db.commit()
-                                if marked:
-                                    logger.error(
-                                        "PAGBANK_RECONCILIATION_DIVERGENCE intent=%s tenant=%s type=%s",
-                                        intent_id, rid, type(exc).__name__,
+                                if approved:
+                                    total_reconciled += 1
+                                    manager.queue_committed_broadcast(
+                                        db, {"event": "tables_updated"}, int(rid)
                                     )
-                            else:
-                                _note_handled_error(type(exc).__name__)
-                                logger.warning(
-                                    "Autonomous reconciliation failed intent=%s tenant=%s provider=%s type=%s",
-                                    intent_id, rid, provider_name, type(exc).__name__,
-                                )
-        except Exception as exc:
-            _note_handled_error(type(exc).__name__)
-            logger.warning(
-                "Autonomous reconciliation tenant scan failed tenant=%s type=%s",
-                rid, type(exc).__name__,
-            )
+                                    manager.queue_committed_broadcast(
+                                        db,
+                                        {
+                                            "event": "new_delivery_order",
+                                            "message": "Novo pedido online pago recebido!",
+                                        },
+                                        int(rid),
+                                    )
+                                    db.commit()
+                                    logger.info(
+                                        "Autonomous reconciliation approved intent=%s tenant=%s provider=%s",
+                                        intent_id, rid, provider_name,
+                                    )
+                                elif (
+                                    not db.new
+                                    and not db.dirty
+                                    and not db.deleted
+                                    and db.in_transaction()
+                                ):
+                                    db.rollback()
+                            except Exception as exc:
+                                db.rollback()
+                                if provider_name == "pagbank" and (
+                                    isinstance(exc, (OnlinePaymentValidationError, OnlinePaymentOriginalShiftError))
+                                    or isinstance(exc, PagBankError) and exc.reason == "paid_amount_mismatch"
+                                ):
+                                    _note_handled_error("pagbank_divergence")
+                                    # A parallel webhook can settle after the failed query. Only
+                                    # mark a still-open intent and alert once per divergence.
+                                    marked = db.query(OnlinePaymentIntent).filter(
+                                        OnlinePaymentIntent.restaurante_id == rid,
+                                        OnlinePaymentIntent.id == intent_id,
+                                        OnlinePaymentIntent.provider == provider_name,
+                                        OnlinePaymentIntent.status.in_(UNRESOLVED_ONLINE_PAYMENT_STATUSES),
+                                        or_(
+                                            OnlinePaymentIntent.last_error.is_(None),
+                                            OnlinePaymentIntent.last_error != _PAGBANK_REVIEW_MESSAGE,
+                                        ),
+                                    ).update(
+                                        {OnlinePaymentIntent.last_error: _PAGBANK_REVIEW_MESSAGE},
+                                        synchronize_session=False,
+                                    )
+                                    db.commit()
+                                    if marked:
+                                        logger.error(
+                                            "PAGBANK_RECONCILIATION_DIVERGENCE intent=%s tenant=%s type=%s",
+                                            intent_id, rid, type(exc).__name__,
+                                        )
+                                else:
+                                    _note_handled_error(type(exc).__name__)
+                                    logger.warning(
+                                        "Autonomous reconciliation failed intent=%s tenant=%s provider=%s type=%s",
+                                        intent_id, rid, provider_name, type(exc).__name__,
+                                    )
+            except Exception as exc:
+                _note_handled_error(type(exc).__name__)
+                logger.warning(
+                    "Autonomous reconciliation tenant scan failed tenant=%s type=%s",
+                    rid, type(exc).__name__,
+                )
 
     _record_sweep_summary(handled_errors, error_codes)
     return total_reconciled

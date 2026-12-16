@@ -729,7 +729,7 @@ async def get_restaurant_analytics_links(
 
 
 @router.get("/restaurantes/{restaurant_id}/print-status")
-async def get_restaurant_print_status(
+def get_restaurant_print_status(
     restaurant_id: Annotated[int, Path(gt=0)],
     admin: dict = Depends(require_super_admin_permission("support:read")),
 ):
@@ -737,26 +737,20 @@ async def get_restaurant_print_status(
     KOM-10: Diagnóstico em tempo real do Print Agent e fila do tenant para o cockpit SuperAdmin.
     Permite visualizar status, agente principal, heartbeat e filas sem necessidade de entrar em Modo Suporte.
     """
-    with SessionLocal() as db:
+    from ..database_diagnostics import db_operation_scope
+
+    with db_operation_scope("GET /super-admin/restaurantes/{restaurant_id}/print-status"), SessionLocal() as db:
         with tenant_session_scope(db, restaurant_id):
             restaurante = db.query(Restaurante).filter(Restaurante.id == restaurant_id).first()
             if not restaurante:
                 raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
-
-            active_agents = (
-                db.query(PrintAgentToken)
-                .filter(
-                    PrintAgentToken.restaurante_id == restaurant_id,
-                    PrintAgentToken.ativo == True,
-                )
-                .all()
-            )
 
             all_agents = (
                 db.query(PrintAgentToken)
                 .filter(PrintAgentToken.restaurante_id == restaurant_id)
                 .all()
             )
+            active_agents = [a for a in all_agents if getattr(a, "ativo", False)]
 
             configured = len(all_agents) > 0
 

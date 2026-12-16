@@ -145,7 +145,7 @@ export function useOperationalOrders({
     const requestHeaders = getAuthHeaders();
     fetchOrdersAbortControllerRef.current = controller;
     let timedOut = false;
-    const timeout = globalThis.setTimeout(() => { timedOut = true; controller.abort(); }, 6000);
+    const timeout = globalThis.setTimeout(() => { timedOut = true; controller.abort(); }, 10000);
 
     try {
       const response = await fetch(`${API_BASE_URL}/comandas/detalhes/todos?fechada=false`, {
@@ -193,10 +193,11 @@ export function useOperationalOrders({
         setFetchError(retry ? 'A leitura dos pedidos demorou demais. O KÔMA tentará novamente automaticamente.' : 'A leitura dos pedidos demorou demais. Tente atualizar novamente.');
         if (retry && !retryTimerRef.current) {
           timeoutRetriesRef.current += 1;
+          const jitterMs = 2000 + Math.floor(Math.random() * 1000);
           retryTimerRef.current = setTimeout(() => {
             retryTimerRef.current = null;
             if (requestScopeKey === scopeKeyRef.current && requestHeaders.Authorization === getAuthHeaders().Authorization) void fetchOrdersFromAPI();
-          }, 2000);
+          }, jitterMs);
         }
       } else if (err.name !== 'AbortError') {
         console.error('Connection error to backend:', err);
