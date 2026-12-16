@@ -316,39 +316,6 @@ def get_lgpd_overview(
         db.close()
 
 
-def _load_candidate_manifest_summary() -> dict[str, Any] | None:
-    manifest_path = FilePath(__file__).resolve().parents[3] / "docs" / "legal" / "candidates" / "v3.9" / "manifest.json"
-    if not manifest_path.is_file():
-        return None
-    try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return {
-        "candidateRevision": raw.get("candidateRevision"),
-        "targetLegalVersion": raw.get("targetLegalVersion"),
-        "status": raw.get("status"),
-        "publishable": bool(raw.get("publishable", False)),
-        "activationAllowed": bool(raw.get("activationAllowed", False)),
-        "unresolvedFieldsCount": len(raw.get("unresolvedFields") or []),
-        "unresolvedFields": list(raw.get("unresolvedFields") or []),
-        "gates": list(raw.get("gates") or []),
-    }
-
-
-@router.get("/pj-readiness")
-def get_lgpd_pj_readiness(
-    admin: dict[str, Any] = Depends(require_super_admin_permission("lgpd:read")),
-) -> dict[str, Any]:
-    """Read-only PF->PJ transition readiness and blocker separation (third-party vs technical)."""
-    del admin
-    readiness = get_pj_transition_readiness()
-    return {
-        **readiness,
-        "candidateManifest": _load_candidate_manifest_summary(),
-    }
-
-
 @router.post("/requests", status_code=status.HTTP_201_CREATED)
 def register_lgpd_subject_request(
     payload: LgpdSubjectRequestPayload,
@@ -387,39 +354,6 @@ def register_lgpd_subject_request(
             }
     finally:
         db.close()
-
-
-def _load_candidate_manifest_summary() -> dict[str, Any] | None:
-    manifest_path = FilePath(__file__).resolve().parents[3] / "docs" / "legal" / "candidates" / "v3.9" / "manifest.json"
-    if not manifest_path.is_file():
-        return None
-    try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return {
-        "candidateRevision": raw.get("candidateRevision"),
-        "targetLegalVersion": raw.get("targetLegalVersion"),
-        "status": raw.get("status"),
-        "publishable": bool(raw.get("publishable", False)),
-        "activationAllowed": bool(raw.get("activationAllowed", False)),
-        "unresolvedFieldsCount": len(raw.get("unresolvedFields") or []),
-        "unresolvedFields": list(raw.get("unresolvedFields") or []),
-        "gates": list(raw.get("gates") or []),
-    }
-
-
-@router.get("/pj-readiness")
-def get_lgpd_pj_readiness(
-    admin: dict[str, Any] = Depends(require_super_admin_permission("lgpd:read")),
-) -> dict[str, Any]:
-    """Read-only PF->PJ transition readiness and blocker separation (third-party vs technical)."""
-    del admin
-    readiness = get_pj_transition_readiness()
-    return {
-        **readiness,
-        "candidateManifest": _load_candidate_manifest_summary(),
-    }
 
 
 @router.patch("/requests/{request_id}")
@@ -461,39 +395,6 @@ def update_lgpd_subject_request_status(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Solicitação LGPD não encontrada.")
     finally:
         db.close()
-
-
-def _load_candidate_manifest_summary() -> dict[str, Any] | None:
-    manifest_path = FilePath(__file__).resolve().parents[3] / "docs" / "legal" / "candidates" / "v3.9" / "manifest.json"
-    if not manifest_path.is_file():
-        return None
-    try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return {
-        "candidateRevision": raw.get("candidateRevision"),
-        "targetLegalVersion": raw.get("targetLegalVersion"),
-        "status": raw.get("status"),
-        "publishable": bool(raw.get("publishable", False)),
-        "activationAllowed": bool(raw.get("activationAllowed", False)),
-        "unresolvedFieldsCount": len(raw.get("unresolvedFields") or []),
-        "unresolvedFields": list(raw.get("unresolvedFields") or []),
-        "gates": list(raw.get("gates") or []),
-    }
-
-
-@router.get("/pj-readiness")
-def get_lgpd_pj_readiness(
-    admin: dict[str, Any] = Depends(require_super_admin_permission("lgpd:read")),
-) -> dict[str, Any]:
-    """Read-only PF->PJ transition readiness and blocker separation (third-party vs technical)."""
-    del admin
-    readiness = get_pj_transition_readiness()
-    return {
-        **readiness,
-        "candidateManifest": _load_candidate_manifest_summary(),
-    }
 
 
 @router.get("/export/{tenant_id}")

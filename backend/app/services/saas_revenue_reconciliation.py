@@ -306,16 +306,13 @@ def build_saas_reconciliation_report(
                 fee = _q2(inv.provider_fee_amount)
                 if inv.status == "refunded":
                     payload = inv.payment_payload if isinstance(inv.payment_payload, dict) else {}
-                    if payload.get("asaas_posted_refund_total") == str(gross):
-                        received_count += 1
-                        received_amount += gross
-                        fees_total += fee
-                    refunded_count += 1
-                    refunded_amount += gross
-                else:
-                    received_count += 1
-                    received_amount += gross
-                    fees_total += fee
+                    # Preserve the original credit only when Asaas refund ledger movement was posted;
+                    # the debit is recognized exclusively through the dated SaaSCompanyReceipt(refunded).
+                    if payload.get("asaas_posted_refund_total") != str(gross):
+                        continue
+                received_count += 1
+                received_amount += gross
+                fees_total += fee
 
     # Include SaaSCompanyReceipt (e.g., MP recurring, VIP onboarding, manual adjustments)
     if _table_exists(db, "super_admin_company_receipts"):
@@ -377,49 +374,41 @@ def build_saas_reconciliation_report(
                     for inv in local_asaas_invoices
                     if inv.external_reference
                 }
+                # Cross-period lookup so invoices whose competence period != due-date month
+                # are not misclassified as missing_local.
+                all_local_by_pid: dict[str, DirectPixFeeInvoice] = dict(local_by_pid)
+                all_local_by_ref: dict[str, DirectPixFeeInvoice] = dict(local_by_ref)
+                for tid in _discover_tenant_ids(db):
+                    with tenant_session_scope(db, tid):
+                        for extra_inv in (
+                            db.query(DirectPixFeeInvoice)
+                            .filter(
+                                DirectPixFeeInvoice.restaurante_id == tid,
+                                DirectPixFeeInvoice.provider == "asaas",
+                            )
+                            .all()
+                        ):
+                            if extra_inv.provider_payment_id:
+                                all_local_by_pid.setdefault(str(extra_inv.provider_payment_id), extra_inv)
+                            if extra_inv.external_reference:
+                                all_local_by_ref.setdefault(str(extra_inv.external_reference), extra_inv)
+
                 seen_local_ids: set[str] = set()
 
-                for p in remote_payments:
+                def _compare_matched_payment(matched: DirectPixFeeInvoice, p: dict[str, Any]) -> None:
                     pid = str(p.get("id") or "").strip()
                     ext_ref = str(p.get("externalReference") or "").strip() or None
-                    cust_id = str(p.get("customer") or "").strip() or None
-                    is_koma_saas = bool(
-                        (ext_ref and ext_ref.startswith("KOMA-SAAS-"))
-                        or pid in local_by_pid
-                        or (ext_ref and ext_ref in local_by_ref)
-                        or (cust_id and cust_id in known_asaas_customers)
-                    )
-                    if not is_koma_saas:
-                        continue
-
-                    matched = local_by_pid.get(pid) or (local_by_ref.get(ext_ref) if ext_ref else None)
                     asaas_gross = _q2(p.get("value"))
                     asaas_net = _q2(p.get("netValue")) if p.get("netValue") is not None else None
-                    asaas_fee = max(_ZERO, (asaas_gross - asaas_net).quantize(_MONEY_QUANTUM)) if asaas_net is not None else None
+                    asaas_fee = (
+                        max(_ZERO, (asaas_gross - asaas_net).quantize(_MONEY_QUANTUM))
+                        if asaas_net is not None
+                        else None
+                    )
                     asaas_raw_status = str(p.get("status") or "").upper()
                     asaas_mapped = _map_asaas_status(asaas_raw_status)
-
-                    if matched is None:
-                        _add_divergence(
-                            divergences,
-                            div_type="missing_local",
-                            severity="high",
-                            restaurant_id=None,
-                            invoice_id=None,
-                            provider_payment_id=pid,
-                            external_reference=ext_ref,
-                            local_status=None,
-                            asaas_status=asaas_raw_status,
-                            local_amount=None,
-                            asaas_amount=str(asaas_gross),
-                            detail="Cobrança SaaS encontrada no Asaas sem fatura correspondente no banco local.",
-                        )
-                        continue
-
-                    seen_local_ids.add(matched.id)
                     local_gross = _invoice_gross(matched)
 
-                    # Status comparison (open past-due locally aligns with Asaas OVERDUE)
                     local_effective = matched.status
                     if local_effective == "open" and asaas_mapped == "overdue":
                         due = _as_utc(matched.due_at or matched.subscription_due_at)
@@ -478,8 +467,53 @@ def build_saas_reconciliation_report(
                             detail=f"Tarifa local ({_q2(matched.provider_fee_amount)}) diverge da tarifa Asaas ({asaas_fee}).",
                         )
 
+                for p in remote_payments:
+                    pid = str(p.get("id") or "").strip()
+                    ext_ref = str(p.get("externalReference") or "").strip() or None
+                    cust_id = str(p.get("customer") or "").strip() or None
+                    is_koma_saas = bool(
+                        (ext_ref and ext_ref.startswith("KOMA-SAAS-"))
+                        or pid in all_local_by_pid
+                        or (ext_ref and ext_ref in all_local_by_ref)
+                        or (cust_id and cust_id in known_asaas_customers)
+                    )
+                    if not is_koma_saas:
+                        continue
+
+                    matched = all_local_by_pid.get(pid) or (all_local_by_ref.get(ext_ref) if ext_ref else None)
+                    if matched is None:
+                        _add_divergence(
+                            divergences,
+                            div_type="missing_local",
+                            severity="high",
+                            restaurant_id=None,
+                            invoice_id=None,
+                            provider_payment_id=pid,
+                            external_reference=ext_ref,
+                            local_status=None,
+                            asaas_status=str(p.get("status") or "").upper(),
+                            local_amount=None,
+                            asaas_amount=str(_q2(p.get("value"))),
+                            detail="Cobrança SaaS encontrada no Asaas sem fatura correspondente no banco local.",
+                        )
+                        continue
+
+                    seen_local_ids.add(matched.id)
+                    _compare_matched_payment(matched, p)
+
                 for inv in local_asaas_invoices:
                     if inv.provider_payment_id and inv.id not in seen_local_ids and inv.status != "canceled":
+                        resolved_remote: dict[str, Any] | None = None
+                        if hasattr(svc, "get_payment"):
+                            try:
+                                resolved_remote = svc.get_payment(str(inv.provider_payment_id))
+                            except SaasAsaasError as exc:
+                                if exc.status_code not in {400, 404}:
+                                    raise
+                        if isinstance(resolved_remote, dict) and resolved_remote.get("id"):
+                            seen_local_ids.add(inv.id)
+                            _compare_matched_payment(inv, resolved_remote)
+                            continue
                         _add_divergence(
                             divergences,
                             div_type="missing_in_asaas",
@@ -492,7 +526,7 @@ def build_saas_reconciliation_report(
                             asaas_status=inv.provider_status,
                             local_amount=str(_invoice_gross(inv)),
                             asaas_amount=None,
-                            detail="Fatura local com provider_payment_id não retornada na listagem Asaas do período.",
+                            detail="Fatura local com provider_payment_id não encontrada no Asaas.",
                         )
             except SaasAsaasError as exc:
                 asaas_remote_status = {
@@ -585,12 +619,27 @@ def build_finance_audit_history(
             )
 
     if _table_exists(db, "super_admin_audit_logs"):
+        action_predicates = or_(
+            *[
+                SuperAdminAuditLog.action.ilike(f"%{token}%")
+                for token in ("BILLING", "FINANCE", "RECONCILE", "SUBSCRIPTION", "INVOICE", "TARIFF")
+            ]
+        )
+        period_bounds = _period_bounds(period) if period else None
         for tenant_id in _discover_tenant_ids(db):
             with tenant_session_scope(db, tenant_id):
+                q_audit = db.query(SuperAdminAuditLog).filter(
+                    SuperAdminAuditLog.restaurante_id == tenant_id,
+                    action_predicates,
+                )
+                if period_bounds is not None:
+                    start_utc, end_utc, _, _ = period_bounds
+                    q_audit = q_audit.filter(
+                        SuperAdminAuditLog.created_at >= start_utc,
+                        SuperAdminAuditLog.created_at < end_utc,
+                    )
                 rows = (
-                    db.query(SuperAdminAuditLog)
-                    .filter(SuperAdminAuditLog.restaurante_id == tenant_id)
-                    .order_by(SuperAdminAuditLog.created_at.desc(), SuperAdminAuditLog.id.desc())
+                    q_audit.order_by(SuperAdminAuditLog.created_at.desc(), SuperAdminAuditLog.id.desc())
                     .limit(cap)
                     .all()
                 )
@@ -598,10 +647,6 @@ def build_finance_audit_history(
                     if not _is_finance_or_billing_action(row.action):
                         continue
                     created = _as_utc(row.created_at)
-                    if period and created is not None:
-                        row_period = created.astimezone(_FORTALEZA_TZ).strftime("%Y-%m")
-                        if row_period != period:
-                            continue
                     events.append(
                         {
                             "id": str(row.id),

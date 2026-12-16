@@ -347,3 +347,129 @@ def test_pj_transition_readiness_preserves_legal_38_and_separates_blockers(monke
     assert payload["candidateManifest"]["candidateRevision"] == "3.9.0-rc.2"
     assert payload["candidateManifest"]["publishable"] is False
     assert payload["candidateManifest"]["activationAllowed"] is False
+
+
+def test_posted_asaas_refund_is_not_double_counted(saas_reconciliation_fixture):
+    from app.super_admin_finance_models import SaaSCompanyReceipt
+
+    _authorize()
+    with SessionLocal() as db:
+        with tenant_session_scope(db, 966101):
+            inv = db.query(DirectPixFeeInvoice).filter_by(id="inv-recon-paid-1").one()
+            inv.status = "refunded"
+            inv.payment_payload = {"asaas_posted_refund_total": "179.90"}
+            db.commit()
+        db.add(
+            SaaSCompanyReceipt(
+                id="rec-refund-1",
+                restaurante_id=966101,
+                source_type="asaas_subscription_refund",
+                provider="asaas",
+                external_reference="asaas_refund:pay_asaas_1",
+                payment_method="pix",
+                status="refunded",
+                competence_period="2097-05",
+                gross_amount=Decimal("179.90"),
+                received_at=dt.datetime(2097, 5, 11, 12, 0, tzinfo=dt.timezone.utc),
+            )
+        )
+        db.commit()
+
+    try:
+        res = client.get("/api/super-admin/finance/reconciliation?period=2097-05")
+        assert res.status_code == 200, res.text
+        summary = res.json()["summary"]
+        assert summary["received_gross"]["count"] == 1
+        assert Decimal(summary["received_gross"]["amount"]) == Decimal("179.90")
+        assert summary["refunded"]["count"] == 1
+        assert Decimal(summary["refunded"]["amount"]) == Decimal("179.90")
+        assert Decimal(summary["net_received_before_fees"]) == Decimal("0.00")
+    finally:
+        with SessionLocal() as db:
+            db.query(SaaSCompanyReceipt).filter_by(id="rec-refund-1").delete()
+            db.commit()
+
+
+def test_cross_period_due_date_does_not_produce_false_missing_divergences(saas_reconciliation_fixture, monkeypatch):
+    _authorize()
+    with SessionLocal() as db:
+        with tenant_session_scope(db, 966101):
+            # Previous month invoice whose dueDate fell in 2097-05
+            db.add(
+                DirectPixFeeInvoice(
+                    id="inv-recon-prev-month",
+                    restaurante_id=966101,
+                    period="2097-04",
+                    provider="asaas",
+                    provider_customer_id="cus_recon_1",
+                    provider_payment_id="pay_asaas_prev",
+                    external_reference="KOMA-SAAS-INV-966101-inv-recon-prev-month",
+                    provider_status="RECEIVED",
+                    fees=Decimal("0.00"),
+                    subscription_amount=Decimal("179.90"),
+                    gross_amount=Decimal("179.90"),
+                    provider_fee_amount=Decimal("1.99"),
+                    net_amount=Decimal("177.91"),
+                    status="paid",
+                )
+            )
+            db.commit()
+
+    class _CrossPeriodAsaas:
+        def is_configured(self):
+            return True
+
+        def list_payments(self, **kwargs):
+            # Returns only prev-month invoice whose dueDate is in 2097-05;
+            # pay_asaas_1 has dueDate in 2097-06 so it's absent from list_payments.
+            return [
+                {
+                    "id": "pay_asaas_prev",
+                    "customer": "cus_recon_1",
+                    "externalReference": "KOMA-SAAS-INV-966101-inv-recon-prev-month",
+                    "status": "RECEIVED",
+                    "value": 179.90,
+                    "netValue": 177.91,
+                }
+            ]
+
+        def get_payment(self, payment_id: str):
+            assert payment_id == "pay_asaas_1"
+            return {
+                "id": "pay_asaas_1",
+                "customer": "cus_recon_1",
+                "externalReference": "KOMA-SAAS-INV-966101-inv-recon-paid-1",
+                "status": "RECEIVED",
+                "value": 179.90,
+                "netValue": 177.91,
+            }
+
+    monkeypatch.setattr(recon_svc, "default_saas_asaas_service", _CrossPeriodAsaas())
+    res = client.get("/api/super-admin/finance/reconciliation?period=2097-05&compare_asaas=true")
+    assert res.status_code == 200, res.text
+    div_types = {d["type"] for d in res.json()["divergences"]}
+    assert "missing_local" not in div_types
+    assert "missing_in_asaas" not in div_types
+
+
+def test_audit_history_filters_before_limit(saas_reconciliation_fixture):
+    _authorize()
+    with SessionLocal() as db:
+        with tenant_session_scope(db, 966101):
+            for idx in range(5):
+                db.add(
+                    SuperAdminAuditLog(
+                        restaurante_id=966101,
+                        actor="owner@qa.test",
+                        action="SUPERADMIN_UNRELATED_ACTION",
+                        reason=f"Unrelated {idx}",
+                        created_at=dt.datetime(2097, 5, 20, 12, idx, tzinfo=dt.timezone.utc),
+                    )
+                )
+            db.commit()
+
+    res = client.get("/api/super-admin/finance/audit-history?period=2097-05&limit=2")
+    assert res.status_code == 200, res.text
+    actions = {e["action"] for e in res.json()["events"]}
+    assert "SUPERADMIN_BILLING_RECONCILE" in actions
+    assert "SUPERADMIN_UNRELATED_ACTION" not in actions
