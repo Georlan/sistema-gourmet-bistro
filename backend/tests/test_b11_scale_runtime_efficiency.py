@@ -322,3 +322,125 @@ def test_reference_watch_releases_lock_session_before_http_probes(monkeypatch):
     assert out["ok"] is True
     assert sessions_during_probe == [0, 0, 0]
     assert active_sessions == 0
+
+
+def test_public_tenant_scope_fast_numeric_id_skips_resolve_restaurant_id(monkeypatch):
+    from app.routes import cardapio_digital
+
+    called = []
+    monkeypatch.setattr(
+        cardapio_digital,
+        "resolve_restaurant_id",
+        lambda *args, **kwargs: called.append(args) or 1,
+    )
+
+    scoped = []
+    from contextlib import contextmanager
+
+    @contextmanager
+    def _fake_scope(db, rest_id):
+        scoped.append(rest_id)
+        yield rest_id
+
+    monkeypatch.setattr(cardapio_digital, "tenant_session_scope", _fake_scope)
+
+    with cardapio_digital.public_tenant_scope(
+        "2001", None, SimpleNamespace(), None, fast_numeric_id=True
+    ) as rid:
+        assert rid == 2001
+
+    assert called == []
+    assert scoped == [2001]
+
+
+def test_public_tenant_scope_slug_or_invalid_int_still_calls_resolve(monkeypatch):
+    from app.routes import cardapio_digital
+
+    called = []
+    monkeypatch.setattr(
+        cardapio_digital,
+        "resolve_restaurant_id",
+        lambda *args, **kwargs: called.append(args[:2]) or 42,
+    )
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def _fake_scope(db, rest_id):
+        yield rest_id
+
+    monkeypatch.setattr(cardapio_digital, "tenant_session_scope", _fake_scope)
+
+    with cardapio_digital.public_tenant_scope(
+        None, "meu-bistro", SimpleNamespace(), None, fast_numeric_id=True
+    ) as rid:
+        assert rid == 42
+
+    with cardapio_digital.public_tenant_scope(
+        "99999999999999", None, SimpleNamespace(), None, fast_numeric_id=True
+    ) as rid:
+        assert rid == 42
+
+    assert len(called) == 2
+
+
+def test_enqueue_print_job_pg_avoids_savepoint_and_handles_conflict(monkeypatch):
+    from app.models import PrintJob
+    from app.services import printing
+
+    begin_nested_calls = []
+    fake_job = PrintJob(
+        id="pj-existing",
+        restaurante_id=2001,
+        document_type="producao",
+        destination="COZINHA",
+        source_type="pedido",
+        source_id="lanc-1",
+        payload_text="ok",
+        status="pending",
+        idempotency_key="idem-1",
+    )
+
+    class _FakeScalars:
+        def __init__(self, value):
+            self._value = value
+
+        def first(self):
+            return self._value
+
+    class _FakeQuery:
+        def filter(self, *args, **kwargs):
+            return self
+
+        def first(self):
+            return fake_job
+
+    class _FakePgDb:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        def begin_nested(self):
+            begin_nested_calls.append(True)
+            raise AssertionError("begin_nested should not be called on PostgreSQL")
+
+        def scalars(self, stmt):
+            # Simulate conflict (ON CONFLICT DO NOTHING returning 0 rows)
+            return _FakeScalars(None)
+
+        def query(self, model):
+            assert model is PrintJob
+            return _FakeQuery()
+
+    result = printing.enqueue_print_job(
+        _FakePgDb(),
+        restaurante_id=2001,
+        document_type="producao",
+        destination="COZINHA",
+        source_type="pedido",
+        source_id="lanc-1",
+        payload_text="ok",
+        idempotency_key="idem-1",
+        printing_allowed=True,
+    )
+    assert result is fake_job
+    assert begin_nested_calls == []
