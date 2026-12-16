@@ -60,6 +60,11 @@ function refundedPaidCycleRestrictsSales(billing: Billing): boolean {
   return billing.status === 'restricted' && billing.restriction_reason === 'asaas_paid_period_refunded';
 }
 
+function hasSalesBanner(billing: Billing) {
+  return billing.status === 'restricted' && billing.new_sales_allowed === false
+    && !billing.delinquency_block_suppressed && !refundedPaidCycleRestrictsSales(billing);
+}
+
 export function billingNoticeTitle(billing: Billing): string {
   if (billing.can_manage_billing !== false && refundedPaidCycleRestrictsSales(billing)) {
     return 'Pagamento do período atual estornado';
@@ -283,8 +288,7 @@ export function KomaBillingNotice({
         if (!data.gateway_error && data.payment_state !== 'gateway_error') {
           // Billing restriction and contract acceptance are independent. An
           // outstanding contract cannot hide a confirmed end of payment grace.
-          const isPaymentBlock = data.status === 'restricted' && data.new_sales_allowed === false
-            && !data.delinquency_block_suppressed && !refundedPaidCycleRestrictsSales(data);
+          const isPaymentBlock = hasSalesBanner(data);
           onSalesRestriction(isPaymentBlock ? { canManageBilling: data.can_manage_billing === true } : null);
         }
       } else if (response.status >= 500) {
@@ -541,6 +545,10 @@ export function KomaBillingNotice({
   const noticeLabel = (() => {
     if (contractOnly) return 'Contrato disponível';
     if (isRestricted) {
+      // Only desktop also shows the persistent banner explaining the restriction.
+      if (desktopSlot && !billing.contract_acceptance_pending && hasSalesBanner(billing)) {
+        return billing.can_manage_billing === true ? 'Ver pagamento' : 'Avise o administrador';
+      }
       if (billing.can_manage_billing === false) return 'Novas vendas bloqueadas · Avise o admin';
       if (refundedPaidCycleRestrictsSales(billing)) return 'Novas vendas bloqueadas · Ver suporte';
       return 'Novas vendas bloqueadas · Ver pagamento';

@@ -385,6 +385,7 @@ test('mensalidade bloqueada fica explícita sem travar pedidos existentes', asyn
     const trigger = page.getByTestId('koma-billing-trigger');
     await expect(trigger).toHaveText('Novas vendas bloqueadas · Ver pagamento', { timeout: 15_000 });
   } else {
+    await expect(page.getByTestId('koma-billing-trigger')).toHaveText('Ver pagamento', { timeout: 15_000 });
     const restriction = page.getByTestId('koma-sales-restriction');
     await expect(restriction.getByText('Novas vendas bloqueadas por falta de pagamento')).toBeVisible({ timeout: 15_000 });
     await expect(restriction.getByRole('button', { name: 'Ver Meu Plano' })).toBeVisible();
