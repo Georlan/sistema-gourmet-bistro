@@ -1792,8 +1792,19 @@ def reconcile_asaas_payment_event(
 
         if clean_event_type == "PAYMENT_OVERDUE":
             due_at = utc(invoice.due_at) or utc(subscription.current_period_end) or utc(subscription.trial_ends_at)
-            if due_at is not None:
-                subscription.grace_until = due_at + dt.timedelta(days=SUBSCRIPTION_GRACE_DAYS)
+            if not bool(getattr(subscription, "delinquency_block_enabled", True)):
+                subscription.grace_until = None
+            elif due_at is not None:
+                raw_grace_days = getattr(subscription, "grace_days", None)
+                effective_grace_days = (
+                    max(0, int(raw_grace_days))
+                    if raw_grace_days is not None
+                    else SUBSCRIPTION_GRACE_DAYS
+                )
+                computed_grace_until = due_at + dt.timedelta(days=effective_grace_days)
+                existing_grace_until = utc(getattr(subscription, "grace_until", None))
+                if existing_grace_until is None or existing_grace_until < computed_grace_until:
+                    subscription.grace_until = computed_grace_until
             if subscription.status in {"trialing", "active"}:
                 subscription.status = "past_due"
             subscription.updated_at = dt.datetime.now(dt.timezone.utc)
