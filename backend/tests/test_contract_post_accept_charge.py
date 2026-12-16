@@ -32,6 +32,7 @@ from app.services.saas_asaas import (
 )
 from app.services.universal_provisioning import restaurant_trials
 from app.signup_models import SignupNotification
+from app.super_admin_finance_models import SaaSBillingWebhookEvent
 
 TENANT_SELF_OVERDUE = 9761
 TENANT_INVITE_OVERDUE = 9762
@@ -55,6 +56,7 @@ def _cleanup(db):
 
     emails = [f"owner{tid}@koma.test.br" for tid in ALL_TENANTS]
     for tid in ALL_TENANTS:
+        db.query(SaaSBillingWebhookEvent).filter_by(restaurante_id=tid).delete(synchronize_session=False)
         db.query(SignupNotification).filter(
             (SignupNotification.id.like(f"contract-offer-{tid}:%"))
             | (SignupNotification.id.like(f"contract-offer-{tid}-%"))
@@ -105,6 +107,7 @@ def setup_db(monkeypatch):
     DirectPixFeeInvoice.__table__.create(bind=engine, checkfirst=True)
     SuperAdminAuditLog.__table__.create(bind=engine, checkfirst=True)
     SignupNotification.__table__.create(bind=engine, checkfirst=True)
+    SaaSBillingWebhookEvent.__table__.create(bind=engine, checkfirst=True)
     restaurant_trials.create(bind=engine, checkfirst=True)
 
     with SessionLocal() as db:
@@ -508,6 +511,10 @@ def test_prepare_legacy_manual_invoice_for_post_accept_asaas(monkeypatch, scenar
     invoice_id = str(uuid.uuid4())
     reference = f"manual-{invoice_id}"
     with SessionLocal() as db, tenant_session_scope(db, tenant_id):
+        subscription = db.query(SaaSSubscription).filter_by(restaurante_id=tenant_id).one()
+        subscription.status = "past_due"
+        subscription.grace_until = due_at
+        subscription.delinquency_block_after_at = due_at
         db.add(DirectPixFeeInvoice(
             id=invoice_id, restaurante_id=tenant_id, period="2026-11",
             subscription_due_at=due_at, due_at=due_at, status="open", provider="manual_pix",
@@ -553,3 +560,28 @@ def test_prepare_legacy_manual_invoice_for_post_accept_asaas(monkeypatch, scenar
         assert invoice.previous_payment_ids == [reference]
         assert invoice.subscription_amount == Decimal("79.90")
         assert invoice.status == "open"
+        assert billing_summary(db, tenant_id)["new_sales_allowed"] is False
+        payment = {
+            "id": invoice.provider_payment_id,
+            "customer": invoice.provider_customer_id,
+            "externalReference": invoice.external_reference,
+            "status": "RECEIVED",
+            "billingType": "PIX",
+            "value": 79.90,
+            "netValue": 79.11,
+            "paymentDate": dt.datetime.now(dt.timezone.utc).date().isoformat(),
+        }
+        monkeypatch.setattr(default_saas_asaas_service, "get_payment", lambda payment_id: payment)
+        from app.services.saas_asaas_billing import reconcile_asaas_payment_event
+
+        first = reconcile_asaas_payment_event(
+            db, event_id=f"payment-event-{invoice_id}", event_type="PAYMENT_RECEIVED",
+            payment_payload=payment,
+        )
+        assert first["reconciled"] is True, first
+        replay = reconcile_asaas_payment_event(
+            db, event_id=f"payment-event-{invoice_id}", event_type="PAYMENT_RECEIVED",
+            payment_payload=payment,
+        )
+        assert replay["duplicate"] is True
+        assert billing_summary(db, tenant_id)["new_sales_allowed"] is True
