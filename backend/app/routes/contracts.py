@@ -1029,6 +1029,15 @@ def _try_emit_due_charge_after_contract_acceptance(
         )
         return {"action": "deferred", "reason": "provider_error"}
 
+    if res.get("status") == "verifying" or res.get("action") == "verifying":
+        _record_post_accept_charge_failure(
+            db,
+            tenant_id=tenant_id,
+            actor=actor,
+            error_detail="Resposta ambígua do provedor ao emitir cobrança; reconciliação pendente.",
+        )
+        return {"action": "deferred", "reason": "provider_error"}
+
     action = str(res.get("action") or "")
     if action == "emitted_or_reused":
         return {

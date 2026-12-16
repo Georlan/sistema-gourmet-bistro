@@ -399,6 +399,9 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
               emitBillingUpdated();
               return;
             }
+            if (data?.paymentId && data?.status && data.status !== 'verifying' && active) {
+              setCharge(prev => (prev ? { ...prev, ...data } : data));
+            }
           }
         }
         if (active && !pollController.signal.aborted) {
@@ -499,6 +502,13 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         setNotice('Pagamento confirmado pelo Asaas.');
         await loadSubscription({ background: true });
         emitBillingUpdated();
+      } else if (data?.paymentId && data?.status && data.status !== 'verifying') {
+        setCharge(prev => (prev ? { ...prev, ...data } : data));
+        setNotice('Cobrança localizada no provedor. Confira o Pix abaixo.');
+        await loadSubscription({ background: true, silent: true });
+      } else if (data?.status === 'verifying') {
+        setCharge(prev => (prev ? { ...prev, ...data } : data));
+        setNotice('Verificando cobrança no provedor. Aguarde a confirmação.');
       } else {
         setNotice('Pagamento ainda não compensado no provedor. Assim que o webhook ou a consulta confirmar, o acesso será atualizado.');
       }
@@ -584,6 +594,12 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   const currentInv = subscription?.currentInvoice;
   const hostedUrl = charge?.hostedInvoiceUrl || charge?.ticketUrl || currentInv?.hostedInvoiceUrl;
   const primaryAction = resolveSubscriptionPrimaryAction(subscription, charge, isRestricted);
+  const isVerifyingCharge = Boolean(
+    charge?.status === 'verifying'
+    || currentInv?.operatorStatus === 'verificando'
+    || currentInv?.providerStatus === 'UNCERTAIN'
+    || currentInv?.providerStatus === 'CREATING',
+  );
 
   return (
     <section
@@ -726,12 +742,12 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
             {primaryAction.kind === 'pay_or_view' ? (
               <button
                 type="button"
-                disabled={chargeBusy}
+                disabled={chargeBusy || isVerifyingCharge}
                 onClick={() => void requestCharge(true)}
                 data-testid="subscription-pay-or-view-btn"
                 className="min-h-11 rounded-xl koma-btn-success px-4 text-xs font-bold uppercase tracking-wider cursor-pointer disabled:opacity-50"
               >
-                {chargeBusy ? 'Gerando cobrança…' : 'Ver ou pagar cobrança'}
+                {chargeBusy ? 'Gerando cobrança…' : isVerifyingCharge ? 'Verificando cobrança' : 'Ver ou pagar cobrança'}
               </button>
             ) : primaryAction.kind === 'view_receipt' ? (
               <a
@@ -915,6 +931,11 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
                   Abrir comprovante <ExternalLink className="h-3 w-3" />
                 </a>
               )}
+            </div>
+          ) : charge.status === 'verifying' ? (
+            <div role="status" data-testid="subscription-verifying-charge" className="flex items-center gap-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
+              <RefreshCw className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
+              <span>Verificando cobrança no provedor. Aguarde a confirmação antes de tentar novamente.</span>
             </div>
           ) : (
             <div className="space-y-3">
