@@ -509,7 +509,7 @@ with SessionLocal(restaurante_id=1) as db:
     await expect(pending).toHaveCount(0);
     await page.getByRole('button', { name: 'Fechar detalhes' }).click();
     await pickupCard.getByRole('button', { name: 'Pronto para retirada', exact: true }).click();
-    const pickupFinishBtn = pickupLane.locator('.orders-card', { hasText: 'Ana Retirada iFood' }).getByRole('button', { name: /Entregar|Finalizar|Concluir|Fechar/i });
+    const pickupFinishBtn = pickupLane.locator('.orders-card', { hasText: 'Ana Retirada iFood' }).getByRole('button', { name: 'Confirmar retirada', exact: true });
     await expect(pickupFinishBtn).toBeVisible();
     const pickupClosePromise = page.waitForResponse(
       res => res.request().method() === 'PUT' && res.url().includes(`/comandas/${seed.pickup_check_id}/fechar`),
