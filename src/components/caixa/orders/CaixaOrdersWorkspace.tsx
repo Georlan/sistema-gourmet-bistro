@@ -1114,6 +1114,23 @@ export function CaixaOrdersWorkspaceView({
             <span className="orders-auto-accept__label"><span>Aceite<span className="orders-auto-accept__suffix"> automático</span></span><small aria-live="polite">{acceptance.state === 'loading' ? 'Lendo…'
                 : acceptance.state === 'saving' ? 'Salvando…' : autoAccept ? 'Ativo' : 'Manual'}</small></span>
           </label>}
+          {/* Bell button — opens floating drawer */}
+          <button
+            type="button"
+            onClick={() => { setIsDrawerOpen(true); }}
+            className="orders-new-orders"
+            aria-haspopup="dialog"
+            aria-expanded={isDrawerOpen}
+            data-has-orders={deliveryOrders.length > 0}
+          >
+            <img src="/brand/cashier/inbox-orders-v1.svg" alt="" aria-hidden="true" width="32" height="32" />
+            <span>Novos pedidos</span>
+            {deliveryOrders.length > 0 && (
+              <span className="orders-new-orders__count">
+                {deliveryOrders.length}
+              </span>
+            )}
+          </button>
         </div>
       </div>
       {scheduledCount > 0 && (
@@ -1149,7 +1166,7 @@ export function CaixaOrdersWorkspaceView({
           <div className={"absolute inset-0 bg-black/60"} />
           {/* Drawer panel */}
           <div
-            className={"orders-pending-drawer relative ml-auto h-full w-full max-w-sm bg-koma-panel border-l border-koma-border flex flex-col shadow-2xl"} id="cashier-new-orders-drawer" role="dialog" aria-modal="true" aria-label="Novos pedidos"
+            className={"orders-pending-drawer relative ml-auto h-full w-full max-w-sm bg-koma-panel border-l border-koma-border flex flex-col shadow-2xl"} role="dialog" aria-modal="true" aria-label="Novos pedidos"
             onClick={e => e.stopPropagation()}
             onKeyDown={event => {
               if (event.key === 'Escape') { event.stopPropagation(); setIsDrawerOpen(false); }

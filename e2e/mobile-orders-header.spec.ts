@@ -20,18 +20,17 @@ for (const theme of ['dark', 'light']) {
     await expect(page.locator('.cashier-subnav--sales')).toBeVisible();
     expect((await toolbar.boundingBox())!.height).toBeLessThanOrEqual(54);
     const actions = toolbar.locator('.orders-toolbar__actions');
-    const incoming = page.locator('.cashier-topbar').getByRole('button', { name: /Novos pedidos/ });
     expect((await actions.boundingBox())!.height).toBeLessThanOrEqual(48);
     await expect(firstCard).toBeVisible();
     expect((await firstCard.boundingBox())!.y).toBeLessThan(200);
-    for (const control of [pix, incoming, toolbar.locator('.orders-auto-accept')]) {
+    for (const control of [pix, toolbar.getByRole('button', { name: /Novos pedidos/ }), toolbar.locator('.orders-auto-accept')]) {
       const box = (await control.boundingBox())!;
       expect(box.height).toBeGreaterThanOrEqual(36);
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
     }
     await page.screenshot({ path: test.info().outputPath(`header-${theme}.png`) });
-    await incoming.click();
+    await toolbar.getByRole('button', { name: /Novos pedidos/ }).click();
     await expect(page.getByRole('dialog', { name: 'Novos pedidos', exact: true })).toBeVisible();
     await page.getByRole('dialog', { name: 'Novos pedidos', exact: true }).getByRole('button', { name: /Fechar/ }).click();
     const search = toolbar.getByRole('searchbox', { name: 'Buscar pedidos' });

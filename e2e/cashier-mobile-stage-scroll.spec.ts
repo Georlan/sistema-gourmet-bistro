@@ -2,7 +2,6 @@ import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
 test('barra de etapas fixa e lista de pedidos em rolagem independente no celular', async ({ page }) => {
-  test.skip((test.info().project.use.viewport?.width ?? 1366) >= 768, 'Rolagem específica da fila móvel');
   await mockCashierBackend(page);
   await seedCashierSession(page);
   await page.goto('/?view=caixa');
@@ -38,7 +37,7 @@ test('barra de etapas fixa e lista de pedidos em rolagem independente no celular
   expect(await content.evaluate(el => el.scrollTop)).toBe(0);
 
   await expect(workspace.getByRole('searchbox', { name: 'Buscar pedidos' })).toBeInViewport();
-  await expect(shell.locator('.cashier-topbar').getByRole('button', { name: 'Novos pedidos', exact: true })).toBeInViewport();
+  await expect(workspace.getByRole('button', { name: 'Novos pedidos', exact: true })).toBeInViewport();
   await expect(workspace.locator('.orders-auto-accept')).toBeInViewport();
 
   // O conteúdo começa abaixo de todos os controles fixos, sem sobreposição.
