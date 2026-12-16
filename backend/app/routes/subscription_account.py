@@ -311,9 +311,15 @@ def apply_accepted_plan_change(
 
 @router.post('/cancel')
 def cancel_subscription(user=Depends(administrator), db=Depends(get_db)):
-    from ..services.saas_asaas_billing import _tenant_charge_lock
+    from ..models import DirectPixFeeInvoice
+    from ..services.saas_asaas_billing import (
+        _tenant_charge_lock,
+        notify_saas_billing_realtime,
+        reconcile_asaas_invoice_status,
+    )
     from ..services.signup_notifications import cancel_pending_subscription_reminders
 
+    now = dt.datetime.now(dt.timezone.utc)
     with _tenant_charge_lock(user.restaurante_id):
         sub = (
             db.query(SaaSSubscription)
@@ -334,7 +340,43 @@ def cancel_subscription(user=Depends(administrator), db=Depends(get_db)):
                     try:
                         default_saas_asaas_service.cancel_subscription(sub.provider_subscription_id)
                     except SaasAsaasError as exc:
-                        raise HTTPException(502, 'Não foi possível confirmar o cancelamento no Asaas. Tente novamente.') from exc
+                        if exc.status_code not in {404, 410}:
+                            raise HTTPException(502, 'Não foi possível confirmar o cancelamento no Asaas. Tente novamente.') from exc
+                open_invoices = (
+                    db.query(DirectPixFeeInvoice)
+                    .filter(
+                        DirectPixFeeInvoice.restaurante_id == user.restaurante_id,
+                        DirectPixFeeInvoice.provider == 'asaas',
+                        DirectPixFeeInvoice.status == 'open',
+                        DirectPixFeeInvoice.provider_payment_id.isnot(None),
+                    )
+                    .with_for_update()
+                    .all()
+                )
+                for open_inv in open_invoices:
+                    try:
+                        remote_pmt = default_saas_asaas_service.get_payment(str(open_inv.provider_payment_id))
+                    except SaasAsaasError as exc:
+                        if exc.status_code in {404, 410}:
+                            open_inv.status = 'canceled'
+                            open_inv.provider_status = 'DELETED'
+                        continue
+                    remote_status = str((remote_pmt or {}).get('status') or '').upper()
+                    if remote_status in {'CONFIRMED', 'RECEIVED', 'RECEIVED_IN_CASH'}:
+                        reconcile_asaas_invoice_status(
+                            db,
+                            restaurant_id=int(user.restaurante_id),
+                            invoice_id=str(open_inv.id),
+                        )
+                    elif remote_status == 'PENDING':
+                        try:
+                            default_saas_asaas_service.cancel_payment(str(open_inv.provider_payment_id))
+                            open_inv.status = 'canceled'
+                            open_inv.provider_status = 'DELETED'
+                        except SaasAsaasError as exc:
+                            if exc.status_code in {404, 410}:
+                                open_inv.status = 'canceled'
+                                open_inv.provider_status = 'DELETED'
             elif recurring:
                 if not sub.provider_subscription_id:
                     raise HTTPException(409, 'Assinatura sem vínculo com o provedor.')
@@ -347,6 +389,7 @@ def cancel_subscription(user=Depends(administrator), db=Depends(get_db)):
 
             previous = sub.status
             sub.status = 'canceled'
+            sub.updated_at = now
             cancel_pending_subscription_reminders(db, user.restaurante_id)
             db.add(
                 SuperAdminAuditLog(
@@ -361,6 +404,12 @@ def cancel_subscription(user=Depends(administrator), db=Depends(get_db)):
                         'provider_authorization_canceled': recurring,
                     },
                 )
+            )
+            notify_saas_billing_realtime(
+                int(user.restaurante_id),
+                event_type='subscription_canceled',
+                status='canceled',
+                db=db,
             )
             db.commit()
 

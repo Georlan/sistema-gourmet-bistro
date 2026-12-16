@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 from decimal import Decimal, ROUND_HALF_UP
@@ -379,6 +380,13 @@ def calculate_final_price(
     }
 
 
+def _flag_enabled(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def method_availability_flags() -> dict[str, tuple[bool, AvailabilityStatus, str | None]]:
     """Retorna disponibilidade real sem nunca simular métodos ainda bloqueados/não homologados."""
     from .saas_billing_provider import resolve_active_saas_provider
@@ -391,11 +399,15 @@ def method_availability_flags() -> dict[str, tuple[bool, AvailabilityStatus, str
         "unavailable": "Pix temporariamente indisponível.",
         "manual_pix": "Contingência Pix pós-trial auditada ativa até liberação final do gateway.",
     }.get(provider)
-    # Until a verified hosted/recurring flow persists the accepted price and authorization,
-    # configuration flags alone cannot publish a payment method.
-    boleto_enabled = False
-    card_enabled = False
+
+    # Métodos adicionais suportados pela API Asaas v3 são controlados por flags explícitas
+    # (desligadas por padrão em produção até homologação/autorização comercial).
+    boleto_enabled = _flag_enabled("KOMA_SAAS_ASAAS_BOLETO_ENABLED", False)
+    card_enabled = _flag_enabled("KOMA_SAAS_ASAAS_CREDIT_CARD_ENABLED", False)
+    # Cartão de débito não é suportado diretamente no payload da API Asaas (/v3/payments ou /v3/subscriptions);
+    # apenas via fatura hospedada (invoiceUrl) quando habilitado na conta.
     debit_enabled = False
+    # Pix Automático (Jornada 3 /v3/pix/automatic/authorizations) retornou HTTP 403 na conta Asaas KÔMA.
     pix_auto_enabled = False
 
     return {
@@ -403,12 +415,14 @@ def method_availability_flags() -> dict[str, tuple[bool, AvailabilityStatus, str
         "credit_card": (
             bool(asaas_live and card_enabled),
             "available" if (asaas_live and card_enabled) else "pending_homologation",
-            None if (asaas_live and card_enabled) else "Em homologação sem captura antecipada no Asaas.",
+            None if (asaas_live and card_enabled) else "Em homologação via fatura hospedada Asaas (sem captura antecipada).",
         ),
         "debit_card": (
             bool(asaas_live and debit_enabled),
             "available" if (asaas_live and debit_enabled) else "pending_homologation",
-            None if (asaas_live and debit_enabled) else "Em homologação no Asaas.",
+            None
+            if (asaas_live and debit_enabled)
+            else "Cartão de débito não é suportado diretamente via API Asaas; apenas via fatura hospedada quando habilitado.",
         ),
         "boleto": (
             bool(asaas_live and boleto_enabled),
@@ -418,7 +432,68 @@ def method_availability_flags() -> dict[str, tuple[bool, AvailabilityStatus, str
         "pix_automatic": (
             bool(asaas_live and pix_auto_enabled),
             "available" if (asaas_live and pix_auto_enabled) else "blocked_kyc",
-            None if (asaas_live and pix_auto_enabled) else "Aguardando desbloqueio KYC/Open Finance e homologação no Asaas.",
+            None
+            if (asaas_live and pix_auto_enabled)
+            else "Aguardando desbloqueio KYC/Open Finance (HTTP 403 em /v3/pix/automatic/authorizations) e homologação no Asaas.",
+        ),
+    }
+
+
+def estimate_charge_financials(
+    *,
+    method: str,
+    billing_cycle: str,
+    net_desired: Decimal,
+    installments: int = 1,
+    is_founder: bool = False,
+    force_absorb: bool = False,
+    as_of: dt.date | None = None,
+) -> dict[str, Any]:
+    """Calcula valor base, repasse permitido, bruto, tarifa estimada do provedor e líquido estimado."""
+    clean_method = (method or "pix").strip().lower()
+    try:
+        rule = resolve_fee_rule(
+            method=clean_method,
+            cycle=billing_cycle,
+            installments=installments,
+            as_of=as_of,
+            standard_reference=False,
+        )
+    except ValueError:
+        rule = resolve_fee_rule(
+            method=clean_method,
+            cycle=billing_cycle,
+            installments=installments,
+            as_of=as_of,
+            standard_reference=True,
+        )
+    quote = calculate_final_price(
+        net_desired=net_desired,
+        rule=rule,
+        installments=installments,
+        force_absorb=bool(is_founder or force_absorb),
+    )
+    return {
+        "ruleId": rule.id,
+        "catalogVersion": rule.catalog_version,
+        "appliedPolicy": quote["applied_policy"],
+        "baseAmount": _quantize_money(Decimal(str(quote["net_desired"]))),
+        "surchargeAmount": _quantize_money(Decimal(str(quote["surcharge"]))),
+        "grossAmount": _quantize_money(Decimal(str(quote["final_total"]))),
+        "estimatedFeeAmount": (
+            _quantize_money(Decimal(str(quote["estimated_fee"])))
+            if quote["estimated_fee"] is not None
+            else None
+        ),
+        "estimatedNetAmount": (
+            _quantize_money(Decimal(str(quote["estimated_net"])))
+            if quote["estimated_net"] is not None
+            else None
+        ),
+        "absorbedFeeAmount": (
+            _quantize_money(Decimal(str(quote["absorbed_fee"])))
+            if quote["absorbed_fee"] is not None
+            else None
         ),
     }
 
