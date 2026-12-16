@@ -1,4 +1,5 @@
 import { expect, Page, test } from '@playwright/test';
+import { PRINT_ACTION_UNCONFIRMED } from '../src/utils/printActionRequest';
 
 import { API_ORIGIN, openOperationalScenario, showStage } from './fixtures/operational';
 
@@ -188,7 +189,7 @@ test('falha de impressão mantém os detalhes abertos e não informa sucesso', a
   await launch.press('Space');
   const details = page.locator('.orders-detail-modal');
   await details.getByRole('button', { name: 'Reimprimir', exact: true }).click();
-  await expect(page.getByText('Erro ao solicitar reimpressão.', { exact: true })).toBeVisible();
+  await expect(page.getByText(PRINT_ACTION_UNCONFIRMED, { exact: true })).toBeVisible();
   await expect(details).toBeVisible();
   expect(state.actions.filter(action => action.path.endsWith('/reimprimir'))).toHaveLength(1);
 });
@@ -237,10 +238,12 @@ test('transferência do Salão usa Comanda técnica e o destino selecionado', as
   await page.locator('article[data-table-status="occupied"]').getByRole('button', { name: 'Ver comanda' }).click();
   const details = page.locator('.orders-detail-modal');
   await details.getByText('Mais opções', { exact: true }).click();
-  await expect(details.getByRole('button', { name: 'Transferir', exact: true })).toBeDisabled();
-  await details.getByRole('combobox', { name: 'Mesa de destino' }).selectOption('8');
-  expect(state.actions.filter(action => action.path.includes('/transferir/'))).toHaveLength(0);
   await details.getByRole('button', { name: 'Transferir', exact: true }).click();
+  const confirm = details.getByRole('button', { name: 'Confirmar transferência', exact: true });
+  await expect(confirm).toBeDisabled();
+  await details.getByRole('radio', { name: /^Mesa 8/ }).click();
+  expect(state.actions.filter(action => action.path.includes('/transferir/'))).toHaveLength(0);
+  await confirm.click();
   await expect.poll(() => state.actions.filter(action => action.path.includes('/transferir/'))).toEqual([
     { path: '/comandas/check-phase7-24/transferir/8', query: '', method: 'POST', body: null },
   ]);
@@ -286,13 +289,14 @@ test('Mesa compartilhada mantém tempo, estado e ações do Caixa', async ({ pag
   const card = page.locator('article[data-table-status="occupied"]');
   await expect(card).toHaveAttribute('data-operational-state', 'ready');
   await expect(card).toContainText('12m');
-  await expect(card).toContainText('2 itens');
+  await expect(card).toContainText(/R\$\s*160,00/);
   // Compact overview retains the full context in details; Mesa identity stays unchanged.
   await expect(card).not.toHaveAttribute('aria-label', /24-A/);
   await expect(card.getByLabel('Contexto da mesa')).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Ver comanda' })).toBeVisible();
   if (process.env.KOMA_CAPTURE_UI) await page.screenshot({ path: testInfo.outputPath('shared-table.png'), fullPage: true });
   await card.getByRole('button', { name: 'Ver comanda' }).click();
+  await expect(page.locator('.orders-detail-modal')).toContainText('Ver 2 itens');
   await expect(page.getByLabel('Contexto da mesa')).toContainText('24-A');
   await expect(page.getByLabel('Contexto da mesa')).toContainText('24-B');
 });

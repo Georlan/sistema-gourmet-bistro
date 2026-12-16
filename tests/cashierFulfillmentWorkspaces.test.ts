@@ -63,8 +63,8 @@ test('Retiradas resolve o ciclo normal sem criar endpoints próprios', () => {
   assert.match(pickup, /capability\.label/);
   const label = (status: string, pago: boolean) => getDigitalOrderActionCapability({ id: 'p', modalidade: 'retirada', status, pago }).label;
   assert.equal(label('producao', false), 'Pronto para retirada');
-  assert.equal(label('pronto', false), 'Receber e finalizar');
-  assert.equal(label('pronto', true), 'Finalizar pedido');
+  assert.equal(label('pronto', false), 'Receber pagamento');
+  assert.equal(label('pronto', true), 'Confirmar retirada');
   assert.match(pickup, /getDigitalOrderPaymentSummary\(order\)/);
   assert.match(pickup, /pendingIdsRef\.current\.has\(order\.id\)/);
   assert.doesNotMatch(pickup, /delivery\/status\?status_novo/);
@@ -82,7 +82,7 @@ test('Entregas resolve aceite, preparo, logística, cobrança e conclusão com a
   const label = (status: string, pago: boolean) => getDigitalOrderActionCapability({ id: 'e', modalidade: 'delivery', status, pago }).label;
   assert.equal(label('producao', false), 'Marcar como pronto');
   assert.match(couriers, /Despachar pedido/);
-  assert.equal(label('transito', false), 'Receber e marcar entregue');
+  assert.equal(label('transito', false), 'Receber pagamento');
   assert.equal(label('transito', true), 'Marcar entregue');
   assert.equal(label('finalizado', false), 'Receber pagamento');
   assert.match(couriers, /getDigitalOrderPaymentSummary\(order\)/);

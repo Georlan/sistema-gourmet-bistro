@@ -1,6 +1,6 @@
 import { userMessage } from '../../shared/useActionDialog';
 import React, { useEffect, useMemo, useState } from 'react';
-import { isCashierTableOrder as isTableCheckoutOrder } from '../../../domain/cashierOrderProjection';
+import { isCashierTableOrder as isTableCheckoutOrder, requiresExplicitFulfillmentConfirmation } from '../../../domain/cashierOrderProjection';
 import type { Order, OrderItem } from '../../../types';
 import { splitPlanStatus, toCents, type SplitPaymentPart } from './splitPaymentPlan';
 import { operationalFetch } from '../../../utils/operationalRequest';
@@ -57,8 +57,9 @@ export function shouldAutoCloseDigitalOrderAfterPayment(
   order: Order,
   selectedItemIds: readonly string[],
   paymentAmount: number,
+  waitForFulfillmentConfirmation = false,
 ): boolean {
-  if (isTableCheckoutOrder(order)) return false;
+  if (waitForFulfillmentConfirmation || isTableCheckoutOrder(order)) return false;
 
   const balance = Math.max(0, getDigitalPayableTotal(order) - Number(order.valorPago || 0));
   if (balance <= 0 || paymentAmount + 0.01 < balance) return false;
@@ -441,6 +442,8 @@ export function useCheckoutController({
 
   const tableProofScope = React.useRef({ apiBaseUrl, authorization: authHeaders.Authorization });
   tableProofScope.current = { apiBaseUrl, authorization: authHeaders.Authorization };
+  // Keep operator intent across canonical order refreshes during split payment.
+  const receiveOnlyOrderId = React.useRef<string | null>(null);
 
   const handleProcessPayment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -491,6 +494,7 @@ export function useCheckoutController({
         selectedOrder,
         selectedItemIds,
         valorPagamento,
+        receiveOnlyOrderId.current === selectedOrder.id && selectedOrder.deliveryStatus !== 'finalizado',
       );
       const effectiveIdempotencyKey = idempotencyKey || createSecureIdempotencyKey('idem');
       if (!idempotencyKey) setIdempotencyKey(effectiveIdempotencyKey);
@@ -675,6 +679,10 @@ export function useCheckoutController({
         }
       }
 
+      if (receiveOnlyOrderId.current === selectedOrder.id && selectedOrder.deliveryStatus !== 'finalizado') {
+        // Refresh the digital read model even when the realtime bridge is unavailable.
+        window.dispatchEvent(new CustomEvent('koma_orders_updated', { detail: { resources: ['digital'] } }));
+      }
       if (shouldCloseDigitalOrder) {
         const closed = await closeDigitalOrder(selectedOrder.id);
         if (!closed) {
@@ -809,6 +817,7 @@ export function useCheckoutController({
 
   const handleFinalizeDigitalOrder = async (order: DeliveryOrderView) => {
     if (isLoading) return;
+    receiveOnlyOrderId.current = requiresExplicitFulfillmentConfirmation(order) ? order.id : null;
     if (order.pago) {
       await closeDigitalOrder(order.id);
       return;

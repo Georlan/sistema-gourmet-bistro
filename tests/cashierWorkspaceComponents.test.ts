@@ -241,7 +241,7 @@ test('digital actions and compact expansion are controlled without changing supp
   const view = CaixaOrdersWorkspace(props);
   let stopped = 0;
   invoke(button(view, 'Pronto para retirada'), 'onClick', { stopPropagation: () => stopped++ });
-  invoke(button(view, 'Finalizar pedido'), 'onClick', { stopPropagation: () => stopped++ });
+  invoke(button(view, 'Confirmar retirada'), 'onClick', { stopPropagation: () => stopped++ });
   invoke(button(view, '+ 1 mais itens (expandir)'), 'onClick', { stopPropagation: noop });
   assert.equal(stopped, 2);
   assert.deepEqual(calls, [production, closing, 'sim-prod-digital-25']);

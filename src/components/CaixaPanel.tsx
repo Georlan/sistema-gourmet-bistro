@@ -35,7 +35,6 @@ import { DeferredCashierSection } from './caixa/loading/DeferredCashierSection';
 import { useCashierChat } from './caixa/chat/useCashierChat';
 import { CashierDesktopSidebar } from './caixa/navigation/CashierDesktopSidebar';
 import { CashierMobileBottomBar } from './caixa/navigation/CashierMobileBottomBar';
-import { bucketCourierDeliveryOrders } from './caixa/orders/deliveryOrderProjection';
 import { CashierQaMenuActions } from './caixa/online-menu/CashierQaMenuActions';
 import { CashierSubNavigation } from './caixa/navigation/CashierSubNavigation';
 import { shouldShowSalon } from '../domain/cashierSalonVisibility';
@@ -792,10 +791,6 @@ export function CaixaPanel({
     ? salonTableCards.find(card => card.table.id === Number(selectedKanbanOrder.mesaId) && !card.isMerged)
     : undefined;
 
-  const deliveriesWithoutCourier = useMemo(
-    () => bucketCourierDeliveryOrders(deliveryOrders).ready.filter(order => !order.motoboyId),
-    [deliveryOrders],
-  );
   const hasLocalServiceWork = tableOrdersInProduction.length > 0 || tableOrdersReady.length > 0
     || deliveryOrders.some(order => order.modalidade === 'dine_in');
   const hasLocalPendingPayment = pagamentosPendentes.some(payment => orders.some(order =>
@@ -1071,14 +1066,6 @@ export function CaixaPanel({
                     <DirectPixPendingPanel apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onRefreshOrders={onRefreshOrders} />
                   }
                   hasLocalServiceWork={hasLocalServiceWork}
-                  queueNotices={deliveriesWithoutCourier.length > 0 && (
-                    <button type="button" className="orders-queue-notice"
-                      aria-label={`Abrir primeiro pedido sem entregador. ${deliveriesWithoutCourier.length} na fila`}
-                      title="Abrir primeiro pedido sem entregador"
-                      onClick={() => openDeliveryOrderDetails(deliveriesWithoutCourier[0])}>
-                      {deliveriesWithoutCourier.length} sem entregador
-                    </button>
-                  )}
                   columns={cashierOrderColumns}
                   pendingCashPayments={pagamentosPendentes.map((pag) => {
                     const comandaMesa = orders.find((order) => order.id === pag.comanda_id);

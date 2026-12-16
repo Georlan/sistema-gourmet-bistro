@@ -35,7 +35,6 @@ export interface CaixaOrdersWorkspaceProps {
     readonly tableClosing: readonly CashierTableCard[];
     readonly digitalFinalization: readonly DeliveryOrderView[];
   };
-  readonly queueNotices?: React.ReactNode;
   readonly pendingCashPayments: readonly PendingCashPaymentCard[];
   readonly search: { readonly query: string; readonly onChange: (query: string) => void };
   readonly acceptance: {
@@ -340,7 +339,7 @@ export function CaixaOrdersWorkspace(props: CaixaOrdersWorkspaceProps) {
 export function CaixaOrdersWorkspaceView({
   pixConferenceTrigger, columns, pendingCashPayments: pagamentosPendentes,
   search, acceptance, navigation, couriers, actions, isLoading, blocked, now: nowTimestamp,
-  queueNotices, hasPrinting = true, hasLocalServiceWork, restaurantConfig, onToast, arrivals = new Set<string>(), orderLanes,
+  hasPrinting = true, hasLocalServiceWork, restaurantConfig, onToast, arrivals = new Set<string>(), orderLanes,
   scheduledActiveCount: injectedScheduledCount, scheduledOnly = false, onToggleScheduledOnly,
 }: CaixaOrdersWorkspaceProps & {
   arrivals?: ReadonlySet<string>;
@@ -1017,7 +1016,7 @@ export function CaixaOrdersWorkspaceView({
         </div>
       )}
       {/* Controls bar with Search Input */}
-      <div className={"orders-toolbar sticky top-0 z-20"}>
+      <div className="orders-toolbar sticky top-0 z-20" data-lane-count={ordersStages.length}>
         <div role="group" aria-label="Filtrar pedidos por atendimento" className="orders-desktop-filters orders-lane-filters">
           <button type="button" className="orders-filter-button" aria-pressed={!desktopFilter} onClick={() => onFilterChange?.(null)}>
             <OrderFilterContent lane="all" label="Todos" />
@@ -1057,7 +1056,6 @@ export function CaixaOrdersWorkspaceView({
               }}
               className="orders-mobile-stages__button orders-filter-button"
             >
-              <span className="orders-mobile-filter-icon" aria-hidden="true"><svg width="20" height="20"><use href={`/brand/cashier/queue-marks.svg?v=3#${orderFilterIcons[stage.id]}`} /></svg></span>
               <span className="orders-mobile-filter-label" aria-hidden="true">{stage.label}</span>
               <strong aria-hidden="true">{stage.count}</strong>
             </button>
@@ -1074,6 +1072,7 @@ export function CaixaOrdersWorkspaceView({
             placeholder="Buscar mesa, cliente, telefone ou item"
             className="orders-search__input"
           />
+          <span className="orders-search__compact-label" aria-hidden="true">Buscar pedidos</span>
           {searchQuery && (
             <button
               onClick={() => setSearchQuery('')}
@@ -1095,7 +1094,6 @@ export function CaixaOrdersWorkspaceView({
             </span>
           </span>
         )}
-        {queueNotices}
         <div className="orders-toolbar__actions">
           {pixConferenceTrigger}
           {acceptance.state === 'error' ? (

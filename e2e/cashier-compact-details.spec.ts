@@ -51,7 +51,7 @@ for (const width of [320, 390, 834, 1366]) {
     await page.locator('.orders-card--salon').first().click();
     const modal = page.locator('.orders-detail-modal');
     await modal.getByText('Mais opções', { exact: true }).click();
-    await expect(modal.getByRole('button', { name: 'Reimprimir' })).toBeVisible();
+    await expect(modal.getByRole('button', { name: 'Reimprimir', exact: true })).toBeVisible();
     await expect(modal.getByRole('button', { name: 'Conta Total' })).toBeVisible();
     await expect(modal.getByRole('combobox')).toHaveCount(0);
     await modal.getByRole('button', { name: 'Transferir', exact: true }).click();

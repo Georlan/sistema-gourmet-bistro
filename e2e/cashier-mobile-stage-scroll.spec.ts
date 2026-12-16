@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
 test('barra de etapas fixa e lista de pedidos em rolagem independente no celular', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await mockCashierBackend(page);
   await seedCashierSession(page);
   await page.goto('/?view=caixa');
