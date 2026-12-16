@@ -18,6 +18,7 @@ type Scenario = {
   tableCount?: number;
   tableName?: string;
   transferredSecondCheck?: boolean;
+  customer?: { name: string; phone: string };
 };
 
 export async function openOperationalScenario(page: Page, scenario: Scenario = {}) {
@@ -49,6 +50,8 @@ export async function openOperationalScenario(page: Page, scenario: Scenario = {
     numero_pedido: 24,
     fechada: false,
     valor_pago: 0,
+    identificador: scenario.customer?.name,
+    delivery_telefone: scenario.customer?.phone,
     delivery_forma_pagamento: scenario.paymentMethod,
     criado_em: createdAt,
     status_comanda: scenario.checkStatus ?? null,

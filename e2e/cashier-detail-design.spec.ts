@@ -16,7 +16,7 @@ for (const theme of ['dark', 'light']) {
     const dialog = page.locator('.orders-detail-modal');
     await expect(dialog.getByRole('heading', { name: 'Mesa 07', exact: true })).toBeVisible();
     await expect.poll(() => dialog.locator('.orders-detail-modal__number img').evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
-    const print = dialog.getByRole('button', { name: 'Reimprimir Total', exact: true });
+    const print = dialog.getByRole('button', { name: 'Reimprimir', exact: true });
     const cancel = dialog.getByRole('button', { name: 'Cancelar somente este pedido', exact: true });
     await expect(dialog.locator('.orders-detail-modal__items')).toBeVisible();
     const row = dialog.locator('.orders-detail-modal__item').first();
@@ -39,7 +39,8 @@ for (const theme of ['dark', 'light']) {
     await adjust.click();
     const more = dialog.locator('.kd-order-options > summary');
     await expect(more).toBeVisible();
-    await expect(print).not.toBeVisible();
+    await expect(print).toBeVisible();
+    await expect(dialog.locator('.kd-order-options')).not.toHaveAttribute('open', '');
     await expect(cancel).not.toBeVisible();
     await more.focus();
     await page.keyboard.press('Enter');
@@ -50,6 +51,8 @@ for (const theme of ['dark', 'light']) {
     expect((Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05)).toBeGreaterThanOrEqual(4.5);
     expect(await cancel.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe(printStyle.background);
     await page.screenshot({ path: test.info().outputPath(`detail-${theme}.png`), animations: 'disabled' });
+    await page.keyboard.press('Enter');
+    await expect(dialog.locator('.kd-order-options')).not.toHaveAttribute('open', '');
     await print.click();
     await expect(dialog).toHaveCount(0);
     await page.locator('.orders-card--salon').first().click();
@@ -60,3 +63,17 @@ for (const theme of ['dark', 'light']) {
     expect(scenario.actions.filter(action => /cancelar/.test(action.path))).toHaveLength(0);
   });
 }
+
+test('converted pickup shows customer name on the table card and detail', async ({ page }) => {
+  await openOperationalScenario(page, { customer: { name: 'Aline QA', phone: '85999990000' } });
+  await expect(page.locator('.orders-board')).toBeVisible({ timeout: 20_000 });
+  await showStage(page, 'Mesas');
+  const card = page.locator('.orders-card--salon').first();
+  await expect(card.getByText(/Aline QA/)).toBeVisible();
+  await card.click();
+  const dialog = page.locator('.orders-detail-modal');
+  await expect(dialog.locator('.kd-person')).toHaveText('Cliente: Aline QA');
+  await expect(dialog.getByText('85999990000', { exact: true })).not.toBeVisible();
+  await dialog.getByText('Ver telefone', { exact: true }).click();
+  await expect(dialog.getByText('85999990000', { exact: true })).toBeVisible();
+});

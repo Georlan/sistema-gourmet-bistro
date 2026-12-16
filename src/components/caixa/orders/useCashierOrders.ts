@@ -17,6 +17,7 @@ import {
 } from './deliveryOrderProjection';
 import {
   getDigitalOrderActionCapability,
+  getCashierTableCustomerContext,
   isCashierTableOrder,
 } from '../../../domain/cashierOrderProjection';
 
@@ -420,6 +421,7 @@ export function useCashierOrders({
 
     setSelectedKanbanOrder({
       ...tableOrders[0],
+      ...getCashierTableCustomerContext(tableOrders),
       projectionScope: 'table',
       contextoSalao: true,
       tableContext: describeTableOrders(tableOrders),
@@ -1351,7 +1353,10 @@ export function useCashierOrders({
 
   const handleReprintSelectedKanbanProduction = async (launchId?: string) => {
     try {
-      const selectedLaunchId = launchId || selectedKanbanOrder.lancamentoId;
+      const projectedLaunchId = selectedKanbanOrder.projectionScope === 'launch'
+        && selectedKanbanOrder.id !== selectedKanbanOrder.comandaId
+        ? selectedKanbanOrder.id : undefined;
+      const selectedLaunchId = launchId || selectedKanbanOrder.lancamentoId || projectedLaunchId;
       const printUrl = selectedLaunchId
         ? `${apiBaseUrl}/comandas/lancamentos/${encodeURIComponent(String(selectedLaunchId))}/reimprimir`
         : `${apiBaseUrl}/comandas/${selectedKanbanOrder.comandaId || selectedKanbanOrder.id}/imprimir-recibo`;
@@ -1417,6 +1422,7 @@ export function useCashierOrders({
     tableOrders[0] &&
     setSelectedKanbanOrder({
       ...tableOrders[0],
+      ...getCashierTableCustomerContext(tableOrders),
       projectionScope: 'table',
       contextoSalao: true,
       tableContext: describeTableOrders(tableOrders),

@@ -172,3 +172,20 @@
   background: var(--koma-surface-raised);
 }
 .orders-detail-modal .kd-items-edit-toggle:focus-visible { outline: 2px solid var(--koma-focus-ring); outline-offset: -2px; }
+
+.orders-detail-modal .kd-person { margin-block: .2rem; color: var(--koma-text-primary); font: 500 .875rem/1.3 var(--koma-font-body); overflow-wrap: anywhere; }
+.orders-detail-modal .kd-person > span { color: var(--koma-text-secondary); }
+.orders-detail-modal .kd-person > strong { font-weight: 700; }
+.kd-order-shortcuts { position: relative; min-width: 0; }
+.kd-order-shortcuts--paired > .kd-order-quick-print {
+  position: absolute; inset-block-start: 0; inset-inline-start: 0; inline-size: calc(50% - .25rem);
+}
+.kd-order-shortcuts--paired .kd-order-options > summary {
+  inline-size: calc(50% - .25rem); margin-inline-start: auto;
+}
+.orders-detail-modal .kd-order-shortcuts--paired > .kd-order-quick-print {
+  min-height: 44px; inline-size: calc(50% - .25rem);
+}
+.orders-detail-modal .kd-order-options > summary {
+  min-height: 44px; border: 1px solid var(--koma-border-default); padding-inline: .55rem;
+}

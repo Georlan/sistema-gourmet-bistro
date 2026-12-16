@@ -404,7 +404,7 @@ test('details groups visible units and delegates print/transfer/cancellation wit
   assert.match(markup, /2×/);
   assert.doesNotMatch(markup, /Item cancelado/);
   assert.doesNotMatch(markup, /option value="7"/);
-  for (const label of ['Reimprimir Total', 'Conta Total', 'Cancelar toda a mesa e liberar']) {
+  for (const label of ['Reimprimir', 'Conta Total', 'Cancelar toda a mesa e liberar']) {
     invoke(button(view, label), 'onClick');
   }
   assert.deepEqual(calls, ['full', 'values', 'consumption']);

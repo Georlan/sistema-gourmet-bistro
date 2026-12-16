@@ -10,6 +10,7 @@ import { TableOrderContext } from '../../shared/TableOrderContext';
 import type { CashierTableCard } from './cashierWorkspaceTypes';
 import {
   getCashierDeliveryStatusLabel as deliveryStatusLabel,
+  getNamedCashierCustomer,
   getCashierHumanOrderNumber as humanOrderNumber,
 } from '../../../domain/cashierOrderProjection';
 import { formatBackendTime } from '../../../utils/dateTime';
@@ -67,6 +68,8 @@ export interface KanbanDetailOrder {
   readonly onlinePaymentStatus?: string | null;
   readonly confirmedPaymentMethod?: string | null;
   readonly identificador?: string;
+  readonly customerNames?: readonly string[];
+  readonly clientePhone?: string | null;
   readonly telefone?: string;
   readonly endereco?: string;
   readonly paymentMethod?: string | null;
@@ -230,8 +233,6 @@ export function KanbanOrderDetails({
   const selectedDetailItems = selectedKanbanOrder
     ? groupKanbanDetailItems(selectedKanbanOrder.itens)
     : [];
-  const [editingItemsFor, setEditingItemsFor] = React.useState<string | null>(null);
-  const editingItems = editingItemsFor === selectedKanbanOrder.id;
   const itemCorrectionBlocked = Boolean(selectedKanbanOrder.amountPaid)
     || ['approved', 'pending', 'pending_released'].includes(selectedKanbanOrder.onlinePaymentStatus || '');
   const canAdjustItems = selectedDetailItems.some(item => item.sourceItems.some(source =>
@@ -273,7 +274,9 @@ export function KanbanOrderDetails({
   const selectedIsReadyDelivery = selectedIsDelivery && selectedDeliveryStatus === 'pronto';
   const legacyDispatch = nextAction === undefined && selectedIsReadyDelivery;
   const deliveryAlreadyFinished = selectedIsDelivery && selectedDeliveryStatus === 'finalizado' && !(selectedKanbanOrder.mesaId > 0);
-  const hasSecondaryActions = hasPrinting !== false || selectedKanbanOrder.mesaId > 0 || selectedCanAssociateTable || !deliveryAlreadyFinished;
+  const hasDirectPrint = hasPrinting !== false;
+  const reprintCurrentLaunch = !selectedKanbanOrder.contextoSalao && selectedKanbanOrder.projectionScope === 'launch';
+  const hasSecondaryActions = selectedKanbanOrder.mesaId > 0 || selectedCanAssociateTable || !deliveryAlreadyFinished;
   const showCourier = selectedDeliveryStatus === 'transito'
     || (selectedIsReadyDelivery && nextAction !== null && nextAction?.action !== 'refresh' && nextAction?.requiresCourier !== false);
   const selectedCanAssignCourier = selectedIsDelivery
@@ -295,6 +298,10 @@ export function KanbanOrderDetails({
     || discountAmount > 0 || Boolean(selectedKanbanOrder.prepaidPlatformFee) || itemsSubtotal !== selectedOrderTotal;
   const isGeneratedTableLabel = Number(selectedKanbanOrder.mesaId) > 0
     && new RegExp(`^mesa\\s*0*${Number(selectedKanbanOrder.mesaId)}$`, 'i').test(String(selectedKanbanOrder.identificador || '').trim());
+  const fallbackCustomerName = !selectedIsQuickSale && !isGeneratedTableLabel ? getNamedCashierCustomer(selectedKanbanOrder.identificador) : '';
+  const customerNames = selectedIsQuickSale ? [] : selectedKanbanOrder.customerNames ?? (fallbackCustomerName ? [fallbackCustomerName] : []);
+  const customerName = customerNames.join(' · ');
+  const customerPhone = customerNames.length === 1 ? selectedKanbanOrder.telefone || selectedKanbanOrder.clientePhone : null;
   const paymentLabel = selectedKanbanOrder.paymentMethod && (Object.hasOwn(PAYMENT_LABELS, selectedKanbanOrder.paymentMethod) ? PAYMENT_LABELS[selectedKanbanOrder.paymentMethod as PaymentMethod] : selectedKanbanOrder.paymentMethod.replace(/_/g, ' '));
   const detailArt = selectedIsDelivery ? 'delivery' : selectedKanbanOrder.mesaId > 0 || selectedIsDineIn ? 'table' : 'pickup';
 
@@ -332,6 +339,7 @@ export function KanbanOrderDetails({
                       ? `Mesa ${selectedKanbanOrder.mesaId}`
                       : `Pedido #${selectedOrderNumber}`}
             </h3>
+            {customerName && <p className="kd-person"><span>{customerNames.length > 1 ? 'Clientes' : 'Cliente'}:</span> <strong>{customerName}</strong></p>}
             <div className="orders-detail-modal__status-line">
               {selectedKanbanOrder.mesaId > 0 && !selectedKanbanOrder.tableContext && <span>Pedido #{selectedOrderNumber}</span>}
               {(selectedKanbanOrder.origemOperacional === 'smartpos'
@@ -407,15 +415,8 @@ export function KanbanOrderDetails({
               </div>
             </div>
           )}
-          <div className={clsx('kd-items-block', canAdjustItems && 'kd-items-block--editable')}>
-          {canAdjustItems && <button type="button" className="kd-items-edit-toggle" aria-pressed={editingItems}
-            onClick={event => {
-              if (!editingItems) {
-                const list = event.currentTarget.parentElement?.querySelector<HTMLDetailsElement>('details');
-                if (list) list.open = true;
-              }
-              setEditingItemsFor(editingItems ? null : selectedKanbanOrder.id);
-            }}>Ajustar itens</button>}
+          <AdjustableOrderItems key={selectedKanbanOrder.id} canAdjust={canAdjustItems}>
+          {(editingItems) => (
           <details className="kd-items-disclosure" open>
             <summary><CashierDetailActionArt kind="items" /><span>Ver {totalUnits} {totalUnits === 1 ? 'item' : 'itens'}</span><span className="kd-items-chevron" aria-hidden="true">⌄</span></summary>
             {selectedKanbanOrder.tableContext && <TableOrderContext context={selectedKanbanOrder.tableContext} />}
@@ -464,8 +465,8 @@ export function KanbanOrderDetails({
                 );
               })}
             </div>
-          </details>
-          </div>
+          </details>)}
+          </AdjustableOrderItems>
           <div className="kd-account">
             {(selectedKanbanOrder.paymentMethod || Number(selectedKanbanOrder.changeFor || 0) > 0 || Number(selectedKanbanOrder.amountPaid || 0) > 0 || ['approved', 'pending', 'pending_released'].includes(selectedKanbanOrder.onlinePaymentStatus || '')) && (() => {
               const paid = Math.max(0, Number(selectedKanbanOrder.amountPaid || 0));
@@ -553,25 +554,29 @@ export function KanbanOrderDetails({
               )}
             </div>
           )}
-          {selectedKanbanOrder.identificador && !selectedIsQuickSale && !isGeneratedTableLabel && (
+          {customerPhone && (
             <details className="kd-secondary-disclosure">
-              <summary><span>Contato do pedido</span><ChevronDown size={16} aria-hidden="true" /></summary>
+              <summary><span>Ver telefone</span><ChevronDown size={16} aria-hidden="true" /></summary>
               <div className="orders-detail-modal__customer">
-                <div><span>{selectedKanbanOrder.contextoSalao ? 'Atendimento' : 'Cliente'}</span><strong>{selectedKanbanOrder.identificador}</strong></div>
-                {selectedKanbanOrder.telefone && <span className="orders-detail-modal__phone">{selectedKanbanOrder.telefone}</span>}
+                <span className="orders-detail-modal__phone">{customerPhone}</span>
               </div>
             </details>
           )}
           {deliveryAlreadyFinished && (
             <p className="text-sm text-koma-secondary">Entrega concluída.{Number(selectedKanbanOrder.amountDue || 0) > 0 && ' Registre o pagamento pendente no Caixa.'}</p>
           )}
+          {(hasDirectPrint || hasSecondaryActions) && <div className={clsx('kd-order-shortcuts', hasDirectPrint && hasSecondaryActions && 'kd-order-shortcuts--paired')}>
+          {hasDirectPrint && <button type="button" className="kd-action kd-action--print kd-order-quick-print"
+            onClick={reprintCurrentLaunch ? () => actions.reprintProduction() : actions.printFullTable}>
+            <CashierDetailActionArt kind="print" /><span>Reimprimir</span>
+          </button>}
           {hasSecondaryActions && (
             <details className="kd-secondary-disclosure kd-order-options" key={selectedKanbanOrder.id}>
               <summary><Ellipsis size={18} aria-hidden="true" /><span>Mais opções</span><ChevronDown size={16} aria-hidden="true" /></summary>
               <div className="kd-tools">
-                {hasPrinting !== false && <div className="kd-actions-grid" aria-label="Impressão">
-                  <button type="button" onClick={actions.printFullTable} className="kd-action kd-action--print"><CashierDetailActionArt kind="print" /><span>Reimprimir Total</span></button>
-                  {selectedKanbanOrder.mesaId > 0 && <button type="button" onClick={actions.printTableValues} className="kd-action kd-action--bill"><CashierDetailActionArt kind="bill" /><span>Conta Total</span></button>}
+                {hasDirectPrint && selectedKanbanOrder.mesaId > 0 && <div className="kd-actions-grid" aria-label="Impressão da mesa">
+                  {reprintCurrentLaunch && <button type="button" onClick={actions.printFullTable} className="kd-action kd-action--print"><CashierDetailActionArt kind="print" /><span>Reimprimir mesa inteira</span></button>}
+                  <button type="button" onClick={actions.printTableValues} className="kd-action kd-action--bill"><CashierDetailActionArt kind="bill" /><span>Conta Total</span></button>
                 </div>}
                 {hasPrinting === false && selectedKanbanOrder.mesaId > 0 && <DigitalReceiptAction order={{ mesaId: selectedKanbanOrder.mesaId, identificador: selectedKanbanOrder.identificador, itens: selectedKanbanOrder.itens as any, valorPago: selectedKanbanOrder.amountPaid || 0, telefone: selectedKanbanOrder.telefone }} restaurantConfig={restaurantConfig} taxaServicoAtiva={taxaServicoAtiva} serviceTaxRate={serviceTaxRate} onToast={onToast} label="Compartilhar conta" />}
                 {selectedKanbanOrder.mesaId > 0 && (selectedKanbanOrder.contextoSalao || salonActions) && <CashierTableDestinations source={selectedKanbanOrder.mesaId} transfer={transfer} actions={actions} />}
@@ -585,6 +590,7 @@ export function KanbanOrderDetails({
               )}
             </details>
           )}
+          </div>}
         </div>
         {(salonActions || nextAction || legacyDispatch) && <footer className="orders-detail-modal__footer kd-footer">
           {salonActions && <div className="kd-actions-grid" aria-label="Ações da mesa">
@@ -615,6 +621,21 @@ export function KanbanOrderDetails({
   );
 }
 
+
+function AdjustableOrderItems({ canAdjust, children }: { canAdjust: boolean; children: (editing: boolean) => React.ReactNode }) {
+  const [editing, setEditing] = React.useState(false);
+  return <div className={clsx('kd-items-block', canAdjust && 'kd-items-block--editable')}>
+    {canAdjust && <button type="button" className="kd-items-edit-toggle" aria-pressed={editing}
+      onClick={event => {
+        if (!editing) {
+          const list = event.currentTarget.parentElement?.querySelector<HTMLDetailsElement>('details');
+          if (list) list.open = true;
+        }
+        setEditing(!editing);
+      }}>Ajustar itens</button>}
+    {children(editing)}
+  </div>;
+}
 
 /** Focus/return behavior stays separate from the stateless order presentation. */
 function KanbanDetailFrame({ close, children }: { close: () => void; children: React.ReactNode }) {

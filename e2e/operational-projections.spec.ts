@@ -174,10 +174,9 @@ test('detalhes por teclado preservam a rota de impressão da fatia sem usar o n�
   const details = page.locator('.orders-detail-modal');
   await expect(details).toContainText('Prato em preparo');
   await expect(details).not.toContainText('Prato da segunda rodada');
-  await details.getByText('Mais opções', { exact: true }).click();
-  await details.getByRole('button', { name: 'Reimprimir Total', exact: true }).click();
-  await expect.poll(() => state.actions.filter(action => action.path.endsWith('/imprimir-recibo'))).toEqual([
-    { path: '/comandas/check-phase7-24/imprimir-recibo', query: '', method: 'POST', body: null },
+  await details.getByRole('button', { name: 'Reimprimir', exact: true }).click();
+  await expect.poll(() => state.actions.filter(action => action.path.endsWith('/reimprimir'))).toEqual([
+    { path: '/comandas/lancamentos/launch-phase7-1/reimprimir', query: '', method: 'POST', body: null },
   ]);
   await expect(details).toHaveCount(0);
 });
@@ -188,11 +187,10 @@ test('falha de impressão mantém os detalhes abertos e não informa sucesso', a
   await launch.focus();
   await launch.press('Space');
   const details = page.locator('.orders-detail-modal');
-  await details.getByText('Mais opções', { exact: true }).click();
-  await details.getByRole('button', { name: 'Reimprimir Total', exact: true }).click();
+  await details.getByRole('button', { name: 'Reimprimir', exact: true }).click();
   await expect(page.getByText('Erro ao solicitar reimpressão.', { exact: true })).toBeVisible();
   await expect(details).toBeVisible();
-  expect(state.actions.filter(action => action.path.endsWith('/imprimir-recibo'))).toHaveLength(1);
+  expect(state.actions.filter(action => action.path.endsWith('/reimprimir'))).toHaveLength(1);
 });
 
 test('cancelar pelo detalhe do pedido envia somente os IDs dos itens daquela fatia', async ({ page }) => {

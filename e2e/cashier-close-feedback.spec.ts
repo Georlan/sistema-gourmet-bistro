@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 import { API_ORIGIN, openOperationalScenario } from './fixtures/operational';
 
-for (const outcome of ['closed', 'partial', 'error'] as const) {
+for (const outcome of ['closed', 'closed-after-stale-read', 'partial', 'error'] as const) {
   test(`checkout identifica a mesa conforme o resultado confirmado: ${outcome}`, async ({ page }) => {
     let released = false;
     await openOperationalScenario(page, { subtab: 'mesas', statuses: ['entregue', 'entregue'] });
@@ -11,6 +11,13 @@ for (const outcome of ['closed', 'partial', 'error'] as const) {
       await page.route(`${API_ORIGIN}/comandas/detalhes/todos?*`, async route => {
         if (released) await route.fulfill({ json: [] });
         else await route.fallback();
+      });
+    }
+    let focusedReads = 0;
+    if (outcome === 'closed-after-stale-read') {
+      await page.route(`${API_ORIGIN}/comandas/detalhes/todos?mesa_id=7&fechada=false`, async route => {
+        focusedReads += 1;
+        await route.fulfill({ json: [] });
       });
     }
     await page.route(`${API_ORIGIN}/caixa/mesas/7/pagar`, async route => {
@@ -27,9 +34,10 @@ for (const outcome of ['closed', 'partial', 'error'] as const) {
     await page.getByRole('button', { name: 'Dinheiro', exact: true }).click();
     if (outcome === 'partial') await page.getByRole('textbox', { name: /valor/i }).fill('50,00');
     await page.locator('button[type="submit"]').click();
-    const closed = page.getByRole('status').filter({ hasText: 'Mesa 07 fechada.' });
-    if (outcome === 'closed') {
+    const closed = page.locator('.cashier-topbar__identity').getByRole('status').filter({ hasText: 'Mesa 07 fechada.' });
+    if (outcome === 'closed' || outcome === 'closed-after-stale-read') {
       await expect(closed).toBeVisible();
+      if (outcome === 'closed-after-stale-read') expect(focusedReads).toBe(1);
     } else if (outcome === 'partial') {
       await expect(page.getByRole('status').filter({ hasText: 'Recebimento registrado na Mesa 07.' })).toBeVisible();
       await expect(closed).toHaveCount(0);

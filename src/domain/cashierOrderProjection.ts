@@ -42,6 +42,7 @@ export interface CashierTableSlice extends Order {
   temItensEmPreparo?: boolean;
   itensEmPreparoCount?: number;
   comandaIds?: string[];
+  customerNames?: readonly string[];
 }
 
 interface CashierTimeSource extends OperationalTimestampSource {
@@ -104,7 +105,27 @@ export function getCashierHumanOrderNumber(order?: CashierNumberSource | null): 
   return String(order?.comandaId || order?.id || '—').slice(-4).toUpperCase();
 }
 
-export const getCashierTableOrderPresentation = (order: Order & { projectionScope?: string }, salonTables: Table[]) => {
+export function getNamedCashierCustomer(value: string | null | undefined): string {
+  const name = String(value || '').trim();
+  return /^(mesa\s*\d+|balc[aã]o|consumo geral|cliente( sem nome| identificado)?)$/i.test(name) ? '' : name;
+}
+
+export function getCashierTableCustomerContext(orders: readonly Pick<Order, 'identificador' | 'clientePhone'>[]) {
+  const names = new Map<string, string>();
+  const phones = new Set<string>();
+  for (const order of orders) {
+    const name = getNamedCashierCustomer(order.identificador);
+    if (!name) continue;
+    const key = name.toLocaleLowerCase('pt-BR');
+    if (!names.has(key)) names.set(key, name);
+    if (order.clientePhone?.trim()) phones.add(order.clientePhone.trim());
+  }
+  const customerNames = [...names.values()];
+  // A grouped table must not present one customer's phone as contact for several.
+  return { customerNames, clientePhone: names.size === 1 && phones.size === 1 ? [...phones][0] : null };
+}
+
+export const getCashierTableOrderPresentation = (order: Order & { projectionScope?: string; customerNames?: readonly string[] }, salonTables: Table[]) => {
   const mesaId = Number(order.mesaId || 0);
   const configuredName = salonTables.find(table => Number(table.id) === mesaId)?.nome?.trim();
   const activeItemCount = deriveProductionState(getOrderItems(order)).activeItemCount;
@@ -125,11 +146,13 @@ export const getCashierTableOrderPresentation = (order: Order & { projectionScop
 
   const defaultNames = [`mesa ${mesaId}`, `mesa ${String(mesaId).padStart(2, '0')}`];
   const customName = configuredName && !defaultNames.includes(configuredName.toLocaleLowerCase('pt-BR')) ? configuredName : '';
+  const names = order.customerNames ?? getCashierTableCustomerContext([order]).customerNames;
+  const customer = names.length > 1 ? `${names[0]} + ${names.length - 1}` : names[0];
   return {
-    supportingLabel: [customName, order.garcomNome || 'Atendimento'].filter(Boolean).join(' · '),
+    supportingLabel: [customName, customer || order.garcomNome || 'Atendimento'].filter(Boolean).join(' · '),
     shortLabel: mesaId > 0 ? `M${mesaId}` : 'B',
     title: orderLabel,
-    subtitle: `${configuredName || (mesaId > 0 ? `Mesa ${String(mesaId).padStart(2, '0')}` : 'Balcão')} · ${activeItemCount} ${activeItemCount === 1 ? 'item' : 'itens'} · ${order.garcomNome || 'Atendimento'}`,
+    subtitle: `${configuredName || (mesaId > 0 ? `Mesa ${String(mesaId).padStart(2, '0')}` : 'Balcão')} · ${activeItemCount} ${activeItemCount === 1 ? 'item' : 'itens'} · ${customer || order.garcomNome || 'Atendimento'}`,
   };
 };
 
@@ -246,7 +269,8 @@ function projectTableProduction(orders: Order[], salonTables: Table[], now: numb
           mesaId: comanda.mesaId,
           mesaOrigemId: comanda.mesaOrigemId,
           mesaTransferidaDe: comanda.mesaTransferidaDe,
-          identificador: (comanda as any).identificador ?? null,
+          identificador: comanda.identificador ?? null,
+          clientePhone: comanda.clientePhone,
           garcomId: comanda.garcomId,
           garcomNome: comanda.garcomNome,
           tipo: comanda.tipo,
@@ -357,6 +381,7 @@ function projectTableClosing(orders: Order[], salonTables: Table[], now: number)
       mesaOrigemId: firstComanda.mesaOrigemId,
       mesaTransferidaDe: firstComanda.mesaTransferidaDe,
       identificador: firstComanda.identificador ?? null,
+      ...getCashierTableCustomerContext(entries.map(entry => entry.comanda)),
       garcomId: firstComanda.garcomId,
       garcomNome: firstComanda.garcomNome,
       tipo: firstComanda.tipo,

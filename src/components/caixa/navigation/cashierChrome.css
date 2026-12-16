@@ -623,6 +623,19 @@
   overflow-wrap: anywhere;
 }
 
+
+/* The table close confirmation belongs to the sales identity, not the incoming-order queue. */
+.cashier-table-feedback { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 22rem; pointer-events: none; }
+.cashier-table-feedback .cashier-operation-feedback__message { padding: .35rem .65rem; text-align: start; }
+@media (max-width: 1023px) {
+  .cashier-table-feedback {
+    position: fixed; inset-block-start: calc(env(safe-area-inset-top, 0px) + 3.25rem);
+    inset-inline-start: .75rem; z-index: 80; inline-size: max-content;
+    max-inline-size: min(22rem, calc(100vw - 1.5rem));
+  }
+  .cashier-table-feedback .cashier-operation-feedback__message { box-shadow: 0 4px 16px #00170c55; }
+}
+
 .cashier-feedback-inline { max-width: 20rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--koma-text-secondary); font-size: .75rem; font-weight: 500; pointer-events: none; }
 @media(max-width:640px) { .cashier-feedback-inline { max-width: 7rem; } }
 /* Restaurant identity remains available on short POS screens as well. */
