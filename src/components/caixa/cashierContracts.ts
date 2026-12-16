@@ -6,6 +6,7 @@ export interface CaixaPanelProps {
   initialDigitalSnapshot?: import('../app/data/useCashierBootstrap').DigitalBootstrap;
   orders: Order[];
   onRefreshOrders: () => Promise<readonly Order[] | void>;
+  onRefreshTables?: () => Promise<void>;
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   activeWaiterNome: string;

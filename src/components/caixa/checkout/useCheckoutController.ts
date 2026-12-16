@@ -24,6 +24,7 @@ type Props = Pick<
   | 'apiBaseUrl'
   | 'authHeaders'
   | 'onRefreshOrders'
+  | 'onRefreshTables'
   | 'onRemovePendingPaymentOptimistic'
   | 'onRefreshPagamentosPendentes'
 > & {
@@ -92,6 +93,7 @@ export function useCheckoutController({
   apiBaseUrl,
   authHeaders,
   onRefreshOrders,
+  onRefreshTables,
   onRemovePendingPaymentOptimistic,
   onRefreshPagamentosPendentes,
   showToast,
@@ -711,6 +713,7 @@ export function useCheckoutController({
         let tableCheckoutClosed = Array.isArray(openOrders) && !openOrders.some(
           (order) => Number(order.mesaId) === tableId,
         );
+        let closedFromTableRead = false;
         if (!tableCheckoutClosed && toCents(tablePaymentValue) >= toCents(balanceBeforePayment)) {
           // The full read is coalesced on websocket bursts; confirm locally with one bounded read of this table.
           try {
@@ -721,7 +724,8 @@ export function useCheckoutController({
             );
             if (proof.ok) {
               const rows: unknown = await proof.json();
-              tableCheckoutClosed = Array.isArray(rows) && rows.length === 0;
+              closedFromTableRead = Array.isArray(rows) && rows.length === 0;
+              tableCheckoutClosed = closedFromTableRead;
             }
           } catch {
             // The payment is confirmed; a failed verification is not proof of table closure.
@@ -733,6 +737,10 @@ export function useCheckoutController({
           'success',
           'table',
         );
+        if (tableCheckoutClosed) {
+          // Salão also reads table occupancy; update it when there is no realtime event.
+          await Promise.allSettled([onRefreshTables?.(), closedFromTableRead ? onRefreshOrders() : undefined]);
+        }
       }
     } catch (err: any) {
       setErrorMsg(err.message || 'Erro de conexão ao servidor.');
