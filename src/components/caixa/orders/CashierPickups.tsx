@@ -282,7 +282,7 @@ export function CashierPickups({
         >
           {waitingPrepWindow
             ? (capability.disabledReason || 'Aguarde o horário de preparo')
-            : pending ? 'Atualizando…' : 'Marcar pronto para retirada'}
+            : capability.label}
         </button>
       )}
 
@@ -295,7 +295,7 @@ export function CashierPickups({
         >
           {pending
             ? order.pago ? 'Concluindo…' : 'Abrindo recebimento…'
-            : order.pago ? 'Confirmar retirada' : 'Receber e concluir retirada'}
+            : capability.label}
         </button>
       )}
     </FulfillmentTicket>;

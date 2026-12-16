@@ -83,12 +83,12 @@ test('delivery pronto avança à última coluna, despacha e permanece até fecha
   await closing.getByRole('button', { name: 'Despachar pedido', exact: true }).click();
   await expect(closing.locator('.orders-card--closing')).toHaveCount(1);
   await expect(closing).toContainText('Em rota');
-  await expect(closing.getByRole('button', { name: 'Fechar e pagar', exact: true })).toBeVisible();
+  await expect(closing.getByRole('button', { name: 'Receber e marcar entregue', exact: true })).toBeVisible();
   await expect(closing.getByRole('combobox')).toHaveCount(0);
   await expect(closing.getByRole('button', { name: 'Trocar entregador', exact: true })).toHaveCount(0);
   await expect(closing.getByRole('button', { name: 'Despachar pedido', exact: true })).toHaveCount(0);
   await expect(closing.getByText('R$ 47,00', { exact: true })).toBeVisible();
-  await closing.getByRole('button', { name: 'Fechar e pagar', exact: true }).click();
+  await closing.getByRole('button', { name: 'Receber e marcar entregue', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Receber pagamento' })).toBeVisible();
   await page.getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await page.getByRole('button', { name: /Receber saldo total/i }).click();

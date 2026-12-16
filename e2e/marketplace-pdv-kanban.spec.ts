@@ -520,7 +520,7 @@ with SessionLocal(restaurante_id=1) as db:
     expect(pickupCloseRes.status(), await pickupCloseRes.text()).toBe(200);
     await expect(pickupLane.locator('.orders-card', { hasText: 'Ana Retirada iFood' })).toHaveCount(0, { timeout: 10_000 });
 
-    // 3b. Delivery Keeta (merchant, collect_on_delivery): Marcar como pronto -> select motoboy -> Despachar -> Fechar e pagar
+    // 3b. Delivery Keeta (merchant, collect_on_delivery): Marcar como pronto -> select motoboy -> Despachar -> Receber e marcar entregue
     const deliveryTab = page.getByRole('tab', { name: /^Entregas/ });
     if (await deliveryTab.isVisible()) {
       await deliveryTab.click();
@@ -532,7 +532,7 @@ with SessionLocal(restaurante_id=1) as db:
     await keetaClosingCard.getByRole('combobox').selectOption(String(seed.motoboy_id));
     await keetaClosingCard.getByRole('button', { name: 'Despachar pedido', exact: true }).click();
     await expect(keetaClosingCard).toContainText('Em rota');
-    await keetaClosingCard.getByRole('button', { name: 'Fechar e pagar', exact: true }).click();
+    await keetaClosingCard.getByRole('button', { name: 'Receber e marcar entregue', exact: true }).click();
     const payDialog = page.getByRole('dialog', { name: 'Receber pagamento' });
     await expect(payDialog).toBeVisible();
     await payDialog.getByRole('button', { name: 'Dinheiro', exact: true }).click();
@@ -544,7 +544,7 @@ with SessionLocal(restaurante_id=1) as db:
     expect(keetaPayRes.status(), await keetaPayRes.text()).toBe(201);
     await expect(deliveryLane.locator('.orders-card', { hasText: 'Bruno Entrega Keeta' })).toHaveCount(0, { timeout: 10_000 });
 
-    // 3c. Delivery iFood Loja B (marketplace, prepaid): Marcar como pronto -> Entregar ao parceiro -> Finalizar
+    // 3c. Delivery iFood Loja B (marketplace, prepaid): Marcar como pronto -> Entregar ao parceiro -> Marcar entregue
     const ifoodBCard = deliveryLane.locator('.orders-card', { hasText: 'Carla Loja B iFood' });
     await ifoodBCard.click();
     const breakdown = page.getByRole('region', { name: 'Composição do total' });
@@ -558,7 +558,7 @@ with SessionLocal(restaurante_id=1) as db:
     await expect(ifoodBClosing).toBeVisible();
     await ifoodBClosing.getByRole('button', { name: 'Entregar ao parceiro', exact: true }).click();
     await expect(ifoodBClosing).toContainText('Em rota');
-    const ifoodBFinishBtn = ifoodBClosing.getByRole('button', { name: /Finalizar|Entregar|Concluir|Fechar/i });
+    const ifoodBFinishBtn = ifoodBClosing.getByRole('button', { name: 'Marcar entregue', exact: true });
     const ifoodBClosePromise = page.waitForResponse(
       res => res.url().includes(`/comandas/${seed.ifood_b_check_id}/`),
     );

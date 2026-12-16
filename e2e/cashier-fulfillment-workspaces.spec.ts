@@ -494,9 +494,9 @@ test('Retiradas e Entregas permitem completar o trabalho normal sem voltar ao Ka
   await expect.poll(state.getAcceptCalls).toBe(1);
   await expect(pickups).toContainText('Aceito · aguardando preparo');
 
-  await pickups.getByRole('button', { name: 'Marcar pronto para retirada' }).click();
+  await pickups.getByRole('button', { name: 'Pronto para retirada' }).click();
   await expect(pickups).toContainText('Pronto para retirada');
-  const pickupCheckout = pickups.getByRole('button', { name: 'Receber e concluir retirada' });
+  const pickupCheckout = pickups.getByRole('button', { name: 'Receber e finalizar' });
   await expect(pickupCheckout).toBeVisible();
   await pickupCheckout.click();
   await expect(page.getByRole('button', { name: 'Dinheiro', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -638,9 +638,9 @@ test('delivery alterado para retirada sai de Entregas e aparece em Retiradas sem
   await expect(pickups).toContainText('Bruno Delivery');
   await expect(pickups).toContainText('Em preparo');
 
-  await pickups.getByRole('button', { name: 'Marcar pronto para retirada' }).click();
+  await pickups.getByRole('button', { name: 'Pronto para retirada' }).click();
   await expect(pickups).toContainText('Pronto para retirada');
-  await pickups.getByRole('button', { name: 'Receber e concluir retirada' }).click();
+  await pickups.getByRole('button', { name: 'Receber e finalizar' }).click();
   await expect(page.getByRole('dialog', { name: 'Receber pagamento' })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
@@ -1077,7 +1077,7 @@ test('Pedidos e Retiradas convergem em tempo real para um pedido de retirada nor
   await ordersCard.getByRole('button', { name: /Pronto para retirada/i }).click();
   await expect(pickups).toContainText('Pronto para retirada');
 
-  await pickups.getByRole('button', { name: 'Confirmar retirada' }).click();
+  await pickups.getByRole('button', { name: 'Finalizar pedido' }).click();
   await expect(pickups.getByText('Nenhuma retirada pronta aguardando cliente.')).toBeVisible();
   await expect(ordersCard).toHaveCount(0);
 });
