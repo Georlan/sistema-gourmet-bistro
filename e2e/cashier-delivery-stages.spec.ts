@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
-test('delivery pronto avança à última coluna, despacha e permanece até fechar e pagar', async ({ page }) => {
+test('delivery pronto despacha, registra o pagamento e só conclui no clique explícito', async ({ page }) => {
   await mockCashierBackend(page);
   await seedCashierSession(page);
   let currentStatus = 'pendente';
@@ -83,18 +83,70 @@ test('delivery pronto avança à última coluna, despacha e permanece até fecha
   await closing.getByRole('button', { name: 'Despachar pedido', exact: true }).click();
   await expect(closing.locator('.orders-card--closing')).toHaveCount(1);
   await expect(closing).toContainText('Em rota');
-  await expect(closing.getByRole('button', { name: 'Receber e marcar entregue', exact: true })).toBeVisible();
+  await expect(closing.getByRole('button', { name: 'Receber pagamento', exact: true })).toBeVisible();
   await expect(closing.getByRole('combobox')).toHaveCount(0);
   await expect(closing.getByRole('button', { name: 'Trocar entregador', exact: true })).toHaveCount(0);
   await expect(closing.getByRole('button', { name: 'Despachar pedido', exact: true })).toHaveCount(0);
   await expect(closing.getByText('R$ 47,00', { exact: true })).toBeVisible();
-  await closing.getByRole('button', { name: 'Receber e marcar entregue', exact: true }).click();
+  await closing.getByRole('button', { name: 'Receber pagamento', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Receber pagamento' })).toBeVisible();
   await page.getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await page.getByRole('button', { name: /Receber saldo total/i }).click();
-  await expect(closing.locator('.orders-card--closing')).toHaveCount(0);
+  await expect(closing.getByRole('button', { name: 'Marcar entregue', exact: true })).toBeVisible();
   expect(paid).toBe(true);
+  expect(transitions).toEqual(['aceito', 'pronto', 'transito']);
+  await closing.getByRole('button', { name: 'Marcar entregue', exact: true }).click();
+  await expect(closing.locator('.orders-card--closing')).toHaveCount(0);
   expect(transitions).toEqual(['aceito', 'pronto', 'transito', 'finalizado']);
+});
+
+
+test('retirada paga continua pronta até confirmar a retirada', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  let paid = false;
+  let closed = false;
+  let closeRequests = 0;
+  const order = () => ({
+    id: 'pickup-separate', restaurante_id: 99001, numero_pedido: 88,
+    tipo: 'Retirada', identificador: 'Retirada separada', fechada: closed,
+    valor_pago: paid ? 40 : 0, delivery_status: closed ? 'finalizado' : 'pronto',
+    delivery_forma_pagamento: 'dinheiro', criado_em: new Date().toISOString(),
+    lancamentos: [{ id: 'pickup-launch', origem: 'cardapio' }],
+    itens: [{ id: 'pickup-item', produto_id: '101', produto: { nome: 'Quentinha' },
+      preco_unit: 40, pago: paid, status: 'pronto', lancamento_id: 'pickup-launch' }],
+  });
+  for (const route of ['delivery/ativos', 'detalhes/todos?*']) {
+    await page.route('**/comandas/' + route, call => call.fulfill({ json: closed ? [] : [order()] }));
+  }
+  await page.route('**/caixa/comandas/pickup-separate/pagar', async call => {
+    expect(call.request().postDataJSON().valor).toBe(40);
+    paid = true;
+    await call.fulfill({ status: 201, json: { status: 'aprovado', valor: 40 } });
+  });
+  await page.route('**/comandas/pickup-separate/fechar', async call => {
+    expect(paid).toBe(true);
+    ++closeRequests;
+    closed = true;
+    await call.fulfill({ json: order() });
+  });
+
+  await page.goto('/?view=caixa');
+  await expect(page.locator('.orders-board')).toBeVisible();
+  const pickups = page.locator('.orders-column--digital');
+  const pickupTab = page.getByRole('tab', { name: /^Retiradas/ });
+  if (await pickupTab.isVisible()) await pickupTab.click();
+  await pickups.getByRole('button', { name: 'Receber pagamento', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Receber pagamento' });
+  await dialog.getByRole('button', { name: 'Dinheiro', exact: true }).click();
+  await dialog.getByRole('button', { name: /Receber saldo total/i }).click();
+  const confirm = pickups.getByRole('button', { name: 'Confirmar retirada', exact: true });
+  await expect(confirm).toBeVisible();
+  expect(closeRequests).toBe(0);
+  expect(order().delivery_status).toBe('pronto');
+  await confirm.click();
+  await expect(pickups).not.toContainText('Retirada separada');
+  expect(closeRequests).toBe(1);
 });
 
 
@@ -175,6 +227,6 @@ test('Retiradas preserva o foco e permite avançar pelo detalhe uma única vez',
   await expect(advance).toBeInViewport({ ratio: 0.99 });
   await advance.click();
   await expect(detail).toHaveCount(0);
-  await expect(page.locator('.orders-card--closing').getByRole('button', { name: 'Receber e finalizar' })).toBeEnabled();
+  await expect(page.locator('.orders-card--closing').getByRole('button', { name: 'Receber pagamento' })).toBeEnabled();
   expect(transitions).toEqual(['pronto']);
 });

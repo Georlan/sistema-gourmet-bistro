@@ -496,7 +496,7 @@ test('Retiradas e Entregas permitem completar o trabalho normal sem voltar ao Ka
 
   await pickups.getByRole('button', { name: 'Pronto para retirada' }).click();
   await expect(pickups).toContainText('Pronto para retirada');
-  const pickupCheckout = pickups.getByRole('button', { name: 'Receber e finalizar' });
+  const pickupCheckout = pickups.getByRole('button', { name: 'Receber pagamento' });
   await expect(pickupCheckout).toBeVisible();
   await pickupCheckout.click();
   await expect(page.getByRole('button', { name: 'Dinheiro', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -544,7 +544,7 @@ test('Retiradas e Entregas permitem completar o trabalho normal sem voltar ao Ka
   await expect(deliveries).toContainText('Em rota');
   state.setFailActiveReads(false);
 
-  const deliveryCheckout = deliveries.getByRole('button', { name: 'Receber e marcar entregue' });
+  const deliveryCheckout = deliveries.getByRole('button', { name: 'Receber pagamento' });
   await expect(deliveryCheckout).toBeVisible();
   await deliveryCheckout.click();
   await expect(page.getByRole('dialog', { name: 'Receber pagamento' })).toBeVisible();
@@ -640,7 +640,7 @@ test('delivery alterado para retirada sai de Entregas e aparece em Retiradas sem
 
   await pickups.getByRole('button', { name: 'Pronto para retirada' }).click();
   await expect(pickups).toContainText('Pronto para retirada');
-  await pickups.getByRole('button', { name: 'Receber e finalizar' }).click();
+  await pickups.getByRole('button', { name: 'Receber pagamento' }).click();
   await expect(page.getByRole('dialog', { name: 'Receber pagamento' })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
@@ -1077,7 +1077,7 @@ test('Pedidos e Retiradas convergem em tempo real para um pedido de retirada nor
   await ordersCard.getByRole('button', { name: /Pronto para retirada/i }).click();
   await expect(pickups).toContainText('Pronto para retirada');
 
-  await pickups.getByRole('button', { name: 'Finalizar pedido' }).click();
+  await pickups.getByRole('button', { name: 'Confirmar retirada' }).click();
   await expect(pickups.getByText('Nenhuma retirada pronta aguardando cliente.')).toBeVisible();
   await expect(ordersCard).toHaveCount(0);
 });

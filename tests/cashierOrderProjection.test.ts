@@ -280,15 +280,15 @@ test('getDigitalOrderActionCapability define capacidade canônica por status e m
   assert.equal(readyDeliveryWithCourier.isAllowed, true);
   assert.equal(readyDeliveryWithCourier.label, 'Despachar pedido');
 
-  // 5. Pronto: retirada tem ação finalize ("Finalizar pedido" se pago, "Receber e finalizar" se a receber)
+  // 5. Pronto: retirada tem ação finalize ("Confirmar retirada" se pago, "Receber pagamento" se a receber)
   const readyPickupPaid = getDigitalOrderActionCapability({ id: 'p-5', status: 'pronto', modalidade: 'retirada', pago: true });
   assert.equal(readyPickupPaid.action, 'finalize');
-  assert.equal(readyPickupPaid.label, 'Finalizar pedido');
+  assert.equal(readyPickupPaid.label, 'Confirmar retirada');
   assert.equal(readyPickupPaid.isAllowed, true);
 
   const readyPickupUnpaid = getDigitalOrderActionCapability({ id: 'p-6', status: 'pronto', modalidade: 'retirada', pago: false });
   assert.equal(readyPickupUnpaid.action, 'finalize');
-  assert.equal(readyPickupUnpaid.label, 'Receber e finalizar');
+  assert.equal(readyPickupUnpaid.label, 'Receber pagamento');
   assert.equal(readyPickupUnpaid.isAllowed, true);
 
   // 6. Mutação pendente bloqueia ação e exibe label progressivo

@@ -214,7 +214,7 @@ test('pedido do cardápio é aceito uma vez e surge no kanban com contexto útil
   await expect(closingColumn).toBeVisible();
   await expect(closingColumn).toContainText('Ana Teste');
   await expect(closingColumn).toContainText(/PRONTO PARA RETIRADA/i);
-  const checkoutButton = closingColumn.getByRole('button', { name: /Receber e finalizar/i });
+  const checkoutButton = closingColumn.getByRole('button', { name: /Receber pagamento/i });
   await expect(checkoutButton).toBeVisible();
 
   // Ao abrir o checkout, o item não fica travado em 'em preparo' e permite baixa
