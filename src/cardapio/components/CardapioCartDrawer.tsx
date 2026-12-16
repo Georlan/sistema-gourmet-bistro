@@ -203,7 +203,6 @@ export default function CardapioCartDrawer({
   const hasPromotion = cart.some(item => Boolean(item.promotionId));
   const couponsEnabled = !hasPromotion && brandConfig?.benefits?.coupons === true;
   const cashbackEnabled = !hasPromotion && brandConfig?.benefits?.cashback === true;
-  const showDiscounts = couponsEnabled || cashbackEnabled;
   const initialGuestContact = useMemo(() => {
     if (user) return null;
     try {
@@ -472,6 +471,7 @@ export default function CardapioCartDrawer({
 
   // Cashback deduction calculation
   const userCashbackBalance = cashbackEnabled ? Number(user?.cashback ?? user?.saldo_cashback ?? 0) : 0;
+  const showDiscounts = couponsEnabled || userCashbackBalance > 0;
   const cashbackDiscount = useMemo(() => {
     if (!useCashback || userCashbackBalance <= 0) return 0;
     // Cap at subtotal - coupon discount
@@ -635,7 +635,7 @@ export default function CardapioCartDrawer({
   }, [showDiscounts]);
 
   const currentStepIndex = visibleSteps.findIndex((s) => s.sectionId === activeSection);
-  const hasDiscountToReview = Boolean(couponCode.trim()) || userCashbackBalance > 0;
+  const hasDiscountToReview = (couponsEnabled && Boolean(couponCode.trim())) || userCashbackBalance > 0;
   const nextStep = currentStepIndex >= 0
     ? visibleSteps.slice(currentStepIndex + 1).find(step => step.id !== "discounts" || hasDiscountToReview)
     : null;
@@ -721,14 +721,22 @@ export default function CardapioCartDrawer({
     });
   };
 
+  useEffect(() => {
+    if (!showDiscounts && activeSection === "cart-discounts") {
+      setActiveSection("cart-payment-methods");
+    }
+  }, [activeSection, showDiscounts]);
+
   const handledCheckoutReview = useRef<CheckoutBenefitReview | undefined>(undefined);
   useEffect(() => {
     if (!isOpen || !checkoutBenefitReview || handledCheckoutReview.current === checkoutBenefitReview) return;
     handledCheckoutReview.current = checkoutBenefitReview;
     if (checkoutBenefitReview.items) jumpToSection("cart-items");
-    else if (checkoutBenefitReview.coupon || checkoutBenefitReview.cashback) jumpToSection("cart-discounts");
-    else if (checkoutBenefitReview.delivery) jumpToSection("cart-receive-methods");
-  }, [checkoutBenefitReview, isOpen]);
+    else if ((checkoutBenefitReview.coupon || checkoutBenefitReview.cashback) && showDiscounts) {
+      jumpToSection("cart-discounts");
+    } else if (checkoutBenefitReview.delivery) jumpToSection("cart-receive-methods");
+    else if (checkoutBenefitReview.coupon || checkoutBenefitReview.cashback) jumpToSection("cart-payment-methods");
+  }, [checkoutBenefitReview, isOpen, showDiscounts]);
 
   const validateSection = (sectionId: string) => {
     if (sectionId === "cart-items" && cart.length === 0) {

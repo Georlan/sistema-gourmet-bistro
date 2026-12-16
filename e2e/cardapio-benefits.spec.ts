@@ -35,7 +35,12 @@ const publicMenuPayload = {
   ],
 };
 
-async function mockCardapio(page: Page, benefits: any | (() => any), enabled = true) {
+type BenefitFlags = { coupons: boolean; loyalty: boolean; cashback: boolean };
+
+async function mockCardapio(page: Page, benefits: any | (() => any), enabled: boolean | BenefitFlags = true) {
+  const benefitFlags = typeof enabled === 'boolean'
+    ? { coupons: enabled, loyalty: enabled, cashback: enabled }
+    : enabled;
   await page.route(`${API_ORIGIN}/**`, async (route) => {
     const { pathname } = new URL(route.request().url());
 
@@ -45,7 +50,7 @@ async function mockCardapio(page: Page, benefits: any | (() => any), enabled = t
         contentType: 'application/json',
         body: JSON.stringify({ ...publicMenuPayload, restaurante: {
           ...publicMenuPayload.restaurante, aceitando_pedidos: true,
-          beneficios: { coupons: enabled, loyalty: enabled, cashback: enabled },
+          beneficios: benefitFlags,
         } }),
       });
       return;
@@ -178,6 +183,34 @@ test('sem benefícios habilitados não mostra acesso nem cupom na sacola', async
   await expect(page.getByLabel('Código do cupom')).toHaveCount(0);
   expect(benefitRequests).toBe(0);
 });
+
+for (const balance of [0, 6]) {
+  test(`sem cupom ativo, só mostra a etapa de benefícios com saldo de cashback (${balance})`, async ({ page }) => {
+    await mockCardapio(page, { cupons: [], programa: null }, { coupons: false, loyalty: true, cashback: true });
+    await page.addInitScript((cashback) => {
+      sessionStorage.setItem('koma_customer_session:2', JSON.stringify({
+        token: 'synthetic-cashback-session',
+        profile: { id: 'customer-2', name: 'Cliente Sintético', phone: '85999999999', address: '', points: 0, cashback, phoneVerified: true },
+      }));
+    }, balance);
+    await page.goto(`/cardapio?restaurante_id=2&vitrine=${variant}`);
+    await page.locator('#btn-fast-add-101').click();
+    if (!(await page.locator('#cart-drawer-container').isVisible())) {
+      await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
+    }
+    const cart = page.locator('#cart-drawer-container');
+    await expect(cart).toBeVisible();
+    await expect(cart.getByLabel('Código do cupom')).toHaveCount(0);
+    if (balance > 0) {
+      await cart.getByRole('button', { name: 'Descontos', exact: true }).click();
+      await expect(cart.getByText('Saldo de Cashback')).toBeVisible();
+      await expect(cart.locator('#cart-payment-methods h3')).toContainText('4.');
+    } else {
+      await expect(cart.locator('#cart-discounts')).toHaveCount(0);
+      await expect(cart.locator('#cart-payment-methods h3')).toContainText('3.');
+    }
+  });
+}
 
 const couponChoices = {
   cupons: [

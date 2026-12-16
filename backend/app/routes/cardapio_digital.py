@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, ConfigDict, StrictInt
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, Response, UploadFile, status
 from starlette.concurrency import run_in_threadpool
-from sqlalchemy import text
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session, load_only, raiseload, lazyload
 
 from ..promotions import (
@@ -47,6 +47,7 @@ from ..models import (
     Cardapio,
     Categoria,
     ConfiguracaoRestaurante,
+    Cupom,
     Produto,
     Restaurante,
     Usuario,
@@ -339,7 +340,18 @@ def _public_benefit_capabilities(db: Session, restaurante_id: int, stored_plan: 
         db, restaurante_id, stored_plan=stored_plan,
         entitlements=(ENTITLEMENT_COUPONS, ENTITLEMENT_LOYALTY),
     )
-    coupons = capabilities[ENTITLEMENT_COUPONS]
+    coupons = False
+    if capabilities[ENTITLEMENT_COUPONS]:
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+        # A private coupon can be entered by its recipient, but its code and
+        # recipient are never part of this public snapshot.
+        usable_coupon = db.query(Cupom.id).filter(
+            Cupom.restaurante_id == restaurante_id,
+            Cupom.ativo.is_(True),
+            or_(Cupom.valido_ate.is_(None), Cupom.valido_ate >= now_utc),
+            or_(Cupom.limite_usos.is_(None), Cupom.usos_atuais < Cupom.limite_usos),
+        ).exists()
+        coupons = bool(db.query(usable_coupon).scalar())
     loyalty = capabilities[ENTITLEMENT_LOYALTY]
     # Pausar ou trocar a modalidade de acúmulo preserva saldos já conquistados.
     return {"coupons": coupons, "loyalty": loyalty, "cashback": loyalty}
