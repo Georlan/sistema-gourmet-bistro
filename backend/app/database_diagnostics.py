@@ -7,6 +7,8 @@ import logging
 import sys
 import threading
 from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
 from time import monotonic
 
 from sqlalchemy import event
@@ -17,10 +19,31 @@ logger = logging.getLogger(__name__)
 _KEY = "koma_checkout_diagnostic"
 _TELEMETRY_ATTR = "_koma_pool_telemetry"
 _DEFAULT_WINDOW_SIZE = 256
+_MAX_OPERATION_STATS = 64
+
+current_db_operation_label: ContextVar[str | None] = ContextVar(
+    "current_db_operation_label", default=None
+)
+
+
+@contextmanager
+def db_operation_scope(label: str | None):
+    """Tag DB checkouts in the current context with a PII-free route or worker label."""
+    if not label:
+        yield
+        return
+    token = current_db_operation_label.set(str(label)[:120])
+    try:
+        yield
+    finally:
+        current_db_operation_label.reset(token)
 
 
 def _resolve_checkout_origin(max_depth: int = 30) -> str:
-    """Resolve app-relative caller ``file:func`` walking CPython frames without linecache I/O."""
+    """Resolve PII-free operation label or app-relative caller ``file:func``."""
+    label = current_db_operation_label.get()
+    if label:
+        return label
     getframe = getattr(sys, "_getframe", None)
     if not callable(getframe):
         return "unknown"
@@ -80,8 +103,27 @@ class PoolTelemetry:
         self.wait_timeouts_total = 0
         self.slow_waits_total = 0
         self.slow_holds_total = 0
+        self._op_stats: dict[str, dict[str, float | int]] = {}
 
-    def record_wait(self, wait_ms: float, *, slow: bool = False, timed_out: bool = False) -> None:
+    def _op_bucket(self, origin: str | None) -> dict[str, float | int] | None:
+        key = str(origin or "unknown")[:120]
+        bucket = self._op_stats.get(key)
+        if bucket is None:
+            if len(self._op_stats) >= _MAX_OPERATION_STATS:
+                oldest = next(iter(self._op_stats))
+                self._op_stats.pop(oldest, None)
+            bucket = {"checkouts": 0, "max_hold_ms": 0.0, "total_hold_ms": 0.0, "slow_holds": 0, "timeouts": 0}
+            self._op_stats[key] = bucket
+        return bucket
+
+    def record_wait(
+        self,
+        wait_ms: float,
+        *,
+        slow: bool = False,
+        timed_out: bool = False,
+        origin: str | None = None,
+    ) -> None:
         clamped = max(0.0, float(wait_ms))
         now_mono = monotonic()
         with self._lock:
@@ -89,17 +131,36 @@ class PoolTelemetry:
             if timed_out:
                 self.wait_timeouts_total += 1
                 self._timeout_timestamps.append(now_mono)
+                if origin:
+                    bucket = self._op_bucket(origin)
+                    if bucket is not None:
+                        bucket["timeouts"] = int(bucket["timeouts"]) + 1
             else:
                 self.checkouts_total += 1
             if slow:
                 self.slow_waits_total += 1
 
-    def record_hold(self, hold_ms: float, *, slow: bool = False) -> None:
+    def record_hold(
+        self,
+        hold_ms: float,
+        *,
+        slow: bool = False,
+        origin: str | None = None,
+    ) -> None:
         clamped = max(0.0, float(hold_ms))
         with self._lock:
             self._hold_ms.append(clamped)
             if slow:
                 self.slow_holds_total += 1
+            if origin:
+                bucket = self._op_bucket(origin)
+                if bucket is not None:
+                    bucket["checkouts"] = int(bucket["checkouts"]) + 1
+                    bucket["total_hold_ms"] = round(float(bucket["total_hold_ms"]) + clamped, 2)
+                    if clamped > float(bucket["max_hold_ms"]):
+                        bucket["max_hold_ms"] = round(clamped, 2)
+                    if slow:
+                        bucket["slow_holds"] = int(bucket["slow_holds"]) + 1
 
     def snapshot(self) -> dict[str, object]:
         now_mono = monotonic()
@@ -117,6 +178,21 @@ class PoolTelemetry:
             )
             slow_waits_total = self.slow_waits_total
             slow_holds_total = self.slow_holds_total
+            top_operations = [
+                {
+                    "operation": op,
+                    "checkouts": stats["checkouts"],
+                    "avg_hold_ms": round(float(stats["total_hold_ms"]) / max(1, int(stats["checkouts"])), 2),
+                    "max_hold_ms": stats["max_hold_ms"],
+                    "slow_holds": stats["slow_holds"],
+                    "timeouts": stats["timeouts"],
+                }
+                for op, stats in sorted(
+                    self._op_stats.items(),
+                    key=lambda item: (int(item[1]["timeouts"]), float(item[1]["max_hold_ms"]), int(item[1]["checkouts"])),
+                    reverse=True,
+                )[:10]
+            ]
         return {
             "pool_type": type(self._pool).__name__,
             "pool_size": self._pool.size(),
@@ -130,6 +206,7 @@ class PoolTelemetry:
             "slow_holds_total": slow_holds_total,
             "wait_ms": wait_summary,
             "hold_ms": hold_summary,
+            "top_operations": top_operations,
         }
 
 
@@ -173,19 +250,20 @@ def install_pool_diagnostics(
 
     def _instrumented_do_get():
         wait_started = monotonic()
+        origin = _resolve_checkout_origin()
         try:
             conn = original_do_get()
         except SQLAlchemyTimeoutError:
             wait_duration = max(0.0, monotonic() - wait_started)
             wait_ms = round(wait_duration * 1000, 2)
-            telemetry.record_wait(wait_ms, slow=True, timed_out=True)
+            telemetry.record_wait(wait_ms, slow=True, timed_out=True, origin=origin)
             logger.warning(
                 json.dumps(
                     {
                         "event": "sql_pool_timeout",
                         "wait_ms": wait_ms,
                         "restaurante_id": tenant_id(),
-                        "origin": _resolve_checkout_origin(),
+                        "origin": origin,
                         "pool_size": pool.size(),
                         "checked_out": pool.checkedout(),
                         "overflow": max(0, pool.overflow()),
@@ -197,7 +275,7 @@ def install_pool_diagnostics(
         wait_duration = max(0.0, monotonic() - wait_started)
         wait_ms = round(wait_duration * 1000, 2)
         is_slow_wait = wait_duration >= slow_wait_seconds
-        telemetry.record_wait(wait_ms, slow=is_slow_wait, timed_out=False)
+        telemetry.record_wait(wait_ms, slow=is_slow_wait, timed_out=False, origin=origin)
         if is_slow_wait:
             logger.warning(
                 json.dumps(
@@ -205,7 +283,7 @@ def install_pool_diagnostics(
                         "event": "sql_pool_wait_slow",
                         "wait_ms": wait_ms,
                         "restaurante_id": tenant_id(),
-                        "origin": _resolve_checkout_origin(),
+                        "origin": origin,
                         "pool_size": pool.size(),
                         "checked_out": pool.checkedout(),
                         "overflow": max(0, pool.overflow()),
@@ -230,7 +308,7 @@ def install_pool_diagnostics(
         duration = max(0.0, monotonic() - started)
         duration_ms = round(duration * 1000, 2)
         is_slow_hold = duration >= slow_seconds
-        telemetry.record_hold(duration_ms, slow=is_slow_hold)
+        telemetry.record_hold(duration_ms, slow=is_slow_hold, origin=origin)
         if is_slow_hold:
             logger.warning(
                 json.dumps(

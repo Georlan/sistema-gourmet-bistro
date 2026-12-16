@@ -692,6 +692,13 @@ def _deliver(payload, delivery_id):
 
 
 def dispatch_batch():
+    from ..database_diagnostics import db_operation_scope
+
+    with db_operation_scope("worker:signup_notifications"):
+        return _dispatch_batch_inner()
+
+
+def _dispatch_batch_inner():
     now = dt.datetime.now(dt.timezone.utc)
     claim = str(uuid.uuid4())
     with SessionLocal() as db:

@@ -79,6 +79,7 @@ type BoundaryProps = Pick<OperationalRequestContext, 'handleLogout'> & {
   portal: 'garcom' | 'caixa';
   isAuthenticated: boolean;
   isWsConnected: boolean;
+  deferInitialMs?: number;
 };
 
 /** Owns the atomic live catalog and connectivity fallback shared by operational roles. */
@@ -87,6 +88,7 @@ export function useOperationalCatalog({
   handleLogout,
   isAuthenticated,
   isWsConnected,
+  deferInitialMs = 0,
 }: BoundaryProps) {
   const token = isAuthenticated ? getOperationalAccessToken(portal) : '';
   const scope = token ? `${portal}:${token}` : null;
@@ -142,14 +144,23 @@ export function useOperationalCatalog({
 
   useEffect(() => {
     if (!isAuthenticated) return;
-    fetchLiveCatalog();
+    let initialTimer: number | null = null;
+    if (deferInitialMs > 0) {
+      initialTimer = window.setTimeout(() => {
+        initialTimer = null;
+        fetchLiveCatalog();
+      }, deferInitialMs);
+    } else {
+      fetchLiveCatalog();
+    }
     const cancel = () => {
+      if (initialTimer !== null) window.clearTimeout(initialTimer);
       ++catalogRequestRef.current;
       catalogAbortRef.current?.abort();
       catalogCoalescerRef.current.reset();
     };
     return cancel;
-  }, [isAuthenticated, fetchLiveCatalog]);
+  }, [isAuthenticated, deferInitialMs, fetchLiveCatalog]);
 
   useEffect(() => {
     if (!isAuthenticated || (isWsConnected && isProductsLoaded)) return;

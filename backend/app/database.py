@@ -538,14 +538,24 @@ async def _admit_sync_request(request: Request | None) -> asyncio.BoundedSemapho
 
 async def get_db(request: Request = None):
     """Uma sessão por requisição, com fila assíncrona antes do pool síncrono."""
+    from .database_diagnostics import db_operation_scope
+
+    op_label = None
+    if request is not None:
+        route = request.scope.get("route")
+        route_path = getattr(route, "path", None)
+        if route_path:
+            op_label = f"{request.method} {route_path}"
+
     slots = await _admit_sync_request(request)
     try:
-        db = SessionLocal(restaurante_id=current_restaurante_id.get())
-        try:
-            yield db
-        finally:
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(_DB_CLOSE_EXECUTOR, db.close)
+        with db_operation_scope(op_label):
+            db = SessionLocal(restaurante_id=current_restaurante_id.get())
+            try:
+                yield db
+            finally:
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(_DB_CLOSE_EXECUTOR, db.close)
     finally:
         if slots is not None:
             slots.release()
