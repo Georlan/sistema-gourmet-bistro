@@ -387,6 +387,16 @@ export interface DigitalOrderActionCapability {
   disabledReason?: string;
 }
 
+export function requiresExplicitFulfillmentConfirmation(order: {
+  modalidade?: string;
+  status?: string;
+  isQuickSale?: boolean;
+}): boolean {
+  const modalidade = String(order.modalidade || '').trim().toLowerCase();
+  const status = String(order.status || '').trim().toLowerCase();
+  return !order.isQuickSale && status !== 'finalizado' && (modalidade === 'retirada' || modalidade === 'delivery');
+}
+
 export function getDigitalOrderActionCapability(
   order: {
     id: string | number;
@@ -395,6 +405,7 @@ export function getDigitalOrderActionCapability(
     deliveredBy?: string;
     ifoodPreparationStartsAt?: string | null;
     pago?: boolean;
+    isQuickSale?: boolean;
     itens?: unknown;
   },
   options?: {
@@ -408,6 +419,7 @@ export function getDigitalOrderActionCapability(
   const status = String(order.status || '').trim().toLowerCase();
   const modalidade = String(order.modalidade || '').trim().toLowerCase();
   const isDelivery = modalidade === 'delivery';
+  const receiveOnly = requiresExplicitFulfillmentConfirmation(order);
 
   if (status === 'pendente' || status === 'analise') {
     return {
@@ -473,7 +485,7 @@ export function getDigitalOrderActionCapability(
       };
     }
 
-    const finalizeLabel = order.pago ? 'Finalizar pedido' : 'Receber e finalizar';
+    const finalizeLabel = order.pago ? (receiveOnly ? 'Confirmar retirada' : 'Finalizar pedido') : receiveOnly ? 'Receber pagamento' : 'Receber e finalizar';
     return {
       action: 'finalize',
       targetStatus: 'finalizado',
@@ -489,8 +501,8 @@ export function getDigitalOrderActionCapability(
 
   if (status === 'transito' || status === 'saiu_para_entrega') {
     const finalizeLabel = isDelivery
-      ? (order.pago ? 'Marcar entregue' : 'Receber e marcar entregue')
-      : (order.pago ? 'Finalizar pedido' : 'Receber e finalizar');
+      ? (order.pago ? 'Marcar entregue' : receiveOnly ? 'Receber pagamento' : 'Receber e marcar entregue')
+      : (order.pago ? (receiveOnly ? 'Confirmar retirada' : 'Finalizar pedido') : receiveOnly ? 'Receber pagamento' : 'Receber e finalizar');
     return {
       action: 'finalize',
       targetStatus: 'finalizado',
