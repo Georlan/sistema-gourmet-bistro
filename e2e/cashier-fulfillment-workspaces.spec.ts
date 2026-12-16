@@ -1204,3 +1204,47 @@ test('Entregas mantém o despacho no detalhe e exige seleção de entregador', a
   await expect(dialog).toHaveCount(0);
   await expect(deliveries).toContainText('Em rota');
 });
+
+for (const [width, pendingPix] of [[320, true], [360, false], [390, true], [430, false]] as const) {
+  test(`Pedidos alinha aviso de entregador e controles a ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await seedCashierSession(page, 'pedidos');
+    await mockFulfillmentBackend(page, { pickupStatus: 'producao', deliveryStatus: 'pronto' });
+    if (pendingPix) {
+      await page.route('**/payments/direct-pix/pending', route => route.fulfill({ json: [
+        { id: 'pix-toolbar', order_number: '5001', customer: 'Cliente QA', amount: '48.00' },
+      ] }));
+    }
+    await page.goto('/?view=caixa');
+    const toolbar = page.locator('.orders-toolbar');
+    const warning = toolbar.getByRole('button', { name: /Abrir primeiro pedido sem entregador/ });
+    const acceptance = toolbar.locator('.orders-auto-accept');
+    const inbox = toolbar.getByRole('button', { name: /Novos pedidos/ });
+    await expect(warning).toBeVisible();
+    if (pendingPix) await expect(toolbar.getByRole('button', { name: /Conferir Pix/ })).toBeVisible();
+    await expect(acceptance).toBeVisible();
+    await expect(inbox).toBeVisible();
+    await expect.poll(async () => {
+      const boxes = await Promise.all([warning, acceptance, inbox].map(node => node.boundingBox()));
+      return boxes.every(Boolean) ? Math.max(...boxes.map(box => box!.y)) - Math.min(...boxes.map(box => box!.y)) : 999;
+    }).toBeLessThanOrEqual(2);
+    const [warn, accept, fresh] = await Promise.all([warning, acceptance, inbox].map(node => node.boundingBox()));
+
+    expect(Math.abs(warn!.y - accept!.y)).toBeLessThanOrEqual(2);
+    expect(Math.abs(accept!.y - fresh!.y)).toBeLessThanOrEqual(2);
+    expect(warn!.x + warn!.width).toBeLessThanOrEqual(accept!.x);
+    for (const control of [warn!, accept!, fresh!]) {
+      expect(control.height).toBeGreaterThanOrEqual(44);
+      expect(control.x + control.width).toBeLessThanOrEqual(width);
+    }
+    expect((await toolbar.boundingBox())!.height).toBeLessThanOrEqual(104);
+    const search = toolbar.getByRole('searchbox', { name: 'Buscar pedidos' });
+    await search.fill('Bruno');
+    await expect(search).toHaveValue('Bruno');
+    expect((await search.boundingBox())!.width).toBeGreaterThan(width * 0.8);
+    await toolbar.getByRole('button', { name: 'Limpar busca' }).click();
+    await warning.click();
+    await expect(page.locator('.orders-detail-modal')).toContainText('Bruno Delivery');
+    await expectNoHorizontalOverflow(page);
+  });
+}
