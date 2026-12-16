@@ -368,8 +368,8 @@
     .orders-workspace .orders-mobile-filter-label { display: inline; }
     .orders-workspace .orders-mobile-filter-icon { display: none; }
   }
-  @media (max-width: 384px) {
-    .cashier-shell--mobile-orders .orders-toolbar .orders-mobile-stages .orders-filter-button {
+  @media (min-width: 350px) and (max-width: 384px) {
+    html[data-koma-text-size="padrao"] .cashier-shell--mobile-orders .orders-toolbar .orders-mobile-stages .orders-filter-button {
       display: grid;
       grid-template-columns: auto auto;
       grid-template-rows: auto auto;
@@ -377,7 +377,7 @@
       align-content: center;
     }
     .orders-workspace .orders-mobile-filter-icon { display: inline-flex; }
-    .orders-workspace .orders-mobile-stages .orders-filter-button strong { grid-area: 1 / 2; }
+    html[data-koma-text-size="padrao"] .orders-workspace .orders-mobile-stages .orders-filter-button strong { grid-area: 1 / 2; }
     @container queue-tab (width >= 4em) {
       .orders-workspace .orders-mobile-filter-label { display: inline; grid-column: 1 / -1; }
     }
