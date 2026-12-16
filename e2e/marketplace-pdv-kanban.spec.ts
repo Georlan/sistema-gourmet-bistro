@@ -544,7 +544,7 @@ with SessionLocal(restaurante_id=1) as db:
     expect(keetaPayRes.status(), await keetaPayRes.text()).toBe(201);
     await expect(deliveryLane.locator('.orders-card', { hasText: 'Bruno Entrega Keeta' })).toHaveCount(0, { timeout: 10_000 });
 
-    // 3c. Delivery iFood Loja B (marketplace, prepaid): Marcar como pronto -> Entregar ao parceiro -> Finalizar
+    // 3c. Delivery iFood Loja B (marketplace, prepaid): Marcar como pronto -> Entregar ao parceiro -> Marcar entregue
     const ifoodBCard = deliveryLane.locator('.orders-card', { hasText: 'Carla Loja B iFood' });
     await ifoodBCard.click();
     const breakdown = page.getByRole('region', { name: 'Composição do total' });
@@ -558,7 +558,7 @@ with SessionLocal(restaurante_id=1) as db:
     await expect(ifoodBClosing).toBeVisible();
     await ifoodBClosing.getByRole('button', { name: 'Entregar ao parceiro', exact: true }).click();
     await expect(ifoodBClosing).toContainText('Em rota');
-    const ifoodBFinishBtn = ifoodBClosing.getByRole('button', { name: /Finalizar|Entregar|Concluir|Fechar/i });
+    const ifoodBFinishBtn = ifoodBClosing.getByRole('button', { name: 'Marcar entregue', exact: true });
     const ifoodBClosePromise = page.waitForResponse(
       res => res.url().includes(`/comandas/${seed.ifood_b_check_id}/`),
     );
