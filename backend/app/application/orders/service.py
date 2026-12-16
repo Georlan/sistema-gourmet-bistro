@@ -231,8 +231,11 @@ class OrderApplicationService:
             return Decimal("0.00")
 
         db_info = getattr(db, "info", None)
+        cached_order_configs = db_info.get("_koma_order_config_by_rid") if isinstance(db_info, dict) else None
         cached_configs = db_info.get("_koma_config_by_rid") if isinstance(db_info, dict) else None
-        if isinstance(cached_configs, dict) and restaurante_id in cached_configs:
+        if isinstance(cached_order_configs, dict) and restaurante_id in cached_order_configs:
+            config = cached_order_configs[restaurante_id]
+        elif isinstance(cached_configs, dict) and restaurante_id in cached_configs:
             config = cached_configs[restaurante_id]
         else:
             config = (
@@ -604,8 +607,11 @@ class OrderApplicationService:
             # A composição canônica já validou estoque lógico, tenant e modificadores.
             from ...models import ConfiguracaoRestaurante
             from ...promotions import apply_promotion_to_validated, validate_exclusive_promotion_parts
+            cached_order_configs = db_info.get("_koma_order_config_by_rid") if isinstance(db_info, dict) else None
             cached_configs = db_info.get("_koma_config_by_rid") if isinstance(db_info, dict) else None
-            if isinstance(cached_configs, dict) and cmd.restaurant_id in cached_configs:
+            if isinstance(cached_order_configs, dict) and cmd.restaurant_id in cached_order_configs:
+                promotion_config = cached_order_configs[cmd.restaurant_id]
+            elif isinstance(cached_configs, dict) and cmd.restaurant_id in cached_configs:
                 promotion_config = cached_configs[cmd.restaurant_id]
             else:
                 promotion_config = db.query(ConfiguracaoRestaurante).filter(

@@ -65,8 +65,11 @@ class ValidationDataLoader:
         enforce_minimum_pickup = False
         active_cardapio_id: str | None = None
         db_info = getattr(db, "info", None)
+        cached_order_configs = db_info.get("_koma_order_config_by_rid") if isinstance(db_info, dict) else None
         cached_configs = db_info.get("_koma_config_by_rid") if isinstance(db_info, dict) else None
-        if isinstance(cached_configs, dict) and restaurante_id in cached_configs:
+        if isinstance(cached_order_configs, dict) and restaurante_id in cached_order_configs:
+            config = cached_order_configs[restaurante_id]
+        elif isinstance(cached_configs, dict) and restaurante_id in cached_configs:
             config = cached_configs[restaurante_id]
         else:
             from types import SimpleNamespace
@@ -108,7 +111,7 @@ class ValidationDataLoader:
                 else None
             )
             if isinstance(db_info, dict):
-                db_info.setdefault("_koma_config_by_rid", {})[restaurante_id] = config
+                db_info.setdefault("_koma_order_config_by_rid", {})[restaurante_id] = config
         if config:
             if config.pedido_minimo:
                 min_delivery_subtotal = to_money_decimal(config.pedido_minimo)

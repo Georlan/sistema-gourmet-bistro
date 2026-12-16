@@ -120,6 +120,7 @@ def allocate_account_number(
     postgres = db.get_bind().dialect.name == "postgresql"
     with nullcontext() if postgres else _ALLOCATION_LOCK:
         period_ref = _operational_period(opened_at)
+        _advisory_number_lock(db, restaurante_id, period_ref)
         mem_key = (restaurante_id, period_ref)
         mem_max = _IN_MEMORY_MAX_NUMBER.get(mem_key, 0)
         now_utc = datetime.datetime.now(datetime.timezone.utc)
@@ -145,7 +146,6 @@ def allocate_account_number(
             _IN_MEMORY_MAX_NUMBER[mem_key] = int(fast_next)
             return int(fast_next), period_ref
 
-        _advisory_number_lock(db, restaurante_id, period_ref)
         counter = (
             db.query(NumeradorOperacional)
             .filter(
