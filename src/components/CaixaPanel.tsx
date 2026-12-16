@@ -1034,6 +1034,14 @@ export function CaixaPanel({
             )}
 
             <div className="contents" inert={isOperationalShiftBlocked}>
+            {activeTab === 'operacao' && activeSubTab === 'historico_pedidos' && (
+              <CashierShiftOrderHistory
+                key={`${billingIdentity}:${turno?.id ?? 'sem-turno'}`}
+                apiBaseUrl={apiBaseUrl}
+                authorization={authHeaders.Authorization}
+                isShiftOpen={cashShiftUiState === 'open'}
+              />
+            )}
             {activeTab === 'operacao' && activeSubTab === 'pedidos' && (
               <>
                 {fetchError && (
@@ -1056,11 +1064,7 @@ export function CaixaPanel({
                     <button type="button" onClick={() => void fetchDeliveryOrders()}>Tentar novamente</button>
                   </div>
                 )}
-                {ordersVisible && <CashierShiftOrderHistory key={`${billingIdentity}:${turno?.id ?? "sem-turno"}`}
-                  apiBaseUrl={apiBaseUrl}
-                  authorization={authHeaders.Authorization}
-                  isShiftOpen={cashShiftUiState === 'open'}
-                ><CaixaOrdersWorkspace
+                {ordersVisible && <CaixaOrdersWorkspace
                   blocked={cashShiftUiState !== 'open'}
                   pixConferenceTrigger={
                     <DirectPixPendingPanel apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onRefreshOrders={onRefreshOrders} />
@@ -1127,7 +1131,7 @@ export function CaixaPanel({
                   hasPrinting={hasPrinting}
                   restaurantConfig={restauranteConfig}
                   onToast={showToast}
-                /></CashierShiftOrderHistory>}
+                />}
               </>
             )}
 

@@ -18,13 +18,20 @@ test('histórico do turno separa concluídos e cancelados sem misturar a fila at
   });
 
   await page.goto('/?view=caixa');
-  const tabs = page.getByRole('navigation', { name: 'Visualização de pedidos do turno' });
-  await expect(tabs).toBeVisible({ timeout: 20_000 });
-  await expect(tabs.getByRole('button', { name: 'Ativos' })).toHaveAttribute('aria-pressed', 'true');
+  const salesNav = page.getByRole('navigation', { name: 'Telas desta área' });
+  const history = salesNav.getByRole('button', { name: 'Histórico', exact: true });
+  await expect(history).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.cashier-nav-children').getByRole('button', { name: 'Histórico', exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await expect(salesNav.getByRole('button', { name: 'Pedidos', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('.orders-board')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Situação no histórico do turno' })).toHaveCount(0);
   expect(seen).toEqual([]);
 
-  await tabs.getByRole('button', { name: 'Concluídos' }).click();
+  await history.click();
+  await expect(history).toHaveAttribute('aria-current', 'page');
+  const tabs = page.getByRole('navigation', { name: 'Situação no histórico do turno' });
+  await expect(tabs.getByRole('button', { name: 'Concluídos' })).toHaveAttribute('aria-pressed', 'true');
   const closed = page.getByRole('region', { name: 'Pedidos concluídos' });
   await expect(closed).toContainText('Pedido #481');
   await expect(closed).toContainText('Exibindo os 50 registros mais recentes do turno.');
@@ -34,7 +41,8 @@ test('histórico do turno separa concluídos e cancelados sem misturar a fila at
   const cancelled = page.getByRole('region', { name: 'Pedidos cancelados' });
   await expect(cancelled).toContainText('Pedido #492');
   await expect(cancelled).not.toContainText('Pedido #481');
-  await tabs.getByRole('button', { name: 'Ativos' }).click();
+  await salesNav.getByRole('button', { name: 'Pedidos', exact: true }).click();
   await expect(page.locator('.orders-board')).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Situação no histórico do turno' })).toHaveCount(0);
   expect(seen).toEqual(['concluidos', 'cancelados']);
 });
