@@ -1,3 +1,4 @@
+import { canMarkTableReady } from './caixa/orders/cashierWorkspaceTypes';
 import { useCashierSalesRestriction } from './caixa/settings/useCashierSalesRestriction';
 import { operatorBrowserSessionEnabled, operatorBrowserSessionForget } from '../utils/operatorBrowserSession';
 import './caixa/orders/fulfillmentBoard.css';
@@ -14,6 +15,7 @@ import {
   type SubscriptionEntitlements,
 } from '../config/subscriptionPlans';
 import {
+  getDigitalOrderActionCapability,
   getCashierHumanOrderNumber,
   getCashierTableOrderPresentation,
   projectCashierDeliveryState,
@@ -731,6 +733,54 @@ export function CaixaPanel({
     fetchMotoboys,
     fetchConfiguracoes,
   });
+
+  // Never execute a transition from the copy captured when the dialog opened.
+  const detailAction = (() => {
+    const selected = selectedKanbanOrder;
+    if (!selected || !ordersVisible || cashShiftUiState !== 'open') return;
+    const returnToQueue = { action: 'refresh', label: 'Voltar à fila', run: () => setSelectedKanbanOrder(null) };
+    if (selected.projectionScope === 'launch') {
+      const card = cashierOrderColumns.tableProduction.find(({ order }) =>
+        order.id === selected.id && order.comandaId === selected.comandaId);
+      if (!card || !canMarkTableReady(card)) return;
+      const inspectedIds = new Set(selected.itens.map((item: { id: string }) => item.id));
+      if (card.order.itens.some(item => !inspectedIds.has(item.id))) return returnToQueue;
+      return {
+        action: 'mark_ready', label: 'Pronto para servir', disabled: isLoading,
+        run: () => {
+          setSelectedKanbanOrder(null);
+          void handleMarkTableItemsReady(card.order);
+        },
+      };
+    }
+
+    if (!selected.deliveryStatus || selected.contextoSalao || selected.projectionScope === 'table') return;
+    const order = deliveryOrders.find(candidate => String(candidate.id) === String(selected.id));
+    const stale = deliveryOrdersLoadState !== 'loaded' || !order || order.status !== selected.deliveryStatus
+      || order.modalidade !== selected.modalidade || order.total !== selected.total
+      || order.amountDue !== selected.amountDue || order.amountPaid !== selected.amountPaid;
+    if (stale) return returnToQueue;
+    const courierId = String(selected.courierAssignment?.value || '');
+    const capability = getDigitalOrderActionCapability(order, {
+      isPendingMutation: pendingDeliveryOrderIds.has(String(order.id)),
+      selectedCourierId: courierId, couriersLoaded: motoboysLoadState === 'loaded', nowTimestamp,
+    });
+    const { action, label, disabledReason } = capability;
+    if (action === 'none' || action === 'accept') return;
+    return {
+      action, label, disabledReason, disabled: !capability.isAllowed || isLoading,
+      requiresCourier: action !== 'dispatch' || order.deliveredBy !== 'marketplace',
+      run: () => {
+        if (!capability.isAllowed || isLoading) return;
+        if (action === 'finalize') {
+          setSelectedKanbanOrder(null);
+          void handleFinalizeDigitalOrder(order);
+        } else {
+          void handleAdvanceSelectedKanbanOrder(courierId || undefined);
+        }
+      },
+    };
+  })();
 
   const selectedCheckoutSmartPosState = selectedOrder ? getSmartPosCardState(selectedOrder) : null;
   const selectedSalonCard = Number(selectedKanbanOrder?.mesaId) > 0
@@ -1518,6 +1568,7 @@ export function CaixaPanel({
           <React.Suspense fallback={null}>
             <KanbanOrderDetails
             order={selectedKanbanOrder}
+            nextAction={detailAction ?? null}
             saveObservation={saveItemObservation}
           removeItem={removeOrderItem}
             canChangeFulfillment={fulfillmentConversion.canChange}
