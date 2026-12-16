@@ -42,6 +42,7 @@ import { useCashierNavigation } from './caixa/navigation/useCashierNavigation';
 import { useCashierPreferences } from './caixa/navigation/useCashierPreferences';
 import { useSidebarSwipe } from './caixa/navigation/useSidebarSwipe';
 import { CaixaOrdersWorkspace } from './caixa/orders/CaixaOrdersWorkspace';
+import { CashierShiftOrderHistory } from './caixa/orders/CashierShiftOrderHistory';
 import type { CashierTableCard } from './caixa/orders/cashierWorkspaceTypes';
 import { useCashierOrders } from './caixa/orders/useCashierOrders';
 import { useCourierReassignment } from './caixa/orders/useCourierReassignment';
@@ -1039,6 +1040,15 @@ export function CaixaPanel({
             )}
 
             <div className="contents" inert={isOperationalShiftBlocked}>
+            {activeTab === 'operacao' && activeSubTab === 'historico_pedidos' && (
+              <CashierShiftOrderHistory
+                key={`${billingIdentity}:${turno?.id ?? 'sem-turno'}`}
+                apiBaseUrl={apiBaseUrl}
+                authorization={authHeaders.Authorization}
+                shiftState={cashShiftUiState}
+                onRetryShift={() => { void fetchTurno(); void fetchTurnoResumo(); }}
+              />
+            )}
             {activeTab === 'operacao' && activeSubTab === 'pedidos' && (
               <>
                 {fetchError && (
