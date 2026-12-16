@@ -65,6 +65,35 @@ def _get_payment_conflict(invoice: DirectPixFeeInvoice) -> dict[str, Any] | None
     return conflict if isinstance(conflict, dict) and conflict.get("reason") else None
 
 
+_AMBIGUOUS_ATTEMPT_STATUSES = {"creating", "uncertain"}
+
+
+def _get_uncertain_charge_attempt(invoice: DirectPixFeeInvoice) -> dict[str, Any] | None:
+    payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+    attempt = payload.get("asaas_charge_attempt")
+    if not isinstance(attempt, dict):
+        return None
+    if str(attempt.get("status") or "").strip().lower() in _AMBIGUOUS_ATTEMPT_STATUSES:
+        return attempt
+    return None
+
+
+def _is_invoice_charge_verifying(invoice: DirectPixFeeInvoice) -> bool:
+    if invoice.status != "open" or invoice.provider_payment_id:
+        return False
+    return (
+        _get_uncertain_charge_attempt(invoice) is not None
+        or str(invoice.provider_status or "").strip().upper() in {"CREATING", "UNCERTAIN"}
+    )
+
+
+def _clear_uncertain_charge_attempt(invoice: DirectPixFeeInvoice) -> None:
+    payload = dict(invoice.payment_payload) if isinstance(invoice.payment_payload, dict) else {}
+    if "asaas_charge_attempt" in payload:
+        payload.pop("asaas_charge_attempt", None)
+        invoice.payment_payload = payload or None
+
+
 def derive_invoice_operator_state(
     invoice: DirectPixFeeInvoice,
     *,
@@ -151,6 +180,16 @@ def derive_invoice_operator_state(
         return {
             "operatorStatus": "cancelada",
             "operatorNextStep": "Cobrança cancelada/removida no provedor. Reemita se a competência ainda for devida.",
+            "refundState": refund_status,
+            "hasConflict": False,
+            "conflictReason": None,
+            "refundedTotal": str(refunded_total) if refunded_total is not None else None,
+        }
+
+    if _is_invoice_charge_verifying(invoice):
+        return {
+            "operatorStatus": "verificando",
+            "operatorNextStep": "Verificando cobrança no provedor. Aguarde a confirmação antes de tentar novamente.",
             "refundState": refund_status,
             "hasConflict": False,
             "conflictReason": None,
@@ -451,6 +490,43 @@ def _charge_response_payload(
     }
 
 
+def _verifying_charge_payload(
+    *,
+    invoice: DirectPixFeeInvoice,
+    subscription: SaaSSubscription,
+    plan_label: str,
+    is_founder: bool,
+) -> dict[str, Any]:
+    total = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(
+        _MONEY_QUANTUM
+    )
+    return {
+        "invoiceId": invoice.id,
+        "status": "verifying",
+        "provider": "asaas",
+        "providerStatus": str(invoice.provider_status or "UNCERTAIN").upper(),
+        "paymentId": None,
+        "externalReference": invoice.external_reference,
+        "hostedInvoiceUrl": invoice.hosted_invoice_url,
+        "ticketUrl": invoice.hosted_invoice_url,
+        "amount": str(total),
+        "fees": str(Decimal(str(invoice.fees or 0)).quantize(_MONEY_QUANTUM)),
+        "subscriptionAmount": str(Decimal(str(invoice.subscription_amount or 0)).quantize(_MONEY_QUANTUM)),
+        "dueAt": invoice.due_at.isoformat() if invoice.due_at else None,
+        "paidAt": None,
+        "paidUntil": utc(subscription.current_period_end).isoformat() if subscription.current_period_end else None,
+        "qrCode": None,
+        "qrCodeBase64": "",
+        "expiresAt": None,
+        "paymentMethodType": str(subscription.payment_method_type or "pix"),
+        "planLabel": plan_label,
+        "isFounder": is_founder,
+        "automaticRenewal": False,
+        "reconciling": True,
+        "message": "Verificando cobrança no provedor. Aguarde a confirmação antes de tentar novamente.",
+    }
+
+
 def _validate_asaas_invoice_charge(invoice, subscription, charge) -> None:
     expected_amount = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(_MONEY_QUANTUM)
     expected_customer = invoice.provider_customer_id or (
@@ -488,6 +564,7 @@ def _apply_asaas_settlement(
     if charge.hosted_invoice_url:
         invoice.hosted_invoice_url = charge.hosted_invoice_url
     invoice.provider_status = provider_status
+    _clear_uncertain_charge_attempt(invoice)
     # Preserve the original credited cash and fees when a later lookup contains refund data.
     if invoice.paid_at is None:
         invoice.gross_amount = charge.gross_amount
@@ -757,6 +834,7 @@ def _ensure_asaas_invoice_charge_locked(
     asaas._ensure_ready()
 
     existing_payment: dict[str, Any] | None = None
+    is_verifying = _is_invoice_charge_verifying(invoice)
     if invoice.provider_payment_id:
         try:
             existing_payment = asaas.get_payment(str(invoice.provider_payment_id))
@@ -773,10 +851,25 @@ def _ensure_asaas_invoice_charge_locked(
         try:
             existing_payment = asaas.find_payment_by_external_reference(reference)
         except SaasAsaasError as exc:
+            if is_verifying:
+                return _verifying_charge_payload(
+                    invoice=invoice,
+                    subscription=subscription,
+                    plan_label=resolved_price.plan_label,
+                    is_founder=resolved_price.is_founder,
+                )
             raise HTTPException(
                 exc.status_code if exc.status_code in {401, 403, 429, 502, 503, 504} else 502,
                 f"Não foi possível verificar cobranças existentes no Asaas: {exc}",
             ) from exc
+        if existing_payment is None and is_verifying:
+            # Busca vazia não prova inexistência da cobrança quando há tentativa incerta persistida.
+            return _verifying_charge_payload(
+                invoice=invoice,
+                subscription=subscription,
+                plan_label=resolved_price.plan_label,
+                is_founder=resolved_price.is_founder,
+            )
 
     if existing_payment is not None:
         ext_status = str(existing_payment.get("status") or "").upper()
@@ -888,6 +981,30 @@ def _ensure_asaas_invoice_charge_locked(
     effective_due_date = max(due_local_date, today_local_date)
     description = f"{resolved_price.plan_label} — competência {invoice.period}"
 
+    # Persistir a tentativa ANTES do POST externo para sobreviver a timeout/reinício/concorrência.
+    attempt_number = int(invoice.payment_attempt or 0) + 1
+    attempt_payload = dict(invoice.payment_payload) if isinstance(invoice.payment_payload, dict) else {}
+    attempt_record = {
+        "attemptId": str(uuid.uuid4()),
+        "attemptNumber": attempt_number,
+        "externalReference": reference,
+        "status": "creating",
+        "billingType": billing_type,
+        "amount": str(total_amount),
+        "startedAt": now.isoformat(),
+        "updatedAt": now.isoformat(),
+    }
+    attempt_payload["asaas_charge_attempt"] = attempt_record
+    invoice.provider = "asaas"
+    invoice.provider_customer_id = customer_id
+    invoice.external_reference = reference
+    invoice.provider_status = "CREATING"
+    invoice.payment_payload = attempt_payload
+    if str(subscription.provider or "").lower() == "asaas" or not subscription.provider_customer_id:
+        subscription.provider_customer_id = customer_id
+    invoice_id = str(invoice.id)
+    db.commit()
+
     try:
         created = asaas.create_payment(
             customer_id=customer_id,
@@ -898,7 +1015,116 @@ def _ensure_asaas_invoice_charge_locked(
             billing_type=billing_type,
         )
     except SaasAsaasError as exc:
-        raise HTTPException(exc.status_code or 502, str(exc)) from exc
+        is_definite_rejection = exc.status_code in {400, 401, 403, 404, 422}
+        subscription = (
+            db.query(SaaSSubscription)
+            .filter(SaaSSubscription.restaurante_id == restaurant_id)
+            .with_for_update()
+            .populate_existing()
+            .one()
+        )
+        invoice = (
+            db.query(DirectPixFeeInvoice)
+            .filter(DirectPixFeeInvoice.id == invoice_id)
+            .with_for_update()
+            .populate_existing()
+            .one()
+        )
+        if is_definite_rejection:
+            _clear_uncertain_charge_attempt(invoice)
+            if invoice.provider_status == "CREATING":
+                invoice.provider_status = None
+            db.commit()
+            raise HTTPException(exc.status_code or 422, str(exc)) from exc
+
+        payload = dict(invoice.payment_payload) if isinstance(invoice.payment_payload, dict) else {}
+        cur_attempt = dict(payload.get("asaas_charge_attempt") or attempt_record)
+        cur_attempt["status"] = "uncertain"
+        cur_attempt["lastError"] = str(exc)[:300]
+        cur_attempt["updatedAt"] = dt.datetime.now(dt.timezone.utc).isoformat()
+        payload["asaas_charge_attempt"] = cur_attempt
+        invoice.payment_payload = payload
+        if not invoice.provider_payment_id:
+            invoice.provider_status = "UNCERTAIN"
+        db.commit()
+
+        # Reconciliação imediata best-effort caso o provedor já tenha indexado.
+        try:
+            recovered = asaas.find_payment_by_external_reference(reference)
+        except SaasAsaasError:
+            recovered = None
+        if recovered is not None:
+            subscription = (
+                db.query(SaaSSubscription)
+                .filter(SaaSSubscription.restaurante_id == restaurant_id)
+                .with_for_update()
+                .populate_existing()
+                .one()
+            )
+            invoice = (
+                db.query(DirectPixFeeInvoice)
+                .filter(DirectPixFeeInvoice.id == invoice_id)
+                .with_for_update()
+                .populate_existing()
+                .one()
+            )
+            rec_status = str(recovered.get("status") or "").upper()
+            if not _is_payment_deleted(recovered) and rec_status in _CONFIRMED_ASAAS_STATUSES:
+                _apply_asaas_settlement(
+                    db,
+                    invoice=invoice,
+                    subscription=subscription,
+                    payment=recovered,
+                    event_type="PAYMENT_CONFIRMED" if rec_status == "CONFIRMED" else "PAYMENT_RECEIVED",
+                    asaas=asaas,
+                )
+                notify_saas_billing_realtime(
+                    restaurant_id,
+                    event_type="invoice_settled",
+                    invoice_id=invoice_id,
+                    status=str(invoice.status),
+                    db=db,
+                )
+                db.commit()
+                return _charge_response_payload(
+                    invoice=invoice,
+                    subscription=subscription,
+                    plan_label=resolved_price.plan_label,
+                    is_founder=resolved_price.is_founder,
+                )
+            if not _is_payment_deleted(recovered) and rec_status in _ACTIVE_ASAAS_STATUSES:
+                pix_qr_rec: dict[str, Any] | None = None
+                if str(recovered.get("billingType") or billing_type).upper() in {"PIX", "UNDEFINED"}:
+                    try:
+                        pix_qr_rec = asaas.get_pix_qr_code(str(recovered["id"]))
+                    except SaasAsaasError:
+                        pix_qr_rec = None
+                charge_rec = asaas.normalize_payment(recovered, pix_qr=pix_qr_rec)
+                invoice.provider_payment_id = charge_rec.payment_id
+                invoice.provider_customer_id = charge_rec.customer_id or customer_id
+                invoice.hosted_invoice_url = charge_rec.hosted_invoice_url
+                invoice.provider_status = charge_rec.status
+                invoice.gross_amount = charge_rec.gross_amount
+                invoice.provider_fee_amount = charge_rec.fee_amount
+                invoice.net_amount = charge_rec.net_amount
+                _clear_uncertain_charge_attempt(invoice)
+                resp_rec = _charge_response_payload(
+                    invoice=invoice,
+                    subscription=subscription,
+                    plan_label=resolved_price.plan_label,
+                    is_founder=resolved_price.is_founder,
+                    pix_qr=pix_qr_rec,
+                )
+                invoice.payment_payload = resp_rec
+                db.commit()
+                return resp_rec
+
+        return _verifying_charge_payload(
+            invoice=invoice,
+            subscription=subscription,
+            plan_label=resolved_price.plan_label,
+            is_founder=resolved_price.is_founder,
+        )
 
     pix_qr: dict[str, Any] | None = None
     if str(created.get("billingType") or billing_type).upper() in {"PIX", "UNDEFINED"}:
@@ -906,6 +1132,30 @@ def _ensure_asaas_invoice_charge_locked(
             pix_qr = asaas.get_pix_qr_code(str(created["id"]))
         except SaasAsaasError as exc:
             logger.warning("Pix QR ainda indisponível para cobrança Asaas %s: %s", created.get("id"), exc)
+
+    subscription = (
+        db.query(SaaSSubscription)
+        .filter(SaaSSubscription.restaurante_id == restaurant_id)
+        .with_for_update()
+        .populate_existing()
+        .one()
+    )
+    invoice = (
+        db.query(DirectPixFeeInvoice)
+        .filter(DirectPixFeeInvoice.id == invoice_id)
+        .with_for_update()
+        .populate_existing()
+        .one()
+    )
+    if invoice.status == "paid":
+        _clear_uncertain_charge_attempt(invoice)
+        db.commit()
+        return _charge_response_payload(
+            invoice=invoice,
+            subscription=subscription,
+            plan_label=resolved_price.plan_label,
+            is_founder=resolved_price.is_founder,
+        )
 
     charge = asaas.normalize_payment(created, pix_qr=pix_qr)
     invoice.provider = "asaas"
@@ -916,6 +1166,7 @@ def _ensure_asaas_invoice_charge_locked(
     invoice.gross_amount = charge.gross_amount
     invoice.provider_fee_amount = charge.fee_amount
     invoice.net_amount = charge.net_amount
+    _clear_uncertain_charge_attempt(invoice)
 
     response_payload = _charge_response_payload(
         invoice=invoice,
@@ -1315,8 +1566,91 @@ def reconcile_asaas_invoice_status(
             "paidUntil": utc(subscription.current_period_end).isoformat() if subscription.current_period_end else None,
             "hostedInvoiceUrl": invoice.hosted_invoice_url,
         }
-    if invoice.provider != "asaas" or not invoice.provider_payment_id:
+    if invoice.provider != "asaas":
         return {"status": "not_generated", "invoiceId": invoice.id, "reconciled": False}
+    if not invoice.provider_payment_id:
+        if not _is_invoice_charge_verifying(invoice) or not invoice.external_reference:
+            return {"status": "not_generated", "invoiceId": invoice.id, "reconciled": False}
+        try:
+            recovered = asaas.find_payment_by_external_reference(str(invoice.external_reference))
+        except SaasAsaasError as exc:
+            if exc.status_code in {401, 403}:
+                raise HTTPException(exc.status_code, f"Credencial Asaas rejeitada: {exc}") from exc
+            return {
+                "status": "verifying",
+                "invoiceId": invoice.id,
+                "provider": "asaas",
+                "providerStatus": "UNCERTAIN",
+                "reconciled": False,
+                "reconciling": True,
+                "message": "Verificando cobrança no provedor.",
+            }
+        if recovered is None:
+            return {
+                "status": "verifying",
+                "invoiceId": invoice.id,
+                "provider": "asaas",
+                "providerStatus": "UNCERTAIN",
+                "reconciled": False,
+                "reconciling": True,
+                "message": "Verificando cobrança no provedor.",
+            }
+        rec_charge = asaas.normalize_payment(recovered)
+        _validate_asaas_invoice_charge(invoice, subscription, rec_charge)
+        pix_qr_rec: dict[str, Any] | None = None
+        if str(recovered.get("billingType") or "PIX").upper() in {"PIX", "UNDEFINED"} and rec_charge.status not in _CONFIRMED_ASAAS_STATUSES:
+            try:
+                pix_qr_rec = asaas.get_pix_qr_code(rec_charge.payment_id)
+            except SaasAsaasError:
+                pix_qr_rec = None
+        invoice.provider_payment_id = rec_charge.payment_id
+        if rec_charge.customer_id:
+            invoice.provider_customer_id = rec_charge.customer_id
+        if rec_charge.hosted_invoice_url:
+            invoice.hosted_invoice_url = rec_charge.hosted_invoice_url
+        invoice.provider_status = rec_charge.status
+        invoice.gross_amount = rec_charge.gross_amount
+        invoice.provider_fee_amount = rec_charge.fee_amount
+        invoice.net_amount = rec_charge.net_amount
+        _clear_uncertain_charge_attempt(invoice)
+        if rec_charge.status in _CONFIRMED_ASAAS_STATUSES:
+            _apply_asaas_settlement(
+                db,
+                invoice=invoice,
+                subscription=subscription,
+                payment=recovered,
+                event_type="PAYMENT_CONFIRMED" if rec_charge.status == "CONFIRMED" else "PAYMENT_RECEIVED",
+                asaas=asaas,
+            )
+            notify_saas_billing_realtime(
+                int(invoice.restaurante_id),
+                event_type="invoice_settled",
+                invoice_id=str(invoice.id),
+                status=str(invoice.status),
+                db=db,
+            )
+            db.commit()
+            return {
+                "status": "approved",
+                "invoiceId": invoice.id,
+                "paymentId": invoice.provider_payment_id,
+                "providerStatus": rec_charge.status,
+                "reconciled": True,
+                "paidAt": invoice.paid_at.isoformat() if invoice.paid_at else None,
+                "paidUntil": utc(subscription.current_period_end).isoformat() if subscription.current_period_end else None,
+                "hostedInvoiceUrl": invoice.hosted_invoice_url,
+            }
+        resolved_price = resolve_tenant_subscription_price(db, restaurant_id, subscription=subscription)
+        response_payload = _charge_response_payload(
+            invoice=invoice,
+            subscription=subscription,
+            plan_label=resolved_price.plan_label,
+            is_founder=resolved_price.is_founder,
+            pix_qr=pix_qr_rec,
+        )
+        invoice.payment_payload = response_payload
+        db.commit()
+        return {**response_payload, "reconciled": True}
 
     try:
         verified = asaas.get_payment(str(invoice.provider_payment_id))
@@ -1435,7 +1769,42 @@ def reconcile_asaas_invoice_status(
             }
 
     # Status reads must never undo a confirmed invoice or import a different provider's data.
+    was_verifying = _get_uncertain_charge_attempt(invoice) is not None
+    existing_payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+    missing_charge_details = not existing_payload.get("paymentId")
     if invoice.status != "paid" and invoice.provider == "asaas":
+        if was_verifying or missing_charge_details:
+            pix_qr_ver: dict[str, Any] | None = None
+            if str(verified.get("billingType") or "PIX").upper() in {"PIX", "UNDEFINED"}:
+                try:
+                    pix_qr_ver = asaas.get_pix_qr_code(str(invoice.provider_payment_id))
+                except SaasAsaasError:
+                    pix_qr_ver = None
+            charge_ver = asaas.normalize_payment(verified, pix_qr=pix_qr_ver)
+            if charge_ver.customer_id:
+                invoice.provider_customer_id = charge_ver.customer_id
+            if charge_ver.hosted_invoice_url:
+                invoice.hosted_invoice_url = charge_ver.hosted_invoice_url
+            invoice.provider_status = verified_status
+            invoice.gross_amount = charge_ver.gross_amount
+            invoice.provider_fee_amount = charge_ver.fee_amount
+            invoice.net_amount = charge_ver.net_amount
+            _clear_uncertain_charge_attempt(invoice)
+            resolved_price = resolve_tenant_subscription_price(db, restaurant_id, subscription=subscription)
+            response_payload = _charge_response_payload(
+                invoice=invoice,
+                subscription=subscription,
+                plan_label=resolved_price.plan_label,
+                is_founder=resolved_price.is_founder,
+                pix_qr=pix_qr_ver,
+            )
+            invoice.payment_payload = response_payload
+            db.commit()
+            return {
+                **response_payload,
+                "status": "overdue" if verified_status == "OVERDUE" else "pending",
+                "reconciled": True,
+            }
         if invoice.provider_status != verified_status:
             invoice.provider_status = verified_status
             notify_saas_billing_realtime(
@@ -1449,6 +1818,7 @@ def reconcile_asaas_invoice_status(
     return {
         "status": "overdue" if verified_status == "OVERDUE" else "pending",
         "invoiceId": invoice.id,
+        "paymentId": invoice.provider_payment_id,
         "providerStatus": verified_status,
         "reconciled": False,
         "hostedInvoiceUrl": invoice.hosted_invoice_url,
@@ -1772,6 +2142,9 @@ def reconcile_asaas_payment_event(
             return {"status": "received", "reconciled": False, "reason": reason}
 
         if invoice.status not in {"refunded", "canceled"} and clean_event_type not in {"PAYMENT_REFUNDED", "PAYMENT_DELETED"}:
+            if not invoice.provider_payment_id and not _is_payment_deleted(verified):
+                invoice.provider_payment_id = payment_id
+                _clear_uncertain_charge_attempt(invoice)
             invoice.provider_status = verified_status
             if verified.get("invoiceUrl"):
                 invoice.hosted_invoice_url = str(verified["invoiceUrl"])
@@ -2354,7 +2727,7 @@ def process_auto_billing_for_tenant(
             )
             return {
                 "restaurantId": restaurant_id,
-                "action": "emitted_or_reused",
+                "action": "verifying" if res.get("status") == "verifying" else "emitted_or_reused",
                 "period": period_key,
                 "invoiceId": res.get("invoiceId"),
                 "paymentId": res.get("paymentId"),

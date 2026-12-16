@@ -541,20 +541,8 @@ def test_timeout_recovery_by_external_reference_and_concurrent_requests(db):
     due = dt.datetime(2026, 12, 1, 12, 0, tzinfo=dt.timezone.utc)
     _seed_founder_subscription(db, trial_end=due)
 
-    # Primeira chamada sofre ReadTimeout depois que Asaas criou a cobrança
-    with pytest.raises(HTTPException) as exc_info:
-        ensure_asaas_invoice_charge(
-            db,
-            restaurant_id=TENANT_ID,
-            payer_email="founder@sintetico.test",
-            now=due,
-            asaas_service=svc,
-        )
-    assert exc_info.value.status_code == 504
-    db.rollback()
-    assert len(fake.payments) == 1
-
-    # Segunda chamada recupera via externalReference sem duplicar no Asaas!
+    # Primeira chamada sofre ReadTimeout depois que Asaas criou a cobrança;
+    # recuperação imediata por externalReference localiza a cobrança sem duplicar no Asaas!
     recovered = ensure_asaas_invoice_charge(
         db,
         restaurant_id=TENANT_ID,
@@ -564,6 +552,17 @@ def test_timeout_recovery_by_external_reference_and_concurrent_requests(db):
     )
     assert len(fake.payments) == 1
     assert recovered["paymentId"] == next(iter(fake.payments))
+
+    # Segunda chamada reutiliza a mesma cobrança sem duplicar no Asaas!
+    reused = ensure_asaas_invoice_charge(
+        db,
+        restaurant_id=TENANT_ID,
+        payer_email="founder@sintetico.test",
+        now=due,
+        asaas_service=svc,
+    )
+    assert len(fake.payments) == 1
+    assert reused["paymentId"] == recovered["paymentId"]
     assert db.query(DirectPixFeeInvoice).filter_by(restaurante_id=TENANT_ID).count() == 1
 
 
