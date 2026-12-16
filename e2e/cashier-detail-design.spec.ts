@@ -10,6 +10,7 @@ for (const theme of ['dark', 'light']) {
   test(`detail separates reading, print and cancellation in ${theme}`, async ({ page }) => {
     await page.addInitScript(theme => localStorage.setItem('@koma:theme', theme), theme);
     const scenario = await openOperationalScenario(page);
+    await expect(page.locator('.orders-board')).toBeVisible({ timeout: 20_000 });
     await showStage(page, 'Mesas');
     await page.locator('.orders-card--salon').first().click();
     const dialog = page.locator('.orders-detail-modal');
@@ -18,7 +19,24 @@ for (const theme of ['dark', 'light']) {
     const print = dialog.getByRole('button', { name: 'Reimprimir Total', exact: true });
     const cancel = dialog.getByRole('button', { name: 'Cancelar somente este pedido', exact: true });
     await expect(dialog.locator('.orders-detail-modal__items')).toBeVisible();
+    const row = dialog.locator('.orders-detail-modal__item').first();
+    const edit = row.locator('.orders-detail-modal__edit > summary');
+    const remove = row.getByRole('button', { name: 'Retirar item', exact: true });
+    const adjust = dialog.getByRole('button', { name: 'Ajustar itens' });
+    await expect(edit).toHaveCount(0);
+    await expect(remove).toHaveCount(0);
+    await adjust.click();
+    await expect(adjust).toHaveAttribute('aria-pressed', 'true');
+    await expect(edit).toBeVisible();
+    await expect(remove).toBeVisible();
+    const editBox = (await edit.boundingBox())!, removeBox = (await remove.boundingBox())!;
+    expect(Math.abs(editBox.y - removeBox.y)).toBeLessThanOrEqual(2);
+    expect(editBox.height).toBeGreaterThanOrEqual(44);
+    expect(removeBox.height).toBeGreaterThanOrEqual(44);
+    expect(await edit.evaluate(el => getComputedStyle(el).fontSize)).toBe(await remove.evaluate(el => getComputedStyle(el).fontSize));
+
     await expect(dialog.getByRole('region', { name: 'Composição do total' })).toBeVisible();
+    await adjust.click();
     const more = dialog.locator('.kd-order-options > summary');
     await expect(more).toBeVisible();
     await expect(print).not.toBeVisible();

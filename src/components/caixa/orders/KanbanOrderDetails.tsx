@@ -230,6 +230,14 @@ export function KanbanOrderDetails({
   const selectedDetailItems = selectedKanbanOrder
     ? groupKanbanDetailItems(selectedKanbanOrder.itens)
     : [];
+  const [editingItemsFor, setEditingItemsFor] = React.useState<string | null>(null);
+  const editingItems = editingItemsFor === selectedKanbanOrder.id;
+  const itemCorrectionBlocked = Boolean(selectedKanbanOrder.amountPaid)
+    || ['approved', 'pending', 'pending_released'].includes(selectedKanbanOrder.onlinePaymentStatus || '');
+  const canAdjustItems = selectedDetailItems.some(item => item.sourceItems.some(source =>
+    source.id && !source.pago && (Boolean(saveObservation && source.status === 'preparando')
+      || Boolean(removeItem && !itemCorrectionBlocked)),
+  ));
   const selectedOrderNumber = selectedKanbanOrder
     ? humanOrderNumber(selectedKanbanOrder)
     : '—';
@@ -399,6 +407,15 @@ export function KanbanOrderDetails({
               </div>
             </div>
           )}
+          <div className={clsx('kd-items-block', canAdjustItems && 'kd-items-block--editable')}>
+          {canAdjustItems && <button type="button" className="kd-items-edit-toggle" aria-pressed={editingItems}
+            onClick={event => {
+              if (!editingItems) {
+                const list = event.currentTarget.parentElement?.querySelector<HTMLDetailsElement>('details');
+                if (list) list.open = true;
+              }
+              setEditingItemsFor(editingItems ? null : selectedKanbanOrder.id);
+            }}>Ajustar itens</button>}
           <details className="kd-items-disclosure" open>
             <summary><CashierDetailActionArt kind="items" /><span>Ver {totalUnits} {totalUnits === 1 ? 'item' : 'itens'}</span><span className="kd-items-chevron" aria-hidden="true">⌄</span></summary>
             {selectedKanbanOrder.tableContext && <TableOrderContext context={selectedKanbanOrder.tableContext} />}
@@ -420,32 +437,35 @@ export function KanbanOrderDetails({
                         {item.quantidade > 1 && lineTotal > 0 && (
                           <span className="orders-detail-modal__item-unit-price">{formatCurrency(unitPrice)} un.</span>
                         )}
+                        <span className={clsx('orders-detail-modal__item-status', item.status === 'pronto' && 'is-ready')}>
+                          {item.status === 'preparando' ? 'Em preparo' : item.status === 'pronto' ? 'Pronto' : item.status}
+                        </span>
                       </div>
                     </div>
                     <OrderItemComposition item={item} className="orders-detail-modal__observation" />
                     {item.clienteNome !== 'Consumo Geral' && item.clienteNome.toLowerCase() !== 'balcão' && item.clienteNome !== 'Cliente identificado' && item.clienteNome.toLocaleLowerCase() !== selectedKanbanOrder.identificador?.toLocaleLowerCase() && (
                       <span className="orders-detail-modal__for">Para: {item.clienteNome}</span>
                     )}
-                    {saveObservation && item.sourceItems.some(source => source.id && source.status === 'preparando' && !source.pago) && (
-                      <details className="orders-detail-modal__edit" onToggle={event => { if (event.currentTarget.open) event.currentTarget.querySelector<HTMLTextAreaElement>('textarea')?.focus(); }}>
-                        <summary>{itemCompositionPresentation(item).observation ? 'Editar observação' : 'Adicionar observação'}</summary>
-                        {item.sourceItems.filter(source => source.id && source.status === 'preparando' && !source.pago).map(source => (
-                          <ItemObservationEditor key={source.id} item={source} save={saveObservation} unit={item.quantidade > 1 ? item.sourceItems.indexOf(source) + 1 : undefined} />
-                        ))}
-                      </details>
-                    )}
-                    {removeItem && !selectedKanbanOrder.amountPaid && !['approved', 'pending', 'pending_released'].includes(selectedKanbanOrder.onlinePaymentStatus || '') && item.sourceItems.some(source => source.id && !source.pago) && (
-                      <ItemCorrection itemName={item.nome} sources={item.sourceItems} remove={removeItem} />
-                    )}
+                    {editingItems && <div className="kd-item-tools">
+                      {saveObservation && item.sourceItems.some(source => source.id && source.status === 'preparando' && !source.pago) && (
+                        <details className="orders-detail-modal__edit" onToggle={event => { if (event.currentTarget.open) event.currentTarget.querySelector<HTMLTextAreaElement>('textarea')?.focus(); }}>
+                          <summary>{itemCompositionPresentation(item).observation ? 'Editar observação' : 'Adicionar observação'}</summary>
+                          {item.sourceItems.filter(source => source.id && source.status === 'preparando' && !source.pago).map(source => (
+                            <ItemObservationEditor key={source.id} item={source} save={saveObservation} unit={item.quantidade > 1 ? item.sourceItems.indexOf(source) + 1 : undefined} />
+                          ))}
+                        </details>
+                      )}
+                      {removeItem && !itemCorrectionBlocked && item.sourceItems.some(source => source.id && !source.pago) && (
+                        <ItemCorrection itemName={item.nome} sources={item.sourceItems} remove={removeItem} />
+                      )}
+                    </div>}
                   </div>
-                  <span className={clsx('orders-detail-modal__item-status', item.status === 'pronto' && 'is-ready')}>
-                    {item.status === 'preparando' ? 'Em preparo' : item.status === 'pronto' ? 'Pronto' : item.status}
-                  </span>
                 </div>
                 );
               })}
             </div>
           </details>
+          </div>
           <div className="kd-account">
             {(selectedKanbanOrder.paymentMethod || Number(selectedKanbanOrder.changeFor || 0) > 0 || Number(selectedKanbanOrder.amountPaid || 0) > 0 || ['approved', 'pending', 'pending_released'].includes(selectedKanbanOrder.onlinePaymentStatus || '')) && (() => {
               const paid = Math.max(0, Number(selectedKanbanOrder.amountPaid || 0));

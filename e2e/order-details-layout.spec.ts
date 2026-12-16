@@ -67,6 +67,7 @@ test('grouped items retain separate editable identities and failed drafts', asyn
   const row=page.locator('.orders-detail-modal__item');
   await expect(row).toHaveCount(1);
   await expect(row).toContainText('2×');
+  await page.getByRole('dialog').getByRole('button', { name: 'Ajustar itens' }).click();
   await row.getByText('Editar observação', {exact:true}).click();
   const second=page.getByLabel('Observação — Combo Bacon · Unidade 2');
   await second.fill('Sem pimenta');

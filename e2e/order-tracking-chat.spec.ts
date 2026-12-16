@@ -537,6 +537,7 @@ test('card do Caixa permite salvar a observação durante o preparo', async ({ p
   await page.getByRole('button', { name: /delivery pedido 4321, ver detalhes/i }).click();
   const detailItems = page.locator('.orders-detail-modal .kd-items-disclosure');
   await expect(detailItems).toHaveAttribute('open', '');
+  await page.getByRole('dialog').getByRole('button', { name: 'Ajustar itens' }).click();
   await page.locator('.orders-detail-modal__edit').getByText('Editar observação', { exact: true }).click();
   const input = page.getByLabel('Observação — Pizza Margherita');
   await expect(input).toHaveValue('Sem cebola');
