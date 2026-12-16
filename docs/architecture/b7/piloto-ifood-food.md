@@ -26,10 +26,12 @@ Parar o worker, retirar o opt-in e inativar apenas o vínculo autorizado conform
 Referências: [Autenticação centralizada](https://developer.ifood.com.br/en-US/docs/food/guides/modules/authentication/centralized), [Permissão da loja](https://developer.ifood.com.br/en-US/docs/getting-started/first-steps/request-access) e [contratos do KÔMA](contratos-ifood.md).
 
 
-### Vínculos pelo painel: validação em bancada
+### Vínculos pelo painel: bancada e opção explícita do piloto
 
 - Salvar dados da loja no KÔMA registra uma intenção inativa. A confirmação e as capacidades pertencem ao fluxo autorizado no iFood; editar o nome local não transfere nem amplia acesso.
 - O runner supervisionado aceita `--catalogo-da-bancada` no lugar do catálogo em arquivo. Esse modo exige vínculo de teste já confirmado e pedidos marcados pelo provedor como teste; não é a configuração do piloto comercial. Quando falta um vínculo, a pendência é persistida sem criar comanda. Ao resolver o item, o pedido pode voltar ao processamento. Nesse ensaio, a retomada após intervenção consulta novamente o detalhe; o replay normal de um evento concluído não consulta nem recria a comanda. A política de recuperação de detalhes antes do piloto externo ainda precisa de validação com o contrato oficial.
+- A opção `--catalogo-do-piloto` lê vínculos locais persistidos em vez de um arquivo. Exige a mesma ativação explícita, um único par exato de restaurante/merchant com vínculo ativo de produção autorizado para Events e Order, e aceite manual. Rejeita pedidos marcados como teste; o modo de bancada continua exclusivo a pedidos de teste. Nenhum dos modos concede o módulo Catalog.
+- Vincule o item no painel da mesma loja para rearmar o evento pelo fluxo existente. Um vínculo de outra loja não limpa nem rearma a pendência. A opção não converte eventos antigos deixados em revisão pelo modo de arquivo: reconcilie casos preexistentes pelo procedimento operacional antes de retomar. Preserve a validação do contrato de recuperação de detalhe antes de qualquer execução real.
 - Não promova a bancada a produção: pagamentos mistos continuam bloqueados no tradutor, enquanto formas desconhecidas ou vínculos inativos entram sinalizados para revisão no Caixa (`payment_needs_review`). A classificação de recebimentos foi conectada e provada ponta a ponta em QA local; falta a prova ao vivo na API oficial para o fluxo completo do piloto. Nem a fila de vínculos nem os testes simulados concedem o módulo Catalog ou autorização para loja real.
 
 [Acompanhe a tasklist até a operação](tasklist-operacao-ifood.md).

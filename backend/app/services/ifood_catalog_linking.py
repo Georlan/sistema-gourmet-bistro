@@ -29,7 +29,7 @@ from ..models import (
 
 
 class IfoodCatalogLinkPending(ValueError):
-    """Durable operator follow-up in the explicit iFood test pilot."""
+    """Durable operator follow-up in an explicitly enabled iFood pilot."""
 
     def __init__(self, path_key: str):
         super().__init__(path_key)
