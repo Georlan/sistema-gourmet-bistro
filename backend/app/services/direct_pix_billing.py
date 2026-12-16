@@ -152,7 +152,7 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
 
 def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
     now = now or dt.datetime.now(dt.timezone.utc)
-    sub_grace_info = (
+    rest_sub_info = (
         db.query(
             SaaSSubscription.grace_days,
             SaaSSubscription.grace_until,
@@ -163,21 +163,23 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
             Restaurante.plano,
             Restaurante.nome,
             Restaurante.print_destination_routing,
+            SaaSSubscription.restaurante_id,
         )
-        .join(Restaurante, Restaurante.id == SaaSSubscription.restaurante_id)
-        .filter(SaaSSubscription.restaurante_id == restaurant_id)
+        .select_from(Restaurante)
+        .outerjoin(SaaSSubscription, SaaSSubscription.restaurante_id == Restaurante.id)
+        .filter(Restaurante.id == restaurant_id)
         .one_or_none()
     )
+    has_sub = rest_sub_info is not None and rest_sub_info[9] is not None
+    sub_grace_info = rest_sub_info if has_sub else None
     db_info = getattr(db, "info", None)
     if isinstance(db_info, dict):
-        db_info.setdefault("_koma_sub_exists_by_rid", {})[restaurant_id] = (
-            sub_grace_info is not None
-        )
-        if sub_grace_info is not None:
+        db_info.setdefault("_koma_sub_exists_by_rid", {})[restaurant_id] = has_sub
+        if rest_sub_info is not None:
             db_info.setdefault("_koma_restaurant_snapshot_by_rid", {})[restaurant_id] = {
-                "plano": sub_grace_info[6],
-                "nome": sub_grace_info[7],
-                "print_destination_routing": sub_grace_info[8],
+                "plano": rest_sub_info[6],
+                "nome": rest_sub_info[7],
+                "print_destination_routing": rest_sub_info[8],
             }
     if sub_grace_info is not None and str(sub_grace_info[2] or "").lower() == "onboarding":
         from .restaurant_provisioning import is_prepared_tenant_awaiting_commercial_release

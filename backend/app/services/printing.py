@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import uuid
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
@@ -703,13 +704,50 @@ def enqueue_print_job(
         if pending_or_recent is not None:
             return pending_or_recent
 
+    clean_payload = payload_text.replace("\x00", "\\x00")
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        stmt = (
+            pg_insert(PrintJob)
+            .values(
+                id=str(uuid.uuid4()),
+                restaurante_id=restaurante_id,
+                document_type=document_type,
+                destination=destination,
+                source_type=source_type,
+                source_id=str(source_id),
+                payload_text=clean_payload,
+                status="pending",
+                attempts=0,
+                idempotency_key=idempotency_key,
+                created_at=datetime.datetime.now(datetime.timezone.utc),
+            )
+            .on_conflict_do_nothing(
+                index_elements=["restaurante_id", "idempotency_key"],
+            )
+            .returning(PrintJob)
+        )
+        inserted = db.scalars(stmt).first()
+        if inserted is None:
+            existing = db.query(PrintJob).filter(
+                PrintJob.restaurante_id == restaurante_id,
+                PrintJob.idempotency_key == idempotency_key,
+            ).first()
+            if existing:
+                return existing
+            raise RuntimeError("Falha idempotente ao enfileirar PrintJob.")
+        queue_print_monitor_update(db, restaurante_id)
+        return inserted
+
     job = PrintJob(
         restaurante_id=restaurante_id,
         document_type=document_type,
         destination=destination,
         source_type=source_type,
         source_id=str(source_id),
-        payload_text=payload_text.replace("\x00", "\\x00"),
+        payload_text=clean_payload,
         status="pending",
         idempotency_key=idempotency_key,
     )
