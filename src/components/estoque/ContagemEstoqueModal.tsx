@@ -114,7 +114,7 @@ export const ContagemEstoqueModal: React.FC<ContagemEstoqueModalProps> = ({
   return (
     <div
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-      className="fixed inset-0 bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"
+      className="fixed inset-0 bg-koma-overlay z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"
     >
       <div className="w-full max-w-4xl bg-koma-dialog border border-koma-border rounded-3xl p-6 space-y-4 text-left shadow-2xl relative animate-scale-in my-8 max-h-[90vh] flex flex-col">
         {/* Modal Header */}
@@ -229,9 +229,9 @@ export const ContagemEstoqueModal: React.FC<ContagemEstoqueModalProps> = ({
                       {diff === 0 ? (
                         <span className="text-koma-muted">0.00 (Sem diferença)</span>
                       ) : diff > 0 ? (
-                        <span className="text-emerald-400">+{diff.toFixed(2)} {item.unidade_medida}</span>
+                        <span className="text-emerald-700 dark:text-emerald-300">+{diff.toFixed(2)} {item.unidade_medida}</span>
                       ) : (
-                        <span className="text-red-400">{diff.toFixed(2)} {item.unidade_medida}</span>
+                        <span className="text-rose-700 dark:text-rose-300">{diff.toFixed(2)} {item.unidade_medida}</span>
                       )}
                     </td>
                   </tr>
@@ -258,7 +258,7 @@ export const ContagemEstoqueModal: React.FC<ContagemEstoqueModalProps> = ({
           <div className="text-right bg-koma-raised p-3 rounded-2xl border border-koma-border">
             <span className="text-[9px] uppercase tracking-wider text-koma-subtle font-bold block">Resumo do Inventário</span>
             <div className="text-[10px] text-koma-secondary font-mono">
-              Itens selecionados: <strong className="text-koma-foreground">{selectedItems.length}</strong> | Divergências: <strong className="text-amber-400">{totalDivergencias}</strong>
+              Itens selecionados: <strong className="text-koma-foreground">{selectedItems.length}</strong> | Divergências: <strong className="text-amber-700 dark:text-amber-300">{totalDivergencias}</strong>
             </div>
           </div>
         </div>

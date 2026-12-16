@@ -2,28 +2,21 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { KOMA_DEFAULT_URLS, KOMA_RAILWAY_TARGETS, shaMatches } from './lib/ops-contract.mjs';
 import { parseTraceLines } from './ops-trace.mjs';
 
 export const TRIAGE_SCHEMA_VERSION = '1.0';
 
 const DEFAULT_TARGETS = {
   production: {
-    frontendUrl: process.env.KOMA_FRONTEND_URL || 'https://app.komafood.com.br',
-    apiUrl: process.env.KOMA_API_URL || 'https://sistema-gourmet-bistro-production.up.railway.app',
-    railway: {
-      project: '19ab597e-8aad-458f-bea2-57f793e0a53f',
-      environment: '3399896f-98b3-47c8-aec4-bfa0f3afa755',
-      service: 'adedb907-3bee-4bca-ace7-b41910743fe2',
-    },
+    frontendUrl: process.env.KOMA_FRONTEND_URL || KOMA_DEFAULT_URLS.frontend,
+    apiUrl: process.env.KOMA_API_URL || KOMA_DEFAULT_URLS.api,
+    railway: KOMA_RAILWAY_TARGETS.production,
   },
   homologation: {
-    frontendUrl: process.env.KOMA_HOMOL_FRONTEND_URL || 'https://app.komafood.com.br',
-    apiUrl: process.env.KOMA_HOMOL_API_URL || 'https://sistema-gourmet-bistro-production.up.railway.app',
-    railway: {
-      project: '6aca32bc-4b1e-4499-a014-dd14791341bb',
-      environment: 'b8cb3831-25f3-4697-81af-29e35f595b81',
-      service: '615adbd7-17e9-4f5e-b455-0d1e9edb750d',
-    },
+    frontendUrl: process.env.KOMA_HOMOL_FRONTEND_URL || KOMA_DEFAULT_URLS.frontend,
+    apiUrl: process.env.KOMA_HOMOL_API_URL || KOMA_DEFAULT_URLS.api,
+    railway: KOMA_RAILWAY_TARGETS.homologation,
   },
 };
 
@@ -252,7 +245,7 @@ export function buildTriageReport({
 }) {
   const frontendSha = metaProbe?.body?.commit || metaProbe?.body?.sha || metaProbe?.body?.buildSha || null;
   const backendSha = liveProbe?.body?.commit || readyProbe?.body?.commit || null;
-  const shaDrift = Boolean(frontendSha && backendSha && String(frontendSha) !== String(backendSha));
+  const shaDrift = Boolean(frontendSha && backendSha && !shaMatches(frontendSha, backendSha));
   const pool = readyProbe?.body?.db_pool || null;
   const dbPoolSummary = pool && typeof pool === 'object'
     ? {

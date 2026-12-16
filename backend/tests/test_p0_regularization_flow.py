@@ -188,6 +188,51 @@ def test_mark_past_due_isolates_tenants_and_temporary_release_is_once_per_invoic
             assert new_sales_allowed(db, rid_b, now=now) is True
 
 
+@pytest.mark.parametrize("charge_status", ["open", "overdue", "pending"])
+def test_payment_selection_keeps_overdue_restaurant_blocked_until_payment(monkeypatch, charge_status):
+    from app.routes import saas_asaas_webhook as route
+
+    rid = {"open": 9115, "overdue": 9116, "pending": 9117}[charge_status]
+    now = dt.datetime.now(dt.timezone.utc)
+    invoice_id = str(uuid.uuid4())
+    pending_charge = {"invoiceId": invoice_id, "status": charge_status, "qrCode": "synthetic-brcode"}
+    monkeypatch.setattr(route, "ensure_asaas_invoice_charge", lambda *args, **kwargs: pending_charge.copy())
+    with SessionLocal() as db, tenant_session_scope(db, rid):
+        _seed_tenant(db, restaurant_id=rid, status="past_due", trial_offset_days=-10)
+        sub = db.query(SaaSSubscription).filter_by(restaurante_id=rid).one()
+        sub.delinquency_block_after_at = now - dt.timedelta(days=1)
+        db.add(
+            DirectPixFeeInvoice(
+                id=invoice_id,
+                restaurante_id=rid,
+                period="2026-12",
+                provider="asaas",
+                status="open",
+                fees=Decimal("0"),
+                subscription_amount=Decimal("99.90"),
+                due_at=now - dt.timedelta(days=10),
+            )
+        )
+        db.commit()
+        db.refresh(sub)
+        original_cutoff = sub.delinquency_block_after_at
+        admin = db.query(Usuario).filter_by(restaurante_id=rid).one()
+        assert new_sales_allowed(db, rid, now=now) is False
+
+        response = route.create_or_get_asaas_subscription_charge(
+            route.AsaasChargeRequest(billing_type="PIX"), user=admin, db=db
+        )
+
+        db.refresh(sub)
+        assert sub.delinquency_block_after_at == original_cutoff
+        assert sub.status == "past_due"
+        assert new_sales_allowed(db, rid, now=now) is False
+        assert not db.query(SuperAdminAuditLog).filter_by(
+            restaurante_id=rid, action="TENANT_TEMPORARY_RELEASE_GRANTED"
+        ).count()
+        assert response == pending_charge
+
+
 def test_payment_deleted_webhook_safe_reissue_and_sync_asaas(monkeypatch):
     from fastapi import HTTPException
     from app.models import DirectPixFeeInvoice

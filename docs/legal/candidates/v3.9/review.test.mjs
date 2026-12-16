@@ -51,7 +51,7 @@ test('o candidato não é publicável, ativável nem tem vigência', () => {
     'publishable', 'schemaVersion', 'scope', 'status', 'targetLegalVersion', 'unresolvedFields',
   ].sort());
   assert.equal(manifest.schemaVersion, 1);
-  assert.equal(manifest.candidateRevision, '3.9.0-rc.1');
+  assert.equal(manifest.candidateRevision, '3.9.0-rc.2');
   assert.equal(manifest.targetLegalVersion, '3.9');
   assert.equal(manifest.status, 'review-only');
   assert.equal(manifest.publishable, false);
@@ -69,6 +69,7 @@ test('aprovação profissional, publicação e ativação são marcos vazios e s
     'providerLegalName', 'providerTaxId', 'providerBusinessAddress', 'providerRepresentationEvidence',
     'supportChannel', 'privacyChannel', 'processorInventory', 'transferMechanisms',
     'fiscalAndRecipientEvidence', 'effectiveAt',
+    'noticeAndReacceptance', 'cancellationAndExport', 'supportAndIncidentCommitments',
   ]);
 });
 
@@ -105,7 +106,22 @@ test('âncoras são validadas contra os oito documentos efetivos da base, com he
 });
 
 test('fachadas e configuração do aceite não apontam para este candidato de revisão', () => {
-  for (const path of ['src/legal/legalContent.ts', 'src/legal/legalEvidence.ts', 'backend/app/legal_config.py']) {
-    assert.doesNotMatch(readFileSync(path, 'utf8'), /candidates\/v3\.9|3\.9\.0-rc\.1|restricted-review/);
+  for (const path of [
+    'src/legal/legalContent.ts', 'src/legal/legalEvidence.ts', 'src/legal/LegalPage.tsx',
+    'src/legal/PlanContractPageV2.tsx', 'src/legal/ContractInviteAcceptPage.tsx',
+    'src/components/assinatura/PendingContractOfferForm.tsx',
+    'backend/app/legal_config.py', 'backend/app/routes/contracts.py',
+  ]) {
+    assert.doesNotMatch(readFileSync(path, 'utf8'), /candidates\/v3\.9|3\.9\.0-rc\.\d+|restricted-review/);
   }
+});
+
+test('a oferta continua na fachada pública PF e no pacote congelado', () => {
+  const read = path => readFileSync(path, 'utf8');
+  assert.match(read('src/legal/legalContent.ts'), /export \* from '\.\/legalContentV38'/);
+  assert.match(read('src/legal/legalEvidence.ts'), /from '\.\/legalContentV38'/);
+  const config = read('backend/app/legal_config.py');
+  assert.match(config, /^LEGAL_VERSION = "3\.8"$/m);
+  assert.match(config, /^PJ_APPROVED_LEGAL_BUNDLE: .* = None$/m);
+  assert.match(read('src/legal/PlanContractPageV2.tsx'), /legal_version: LEGAL_VERSION/);
 });

@@ -1,12 +1,14 @@
+import { CalendarClock, Users } from 'lucide-react';
 import { BoardLane, BoardSearch, BoardSync, FulfillmentTicket, matchesSearch } from './FulfillmentBoard';
 import { useIdleReconciliation } from '../realtime/useIdleReconciliation';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
-import { localCalendarDate, parseBackendTimestamp } from '../../../utils/dateTime';
+import { getDigitalOrderActionCapability } from '../../../domain/cashierOrderProjection';
+import { formatBackendDateTime, localCalendarDate, parseBackendTimestamp } from '../../../utils/dateTime';
 import type { useCashierOrders } from './useCashierOrders';
 import type { DeliveryOrderView } from './cashierWorkspaceTypes';
 import { bucketCourierDeliveryOrders } from './deliveryOrderProjection';
-import { getDigitalOrderPaymentSummary } from './digitalOrderPresentation';
+import { getDigitalOrderPaymentSummary, getDigitalOrderSourceLabel } from './digitalOrderPresentation';
 
 type BoundaryProps = Pick<
   ReturnType<typeof useCashierOrders>,
@@ -17,13 +19,6 @@ type BoundaryProps = Pick<
   | 'motoboys'
   | 'motoboysLoadState'
   | 'handleDespacharKanban'
-  | 'handleRevogarAcessoMotoboy'
-  | 'handleGerarLinkMotoboy'
-  | 'handleAddMotoboy'
-  | 'novoMotoboyNome'
-  | 'novoMotoboyTelefone'
-  | 'setNewMotoboyNome'
-  | 'setNewMotoboyTelefone'
   | 'handleAcceptPendingDeliveryOrder'
   | 'handleRejectPendingDeliveryOrder'
   | 'handleAdvanceDigitalOrder'
@@ -38,10 +33,10 @@ type BoundaryProps = Pick<
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   now: number;
-  hasCourierApp: boolean;
   handleFinalizarPedido: (orderId: string) => Promise<boolean>;
   onRequestCourierReassignment: (order: DeliveryOrderView) => void;
   onRequestFulfillmentConversion: (order: DeliveryOrderView) => void;
+  onOpenCourierTeam?: () => void;
 };
 
 type CompletedDeliveryApiOrder = {
@@ -80,7 +75,7 @@ const completedTotal = (order: CompletedDeliveryApiOrder) => {
   return itemTotal + Number(order.delivery_taxa || 0);
 };
 
-/** Delivery workspace; state transitions remain owned by useCashierOrders/backend. */
+/** Delivery operational queue; courier registration lives in Equipe -> Entregadores. */
 export function CashierCouriers({
   query, setQuery, activeSubTab, hasDeliverySnapshot, onRetry,
   isWsConnected = false,
@@ -91,14 +86,7 @@ export function CashierCouriers({
   motoboys,
   motoboysLoadState,
   handleDespacharKanban,
-  handleGerarLinkMotoboy,
-  handleRevogarAcessoMotoboy,
   handleFinalizarPedido,
-  handleAddMotoboy,
-  novoMotoboyNome,
-  novoMotoboyTelefone,
-  setNewMotoboyNome,
-  setNewMotoboyTelefone,
   handleAcceptPendingDeliveryOrder,
   handleRejectPendingDeliveryOrder,
   handleAdvanceDigitalOrder,
@@ -106,30 +94,36 @@ export function CashierCouriers({
   apiBaseUrl,
   authHeaders,
   now,
-  hasCourierApp,
   onRequestCourierReassignment,
   onRequestFulfillmentConversion,
+  onOpenCourierTeam,
 }: BoundaryProps) {
   const courierBuckets = useMemo(
     () => bucketCourierDeliveryOrders(deliveryOrders),
     [deliveryOrders],
   );
   const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
+  const [scheduledOnly, setScheduledOnly] = useState(false);
   const pendingIdsRef = useRef<Set<string>>(new Set());
   const [completedRecent, setCompletedRecent] = useState<CompletedDeliveryApiOrder[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [historyError, setHistoryError] = useState(false);
 
+  const isDeliveriesTab = activeSubTab === 'entregas' || activeSubTab === 'entregadores';
+
   const courierName = (motoboyId?: number | null) => {
     if (!motoboyId) return null;
     return motoboys.find((motoboy) => Number(motoboy.id) === Number(motoboyId))?.nome || null;
   };
 
+  const authHeadersRef = useRef(authHeaders);
+  authHeadersRef.current = authHeaders;
+
   const refreshCompleted = useCallback(async () => {
     try {
       const response = await fetch(`${apiBaseUrl}/comandas/delivery/entregas/concluidas-recentes`, {
-        headers: authHeaders,
+        headers: authHeadersRef.current,
       });
       if (!response.ok) throw new Error('delivery-history');
       const payload = await response.json();
@@ -140,10 +134,10 @@ export function CashierCouriers({
     } catch {
       setHistoryError(true);
     }
-  }, [apiBaseUrl, authHeaders]);
+  }, [apiBaseUrl, authHeaders.Authorization]);
 
   useIdleReconciliation({
-    enabled: historyOpen && activeSubTab === 'entregadores',
+    enabled: historyOpen && isDeliveriesTab,
     isWsConnected,
     eventName: 'koma_orders_updated',
     refresh: refreshCompleted,
@@ -157,7 +151,31 @@ export function CashierCouriers({
     });
   }, [completedRecent, now]);
 
-  if (activeSubTab !== 'entregadores') return null;
+  const shiftSettlementSummary = useMemo(() => {
+    const unpaidInRoute = courierBuckets.inTransit.filter((order) => !order.pago);
+    const awaitingSettlement = courierBuckets.awaitingPayment;
+    const inRouteAmount = unpaidInRoute.reduce((sum, order) => sum + Math.max(0, Number(order.amountDue ?? order.total) || 0), 0);
+    const awaitingAmount = awaitingSettlement.reduce((sum, order) => sum + Math.max(0, Number(order.amountDue ?? order.total) || 0), 0);
+    return {
+      inRouteCount: unpaidInRoute.length,
+      inRouteAmount,
+      awaitingCount: awaitingSettlement.length,
+      awaitingAmount,
+    };
+  }, [courierBuckets.awaitingPayment, courierBuckets.inTransit]);
+
+  const scheduledCount = useMemo(
+    () => [
+      ...courierBuckets.preparing,
+      ...courierBuckets.ready,
+      ...courierBuckets.inTransit,
+      ...courierBuckets.awaitingPayment,
+    ].filter((order) => Boolean(order.scheduledFor || order.ifoodPreparationStartsAt)).length,
+    [courierBuckets.awaitingPayment, courierBuckets.inTransit, courierBuckets.preparing, courierBuckets.ready],
+  );
+  const effectiveScheduledOnly = scheduledOnly && scheduledCount > 0;
+
+  if (!isDeliveriesTab) return null;
 
   const setPending = (orderId: string, pending: boolean) => {
     const next = new Set(pendingIdsRef.current);
@@ -167,7 +185,7 @@ export function CashierCouriers({
     setPendingIds(next);
   };
 
-  const runOrderAction = async (orderId: string, action: () => Promise<unknown>) => {
+  const runOrderAction = async (orderId: string, action: () => Promise<unknown> | unknown) => {
     if (pendingIdsRef.current.has(orderId)) return;
     setPending(orderId, true);
     try {
@@ -180,7 +198,7 @@ export function CashierCouriers({
   const renderCourierSelect = (order: DeliveryOrderView, label: string) => {
     const selectedId = selectedMotoboys[order.id] || (order.motoboyId ? String(order.motoboyId) : '');
     return (
-      <label className="flex min-w-0 flex-col gap-1 text-[8px] font-bold uppercase tracking-wider text-koma-muted">
+      <label className="flex min-w-0 flex-col gap-1 text-xs font-semibold text-koma-secondary">
         {label}
         <select
           aria-label={`Entregador do pedido ${order.numeroPedido || order.id}`}
@@ -190,7 +208,7 @@ export function CashierCouriers({
             ...current,
             [order.id]: event.target.value,
           }))}
-          className="min-h-9 rounded-xl border border-koma-border bg-koma-card px-2 text-[10px] font-bold normal-case tracking-normal text-koma-foreground outline-none focus:border-emerald-500/60 disabled:opacity-60"
+          className="min-h-11 rounded-xl border border-koma-border bg-koma-card px-3 text-sm font-semibold text-koma-foreground outline-none focus:border-emerald-500/60 disabled:opacity-60"
         >
           <option value="">
             {motoboysLoadState === 'error' ? 'Falha ao carregar entregadores' : motoboysLoadState === 'loaded' ? 'Selecionar entregador...' : 'Sincronizando entregadores...'}
@@ -208,9 +226,12 @@ export function CashierCouriers({
   };
 
   const snapshot = hasDeliverySnapshot ?? (deliveryOrdersLoadState === 'loaded' || deliveryOrders.length > 0);
-  const visible = (orders: DeliveryOrderView[]) => orders.filter(order => matchesSearch(query, [
-    order.numeroPedido, order.id, order.cliente, order.telefone, order.itens, order.endereco, courierName(order.motoboyId),
-  ]));
+  const visible = (orders: DeliveryOrderView[]) => orders.filter(order => (
+    (!effectiveScheduledOnly || Boolean(order.scheduledFor || order.ifoodPreparationStartsAt))
+    && matchesSearch(query, [
+      order.numeroPedido, order.id, order.cliente, order.telefone, order.itens, order.endereco, courierName(order.motoboyId),
+    ])
+  ));
   const stages = [
     { title: 'Aguardando e em preparo', kind: 'digital', rows: courierBuckets.preparing, empty: 'Nenhuma entrega aguardando preparo.' },
     { title: 'Prontos para sair', kind: 'closing', rows: courierBuckets.ready, empty: 'Nenhuma entrega aguardando saída.' },
@@ -222,18 +243,68 @@ export function CashierCouriers({
     const transit = order.status === 'transito';
     const delivered = order.status === 'finalizado';
     const ready = order.status === 'pronto';
+    const isMarketplaceDelivery = order.deliveredBy === 'marketplace';
     const motoboyId = selectedMotoboys[order.id] || (order.motoboyId ? String(order.motoboyId) : '');
+    const capability = getDigitalOrderActionCapability(order, {
+      isPendingMutation: pending,
+      selectedCourierId: motoboyId,
+      couriersLoaded: motoboysLoadState === 'loaded',
+      nowTimestamp: now,
+    });
+    const waitingPrepWindow = capability.action === 'start_preparation' && !capability.isAllowed;
     const status = delivered ? 'Entregue · falta receber' : transit ? 'Em rota' : ready ? 'Pronto' : acceptance ? 'Aguardando aceite' : order.status === 'aceito' ? 'Aceito · aguardando preparo' : 'Em preparo';
+    const sourceLabel = getDigitalOrderSourceLabel(order);
+    const hasMetaDetails = transit || delivered || isMarketplaceDelivery || Boolean(order.scheduledFor || order.ifoodPreparationStartsAt);
+
     return <FulfillmentTicket key={order.id} order={order} status={status} customer={order.cliente} payment={getDigitalOrderPaymentSummary(order)}
-      meta={(transit || delivered) && <p>Entregador: {courierName(order.motoboyId) || (order.motoboyId ? `#${order.motoboyId}` : 'não identificado')}</p>}>
-      {ready && renderCourierSelect(order, 'Entregador')}
-      <button onClick={() => openDeliveryOrderDetails(order)}>Ver pedido</button>
-      {!transit && !delivered && <button disabled={pending} onClick={() => onRequestFulfillmentConversion(order)}>Alterar para retirada</button>}
-      {transit && <button disabled={pending} onClick={() => onRequestCourierReassignment(order)}>Trocar entregador</button>}
-      {acceptance && <button disabled={pending} onClick={() => handleRejectPendingDeliveryOrder(order)}>Recusar</button>}
-      {transit || delivered ? <button className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => handleFinalizarPedido(order.id))}>{delivered ? 'Receber saldo' : order.pago ? 'Marcar entregue' : 'Receber e marcar entregue'}</button>
-       : ready ? <button className="primary" disabled={pending || !motoboyId || motoboysLoadState !== 'loaded'} onClick={() => void runOrderAction(order.id, () => handleDespacharKanban(order.id, motoboyId))}>Despachar pedido</button>
-       : <button className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => acceptance ? handleAcceptPendingDeliveryOrder(order) : handleAdvanceDigitalOrder(order))}>{acceptance ? 'Aceitar pedido' : 'Marcar como pronto'}</button>}
+      meta={hasMetaDetails ? (
+        <div className="space-y-1.5">
+          {(transit || delivered || isMarketplaceDelivery) && (
+            <p className="fulfillment-meta">
+              {isMarketplaceDelivery
+                ? `${sourceLabel} · Entrega pelo parceiro`
+                : `Entregador: ${courierName(order.motoboyId) || (order.motoboyId ? `#${order.motoboyId}` : 'não identificado')}`}
+            </p>
+          )}
+          {(order.scheduledFor || order.ifoodPreparationStartsAt) && (
+            <div className="flex items-start gap-2 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-2.5 py-2 text-xs text-koma-warning-text">
+              <CalendarClock size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <div className="min-w-0 space-y-0.5">
+                {order.scheduledFor && (
+                  <p className="font-bold leading-snug">
+                    Agendado para {formatBackendDateTime(order.scheduledFor)}
+                  </p>
+                )}
+                {order.ifoodPreparationStartsAt && (
+                  <p className="font-semibold leading-snug">
+                    Preparo a partir de {formatBackendDateTime(order.ifoodPreparationStartsAt)}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : undefined}>
+      {ready && !isMarketplaceDelivery && renderCourierSelect(order, 'Entregador')}
+      <button type="button" onClick={() => openDeliveryOrderDetails(order)}>Ver pedido</button>
+      {!transit && !delivered && <button type="button" disabled={pending} onClick={() => onRequestFulfillmentConversion(order)}>Alterar para retirada</button>}
+      {transit && !isMarketplaceDelivery && <button type="button" disabled={pending} onClick={() => onRequestCourierReassignment(order)}>Trocar entregador</button>}
+      {acceptance && <button type="button" disabled={pending} onClick={() => void runOrderAction(order.id, () => handleRejectPendingDeliveryOrder(order))}>Recusar</button>}
+      {transit || delivered ? <button type="button" className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => handleFinalizarPedido(order.id))}>{capability.label}</button>
+       : ready ? (
+         isMarketplaceDelivery ? (
+           <button type="button" className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => handleDespacharKanban(order.id, ''))}>
+             {pending ? 'Despachando…' : 'Entregar ao parceiro'}
+           </button>
+         ) : (
+           <button type="button" className="primary" disabled={pending || !motoboyId || motoboysLoadState !== 'loaded'} onClick={() => void runOrderAction(order.id, () => handleDespacharKanban(order.id, motoboyId))}>Despachar pedido</button>
+         )
+       )
+       : (
+         <button type="button" className="primary" disabled={pending || waitingPrepWindow} title={waitingPrepWindow ? capability.disabledReason : undefined} onClick={() => void runOrderAction(order.id, () => acceptance ? handleAcceptPendingDeliveryOrder(order) : handleAdvanceDigitalOrder(order))}>
+           {waitingPrepWindow ? (capability.disabledReason || 'Aguarde o horário de preparo') : capability.label}
+         </button>
+       )}
     </FulfillmentTicket>;
   };
   const completedVisible = completedToday.filter(order => matchesSearch(query, [
@@ -242,7 +313,52 @@ export function CashierCouriers({
   ]));
   const balances = visible(courierBuckets.awaitingPayment);
   return <div className="fulfillment-board" id="cashier-deliveries-workspace">
-    <BoardSearch title="Entregas próprias" query={query} onChange={setQuery} placeholder="Buscar pedido, cliente, endereço ou entregador" />
+    <BoardSearch title="Entregas do turno" query={query} onChange={setQuery} placeholder="Buscar pedido, cliente, endereço ou entregador" />
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-koma-border bg-koma-panel px-3.5 py-2.5 text-xs">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-koma-secondary" style={{ fontVariantNumeric: 'tabular-nums' }}>
+        {shiftSettlementSummary.awaitingCount > 0 ? (
+          <span className="font-semibold text-koma-warning-text">
+            Entregues a acertar: {shiftSettlementSummary.awaitingCount} ({money(shiftSettlementSummary.awaitingAmount)})
+          </span>
+        ) : null}
+        {shiftSettlementSummary.inRouteCount > 0 ? (
+          <span>
+            Em rota a cobrar: <strong className="text-koma-foreground">{shiftSettlementSummary.inRouteCount}</strong> ({money(shiftSettlementSummary.inRouteAmount)})
+          </span>
+        ) : null}
+        {shiftSettlementSummary.awaitingCount === 0 && shiftSettlementSummary.inRouteCount === 0 ? (
+          <span>Sem pendências de acerto de entrega no turno.</span>
+        ) : null}
+        {scheduledCount > 0 && (
+          <span className="inline-flex items-center gap-1.5 font-semibold text-koma-warning-text">
+            <CalendarClock size={14} aria-hidden="true" />
+            <span>{scheduledCount} agendada(s)</span>
+          </span>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {scheduledCount > 0 && (
+          <button
+            type="button"
+            aria-pressed={effectiveScheduledOnly}
+            onClick={() => setScheduledOnly((current) => !current)}
+            className="inline-flex min-h-11 items-center rounded-xl border border-koma-border bg-koma-card px-3 py-2 text-xs font-semibold text-koma-secondary transition-colors hover:bg-koma-raised hover:text-koma-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] cursor-pointer"
+          >
+            {effectiveScheduledOnly ? 'Ver todas' : 'Filtrar agendadas'}
+          </button>
+        )}
+        {onOpenCourierTeam && (
+          <button
+            type="button"
+            onClick={onOpenCourierTeam}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-card px-3 py-2 text-xs font-semibold text-koma-secondary transition-colors hover:bg-koma-raised hover:text-koma-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] cursor-pointer"
+          >
+            <Users size={14} aria-hidden="true" />
+            <span>Gerenciar entregadores</span>
+          </button>
+        )}
+      </div>
+    </div>
     <BoardSync snapshot={snapshot} state={deliveryOrdersLoadState} label="entregas" retry={onRetry} />
     {snapshot && <>
       <div className="fulfillment-lanes">{stages.map(stage => {
@@ -254,118 +370,41 @@ export function CashierCouriers({
     <details className="fulfillment-history" onToggle={event => setHistoryOpen(event.currentTarget.open)}>
       <summary>Entregas concluídas hoje {historyOpen && historyLoaded && ` · ${completedVisible.length}`}</summary>
       {!historyLoaded && !historyError && <p role="status">Buscando histórico…</p>}
-        {historyError && (
-          <div className="mb-3 rounded-xl border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-sm text-amber-400">
-            Não foi possível atualizar o histórico agora. As entregas ativas continuam disponíveis normalmente.
-          </div>
-        )}
+      {historyError && (
+        <div className="mb-3 rounded-xl border border-koma-warning-border bg-koma-warning-bg px-3 py-2 text-sm text-koma-warning-text">
+          Não foi possível atualizar o histórico agora. As entregas ativas continuam disponíveis normalmente.
+        </div>
+      )}
 
-        {historyLoaded && completedVisible.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-koma-border py-9 text-center text-sm text-koma-muted">
-            Nenhuma entrega concluída hoje.
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
-            {completedVisible.map((order) => (
-              <article key={order.id} className="rounded-xl border border-koma-border bg-koma-panel/45 p-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <strong className="text-sm text-koma-foreground">Pedido {order.numero_pedido ? `#${order.numero_pedido}` : order.id}</strong>
-                    <p className="mt-1 text-sm font-bold text-koma-secondary">
-                      {order.identificador || 'Cliente sem nome'}{order.delivery_telefone ? ` · ${order.delivery_telefone}` : ''}
-                    </p>
-                    <p className="mt-1 truncate text-sm text-koma-muted">{order.delivery_endereco || 'Endereço não informado'}</p>
-                    {order.motoboy_id && (
-                      <p className="mt-1 text-sm text-koma-muted">Entregador: {courierName(order.motoboy_id) || `#${order.motoboy_id}`}</p>
-                    )}
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <span className="block text-sm font-extrabold uppercase text-emerald-500">Entregue</span>
-                    <span className="mt-1 block font-mono text-sm text-koma-muted">{clock(order.fechado_em)}</span>
-                    <span className="mt-1 block text-sm font-bold text-koma-foreground">{money(completedTotal(order))}</span>
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-    </details>
-
-      <details className="rounded-2xl border border-koma-border bg-koma-card/40 p-4">
-        <summary className="cursor-pointer text-sm font-extrabold uppercase tracking-wider text-koma-secondary">
-          Gerenciar entregadores
-        </summary>
-        <p className="mt-2 text-sm text-koma-muted">
-          {hasCourierApp
-            ? 'Cadastro e acesso ao App do Entregador ficam aqui como manutenção secundária; a atribuição diária permanece nos pedidos.'
-            : 'Cadastre os entregadores da operação; atribuição e despacho continuam disponíveis sem o App do Entregador.'}
-        </p>
-
-        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="space-y-2">
-            {motoboysLoadState === 'idle' || motoboysLoadState === 'loading' ? (
-              <span className="text-xs italic text-koma-muted">Sincronizando entregadores...</span>
-            ) : motoboysLoadState === 'error' ? (
-              <span className="text-xs italic text-amber-500">Não foi possível confirmar a lista de entregadores.</span>
-            ) : motoboys.length === 0 ? (
-              <span className="text-xs italic text-koma-muted">Nenhum entregador cadastrado.</span>
-            ) : motoboys.map((motoboy) => (
-              <div key={motoboy.id} className="flex items-center justify-between gap-2 rounded-xl border border-koma-border bg-koma-panel p-3">
-                <div className="min-w-0 text-xs">
-                  <strong className="block truncate text-koma-foreground">{motoboy.nome}</strong>
-                  <span className="block font-mono text-sm text-koma-muted">{motoboy.telefone}</span>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className={`rounded px-1.5 py-0.5 text-sm font-bold uppercase ${motoboy.ativo ? 'bg-emerald-500/10 text-emerald-500' : 'bg-rose-500/10 text-rose-500'}`}>
-                    {motoboy.ativo ? 'Ativo' : 'Inativo'}
-                  </span>
-                  {hasCourierApp && motoboy.ativo && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => handleGerarLinkMotoboy?.(String(motoboy.id))}
-                        className="rounded-lg border border-emerald-500/30 px-2 py-1 text-sm font-bold uppercase text-emerald-500 hover:bg-emerald-500/10"
-                        title="Copiar link de acesso ao PWA do entregador"
-                      >
-                        Copiar link
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRevogarAcessoMotoboy(String(motoboy.id))}
-                        className="rounded-lg border border-rose-500/30 px-2 py-1 text-sm font-bold uppercase text-rose-500 hover:bg-rose-500/10"
-                      >
-                        Revogar acesso
-                      </button>
-                    </>
+      {historyLoaded && completedVisible.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-koma-border py-9 text-center text-sm text-koma-muted">
+          Nenhuma entrega concluída hoje.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
+          {completedVisible.map((order) => (
+            <article key={order.id} className="rounded-xl border border-koma-border bg-koma-panel/45 p-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <strong className="text-sm text-koma-foreground">Pedido {order.numero_pedido ? `#${order.numero_pedido}` : order.id}</strong>
+                  <p className="mt-1 text-sm font-bold text-koma-secondary">
+                    {order.identificador || 'Cliente sem nome'}{order.delivery_telefone ? ` · ${order.delivery_telefone}` : ''}
+                  </p>
+                  <p className="mt-1 truncate text-sm text-koma-muted">{order.delivery_endereco || 'Endereço não informado'}</p>
+                  {order.motoboy_id && (
+                    <p className="mt-1 text-sm text-koma-muted">Entregador: {courierName(order.motoboy_id) || `#${order.motoboy_id}`}</p>
                   )}
                 </div>
+                <div className="shrink-0 text-right" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                  <span className="block text-sm font-extrabold uppercase text-koma-success-text">Entregue</span>
+                  <span className="mt-1 block font-mono text-sm text-koma-muted">{clock(order.fechado_em)}</span>
+                  <span className="mt-1 block text-sm font-bold text-koma-foreground">{money(completedTotal(order))}</span>
+                </div>
               </div>
-            ))}
-          </div>
-
-          <form onSubmit={(event) => handleAddMotoboy(event, novoMotoboyNome, novoMotoboyTelefone)} className="space-y-3">
-            <span className="text-sm font-bold uppercase tracking-wider text-emerald-500">Novo entregador</span>
-            <input
-              type="text"
-              required
-              placeholder="Nome do entregador"
-              value={novoMotoboyNome}
-              onChange={(event) => setNewMotoboyNome(event.target.value)}
-              className="w-full rounded-xl border border-koma-border bg-koma-page px-3 py-2 text-xs text-koma-foreground outline-none focus:border-emerald-500"
-            />
-            <input
-              type="text"
-              required
-              placeholder="Telefone"
-              value={novoMotoboyTelefone}
-              onChange={(event) => setNewMotoboyTelefone(event.target.value)}
-              className="w-full rounded-xl border border-koma-border bg-koma-page px-3 py-2 font-mono text-xs text-koma-foreground outline-none focus:border-emerald-500"
-            />
-            <button type="submit" disabled={motoboysLoadState !== 'loaded'} className="w-full rounded-xl bg-emerald-600 py-2 text-sm font-bold uppercase tracking-wider text-white hover:bg-emerald-500 disabled:opacity-50">
-              Adicionar entregador
-            </button>
-          </form>
+            </article>
+          ))}
         </div>
-      </details>
-    </div>;
+      )}
+    </details>
+  </div>;
 }

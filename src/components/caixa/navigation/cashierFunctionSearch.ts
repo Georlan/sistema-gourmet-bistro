@@ -1,4 +1,10 @@
-import type { CashierNavigationGroup } from './cashierNavigation';
+import {
+  operationalEntitlementEnabled,
+  subscriptionHasFeature,
+  type SubscriptionEntitlements,
+  type SubscriptionFeatureId,
+} from '../../../config/subscriptionPlans';
+import { CASHIER_SIDEBAR_GROUPS, type CashierNavigationGroup } from './cashierNavigation';
 
 export type CashierFunctionSearchEntry = {
   id: string;
@@ -7,6 +13,7 @@ export type CashierFunctionSearchEntry = {
   navigationId: string;
   description?: string;
   aliases?: readonly string[];
+  upgradePlanLabel?: 'Pro' | 'Premium';
 };
 
 const NAVIGATION_ALIASES: Readonly<Record<string, readonly string[]>> = {
@@ -15,7 +22,7 @@ const NAVIGATION_ALIASES: Readonly<Record<string, readonly string[]>> = {
   vendas_salao: ['atendimento salao', 'atendimento salão'],
   vendas_cozinha: ['kds', 'producao', 'produção'],
   vendas_retiradas: ['retirada', 'retiradas', 'pickup', 'pedido para retirar', 'retirar pedido', 'balcao retirada', 'balcão retirada'],
-  vendas_entregas: ['delivery', 'motoboy', 'entregador', 'entregadores'],
+  vendas_entregas: ['delivery', 'entregas', 'fila entregas', 'despachar entrega', 'em rota', 'acertos entregas', 'atribuir entregador'],
   caixa_turno_atual: ['abrir caixa', 'caixa aberto', 'caixa fechado'],
   caixa_movimentacoes: ['sangria', 'suprimento', 'retirada caixa', 'entrada caixa', 'ajuste caixa'],
   caixa_fechamento: ['fechar caixa', 'conferencia', 'conferência', 'conferencia cega', 'conferência cega'],
@@ -48,9 +55,11 @@ const NAVIGATION_ALIASES: Readonly<Record<string, readonly string[]>> = {
   relatorios_produtos: ['mais vendidos', 'top produtos', 'cmv por produto', 'produtos'],
   relatorios_cardapio: ['cmv', 'custo da mercadoria vendida', 'custo de mercadorias vendidas', 'custo dos ingredientes', 'margem', 'margem de contribuicao', 'precificacao', 'engenharia de cardapio', 'popularidade', 'matriz do cardapio', 'simulacao de preco', 'simulador', 'custos incompletos'],
   relatorios_equipe: ['desempenho equipe', 'garcom', 'garçom', 'equipe'],
+  relatorios_entregas: ['relatorio entregas', 'relatório entregas', 'historico entregas', 'histórico entregas', 'desempenho entregadores', 'tempos entrega', 'acertos entregadores'],
   permissoes_cargos: ['equipe'],
   equipe_pessoas: ['pessoas', 'funcionarios', 'funcionários', 'colaboradores', 'convites'],
   equipe_funcoes_acessos: ['funcoes', 'funções', 'acessos', 'cargos', 'permissoes', 'permissões'],
+  equipe_entregadores: ['entregadores', 'entregador', 'motoboy', 'motoboys', 'cadastro entregador', 'link entregador', 'pwa entregador', 'revogar entregador'],
   impressao_salao: ['configuracao', 'configuração', 'preferencias', 'preferências'],
   config_aparencia: ['tema', 'tema claro', 'tema escuro', 'fonte', 'tamanho do texto', 'texto grande'],
   config_impressao: ['impressora', 'impressoras', 'cupom', 'fila impressao', 'fila impressão', 'teste impressora'],
@@ -68,7 +77,7 @@ const NAVIGATION_ALIASES: Readonly<Record<string, readonly string[]>> = {
 // Index capabilities actually present in each screen, not customer/order data.
 const FUNCTION_DESCRIPTIONS: Readonly<Record<string, string>> = {
   vendas_pedidos: 'Fila de pedidos e etapas do atendimento',
-  vendas_entregas: 'Acompanhar entregas e atribuir entregadores',
+  vendas_entregas: 'Fila operacional do turno, despacho e acertos de entregas',
   caixa_movimentacoes: 'Sangria, suprimento e ajustes do caixa',
   cardapio_produtos: 'Cadastro, preços e disponibilidade dos produtos',
   cardapio_preparo: 'Categorias e destinos de preparo e impressão',
@@ -85,7 +94,9 @@ const FUNCTION_DESCRIPTIONS: Readonly<Record<string, string>> = {
   relatorios_produtos: 'Vendas e desempenho dos produtos',
   relatorios_cardapio: 'CMV estimado, custos, margens e simulação de preços',
   relatorios_equipe: 'Desempenho de vendas da equipe',
+  relatorios_entregas: 'Histórico por período, tempos, desempenho por entregador e acertos',
   equipe_funcoes_acessos: 'Cargos e permissões dos funcionários',
+  equipe_entregadores: 'Cadastro, links do PWA, ativação e permissões dos entregadores',
   config_atendimento: 'Taxa de serviço e opções do atendimento',
   config_fiscal: 'Configuração fiscal e documentos eletrônicos',
   config_integracoes: 'PagBank, Mercado Pago e avisos pelo WhatsApp',
@@ -134,9 +145,29 @@ function scoreEntry(entry: CashierFunctionSearchEntry, normalizedQuery: string):
   return null;
 }
 
+function minimumPlanBadgeForFeature(feature: SubscriptionFeatureId): 'Pro' | 'Premium' | null {
+  if (subscriptionHasFeature('pocket', feature)) return null;
+  if (subscriptionHasFeature('pro', feature)) return 'Pro';
+  if (subscriptionHasFeature('premium', feature)) return 'Premium';
+  return null;
+}
+
+function minimumPlanBadgeForFeatures(features: readonly SubscriptionFeatureId[]): 'Pro' | 'Premium' | null {
+  const badges = features
+    .map(minimumPlanBadgeForFeature)
+    .filter((badge): badge is 'Pro' | 'Premium' => badge !== null);
+  if (badges.includes('Pro')) return 'Pro';
+  if (badges.includes('Premium')) return 'Premium';
+  return null;
+}
+
 export function buildCashierFunctionSearchEntries(
   groups: readonly CashierNavigationGroup[],
   hasOnlineMenu: boolean,
+  options?: {
+    includeUpgradeEntries?: boolean;
+    entitlements?: SubscriptionEntitlements;
+  },
 ): CashierFunctionSearchEntry[] {
   const navigationEntries = groups.flatMap((group) =>
     group.items.flatMap((item) => {
@@ -164,7 +195,83 @@ export function buildCashierFunctionSearchEntries(
     }),
   );
 
-  return navigationEntries;
+  if (!options?.includeUpgradeEntries) {
+    return navigationEntries;
+  }
+
+  const includedNavigationIds = new Set(navigationEntries.map((entry) => entry.navigationId));
+  const upgradeEntries: CashierFunctionSearchEntry[] = CASHIER_SIDEBAR_GROUPS.flatMap((group) =>
+    group.items.flatMap((item) => {
+      if (item.capability === 'online-menu' && !hasOnlineMenu) return [];
+
+      const entitlements = options.entitlements;
+      const parentLocked = item.requiredFeature && !operationalEntitlementEnabled(entitlements, item.requiredFeature);
+      const parentPlanBadge = item.requiredFeature ? minimumPlanBadgeForFeature(item.requiredFeature) : null;
+
+      const childUpgrades: CashierFunctionSearchEntry[] = (item.children ?? []).flatMap((child) => {
+        if (includedNavigationIds.has(child.id)) return [];
+        const requiredFeatures = child.requiredFeature
+          ? [child.requiredFeature]
+          : child.requiredAnyFeatures ?? (parentLocked && item.requiredFeature ? [item.requiredFeature] : []);
+        if (!requiredFeatures.length) return [];
+        const hasAnyRequired = child.requiredAnyFeatures?.length
+          ? child.requiredAnyFeatures.some((feature) => operationalEntitlementEnabled(entitlements, feature))
+          : requiredFeatures.every((feature) => operationalEntitlementEnabled(entitlements, feature));
+        if (hasAnyRequired) return [];
+        const planBadge = minimumPlanBadgeForFeatures(requiredFeatures) ?? parentPlanBadge;
+        if (!planBadge) return [];
+        return [{
+          id: `upgrade_${child.id}`,
+          label: child.label,
+          context: `${group.category} › ${item.label} · Plano ${planBadge}`,
+          navigationId: 'assinatura_planos_upgrade',
+          aliases: [...(NAVIGATION_ALIASES[child.id] ?? []), ...(child.searchAliases ?? [])],
+          description: FUNCTION_DESCRIPTIONS[child.id]
+            ? `${FUNCTION_DESCRIPTIONS[child.id]} · Disponível no ${planBadge}`
+            : `Recurso do plano ${planBadge} · Ver Planos & Upgrade`,
+          upgradePlanLabel: planBadge,
+        }];
+      });
+
+      const parentNeedsUpgrade = Boolean(
+        parentLocked && parentPlanBadge && !includedNavigationIds.has(item.id)
+        && !childUpgrades.some((child) => child.label === item.label),
+      );
+
+      if (!parentNeedsUpgrade) return childUpgrades;
+
+      const parentUpgrade: CashierFunctionSearchEntry = {
+        id: `upgrade_${item.id}`,
+        label: item.label,
+        context: `${group.category} · Plano ${parentPlanBadge}`,
+        navigationId: 'assinatura_planos_upgrade',
+        aliases: NAVIGATION_ALIASES[item.id],
+        description: FUNCTION_DESCRIPTIONS[item.id]
+          ? `${FUNCTION_DESCRIPTIONS[item.id]} · Disponível no ${parentPlanBadge}`
+          : `Recurso do plano ${parentPlanBadge} · Ver Planos & Upgrade`,
+        upgradePlanLabel: parentPlanBadge!,
+      };
+
+      return [parentUpgrade, ...childUpgrades];
+    }),
+  );
+
+  if (!operationalEntitlementEnabled(options.entitlements, 'courier_app')) {
+    const courierBadge = minimumPlanBadgeForFeature('courier_app');
+    if (courierBadge) {
+      upgradeEntries.push({
+        id: 'upgrade_courier_app',
+        label: 'App do Entregador',
+        context: `Sistema › Equipe · Plano ${courierBadge}`,
+        navigationId: 'assinatura_planos_upgrade',
+        aliases: ['app entregador', 'pwa entregador', 'link entregador', 'rastreamento entregador'],
+        description: `Link de entregas no celular do motoboy · Disponível no ${courierBadge}`,
+        upgradePlanLabel: courierBadge,
+      });
+    }
+  }
+
+  return [...navigationEntries, ...upgradeEntries];
 }
 
 export function searchCashierFunctions(
@@ -179,7 +286,11 @@ export function searchCashierFunctions(
   return entries
     .map((entry) => ({ entry, score: scoreEntry(entry, fullQuery) ?? scoreEntry(entry, normalizedQuery) }))
     .filter((candidate): candidate is { entry: CashierFunctionSearchEntry; score: number } => candidate.score !== null)
-    .sort((a, b) => b.score - a.score || a.entry.label.localeCompare(b.entry.label, 'pt-BR'))
+    .sort((a, b) =>
+      b.score - a.score
+      || Number(Boolean(a.entry.upgradePlanLabel)) - Number(Boolean(b.entry.upgradePlanLabel))
+      || a.entry.label.localeCompare(b.entry.label, 'pt-BR'),
+    )
     .slice(0, limit)
     .map(({ entry }) => entry);
 }

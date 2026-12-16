@@ -16,6 +16,7 @@ test('conflito de transferência atualiza as mesas e exige nova seleção sem re
   });
   await page.locator('article[data-table-status="occupied"]').getByRole('button', { name: 'Ver comanda' }).click();
   const details = page.getByRole('dialog', { name: /Mesa 0?7$/ });
+  await details.getByText('Mais opções', { exact: true }).click();
   await details.getByRole('button', { name: 'Transferir', exact: true }).click();
   const target = details.getByRole('radio', { name: /^Mesa 8/ });
   await target.click();

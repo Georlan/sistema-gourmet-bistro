@@ -241,7 +241,7 @@ test('digital actions and compact expansion are controlled without changing supp
   const view = CaixaOrdersWorkspace(props);
   let stopped = 0;
   invoke(button(view, 'Pronto para retirada'), 'onClick', { stopPropagation: () => stopped++ });
-  invoke(button(view, 'Finalizar pedido'), 'onClick', { stopPropagation: () => stopped++ });
+  invoke(button(view, 'Confirmar retirada'), 'onClick', { stopPropagation: () => stopped++ });
   invoke(button(view, '+ 1 mais itens (expandir)'), 'onClick', { stopPropagation: noop });
   assert.equal(stopped, 2);
   assert.deepEqual(calls, [production, closing, 'sim-prod-digital-25']);
@@ -404,7 +404,7 @@ test('details groups visible units and delegates print/transfer/cancellation wit
   assert.match(markup, /2×/);
   assert.doesNotMatch(markup, /Item cancelado/);
   assert.doesNotMatch(markup, /option value="7"/);
-  for (const label of ['Reimprimir Total', 'Conta Total', 'Cancelar toda a mesa e liberar']) {
+  for (const label of ['Reimprimir', 'Conta Total', 'Cancelar toda a mesa e liberar']) {
     invoke(button(view, label), 'onClick');
   }
   assert.deepEqual(calls, ['full', 'values', 'consumption']);
@@ -603,7 +603,7 @@ test('cards e detalhes exibem tag da Maquininha para origem smartpos e botão r�
 
   const view = CaixaOrdersWorkspace(viewProps);
   let stopped = 0;
-  invoke(button(view, 'Pronto'), 'onClick', { stopPropagation: () => stopped++ });
+  invoke(button(view, 'Pronto para servir'), 'onClick', { stopPropagation: () => stopped++ });
   assert.equal(stopped, 1);
   assert.deepEqual(markedReady, [props.columns.tableProduction[0].order]);
 

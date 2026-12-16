@@ -29,11 +29,14 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Clock3,
   Coins,
+  CopyPlus,
   CreditCard,
   MapPin,
   Mail,
   Minus,
+  Pencil,
   Phone,
   Plus,
   Search,
@@ -141,6 +144,8 @@ interface CardapioCartDrawerProps {
   onAuthClick?: () => void;
   orderingEnabled?: boolean;
   orderingMessage?: string;
+  nextOpeningLabel?: string;
+  availabilitySource?: string;
   draftRestoreIssues?: string[];
   onDismissDraftRestoreIssues?: () => void;
 }
@@ -178,6 +183,8 @@ export default function CardapioCartDrawer({
   onAuthClick,
   orderingEnabled = true,
   orderingMessage = "Pedidos temporariamente pausados.",
+  nextOpeningLabel,
+  availabilitySource,
   draftRestoreIssues = [],
   onDismissDraftRestoreIssues,
 }: CardapioCartDrawerProps) {
@@ -1054,8 +1061,17 @@ export default function CardapioCartDrawer({
         )}
 
         {errorMessage && (
-          <div className="mx-4 mt-3 flex shrink-0 items-start gap-2.5 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs font-semibold text-rose-500 dark:text-rose-300 sm:mx-5" role="alert" id="cart-checkout-error">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div
+            className="mx-4 mt-3 flex shrink-0 items-start gap-2.5 rounded-2xl border p-3.5 text-xs font-semibold sm:mx-5"
+            style={{
+              backgroundColor: "var(--km-alert-soft)",
+              borderColor: "var(--km-alert-border)",
+              color: "var(--km-alert-text)",
+            }}
+            role="alert"
+            id="cart-checkout-error"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{errorMessage}</span>
           </div>
         )}
@@ -1169,9 +1185,31 @@ export default function CardapioCartDrawer({
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pt-3.5 pb-6 sm:p-5 no-scrollbar">
               {/* Status Alert */}
               {!orderingEnabled && (
-                <div className="flex items-start gap-2 rounded-2xl border border-rose-500/25 bg-rose-500/10 p-3 text-xs font-semibold leading-relaxed text-rose-500 dark:text-rose-300">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{orderingMessage}</span>
+                <div
+                  id="cart-closed-notice"
+                  role="status"
+                  className="flex items-start gap-2.5 rounded-2xl border p-3.5 text-xs leading-relaxed"
+                  style={{
+                    backgroundColor: "var(--km-alert-soft)",
+                    borderColor: "var(--km-alert-border)",
+                    color: "var(--km-ink)",
+                  }}
+                >
+                  <Clock3 className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--km-alert-text)" }} aria-hidden="true" />
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="font-extrabold" style={{ color: "var(--km-alert-text)" }}>
+                      {availabilitySource === "schedule" && nextOpeningLabel
+                        ? `Fechado no momento · Abre ${nextOpeningLabel}`
+                        : availabilitySource === "cash_closed"
+                          ? "Fechado no momento · Aguardando abertura do caixa"
+                          : nextOpeningLabel
+                            ? `Pedidos pausados · Próxima abertura: ${nextOpeningLabel}`
+                            : "Pedidos pausados no momento"}
+                    </p>
+                    <p className="text-[11px] text-[var(--km-muted)]">
+                      {orderingMessage} Seus itens montados continuam salvos na sacola.
+                    </p>
+                  </div>
                 </div>
               )}
 
@@ -1229,7 +1267,13 @@ export default function CardapioCartDrawer({
                       item.product.modifierGroups?.length
                     );
                     return (
-                      <div key={item.id} className="flex items-start gap-3 rounded-2xl border border-[var(--km-line)] bg-[var(--km-card)] p-3.5" id={`cart-item-${item.id}`}>
+                      <div
+                        key={item.id}
+                        className={`flex items-start gap-3 rounded-2xl border bg-[var(--km-card)] p-3.5 ${
+                          itemDrift ? "border-[var(--km-alert-border)]" : "border-[var(--km-line)]"
+                        }`}
+                        id={`cart-item-${item.id}`}
+                      >
                         <img
                           src={getProductImageUrl(item.product.image)}
                           alt={item.product.name}
@@ -1258,25 +1302,76 @@ export default function CardapioCartDrawer({
                             <div
                               id={`cart-item-drift-${item.id}`}
                               role="status"
-                              className={`mt-2 flex items-start gap-2 rounded-xl border p-2.5 text-[11px] font-semibold leading-relaxed ${
-                                itemDrift.canEdit
-                                  ? "border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] text-[var(--km-accent-text)]"
-                                  : "border-rose-500/30 bg-rose-500/10 text-rose-500 dark:text-rose-300"
-                              }`}
+                              className="mt-2 space-y-2 rounded-xl border p-2.5 text-[11px] font-semibold leading-relaxed"
+                              style={itemDrift.canEdit
+                                ? {
+                                    borderColor: "var(--km-accent-border)",
+                                    backgroundColor: "var(--km-accent-soft)",
+                                    color: "var(--km-accent-text)",
+                                  }
+                                : {
+                                    borderColor: "var(--km-alert-border)",
+                                    backgroundColor: "var(--km-alert-soft)",
+                                    color: "var(--km-alert-text)",
+                                  }}
                             >
-                              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                              <span>{itemDrift.message}</span>
+                              <div className="flex items-start gap-2">
+                                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>{itemDrift.message}</span>
+                              </div>
+                              {!itemDrift.canEdit && (
+                                <button
+                                  type="button"
+                                  onClick={() => onRemoveItem(item.id)}
+                                  className="inline-flex min-h-8 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition hover:opacity-90 cursor-pointer"
+                                  style={{
+                                    borderColor: "var(--km-alert-border)",
+                                    backgroundColor: "var(--km-dialog)",
+                                    color: "var(--km-alert-text)",
+                                  }}
+                                >
+                                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                                  <span>Remover da sacola</span>
+                                </button>
+                              )}
                             </div>
                           )}
-                          {onEditItem && (hasEditableComposition || itemDrift?.canEdit) && (!itemDrift || itemDrift.canEdit) && (
-                            <button type="button" onClick={() => onEditItem(item)} className="mt-1.5 inline-flex min-h-9 items-center text-xs font-bold text-[var(--km-accent-text)] hover:underline cursor-pointer" aria-label={`Editar montagem de ${item.product.name}`}>
-                              Editar montagem
-                            </button>
-                          )}
-                          {onComposeAnother && hasEditableComposition && (
-                            <button type="button" onClick={() => onComposeAnother(item)} className="mt-1 block min-h-9 text-xs font-bold text-[var(--km-accent-text)] hover:underline cursor-pointer" aria-label={`Montar outra diferente de ${item.product.name}`}>
-                              Montar outra diferente
-                            </button>
+                          {(onEditItem || onComposeAnother) && (hasEditableComposition || itemDrift?.canEdit || (!item.promotionId && onEditItem)) && (
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                              {onEditItem && (hasEditableComposition || itemDrift?.canEdit) && (!itemDrift || itemDrift.canEdit) && (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditItem(item)}
+                                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] px-3 py-1 text-xs font-bold text-[var(--km-accent-text)] transition hover:opacity-90 cursor-pointer"
+                                  aria-label={`Editar montagem de ${item.product.name}`}
+                                >
+                                  <Pencil className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span>Editar montagem</span>
+                                </button>
+                              )}
+                              {onEditItem && !hasEditableComposition && !item.promotionId && (!itemDrift || itemDrift.canEdit) && (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditItem(item)}
+                                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] px-3 py-1 text-xs font-bold text-[var(--km-ink-2)] transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)] cursor-pointer"
+                                  aria-label={`Editar ${item.product.name}`}
+                                >
+                                  <Pencil className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span>{item.notes ? "Editar observação" : "Adicionar observação"}</span>
+                                </button>
+                              )}
+                              {onComposeAnother && hasEditableComposition && (
+                                <button
+                                  type="button"
+                                  onClick={() => onComposeAnother(item)}
+                                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[var(--km-line)] bg-[var(--km-raised)] px-3 py-1 text-xs font-bold text-[var(--km-ink-2)] transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)] cursor-pointer"
+                                  aria-label={`Montar outra diferente de ${item.product.name}`}
+                                >
+                                  <CopyPlus className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span>Montar outra diferente</span>
+                                </button>
+                              )}
+                            </div>
                           )}
                           {item.notes && (
                             <p className="mt-1.5 inline-block rounded-lg bg-[var(--km-raised)] px-2 py-0.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--km-ink-2)]">
@@ -1304,6 +1399,15 @@ export default function CardapioCartDrawer({
                     );
                   })}
                 </div>
+                <button
+                  type="button"
+                  id="btn-cart-add-more"
+                  onClick={onClose}
+                  className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-[var(--km-line-strong)] bg-[var(--km-panel)] px-4 py-2.5 text-xs font-bold text-[var(--km-ink)] transition hover:border-[var(--km-accent-border)] hover:bg-[var(--km-accent-soft)] hover:text-[var(--km-accent-text)] cursor-pointer"
+                >
+                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Adicionar mais itens</span>
+                </button>
               </div>
             </section>
 
@@ -1654,12 +1758,22 @@ export default function CardapioCartDrawer({
                       {selectedBairro
                         ? (brandConfig?.tabelaTaxasBairros || []).some((item) => item.bairro.toLowerCase() === selectedBairro.trim().toLowerCase())
                           ? `${selectedBairro}: taxa de ${formatPrice(deliveryQuote.fee)} incluída.`
-                          : `${selectedBairro}: taxa padrão de ${formatPrice(deliveryQuote.fee)} incluída.`
-                        : deliveryQuote.fee === 0
-                          ? "Sem taxa de entrega neste pedido."
-                          : `Taxa padrão de ${formatPrice(deliveryQuote.fee)} incluída no resumo.`}
+                          : `${selectedBairro} não está na lista de bairros — aplicada taxa padrão de ${formatPrice(deliveryQuote.fee)}, sujeita à conferência da loja.`
+                        : neighborhoodFees.length > 0
+                          ? `Selecione seu bairro acima para confirmar a taxa (estimativa atual: ${deliveryQuote.fee === 0 ? "Grátis" : formatPrice(deliveryQuote.fee)}).`
+                          : deliveryQuote.fee === 0
+                            ? "Sem taxa de entrega neste pedido."
+                            : `Taxa padrão de ${formatPrice(deliveryQuote.fee)} incluída no resumo.`}
                     </p>
                   </div>
+                )}
+                {!deliveryEnabled && (pickupEnabled || dineInEnabled) && (
+                  <p className="mt-2.5 rounded-xl border border-[var(--km-line)] bg-[var(--km-panel)] px-3 py-2 text-xs text-[var(--km-muted)]">
+                    Entrega indisponível neste restaurante. Escolha{" "}
+                    <strong className="text-[var(--km-ink)]">
+                      {pickupEnabled && dineInEnabled ? "Retirada ou Consumo local" : pickupEnabled ? "Retirada" : "Consumo local"}
+                    </strong>.
+                  </p>
                 )}
                 </div>
               </section>
@@ -1775,6 +1889,20 @@ export default function CardapioCartDrawer({
                   onSelect={selectPayment}
                   fulfillment={deliveryMethod}
                 />
+                {availablePayments.length === 0 && (
+                  <div
+                    role="alert"
+                    className="mt-3 flex items-start gap-2 rounded-2xl border p-3 text-xs font-semibold"
+                    style={{
+                      backgroundColor: "var(--km-alert-soft)",
+                      borderColor: "var(--km-alert-border)",
+                      color: "var(--km-alert-text)",
+                    }}
+                  >
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>Este restaurante ainda não configurou formas de pagamento para pedidos online.</span>
+                  </div>
+                )}
                 {paymentDetail === "pix" && (
                   <p className="mt-2 text-xs leading-relaxed text-[var(--km-muted)]">
                     {brandConfig?.pixDirect
@@ -1873,6 +2001,19 @@ export default function CardapioCartDrawer({
                             <span>Seu troco será</span>
                             <span className="tabular-nums">{formatPrice(trocoCalculado)}</span>
                           </div>
+                        )}
+                        {trocoPara.trim() !== "" && (!Number.isFinite(Number(trocoPara)) || trocoValorNum < total) && (
+                          <p
+                            className="rounded-xl border px-3 py-2 text-xs font-semibold"
+                            style={{
+                              backgroundColor: "var(--km-alert-soft)",
+                              borderColor: "var(--km-alert-border)",
+                              color: "var(--km-alert-text)",
+                            }}
+                            role="status"
+                          >
+                            Informe um valor igual ou maior que {formatPrice(total)} para calcular o troco.
+                          </p>
                         )}
                       </div>
                     )}
@@ -2057,22 +2198,96 @@ export default function CardapioCartDrawer({
                   <span className="font-display text-lg font-black text-[var(--km-accent-text)] tabular-nums">{formatPrice(total)}</span>
                 </div>
               </div>
-              {remainingMinimum > 0 && (
-                <p className="mt-2.5 rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs font-semibold leading-relaxed text-rose-500 dark:text-rose-300" role="status">
-                  Faltam <strong className="tabular-nums">{formatPrice(remainingMinimum)}</strong> para o pedido mínimo ({formatPrice(minimumOrder)}).
-                </p>
+              {cartCatalogDrift.size > 0 && (
+                <div
+                  className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-semibold"
+                  style={{
+                    backgroundColor: "var(--km-alert-soft)",
+                    borderColor: "var(--km-alert-border)",
+                    color: "var(--km-alert-text)",
+                  }}
+                  role="status"
+                >
+                  <span>
+                    Revise {cartCatalogDrift.size} {cartCatalogDrift.size === 1 ? "item alterado" : "itens alterados"} na sacola para continuar.
+                  </span>
+                  {activeSection !== "cart-items" && (
+                    <button
+                      type="button"
+                      onClick={() => navigateToStep("cart-items")}
+                      className="shrink-0 underline underline-offset-2 font-bold cursor-pointer"
+                    >
+                      Ver itens
+                    </button>
+                  )}
+                </div>
               )}
-              <button
-                type="button"
-                onClick={() => nextSection ? continueToSection(nextSection) : handleCheckout()}
-                disabled={!orderingEnabled || availablePayments.length === 0}
-                aria-label={!orderingEnabled ? "Pedidos pausados" : availablePayments.length === 0 ? "Pagamento indisponível" : nextStep ? `Continuar para ${nextStep.label.toLowerCase()}` : "Revisar pedido"}
-                className="mt-2.5 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--km-accent)] px-6 text-xs font-black uppercase tracking-wider text-[var(--km-on-accent)] shadow-md transition hover:bg-[var(--km-accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[var(--km-raised)] disabled:text-[var(--km-muted)] cursor-pointer"
-                id="btn-confirm-order"
-              >
-                <span>{!orderingEnabled ? "Pedidos pausados" : availablePayments.length === 0 ? "Pagamento indisponível" : nextStep ? `Continuar para ${nextStep.label.toLowerCase()}` : "Revisar pedido"}</span>
-                {orderingEnabled && <ArrowRight className="h-4 w-4" />}
-              </button>
+              {remainingMinimum > 0 && orderingEnabled && availablePayments.length > 0 && (
+                <div
+                  className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs"
+                  style={{
+                    backgroundColor: "var(--km-alert-soft)",
+                    borderColor: "var(--km-alert-border)",
+                    color: "var(--km-alert-text)",
+                  }}
+                  role="status"
+                  id="cart-minimum-order-notice"
+                >
+                  <span className="font-semibold">
+                    Pedido mínimo: <strong className="tabular-nums">{formatPrice(minimumOrder)}</strong>
+                  </span>
+                  {deliveryMethod === "delivery" && pickupEnabled && !brandConfig?.pedidoMinimoRetirada && (
+                    <button
+                      type="button"
+                      id="btn-cart-switch-pickup"
+                      onClick={() => {
+                        setDeliveryMethod("pickup");
+                        clearValidation("cart-receive-methods");
+                      }}
+                      className="inline-flex min-h-9 items-center rounded-full border border-[var(--km-line-strong)] bg-[var(--km-dialog)] px-3 py-1 text-[11px] font-bold text-[var(--km-ink)] transition hover:border-[var(--km-accent-border)] hover:text-[var(--km-accent-text)] cursor-pointer"
+                    >
+                      Retirar no balcão
+                    </button>
+                  )}
+                </div>
+              )}
+              {(() => {
+                const minimumModeLabel = deliveryMethod === "pickup" ? "para retirada" : "para entrega";
+                const blockedByMinimum = orderingEnabled && availablePayments.length > 0 && remainingMinimum > 0;
+                const buttonLabel = !orderingEnabled
+                  ? "Pedidos pausados"
+                  : availablePayments.length === 0
+                    ? "Pagamento indisponível"
+                    : blockedByMinimum
+                      ? `Faltam ${formatPrice(remainingMinimum)} ${minimumModeLabel} · Adicionar itens`
+                      : nextStep
+                        ? `Continuar para ${nextStep.label.toLowerCase()}`
+                        : "Revisar pedido";
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (blockedByMinimum) {
+                        onClose();
+                        return;
+                      }
+                      if (nextSection) continueToSection(nextSection);
+                      else handleCheckout();
+                    }}
+                    disabled={!orderingEnabled || availablePayments.length === 0}
+                    aria-label={buttonLabel}
+                    className="mt-2.5 flex min-h-12 w-full items-center justify-center gap-2 rounded-full bg-[var(--km-accent)] px-4 py-2.5 text-center text-xs font-black uppercase tracking-wider text-[var(--km-on-accent)] shadow-md transition hover:bg-[var(--km-accent-hover)] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[var(--km-raised)] disabled:text-[var(--km-muted)] cursor-pointer"
+                    id="btn-confirm-order"
+                  >
+                    <span>{buttonLabel}</span>
+                    {orderingEnabled && availablePayments.length > 0 && (
+                      blockedByMinimum
+                        ? <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        : <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })()}
             </div>
           </>
         )}

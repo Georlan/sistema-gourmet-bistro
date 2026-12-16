@@ -16,11 +16,11 @@ test('waiter table actions distinguish reprint from Conta da Mesa', () => {
   assert.doesNotMatch(source, /Extrato Completo|Apenas Valores/);
 });
 
-test('cashier table detail names the two total print actions explicitly', () => {
+test('cashier detail exposes reprint and distinguishes Conta Total', () => {
   const source = read('src/components/caixa/orders/KanbanOrderDetails.tsx');
 
   assert.doesNotMatch(source, /<span>Reimprimir produção<\/span>/);
-  assert.match(source, /<span>Reimprimir Total<\/span>/);
+  assert.match(source, /<span>Reimprimir<\/span>/);
   assert.match(source, /<span>Conta Total<\/span>/);
   assert.doesNotMatch(source, /<span>Fechamento<\/span>/);
   assert.doesNotMatch(source, /Comanda Inteira|Só Valores|Apenas Valores/);

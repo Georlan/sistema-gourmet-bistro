@@ -83,7 +83,7 @@ test('vendas and caixa expose existing operational views as children', () => {
   const caixa = parents().find((item) => item.id === 'financeiro');
 
   assert.deepEqual(vendas?.children?.map((child) => child.label), [
-    'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Retiradas', 'Entregas',
+    'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Retiradas', 'Entregas', 'Histórico',
   ]);
   assert.deepEqual(caixa?.children?.map((child) => child.label), [
     'Turno atual', 'Movimentações', 'Fechamento',
@@ -91,7 +91,7 @@ test('vendas and caixa expose existing operational views as children', () => {
 
   assert.deepEqual(getCashierNavigationTarget('vendas_cozinha'), { tab: 'operacao', subTab: 'kds' });
   assert.deepEqual(getCashierNavigationTarget('vendas_retiradas'), { tab: 'operacao', subTab: 'retiradas' });
-  assert.deepEqual(getCashierNavigationTarget('vendas_entregas'), { tab: 'operacao', subTab: 'entregadores' });
+  assert.deepEqual(getCashierNavigationTarget('vendas_entregas'), { tab: 'operacao', subTab: 'entregas' });
   assert.deepEqual(getCashierNavigationTarget('caixa_fechamento'), { tab: 'financeiro', subTab: 'fechamento' });
   assert.equal(getCashierNavigationParentId('vendas_salao'), 'operacao');
   assert.equal(getCashierNavigationParentId('caixa_movimentacoes'), 'financeiro');
@@ -173,10 +173,12 @@ test('gestão expõe relatórios e equipe como destinos canônicos', () => {
     'Vendas por produto',
     'Inteligência do Cardápio',
     'Desempenho da equipe',
+    'Entregas',
   ]);
   assert.deepEqual(equipe?.children?.map((child) => child.label), [
     'Pessoas',
     'Funções e acessos',
+    'Entregadores',
   ]);
   assert.deepEqual(getCashierNavigationTarget('relatorios'), {
     tab: 'relatorios', subTab: 'visao_geral',
@@ -193,6 +195,9 @@ test('gestão expõe relatórios e equipe como destinos canônicos', () => {
   assert.deepEqual(getCashierNavigationTarget('relatorios_equipe'), {
     tab: 'relatorios', subTab: 'equipe',
   });
+  assert.deepEqual(getCashierNavigationTarget('relatorios_entregas'), {
+    tab: 'relatorios', subTab: 'entregas',
+  });
   assert.deepEqual(getCashierNavigationTarget('permissoes_cargos'), {
     tab: 'permissoes_cargos', subTab: 'pessoas',
   });
@@ -201,6 +206,9 @@ test('gestão expõe relatórios e equipe como destinos canônicos', () => {
   });
   assert.deepEqual(getCashierNavigationTarget('equipe_funcoes_acessos'), {
     tab: 'permissoes_cargos', subTab: 'cargos_permissoes',
+  });
+  assert.deepEqual(getCashierNavigationTarget('equipe_entregadores'), {
+    tab: 'permissoes_cargos', subTab: 'entregadores',
   });
 });
 
@@ -329,14 +337,44 @@ test('a stale or mismatched child falls back to the selected parent default', ()
 
 test('every nested parent always has exactly one active child', () => {
   for (const parent of parents().filter((item) => item.children?.length)) {
-    const states = [parent.target, ...(parent.children ?? []).map((child) => child.target)];
+    const visibleChildren = (parent.children ?? []).filter((child) => !child.navigationHidden);
+    const states = [parent.target, ...visibleChildren.map((child) => child.target)];
     for (const state of states) {
-      const activeChildren = parent.children?.filter((child) =>
-        !child.navigationHidden && isCashierNavigationActive(child.id, state.tab, state.subTab)) ?? [];
+      const activeChildren = visibleChildren.filter((child) =>
+        isCashierNavigationActive(child.id, state.tab, state.subTab));
       assert.equal(activeChildren.length, 1, `${parent.id}/${state.subTab} must have one active child`);
       assert.equal(isCashierNavigationActive(parent.id, state.tab, state.subTab), true);
     }
   }
+});
+
+test('Vendas -> Entregas, Equipe -> Entregadores e Relatórios -> Entregas são destinos separados', () => {
+  assert.equal(isCashierNavigationActive('vendas_pedidos', 'operacao', 'retiradas'), false);
+  assert.equal(isCashierNavigationActive('vendas_pedidos', 'operacao', 'entregas'), false);
+  assert.equal(isCashierNavigationActive('operacao', 'operacao', 'retiradas'), true);
+  assert.equal(isCashierNavigationActive('operacao', 'operacao', 'entregas'), true);
+  assert.equal(isCashierNavigationActive('vendas_entregas', 'operacao', 'entregas'), true);
+  assert.equal(isCashierNavigationActive('vendas_entregas', 'operacao', 'entregadores'), true);
+  assert.equal(isCashierNavigationActive('permissoes_cargos', 'operacao', 'entregas'), false);
+  assert.equal(isCashierNavigationActive('equipe_entregadores', 'operacao', 'entregas'), false);
+
+  assert.equal(isCashierNavigationActive('permissoes_cargos', 'permissoes_cargos', 'entregadores'), true);
+  assert.equal(isCashierNavigationActive('equipe_entregadores', 'permissoes_cargos', 'entregadores'), true);
+  assert.equal(isCashierNavigationActive('operacao', 'permissoes_cargos', 'entregadores'), false);
+  assert.equal(isCashierNavigationActive('vendas_entregas', 'permissoes_cargos', 'entregadores'), false);
+
+  assert.equal(isCashierNavigationActive('relatorios', 'relatorios', 'entregas'), true);
+  assert.equal(isCashierNavigationActive('relatorios_entregas', 'relatorios', 'entregas'), true);
+
+  assert.deepEqual(normalizeCashierNavigationState('operacao', 'entregadores'), {
+    tab: 'operacao', subTab: 'entregas',
+  });
+  assert.deepEqual(normalizeCashierNavigationState('permissoes_cargos', 'entregadores'), {
+    tab: 'permissoes_cargos', subTab: 'entregadores',
+  });
+  assert.deepEqual(normalizeCashierNavigationState('relatorios', 'entregas'), {
+    tab: 'relatorios', subTab: 'entregas',
+  });
 });
 
 test('child aliases select the canonical visible shortcut only inside their parent', () => {
@@ -534,6 +572,7 @@ test('Pocket mostra apenas os grupos operacionais essenciais nesta primeira redu
   assert.deepEqual(pocketTeam?.children?.map((child) => child.id), [
     'equipe_pessoas',
     'equipe_funcoes_acessos',
+    'equipe_entregadores',
   ]);
 
   const pocketSettings = pocketGroups

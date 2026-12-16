@@ -13,11 +13,14 @@ import { RelatoriosVisaoGeralTab } from '../../relatorios/RelatoriosVisaoGeralTa
 const RelatorioDreTab = lazy(() => import('../../relatorios/RelatorioDreTab'));
 const RelatorioFluxoCaixaTab = lazy(() => import('../../relatorios/RelatorioFluxoCaixaTab'));
 const FinanceiroGestaoTab = lazy(() => import('../../relatorios/FinanceiroGestaoTab'));
+import { RelatoriosEntregasTab } from './RelatoriosEntregasTab';
+import type { CourierPerson } from '../team/EquipeEntregadoresTab';
 import type { CashierNotice } from '../cashierContracts';
 import type { useCashierOrders } from '../orders/useCashierOrders';
 
 interface Props {
   deliveryOrders: ReturnType<typeof useCashierOrders>['deliveryOrders'];
+  motoboys?: CourierPerson[];
   activeKitchenItems: readonly { status: string }[];
   apiCategorias: CatalogCategory[];
   apiBaseUrl: string;
@@ -26,6 +29,7 @@ interface Props {
   activeSubTab: string;
   setActiveSubTab: (tab: string) => void;
   showToast: CashierNotice;
+  onOpenDeliveriesOperation?: () => void;
 }
 
 export default function CashierReports({
@@ -36,8 +40,10 @@ export default function CashierReports({
   setActiveSubTab,
   showToast,
   deliveryOrders,
+  motoboys,
   activeKitchenItems,
   apiCategorias,
+  onOpenDeliveriesOperation,
 }: Props) {
   const [waitersPerformance, setWaitersPerformance] = useState<
     { nome_garcon: string; pedidos_atendidos: number; comissao_acumulada: number }[]
@@ -157,7 +163,7 @@ export default function CashierReports({
                 Líquido de Hoje
               </span>
               <strong className={"text-xl text-koma-foreground font-mono block mt-1"}>
-                R$ $
+                R${' '}
                 {(generalStats?.faturamento_hoje ?? 0.0).toLocaleString('pt-BR', {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2,
@@ -201,12 +207,12 @@ export default function CashierReports({
 
           {/* Date Filters & Middle Metrics */}
           <div className={"bg-koma-card border border-koma-border p-4 rounded-2xl space-y-4"}>
-            <div className={"flex justify-between items-center border-b border-koma-border pb-3"}>
+            <div className={"flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center border-b border-koma-border pb-3"}>
               <div className={"flex items-center gap-2"}>
                 <span className={"font-serif font-bold text-koma-secondary"}>Relatório Consolidado</span>
               </div>
               <div
-                className={"flex gap-1 bg-koma-page p-1 rounded-xl border border-koma-border"}
+                className={"flex flex-wrap gap-1 bg-koma-page p-1 rounded-xl border border-koma-border"}
               >
                 {[
                   { id: '7', label: 'Últimos 7 dias' },
@@ -239,7 +245,7 @@ export default function CashierReports({
                     Receita Líquida
                   </span>
                   <strong className={"text-base text-koma-foreground mt-1 block"}>
-                    R$ $
+                    R${' '}
                     {(generalStats?.faturamento ?? 0.0).toLocaleString('pt-BR', {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
@@ -247,7 +253,7 @@ export default function CashierReports({
                   </strong>
                 </div>
                 <span
-                  className={"text-[10px] text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded flex items-center gap-0.5"}
+                  className={"text-[10px] text-emerald-700 dark:text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded flex items-center gap-0.5"}
                 >
                   <ArrowUpRight size={10} /> Real
                 </span>
@@ -267,7 +273,7 @@ export default function CashierReports({
                   </strong>
                 </div>
                 <span
-                  className={"text-[10px] text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded flex items-center gap-0.5"}
+                  className={"text-[10px] text-emerald-700 dark:text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded flex items-center gap-0.5"}
                 >
                   <ArrowUpRight size={10} /> Real
                 </span>
@@ -283,7 +289,7 @@ export default function CashierReports({
                     Ticket Médio
                   </span>
                   <strong className={"text-base text-koma-foreground mt-1 block"}>
-                    R$ $
+                    R${' '}
                     {(generalStats?.ticket_medio ?? 0.0).toLocaleString('pt-BR', {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
@@ -291,7 +297,7 @@ export default function CashierReports({
                   </strong>
                 </div>
                 <span
-                  className={"text-[10px] text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded flex items-center gap-0.5"}
+                  className={"text-[10px] text-emerald-700 dark:text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded flex items-center gap-0.5"}
                 >
                   <ArrowUpRight size={10} /> Real
                 </span>
@@ -313,7 +319,7 @@ export default function CashierReports({
 
               <div className={"relative h-28 w-28 flex items-center justify-center"}>
                 <svg className={"absolute inset-0 transform -rotate-90"} viewBox="0 0 100 100">
-                  <circle cx="50" cy="50" r="42" stroke="#27272A" strokeWidth="8" fill="transparent" />
+                  <circle cx="50" cy="50" r="42" stroke="var(--koma-border-default)" strokeWidth="8" fill="transparent" />
                   <circle
                     cx="50"
                     cy="50"
@@ -409,7 +415,7 @@ export default function CashierReports({
                           idx === 0
                             ? 'bg-emerald-600 text-white'
                             : idx === 1
-                              ? 'bg-[#10b981] text-[#121214]'
+                              ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-300'
                               : 'bg-koma-panel text-koma-subtle'
                         }`}
                       >
@@ -472,6 +478,16 @@ export default function CashierReports({
       )}
       {(activeTab === 'relatorios' || activeTab === 'dashboard') && activeSubTab === 'equipe' && (
         <EquipeDesempenhoTab apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} showToast={showToast} />
+      )}
+      {(activeTab === 'relatorios' || activeTab === 'dashboard') && ['entregas', 'entregadores', 'historico_entregas'].includes(activeSubTab) && (
+        <RelatoriosEntregasTab
+          apiBaseUrl={apiBaseUrl}
+          authHeaders={authHeaders}
+          deliveryOrders={deliveryOrders}
+          motoboys={motoboys}
+          showToast={showToast}
+          onOpenDeliveriesOperation={onOpenDeliveriesOperation}
+        />
       )}
     </>
   );

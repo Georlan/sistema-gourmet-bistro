@@ -64,7 +64,7 @@ export function CashierTableDialogs({
           onClick={(e) => {
             if (e.target === e.currentTarget && !tableMutation) setShowAddMesaModal(false);
           }}
-          className={"fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"}
+          className={"fixed inset-0 z-50 flex items-center justify-center bg-koma-overlay p-4"}
         >
           <form
             role="dialog" aria-modal="true" aria-labelledby="table-create-title"
@@ -243,7 +243,7 @@ export function CashierTableDialogs({
               setIsConfirmingDelete(false);
             }
           }}
-          className={"fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"}
+          className={"fixed inset-0 z-50 flex items-center justify-center bg-koma-overlay p-4"}
         >
           <form
             onSubmit={handleUpdateMesaSubmit}

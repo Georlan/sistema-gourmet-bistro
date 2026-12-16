@@ -39,7 +39,7 @@ export function SuperAdminOperationsHub({
             role="tab"
             aria-selected={activeView === "devices"}
             onClick={() => onChangeView("devices")}
-            className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
+            className={`sa-focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
               activeView === "devices"
                 ? "bg-koma-raised font-bold text-koma-foreground shadow-sm"
                 : "text-koma-muted hover:text-koma-foreground"
@@ -53,7 +53,7 @@ export function SuperAdminOperationsHub({
             role="tab"
             aria-selected={activeView === "incidents"}
             onClick={() => onChangeView("incidents")}
-            className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
+            className={`sa-focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
               activeView === "incidents"
                 ? "bg-koma-raised font-bold text-koma-foreground shadow-sm"
                 : "text-koma-muted hover:text-koma-foreground"

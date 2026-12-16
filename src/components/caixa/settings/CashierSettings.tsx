@@ -1,10 +1,11 @@
-import { Loader2, RefreshCw, Sparkles } from 'lucide-react';
+import { Loader2, RefreshCw } from 'lucide-react';
 import React, { useState } from 'react';
 import { projectCashierSalonTables } from '../../../domain/cashierSalonProjection';
 import { Table } from '../../../types';
 import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/FirstAccessOnboarding';
 import type { CaixaPanelProps, CashierNotice, CashierTab } from '../cashierContracts';
 import { CashierAppearanceSettings } from './CashierAppearanceSettings';
+import { CashierInitialSetupPanel } from './CashierInitialSetupPanel';
 import { CashierIntegrationsSettings } from './CashierIntegrationsSettings';
 import { CashierPrintingSettings } from './CashierPrintingSettings';
 import { CashierServiceTaxSettings } from './CashierServiceTaxSettings';
@@ -144,26 +145,15 @@ export default function CashierSettings({
           {isAppearance && <CashierAppearanceSettings />}
 
           {isInitialSetup && (
-            <section className="rounded-2xl border border-koma-border bg-koma-panel p-5 sm:p-6" aria-labelledby="cashier-initial-setup-title">
-              <div className="flex items-start gap-3">
-                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl border border-koma-border bg-koma-raised text-emerald-700 dark:text-emerald-300">
-                  <Sparkles size={18} />
-                </span>
-                <div className="min-w-0">
-                  <h2 id="cashier-initial-setup-title" className="text-sm font-bold text-koma-foreground">Implantação inicial</h2>
-                  <p className="mt-1 max-w-2xl text-[11px] leading-relaxed text-koma-muted">
-                    Revise dados básicos, horários e o primeiro cardápio pelo fluxo guiado de ativação do restaurante.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={openInitialSetup}
-                    className="mt-4 inline-flex min-h-11 items-center justify-center rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
-                  >
-                    Reabrir implantação inicial
-                  </button>
-                </div>
-              </div>
-            </section>
+            <div aria-label="Implantação inicial">
+              <CashierInitialSetupPanel
+                apiBaseUrl={apiBaseUrl}
+                authHeaders={authHeaders}
+                onOpenInitialSetup={openInitialSetup}
+                setActiveTab={setActiveTab}
+                setActiveSubTab={setActiveSubTab}
+              />
+            </div>
           )}
 
           {remoteSettingsUnavailable && (

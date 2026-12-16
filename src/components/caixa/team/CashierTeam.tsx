@@ -1,10 +1,10 @@
 import { useActionDialog, userMessage } from '../../shared/useActionDialog';
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 import { useEffect, useRef, useState } from 'react';
-import { API } from '../../../config/caixaService';
 import { SystemUser } from '../../../types';
 import { EquipeCargosTab } from '../../equipe/EquipeCargosTab';
 import { EquipePessoasTab } from '../../equipe/EquipePessoasTab';
+import { EquipeEntregadoresTab, type CourierPerson } from './EquipeEntregadoresTab';
 import type { CashierNotice } from '../cashierContracts';
 
 interface Props {
@@ -14,6 +14,18 @@ interface Props {
   activeSubTab: string;
   setActiveSubTab: (tab: string) => void;
   showToast: CashierNotice;
+  motoboys?: CourierPerson[];
+  motoboysLoadState?: 'idle' | 'loading' | 'loaded' | 'error';
+  hasCourierApp?: boolean;
+  novoMotoboyNome?: string;
+  novoMotoboyTelefone?: string;
+  setNewMotoboyNome?: (value: string) => void;
+  setNewMotoboyTelefone?: (value: string) => void;
+  onAddMotoboy?: (event: React.FormEvent, nome: string, telefone: string) => Promise<void>;
+  onGenerateCourierLink?: (motoboyId: string) => Promise<void>;
+  onRevokeCourierAccess?: (motoboyId: string) => Promise<void>;
+  onRefreshMotoboys?: () => Promise<void>;
+  onOpenDeliveriesOperation?: () => void;
 }
 
 export default function CashierTeam({
@@ -21,8 +33,19 @@ export default function CashierTeam({
   authHeaders,
   activeTab,
   activeSubTab,
-  setActiveSubTab,
   showToast,
+  motoboys = [],
+  motoboysLoadState = 'loaded',
+  hasCourierApp = false,
+  novoMotoboyNome = '',
+  novoMotoboyTelefone = '',
+  setNewMotoboyNome = () => {},
+  setNewMotoboyTelefone = () => {},
+  onAddMotoboy = async () => {},
+  onGenerateCourierLink = async () => {},
+  onRevokeCourierAccess = async () => {},
+  onRefreshMotoboys = async () => {},
+  onOpenDeliveriesOperation = () => {},
 }: Props) {
   const actionDialog = useActionDialog(authHeaders.Authorization);
   const [systemUsers, setSystemUsers] = useState<SystemUser[]>([]);
@@ -56,10 +79,13 @@ export default function CashierTeam({
   }, [activeTab, apiBaseUrl, authHeaders.Authorization]);
 
   useEffect(() => {
-    if (activeTab === 'permissoes_cargos' && ['pessoas', 'equipe', 'convites'].includes(activeSubTab)) {
-      fetchSystemUsers();
+    if (activeTab === 'permissoes_cargos' && ['pessoas', 'equipe', 'convites', 'entregadores', 'motoboys'].includes(activeSubTab)) {
+      void fetchSystemUsers();
+      if (['entregadores', 'motoboys'].includes(activeSubTab) && motoboysLoadState === 'idle') {
+        void onRefreshMotoboys();
+      }
     }
-  }, [activeTab, activeSubTab]);
+  }, [activeTab, activeSubTab, motoboysLoadState]);
 
   const hasPendingInvites = systemUsers.some((user) => user.status === 'pendente_ativacao');
   useEffect(() => {
@@ -80,7 +106,7 @@ export default function CashierTeam({
       const errorData = await res.json().catch(() => ({}));
       throw new Error(userMessage(errorData.detail, 'Falha ao cadastrar funcionário'));
     }
-    await fetchSystemUsers();
+    await Promise.all([fetchSystemUsers(), onRefreshMotoboys()]);
     window.dispatchEvent(new CustomEvent('koma_team_updated'));
     showToast('Pessoa cadastrada. Convite na fila de envio por e-mail.');
   };
@@ -126,10 +152,36 @@ export default function CashierTeam({
         throw new Error(userMessage(errorData.detail, 'Não foi possível alterar o acesso.'));
       }
       showToast('Acesso atualizado com sucesso!');
-      await fetchSystemUsers();
+      await Promise.all([fetchSystemUsers(), onRefreshMotoboys()]);
+      window.dispatchEvent(new CustomEvent('koma_team_updated'));
     } catch (err: any) {
       console.error(err);
       showToast(err?.message || 'Erro ao atualizar o acesso.', 'error');
+      throw err;
+    }
+  };
+
+  const handleReactivateCourier = async (courier: CourierPerson) => {
+    try {
+      const res = await fetch(`${apiBaseUrl}/comandas/motoboys/cadastro`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nome: courier.nome,
+          telefone: courier.telefone,
+          ativo: true,
+        }),
+      });
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(userMessage(errorData.detail, 'Não foi possível reativar o entregador.'));
+      }
+      showToast(`Entregador ${courier.nome} reativado com sucesso!`);
+      await Promise.all([fetchSystemUsers(), onRefreshMotoboys()]);
+      window.dispatchEvent(new CustomEvent('koma_team_updated'));
+    } catch (err: any) {
+      console.error(err);
+      showToast(err?.message || 'Erro ao reativar o entregador.', 'error');
       throw err;
     }
   };
@@ -146,7 +198,8 @@ export default function CashierTeam({
       });
       if (res.ok) {
         showToast(removerCadastro ? 'Pessoa removida da equipe. Telefone liberado para novo cadastro!' : 'Acesso desativado e sessões revogadas com sucesso!');
-        await fetchSystemUsers();
+        await Promise.all([fetchSystemUsers(), onRefreshMotoboys()]);
+        window.dispatchEvent(new CustomEvent('koma_team_updated'));
       } else {
         const errorData = await res.json().catch(() => ({}));
         throw new Error(userMessage(errorData.detail, 'Erro ao remover a pessoa.'));
@@ -173,6 +226,28 @@ export default function CashierTeam({
       )}
       {activeTab === 'permissoes_cargos' && ['cargos_permissoes', 'cargos', 'permissoes'].includes(activeSubTab) && (
         <EquipeCargosTab apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} />
+      )}
+      {activeTab === 'permissoes_cargos' && ['entregadores', 'motoboys'].includes(activeSubTab) && (
+        <EquipeEntregadoresTab
+          motoboys={motoboys}
+          motoboysLoadState={motoboysLoadState}
+          systemUsers={systemUsers}
+          hasCourierApp={hasCourierApp}
+          novoMotoboyNome={novoMotoboyNome}
+          novoMotoboyTelefone={novoMotoboyTelefone}
+          setNewMotoboyNome={setNewMotoboyNome}
+          setNewMotoboyTelefone={setNewMotoboyTelefone}
+          onAddMotoboy={onAddMotoboy}
+          onCreateWithInvite={handleAddUser}
+          onGenerateCourierLink={onGenerateCourierLink}
+          onRevokeCourierAccess={onRevokeCourierAccess}
+          onReactivateCourier={handleReactivateCourier}
+          onUpdateAccess={handleUpdateAccess}
+          onResendInvite={handleResendInvite}
+          onRemoveUser={handleDeleteUser}
+          onRetryLoad={() => void onRefreshMotoboys()}
+          onOpenDeliveriesOperation={onOpenDeliveriesOperation}
+        />
       )}
     </>
   );

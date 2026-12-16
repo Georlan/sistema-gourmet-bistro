@@ -8,6 +8,7 @@ interface CashierMobileBottomBarProps {
   activeSubTab: string;
   onNavigate: (navigationId: string) => void;
   onOpenMenu: () => void;
+  newSalesBlocked?: boolean;
   dedicatedKds?: boolean;
   orderCount?: number;
   kitchenCount?: number;
@@ -23,6 +24,7 @@ interface DockActionProps {
   countTone?: 'orders' | 'kitchen';
   shiftOpen?: boolean;
   ariaLabel?: string;
+  disabled?: boolean;
 }
 
 const DockAction: React.FC<DockActionProps> = ({
@@ -34,10 +36,13 @@ const DockAction: React.FC<DockActionProps> = ({
   countTone = 'orders',
   shiftOpen,
   ariaLabel,
+  disabled = false,
 }) => (
   <button
     type="button"
     className="cashier-mobile-bottom-bar__action"
+    disabled={disabled}
+    title={disabled ? 'Bloqueado por falta de pagamento' : undefined}
     onClick={onClick}
     aria-current={active ? 'page' : undefined}
     aria-label={ariaLabel ?? label}
@@ -58,7 +63,7 @@ const DockAction: React.FC<DockActionProps> = ({
         />
       )}
     </span>
-    <span className="cashier-mobile-bottom-bar__label">{label}</span>
+    <span className={disabled ? "cashier-mobile-bottom-bar__label line-through" : "cashier-mobile-bottom-bar__label"}>{label}</span>
     {shiftOpen !== undefined && (
       <span id="cashier-mobile-shift-status" className="sr-only">
         {shiftOpen ? 'Turno aberto' : 'Turno fechado'}
@@ -76,6 +81,7 @@ export const CashierMobileBottomBar: React.FC<CashierMobileBottomBarProps> = ({
   activeSubTab,
   onNavigate,
   onOpenMenu,
+  newSalesBlocked = false,
   dedicatedKds = true,
   orderCount = 0,
   kitchenCount = 0,
@@ -99,6 +105,7 @@ export const CashierMobileBottomBar: React.FC<CashierMobileBottomBarProps> = ({
         <DockAction
           icon={CirclePlus}
           label="+ Pedido"
+          disabled={newSalesBlocked}
           active={isPdvActive}
           onClick={() => onNavigate('vendas_novo_pedido')}
         />

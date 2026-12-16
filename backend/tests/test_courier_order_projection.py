@@ -234,3 +234,59 @@ def test_cancelled_is_not_displayed_as_delivered(handoff, kind, history):
     )
     assert result.status_code == 200, result.text
     assert [row["id"] for row in result.json()] == [handoff.first]
+
+
+def test_shift_order_history_uses_terminal_time_and_not_payment_or_civil_day(handoff):
+    from datetime import datetime, timedelta, timezone
+    from app.models import CaixaTurno
+
+    h = handoff
+    now = datetime.now(timezone.utc)
+    opened = now - timedelta(hours=7)
+    with SessionLocal() as db:
+        shift = CaixaTurno(restaurante_id=h.rid, aberto_por_id=h.uid, aberto_em=opened, saldo_inicial=0)
+        db.add(shift)
+        first = db.get(Comanda, h.first)
+        first.criado_em = opened - timedelta(days=1)
+        first.fechada = True
+        first.fechado_em = opened
+        first.delivery_status = "finalizado"  # Some items cancelled, order itself concluded.
+        cancelled = db.get(Comanda, h.add_order(db, 1))
+        cancelled.tipo = "Consumo no Local"
+        cancelled.delivery_status = None
+        cancelled.fechada = True
+        cancelled.fechado_em = now
+        for item in cancelled.itens:
+            item.status = "cancelado"
+        old = db.get(Comanda, h.add_order(db, 2))
+        old.fechada = True
+        old.fechado_em = opened - timedelta(seconds=1)
+        old.delivery_status = "finalizado"
+        active = db.get(Comanda, h.add_order(db, 3))
+        active.criado_em = now  # A cancelled item does not make an active order cancelled.
+        future = db.get(Comanda, h.add_order(db, 4))
+        future.fechada = True
+        future.fechado_em = now + timedelta(days=1)
+        future.delivery_status = "finalizado"
+        db.commit()
+        shift_id = shift.id
+        cancelled_id = cancelled.id
+
+    auth = {"Authorization": "Bearer " + create_access_token(subject=h.uid, restaurante_id=h.rid, role="admin")}
+    for suffix, expected in [("concluidos", h.first), ("cancelados", cancelled_id)]:
+        response = h.client.get(f"/comandas/turno-atual/{suffix}", headers=auth)
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["turno"]["id"] == shift_id
+        assert [order["id"] for order in result["pedidos"]] == [expected]
+        assert "delivery_telefone" not in result["pedidos"][0]
+        assert result["mais_resultados"] is False
+
+    with SessionLocal() as db:
+        db.get(CaixaTurno, shift_id).status = "fechado"
+        db.get(CaixaTurno, shift_id).fechado_em = now
+        db.commit()
+    response = h.client.get("/comandas/turno-atual/concluidos", headers=auth)
+    assert response.status_code == 200, response.text
+    assert response.json()["turno"] is None
+    assert response.json()["pedidos"] == []

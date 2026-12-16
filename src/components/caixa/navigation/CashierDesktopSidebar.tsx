@@ -39,6 +39,7 @@ export function CashierDesktopSidebar({
   entitlements,
   showSalon = true,
   hasOnlineMenu,
+  newSalesBlocked,
   isWsConnected,
   isSidebarTabActive,
   sidebarOrderCount,
@@ -124,7 +125,9 @@ export function CashierDesktopSidebar({
           ) : (
             <CashierSidebarSearch
               groups={getCashierSidebarGroupsForPlan(planId, entitlements, showSalon)}
+              entitlements={entitlements}
               hasOnlineMenu={hasOnlineMenu}
+              newSalesBlocked={newSalesBlocked}
               handleSidebarNavigation={handleSidebarNavigation}
             />
           )}
@@ -139,6 +142,7 @@ export function CashierDesktopSidebar({
             ? getCashierSetupSidebarGroupsForPlan(planId, entitlements)
             : getCashierSidebarGroupsForPlan(planId, entitlements, showSalon)}
           hasOnlineMenu={hasOnlineMenu}
+          newSalesBlocked={newSalesBlocked}
           isSidebarTabActive={isSidebarTabActive}
           sidebarOrderCount={sidebarOrderCount}
           handleSidebarNavigation={handleSidebarNavigation}

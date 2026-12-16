@@ -175,7 +175,7 @@ export function SuperAdminOperatorsTab() {
               <Plus className="h-4 w-4" aria-hidden="true" />
               Novo operador
             </button>
-            <button type="button" onClick={() => void loadData()} disabled={loading} className="sa-btn-secondary min-w-11 px-3 text-xs">
+            <button type="button" onClick={() => void loadData()} disabled={loading} aria-label="Atualizar operadores" className="sa-btn-secondary min-h-11 min-w-11 px-3 text-xs">
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
             </button>
           </div>
@@ -243,11 +243,11 @@ export function SuperAdminOperatorsTab() {
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex gap-1.5">
-                        <button type="button" onClick={() => void toggleActive(op)} className="sa-btn-secondary min-h-10 px-2.5 text-xs">
+                        <button type="button" onClick={() => void toggleActive(op)} className="sa-btn-secondary min-h-11 px-3 text-xs">
                           {op.active ? <UserX className="h-3.5 w-3.5" aria-hidden="true" /> : <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />}
                           {op.active ? "Desativar" : "Reativar"}
                         </button>
-                        <button type="button" onClick={() => void revokeSessions(op)} className="sa-btn-secondary min-h-10 px-2.5 text-xs">
+                        <button type="button" onClick={() => void revokeSessions(op)} className="sa-btn-secondary min-h-11 px-3 text-xs">
                           <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
                           Revogar sessões
                         </button>

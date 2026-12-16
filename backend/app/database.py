@@ -48,10 +48,31 @@ def _close_revoked_websockets(session):
     if pending:
         from .websocket_manager import manager
         for envelope in pending:
-            manager.broadcast_sync(
-                envelope["message"], envelope["restaurante_id"],
-                target_audience=envelope["audience"],
-            )
+            if envelope.get("action") == "super_admin_broadcast":
+                msg = envelope.get("message") or {}
+                manager.broadcast_super_admin_sync(
+                    msg.get("scope", "all"),
+                    reason=msg.get("reason"),
+                )
+            else:
+                manager.broadcast_sync(
+                    envelope["message"], envelope["restaurante_id"],
+                    target_audience=envelope["audience"],
+                )
+
+
+@event.listens_for(Session, "before_commit")
+def _flush_batched_pg_notify(session):
+    if session.in_nested_transaction():
+        return
+    payloads = session.info.pop("_koma_pg_notify_batch", None)
+    if not payloads:
+        return
+    bind = session.get_bind()
+    if bind is None or bind.dialect.name != "postgresql":
+        return
+    from .services.operational_realtime_bus import OperationalRealtimeBus
+    OperationalRealtimeBus.flush_batch(session, payloads)
 
 
 @event.listens_for(Session, "after_rollback")
@@ -59,16 +80,18 @@ def _discard_websocket_revocations(session):
     nested = session.get_nested_transaction()
     snapshots = session.info.get("commit_notification_savepoints", {})
     if nested in snapshots:
-        outbox, revocations, broadcasts, print_monitors = snapshots[nested]
+        outbox, revocations, broadcasts, print_monitors, pg_notify_batch = snapshots[nested]
         session.info["outbox_pending_notification"] = outbox
         session.info["revoked_websocket_sessions"] = set(revocations)
         session.info["operational_realtime_after_commit"] = list(broadcasts)
         session.info["print_monitor_commit_tenants"] = set(print_monitors)
+        session.info["_koma_pg_notify_batch"] = list(pg_notify_batch)
         return
     session.info.pop("outbox_pending_notification", None)
     session.info.pop("revoked_websocket_sessions", None)
     session.info.pop("operational_realtime_after_commit", None)
     session.info.pop("print_monitor_commit_tenants", None)
+    session.info.pop("_koma_pg_notify_batch", None)
 
 
 @event.listens_for(Session, "after_transaction_create")
@@ -79,6 +102,7 @@ def _snapshot_commit_notifications(session, transaction):
             set(session.info.get("revoked_websocket_sessions", set())),
             list(session.info.get("operational_realtime_after_commit", [])),
             set(session.info.get("print_monitor_commit_tenants", set())),
+            list(session.info.get("_koma_pg_notify_batch", [])),
         )
 
 
@@ -91,6 +115,7 @@ def _clean_commit_notifications(session, transaction):
         session.info.pop("revoked_websocket_sessions", None)
         session.info.pop("operational_realtime_after_commit", None)
         session.info.pop("print_monitor_commit_tenants", None)
+        session.info.pop("_koma_pg_notify_batch", None)
         session.info.pop("commit_notification_savepoints", None)
 
 # ContextVar to track the logical restaurante_id for the current request context
@@ -216,6 +241,9 @@ def tenant_session_scope(db: TenantSession, restaurante_id: int):
 def _set_postgres_tenant_for_transaction(session, transaction, connection):
     """Aplica o mesmo tenant efetivo do ORM a toda transação PostgreSQL."""
     if connection.dialect.name != "postgresql":
+        return
+    if getattr(transaction, "nested", False):
+        # Savepoint runs on the parent transaction's connection where is_local=true is already bound.
         return
 
     restaurante_id = _effective_tenant_id(session)
@@ -510,14 +538,24 @@ async def _admit_sync_request(request: Request | None) -> asyncio.BoundedSemapho
 
 async def get_db(request: Request = None):
     """Uma sessão por requisição, com fila assíncrona antes do pool síncrono."""
+    from .database_diagnostics import db_operation_scope
+
+    op_label = None
+    if request is not None:
+        route = request.scope.get("route")
+        route_path = getattr(route, "path", None)
+        if route_path:
+            op_label = f"{request.method} {route_path}"
+
     slots = await _admit_sync_request(request)
     try:
-        db = SessionLocal(restaurante_id=current_restaurante_id.get())
-        try:
-            yield db
-        finally:
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(_DB_CLOSE_EXECUTOR, db.close)
+        with db_operation_scope(op_label):
+            db = SessionLocal(restaurante_id=current_restaurante_id.get())
+            try:
+                yield db
+            finally:
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(_DB_CLOSE_EXECUTOR, db.close)
     finally:
         if slots is not None:
             slots.release()

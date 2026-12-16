@@ -66,7 +66,7 @@ export const SangriaModal: React.FC<SangriaModalProps> = ({
     <>
       <div
         onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-        className="fixed inset-0 bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"
+        className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"
       >
         <div role="dialog" aria-modal="true" aria-label="Retirar dinheiro do caixa" className="cash-register w-full max-w-md bg-koma-dialog border border-koma-border rounded-3xl p-6 space-y-4 text-left shadow-2xl relative animate-scale-in my-8">
           <div className="flex justify-between items-center pb-2 border-b border-koma-border">

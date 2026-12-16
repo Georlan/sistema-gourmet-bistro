@@ -95,7 +95,7 @@ async function expectNoHorizontalOverflow(page: Page) {
 
 async function mockFulfillmentBackend(
   page: Page,
-  initial: { pickupStatus?: string; deliveryStatus?: string; pickupPrintFailure?: boolean } = {},
+  initial: { pickupStatus?: string; deliveryStatus?: string; pickupPrintFailure?: boolean; serviceModes?: string[] } = {},
 ) {
   let pickup = makeOrder('pickup-workspace-e2e', 5001, 'Retirada', 48, {
     delivery_status: initial.pickupStatus || 'pendente',
@@ -262,7 +262,7 @@ async function mockFulfillmentBackend(
     }
 
     if (pathname === '/caixa/configuracoes') {
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(cashierConfig) });
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...cashierConfig, tipos_pedido_ativos: initial.serviceModes }) });
       return;
     }
 
@@ -413,29 +413,26 @@ test('filtros atuam dentro de Pedidos e preservam a busca', async ({ page }) => 
   if (await mobileFilters.isVisible()) {
     const tabs = mobileFilters.getByRole('tab');
     await expect(tabs).toHaveCount(3);
-    if (await page.evaluate(() => window.innerWidth >= 385)) {
-      for (const label of ['Mesas', 'Retiradas', 'Entregas']) {
-        await expect(tabs.getByText(label, { exact: true })).toBeVisible();
-      }
-    } else {
-      const marks = tabs.locator('svg use');
-      await expect(marks).toHaveCount(3);
-      await expect.poll(() => marks.evaluateAll(icons => icons.every(icon => (icon as SVGUseElement).getBBox().width > 0))).toBe(true);
+    for (const label of ['Mesas', 'Retiradas', 'Entregas']) {
+      await expect(tabs.getByText(label, { exact: true })).toBeVisible();
     }
     const boxes = await tabs.evaluateAll(elements => elements.map(tab => {
       const { width, height, top } = tab.getBoundingClientRect();
       return { width, height, top };
     }));
     for (const box of boxes) {
-      expect(box.height).toBeGreaterThanOrEqual(34);
-      expect(box.height).toBeLessThanOrEqual(40);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeLessThanOrEqual(52);
       expect(box.width).toBeCloseTo(boxes[0].width, 0);
       expect(box.top).toBeCloseTo(boxes[0].top, 0);
     }
     await expect(search).toBeVisible();
     const searchBox = (await search.boundingBox())!;
     const centerDifference = Math.abs(searchBox.y + searchBox.height / 2 - (boxes[0].top + boxes[0].height / 2));
-    expect(centerDifference).toBeLessThanOrEqual(2);
+    if (centerDifference > 2) {
+      expect(searchBox.y).toBeGreaterThanOrEqual(boxes[0].top + boxes[0].height);
+      expect(searchBox.y - boxes[0].top - boxes[0].height).toBeLessThanOrEqual(6);
+    }
     await search.click();
     await expect(search).toBeFocused();
   } else {
@@ -477,6 +474,7 @@ test('Retiradas e Entregas permitem completar o trabalho normal sem voltar ao Ka
   await seedCashierSession(page);
   const state = await mockFulfillmentBackend(page);
   await page.goto('/?view=caixa');
+  await openFulfillmentWorkspace(page, 'retiradas');
 
   const pickups = page.locator('#cashier-pickups-workspace');
   await expect(pickups).toBeVisible();
@@ -494,13 +492,14 @@ test('Retiradas e Entregas permitem completar o trabalho normal sem voltar ao Ka
   await expect.poll(state.getAcceptCalls).toBe(1);
   await expect(pickups).toContainText('Aceito · aguardando preparo');
 
-  await pickups.getByRole('button', { name: 'Marcar pronto para retirada' }).click();
+  await pickups.getByRole('button', { name: 'Pronto para retirada' }).click();
   await expect(pickups).toContainText('Pronto para retirada');
-  const pickupCheckout = pickups.getByRole('button', { name: 'Receber e concluir retirada' });
+  const pickupCheckout = pickups.getByRole('button', { name: 'Receber pagamento' });
   await expect(pickupCheckout).toBeVisible();
   await pickupCheckout.click();
   await expect(page.getByRole('button', { name: 'Dinheiro', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('dialog', { name: 'Receber pagamento' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Receber pagamento' }).getByRole('heading', { name: 'Pedido #5001', exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 
   await page.reload();
@@ -544,7 +543,7 @@ test('Retiradas e Entregas permitem completar o trabalho normal sem voltar ao Ka
   await expect(deliveries).toContainText('Em rota');
   state.setFailActiveReads(false);
 
-  const deliveryCheckout = deliveries.getByRole('button', { name: 'Receber e marcar entregue' });
+  const deliveryCheckout = deliveries.getByRole('button', { name: 'Receber pagamento' });
   await expect(deliveryCheckout).toBeVisible();
   await deliveryCheckout.click();
   await expect(page.getByRole('dialog', { name: 'Receber pagamento' })).toBeVisible();
@@ -638,9 +637,9 @@ test('delivery alterado para retirada sai de Entregas e aparece em Retiradas sem
   await expect(pickups).toContainText('Bruno Delivery');
   await expect(pickups).toContainText('Em preparo');
 
-  await pickups.getByRole('button', { name: 'Marcar pronto para retirada' }).click();
+  await pickups.getByRole('button', { name: 'Pronto para retirada' }).click();
   await expect(pickups).toContainText('Pronto para retirada');
-  await pickups.getByRole('button', { name: 'Receber e concluir retirada' }).click();
+  await pickups.getByRole('button', { name: 'Receber pagamento' }).click();
   await expect(page.getByRole('dialog', { name: 'Receber pagamento' })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
@@ -1176,6 +1175,7 @@ test('cancelar retirada pronta usa lifecycle canônico e remove o pedido sem cob
   const card = page.locator('.orders-card--closing').filter({ hasText: 'Ana Retirada' });
   await expect(card).toBeVisible();
   await card.click();
+  await page.locator('.orders-detail-modal').getByText('Mais opções', { exact: true }).click();
   await page.locator('.orders-detail-modal').getByRole('button', { name: 'Cancelar pedido', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Cancelar este pedido?' });
   await dialog.getByPlaceholder('Ex.: pedido lançado por engano').fill('Cliente desistiu da retirada');
@@ -1187,3 +1187,97 @@ test('cancelar retirada pronta usa lifecycle canônico e remove o pedido sem cob
     method: 'PUT', reason: 'Cliente desistiu da retirada',
   }]);
 });
+
+test('Entregas mantém o despacho no detalhe e exige seleção de entregador', async ({ page }) => {
+  await seedCashierSession(page, 'entregas');
+  const state = await mockFulfillmentBackend(page, { deliveryStatus: 'pronto' });
+  await page.goto('/?view=caixa');
+  const deliveries = page.locator('#cashier-deliveries-workspace');
+  await deliveries.getByRole('button', { name: 'Ver pedido', exact: true }).click();
+  const dialog = page.locator('.orders-detail-modal');
+  const dispatch = dialog.getByRole('button', { name: 'Despachar pedido', exact: true });
+  await expect(dispatch).toBeDisabled();
+  await dialog.getByRole('combobox', { name: /Entregador do pedido/ }).selectOption('7');
+  await expect(dispatch).toBeEnabled();
+  await dispatch.click();
+  await expect.poll(state.getDispatchCalls).toBe(1);
+  await expect(dialog).toHaveCount(0);
+  await expect(deliveries).toContainText('Em rota');
+});
+
+
+const mobileLaneCases = [
+  { name: 'fonte gigante + Pix', width: 320, modes: ['consumo_local', 'retirada', 'delivery'], lanes: ['Mesas', 'Retiradas', 'Entregas'], pix: true, largeText: true },
+  { name: 'completa + Pix', width: 320, modes: ['consumo_local', 'retirada', 'delivery'], lanes: ['Mesas', 'Retiradas', 'Entregas'], pix: true },
+  { name: 'sem mesas', width: 360, modes: ['retirada', 'delivery'], lanes: ['Retiradas', 'Entregas'] },
+  { name: 'sem entregas', width: 360, modes: ['consumo_local', 'retirada'], lanes: ['Mesas', 'Retiradas'] },
+  { name: 'somente retirada + Pix', width: 320, modes: ['retirada'], lanes: ['Retiradas'], pix: true },
+  { name: 'somente entrega', width: 390, modes: ['delivery'], lanes: ['Entregas'] },
+  { name: 'somente mesas', width: 430, modes: ['consumo_local'], lanes: ['Mesas'] },
+  { name: 'completa', width: 430, modes: ['consumo_local', 'retirada', 'delivery'], lanes: ['Mesas', 'Retiradas', 'Entregas'] },
+  { name: 'entrega pendente de outro turno', width: 390, modes: ['retirada'], lanes: ['Retiradas', 'Entregas'], outstandingDelivery: true },
+];
+for (const layout of mobileLaneCases) {
+  test(`Pedidos adapta botões: ${layout.name}`, async ({ page }, info) => {
+    await page.setViewportSize({ width: layout.width, height: 844 });
+    await page.addInitScript(({ theme, largeText }) => {
+      localStorage.setItem('@koma:theme', theme);
+      if (largeText) localStorage.setItem('koma_font_size', 'gigante');
+    }, { theme: info.project.name === 'desktop-1366' ? 'light' : 'dark', largeText: layout.largeText });
+
+    await seedCashierSession(page, 'pedidos');
+    await mockFulfillmentBackend(page, {
+      serviceModes: layout.modes,
+      pickupStatus: layout.modes.includes('retirada') ? 'producao' : 'finalizado',
+      deliveryStatus: layout.modes.includes('delivery') || layout.outstandingDelivery ? 'pronto' : 'finalizado',
+    });
+    await page.route('**/api/online-orders/control', route => route.fulfill({ json: {
+      auto_accept: false, paused: false, max_active_orders: 30, counts: { active: 2, pendente: 0 },
+    } }));
+    if (layout.pix) {
+      await page.route('**/payments/direct-pix/pending', route => route.fulfill({ json: [
+        { id: 'pix-toolbar', order_number: '5001', customer: 'Cliente QA', amount: '48.00' },
+      ] }));
+    }
+    await page.goto('/?view=caixa');
+    const toolbar = page.locator('.orders-toolbar');
+    const tabs = toolbar.getByRole('tab');
+    await expect(tabs).toHaveText(layout.lanes.map(lane => new RegExp(lane)));
+    await expect(toolbar.getByText(/sem entregador/i)).toHaveCount(0);
+    await expect(toolbar.getByRole('checkbox', { name: /Aceitar pedidos/ })).not.toBeChecked();
+    const acceptance = toolbar.locator('.orders-auto-accept');
+    const inbox = toolbar.getByRole('button', { name: /Novos pedidos/ });
+    const pix = toolbar.getByRole('button', { name: /Conferir Pix/ });
+    const search = toolbar.getByRole('searchbox', { name: 'Buscar pedidos' });
+    const controls = [...await tabs.all(), search, acceptance, inbox, ...(layout.pix ? [pix] : [])];
+    for (const control of controls) await expect(control).toBeVisible();
+    await expect.poll(async () => {
+      const boxes = await Promise.all(controls.map(node => node.boundingBox()));
+      if (boxes.some(box => !box)) return false;
+      const points = boxes.filter(box => box !== null);
+      return points.every((a, i) => a.x >= 0 && a.x + a.width <= layout.width && a.height >= 43
+        && points.slice(i + 1).every(b => !(a.x + a.width > b.x + 1 && b.x + b.width > a.x + 1 && a.y + a.height > b.y + 1 && b.y + b.height > a.y + 1)));
+    }).toBe(true);
+    for (const tab of await tabs.all()) {
+      await expect(tab).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+      await tab.click();
+      await expect(tab).toHaveAttribute('aria-selected', 'true');
+    }
+    expect((await toolbar.boundingBox())!.height).toBeLessThanOrEqual(105);
+    if (layout.lanes.length === 1 || (layout.lanes.length === 2 && !layout.pix)) {
+      expect((await toolbar.boundingBox())!.height).toBeLessThanOrEqual(54);
+    }
+    await page.screenshot({ path: info.outputPath('filas.png'), animations: 'disabled' });
+    await search.fill('Bruno');
+    await expect(search).toHaveValue('Bruno');
+    await expectNoHorizontalOverflow(page);
+    await toolbar.getByRole('button', { name: 'Limpar busca' }).click();
+    await inbox.click();
+    await expect(page.getByRole('dialog', { name: 'Novos pedidos', exact: true })).toBeVisible();
+    if (layout.lanes.includes('Entregas')) {
+      await page.getByRole('dialog', { name: 'Novos pedidos', exact: true }).getByRole('button', { name: /Fechar/ }).click();
+      await showStage(page, 'Entregas');
+      await expect(page.getByRole('combobox', { name: /Entregador do pedido 5002/i })).toBeVisible();
+    }
+  });
+}

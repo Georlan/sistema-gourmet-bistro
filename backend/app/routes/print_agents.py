@@ -87,10 +87,13 @@ TERMINAL_JOB_STATUSES = ("printed", "failed", "cancelled")
 # Repeated requests from a revoked/obsolete desktop agent used to hit PostgreSQL
 # on every polling cycle. Keep only hashes (never raw credentials), bound memory,
 # and expire entries automatically so a stale installation cannot hammer the DB.
-INVALID_AGENT_TOKEN_CACHE_TTL_SECONDS = 300
+INVALID_AGENT_TOKEN_CACHE_TTL_SECONDS = 1800
 INVALID_AGENT_TOKEN_CACHE_MAX_ENTRIES = 2048
 _invalid_agent_token_cache: dict[str, float] = {}
 _invalid_agent_token_cache_lock = threading.Lock()
+_pg_central_tables_present: set[tuple[int, str]] = set()
+_pg_central_tables_lock = threading.Lock()
+_DEVICE_NOT_QUERIED = object()
 
 # Cached 401s can occur several times a second from outdated executables.
 # Emit an aggregate at most once per minute instead of a WARNING per request.
@@ -334,7 +337,19 @@ def _central_table_exists(db: Session, table_name: str) -> bool:
     # slot while agent authentication still holds the first under load.
     tables = db.info.setdefault("print_central_table_exists", {})
     if table_name not in tables:
-        tables[table_name] = bool(sa_inspect(db.connection()).has_table(table_name))
+        bind = db.get_bind()
+        is_pg = getattr(getattr(bind, "dialect", None), "name", "") == "postgresql"
+        if is_pg:
+            pg_key = (id(bind), table_name)
+            with _pg_central_tables_lock:
+                if pg_key in _pg_central_tables_present:
+                    tables[table_name] = True
+                    return True
+        exists = bool(sa_inspect(db.connection()).has_table(table_name))
+        tables[table_name] = exists
+        if is_pg and exists:
+            with _pg_central_tables_lock:
+                _pg_central_tables_present.add((id(bind), table_name))
     return tables[table_name]
 
 
@@ -342,20 +357,35 @@ def _ensure_agent_device_not_revoked(
     db: Session,
     agent_record: PrintAgentToken,
     computed_hash: str,
+    *,
+    load_full_device: bool = False,
 ) -> None:
     if not _central_table_exists(db, "managed_devices"):
         return
-    revoked_device = (
-        db.query(ManagedDevice.id, ManagedDevice.link_state)
-        .filter(
-            ManagedDevice.restaurante_id == agent_record.restaurante_id,
-            ManagedDevice.print_agent_token_id == agent_record.id,
-            ManagedDevice.link_state.in_(["revoked", "disabled"]),
+    if load_full_device:
+        device = (
+            db.query(ManagedDevice)
+            .filter(
+                ManagedDevice.restaurante_id == agent_record.restaurante_id,
+                ManagedDevice.print_agent_token_id == agent_record.id,
+            )
+            .first()
         )
-        .first()
-    )
-    if revoked_device is not None:
-        if revoked_device.link_state == "disabled":
+        db.info.setdefault("_koma_agent_managed_device", {})[agent_record.id] = device
+        link_state = device.link_state if device is not None else None
+    else:
+        revoked_device = (
+            db.query(ManagedDevice.id, ManagedDevice.link_state)
+            .filter(
+                ManagedDevice.restaurante_id == agent_record.restaurante_id,
+                ManagedDevice.print_agent_token_id == agent_record.id,
+                ManagedDevice.link_state.in_(["revoked", "disabled"]),
+            )
+            .first()
+        )
+        link_state = revoked_device.link_state if revoked_device is not None else None
+    if link_state in {"revoked", "disabled"}:
+        if link_state == "disabled":
             raise HTTPException(status_code=403, detail="Dispositivo desativado ou substituído pelo administrador.")
         invalidate_print_agent_token_cache(computed_hash)
         raise HTTPException(
@@ -1565,7 +1595,9 @@ def get_current_agent(
         agent_record = load_identity(cached_token_id)
         if agent_record is not None:
             try:
-                _ensure_agent_device_not_revoked(db, agent_record, computed_hash)
+                _ensure_agent_device_not_revoked(
+                    db, agent_record, computed_hash, load_full_device=locks_for_heartbeat,
+                )
                 yield agent_record
             finally:
                 current_restaurante_id.set(None)
@@ -1642,7 +1674,9 @@ def get_current_agent(
                 headers={"Retry-After": "5"},
             )
 
-        _ensure_agent_device_not_revoked(db, agent_record, computed_hash)
+        _ensure_agent_device_not_revoked(
+            db, agent_record, computed_hash, load_full_device=locks_for_heartbeat,
+        )
         _remember_agent_token_tenant(computed_hash, token_id, restaurante_id)
         yield agent_record
     finally:
@@ -3200,15 +3234,20 @@ def _find_managed_device_for_agent(
     db: Session,
     agent: PrintAgentToken,
     device_uid: Optional[str] = None,
+    *,
+    preloaded_device: Any = _DEVICE_NOT_QUERIED,
 ) -> Optional[ManagedDevice]:
-    device = (
-        db.query(ManagedDevice)
-        .filter(
-            ManagedDevice.restaurante_id == agent.restaurante_id,
-            ManagedDevice.print_agent_token_id == agent.id,
+    if preloaded_device is _DEVICE_NOT_QUERIED:
+        device = (
+            db.query(ManagedDevice)
+            .filter(
+                ManagedDevice.restaurante_id == agent.restaurante_id,
+                ManagedDevice.print_agent_token_id == agent.id,
+            )
+            .first()
         )
-        .first()
-    )
+    else:
+        device = preloaded_device
     if device is not None or not device_uid:
         return device
     return (
@@ -3226,6 +3265,8 @@ def _upsert_managed_device_for_print_agent(
     agent: PrintAgentToken,
     req: Optional[HeartbeatRequest],
     now: datetime.datetime,
+    *,
+    existing_device: Any = _DEVICE_NOT_QUERIED,
 ) -> ManagedDevice:
     diagnostics = agent.printer_diagnostics if isinstance(agent.printer_diagnostics, Mapping) else None
     os_family = _normalize_device_os_family(req.os_family if req else None, diagnostics)
@@ -3235,7 +3276,9 @@ def _upsert_managed_device_for_print_agent(
         if req and req.device_uid and req.device_uid.strip()
         else f"print-agent:{agent.agent_id}"
     )[:128]
-    device = _find_managed_device_for_agent(db, agent, resolved_uid)
+    device = _find_managed_device_for_agent(
+        db, agent, resolved_uid, preloaded_device=existing_device,
+    )
 
     if device is not None and device.link_state in {"revoked", "disabled"}:
         invalidate_print_agent_token_cache(agent.token_hash)
@@ -3379,6 +3422,8 @@ def _reconcile_v2_commands_for_device(
     protocol_version: int,
     now: datetime.datetime,
     token_hash: Optional[str] = None,
+    *,
+    commit_changes: bool = True,
 ) -> dict[str, Any]:
     from ..services.remote_command_engine import reconcile_device_poll
 
@@ -3390,7 +3435,7 @@ def _reconcile_v2_commands_for_device(
         mark_delivered=True,
         limit=10,
     )
-    if result.get("remote_commands") or result.get("expired_command_ids"):
+    if commit_changes and (result.get("remote_commands") or result.get("expired_command_ids")):
         db.commit()
     return result
 
@@ -3405,12 +3450,7 @@ def agent_heartbeat(
     """Heartbeat enviado periodicamente pelo agente local."""
     ctx_token = current_restaurante_id.set(int(agent.restaurante_id))
     try:
-        payload = _agent_heartbeat_impl(background_tasks, req, agent, db)
-        # All committed fields have been materialized. The background
-        # realtime hints may use the pool, so release the heartbeat's read
-        # transaction before Starlette starts those callbacks.
-        db.close()
-        return payload
+        return _agent_heartbeat_impl(background_tasks, req, agent, db)
     finally:
         current_restaurante_id.reset(ctx_token)
 
@@ -3467,11 +3507,17 @@ def _agent_heartbeat_impl(
         )
     )
     has_managed_table = _central_table_exists(db, "managed_devices")
+    cached_devices = db.info.get("_koma_agent_managed_device")
+    if isinstance(cached_devices, dict) and agent.id in cached_devices:
+        preloaded_device = cached_devices[agent.id]
+    else:
+        preloaded_device = _DEVICE_NOT_QUERIED
     existing_device = (
         _find_managed_device_for_agent(
             db,
             agent,
             req.device_uid.strip() if req and req.device_uid else None,
+            preloaded_device=preloaded_device,
         )
         if has_managed_table
         else None
@@ -3509,6 +3555,7 @@ def _agent_heartbeat_impl(
         or v2_metadata_changed
     )
     managed_device = existing_device
+    pending_commit = False
     if should_persist:
         agent.last_seen_at = now
         # An identical report still confirms the printer was observed recently.
@@ -3517,19 +3564,24 @@ def _agent_heartbeat_impl(
             agent.diagnostics_updated_at = now
         if has_managed_table:
             db.flush([agent])  # Match administrative token -> device -> command lock order.
-            managed_device = _upsert_managed_device_for_print_agent(db, agent, req, now)
-        db.commit()
-
-    if presence_changed or diagnostics_changed:
-        _schedule_print_monitor_refresh(
-            background_tasks,
-            restaurante_id,
-        )
-        background_tasks.add_task(
-            manager.broadcast_super_admin_sync,
-            "devices",
-            reason="agent_presence_or_diagnostics",
-        )
+            managed_device = _upsert_managed_device_for_print_agent(
+                db, agent, req, now, existing_device=existing_device,
+            )
+        if presence_changed or diagnostics_changed:
+            bind = db.get_bind()
+            if bind is not None and bind.dialect.name == "postgresql" and manager.bus is not None:
+                queue_print_monitor_update(db, restaurante_id)
+                manager.queue_committed_super_admin_sync(
+                    db, "devices", reason="agent_presence_or_diagnostics",
+                )
+            else:
+                _schedule_print_monitor_refresh(background_tasks, restaurante_id)
+                background_tasks.add_task(
+                    manager.broadcast_super_admin,
+                    "devices",
+                    reason="agent_presence_or_diagnostics",
+                )
+        pending_commit = True
 
     response_payload: dict[str, Any] = {
         "status": "ok",
@@ -3555,7 +3607,10 @@ def _agent_heartbeat_impl(
             effective_protocol_version,
             now,
             token_hash=agent.token_hash,
+            commit_changes=False,
         )
+        if reconciled.get("remote_commands") or reconciled.get("expired_command_ids"):
+            pending_commit = True
         response_payload.update(
             {
                 "device_id": managed_device.id,
@@ -3567,6 +3622,9 @@ def _agent_heartbeat_impl(
                 "desired_config": reconciled.get("desired_config"),
             }
         )
+
+    if pending_commit:
+        db.commit()
 
     return response_payload
 

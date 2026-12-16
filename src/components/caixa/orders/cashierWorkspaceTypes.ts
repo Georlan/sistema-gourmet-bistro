@@ -77,3 +77,9 @@ export interface PendingCashPaymentCard extends PendingCashPayment {
 }
 
 export type OrdersStage = 'salon' | 'digital' | 'delivery';
+
+export function canMarkTableReady({ order, smartPosState }: Pick<CashierTableCard, 'order' | 'smartPosState'>) {
+  return !String(order.comandaId || order.id || '').startsWith('temp-')
+    && !smartPosState?.blocksPayment
+    && order.itens.some(item => item.status === 'preparando');
+}

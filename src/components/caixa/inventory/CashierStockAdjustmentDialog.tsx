@@ -37,7 +37,7 @@ export function CashierStockAdjustmentDialog({
           onClick={(e) => {
             if (e.target === e.currentTarget) setShowAjusteInsumoModal(false);
           }}
-          className={"fixed inset-0 bg-black/85 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"}
+          className={"fixed inset-0 bg-koma-overlay z-50 flex items-center justify-center p-4 overflow-y-auto cursor-pointer"}
         >
           <div
             className={"w-full max-w-md bg-koma-dialog border border-koma-border rounded-3xl p-6 space-y-4 text-left shadow-2xl relative animate-scale-in my-8"}
@@ -84,7 +84,7 @@ export function CashierStockAdjustmentDialog({
                     className={clsx(
                       'py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider border transition-all cursor-pointer',
                       ajusteTipo === 'ENTRADA'
-                        ? 'bg-emerald-500/10 border-emerald-500 text-emerald-400 font-bold'
+                        ? 'bg-emerald-500/10 border-emerald-500 text-emerald-700 dark:text-emerald-300 font-bold'
                         : 'bg-koma-raised border-koma-border text-koma-subtle hover:text-koma-foreground font-bold',
                     )}
                   >
@@ -96,7 +96,7 @@ export function CashierStockAdjustmentDialog({
                     className={clsx(
                       'py-2 rounded-xl text-[10px] font-bold uppercase tracking-wider border transition-all cursor-pointer',
                       ajusteTipo === 'SAIDA'
-                        ? 'bg-red-500/10 border-red-500/60 text-red-400 font-bold'
+                        ? 'bg-rose-500/10 border-rose-500/60 text-rose-700 dark:text-rose-300 font-bold'
                         : 'bg-koma-raised border-koma-border text-koma-subtle hover:text-koma-foreground font-bold',
                     )}
                   >
@@ -141,13 +141,13 @@ export function CashierStockAdjustmentDialog({
                 <button
                   type="button"
                   onClick={() => setShowAjusteInsumoModal(false)}
-                  className={"flex-1 py-2 border border-koma-border hover:border-koma-border bg-koma-raised text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
+                  className={"flex-1 min-h-11 py-2 border border-koma-border hover:border-koma-border bg-koma-raised text-koma-subtle hover:text-koma-foreground rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className={"flex-1 py-2 bg-[#10b981] hover:bg-[#059669] text-zinc-950 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
+                  className={"flex-1 min-h-11 py-2 koma-btn-success rounded-xl text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"}
                 >
                   Confirmar Ajuste
                 </button>

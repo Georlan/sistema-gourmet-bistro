@@ -52,9 +52,11 @@ interface MesaDetailsModalProps {
   onTransferItem: (itemId: string, targetTableId: number) => boolean | void | Promise<boolean | void>;
   onTransferItems: (itemIds: string[], targetTableId: number) => boolean | void | Promise<boolean | void>;
   onCancelItem: (itemId: string) => void;
-  onCloseTable: () => void;
+  onCloseTable: () => void | Promise<unknown>;
+  onRequestBill?: () => void | Promise<unknown>;
+  isRequestingBill?: boolean;
   onSettleCustomer?: (customerName: string) => void;
-  onDeliverItem?: (orderId: string, itemId: string) => void;
+  onDeliverItem?: (orderId: string, itemId: string) => unknown;
   onServeLaunch?: (launchId: string, checkId: string, tableId: number, itemIds: string[]) => Promise<void>;
   historicClients?: string[];
   restaurantName?: string;
@@ -108,6 +110,8 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
   onTransferItems,
   onCancelItem,
   onCloseTable,
+  onRequestBill,
+  isRequestingBill = false,
   onSettleCustomer,
   onDeliverItem,
   onServeLaunch,
@@ -134,6 +138,8 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
   const [readyOnly, setReadyOnly] = useState(initialReadyOnly);
   const showReadyOnly = readyOnly && activeRole === 'garcom' && restauranteConfig?.perm_garcom_status !== false;
   const [servingLaunches, setServingLaunches] = useState<Set<string>>(() => new Set());
+  const [deliveringItems, setDeliveringItems] = useState<Set<string>>(() => new Set());
+  const deliveringItemsRef = React.useRef<Set<string>>(new Set());
   const serveLaunch: MesaDetailsModalProps['onServeLaunch'] = onServeLaunch && (async (launchId, checkId, tableId, itemIds) => {
     const key = `${checkId}:${launchId}`;
     setServingLaunches(current => new Set(current).add(key));
@@ -143,6 +149,21 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
       setServingLaunches(current => {
         const next = new Set(current);
         next.delete(key);
+        return next;
+      });
+    }
+  });
+  const deliverItem: MesaDetailsModalProps['onDeliverItem'] = onDeliverItem && (async (orderId, itemId) => {
+    if (deliveringItemsRef.current.has(itemId)) return false;
+    deliveringItemsRef.current.add(itemId);
+    setDeliveringItems(current => new Set(current).add(itemId));
+    try {
+      return await onDeliverItem(orderId, itemId);
+    } finally {
+      deliveringItemsRef.current.delete(itemId);
+      setDeliveringItems(current => {
+        const next = new Set(current);
+        next.delete(itemId);
         return next;
       });
     }
@@ -158,10 +179,21 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
   const [isPrintingDirect, setIsPrintingDirect] = useState<boolean>(false);
   const [directPrintToast, setDirectPrintToast] = useState<string>('');
   const [confirmClear, setConfirmClear] = useState<boolean>(false);
+  const [isClosingTable, setIsClosingTable] = useState<boolean>(false);
+  const confirmClearTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closingTableRef = React.useRef<boolean>(false);
   const actionDialog = useActionDialog(table.id);
   const [cancelTarget, setCancelTarget] = useState<Pick<OrderItem, 'id' | 'nome'> | null>(null);
   const [editingItem, setEditingItem] = useState<any>(null);
+  const [editError, setEditError] = useState<string>('');
   const [expandedOrders, setExpandedOrders] = useState<Record<string, boolean>>({});
+  const operationalState = tableOperationalState || deriveTableOperationalState({
+    table,
+    orders,
+    now: currentTime,
+  });
+  const isPaymentLocked = activeRole === 'garcom'
+    && (operationalState.financial === 'AWAITING_PAYMENT' || operationalState.hasPendingConfirmation);
   const canTransferTables = activeRole !== 'garcom'
     || Boolean(restauranteConfig?.perm_garcom_transferir_mesa);
   const canTransferItems = activeRole !== 'garcom'
@@ -169,11 +201,10 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
   const canCreateExternalOrder = activeRole !== 'garcom'
     || Boolean(restauranteConfig?.perm_garcom_delivery);
   const canAppendOrderItems = activeRole !== 'garcom'
-    || orders.length === 0
-    || Boolean(restauranteConfig?.perm_garcom_editar);
+    || ((orders.length === 0 || Boolean(restauranteConfig?.perm_garcom_editar)) && !isPaymentLocked);
   const hasPrinting = restauranteConfig?.entitlements?.printing === true
     && (activeRole !== 'garcom' || restauranteConfig?.perm_garcom_print === true);
-  const canEditItems = activeRole !== 'garcom' || Boolean(restauranteConfig?.perm_garcom_editar);
+  const canEditItems = (activeRole !== 'garcom' || Boolean(restauranteConfig?.perm_garcom_editar)) && !isPaymentLocked;
   const activeTab = (requestedTab === 'lancamento' && !canAppendOrderItems)
     || (requestedTab === 'transferir' && ((!canTransferTables && !canTransferItems)
       || (transferType === 'total' && !canTransferTables) || (transferType === 'parcial' && !canTransferItems)))
@@ -199,14 +230,44 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
     };
   }, []);
 
+  React.useEffect(() => () => {
+    if (confirmClearTimerRef.current) clearTimeout(confirmClearTimerRef.current);
+  }, []);
+
+  React.useEffect(() => {
+    setEditError('');
+  }, [editingItem?.id]);
+
+  const subdialogStateRef = React.useRef({ editingItem, canEditItems, showPrintPreview, selectedOrderToPrint });
+  subdialogStateRef.current = { editingItem, canEditItems, showPrintPreview, selectedOrderToPrint };
+  const hasSubdialog = Boolean((editingItem && canEditItems) || showPrintPreview || selectedOrderToPrint);
+
+  React.useEffect(() => {
+    if (!hasSubdialog) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const current = subdialogStateRef.current;
+      if (current.editingItem && current.canEditItems) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!current.editingItem.isSaving) setEditingItem(null);
+      } else if (current.selectedOrderToPrint) {
+        event.preventDefault();
+        event.stopPropagation();
+        setSelectedOrderToPrint(null);
+      } else if (current.showPrintPreview) {
+        event.preventDefault();
+        event.stopPropagation();
+        setShowPrintPreview(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [hasSubdialog]);
+
   const totalValue = getTableTotal(orders);
   const customerSubtotals = getCustomerSubtotals(orders);
 
-  const operationalState = tableOperationalState || deriveTableOperationalState({
-    table,
-    orders,
-    now: currentTime,
-  });
   const canRepeatItems = activeRole === 'garcom' && canAppendOrderItems
     && operationalState.financial !== 'AWAITING_PAYMENT' && !operationalState.hasPendingConfirmation;
   const handleRepeatItem = (item: OrderItem) => {
@@ -259,12 +320,37 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
   const handleDirectPrint = () => handleDirectReceiptPrint(true);
   const handleDirectFullPrint = () => handleDirectReceiptPrint(false);
 
-  const handleCloseTableConfirmation = () => {
+  const handleRequestBillAction = onRequestBill ? async () => {
+    try {
+      await onRequestBill();
+    } catch (err) {
+      actionDialog.notify(err instanceof Error ? err.message : 'Não foi possível solicitar a conta desta mesa.');
+    }
+  } : undefined;
+
+  const handleCloseTableConfirmation = async () => {
+    if (closingTableRef.current) return;
     if (confirmClear) {
-      onCloseTable();
+      if (confirmClearTimerRef.current) {
+        clearTimeout(confirmClearTimerRef.current);
+        confirmClearTimerRef.current = null;
+      }
+      closingTableRef.current = true;
+      setIsClosingTable(true);
+      try {
+        await onCloseTable();
+      } finally {
+        closingTableRef.current = false;
+        setIsClosingTable(false);
+        setConfirmClear(false);
+      }
     } else {
       setConfirmClear(true);
-      setTimeout(() => setConfirmClear(false), 4000);
+      if (confirmClearTimerRef.current) clearTimeout(confirmClearTimerRef.current);
+      confirmClearTimerRef.current = setTimeout(() => {
+        setConfirmClear(false);
+        confirmClearTimerRef.current = null;
+      }, 4000);
     }
   };
 
@@ -306,7 +392,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
           onClose();
         }
       }}
-      className="kw-flow-overlay fixed inset-0 bg-black/75 flex items-center justify-center p-0 sm:p-4 z-40 animate-fade-in overflow-y-auto"
+      className="kw-flow-overlay fixed inset-0 bg-black/75 flex items-center justify-center p-0 sm:p-4 z-40 overflow-y-auto"
     >
       <div className="kw-flow bg-koma-card rounded-none sm:rounded-3xl border-0 sm:border border-koma-border shadow-2xl w-full max-w-5xl overflow-hidden h-full sm:h-auto max-h-full sm:max-h-[90vh] flex flex-col">
         <header className="kw-flow-hero">
@@ -424,8 +510,10 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
             <>
             <MesaConsumptionPanel
               table={table}
+              operationalState={operationalState}
+              isPaymentLocked={isPaymentLocked}
               readyOnly={showReadyOnly}
-              onToggleReadyOnly={initialReadyOnly && activeRole === 'garcom' && restauranteConfig?.perm_garcom_status !== false ? () => setReadyOnly(value => !value) : undefined}
+              onToggleReadyOnly={activeRole === 'garcom' && restauranteConfig?.perm_garcom_status !== false && (initialReadyOnly || operationalState.production.hasReadyItems || readyOnly) ? () => setReadyOnly(value => !value) : undefined}
               orders={orders}
               currentTime={currentTime}
               activeRole={activeRole}
@@ -437,16 +525,20 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
               isPrintingDirect={isPrintingDirect}
               directPrintToast={directPrintToast}
               confirmClear={confirmClear}
+              isClosingTable={isClosingTable}
               setActiveTab={setActiveTab}
               setTransferType={setTransferType}
               setSelectedOrderToPrint={setSelectedOrderToPrint}
               setEditingItem={setEditingItem}
               onPrintPreview={handleDirectFullPrint}
               onPrintValues={handleDirectPrint}
+              onRequestBill={handleRequestBillAction}
+              isRequestingBill={isRequestingBill}
               onCloseTable={onCloseTable && (activeRole !== 'garcom' || restauranteConfig?.perm_garcom_fechar) ? handleCloseTableConfirmation : undefined}
               onMergeTables={onMergeTables}
               onUnmergeTable={onUnmergeTable}
-              onDeliverItem={onDeliverItem}
+              onDeliverItem={deliverItem}
+              deliveringItems={deliveringItems}
               onServeLaunch={serveLaunch}
               servingLaunches={servingLaunches}
               onCancelItem={setCancelTarget}
@@ -570,35 +662,38 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
               <h3 className="font-serif text-sm font-bold text-koma-foreground">Editar Item: {editingItem.nome}</h3>
               <button 
                 type="button"
+                aria-label="Fechar edição de item"
                 disabled={isSavingEdit}
                 onClick={() => {
                   if (!isSavingEdit) setEditingItem(null);
                 }} 
-                className="p-1 text-koma-subtle hover:text-koma-foreground disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                className="min-h-11 min-w-11 flex items-center justify-center text-koma-subtle hover:text-koma-foreground disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
-                <X size={16} />
+                <X size={18} />
               </button>
             </div>
 
             <div className="space-y-4">
               {/* Quantity Selector */}
               <div className="space-y-1.5">
-                <label className="text-[10px] font-bold text-koma-subtle uppercase tracking-wider block">Quantidade:</label>
+                <span className="text-[10px] font-bold text-koma-subtle uppercase tracking-wider block">Quantidade:</span>
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
+                    aria-label="Diminuir quantidade"
                     disabled={isSavingEdit}
                     onClick={() => setEditingItem({ ...editingItem, quantidade: Math.max(1, editingItem.quantidade - 1) })}
-                    className="w-8 h-8 rounded-xl bg-koma-raised hover:bg-koma-card border border-koma-border flex items-center justify-center text-koma-foreground font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    className="min-h-11 min-w-11 rounded-xl bg-koma-raised hover:bg-koma-card border border-koma-border flex items-center justify-center text-koma-foreground font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
                     -
                   </button>
-                  <span className="text-sm font-bold text-koma-foreground font-mono w-6 text-center">{editingItem.quantidade}</span>
+                  <span className="text-sm font-bold text-koma-foreground font-mono w-8 text-center">{editingItem.quantidade}</span>
                   <button
                     type="button"
+                    aria-label="Aumentar quantidade"
                     disabled={isSavingEdit}
                     onClick={() => setEditingItem({ ...editingItem, quantidade: editingItem.quantidade + 1 })}
-                    className="w-8 h-8 rounded-xl bg-koma-raised hover:bg-koma-card border border-koma-border flex items-center justify-center text-koma-foreground font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    className="min-h-11 min-w-11 rounded-xl bg-koma-raised hover:bg-koma-card border border-koma-border flex items-center justify-center text-koma-foreground font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   >
                     +
                   </button>
@@ -607,18 +702,18 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
 
               {/* Observations Input */}
               <div className="space-y-1.5">
-                <label className="text-[10px] font-bold text-koma-subtle uppercase tracking-wider block">Observações de Preparo:</label>
+                <label htmlFor="edit-item-observacao-input" className="text-[10px] font-bold text-koma-subtle uppercase tracking-wider block">Observações de Preparo:</label>
                 <input
                   id="edit-item-observacao-input"
                   type="text"
                   disabled={!canEditObservation || isSavingEdit}
                   value={editingItem.observacao}
                   onChange={(e) => setEditingItem({ ...editingItem, observacao: e.target.value })}
-                  className="w-full px-3.5 py-2 text-xs bg-koma-input border border-koma-border rounded-xl focus:outline-none focus:border-emerald-400/30 text-koma-foreground disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full min-h-11 px-3.5 py-2 text-xs bg-koma-input border border-koma-border rounded-xl focus:outline-none focus:border-emerald-500/50 text-koma-foreground disabled:opacity-50 disabled:cursor-not-allowed"
                   placeholder="Ex: Sem cebola, Bem frito, etc."
                 />
                 {!canEditObservation && (
-                  <p className="text-[10px] text-amber-400">
+                  <p className="text-[10px] text-amber-800 dark:text-amber-300">
                     A observação de preparo só pode ser alterada enquanto o item está na cozinha.
                   </p>
                 )}
@@ -626,17 +721,23 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
 
               {/* Customer Name Input */}
               <div className="space-y-1.5">
-                <label className="text-[10px] font-bold text-koma-subtle uppercase tracking-wider block">Nome do Cliente:</label>
+                <label htmlFor="edit-item-cliente-input" className="text-[10px] font-bold text-koma-subtle uppercase tracking-wider block">Nome do Cliente:</label>
                 <input
                   id="edit-item-cliente-input"
                   type="text"
                   disabled={isSavingEdit}
                   value={editingItem.clienteNome === 'Consumo Geral' ? '' : editingItem.clienteNome}
                   onChange={(e) => setEditingItem({ ...editingItem, clienteNome: e.target.value })}
-                  className="w-full px-3.5 py-2 text-xs bg-koma-input border border-koma-border rounded-xl focus:outline-none focus:border-emerald-400/30 text-koma-foreground disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full min-h-11 px-3.5 py-2 text-xs bg-koma-input border border-koma-border rounded-xl focus:outline-none focus:border-emerald-500/50 text-koma-foreground disabled:opacity-50 disabled:cursor-not-allowed"
                   placeholder="Ex: Maria (Opcional)"
                 />
               </div>
+
+              {editError && (
+                <p role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">
+                  {editError}
+                </p>
+              )}
 
               <button
                 id="confirm-edit-item-btn"
@@ -645,6 +746,7 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
                 onClick={async () => {
                   if (editingItem.isSaving) return;
                   const finalClient = editingItem.clienteNome.trim() || 'Consumo Geral';
+                  setEditError('');
                   setEditingItem((prev: any) => prev ? { ...prev, isSaving: true } : prev);
                   try {
                     const updated = onUpdateItemDetails
@@ -656,15 +758,17 @@ export const MesaDetailsModal: React.FC<MesaDetailsModalProps> = ({
                         )
                       : true;
                     if (updated === false) {
+                      setEditError('Não foi possível salvar as alterações. Tente novamente.');
                       setEditingItem((prev: any) => prev ? { ...prev, isSaving: false } : prev);
                       return;
                     }
                     setEditingItem(null);
                   } catch {
+                    setEditError('Falha ao salvar alteração. Verifique a conexão e tente novamente.');
                     setEditingItem((prev: any) => prev ? { ...prev, isSaving: false } : prev);
                   }
                 }}
-                className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-not-allowed text-zinc-950 font-bold text-xs rounded-xl transition-all cursor-pointer uppercase tracking-wider text-center shadow-sm"
+                className="w-full min-h-11 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-not-allowed text-zinc-950 font-bold text-xs rounded-xl transition-all cursor-pointer uppercase tracking-wider text-center shadow-sm"
               >
                 {isSavingEdit ? 'Salvando...' : 'Confirmar Alterações'}
               </button>

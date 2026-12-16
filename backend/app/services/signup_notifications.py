@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import uuid
 
@@ -16,6 +17,7 @@ from ..crypt import decrypt_field, encrypt_field
 from ..database import SessionLocal
 from ..signup_models import RestaurantSignup, SignupNotification
 from .email_delivery import send_email, provider_email_id, record_acceptance
+from .worker_telemetry import record_connector_status, record_worker_cycle_async
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +29,25 @@ _WORKER_ACTIVE_POLL_SECONDS = 2.0
 _CONTRACT_REMINDER_INTERVAL_SECONDS = 1800.0
 _CONTRACT_REMINDER_ID_RE = re.compile(r"^contract-offer-(\d+):contract-reminder-")
 _monotonic = time.monotonic
+_DISPATCH_SUMMARY_LOCK = threading.Lock()
+_LAST_DISPATCH_SUMMARY: dict[str, object] = {"handled_errors": 0, "error_codes": []}
+
+
+def _record_dispatch_summary(handled_errors: int, error_codes: list[str]) -> None:
+    with _DISPATCH_SUMMARY_LOCK:
+        _LAST_DISPATCH_SUMMARY["handled_errors"] = int(handled_errors)
+        _LAST_DISPATCH_SUMMARY["error_codes"] = list(error_codes[:5])
+
+
+def consume_last_signup_dispatch_summary() -> dict[str, object]:
+    with _DISPATCH_SUMMARY_LOCK:
+        summary = {
+            "handled_errors": int(_LAST_DISPATCH_SUMMARY.get("handled_errors") or 0),
+            "error_codes": list(_LAST_DISPATCH_SUMMARY.get("error_codes") or []),
+        }
+        _LAST_DISPATCH_SUMMARY["handled_errors"] = 0
+        _LAST_DISPATCH_SUMMARY["error_codes"] = []
+        return summary
 
 
 def _signal_worker_wakeup() -> None:
@@ -588,30 +609,96 @@ def enqueue_billing_owner(db, *, tenant_id, invoice_id, period, event, amount):
 
 
 def _deliver(payload, delivery_id):
+    started = _monotonic()
     if payload["channel"] == "email":
         if not settings.RESEND_API_KEY or not settings.EMAIL_FROM:
+            record_connector_status(
+                "resend",
+                status="not_configured",
+                source="signup_notifications",
+                error_code="email_not_configured",
+            )
             raise RuntimeError("email_not_configured")
-        response = send_email({'from': settings.EMAIL_FROM, 'to': [payload['recipient']],
-            'subject': payload['subject'], 'text': payload['message']}, delivery_id, timeout=15)
+        try:
+            response = send_email({'from': settings.EMAIL_FROM, 'to': [payload['recipient']],
+                'subject': payload['subject'], 'text': payload['message']}, delivery_id, timeout=15)
+        except Exception as exc:
+            record_connector_status(
+                "resend",
+                status="unavailable",
+                source="signup_notifications",
+                error_code=type(exc).__name__,
+                latency_ms=(_monotonic() - started) * 1000.0,
+            )
+            raise
         if not response.is_success:
+            record_connector_status(
+                "resend",
+                status="unavailable" if response.status_code >= 500 else "degraded",
+                source="signup_notifications",
+                error_code=f"http_{response.status_code}",
+                latency_ms=(_monotonic() - started) * 1000.0,
+            )
             raise RuntimeError("email_provider_rejected")
+        record_connector_status(
+            "resend",
+            status="connected",
+            source="signup_notifications",
+            latency_ms=(_monotonic() - started) * 1000.0,
+        )
         return provider_email_id(response)
     elif payload["channel"] == "telegram":
         bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
         if not bot_token or not payload["recipient"]:
+            record_connector_status(
+                "telegram",
+                status="not_configured",
+                source="signup_notifications",
+                error_code="telegram_not_configured",
+            )
             raise RuntimeError("telegram_not_configured")
-        response = httpx.post(
-            f"https://api.telegram.org/bot{bot_token}/sendMessage",
-            timeout=15,
-            json={"chat_id": payload["recipient"], "text": payload["message"]},
-        )
+        try:
+            response = httpx.post(
+                f"https://api.telegram.org/bot{bot_token}/sendMessage",
+                timeout=15,
+                json={"chat_id": payload["recipient"], "text": payload["message"]},
+            )
+        except Exception as exc:
+            record_connector_status(
+                "telegram",
+                status="unavailable",
+                source="signup_notifications",
+                error_code=type(exc).__name__,
+                latency_ms=(_monotonic() - started) * 1000.0,
+            )
+            raise
         if not response.is_success or not response.json().get("ok"):
+            record_connector_status(
+                "telegram",
+                status="unavailable" if response.status_code >= 500 else "degraded",
+                source="signup_notifications",
+                error_code=f"http_{response.status_code}",
+                latency_ms=(_monotonic() - started) * 1000.0,
+            )
             raise RuntimeError("telegram_provider_rejected")
+        record_connector_status(
+            "telegram",
+            status="connected",
+            source="signup_notifications",
+            latency_ms=(_monotonic() - started) * 1000.0,
+        )
     else:
         raise RuntimeError("unknown_notification_channel")
 
 
 def dispatch_batch():
+    from ..database_diagnostics import db_operation_scope
+
+    with db_operation_scope("worker:signup_notifications"):
+        return _dispatch_batch_inner()
+
+
+def _dispatch_batch_inner():
     now = dt.datetime.now(dt.timezone.utc)
     claim = str(uuid.uuid4())
     with SessionLocal() as db:
@@ -657,6 +744,8 @@ def dispatch_batch():
         else:
             db.rollback()
 
+    handled_errors = 0
+    error_codes: list[str] = []
     for row in rows:
         error = None
         email_id = None
@@ -669,6 +758,9 @@ def dispatch_batch():
             except Exception as exc:
                 error = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
                 error = error[:100]
+                handled_errors += 1
+                if error not in error_codes and len(error_codes) < 5:
+                    error_codes.append(error)
             state = (
                 "sent"
                 if error is None
@@ -704,6 +796,7 @@ def dispatch_batch():
                     }
                 )
             db.commit()
+    _record_dispatch_summary(handled_errors, error_codes)
     return len(rows)
 
 
@@ -733,9 +826,26 @@ async def run_worker():
                 except Exception:
                     logger.exception("Contract offer reminders cycle failed")
             processed = 0
+            cycle_started = _monotonic()
+            consume_last_signup_dispatch_summary()
             try:
                 processed = int(await asyncio.to_thread(dispatch_batch) or 0)
-            except Exception:
+                summary = consume_last_signup_dispatch_summary()
+                handled_errors = int(summary.get("handled_errors") or 0)
+                codes = summary.get("error_codes") or []
+                await record_worker_cycle_async(
+                    "signup_notifications",
+                    ok=handled_errors == 0,
+                    duration_ms=(_monotonic() - cycle_started) * 1000.0,
+                    error_code=str(codes[0]) if handled_errors > 0 and codes else None,
+                )
+            except Exception as exc:
+                await record_worker_cycle_async(
+                    "signup_notifications",
+                    ok=False,
+                    duration_ms=(_monotonic() - cycle_started) * 1000.0,
+                    error_code=type(exc).__name__,
+                )
                 logger.exception("Signup notification worker failed")
             if processed > 0:
                 idle_seconds = _WORKER_MIN_IDLE_SECONDS

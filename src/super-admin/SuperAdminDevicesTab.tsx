@@ -1069,7 +1069,7 @@ export function SuperAdminDevicesTab({
                               <button
                                 type="button"
                                 onClick={() => void loadDeviceDetail(device)}
-                                className="sa-btn-secondary min-h-10 px-2.5 py-1.5 text-xs"
+                                className="sa-btn-secondary min-h-11 px-3 py-1.5 text-xs"
                               >
                                 Detalhes
                               </button>
@@ -1077,7 +1077,7 @@ export function SuperAdminDevicesTab({
                                 type="button"
                                 onClick={() => openCommandModal(device)}
                                 disabled={device.link_state === "revoked" || !supportsTypedDeviceCommands(device.protocol_version)}
-                                className="sa-btn-primary min-h-10 px-2.5 py-1.5 text-xs"
+                                className="sa-btn-primary min-h-11 px-3 py-1.5 text-xs"
                               >
                                 <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
                                 Comando
@@ -1085,7 +1085,7 @@ export function SuperAdminDevicesTab({
                               <button
                                 type="button"
                                 onClick={() => openConfigModal(device)}
-                                className="sa-btn-secondary min-h-10 px-2.5 py-1.5 text-xs"
+                                className="sa-btn-secondary min-h-11 px-3 py-1.5 text-xs"
                               >
                                 <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
                                 Config
@@ -1100,7 +1100,7 @@ export function SuperAdminDevicesTab({
                                   setReplaceError(null);
                                 }}
                                 disabled={device.link_state === "revoked"}
-                                className="sa-btn-secondary min-h-10 px-2.5 py-1.5 text-xs"
+                                className="sa-btn-secondary min-h-11 px-3 py-1.5 text-xs"
                               >
                                 <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
                                 Trocar
@@ -1114,7 +1114,7 @@ export function SuperAdminDevicesTab({
                                   setRevokeError(null);
                                 }}
                                 disabled={device.link_state === "revoked"}
-                                className="sa-btn-danger min-h-10 px-2.5 py-1.5 text-xs"
+                                className="sa-btn-danger min-h-11 px-3 py-1.5 text-xs"
                               >
                                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                                 Revogar
@@ -1270,7 +1270,7 @@ export function SuperAdminDevicesTab({
                           type="button"
                           onClick={() => void handleCancelCommand(selectedDevice, cmd.id)}
                           aria-label={`Cancelar comando ${cmd.id}`}
-                          className="sa-btn-secondary min-h-9 px-2.5 text-[11px]"
+                          className="sa-btn-secondary min-h-11 px-3 text-xs"
                         >
                           Cancelar
                         </button>
@@ -1371,7 +1371,7 @@ export function SuperAdminDevicesTab({
                 <p>{cmdPreview.impact_summary?.summary || cmdPreview.warning}</p>
                 <p>Válida até {formatTs(cmdPreview.preview_expires_at)}. Se expirar, gere uma nova prévia.</p>
                 {SENSITIVE_COMMANDS.has(cmdType) && (
-                  <label className="flex min-h-10 cursor-pointer items-center gap-2 pt-1 font-semibold">
+                  <label className="flex min-h-11 cursor-pointer items-center gap-2 pt-1 font-semibold">
                     <input
                       type="checkbox"
                       checked={cmdConfirmChecked}

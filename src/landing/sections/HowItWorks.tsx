@@ -25,8 +25,8 @@ export const PRODUCT_TOUR = [
   {
     id: 'cardapio', num: '03', label: 'Cardápio',
     title: 'CARDÁPIO DIGITAL INTEGRADO AO PDV.',
-    description: 'Seu cliente acessa o cardápio pelo link ou QR Code, escolhe no celular e conclui no checkout web. O pedido chega ao PDV sem redigitação.',
-    note: 'Cardápio digital incluído em todos os planos.',
+    description: 'Seu cliente acessa pelo link ou QR Code gerado no painel (para mesa, balcão, Instagram ou WhatsApp) e finaliza no checkout web. O pedido entra no PDV sem redigitação e com 0% de comissão KÔMA.',
+    note: 'Cardápio digital, link e QR Code incluídos em todos os planos.',
     device: 'phone', view: 'cardapio',
   },
 ] as const;

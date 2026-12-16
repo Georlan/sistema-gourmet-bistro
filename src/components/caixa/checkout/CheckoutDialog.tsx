@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, RefreshCw, Smartphone, User, X } from 'lucide-react';
 import { isCashierTableOrder as isTableCheckoutOrder } from '../../../domain/cashierOrderProjection';
+import { getOrderDisplayNumber } from '../../../domain/orderIdentity';
 import { containModalFocus } from '../../../utils/modalFocus';
 import { aplicarMascaraTelefoneInput } from '../../../utils/phonePresentation';
 import MoneyInput from '../../MoneyInput';
@@ -137,6 +138,13 @@ export function CheckoutDialog({
 
   if (!selectedOrder || !showCheckoutModal) return null;
 
+  const displayNumber = getOrderDisplayNumber(selectedOrder);
+  const numberedOrder = selectedOrder.numeroPedido && selectedOrder.numeroPedido > 0
+    ? `#${selectedOrder.numeroPedido}` : '';
+  const orderLabel = displayNumber || numberedOrder;
+  const checkoutTitle = selectedOrder.mesaId > 0
+    ? `Mesa ${selectedOrder.mesaId}`
+    : orderLabel ? `Pedido ${orderLabel}` : 'Pedido';
   const content = (
       <div
         className="cashier-checkout fixed inset-0 bg-black/85 backdrop-blur-xs z-[80] flex items-center justify-center p-2 sm:p-4"
@@ -158,7 +166,7 @@ export function CheckoutDialog({
                 Recebimento
               </span>
               <h3 className={"font-serif text-lg font-bold text-koma-foreground"}>
-                {selectedOrder.mesaId > 0 ? `Mesa ${selectedOrder.mesaId}` : `Pedido`}
+                {checkoutTitle}
               </h3>
               {selectedOrder.mesaOrigemId && Number(selectedOrder.mesaOrigemId) !== Number(selectedOrder.mesaId) && (
                 <span

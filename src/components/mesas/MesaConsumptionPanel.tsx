@@ -7,10 +7,10 @@ import { OrderItemComposition } from '../shared/OrderItemComposition';
  */
 
 import React from 'react';
-import { ShoppingBag, PlusCircle, Printer, CheckCircle2, Move, GitMerge, Edit3, Trash2, Plus } from 'lucide-react';
+import { ShoppingBag, PlusCircle, Printer, CheckCircle2, Move, GitMerge, Edit3, Trash2, Plus, Wallet, Clock, UtensilsCrossed, Receipt } from 'lucide-react';
 import type { AppRole, Order, OrderItem, OrderItemModifier, Table, Product } from '../../types';
 import type { getCustomerSubtotals } from '../../domain';
-import { deriveOrderOperationalState } from '../../domain/operationalState';
+import { deriveOrderOperationalState, type TableOperationalProjection } from '../../domain/operationalState';
 import { formatBackendTime } from '../../utils/dateTime';
 
 const waiterAmount = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -30,6 +30,8 @@ interface MesaConsumptionPanelProps {
   readyOnly?: boolean;
   onToggleReadyOnly?: () => void;
   table: Table;
+  operationalState?: TableOperationalProjection;
+  isPaymentLocked?: boolean;
   orders: Order[];
   currentTime: number;
   activeRole: AppRole;
@@ -41,16 +43,20 @@ interface MesaConsumptionPanelProps {
   isPrintingDirect: boolean;
   directPrintToast: string;
   confirmClear: boolean;
+  isClosingTable?: boolean;
   setActiveTab: React.Dispatch<React.SetStateAction<'consumo' | 'lancamento' | 'transferir' | 'mesclar'>>;
   setTransferType: React.Dispatch<React.SetStateAction<'total' | 'parcial' | 'mesclar'>>;
   setSelectedOrderToPrint: (order: Order) => void;
   setEditingItem: (item: Pick<OrderItem, 'id' | 'produtoId' | 'nome' | 'observacao' | 'clienteNome'> & { orderId: string; quantidade: number }) => void;
   onPrintPreview: () => void | Promise<void>;
   onPrintValues: () => void | Promise<void>;
+  onRequestBill?: () => void | Promise<void>;
+  isRequestingBill?: boolean;
   onCloseTable?: () => void;
   onMergeTables?: (sourceTableId: number, targetTableId: number) => void;
   onUnmergeTable?: (checkId: string) => void;
-  onDeliverItem?: (checkId: string, itemId: string) => void;
+  onDeliverItem?: (checkId: string, itemId: string) => unknown;
+  deliveringItems?: ReadonlySet<string>;
   servingLaunches?: ReadonlySet<string>;
   onServeLaunch?: (launchId: string, checkId: string, tableId: number, itemIds: string[]) => Promise<void>;
   onCancelItem: (item: Pick<OrderItem, 'id' | 'nome'>) => void;
@@ -78,10 +84,10 @@ const summarizeItemModifiers = (modifiers: readonly OrderItemModifier[]) => {
 /** Consumption presentation; confirmations, dialogs and timers belong to the modal owner. */
 export function MesaConsumptionPanel({
   readyOnly = false, onToggleReadyOnly,
-  table, orders, currentTime, activeRole, restauranteConfig, totalValue, customerSubtotals,
-  canTransferTables, canTransferItems, isPrintingDirect, directPrintToast, confirmClear,
+  table, operationalState, isPaymentLocked = false, orders, currentTime, activeRole, restauranteConfig, totalValue, customerSubtotals,
+  canTransferTables, canTransferItems, isPrintingDirect, directPrintToast, confirmClear, isClosingTable = false,
   setActiveTab, setTransferType, setSelectedOrderToPrint, setEditingItem,
-  onPrintPreview, onPrintValues, onCloseTable, onMergeTables, onUnmergeTable, onDeliverItem, onServeLaunch, servingLaunches, onCancelItem,
+  onPrintPreview, onPrintValues, onRequestBill, isRequestingBill = false, onCloseTable, onMergeTables, onUnmergeTable, onDeliverItem, deliveringItems, onServeLaunch, servingLaunches, onCancelItem,
   onRepeatItem, repeatProducts = [], repeatCatalogReady = false,
   cardapio_ativo_id, cardapios_ativos_ids, isSubmitting = false,
 }: MesaConsumptionPanelProps) {
@@ -94,14 +100,23 @@ export function MesaConsumptionPanel({
   const preparingCount = allUnpaidItems.filter(item => item.status === 'preparando').length;
   const activeItemCountByCheck = new Map<string, number>();
   const hasPaymentByCheck = new Map<string, boolean>();
+  const paidAmountByCheck = new Map<string, number>();
   orders.forEach((o) => {
     const checkKey = String(o.checkId || o.id || '');
     const activeInLot = (o.itens || []).filter((it: any) => it.status !== 'cancelado').length;
     activeItemCountByCheck.set(checkKey, (activeItemCountByCheck.get(checkKey) || 0) + activeInLot);
-    if (Number(o.valorPago || 0) > 0 || (o.itens || []).some((it: any) => Boolean(it.pago))) {
+    const paid = Number(o.valorPago || 0);
+    if (paid > 0 && !paidAmountByCheck.has(checkKey)) {
+      paidAmountByCheck.set(checkKey, paid);
+    }
+    if (paid > 0 || (o.itens || []).some((it: any) => Boolean(it.pago))) {
       hasPaymentByCheck.set(checkKey, true);
     }
   });
+  const totalPaidOnChecks = Array.from(paidAmountByCheck.values()).reduce((sum, value) => sum + value, 0);
+  const isAwaitingPayment = isPaymentLocked
+    || operationalState?.financial === 'AWAITING_PAYMENT'
+    || Boolean(operationalState?.hasPendingConfirmation);
 
   return (
     <div className="kw-consumption p-3 sm:p-5 space-y-4 sm:space-y-6">
@@ -114,7 +129,7 @@ export function MesaConsumptionPanel({
       {readyOnly && readyCount === 0 && <p role="status" className="text-sm text-koma-muted py-4">Nenhum item pronto no momento.</p>}
       {orders.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-center space-y-3">
-          <div className="p-3.5 bg-koma-panel text-emerald-400 rounded-full border border-koma-border">
+          <div className="p-3.5 bg-koma-panel text-emerald-700 dark:text-emerald-400 rounded-full border border-koma-border">
             <ShoppingBag size={28} />
           </div>
           <h3 className="font-serif text-lg font-bold text-koma-foreground">Mesa sem consumo ativo</h3>
@@ -123,10 +138,11 @@ export function MesaConsumptionPanel({
           </p>
           <button
             id="go-to-billing-tab-btn"
+            type="button"
             onClick={() => setActiveTab('lancamento')}
-            className="mt-2 px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 rounded-xl text-xs font-extrabold tracking-wider uppercase transition-colors cursor-pointer border border-emerald-400 shadow-md"
+            className="kw-waiter-cta-primary mt-2 min-h-11 px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-zinc-950 rounded-xl text-xs font-extrabold tracking-wider uppercase transition-colors cursor-pointer border border-emerald-400 shadow-md"
           >
-            + Lançar Pedidos
+            Lançar pedido
           </button>
         </div>
       ) : (
@@ -164,11 +180,34 @@ export function MesaConsumptionPanel({
                 const taxRate = restauranteConfig?.taxa_servico_padrao ?? 10;
                 const taxVal = hasTax ? totalValue * (taxRate / 100) : 0;
                 const grandTotal = totalValue + taxVal;
+                const remainingAmount = Math.max(0, grandTotal - totalPaidOnChecks);
                 if (activeRole === 'garcom') return (
-                  <div className="kw-consumption-total kw-consumption-total--compact">
-                    <div><span className="text-xs text-koma-muted">Total da mesa</span><strong className="text-xl font-mono text-emerald-400 whitespace-nowrap">R$ {amount(grandTotal)}</strong></div>
-                    {hasTax && <div className="kw-consumption-tax text-koma-muted"><span>Itens R$ {amount(totalValue)}</span><span>Serviço {taxRate}% · R$ {amount(taxVal)}</span></div>}
-                  </div>
+                  <>
+                    <div className="kw-consumption-total kw-consumption-total--compact">
+                      <div><span className="text-xs text-koma-muted">Total da mesa</span><strong className="text-xl font-mono text-emerald-700 dark:text-emerald-400 whitespace-nowrap">R$ {amount(grandTotal)}</strong></div>
+                      {hasTax && <div className="kw-consumption-tax text-koma-muted"><span>Itens R$ {amount(totalValue)}</span><span>Serviço {taxRate}% · R$ {amount(taxVal)}</span></div>}
+                    </div>
+                    {(isAwaitingPayment || totalPaidOnChecks > 0) && (
+                      <div className="kw-consumption-payment-state rounded-xl border border-sky-500/35 bg-sky-500/12 px-3 py-2 text-xs text-sky-900 dark:text-sky-200 space-y-1" role="status">
+                        <div className="flex items-center gap-1.5 font-semibold">
+                          <Wallet size={14} className="shrink-0" aria-hidden="true" />
+                          <span>
+                            {operationalState?.hasPendingConfirmation
+                              ? 'Pagamento aguardando confirmação no Caixa.'
+                              : isAwaitingPayment
+                                ? 'Conta em fechamento · pagamento no Caixa.'
+                                : 'Pagamento parcial registrado.'}
+                          </span>
+                        </div>
+                        {totalPaidOnChecks > 0 && (
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                            <span>Já pago: R$ {amount(totalPaidOnChecks)}</span>
+                            <span className="font-bold">Falta: R$ {amount(remainingAmount)}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
                 );
                 return (
                   <div className="kw-consumption-total p-3.5 space-y-2">
@@ -208,33 +247,251 @@ export function MesaConsumptionPanel({
                 isPrintingDirect={isPrintingDirect} onPrintValues={onPrintValues} onPrintPreview={onPrintPreview}
               />}
 
-              {/* Action Row 2: Adicionar Itens e encerramento da Mesa (Dinâmico sem buracos vazios) */}
+              {/* Action Row 2: próximo passo real por estado do Garçom vs ações do Caixa */}
               {(() => {
+                const hasTax = restauranteConfig?.taxa_servico_ativa ?? true;
+                const taxRate = restauranteConfig?.taxa_servico_padrao ?? 10;
+                const grandTotal = totalValue + (hasTax ? totalValue * (taxRate / 100) : 0);
+                const remainingAmount = Math.max(0, grandTotal - totalPaidOnChecks);
                 const canCloseTable = Boolean(onCloseTable && !(activeRole === 'garcom' && !restauranteConfig?.perm_garcom_fechar));
-                return (
-                  <div className={canCloseTable && (activeRole !== 'garcom' || restauranteConfig?.perm_garcom_editar) ? "grid grid-cols-2 gap-2" : "w-full"}>
-                    {(activeRole !== 'garcom' || restauranteConfig?.perm_garcom_editar) && <button
-                      type="button"
-                      onClick={() => setActiveTab('lancamento')}
-                      className="min-h-[42px] w-full py-2.5 px-2 bg-koma-raised hover:bg-koma-card border border-koma-border hover:border-emerald-500/30 text-koma-foreground rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-95 shadow-xs"
-                    >
-                      <PlusCircle size={14} className="text-emerald-400 shrink-0" />
-                      <span>Adicionar Itens</span>
-                    </button>}
+                const canAddItems = activeRole !== 'garcom' || (Boolean(restauranteConfig?.perm_garcom_editar) && !isAwaitingPayment);
 
-                    {canCloseTable && (
-                      <button
-                        id="close-table-btn-consumo"
-                        onClick={onCloseTable}
-                        className={`min-h-[42px] py-2.5 px-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-sans transition-all border shadow-xs ${
-                          confirmClear
-                            ? 'bg-rose-50 dark:bg-rose-800/40 border-rose-300 dark:border-rose-700/50 text-rose-800 dark:text-rose-300 animate-pulse'
-                            : 'bg-koma-raised hover:bg-rose-950/30 border-koma-border hover:border-rose-800/40 text-rose-400'
-                        }`}
+                if (activeRole === 'garcom') {
+                  const isServingReady = Boolean((deliveringItems?.size || 0) > 0 || (servingLaunches?.size || 0) > 0);
+                  const canServeReady = readyCount > 0 && Boolean(onServeLaunch || onDeliverItem || (onToggleReadyOnly && !readyOnly));
+                  const isSettledAndClosable = isAwaitingPayment
+                    && canCloseTable
+                    && !operationalState?.hasPendingConfirmation
+                    && totalPaidOnChecks > 0
+                    && remainingAmount <= 0.009;
+                  const canCloseOpenTable = !isAwaitingPayment && canCloseTable;
+
+                  const handleServeReadyItems = () => {
+                    if (isServingReady) return;
+                    if (!onServeLaunch && !onDeliverItem) {
+                      if (onToggleReadyOnly && !readyOnly) onToggleReadyOnly();
+                      return;
+                    }
+                    orders.forEach((order) => {
+                      const orderState = deriveOrderOperationalState(order, currentTime);
+                      const orderReadyIds = (order.itens || [])
+                        .filter((item: any) => !item.pago && item.status === 'pronto')
+                        .map((item) => item.id);
+                      if (orderReadyIds.length === 0) return;
+                      if (
+                        onServeLaunch
+                        && order.tipo === 'Consumo no Local'
+                        && orderState.lancamentoId
+                        && orderReadyIds.length > 1
+                        && orderReadyIds.length <= 40
+                      ) {
+                        void onServeLaunch(orderState.lancamentoId, orderState.checkId, table.id, orderReadyIds);
+                        return;
+                      }
+                      if (onDeliverItem) {
+                        orderReadyIds.forEach((itemId) => {
+                          void onDeliverItem(order.id, itemId);
+                        });
+                      }
+                    });
+                  };
+
+                  const primaryStep: 'serve' | 'launch' | 'request_bill' | 'release' | 'awaiting' = canServeReady
+                    ? 'serve'
+                    : isAwaitingPayment
+                      ? (isSettledAndClosable ? 'release' : 'awaiting')
+                      : readyCount === 0 && preparingCount === 0 && onRequestBill
+                        ? 'request_bill'
+                        : canAddItems
+                          ? 'launch'
+                          : onRequestBill
+                            ? 'request_bill'
+                            : 'awaiting';
+
+                  return (
+                    <div className="space-y-2.5">
+                      {primaryStep === 'serve' && (
+                        <button
+                          id="waiter-serve-ready-btn"
+                          type="button"
+                          disabled={isServingReady}
+                          onClick={handleServeReadyItems}
+                          className="kw-waiter-cta-primary w-full min-h-[44px] py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                        >
+                          <UtensilsCrossed size={15} aria-hidden="true" />
+                          <span>{isServingReady ? 'Servindo…' : `Servir prontos (${readyCount})`}</span>
+                        </button>
+                      )}
+
+                      {primaryStep === 'launch' && canAddItems && (
+                        <button
+                          id="waiter-launch-order-btn"
+                          type="button"
+                          onClick={() => setActiveTab('lancamento')}
+                          className="kw-waiter-cta-primary w-full min-h-[44px] py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer"
+                        >
+                          <PlusCircle size={15} aria-hidden="true" />
+                          <span>Lançar pedido</span>
+                        </button>
+                      )}
+
+                      {primaryStep === 'request_bill' && onRequestBill && (
+                        <button
+                          id="waiter-request-bill-btn"
+                          type="button"
+                          disabled={isRequestingBill}
+                          onClick={() => void onRequestBill()}
+                          className="kw-waiter-cta-primary w-full min-h-[44px] py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                        >
+                          <Receipt size={15} aria-hidden="true" />
+                          <span>{isRequestingBill ? 'Solicitando conta…' : 'Solicitar conta'}</span>
+                        </button>
+                      )}
+
+                      {primaryStep === 'release' && canCloseTable && (
+                        <button
+                          id="close-table-btn-consumo"
+                          type="button"
+                          disabled={isClosingTable}
+                          onClick={onCloseTable}
+                          className={`kw-waiter-cta-primary w-full min-h-[44px] py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait ${
+                            confirmClear ? 'kw-waiter-cta-confirm' : ''
+                          }`}
+                        >
+                          <CheckCircle2 size={15} aria-hidden="true" />
+                          <span>{isClosingTable ? 'Encerrando…' : confirmClear ? 'Confirmar liberação?' : 'Liberar mesa'}</span>
+                        </button>
+                      )}
+
+                      {primaryStep === 'awaiting' && (
+                        <div
+                          id="waiter-next-action-awaiting"
+                          role="status"
+                          className="kw-waiter-awaiting-cta w-full min-h-[44px] py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 text-center"
+                        >
+                          <Clock size={14} className="shrink-0" aria-hidden="true" />
+                          <span>
+                            {isAwaitingPayment
+                              ? 'Aguardar recebimento no Caixa'
+                              : 'Pagamento e fechamento no Caixa'}
+                          </span>
+                        </div>
+                      )}
+
+                      {primaryStep !== 'awaiting' && isAwaitingPayment && !isSettledAndClosable && (
+                        <div
+                          id="waiter-next-action-awaiting"
+                          role="status"
+                          className="kw-waiter-awaiting-cta w-full min-h-[44px] py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 text-center"
+                        >
+                          <Clock size={14} className="shrink-0" aria-hidden="true" />
+                          <span>Aguardar recebimento no Caixa</span>
+                        </div>
+                      )}
+
+                      {/* Ações secundárias alinhadas ao estado sem competir com o CTA principal */}
+                      {(() => {
+                        const showSecondaryLaunch = primaryStep !== 'launch' && canAddItems;
+                        const showSecondaryRequestBill = !isAwaitingPayment && primaryStep !== 'request_bill' && Boolean(onRequestBill);
+                        const showSecondaryClose = canCloseOpenTable;
+                        const secondaryCount = [showSecondaryLaunch, showSecondaryRequestBill, showSecondaryClose].filter(Boolean).length;
+                        if (secondaryCount === 0) return null;
+                        return (
+                          <div className={secondaryCount > 1 ? 'grid grid-cols-2 gap-2' : 'w-full'}>
+                            {showSecondaryLaunch && (
+                              <button
+                                id="waiter-launch-order-secondary-btn"
+                                type="button"
+                                onClick={() => setActiveTab('lancamento')}
+                                className="kw-waiter-cta-secondary min-h-[44px] w-full py-2 px-2.5 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                              >
+                                <PlusCircle size={14} aria-hidden="true" />
+                                <span>Lançar pedido</span>
+                              </button>
+                            )}
+                            {showSecondaryRequestBill && onRequestBill && (
+                              <button
+                                id="waiter-request-bill-secondary-btn"
+                                type="button"
+                                disabled={isRequestingBill}
+                                onClick={() => void onRequestBill()}
+                                className="kw-waiter-cta-secondary min-h-[44px] w-full py-2 px-2.5 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                              >
+                                <Receipt size={14} aria-hidden="true" />
+                                <span>{isRequestingBill ? 'Solicitando…' : 'Solicitar conta'}</span>
+                              </button>
+                            )}
+                            {showSecondaryClose && (
+                              <button
+                                id="close-table-btn-consumo"
+                                type="button"
+                                disabled={isClosingTable}
+                                onClick={onCloseTable}
+                                className={`kw-waiter-cta-secondary min-h-[44px] w-full py-2 px-2.5 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-wait ${
+                                  secondaryCount === 3 ? 'col-span-2' : ''
+                                } ${confirmClear ? 'kw-waiter-cta-danger' : ''}`}
+                              >
+                                <CheckCircle2 size={14} aria-hidden="true" />
+                                <span>{isClosingTable ? 'Encerrando…' : confirmClear ? 'Confirmar encerramento?' : 'Fechar mesa'}</span>
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                      {canCloseTable && confirmClear && !isClosingTable && (readyCount > 0 || preparingCount > 0) && (
+                        <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300 px-1" role="status">
+                          {readyCount > 0 && preparingCount > 0
+                            ? `Atenção: ${readyCount} pronto(s) e ${preparingCount} na cozinha.`
+                            : readyCount > 0
+                              ? `Atenção: ainda há ${readyCount} item(ns) pronto(s) para servir.`
+                              : `Atenção: ainda há ${preparingCount} item(ns) na cozinha.`}
+                        </p>
+                      )}
+                    </div>
+                  );
+                }
+
+                if (!canAddItems && !canCloseTable) {
+                  return null;
+                }
+                return (
+                  <div className="space-y-2">
+                    <div className={canCloseTable && canAddItems ? "grid grid-cols-2 gap-2" : "w-full"}>
+                      {canAddItems && <button
+                        type="button"
+                        onClick={() => setActiveTab('lancamento')}
+                        className="min-h-[44px] w-full py-2.5 px-2 bg-koma-raised hover:bg-koma-card border border-koma-border hover:border-emerald-500/30 text-koma-foreground rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-95 shadow-xs"
                       >
-                        <CheckCircle2 size={13} className="shrink-0" />
-                        <span>{confirmClear ? 'Confirmar encerramento?' : 'Fechar Mesa'}</span>
-                      </button>
+                        <PlusCircle size={14} className="text-emerald-700 dark:text-emerald-400 shrink-0" />
+                        <span>Adicionar Itens</span>
+                      </button>}
+
+                      {canCloseTable && (
+                        <button
+                          id="close-table-btn-consumo"
+                          type="button"
+                          disabled={isClosingTable}
+                          onClick={onCloseTable}
+                          className={`min-h-[44px] py-2.5 px-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer font-sans transition-all border shadow-xs disabled:opacity-60 disabled:cursor-wait ${
+                            confirmClear
+                              ? 'bg-rose-500/15 border-rose-500/50 text-rose-800 dark:text-rose-200'
+                              : 'bg-koma-raised hover:bg-rose-500/10 border-koma-border hover:border-rose-500/40 text-rose-700 dark:text-rose-400'
+                          }`}
+                        >
+                          <CheckCircle2 size={13} className="shrink-0" />
+                          <span>{isClosingTable ? 'Encerrando…' : confirmClear ? 'Confirmar encerramento?' : 'Fechar Mesa'}</span>
+                        </button>
+                      )}
+                    </div>
+                    {canCloseTable && confirmClear && !isClosingTable && (readyCount > 0 || preparingCount > 0) && (
+                      <p className="text-[11px] font-medium text-amber-800 dark:text-amber-300 px-1" role="status">
+                        {readyCount > 0 && preparingCount > 0
+                          ? `Atenção: ${readyCount} pronto(s) e ${preparingCount} na cozinha.`
+                          : readyCount > 0
+                            ? `Atenção: ainda há ${readyCount} item(ns) pronto(s) para servir.`
+                            : `Atenção: ainda há ${preparingCount} item(ns) na cozinha.`}
+                      </p>
                     )}
                   </div>
                 );
@@ -281,7 +538,7 @@ export function MesaConsumptionPanel({
                         className="bg-koma-raised/70 border border-koma-border/60 rounded-xl px-3 py-1.5 flex items-center justify-between text-xs"
                       >
                         <span className="font-bold text-koma-foreground truncate max-w-[140px]">{activeRole === 'garcom' && cust.name.trim().toLocaleLowerCase('pt-BR') === 'consumo geral' ? 'Mesa' : cust.name}</span>
-                        <span className="font-mono font-bold text-emerald-400">R$ {amount(cust.total)}</span>
+                        <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">R$ {amount(cust.total)}</span>
                       </div>
                     ))}
                   </div>
@@ -302,14 +559,14 @@ export function MesaConsumptionPanel({
               </div>
               <div className="flex items-center gap-1.5 flex-wrap">
                 {readyCount > 0 && (
-                  <span className="flex items-center gap-1.5 px-2 py-0.5 text-[9px] font-bold bg-emerald-500/15 text-emerald-400 rounded-md border border-emerald-500/30 animate-pulse uppercase tracking-wider">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  <span className="flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-bold bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 rounded-md border border-emerald-500/35 uppercase tracking-wider">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
                     {readyCount} {readyCount === 1 ? 'Pronto' : 'Prontos'}
                   </span>
                 )}
                 {preparingCount > 0 && (
-                  <span className="flex items-center gap-1.5 px-2 py-0.5 text-[9px] font-bold bg-rose-500/15 text-rose-300 rounded-md border border-rose-500/30 uppercase tracking-wider">
-                    <span className="h-1.5 w-1.5 rounded-full bg-rose-400 animate-pulse" />
+                  <span className="flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-bold bg-rose-500/15 text-rose-800 dark:text-rose-300 rounded-md border border-rose-500/30 uppercase tracking-wider">
+                    <span className="h-1.5 w-1.5 rounded-full bg-rose-600 dark:bg-rose-400" />
                     {preparingCount} na cozinha
                   </span>
                 )}
@@ -441,7 +698,7 @@ export function MesaConsumptionPanel({
                               {summarizeItemModifiers(item.modificadores || []).map(({ modifier, quantity }) => (
                                 <span
                                   key={modifier.id}
-                                  className="rounded-md border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-400"
+                                  className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300"
                                 >
                                   + {quantity > 1 ? `${quantity}x ` : ''}{modifier.nome}
                                 </span>
@@ -469,7 +726,7 @@ export function MesaConsumptionPanel({
                               <p
                                 id={`cancel-restriction-note-${item.id}`}
                                 data-testid={`cancel-restriction-note-${item.id}`}
-                                className="text-[10px] text-amber-400/90 font-medium leading-snug"
+                                className="text-[10px] text-amber-800 dark:text-amber-300 font-medium leading-snug"
                               >
                                 {restrictionNote}
                               </p>
@@ -482,33 +739,34 @@ export function MesaConsumptionPanel({
                           {!readyOnly && <span className="font-mono font-bold text-koma-foreground text-xs sm:text-sm">R$ {amount((item.preco ?? 0))}</span>}
 
                           {item.status === 'preparando' && (
-                            <span className="px-2 py-0.5 text-[9px] font-bold bg-rose-500/15 border border-rose-500/30 text-rose-300 rounded-md flex items-center gap-1 uppercase tracking-wider">
-                              <span className="h-1.5 w-1.5 rounded-full bg-rose-400 animate-pulse" />
+                            <span className="px-2 py-0.5 text-[10px] font-bold bg-rose-500/15 border border-rose-500/30 text-rose-800 dark:text-rose-300 rounded-md flex items-center gap-1 uppercase tracking-wider">
+                              <span className="h-1.5 w-1.5 rounded-full bg-rose-600 dark:bg-rose-400" />
                               Na Cozinha
                             </span>
                           )}
 
                           {item.status === 'pronto' && (
                             <div className="flex items-center gap-1.5">
-                              <span className="px-2 py-0.5 text-[9px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 rounded-md border border-emerald-500/30 flex items-center gap-1 animate-pulse uppercase tracking-wider">
-                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                              <span className="px-2 py-0.5 text-[10px] font-bold bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 rounded-md border border-emerald-500/35 flex items-center gap-1 uppercase tracking-wider">
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" />
                                 Pronto!
                               </span>
                               <button
                                 id={`deliver-item-btn-${item.id}`}
-                                disabled={serving}
+                                type="button"
+                                disabled={serving || deliveringItems?.has(item.id)}
                                 onClick={() => onDeliverItem?.(order.id, item.id)}
-                                className="min-h-[32px] px-3 py-1 bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-zinc-950 rounded-lg text-xs font-black uppercase tracking-wider transition-all shadow-xs cursor-pointer flex items-center justify-center"
+                                className="min-h-[44px] px-3.5 py-1 bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-zinc-950 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-xs cursor-pointer flex items-center justify-center disabled:opacity-60 disabled:cursor-wait"
                                 title="Marcar como entregue à mesa"
                               >
-                                Servir
+                                {deliveringItems?.has(item.id) ? 'Servindo…' : 'Servir'}
                               </button>
                             </div>
                           )}
 
                           {item.status === 'entregue' && (
-                            <span className="px-2 py-0.5 text-[9px] font-bold bg-emerald-500/10 text-emerald-400 rounded-md border border-emerald-500/20 flex items-center gap-1 uppercase tracking-wider">
-                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
+                            <span className="px-2 py-0.5 text-[10px] font-bold bg-emerald-500/12 text-emerald-800 dark:text-emerald-300 rounded-md border border-emerald-500/25 flex items-center gap-1 uppercase tracking-wider">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400"></span>
                               Servido
                             </span>
                           )}
@@ -524,7 +782,7 @@ export function MesaConsumptionPanel({
                           )}
 
                           <div className="kw-consumption-edit flex items-center gap-1 border-l border-koma-border pl-1.5 ml-1">
-                            {((activeRole !== 'garcom' || restauranteConfig?.perm_garcom_editar)) && (
+                            {((activeRole !== 'garcom' || restauranteConfig?.perm_garcom_editar)) && !isAwaitingPayment && !item.pago && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -538,11 +796,11 @@ export function MesaConsumptionPanel({
                                     orderId: order.id
                                   });
                                 }}
-                                className="p-1 text-koma-subtle hover:text-emerald-400 transition-colors cursor-pointer"
+                                className="p-1 text-koma-subtle hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer"
                                 title="Editar observação do item"
                                 aria-label={`Editar observação de ${item.nome}`}
                               >
-                                <Edit3 size={11} />
+                                <Edit3 size={14} />
                               </button>
                             )}
 

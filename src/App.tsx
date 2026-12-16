@@ -241,16 +241,30 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   const [isConfigLoaded, setIsConfigLoaded] = useState(false);
   const configRequestRef = useRef<AbortController | null>(null);
   const configDirtyRef = useRef(false);
+  const [pagamentosPendentes, setPagamentosPendentes] = useState<any[]>([]);
+  const [pendingPaymentsLoadedScopeKey, setPendingPaymentsLoadedScopeKey] = useState('');
+  const pendingPaymentsControllerRef = useRef<AbortController | null>(null);
+  const pendingPaymentsDirtyRef = useRef(false);
+  const turnoResumoControllerRef = useRef<AbortController | null>(null);
+  const turnoResumoDirtyRef = useRef(false);
   useEffect(() => {
     configRequestRef.current?.abort();
     configRequestRef.current = null;
     configDirtyRef.current = false;
+    pendingPaymentsControllerRef.current?.abort();
+    pendingPaymentsControllerRef.current = null;
+    pendingPaymentsDirtyRef.current = false;
+    turnoResumoControllerRef.current?.abort();
+    turnoResumoControllerRef.current = null;
+    turnoResumoDirtyRef.current = false;
     setRestauranteConfig(null);
     setIsConfigLoaded(false);
-    return () => { configRequestRef.current?.abort(); };
+    return () => {
+      configRequestRef.current?.abort();
+      pendingPaymentsControllerRef.current?.abort();
+      turnoResumoControllerRef.current?.abort();
+    };
   }, [operationalScopeKey]);
-  const [pagamentosPendentes, setPagamentosPendentes] = useState<any[]>([]);
-  const [pendingPaymentsLoadedScopeKey, setPendingPaymentsLoadedScopeKey] = useState('');
   const [isWsConnected, setIsWsConnected] = useState<boolean>(false);
   const [waiterAvailable, setWaiterAvailable] = useState<boolean>(true);
 
@@ -312,13 +326,20 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   const fetchPagamentosPendentes = async () => {
     const requestScopeKey = operationalScopeKey;
     if (!requestScopeKey) return;
+    if (pendingPaymentsControllerRef.current) {
+      pendingPaymentsDirtyRef.current = true;
+      return;
+    }
+    const tokenKey = portal === 'caixa' ? "koma_caixa_token" : "koma_waiter_token";
+    const token = sessionStorage.getItem(tokenKey);
+    if (!token) return;
+    const controller = new AbortController();
+    pendingPaymentsControllerRef.current = controller;
+    const timeout = globalThis.setTimeout(() => controller.abort(), 10000);
     try {
-      const tokenKey = portal === 'caixa' ? "koma_caixa_token" : "koma_waiter_token";
-      const token = sessionStorage.getItem(tokenKey);
-      if (!token) return;
-
       const res = await fetch(`${API_BASE_URL}/caixa/pagamentos/pendentes`, {
-        headers: getAuthHeaders()
+        headers: getAuthHeaders(),
+        signal: controller.signal,
       });
       if (requestScopeKey !== operationalScopeKeyRef.current
         || token !== sessionStorage.getItem(tokenKey)) return;
@@ -333,8 +354,20 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         setPagamentosPendentes(data);
         setPendingPaymentsLoadedScopeKey(requestScopeKey);
       }
-    } catch (err) {
-      console.error("Error fetching pending payments:", err);
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        console.error("Error fetching pending payments:", err);
+      }
+    } finally {
+      globalThis.clearTimeout(timeout);
+      if (pendingPaymentsControllerRef.current === controller) {
+        pendingPaymentsControllerRef.current = null;
+        const dirty = pendingPaymentsDirtyRef.current;
+        pendingPaymentsDirtyRef.current = false;
+        if (dirty && requestScopeKey === operationalScopeKeyRef.current && sessionStorage.getItem(tokenKey) === token) {
+          queueMicrotask(() => { void fetchPagamentosPendentes(); });
+        }
+      }
     }
   };
 
@@ -350,7 +383,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     if (!token) return;
     const controller = new AbortController();
     configRequestRef.current = controller;
-    const timeout = setTimeout(() => controller.abort(), 6000);
+    const timeout = setTimeout(() => controller.abort(), 10000);
     try {
       const requestRestaurantId = activeRestaurantId;
       const res = await fetchCaixaConfiguracoes(API_BASE_URL, getAuthHeaders(), { force });
@@ -391,7 +424,8 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
 
   const fetchTurnoResumo = useCallback(async () => {
     const tokenKey = portal === 'caixa' ? "koma_caixa_token" : "koma_waiter_token";
-    if (!isAuthenticated || !sessionStorage.getItem(tokenKey)) {
+    const token = sessionStorage.getItem(tokenKey);
+    if (!isAuthenticated || !token) {
       setTurnoResumo(null);
       setIsTurnoResumoLoading(false);
       return;
@@ -405,19 +439,40 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
       return;
     }
 
+    if (turnoResumoControllerRef.current) {
+      turnoResumoDirtyRef.current = true;
+      return;
+    }
+
     const requestId = ++turnoResumoRequestRef.current;
+    const requestScopeKey = operationalScopeKeyRef.current;
+    const controller = new AbortController();
+    turnoResumoControllerRef.current = controller;
+    const timeout = globalThis.setTimeout(() => controller.abort(), 10000);
     setIsTurnoResumoLoading(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/caixa/turno-atual/resumo`, { headers: getAuthHeaders() }).catch(() => null);
+      const res = await fetch(`${API_BASE_URL}/caixa/turno-atual/resumo`, {
+        headers: getAuthHeaders(),
+        signal: controller.signal,
+      }).catch(() => null);
       if (res && res.ok) {
         const data = await res.json().catch(() => null);
-        if (data && requestId === turnoResumoRequestRef.current) {
+        if (data && requestId === turnoResumoRequestRef.current && requestScopeKey === operationalScopeKeyRef.current) {
           setTurnoResumo(data);
         }
       }
     } catch (e) {
       // Ignora silenciosamente erros 403 ou de permissão no modo garçom
     } finally {
+      globalThis.clearTimeout(timeout);
+      if (turnoResumoControllerRef.current === controller) {
+        turnoResumoControllerRef.current = null;
+        const dirty = turnoResumoDirtyRef.current;
+        turnoResumoDirtyRef.current = false;
+        if (dirty && requestScopeKey === operationalScopeKeyRef.current && sessionStorage.getItem(tokenKey) === token) {
+          queueMicrotask(() => { void fetchTurnoResumo(); });
+        }
+      }
       if (requestId === turnoResumoRequestRef.current) {
         setIsTurnoResumoLoading(false);
       }
@@ -427,8 +482,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
   useEffect(() => {
     if (!isAuthenticated) return;
     fetchConfig();
-    fetchTurnoResumo();
-  }, [operationalScopeKey, fetchTurnoResumo]);
+  }, [operationalScopeKey]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -624,7 +678,13 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     cardapio_ativo_nome,
     cardapios,
     fetchLiveCatalog,
-  } = useOperationalCatalog({ portal, handleLogout: handleRejectedSession, isAuthenticated, isWsConnected });
+  } = useOperationalCatalog({
+    portal,
+    handleLogout: handleRejectedSession,
+    isAuthenticated,
+    isWsConnected,
+    deferInitialMs: portal === 'caixa' ? 400 : 0,
+  });
 
 
 
@@ -657,6 +717,13 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
     && isOrdersLoaded
     && isConfigLoaded
     && (!isManagementRole(activeRole) || pendingPaymentsLoadedScopeKey === operationalScopeKey);
+
+  // Load shift financial summary after the critical operational snapshot is ready so
+  // it does not compete with tables/orders/config during multi-store open bursts.
+  useEffect(() => {
+    if (!isAuthenticated || !isOperationalSnapshotReady) return;
+    void fetchTurnoResumo();
+  }, [isAuthenticated, isOperationalSnapshotReady, operationalScopeKey, fetchTurnoResumo]);
 
    // Synchronous guard against double-click race condition
 
@@ -860,16 +927,15 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
           resumeFallback = undefined;
           // Prioritize the live queues over secondary views on a weak link.
           window.dispatchEvent(new Event('koma_orders_updated'));
-          fetchTables();
+          const tablesRefresh = fetchTables();
           const ordersRefresh = fetchOrdersFromAPI();
           invalidateCardapioDigitalConfigCache();
           invalidateOnlineOrdersControlCache();
           scheduleRealtimeRefresh({
             catalog: true, config: true, summary: true, payments: true, reconcileViews: true,
-          }, 600);
-          // Release the secondary requests as soon as the order read settles.
-          // The existing scheduler caps the wait if that snapshot is slow.
-          void ordersRefresh.then(() => {
+          }, 3000);
+          // Release the secondary requests as soon as the critical snapshots settle.
+          void Promise.allSettled([tablesRefresh, ordersRefresh]).then(() => {
             if (!stopped && wsRef.current === socket && pendingRefresh.reconcileViews) {
               scheduleRealtimeRefresh({}, 0);
             }
@@ -1898,6 +1964,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
             onInitialDigitalSnapshotConsumed={digitalBootstrap.consume}
             orders={orders}
             onRefreshOrders={fetchOrdersFromAPI}
+            onRefreshTables={fetchTables}
             apiBaseUrl={API_BASE_URL}
             authHeaders={managementAuthHeaders}
             activeWaiterNome={activeWaiterNome}
@@ -2049,6 +2116,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
             onInitialDigitalSnapshotConsumed={digitalBootstrap.consume}
               orders={orders}
               onRefreshOrders={fetchOrdersFromAPI}
+              onRefreshTables={fetchTables}
               apiBaseUrl={API_BASE_URL}
               authHeaders={managementAuthHeaders}
               activeWaiterNome={activeWaiterNome}

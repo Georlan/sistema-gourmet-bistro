@@ -1,13 +1,17 @@
 import React from "react";
-import { BarChart3, Settings, Wrench } from "lucide-react";
+import { BarChart3, Network, Settings, Wrench } from "lucide-react";
+import { SuperAdminEvolutionTab } from "./SuperAdminEvolutionTab";
+import type { ActionQueueItem } from "./SuperAdminOverviewTab";
 import { SuperAdminPlatformHub, type PlatformView } from "./SuperAdminPlatformHub";
 import { SuperAdminReportsTab } from "./SuperAdminReportsTab";
 import type { Tenant } from "./superAdminTypes";
 
-export type MoreHubView = "platform" | "reports" | "diagnostics";
+export type MoreHubView = "platform" | "reports" | "diagnostics" | "evolution";
 
 interface SuperAdminMoreHubProps {
   tenants: Tenant[];
+  tenantsAvailable?: boolean;
+  tenantsStatus?: "loading" | "ready" | "refreshing" | "error";
   activeView: MoreHubView;
   onChangeView: (view: MoreHubView) => void;
   platformView: PlatformView;
@@ -19,10 +23,14 @@ interface SuperAdminMoreHubProps {
   } | null;
   runtimeEnvironment: string | null;
   frontendBuildSha: string;
+  actionQueue?: { items: ActionQueueItem[]; status: "loading" | "ready" | "unavailable" };
+  onNavigateToArea?: (area: "restaurants" | "overview" | "incidents") => void;
 }
 
 export function SuperAdminMoreHub({
   tenants,
+  tenantsAvailable = false,
+  tenantsStatus = "loading",
   activeView,
   onChangeView,
   platformView,
@@ -30,22 +38,25 @@ export function SuperAdminMoreHub({
   runtimeHealth,
   runtimeEnvironment,
   frontendBuildSha,
+  actionQueue,
+  onNavigateToArea,
 }: SuperAdminMoreHubProps) {
   const tabs: Array<{ id: MoreHubView; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: "platform", label: "Plataforma & Operadores", icon: Settings },
     { id: "reports", label: "Relatórios & CSV", icon: BarChart3 },
     { id: "diagnostics", label: "Diagnóstico técnico", icon: Wrench },
+    { id: "evolution", label: "Redes & Sugestões", icon: Network },
   ];
 
   return (
-    <div className="space-y-5" id="superadmin-more-hub">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-koma-border pb-3">
+    <div className="space-y-4" id="superadmin-more-hub">
+      <div className="flex flex-col gap-3 border-b border-koma-border pb-3 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h2 className="font-display text-lg font-bold text-koma-foreground">
             Configurações & Sistema
           </h2>
           <p className="text-xs text-koma-muted">
-            Equipe KÔMA (RBAC), relatórios gerenciais, integrações, auditoria e diagnóstico técnico
+            Plataforma, relatórios gerenciais, diagnóstico técnico e evoluções protegidas (B15/B17)
           </p>
         </div>
 
@@ -60,7 +71,7 @@ export function SuperAdminMoreHub({
                 role="tab"
                 aria-selected={isSelected}
                 onClick={() => onChangeView(tab.id)}
-                className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
+                className={`sa-focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
                   isSelected
                     ? "bg-koma-raised font-bold text-koma-foreground shadow-sm"
                     : "text-koma-muted hover:text-koma-foreground"
@@ -159,6 +170,16 @@ export function SuperAdminMoreHub({
             </button>
           </div>
         </section>
+      )}
+      {activeView === "evolution" && (
+        <SuperAdminEvolutionTab
+          tenants={tenants}
+          tenantsAvailable={tenantsAvailable}
+          tenantsStatus={tenantsStatus}
+          runtimeEnvironment={runtimeEnvironment}
+          actionQueue={actionQueue}
+          onNavigateToArea={onNavigateToArea}
+        />
       )}
     </div>
   );

@@ -6,8 +6,8 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Request, Body
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
-from sqlalchemy import and_, func, or_
-from typing import List, Optional
+from sqlalchemy import and_, exists, func, or_
+from typing import List, Literal, Optional
 from time import perf_counter
 from pydantic import BaseModel, Field
 import logging
@@ -17,6 +17,7 @@ from ..config import settings
 from ..domain.orders.state_machine import OrderStateMachine
 from ..domain.orders.types import FulfillmentType, normalize_to_fulfillment
 from ..models import (
+    CaixaTurno,
     Comanda,
     Mesa,
     Usuario,
@@ -1513,6 +1514,72 @@ def converter_delivery_para_retirada(
         rid,
     )
     return comanda
+
+
+class CurrentShiftSummary(BaseModel):
+    id: int
+    aberto_em: datetime.datetime
+
+
+class ShiftOrderHistoryRow(BaseModel):
+    id: str
+    numero_pedido: int
+    mesa_id: int | None
+    tipo: str | None
+    fechado_em: datetime.datetime
+
+
+class ShiftOrderHistoryResponse(BaseModel):
+    turno: CurrentShiftSummary | None
+    pedidos: list[ShiftOrderHistoryRow]
+    mais_resultados: bool
+
+
+@router.get("/turno-atual/{situacao}", response_model=ShiftOrderHistoryResponse)
+def listar_pedidos_encerrados_turno_atual(
+    situacao: Literal["concluidos", "cancelados"],
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Histórico operacional pelo instante de encerramento, não pelo pagamento."""
+    require_order_reader(current_user)
+    rid = require_tenant_id()
+    turno = db.query(CaixaTurno.id, CaixaTurno.aberto_em, CaixaTurno.fechado_em).filter(
+        CaixaTurno.restaurante_id == rid,
+        CaixaTurno.status == "aberto",
+    ).order_by(CaixaTurno.aberto_em.desc(), CaixaTurno.id.desc()).first()
+    if turno is None or turno.aberto_em is None:
+        return ShiftOrderHistoryResponse(turno=None, pedidos=[], mais_resultados=False)
+
+    base_items = (Item.restaurante_id == rid, Item.comanda_id == Comanda.id)
+    has_item = exists().where(*base_items)
+    has_active_item = exists().where(
+        *base_items, or_(Item.status.is_(None), Item.status != "cancelado"),
+    )
+    has_cancelled_item = exists().where(*base_items, Item.status == "cancelado")
+    delivery_status = func.coalesce(func.lower(Comanda.delivery_status), "")
+    cancelled = or_(
+        delivery_status.in_(("recusado", "rejected", "cancelado", "canceled", "cancelled")),
+        and_(has_cancelled_item, ~has_active_item),
+    )
+    condition = cancelled if situacao == "cancelados" else and_(
+        ~cancelled, or_(has_item, delivery_status == "finalizado"),
+    )
+    limit = 50
+    rows = db.query(
+        Comanda.id, Comanda.numero_pedido, Comanda.mesa_id, Comanda.tipo, Comanda.fechado_em,
+    ).filter(
+        Comanda.restaurante_id == rid,
+        Comanda.fechada.is_(True),
+        Comanda.fechado_em >= turno.aberto_em,
+        Comanda.fechado_em < (turno.fechado_em or datetime.datetime.now(datetime.timezone.utc)),
+        condition,
+    ).order_by(Comanda.fechado_em.desc(), Comanda.id.desc()).limit(limit + 1).all()
+    return ShiftOrderHistoryResponse(
+        turno=CurrentShiftSummary(id=turno.id, aberto_em=turno.aberto_em),
+        pedidos=[ShiftOrderHistoryRow(**row._asdict()) for row in rows[:limit]],
+        mais_resultados=len(rows) > limit,
+    )
 
 
 def _completed_fulfillment_query(db: Session):

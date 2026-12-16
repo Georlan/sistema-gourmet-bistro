@@ -2,9 +2,12 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Database,
   Globe,
   HelpCircle,
+  MessageCircle,
   RefreshCw,
   Server,
   Wrench,
@@ -17,6 +20,7 @@ export function SuperAdminOperationsTab() {
   const [backendHealth, setBackendHealth] = useState<{ status: string; commit?: string; version?: string } | null>(null);
   const [integrationsHealth, setIntegrationsHealth] = useState<IntegrationsHealthStatus | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [showQueuesPanel, setShowQueuesPanel] = useState(false);
   const loadingRef = useRef(false);
 
   const fetchOperationsData = async () => {
@@ -162,7 +166,38 @@ export function SuperAdminOperationsTab() {
         </div>
       </div>
 
-      <SuperAdminWhatsAppPanel />
+      <section className="rounded-2xl border border-koma-border bg-koma-card p-5 space-y-4" aria-label="Filas e contingência WhatsApp">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <h3 className="font-display flex items-center gap-2 text-base font-bold text-koma-foreground">
+              <MessageCircle className="h-4 w-4" style={{ color: "var(--koma-accent-text)" }} aria-hidden="true" />
+              Filas & Contingência (WhatsApp Business compartilhado)
+            </h3>
+            <p className="mt-0.5 text-xs text-koma-muted">
+              Detalhes de vazão central, circuito, fila por loja e autorizações auditáveis sob demanda.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowQueuesPanel(prev => !prev)}
+            aria-expanded={showQueuesPanel}
+            className="sa-btn-secondary shrink-0 text-xs"
+          >
+            {showQueuesPanel ? (
+              <>
+                <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                Ocultar fila e permissões
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                Abrir fila e permissões
+              </>
+            )}
+          </button>
+        </div>
+        {showQueuesPanel && <SuperAdminWhatsAppPanel />}
+      </section>
     </div>
   );
 }

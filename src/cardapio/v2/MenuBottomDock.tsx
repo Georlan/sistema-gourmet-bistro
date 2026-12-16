@@ -94,7 +94,12 @@ function MenuBottomDock({
                 <span className="km-dock__icon-wrap">
                   {renderGlyph(tab.id)}
                   {badge > 0 && (
-                    <span className="km-dock__badge" aria-label={`${badge} itens`}>
+                    <span
+                      className="km-dock__badge"
+                      aria-label={tab.id === "orders"
+                        ? `${badge} ${badge === 1 ? "pedido em andamento" : "pedidos em andamento"}`
+                        : `${badge} ${badge === 1 ? "item" : "itens"}`}
+                    >
                       {canUseNumberFlow ? <NumberFlow value={badge} /> : badge}
                     </span>
                   )}

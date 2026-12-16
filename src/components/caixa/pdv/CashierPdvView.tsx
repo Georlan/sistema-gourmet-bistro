@@ -72,9 +72,10 @@ interface Props {
   isLoading: boolean;
   pdvTableOptions: Array<ReturnType<typeof projectCashierSalonTables>[number] & { label: string }>;
   pdv: ReturnType<typeof useCashierPdv>;
+  newSalesBlocked?: boolean;
 }
 
-export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, pdvTableOptions, pdv }: Props) {
+export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, pdvTableOptions, pdv, newSalesBlocked = false }: Props) {
   const [offline, setOffline] = useState(() => typeof navigator !== 'undefined' && !navigator.onLine);
   useEffect(() => {
     const update = () => setOffline(!navigator.onLine);
@@ -277,11 +278,19 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
   const configUnitTotal = configBasePrice + configModifierTotal;
   const configValid = configGroups.every((group) => modifierGroupSelectionValid(group, configModifierIds));
 
-  const closeConfig = () => {
+  const closeConfig = useCallback(() => {
     setConfigProduct(null);
     setConfigCartIndex(null);
     setConfigModifierIds([]);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!newSalesBlocked) return;
+    // Discard only transient dialogs. The saved cart stays in useCashierPdv.
+    closeConfig();
+    setConfiguringPromotion(null);
+    setPdvProductDetailId(null);
+  }, [newSalesBlocked, closeConfig, setConfiguringPromotion, setPdvProductDetailId]);
 
   const openConfig = (product: Product, cartIndex: number | null = null) => {
     const item = cartIndex === null ? null : pdvCart[cartIndex];
@@ -775,7 +784,7 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
 
             <div
               id="pdv-order-panel"
-              className={`cashier-pdv-cart w-full xl:w-[350px] 2xl:w-[380px] bg-koma-panel border border-koma-border rounded-2xl ${balcaoMobileView === 'carrinho' ? 'flex' : 'hidden xl:flex'} ${pdvCart.length === 0 ? 'xl:self-start' : ''} ${pdvCart.length === 0 && pdvOrderType === 'pickup' ? 'is-empty-pickup' : ''} flex-col overflow-hidden shrink-0 shadow-sm`}
+              className={`cashier-pdv-cart w-full xl:w-[350px] 2xl:w-[380px] bg-koma-panel border border-koma-border rounded-2xl ${balcaoMobileView === 'carrinho' ? 'flex' : 'hidden xl:flex'} ${pdvCart.length === 0 ? 'is-empty-cart xl:self-start' : ''} ${pdvCart.length === 0 && pdvOrderType === 'pickup' ? 'is-empty-pickup' : ''} flex-col overflow-hidden shrink-0 shadow-sm`}
             >
               <div className="cashier-pdv-cart__header">
                 <div className="cashier-pdv-cart__cart-heading">
@@ -902,7 +911,10 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
                   )}
 
                   {pdvOrderType === 'pickup' && (
-                    <details className="cashier-pdv-service-detail">
+                    <details
+                      className="cashier-pdv-service-detail"
+                      onToggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' }); }}
+                    >
                       <summary className="cashier-pdv-service-detail__summary">
                         <span className="cashier-pdv-service-detail__label">
                           <UserRound size={18} aria-hidden="true" />
@@ -947,7 +959,11 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
                           onPhoneChange={changeCustomerPhone}
                         />
                       </div>
-                      <details className="cashier-pdv-service-detail__delivery" ref={deliveryAddressDisclosureRef}>
+                      <details
+                        className="cashier-pdv-service-detail__delivery"
+                        ref={deliveryAddressDisclosureRef}
+                        onToggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' }); }}
+                      >
                         <summary className="cashier-pdv-service-detail__summary">
                           <span className="cashier-pdv-service-detail__label">
                             <MapPin size={18} aria-hidden="true" />
@@ -973,7 +989,10 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
                   )}
 
                   {(pdvOrderType === 'pickup' || pdvOrderType === 'delivery') && (
-                    <details className="cashier-pdv-service-detail">
+                    <details
+                      className="cashier-pdv-service-detail"
+                      onToggle={(e) => { if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' }); }}
+                    >
                       <summary className="cashier-pdv-service-detail__summary">
                         <span className="cashier-pdv-service-detail__label">
                           <CreditCard size={18} aria-hidden="true" />
@@ -1115,7 +1134,7 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
         onSelect={setPdvTargetMesaId}
       />
 
-      {configuringPromotion && (
+      {!newSalesBlocked && configuringPromotion && (
         <FeatureErrorBoundary label="Montagem de oferta">
           <Suspense fallback={null}>
             <CardapioPromotionWizard
@@ -1140,7 +1159,7 @@ export default function CashierPdvView({ activeSubTab, catalogReady, isLoading, 
         </FeatureErrorBoundary>
       )}
 
-      {configProduct && (
+      {!newSalesBlocked && configProduct && (
         <CashierPdvConfigurator
           key={String(configProduct.id) + ':' + String(configCartIndex ?? 'new')}
           product={configProduct}

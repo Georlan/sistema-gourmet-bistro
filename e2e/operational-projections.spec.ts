@@ -1,4 +1,5 @@
 import { expect, Page, test } from '@playwright/test';
+import { PRINT_ACTION_UNCONFIRMED } from '../src/utils/printActionRequest';
 
 import { API_ORIGIN, openOperationalScenario, showStage } from './fixtures/operational';
 
@@ -174,9 +175,9 @@ test('detalhes por teclado preservam a rota de impressão da fatia sem usar o n�
   const details = page.locator('.orders-detail-modal');
   await expect(details).toContainText('Prato em preparo');
   await expect(details).not.toContainText('Prato da segunda rodada');
-  await details.getByRole('button', { name: 'Reimprimir produção', exact: true }).click();
-  await expect.poll(() => state.actions.filter(action => action.path.endsWith('/imprimir-recibo'))).toEqual([
-    { path: '/comandas/check-phase7-24/imprimir-recibo', query: '', method: 'POST', body: null },
+  await details.getByRole('button', { name: 'Reimprimir', exact: true }).click();
+  await expect.poll(() => state.actions.filter(action => action.path.endsWith('/reimprimir'))).toEqual([
+    { path: '/comandas/lancamentos/launch-phase7-1/reimprimir', query: '', method: 'POST', body: null },
   ]);
   await expect(details).toHaveCount(0);
 });
@@ -187,10 +188,10 @@ test('falha de impressão mantém os detalhes abertos e não informa sucesso', a
   await launch.focus();
   await launch.press('Space');
   const details = page.locator('.orders-detail-modal');
-  await details.getByRole('button', { name: 'Reimprimir produção', exact: true }).click();
-  await expect(page.getByText('Erro ao solicitar reimpressão.', { exact: true })).toBeVisible();
+  await details.getByRole('button', { name: 'Reimprimir', exact: true }).click();
+  await expect(page.getByText(PRINT_ACTION_UNCONFIRMED, { exact: true })).toBeVisible();
   await expect(details).toBeVisible();
-  expect(state.actions.filter(action => action.path.endsWith('/imprimir-recibo'))).toHaveLength(1);
+  expect(state.actions.filter(action => action.path.endsWith('/reimprimir'))).toHaveLength(1);
 });
 
 test('cancelar pelo detalhe do pedido envia somente os IDs dos itens daquela fatia', async ({ page }) => {
@@ -199,6 +200,7 @@ test('cancelar pelo detalhe do pedido envia somente os IDs dos itens daquela fat
   const details = page.locator('.orders-detail-modal');
   await expect(details).not.toContainText('Prato da segunda rodada');
   await expect(details.getByRole('combobox', { name: 'Mesa de destino' })).toHaveCount(0);
+  await details.getByText('Mais opções', { exact: true }).click();
   await details.getByRole('button', { name: 'Cancelar somente este pedido', exact: true }).click();
   const confirmation = page.getByRole('dialog', { name: 'Cancelar somente este pedido?' });
   await expect(confirmation.getByRole('button', { name: 'Cancelar pedido', exact: true })).toBeDisabled();
@@ -220,6 +222,7 @@ test('cancelar a mesa inteira permanece uma ação de Salão com motivo e escopo
   const details = page.locator('.orders-detail-modal');
   await expect(details).toContainText('Prato em preparo');
   await expect(details).toContainText('Prato da segunda rodada');
+  await details.getByText('Mais opções', { exact: true }).click();
   await details.getByRole('button', { name: 'Cancelar toda a mesa e liberar', exact: true }).click();
   const confirmation = page.getByRole('dialog', { name: 'Cancelar consumo e liberar Mesa 7?' });
   await expect(confirmation.getByRole('button', { name: 'Cancelar e liberar', exact: true })).toBeDisabled();
@@ -234,10 +237,13 @@ test('transferência do Salão usa Comanda técnica e o destino selecionado', as
   const state = await openOperationalScenario(page, { subtab: 'mesas' });
   await page.locator('article[data-table-status="occupied"]').getByRole('button', { name: 'Ver comanda' }).click();
   const details = page.locator('.orders-detail-modal');
-  await expect(details.getByRole('button', { name: 'Transferir', exact: true })).toBeDisabled();
-  await details.getByRole('combobox', { name: 'Mesa de destino' }).selectOption('8');
-  expect(state.actions.filter(action => action.path.includes('/transferir/'))).toHaveLength(0);
+  await details.getByText('Mais opções', { exact: true }).click();
   await details.getByRole('button', { name: 'Transferir', exact: true }).click();
+  const confirm = details.getByRole('button', { name: 'Confirmar transferência', exact: true });
+  await expect(confirm).toBeDisabled();
+  await details.getByRole('radio', { name: /^Mesa 8/ }).click();
+  expect(state.actions.filter(action => action.path.includes('/transferir/'))).toHaveLength(0);
+  await confirm.click();
   await expect.poll(() => state.actions.filter(action => action.path.includes('/transferir/'))).toEqual([
     { path: '/comandas/check-phase7-24/transferir/8', query: '', method: 'POST', body: null },
   ]);
@@ -283,13 +289,14 @@ test('Mesa compartilhada mantém tempo, estado e ações do Caixa', async ({ pag
   const card = page.locator('article[data-table-status="occupied"]');
   await expect(card).toHaveAttribute('data-operational-state', 'ready');
   await expect(card).toContainText('12m');
-  await expect(card).toContainText('2 itens');
+  await expect(card).toContainText(/R\$\s*160,00/);
   // Compact overview retains the full context in details; Mesa identity stays unchanged.
   await expect(card).not.toHaveAttribute('aria-label', /24-A/);
   await expect(card.getByLabel('Contexto da mesa')).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Ver comanda' })).toBeVisible();
   if (process.env.KOMA_CAPTURE_UI) await page.screenshot({ path: testInfo.outputPath('shared-table.png'), fullPage: true });
   await card.getByRole('button', { name: 'Ver comanda' }).click();
+  await expect(page.locator('.orders-detail-modal')).toContainText('Ver 2 itens');
   await expect(page.getByLabel('Contexto da mesa')).toContainText('24-A');
   await expect(page.getByLabel('Contexto da mesa')).toContainText('24-B');
 });

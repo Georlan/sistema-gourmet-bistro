@@ -599,8 +599,46 @@
 .cashier-shell [data-collapsible="icon"] .cashier-operator { padding: .25rem; justify-content: center; }
 .cashier-shell [data-collapsible="icon"] .cashier-operator__avatar { width: 32px; height: 32px; flex-basis: 32px; }
 
-.cashier-feedback-inline { max-width: 20rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--koma-text-secondary); font-size: .75rem; font-weight: 500; pointer-events: none; }
-@media(max-width:640px) { .cashier-feedback-inline { max-width: 7rem; } }
+
+/* Operational notices share the same header lane as the Caixa illustration. */
+/* Phones already anchor the notice with their sticky header. */
+@media (min-width: 640px) and (max-width: 1199px) {
+  .cashier-shell .cashier-topbar { position: relative; }
+}
+.cashier-topbar__status {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 26rem;
+  pointer-events: none;
+}
+.cashier-topbar__status:empty { margin-inline-start: -.5rem; }
+.cashier-topbar__status-message {
+  display: block;
+  padding: .35rem .65rem;
+  border: 1px solid var(--koma-border-strong);
+  border-radius: .75rem;
+  background: var(--koma-surface-raised);
+  color: var(--koma-text-primary);
+  font-size: .8125rem;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.cashier-topbar__status-message[data-tone="success"] {
+  border-color: var(--koma-accent-border);
+}
+@media (max-width: 1199px) {
+  .cashier-topbar__status {
+    position: absolute;
+    inset-block-start: calc(100% + .25rem);
+    inset-inline-start: .65rem;
+    z-index: 80;
+    inline-size: max-content;
+    max-inline-size: min(26rem, calc(100% - 1.3rem));
+  }
+  .cashier-topbar__status-message { box-shadow: 0 4px 16px #00170c55; }
+}
+
 /* Restaurant identity remains available on short POS screens as well. */
 .cashier-shell .cashier-sidebar__footer .cashier-operator { display: flex !important; }
 @media(max-width:639px) {
@@ -608,7 +646,6 @@
   .cashier-shell .cashier-topbar__actions > button { min-width: 44px; width: 44px; padding-inline: .35rem; }
   .cashier-shell .cashier-topbar__actions { gap: .25rem; }
   .cashier-shell .cashier-topbar__identity { flex: 1; }
-  .cashier-shell .cashier-feedback-inline { display: block; position: fixed; top: .75rem; left: 50%; z-index: 80; transform: translateX(-50%); width: max-content; max-width: min(90vw, 24rem); padding: .65rem .85rem; border: 1px solid var(--koma-border-strong); border-radius: .75rem; background: var(--koma-surface-raised); color: var(--koma-text-primary); box-shadow: 0 4px 16px #00170c55; white-space: normal; text-align: center; }
 }
 
 /* Horizontal management tabs: the track belongs to the content, not the
@@ -668,6 +705,11 @@
     padding: 3px 10px;
     font-size: .78rem;
   }
+}
+
+/* A closed shift covers the sales workspace, not account controls or dialogs. */
+.cashier-shell .cashier-content:has(> .cashier-shift-blocker) {
+  isolation: isolate;
 }
 
 /* Mobile subscription notices disclose details without a backdrop or focus trap. */
@@ -756,6 +798,12 @@
 
 /* Desktop: the account status belongs to the Cashier utility toolbar. */
 @media (min-width: 1024px) {
+  /* The blurred toolbar is its own stacking context; raise it above the subnav only while open. */
+  .cashier-shell .cashier-topbar:has(.cashier-billing-notice__chip[aria-expanded="true"]) {
+    position: relative;
+    z-index: 1;
+  }
+
   .cashier-shell .cashier-billing-notice {
     position: relative;
     right: auto;

@@ -71,6 +71,22 @@ class OperationalRealtimeBus:
             payload = json.dumps(envelope, separators=(",", ":"), ensure_ascii=False)
             if len(payload.encode()) > 7500:
                 raise ValueError("Operational realtime hint exceeds PostgreSQL NOTIFY limit")
-            db.execute(text("SELECT pg_notify(:channel, :payload)"), {"channel": CHANNEL, "payload": payload})
+            db.info.setdefault("_koma_pg_notify_batch", []).append(payload)
         else:
             db.info.setdefault("operational_realtime_after_commit", []).append(envelope)
+
+    @staticmethod
+    def flush_batch(db, payloads: list[str]) -> None:
+        """Emit all queued PostgreSQL NOTIFY payloads in a single SQL roundtrip."""
+        if not payloads:
+            return
+        if len(payloads) == 1:
+            db.execute(
+                text("SELECT pg_notify(:channel, :payload)"),
+                {"channel": CHANNEL, "payload": payloads[0]},
+            )
+            return
+        db.execute(
+            text("SELECT pg_notify(:channel, p) FROM unnest(CAST(:payloads AS text[])) AS p"),
+            {"channel": CHANNEL, "payloads": payloads},
+        )

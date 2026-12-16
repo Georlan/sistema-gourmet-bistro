@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { pathToFileURL } from 'node:url';
+import { createOpsTrace, KOMA_DEFAULT_URLS } from './lib/ops-contract.mjs';
 
-const DEFAULT_FRONTEND_URL = 'https://app.komafood.com.br';
-const DEFAULT_CENTRAL_URL = 'https://central.komafood.com.br';
-const DEFAULT_API_URL = 'https://sistema-gourmet-bistro-production.up.railway.app';
+const DEFAULT_FRONTEND_URL = KOMA_DEFAULT_URLS.frontend;
+const DEFAULT_CENTRAL_URL = KOMA_DEFAULT_URLS.central;
+const DEFAULT_API_URL = KOMA_DEFAULT_URLS.api;
 const DEFAULT_CORS_PATH = '/cardapio/pedidos';
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_DEPLOY_WAIT_MS = 5 * 60_000;
@@ -68,6 +69,11 @@ function assertOk(response, label) {
   }
 }
 
+let suppressLogsInJsonMode = false;
+function logInfo(message) {
+  if (!suppressLogsInJsonMode) console.log(message);
+}
+
 async function checkHtml(url, label) {
   const response = await request(url, { method: 'GET' });
   assertOk(response, label);
@@ -75,7 +81,7 @@ async function checkHtml(url, label) {
   if (!contentType.toLowerCase().includes('text/html')) {
     throw new Error(`${label}: content-type inesperado: ${contentType || '(ausente)'}`);
   }
-  console.log(`✓ ${label} ${response.status} — ${url}`);
+  logInfo(`✓ ${label} ${response.status} — ${url}`);
 }
 
 export async function waitForDeployment(frontendUrl, apiUrl, {
@@ -124,7 +130,7 @@ export async function waitForDeployment(frontendUrl, apiUrl, {
       }
     }));
     if (converged.every(Boolean)) {
-      for (const target of targets) console.log(`✓ ${target.name} deploy ativo — ${target.expected.slice(0, 12)}`);
+      for (const target of targets) logInfo(`✓ ${target.name} deploy ativo — ${target.expected.slice(0, 12)}`);
       return;
     }
     const remaining = deadline - now();
@@ -141,13 +147,13 @@ async function checkApiReadiness(apiUrl) {
   const liveUrl = `${apiUrl}/health/live`;
   const liveResponse = await request(liveUrl, { method: 'GET' });
   assertOk(liveResponse, 'Backend liveness');
-  console.log(`✓ Backend liveness ${liveResponse.status} — ${liveUrl}`);
+  logInfo(`✓ Backend liveness ${liveResponse.status} — ${liveUrl}`);
 
   const readyUrl = `${apiUrl}/health/ready`;
   const response = await request(readyUrl, { method: 'GET' });
   assertOk(response, 'Backend readiness');
   const body = await response.text();
-  console.log(`✓ Backend readiness ${response.status} — ${readyUrl}${body ? ` — ${body.slice(0, 180)}` : ''}`);
+  logInfo(`✓ Backend readiness ${response.status} — ${readyUrl}${body ? ` — ${body.slice(0, 180)}` : ''}`);
 }
 
 async function checkContractReadiness(apiUrl, expectedApiSha) {
@@ -178,7 +184,7 @@ async function checkContractReadiness(apiUrl, expectedApiSha) {
   }
 
   const deploySuffix = expectedApiSha ? ` — deploy ${expectedApiSha.slice(0, 12)}` : '';
-  console.log(`✓ Contract readiness ${response.status} — Legal v${payload.legalVersion} — identidade jurídica configurada${deploySuffix}`);
+  logInfo(`✓ Contract readiness ${response.status} — Legal v${payload.legalVersion} — identidade jurídica configurada${deploySuffix}`);
 }
 
 async function checkFrontend(frontendUrl) {
@@ -194,7 +200,7 @@ async function checkFrontend(frontendUrl) {
   }
 
   const html = await response.text();
-  console.log(`✓ Frontend shell ${response.status} — ${frontendUrl}`);
+  logInfo(`✓ Frontend shell ${response.status} — ${frontendUrl}`);
 
   const scriptRegex = /<script\b[^>]*src=["']([^"']+\.js)["']/gi;
   const linkCssRegex = /<link\b[^>]*href=["']([^"']+\.css)["']/gi;
@@ -226,7 +232,7 @@ async function checkFrontend(frontendUrl) {
     if (assetPath.endsWith('.css') && !type.includes('text/css')) {
       throw new Error(`Asset ${assetPath}: esperado CSS, recebido ${type || '(ausente)'}`);
     }
-    console.log(`✓ Asset íntegro [${type.split(';')[0]}] — ${assetPath}`);
+    logInfo(`✓ Asset íntegro [${type.split(';')[0]}] — ${assetPath}`);
   }
 
   const fakeAssetUrl = `${frontendUrl}/assets/__koma_skew_test_nonexistent__.js?probe=${Date.now()}`;
@@ -248,7 +254,7 @@ async function checkFrontend(frontendUrl) {
   if (!fakeCache.includes('no-store')) {
     throw new Error(`Asset inexistente deve ser no-store; recebeu ${fakeCache || '(ausente)'}`);
   }
-  console.log('✓ Asset inexistente retorna 404 real + no-store');
+  logInfo('✓ Asset inexistente retorna 404 real + no-store');
 }
 
 async function checkContractPages(frontendUrl) {
@@ -288,7 +294,7 @@ async function checkCheckoutCors(apiUrl, frontendUrl, corsPath) {
     }
   }
 
-  console.log(`✓ Checkout CORS preflight ${response.status} — origin=${origin} — headers ${checkoutHeaders.join(" + ")}`);
+  logInfo(`✓ Checkout CORS preflight ${response.status} — origin=${origin} — headers ${checkoutHeaders.join(" + ")}`);
 }
 
 export async function main() {
@@ -300,33 +306,73 @@ export async function main() {
   const expectedFrontendSha = (process.env.KOMA_EXPECTED_FRONTEND_SHA || '').trim();
 
   const deployGate = process.argv.includes('--deploy-gate');
+  const jsonMode = process.argv.includes('--json');
   if (deployGate && !expectedFrontendSha) throw new Error('Gate de deploy exige o SHA do frontend');
   const waitMs = Number(process.env.KOMA_FRONTEND_DEPLOY_WAIT_MS || DEFAULT_DEPLOY_WAIT_MS);
   const waitForExpected = () => waitForDeployment(frontendUrl, apiUrl, { expectedFrontendSha, expectedApiSha, waitMs });
+  const trace = createOpsTrace({
+    command: deployGate ? 'production-smoke --deploy-gate' : 'production-smoke',
+    mode: 'read',
+    targetEnv: 'production',
+  });
+  suppressLogsInJsonMode = jsonMode;
 
-  console.log('KÔMA production smoke (somente GET/OPTIONS; nenhuma mutação)');
-  console.log(`Frontend: ${frontendUrl}`);
-  console.log(`API: ${apiUrl}`);
-
-  await waitForExpected();
-  await checkApiReadiness(apiUrl);
-  await checkContractReadiness(apiUrl, expectedApiSha);
   try {
-    await checkFrontend(frontendUrl);
-  } catch (error) {
-    if (!deployGate || !(error instanceof PublishedAssetNotFound)) throw error;
-    // A newly served HTML can precede its hashed asset at the edge. Recheck
-    // once, only after the same deployment is reconfirmed. A repeat still fails.
-    console.warn(`::warning::${error.message}; rechecando uma vez após 15s`);
-    await new Promise(resolve => setTimeout(resolve, 15_000));
-    await waitForDeployment(frontendUrl, apiUrl, { expectedFrontendSha, expectedApiSha, waitMs: 30_000 });
-    await checkFrontend(frontendUrl);
-  }
-  await checkHtml(centralUrl, 'SuperAdmin público');
-  await checkContractPages(frontendUrl);
-  await checkCheckoutCors(apiUrl, frontendUrl, corsPath);
+    logInfo('KÔMA production smoke (somente GET/OPTIONS; nenhuma mutação)');
+    logInfo(`Frontend: ${frontendUrl}`);
+    logInfo(`API: ${apiUrl}`);
 
-  console.log('✓ Smoke de produção concluído sem falhas.');
+    const runCheck = async (name, fn) => {
+      const startedAt = Date.now();
+      try {
+        await fn();
+        trace.addStep(name, 'ok', null, Date.now() - startedAt);
+      } catch (err) {
+        trace.addStep(name, 'error', err instanceof Error ? err.message : String(err), Date.now() - startedAt);
+        if (jsonMode) {
+          console.log(JSON.stringify(trace.finish({ ok: false, summary: err instanceof Error ? err.message : String(err) }), null, 2));
+        }
+        throw err;
+      }
+    };
+
+    await runCheck('waitForDeployment', async () => { await waitForExpected(); });
+    await runCheck('apiReadiness', async () => { await checkApiReadiness(apiUrl); });
+    await runCheck('contractReadiness', () => checkContractReadiness(apiUrl, expectedApiSha));
+    await runCheck('frontendAssetsAndSkew', async () => {
+      try {
+        await checkFrontend(frontendUrl);
+      } catch (error) {
+        if (!deployGate || !(error instanceof PublishedAssetNotFound)) throw error;
+        // A newly served HTML can precede its hashed asset at the edge. Recheck
+        // once, only after the same deployment is reconfirmed. A repeat still fails.
+        console.warn(`::warning::${error.message}; rechecando uma vez após 15s`);
+        await new Promise(resolve => setTimeout(resolve, 15_000));
+        await waitForDeployment(frontendUrl, apiUrl, { expectedFrontendSha, expectedApiSha, waitMs: 30_000 });
+        await checkFrontend(frontendUrl);
+      }
+    });
+    await runCheck('centralHtml', () => checkHtml(centralUrl, 'SuperAdmin público'));
+    await runCheck('contractPages', () => checkContractPages(frontendUrl));
+    await runCheck('checkoutCors', () => checkCheckoutCors(apiUrl, frontendUrl, corsPath));
+
+    if (jsonMode) {
+      console.log(JSON.stringify(trace.finish({
+        ok: true,
+        summary: 'Smoke de produção concluído sem falhas.',
+        artifacts: {
+          frontendUrl,
+          apiUrl,
+          expectedFrontendSha: expectedFrontendSha || null,
+          expectedApiSha: expectedApiSha || null,
+        },
+      }), null, 2));
+    } else {
+      console.log('✓ Smoke de produção concluído sem falhas.');
+    }
+  } finally {
+    suppressLogsInJsonMode = false;
+  }
 }
 
 

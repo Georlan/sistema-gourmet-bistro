@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { register } from 'node:module';
 import test from 'node:test';
-import {
-  BILLING_NOTICE_ACTIVE_POLL_INTERVAL_MS,
-  shouldPollPendingBillingNotice,
-} from '../src/components/caixa/settings/KomaBillingNotice';
 import {
   PENDING_BILLING_POLL_INTERVAL_MS,
   resolveSubscriptionPrimaryAction,
@@ -12,6 +9,12 @@ import {
 } from '../src/components/assinatura/SubscriptionControl';
 import { canManageContractInvite } from '../src/super-admin/SuperAdminContractInviteCard';
 import { hasSuperAdminPermission } from '../src/super-admin/SuperAdminRestaurant360';
+
+register('./helpers/staticAssetsLoader.mjs', import.meta.url);
+const {
+  BILLING_NOTICE_ACTIVE_POLL_INTERVAL_MS,
+  shouldPollPendingBillingNotice,
+} = await import('../src/components/caixa/settings/KomaBillingNotice');
 
 const readSource = (relativePath: string) =>
   readFileSync(new URL(relativePath, import.meta.url), 'utf8');

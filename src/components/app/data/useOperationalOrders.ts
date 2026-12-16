@@ -145,7 +145,7 @@ export function useOperationalOrders({
     const requestHeaders = getAuthHeaders();
     fetchOrdersAbortControllerRef.current = controller;
     let timedOut = false;
-    const timeout = globalThis.setTimeout(() => { timedOut = true; controller.abort(); }, 6000);
+    const timeout = globalThis.setTimeout(() => { timedOut = true; controller.abort(); }, 10000);
 
     try {
       const response = await fetch(`${API_BASE_URL}/comandas/detalhes/todos?fechada=false`, {
@@ -182,16 +182,22 @@ export function useOperationalOrders({
       retryTimerRef.current = null;
       setFetchError(current => current?.includes('comandas') || current?.startsWith('A leitura dos pedidos') ? null : current);
       setLoadedScopeKey(requestScopeKey);
+      // Only valid rows from a fresh, authenticated read can prove closure.
+      if (Array.isArray(comandas) && comandas.every((row) =>
+        row && typeof row.id === 'string' && row.fechada === false &&
+        (row.mesa_id === null || Number.isInteger(row.mesa_id)),
+      )) return mappedOrders as readonly Order[];
     } catch (err: any) {
       if (timedOut && requestScopeKey === scopeKeyRef.current) {
         const retry = timeoutRetriesRef.current < 2;
         setFetchError(retry ? 'A leitura dos pedidos demorou demais. O KÔMA tentará novamente automaticamente.' : 'A leitura dos pedidos demorou demais. Tente atualizar novamente.');
         if (retry && !retryTimerRef.current) {
           timeoutRetriesRef.current += 1;
+          const jitterMs = 2000 + Math.floor(Math.random() * 1000);
           retryTimerRef.current = setTimeout(() => {
             retryTimerRef.current = null;
             if (requestScopeKey === scopeKeyRef.current && requestHeaders.Authorization === getAuthHeaders().Authorization) void fetchOrdersFromAPI();
-          }, 2000);
+          }, jitterMs);
         }
       } else if (err.name !== 'AbortError') {
         console.error('Connection error to backend:', err);

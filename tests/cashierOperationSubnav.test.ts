@@ -6,6 +6,9 @@ import { getCashierNavigationItem } from '../src/components/caixa/navigation/cas
 
 test('operation horizontal tabs mirror Navigation Tree v2 children', () => {
   const operation = getCashierNavigationItem('operacao');
+  const history = operation?.children?.find(child => child.id === 'vendas_historico');
+  assert.equal(history?.sidebarHidden, true);
+  assert.notEqual(history?.navigationHidden, true);
   assert.deepEqual(
     operation?.children?.map((child) => [child.id, child.label, child.target.subTab]),
     [
@@ -14,7 +17,8 @@ test('operation horizontal tabs mirror Navigation Tree v2 children', () => {
       ['vendas_salao', 'Salão', 'mesas'],
       ['vendas_cozinha', 'Cozinha', 'kds'],
       ['vendas_retiradas', 'Retiradas', 'retiradas'],
-      ['vendas_entregas', 'Entregas', 'entregadores'],
+      ['vendas_entregas', 'Entregas', 'entregas'],
+      ['vendas_historico', 'Histórico', 'historico_pedidos'],
     ],
   );
 });

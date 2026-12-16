@@ -6,7 +6,7 @@ const STEPS = [
   {
     num: '01',
     title: 'ENTENDEMOS SUA ROTINA',
-    text: 'Você mostra como trabalha e nós indicamos o melhor jeito de usar o Kôma.',
+    text: 'Você mostra como trabalha e prepara dados, horários e cardápio direto no celular, sem gastar dias do teste.',
   },
   {
     num: '02',
@@ -16,7 +16,7 @@ const STEPS = [
   {
     num: '03',
     title: 'ACOMPANHAMOS O INÍCIO',
-    text: 'Sua equipe recebe orientação para começar com segurança e sem comprar no escuro.',
+    text: 'Sua equipe recebe orientação para começar com segurança e só inicia os 7 dias grátis após a liberação.',
   },
 ] as const;
 

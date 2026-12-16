@@ -439,7 +439,7 @@ export const ContractDocumentsPanel: React.FC = () => {
                 </span>
               </div>
               <p className="mt-1 text-xs text-koma-subtle">
-                Segunda via preservada do aceite eletrônico. Ela não é regenerada a partir dos termos atuais.
+                Segunda via preservada do aceite eletrônico do licenciamento SaaS KÔMA. Ela não é regenerada a partir dos termos atuais e não substitui documentos fiscais (NFC-e) do restaurante.
               </p>
               <p className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
                 <ShieldCheck size={11} /> Integridade dos snapshots validada contra os hashes do aceite.

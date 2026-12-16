@@ -205,3 +205,18 @@ test('ops-doctor emits db_pool diagnostics and alerts on wait timeouts', async (
   assert.equal(timeoutResult.healthy, false);
   assert.ok(timeoutResult.lines.some(line => line.includes('ALERTA DB pool: 3 timeout(s)')));
 });
+
+test('ops-triage does not flag sha_drift when 12-char frontend sha matches 40-char backend commit prefix', () => {
+  const fullSha = '3d9422397abc1234567890abcdef1234567890ab';
+  const report = buildTriageReport({
+    args: { supportCode: null, tenantId: null, environment: 'production', symptom: '', json: true },
+    frontendUrl: 'https://app.komafood.com.br',
+    metaProbe: { ok: true, status: 200, body: { sha: fullSha.slice(0, 12) }, error: null },
+    liveProbe: { ok: true, status: 200, body: { commit: fullSha }, error: null },
+    readyProbe: { ok: true, status: 200, body: { database: 'healthy', database_latency_ms: 5 }, error: null },
+    contractsProbe: { ok: true, status: 200, body: { ready: true }, error: null },
+    traceResult: { queried: false, status: 'skipped', reason: 'none', entries: [] },
+    incidentEntries: [],
+  });
+  assert.equal(report.live_health.sha_drift, false);
+});
