@@ -152,6 +152,9 @@ def start_support_session(
                 session_rec.status = "ended"
                 session_rec.ended_at = now_utc
                 superseded_sessions.append(str(session_rec.id))
+                db.info.setdefault("revoked_websocket_sessions", set()).add(
+                    (target_tenant_id, f"support:{session_rec.operator}")
+                )
 
             support_record = SupportSession(
                 id=session_id,
@@ -256,6 +259,9 @@ def end_support_session(
                 session_rec.status = "ended"
                 session_rec.ended_at = now_utc
                 closed_ids.append(str(session_rec.id))
+                db.info.setdefault("revoked_websocket_sessions", set()).add(
+                    (target_tenant_id, f"support:{session_rec.operator}")
+                )
 
             db.add(
                 SuperAdminAuditLog(
@@ -365,6 +371,9 @@ def end_current_support_session(
     if session_rec:
         session_rec.status = "ended"
         session_rec.ended_at = now_utc
+        db.info.setdefault("revoked_websocket_sessions", set()).add(
+            (target_tenant_id, f"support:{session_rec.operator}")
+        )
 
     db.add(
         SuperAdminAuditLog(

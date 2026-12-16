@@ -29,6 +29,7 @@ _ws_connect_rate_limiter = IPRateLimiter(requests_per_minute=60)
 
 async def _watch_internal_session(websocket, token, user_id, restaurante_id):
     """Recheck across processes and expire idle sockets without blocking the loop."""
+    code = status.WS_1008_POLICY_VIOLATION
     try:
         expires_at = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM],
                                 options={"require": ["exp"]})["exp"]
@@ -40,11 +41,13 @@ async def _watch_internal_session(websocket, token, user_id, restaurante_id):
             await run_in_threadpool(_validated_internal_websocket_identity, token, user_id)
     except asyncio.CancelledError:
         raise
+    except (HTTPException, jwt.PyJWTError, ValueError):
+        pass
     except Exception:
-        pass  # Fail closed on revocation, suspension, expiry or DB outage.
+        code = status.WS_1011_INTERNAL_ERROR
     manager.disconnect(websocket, restaurante_id)
     with contextlib.suppress(Exception):
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        await websocket.close(code=code)
 
 
 def _websocket_auth_token(websocket: WebSocket, legacy_query_token: str | None) -> str | None:
@@ -273,6 +276,33 @@ def _validated_super_admin_websocket_identity(token: str) -> dict:
     return principal
 
 
+async def _watch_super_admin_session(websocket: WebSocket, token: str):
+    """Revalida sessão SuperAdmin periodicamente e fecha o socket se expirar ou for revogada."""
+    code = status.WS_1008_POLICY_VIOLATION
+    try:
+        expires_at = jwt.decode(
+            token,
+            settings.SECRET_KEY,
+            algorithms=[settings.ALGORITHM],
+            options={"require": ["exp"]},
+        )["exp"]
+        while True:
+            remaining = float(expires_at) - time.time()
+            if remaining <= 0:
+                break
+            await asyncio.sleep(min(SESSION_REVALIDATION_SECONDS, remaining))
+            await run_in_threadpool(_validated_super_admin_websocket_identity, token)
+    except asyncio.CancelledError:
+        raise
+    except (HTTPException, jwt.PyJWTError, ValueError):
+        pass
+    except Exception:
+        code = status.WS_1011_INTERNAL_ERROR
+    manager.disconnect_super_admin(websocket)
+    with contextlib.suppress(Exception):
+        await websocket.close(code=code)
+
+
 @router.websocket("/ws/super-admin")
 async def websocket_super_admin_endpoint(
     websocket: WebSocket,
@@ -287,7 +317,7 @@ async def websocket_super_admin_endpoint(
         return
 
     try:
-        await run_in_threadpool(_validated_super_admin_websocket_identity, token)
+        principal = await run_in_threadpool(_validated_super_admin_websocket_identity, token)
     except (HTTPException, jwt.PyJWTError, ValueError):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
@@ -295,11 +325,19 @@ async def websocket_super_admin_endpoint(
         await websocket.close(code=status.WS_1011_INTERNAL_ERROR)
         return
 
-    await manager.connect_super_admin(websocket, subprotocol=KOMA_AUTH_SUBPROTOCOL)
+    await manager.connect_super_admin(
+        websocket,
+        subprotocol=KOMA_AUTH_SUBPROTOCOL,
+        operator_id=principal.get("operator_id"),
+        username=principal.get("user"),
+    )
+    watcher = asyncio.create_task(_watch_super_admin_session(websocket, token))
     try:
         await websocket.send_json({"type": "central_ready"})
         while True:
             data = await websocket.receive_text()
+            if websocket not in manager.super_admin_connections:
+                break
             if len(data.encode("utf-8")) > MAX_WS_MESSAGE_BYTES:
                 await websocket.close(code=status.WS_1009_MESSAGE_TOO_BIG)
                 break
@@ -309,6 +347,9 @@ async def websocket_super_admin_endpoint(
         pass
     finally:
         manager.disconnect_super_admin(websocket)
+        watcher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await watcher
 
 
 @router.websocket("/ws/{garcom_id}")

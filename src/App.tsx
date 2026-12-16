@@ -1126,10 +1126,13 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
         }
       };
 
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         if (stopped || wsRef.current !== socket) return;
         setIsWsConnected(false);
         wsRef.current = null;
+        if (event.code === 1008) {
+          return;
+        }
         if (!document.hidden) {
           console.log(`WebSocket disconnected, reconnecting in ${currentDelay}ms`);
           if (reconnectTimeout) clearTimeout(reconnectTimeout);

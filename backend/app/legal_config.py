@@ -149,3 +149,107 @@ def _legal_entity_identity(*, at: dt.datetime) -> LegalProviderIdentity:
         representative_role=representative_role,
         effective_at=effective_at.astimezone(dt.timezone.utc),
     )
+
+
+def get_pj_transition_readiness(*, at: dt.datetime | None = None) -> dict[str, object]:
+    """Read-only readiness check for PF->PJ transition without activating Legal 3.9 or exposing PII."""
+    bundle = (LEGAL_VERSION, LEGAL_SOURCE_COMMIT, LEGAL_SOURCE_BLOB_SHA)
+    pj_approved_bundle_configured = PJ_APPROVED_LEGAL_BUNDLE == bundle and PJ_APPROVED_LEGAL_BUNDLE is not None
+    raw_flag = os.getenv(f"{_PJ_PREFIX}ENABLED", "false").strip().lower()
+    pj_flag_enabled = raw_flag == "true"
+
+    try:
+        active_provider_kind = get_legal_provider_identity(at=at).tax_id_kind
+    except RuntimeError:
+        active_provider_kind = "unconfigured"
+
+    missing_or_invalid: list[str] = []
+    if not _optional_env(f"{_PJ_PREFIX}NAME"):
+        missing_or_invalid.append("NAME")
+    if not is_valid_cnpj(_optional_env(f"{_PJ_PREFIX}TAX_ID")):
+        missing_or_invalid.append("TAX_ID")
+    if not _optional_env(f"{_PJ_PREFIX}ADDRESS"):
+        missing_or_invalid.append("ADDRESS")
+    if not _optional_env(f"{_PJ_PREFIX}LOCATION"):
+        missing_or_invalid.append("LOCATION")
+    version = _optional_env(f"{_PJ_PREFIX}IDENTITY_VERSION")
+    if not version or not re.fullmatch(r"pj-[a-zA-Z0-9._-]{1,64}", version):
+        missing_or_invalid.append("IDENTITY_VERSION")
+    rep_name = _optional_env(f"{_PJ_PREFIX}REPRESENTATIVE_NAME")
+    rep_role = _optional_env(f"{_PJ_PREFIX}REPRESENTATIVE_ROLE")
+    if bool(rep_name) != bool(rep_role):
+        missing_or_invalid.append("REPRESENTATIVE")
+
+    raw_effective = _optional_env(f"{_PJ_PREFIX}EFFECTIVE_AT")
+    effective_valid = False
+    if raw_effective and "T" in raw_effective:
+        try:
+            parsed_eff = dt.datetime.fromisoformat(raw_effective)
+            effective_valid = parsed_eff.utcoffset() is not None
+        except ValueError:
+            effective_valid = False
+    if not effective_valid:
+        missing_or_invalid.append("EFFECTIVE_AT")
+
+    pj_env_complete = len(missing_or_invalid) == 0
+
+    technical_blockers: list[dict[str, str]] = []
+    if not pj_approved_bundle_configured:
+        technical_blockers.append({
+            "id": "legal_3_9_bundle_publication",
+            "status": "blocked",
+            "detail": "PJ_APPROVED_LEGAL_BUNDLE permanece None; Legal 3.8 segue vigente.",
+        })
+    if not pj_env_complete:
+        technical_blockers.append({
+            "id": "pj_provider_env_configuration",
+            "status": "blocked",
+            "detail": f"Variáveis {_PJ_PREFIX}* pendentes/inválidas: {', '.join(missing_or_invalid)}.",
+        })
+    if not pj_flag_enabled:
+        technical_blockers.append({
+            "id": "pj_activation_flag",
+            "status": "blocked",
+            "detail": f"{_PJ_PREFIX}ENABLED=false (virada controlada não ativada).",
+        })
+
+    third_party_blockers: list[dict[str, str]] = [
+        {
+            "id": "simples_nacional_approval",
+            "owner": "Receita Federal / Contabilidade",
+            "status": "pending",
+            "detail": "Processo digital 13031.566402/2026-02 em análise (não deferido).",
+        },
+        {
+            "id": "municipal_registration_nfse",
+            "owner": "Município (Limoeiro do Norte/CE) + Fundador",
+            "status": "pending",
+            "detail": "Confirmação de inscrição municipal, código de serviço e autorização para NFS-e.",
+        },
+        {
+            "id": "asaas_pj_pix_and_webhook_continuity",
+            "owner": "Asaas + Fundador",
+            "status": "pending",
+            "detail": "Cadastro de chave Pix empresarial e comprovação de entrega de webhooks/liquidação pós-conversão.",
+        },
+        {
+            "id": "professional_legal_approval",
+            "owner": "Jurídico + Contabilidade",
+            "status": "pending",
+            "detail": "Aprovação profissional dos 8 documentos da Legal 3.9 em revisão.",
+        },
+    ]
+
+    return {
+        "activeLegalVersion": LEGAL_VERSION,
+        "activeProviderKind": active_provider_kind,
+        "pjApprovedBundleConfigured": pj_approved_bundle_configured,
+        "pjFlagEnabled": pj_flag_enabled,
+        "pjEnvComplete": pj_env_complete,
+        "missingOrInvalidPjFields": missing_or_invalid,
+        "transitionAllowed": bool(pj_approved_bundle_configured and pj_flag_enabled and pj_env_complete),
+        "blockers": {
+            "thirdParty": third_party_blockers,
+            "technical": technical_blockers,
+        },
+    }

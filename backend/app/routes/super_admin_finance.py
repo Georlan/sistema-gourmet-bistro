@@ -18,6 +18,7 @@ from ..services.billing_service import (
     tenant_founders_benefit,
 )
 from ..super_admin_finance_models import OwnerFinanceAudit, OwnerFinanceMonth, SaaSCompanyReceipt
+from ..services.saas_revenue_reconciliation import build_finance_audit_history, build_saas_reconciliation_report
 from .super_admin import _discover_restaurant_ids, get_current_admin
 
 try:
@@ -108,6 +109,7 @@ def _build_finance_snapshot(db, period: str) -> dict:
         'overdue': {'count': 0, 'amount': _zero_money()},
         'paid': {'count': 0, 'amount': _zero_money()},
         'refunded': {'count': 0, 'amount': _zero_money()},
+        'canceled': {'count': 0, 'amount': _zero_money()},
     }
     tenant_counts = {
         'total': 0,
@@ -226,6 +228,20 @@ def _build_finance_snapshot(db, period: str) -> dict:
                 bucket_key = 'overdue' if (due is not None and due < now) else 'open'
                 invoices[bucket_key]['count'] += 1
                 invoices[bucket_key]['amount'] += val
+
+            dp_canceled_rows = (
+                db.query(DirectPixFeeInvoice)
+                .filter(
+                    DirectPixFeeInvoice.restaurante_id == tenant_id,
+                    DirectPixFeeInvoice.status == 'canceled',
+                    DirectPixFeeInvoice.period == period,
+                )
+                .all()
+            )
+            for inv in dp_canceled_rows:
+                val = Decimal(str(inv.gross_amount)) if inv.gross_amount is not None else (Decimal(str(inv.fees or 0)) + Decimal(str(inv.subscription_amount or 0)))
+                invoices['canceled']['count'] += 1
+                invoices['canceled']['amount'] += val
 
             # Consumer payments belong strictly to restaurants (GMV) and are NEVER added to KÔMA revenue.
             if consumer_payments_available:
@@ -524,6 +540,33 @@ def finance_cfo_summary(period: str = Query(pattern=r'^20\d{2}-\d{2}$'), admin=D
         'domain_separation': snap['domain_separation'],
         'domains_health': snap['domains_health'],
     }
+
+
+@router.get('/reconciliation')
+def finance_reconciliation(
+    period: str = Query(pattern=r'^20\d{2}-\d{2}$'),
+    compare_asaas: bool = Query(default=False),
+    admin=Depends(_finance_perm_dep('finance:read')),
+):
+    """Conciliação da receita SaaS KÔMA: previsto, emitido, recebido, tarifas, líquido, cancelamentos e divergências Asaas."""
+    del admin
+    month_bounds(period)
+    with SessionLocal() as db:
+        return build_saas_reconciliation_report(db, period, include_asaas_remote=compare_asaas)
+
+
+@router.get('/audit-history')
+def finance_audit_history(
+    period: str | None = Query(default=None, pattern=r'^20\d{2}-\d{2}$'),
+    limit: int = Query(default=50, ge=1, le=200),
+    admin=Depends(_finance_perm_dep('finance:read')),
+):
+    """Histórico cronológico de alterações financeiras e de cobrança SaaS (sem PII de consumidores)."""
+    del admin
+    if period is not None:
+        month_bounds(period)
+    with SessionLocal() as db:
+        return build_finance_audit_history(db, period=period, limit=limit)
 
 
 @router.put('/costs/{period}')

@@ -390,6 +390,9 @@ def update_operator(
 
         if invalidate_session:
             op.session_generation = secrets.token_hex(24)
+            db.info.setdefault("revoked_super_admin_websocket_sessions", set()).add(
+                (str(op.id), str(op.username))
+            )
 
         db.flush()
         after = _audit_operator_snapshot(op)
@@ -439,6 +442,9 @@ def revoke_operator_session(
 
         before = {"session_active": True, "username": op.username, "role": op.role}
         op.session_generation = secrets.token_hex(24)
+        db.info.setdefault("revoked_super_admin_websocket_sessions", set()).add(
+            (str(op.id), str(op.username))
+        )
         db.flush()
 
         db.add(

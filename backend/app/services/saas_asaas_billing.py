@@ -38,6 +38,7 @@ from .direct_pix_billing import (
 )
 from .saas_asaas import SaasAsaasError, SaasAsaasService, default_saas_asaas_service
 from .saas_mercadopago import SaasMercadoPagoError, default_saas_mp_service
+from .saas_pricing_catalog import estimate_charge_financials, method_availability_flags
 from .sanitized_ops_notifier import notify_ops_channels
 from .signup_notifications import enqueue_billing_owner
 
@@ -434,6 +435,43 @@ def _resolve_customer_tax_id(db: Session, restaurant_id: int, explicit_cpf_cnpj:
     return None
 
 
+def _expected_invoice_charge_amount(invoice: DirectPixFeeInvoice) -> Decimal:
+    base_total = (
+        Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))
+    ).quantize(_MONEY_QUANTUM)
+    payload = invoice.payment_payload if isinstance(invoice.payment_payload, dict) else {}
+    surcharge = _money(payload.get("fee_pass_through_amount") or payload.get("feePassThroughAmount"))
+    if surcharge is not None and surcharge > Decimal("0.00"):
+        return (base_total + surcharge).quantize(_MONEY_QUANTUM)
+    return base_total
+
+
+def _apply_overdue_grace_rule(
+    subscription: SaaSSubscription,
+    *,
+    due_at: dt.datetime | None,
+    now: dt.datetime | None = None,
+) -> None:
+    """Atualiza status para past_due preservando grace_days e delinquency_block_enabled."""
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    if not bool(getattr(subscription, "delinquency_block_enabled", True)):
+        subscription.grace_until = None
+    elif due_at is not None:
+        raw_grace_days = getattr(subscription, "grace_days", None)
+        effective_grace_days = (
+            max(0, int(raw_grace_days))
+            if raw_grace_days is not None
+            else SUBSCRIPTION_GRACE_DAYS
+        )
+        computed_grace_until = due_at + dt.timedelta(days=effective_grace_days)
+        existing_grace_until = utc(getattr(subscription, "grace_until", None))
+        if existing_grace_until is None or existing_grace_until < computed_grace_until:
+            subscription.grace_until = computed_grace_until
+    if subscription.status in {"trialing", "active"}:
+        subscription.status = "past_due"
+    subscription.updated_at = now
+
+
 def _charge_response_payload(
     *,
     invoice: DirectPixFeeInvoice,
@@ -442,7 +480,7 @@ def _charge_response_payload(
     is_founder: bool,
     pix_qr: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    total = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(
+    base_total = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(
         _MONEY_QUANTUM
     )
     payload = dict(invoice.payment_payload or {})
@@ -453,6 +491,11 @@ def _charge_response_payload(
             payload["qrCodeBase64"] = pix_qr["encodedImage"]
         if pix_qr.get("expirationDate"):
             payload["expiresAt"] = pix_qr["expirationDate"]
+
+    surcharge = _money(payload.get("fee_pass_through_amount") or payload.get("feePassThroughAmount")) or Decimal("0.00")
+    total = (base_total + surcharge).quantize(_MONEY_QUANTUM)
+    est_fee = _money(payload.get("estimated_provider_fee_amount") or payload.get("estimatedProviderFeeAmount"))
+    est_net = _money(payload.get("estimated_net_amount") or payload.get("estimatedNetAmount"))
 
     provider_status = str(invoice.provider_status or payload.get("providerStatus") or "PENDING").upper()
     normalized_status = (
@@ -467,16 +510,22 @@ def _charge_response_payload(
         "status": normalized_status,
         "provider": invoice.provider or "asaas",
         "providerStatus": provider_status,
+        "billingType": payload.get("billingType") or _cycle_billing_type_safe(str(subscription.payment_method_type or "pix")),
         "paymentId": invoice.provider_payment_id,
         "externalReference": invoice.external_reference,
         "hostedInvoiceUrl": invoice.hosted_invoice_url or payload.get("ticketUrl"),
         "ticketUrl": invoice.hosted_invoice_url or payload.get("ticketUrl"),
         "amount": str(total),
+        "baseAmount": str(base_total),
         "fees": str(Decimal(str(invoice.fees or 0)).quantize(_MONEY_QUANTUM)),
         "subscriptionAmount": str(Decimal(str(invoice.subscription_amount or 0)).quantize(_MONEY_QUANTUM)),
+        "feePassThroughAmount": str(surcharge),
+        "feePolicy": payload.get("fee_policy") or payload.get("feePolicy"),
         "grossAmount": str(invoice.gross_amount) if invoice.gross_amount is not None else str(total),
         "providerFeeAmount": str(invoice.provider_fee_amount) if invoice.provider_fee_amount is not None else None,
+        "estimatedProviderFeeAmount": str(est_fee) if est_fee is not None else None,
         "netAmount": str(invoice.net_amount) if invoice.net_amount is not None else None,
+        "estimatedNetAmount": str(est_net) if est_net is not None else None,
         "dueAt": invoice.due_at.isoformat() if invoice.due_at else None,
         "paidAt": invoice.paid_at.isoformat() if invoice.paid_at else None,
         "paidUntil": utc(subscription.current_period_end).isoformat() if subscription.current_period_end else None,
@@ -488,6 +537,16 @@ def _charge_response_payload(
         "isFounder": is_founder,
         "automaticRenewal": False,
     }
+
+
+def _cycle_billing_type_safe(method: str) -> str:
+    clean = (method or "pix").strip().lower()
+    return {
+        "pix": "PIX",
+        "boleto": "BOLETO",
+        "credit_card": "CREDIT_CARD",
+        "hosted_invoice": "UNDEFINED",
+    }.get(clean, "PIX")
 
 
 def _verifying_charge_payload(
@@ -528,7 +587,7 @@ def _verifying_charge_payload(
 
 
 def _validate_asaas_invoice_charge(invoice, subscription, charge) -> None:
-    expected_amount = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(_MONEY_QUANTUM)
+    expected_amount = _expected_invoice_charge_amount(invoice)
     expected_customer = invoice.provider_customer_id or (
         subscription.provider_customer_id if subscription.provider == "asaas" else None
     )
@@ -675,9 +734,18 @@ def _ensure_asaas_invoice_charge_locked(
 ) -> dict[str, Any]:
     asaas = asaas_service or default_saas_asaas_service
     now = utc(now) or dt.datetime.now(dt.timezone.utc)
-
-    if billing_type != "PIX":
+    clean_billing_type = (billing_type or "PIX").strip().upper()
+    if clean_billing_type not in {"PIX", "BOLETO", "CREDIT_CARD", "UNDEFINED"}:
         raise HTTPException(409, "Modalidade indisponível para emissão de fatura da assinatura.")
+    if clean_billing_type != "PIX":
+        boleto_ok = os.getenv("KOMA_SAAS_ASAAS_BOLETO_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+        card_ok = os.getenv("KOMA_SAAS_ASAAS_CREDIT_CARD_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+        if clean_billing_type == "BOLETO" and not boleto_ok:
+            raise HTTPException(409, "Modalidade indisponível para emissão de fatura da assinatura.")
+        if clean_billing_type == "CREDIT_CARD" and not card_ok:
+            raise HTTPException(409, "Modalidade indisponível para emissão de fatura da assinatura.")
+        if clean_billing_type == "UNDEFINED" and not (boleto_ok or card_ok):
+            raise HTTPException(409, "Modalidade indisponível para emissão de fatura da assinatura.")
 
     restaurant = (
         db.query(Restaurante)
@@ -712,8 +780,18 @@ def _ensure_asaas_invoice_charge_locked(
             "Assinatura gerenciada por recorrência nativa no Asaas; "
             "não é permitido emitir cobrança avulsa concorrente.",
         )
-    if str(subscription.payment_method_type or "pix").strip().lower() != "pix":
-        raise HTTPException(409, "Modalidade da assinatura incompatível com emissão Pix avulsa no Asaas.")
+    sub_method = str(subscription.payment_method_type or "pix").strip().lower()
+    allowed_methods_for_type = {
+        "PIX": {"pix"},
+        "BOLETO": {"boleto", "hosted_invoice"},
+        "CREDIT_CARD": {"credit_card", "hosted_invoice"},
+        "UNDEFINED": {"boleto", "credit_card", "hosted_invoice"},
+    }[clean_billing_type]
+    if sub_method not in allowed_methods_for_type:
+        raise HTTPException(
+            409,
+            f"Modalidade da assinatura ({sub_method}) incompatível com emissão '{clean_billing_type}' no Asaas.",
+        )
 
     due_at = utc(subscription.current_period_end) or utc(subscription.trial_ends_at)
     if subscription.trial_started_at is None or str(subscription.status or "").lower() == "onboarding" or due_at is None:
@@ -973,9 +1051,25 @@ def _ensure_asaas_invoice_charge_locked(
         if str(subscription.provider or "").lower() == "asaas" or not subscription.provider_customer_id:
             subscription.provider_customer_id = customer_id
 
-    total_amount = (
+    base_total = (
         Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))
     ).quantize(_MONEY_QUANTUM)
+    catalog_method = {
+        "PIX": "pix",
+        "BOLETO": "boleto",
+        "CREDIT_CARD": "credit_card",
+        "UNDEFINED": "credit_card" if sub_method == "credit_card" else "boleto",
+    }[clean_billing_type]
+    financials = estimate_charge_financials(
+        method=catalog_method,
+        billing_cycle=str(subscription.billing_cycle or "monthly"),
+        net_desired=base_total,
+        is_founder=resolved_price.is_founder,
+        force_absorb=bool(resolved_price.is_founder or resolved_price.source == "founder_grant"),
+        as_of=now.astimezone(BILLING_TIMEZONE).date(),
+    )
+    surcharge_amount = financials["surchargeAmount"]
+    total_amount = (base_total + surcharge_amount).quantize(_MONEY_QUANTUM)
     due_local_date = due_at.astimezone(BILLING_TIMEZONE).date()
     today_local_date = now.astimezone(BILLING_TIMEZONE).date()
     effective_due_date = max(due_local_date, today_local_date)
@@ -984,12 +1078,19 @@ def _ensure_asaas_invoice_charge_locked(
     # Persistir a tentativa ANTES do POST externo para sobreviver a timeout/reinício/concorrência.
     attempt_number = int(invoice.payment_attempt or 0) + 1
     attempt_payload = dict(invoice.payment_payload) if isinstance(invoice.payment_payload, dict) else {}
+    attempt_payload["billingType"] = clean_billing_type
+    attempt_payload["fee_pass_through_amount"] = str(surcharge_amount)
+    attempt_payload["fee_policy"] = financials["appliedPolicy"]
+    if financials["estimatedFeeAmount"] is not None:
+        attempt_payload["estimated_provider_fee_amount"] = str(financials["estimatedFeeAmount"])
+    if financials["estimatedNetAmount"] is not None:
+        attempt_payload["estimated_net_amount"] = str(financials["estimatedNetAmount"])
     attempt_record = {
         "attemptId": str(uuid.uuid4()),
         "attemptNumber": attempt_number,
         "externalReference": reference,
         "status": "creating",
-        "billingType": billing_type,
+        "billingType": clean_billing_type,
         "amount": str(total_amount),
         "startedAt": now.isoformat(),
         "updatedAt": now.isoformat(),
@@ -1012,7 +1113,7 @@ def _ensure_asaas_invoice_charge_locked(
             due_date=effective_due_date,
             description=description,
             external_reference=reference,
-            billing_type=billing_type,
+            billing_type=clean_billing_type,
         )
     except SaasAsaasError as exc:
         is_definite_rejection = exc.status_code in {400, 401, 403, 404, 422}
@@ -1253,7 +1354,7 @@ def _record_partial_asaas_refund(db: Session, invoice: DirectPixFeeInvoice, paym
         return "partial_refund_without_completed_items"
 
     total = _completed_refunds_total(refunds)
-    gross = Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))
+    gross = _expected_invoice_charge_amount(invoice)
     if total is None or total >= gross:
         return "invalid_partial_refund_amount"
 
@@ -1361,7 +1462,7 @@ def _record_full_asaas_refund(
 ) -> bool | None:
     """Registra estorno terminal. None indica divergência nas parcelas informadas."""
     previous_status = invoice.status
-    gross = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(_MONEY_QUANTUM)
+    gross = _expected_invoice_charge_amount(invoice)
     refunds = payment.get("refunds")
     if refunds is not None and (not isinstance(refunds, list) or _completed_refunds_total(refunds) != gross):
         # Older/chargeback responses can omit the array; when supplied, it must
@@ -1825,6 +1926,246 @@ def reconcile_asaas_invoice_status(
     }
 
 
+def recover_missed_asaas_events(
+    db: Session,
+    *,
+    restaurant_id: int,
+    now: dt.datetime | None = None,
+    asaas_service: SaasAsaasService | None = None,
+    stale_received_minutes: int = 5,
+) -> dict[str, Any]:
+    """Recupera faturas órfãs, cobranças de assinatura e webhooks Asaas presos/perdidos."""
+    asaas = asaas_service or default_saas_asaas_service
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    if not asaas.is_configured():
+        return {"restaurantId": restaurant_id, "skipped": True, "reason": "asaas_not_configured"}
+
+    recovered_orphans = 0
+    recovered_subscription_payments = 0
+    reprocessed_webhooks = 0
+
+    with _tenant_charge_lock(restaurant_id):
+        subscription = (
+            db.query(SaaSSubscription)
+            .filter(SaaSSubscription.restaurante_id == restaurant_id)
+            .with_for_update()
+            .populate_existing()
+            .one_or_none()
+        )
+        if subscription is None or str(subscription.provider or "").lower() != "asaas":
+            return {"restaurantId": restaurant_id, "skipped": True, "reason": "not_asaas_subscription"}
+
+        # 1. Faturas abertas sem provider_payment_id (ex: timeout no POST /payments)
+        orphan_invoices = (
+            db.query(DirectPixFeeInvoice)
+            .filter(
+                DirectPixFeeInvoice.restaurante_id == restaurant_id,
+                DirectPixFeeInvoice.provider == "asaas",
+                DirectPixFeeInvoice.status == "open",
+                DirectPixFeeInvoice.provider_payment_id.is_(None),
+                DirectPixFeeInvoice.external_reference.isnot(None),
+            )
+            .order_by(DirectPixFeeInvoice.created_at.asc())
+            .limit(5)
+            .all()
+        )
+        for inv in orphan_invoices:
+            try:
+                found = asaas.find_payment_by_external_reference(str(inv.external_reference))
+            except SaasAsaasError:
+                continue
+            if not found or _is_payment_deleted(found):
+                continue
+            found_status = str(found.get("status") or "").upper()
+            if found_status in _CONFIRMED_ASAAS_STATUSES:
+                try:
+                    _apply_asaas_settlement(
+                        db,
+                        invoice=inv,
+                        subscription=subscription,
+                        payment=found,
+                        event_type="PAYMENT_CONFIRMED" if found_status == "CONFIRMED" else "PAYMENT_RECEIVED",
+                        asaas=asaas,
+                    )
+                    recovered_orphans += 1
+                except HTTPException:
+                    continue
+            elif found_status in _ACTIVE_ASAAS_STATUSES:
+                charge = asaas.normalize_payment(found)
+                inv.provider_payment_id = charge.payment_id
+                inv.provider_customer_id = charge.customer_id or inv.provider_customer_id
+                inv.hosted_invoice_url = charge.hosted_invoice_url or inv.hosted_invoice_url
+                inv.provider_status = found_status
+                inv.gross_amount = charge.gross_amount
+                inv.provider_fee_amount = charge.fee_amount
+                inv.net_amount = charge.net_amount
+                _clear_uncertain_charge_attempt(inv)
+                if found_status == "OVERDUE":
+                    _apply_overdue_grace_rule(
+                        subscription,
+                        due_at=utc(inv.due_at) or utc(subscription.current_period_end) or utc(subscription.trial_ends_at),
+                        now=now,
+                    )
+                recovered_orphans += 1
+
+        # 2. Cobranças de assinatura recorrente nativa (/v3/subscriptions/{id}/payments)
+        if subscription.provider_subscription_id:
+            try:
+                sub_payments = asaas.list_subscription_payments(str(subscription.provider_subscription_id), limit=10)
+            except SaasAsaasError:
+                sub_payments = []
+            for pmt in sub_payments:
+                pmt_id = str(pmt.get("id") or "").strip()
+                if not pmt_id or _is_payment_deleted(pmt):
+                    continue
+                pmt_ext_ref = str(pmt.get("externalReference") or "").strip()
+                parsed_sub_rid = parse_asaas_subscription_reference(pmt_ext_ref)
+                if pmt_ext_ref and parsed_sub_rid is not None and parsed_sub_rid != int(restaurant_id):
+                    continue
+                pmt_status = str(pmt.get("status") or "").upper()
+                inv = (
+                    db.query(DirectPixFeeInvoice)
+                    .filter(
+                        DirectPixFeeInvoice.restaurante_id == restaurant_id,
+                        DirectPixFeeInvoice.provider_payment_id == pmt_id,
+                    )
+                    .with_for_update()
+                    .one_or_none()
+                )
+                if inv is None and pmt_status in (_CONFIRMED_ASAAS_STATUSES | {"OVERDUE", "PENDING"}):
+                    due_raw = str(pmt.get("dueDate") or "").strip()
+                    period_str = due_raw[:7] if len(due_raw) >= 7 and due_raw[4] == "-" else now.strftime("%Y-%m")
+                    due_dt = (
+                        dt.datetime.fromisoformat(f"{due_raw[:10]}T23:59:59+00:00")
+                        if len(due_raw) >= 10
+                        else now
+                    )
+                    try:
+                        resolved_price = resolve_tenant_subscription_price(
+                            db,
+                            restaurant_id,
+                            billing_cycle=str(subscription.billing_cycle or "monthly"),
+                            subscription=subscription,
+                        )
+                    except (ValueError, FounderPriceConflictError):
+                        continue
+                    inv = DirectPixFeeInvoice(
+                        id=str(uuid.uuid4()),
+                        restaurante_id=restaurant_id,
+                        period=period_str,
+                        fees=Decimal("0.00"),
+                        subscription_amount=Decimal(str(resolved_price.amount)).quantize(_MONEY_QUANTUM),
+                        status="open",
+                        provider="asaas",
+                        external_reference=pmt_ext_ref or f"koma-sub-{restaurant_id}",
+                        provider_payment_id=pmt_id,
+                        provider_customer_id=str(pmt.get("customer") or subscription.provider_customer_id or "").strip() or None,
+                        provider_status=pmt_status,
+                        hosted_invoice_url=str(pmt.get("invoiceUrl") or "").strip() or None,
+                        due_at=due_dt,
+                        subscription_due_at=due_dt,
+                    )
+                    db.add(inv)
+                    db.flush()
+                if inv is not None and inv.status == "open":
+                    if pmt_status in _CONFIRMED_ASAAS_STATUSES:
+                        try:
+                            _apply_asaas_settlement(
+                                db,
+                                invoice=inv,
+                                subscription=subscription,
+                                payment=pmt,
+                                event_type="PAYMENT_CONFIRMED" if pmt_status == "CONFIRMED" else "PAYMENT_RECEIVED",
+                                asaas=asaas,
+                            )
+                            recovered_subscription_payments += 1
+                        except HTTPException:
+                            continue
+                    elif pmt_status == "OVERDUE":
+                        inv.provider_status = "OVERDUE"
+                        _apply_overdue_grace_rule(
+                            subscription,
+                            due_at=utc(inv.due_at) or utc(subscription.current_period_end) or utc(subscription.trial_ends_at),
+                            now=now,
+                        )
+                        recovered_subscription_payments += 1
+
+        if recovered_orphans or recovered_subscription_payments:
+            db.commit()
+
+    # 3. Webhooks Asaas presos em failed ou received antigo (inclusive sem restaurante_id ainda atribuído)
+    stale_cutoff = now - dt.timedelta(minutes=max(1, int(stale_received_minutes)))
+    stuck_events = (
+        db.query(SaaSBillingWebhookEvent)
+        .filter(
+            SaaSBillingWebhookEvent.provider == "asaas",
+            or_(
+                SaaSBillingWebhookEvent.restaurante_id == restaurant_id,
+                SaaSBillingWebhookEvent.restaurante_id.is_(None),
+            ),
+            or_(
+                SaaSBillingWebhookEvent.processing_status == "failed",
+                (SaaSBillingWebhookEvent.processing_status == "received")
+                & (SaaSBillingWebhookEvent.received_at <= stale_cutoff),
+            ),
+        )
+        .order_by(SaaSBillingWebhookEvent.received_at.asc())
+        .limit(10)
+        .all()
+    )
+    for ev in stuck_events:
+        if ev.restaurante_id is None:
+            ext_ref = str(ev.external_reference or "").strip()
+            parsed_inv = parse_asaas_invoice_reference(ext_ref) if ext_ref else None
+            parsed_sub = parse_asaas_subscription_reference(ext_ref) if (ext_ref and parsed_inv is None) else None
+            ref_rid = parsed_inv[0] if parsed_inv is not None else parsed_sub
+            if ref_rid is not None and ref_rid != int(restaurant_id):
+                continue
+        try:
+            if str(ev.event_type or "").startswith("SUBSCRIPTION_"):
+                summary = ev.payload_summary if isinstance(ev.payload_summary, dict) else {}
+                sub_id = str(summary.get("subscriptionId") or "").strip()
+                if not sub_id:
+                    continue
+                res = reconcile_asaas_subscription_event(
+                    db,
+                    event_id=ev.provider_event_id,
+                    event_type=ev.event_type,
+                    subscription_payload={
+                        "id": sub_id,
+                        "customer": ev.provider_customer_id,
+                        "externalReference": ev.external_reference,
+                    },
+                    asaas_service=asaas,
+                )
+            elif ev.provider_payment_id:
+                res = reconcile_asaas_payment_event(
+                    db,
+                    event_id=ev.provider_event_id,
+                    event_type=ev.event_type,
+                    payment_payload={
+                        "id": ev.provider_payment_id,
+                        "customer": ev.provider_customer_id,
+                        "externalReference": ev.external_reference,
+                    },
+                    asaas_service=asaas,
+                )
+            else:
+                continue
+            if res.get("reconciled"):
+                reprocessed_webhooks += 1
+        except Exception:
+            db.rollback()
+            continue
+
+    return {
+        "restaurantId": restaurant_id,
+        "recoveredOrphans": recovered_orphans,
+        "recoveredSubscriptionPayments": recovered_subscription_payments,
+        "reprocessedWebhooks": reprocessed_webhooks,
+    }
+
+
 def reconcile_asaas_payment_event(
     db: Session,
     *,
@@ -2097,9 +2438,7 @@ def reconcile_asaas_payment_event(
             _finish_event("disputed", "customer_mismatch", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": False, "reason": "customer_mismatch"}
 
-        expected_amount = (
-            Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))
-        ).quantize(_MONEY_QUANTUM)
+        expected_amount = _expected_invoice_charge_amount(invoice)
         verified_amount = _money(verified.get("value"))
         if verified_amount is None or verified_amount <= 0 or verified_amount != expected_amount:
             _finish_event("disputed", "amount_mismatch", restaurant_id=restaurant_id, invoice_id=invoice.id)
@@ -2165,22 +2504,7 @@ def reconcile_asaas_payment_event(
 
         if clean_event_type == "PAYMENT_OVERDUE":
             due_at = utc(invoice.due_at) or utc(subscription.current_period_end) or utc(subscription.trial_ends_at)
-            if not bool(getattr(subscription, "delinquency_block_enabled", True)):
-                subscription.grace_until = None
-            elif due_at is not None:
-                raw_grace_days = getattr(subscription, "grace_days", None)
-                effective_grace_days = (
-                    max(0, int(raw_grace_days))
-                    if raw_grace_days is not None
-                    else SUBSCRIPTION_GRACE_DAYS
-                )
-                computed_grace_until = due_at + dt.timedelta(days=effective_grace_days)
-                existing_grace_until = utc(getattr(subscription, "grace_until", None))
-                if existing_grace_until is None or existing_grace_until < computed_grace_until:
-                    subscription.grace_until = computed_grace_until
-            if subscription.status in {"trialing", "active"}:
-                subscription.status = "past_due"
-            subscription.updated_at = dt.datetime.now(dt.timezone.utc)
+            _apply_overdue_grace_rule(subscription, due_at=due_at)
             _finish_event("processed", "marked_past_due", restaurant_id=restaurant_id, invoice_id=invoice.id)
             return {"status": "received", "reconciled": True, "event": clean_event_type}
 

@@ -28,6 +28,7 @@ class ConnectionManager:
         # Structure: { tenant: {"internal": [...], "client": [...], "courier:<id>": [...] } }
         self.active_connections: dict[int, dict[str, list[WebSocket]]] = {}
         self.super_admin_connections: list[WebSocket] = []
+        self.super_admin_identities: dict[WebSocket, tuple[str | None, str, asyncio.AbstractEventLoop]] = {}
         self.identities: dict[WebSocket, tuple[int, str, asyncio.AbstractEventLoop]] = {}
         self._public_client_ips: dict[WebSocket, str] = {}
         self._public_ip_counts: dict[str, int] = defaultdict(int)
@@ -66,6 +67,16 @@ class ConnectionManager:
             if isinstance(message, dict):
                 loop.call_soon_threadsafe(
                     lambda: asyncio.create_task(self._broadcast_super_admin_local(message))
+                )
+            return
+        if envelope.get("action") == "super_admin_revoke":
+            operator_id = envelope.get("operator_id")
+            username = envelope.get("username")
+            if (operator_id is None or isinstance(operator_id, str)) and (
+                username is None or isinstance(username, str)
+            ):
+                loop.call_soon_threadsafe(
+                    self._revoke_super_admin_local, operator_id, username
                 )
             return
         rid = envelope.get("restaurante_id")
@@ -336,6 +347,8 @@ class ConnectionManager:
         websocket: WebSocket,
         *,
         subprotocol: str | None = None,
+        operator_id: str | None = None,
+        username: str | None = None,
     ) -> bool:
         if self.bus:
             await websocket.accept(subprotocol=subprotocol, headers=[
@@ -343,15 +356,66 @@ class ConnectionManager:
             ])
         else:
             await websocket.accept(subprotocol=subprotocol)
-        self._loop = asyncio.get_running_loop()
+        loop = asyncio.get_running_loop()
+        self._loop = loop
+        if username is not None:
+            self.super_admin_identities[websocket] = (operator_id, str(username), loop)
         if websocket not in self.super_admin_connections:
             self.super_admin_connections.append(websocket)
         logger.info("WebSocket SuperAdmin conectado.")
         return True
 
     def disconnect_super_admin(self, websocket: WebSocket) -> None:
+        self.super_admin_identities.pop(websocket, None)
         if websocket in self.super_admin_connections:
             self.super_admin_connections.remove(websocket)
+
+    def revoke_super_admin(
+        self,
+        *,
+        operator_id: str | None = None,
+        username: str | None = None,
+    ) -> None:
+        """Fecha sockets SuperAdmin afetados após commit (inclusive entre processos)."""
+        self._revoke_super_admin_local(operator_id, username)
+        if self.bus:
+            try:
+                self.bus.publish(
+                    self._envelope(
+                        "super_admin_revoke",
+                        0,
+                        operator_id=operator_id,
+                        username=username,
+                    )
+                )
+            except Exception as exc:
+                logger.warning("Cross-process SuperAdmin revocation publish failed: %s", type(exc).__name__)
+
+    def _revoke_super_admin_local(
+        self,
+        operator_id: str | None = None,
+        username: str | None = None,
+    ) -> None:
+        for socket, (op_id, uname, loop) in list(self.super_admin_identities.items()):
+            if operator_id is not None and op_id != operator_id:
+                if username is None or uname != username:
+                    continue
+            elif username is not None and uname != username:
+                continue
+
+            def close_connection(ws=socket):
+                self.disconnect_super_admin(ws)
+
+                async def close():
+                    try:
+                        await ws.close(code=1008)
+                    except Exception:
+                        pass
+
+                asyncio.create_task(close())
+
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(close_connection)
 
     async def _broadcast_super_admin_local(self, message: dict) -> None:
         sockets = list(self.super_admin_connections)

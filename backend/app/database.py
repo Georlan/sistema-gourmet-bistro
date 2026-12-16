@@ -43,6 +43,11 @@ def _close_revoked_websockets(session):
         from .websocket_manager import manager
         for restaurante_id, user_id in revoked:
             manager.revoke(restaurante_id, user_id)
+    revoked_sa = session.info.pop("revoked_super_admin_websocket_sessions", set())
+    if revoked_sa:
+        from .websocket_manager import manager
+        for operator_id, username in revoked_sa:
+            manager.revoke_super_admin(operator_id=operator_id, username=username)
     session.info.pop("print_monitor_commit_tenants", None)
     pending = session.info.pop("operational_realtime_after_commit", [])
     if pending:
@@ -80,15 +85,17 @@ def _discard_websocket_revocations(session):
     nested = session.get_nested_transaction()
     snapshots = session.info.get("commit_notification_savepoints", {})
     if nested in snapshots:
-        outbox, revocations, broadcasts, print_monitors, pg_notify_batch = snapshots[nested]
+        outbox, revocations, sa_revocations, broadcasts, print_monitors, pg_notify_batch = snapshots[nested]
         session.info["outbox_pending_notification"] = outbox
         session.info["revoked_websocket_sessions"] = set(revocations)
+        session.info["revoked_super_admin_websocket_sessions"] = set(sa_revocations)
         session.info["operational_realtime_after_commit"] = list(broadcasts)
         session.info["print_monitor_commit_tenants"] = set(print_monitors)
         session.info["_koma_pg_notify_batch"] = list(pg_notify_batch)
         return
     session.info.pop("outbox_pending_notification", None)
     session.info.pop("revoked_websocket_sessions", None)
+    session.info.pop("revoked_super_admin_websocket_sessions", None)
     session.info.pop("operational_realtime_after_commit", None)
     session.info.pop("print_monitor_commit_tenants", None)
     session.info.pop("_koma_pg_notify_batch", None)
@@ -100,6 +107,7 @@ def _snapshot_commit_notifications(session, transaction):
         session.info.setdefault("commit_notification_savepoints", {})[transaction] = (
             session.info.get("outbox_pending_notification", False),
             set(session.info.get("revoked_websocket_sessions", set())),
+            set(session.info.get("revoked_super_admin_websocket_sessions", set())),
             list(session.info.get("operational_realtime_after_commit", [])),
             set(session.info.get("print_monitor_commit_tenants", set())),
             list(session.info.get("_koma_pg_notify_batch", [])),
@@ -113,6 +121,7 @@ def _clean_commit_notifications(session, transaction):
         # Session.close() can end a transaction without after_rollback.
         session.info.pop("outbox_pending_notification", None)
         session.info.pop("revoked_websocket_sessions", None)
+        session.info.pop("revoked_super_admin_websocket_sessions", None)
         session.info.pop("operational_realtime_after_commit", None)
         session.info.pop("print_monitor_commit_tenants", None)
         session.info.pop("_koma_pg_notify_batch", None)

@@ -102,7 +102,13 @@ def _auto_billing_enabled() -> bool:
 
 def reconcile_tenant_invoices(db, tenant, *, now):
     from ..models import DirectPixFeeInvoice
-    from .saas_asaas_billing import reconcile_asaas_invoice_status
+    from .saas_asaas_billing import reconcile_asaas_invoice_status, recover_missed_asaas_events
+
+    try:
+        recover_missed_asaas_events(db, restaurant_id=tenant, now=now)
+    except Exception:
+        db.rollback()
+        logger.warning('Asaas missed-event recovery deferred tenant=%s', tenant)
 
     last_checked = DirectPixFeeInvoice.payment_payload[_LAST_RECONCILIATION].as_string()
     invoice_ids = [
