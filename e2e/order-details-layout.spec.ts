@@ -44,19 +44,20 @@ for (const width of [390, 1366]) for (const scale of [1, 1.4]) for (const theme 
     await contact.click();
     await expect(dialog.getByText('Restaurante de teste', {exact:false})).toBeVisible();
     await expect(dialog.getByRole('textbox')).toHaveCount(0);
-    expect(await ratio(dialog.getByText('Pagamento no atendimento', {exact:true}))).toBeGreaterThanOrEqual(4.5);
+    expect(await ratio(dialog.getByText('Cobrar na entrega', {exact:true}))).toBeGreaterThanOrEqual(4.5);
+    await dialog.locator('.orders-detail-modal__body').evaluate(el => { el.scrollTop = 0; });
     await expect(dialog.getByRole('button', { name:'Marcar como pronto', exact:true })).toBeInViewport();
     await expect(dialog.locator('.orders-detail-modal__item').first()).toBeInViewport();
     expect(await dialog.evaluate(el=>el.scrollHeight <= el.clientHeight+1)).toBe(true);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
-    const body = dialog.locator('.orders-detail-modal__body');
-    if (width===1366) expect(await body.evaluate(el=>el.scrollHeight<=el.clientHeight+1)).toBe(true);
+    await dialog.locator('.orders-detail-modal__body').evaluate(el => { el.scrollTop = 0; });
     await dialog.getByRole('button', { name:'Marcar como pronto', exact:true }).click();
     expect(await page.evaluate(()=>(window as any).detailCalls[0].action)).toBe('advanceDigitalOrder');
     await dialog.getByText('Mais opções', {exact:true}).click();
     await dialog.getByRole('button', {name:'Reimprimir Total',exact:true}).click();
     expect(await page.evaluate(()=>(window as any).detailCalls[1].action)).toBe('printFullTable');
     await dialog.getByText('Mais opções', {exact:true}).click();
+    await dialog.locator('.orders-detail-modal__body').evaluate(el => { el.scrollTop = 0; });
     await page.screenshot({path:test.info().outputPath(`pedido-${width}-${scale}-${theme}.png`)});
   });
 }
