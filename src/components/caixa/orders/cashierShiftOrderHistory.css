@@ -1,0 +1,96 @@
+.cashier-shift-history {
+  inline-size: 100%;
+  min-inline-size: 0;
+  font-family: var(--koma-font-body);
+  color: var(--koma-text-primary);
+}
+.cashier-shift-history__header { margin-block-end: .875rem; }
+.cashier-shift-history__header p,
+.cashier-shift-history__footer {
+  font-size: .8125rem;
+  line-height: 1.4;
+  color: var(--koma-text-secondary);
+}
+.cashier-shift-history time { font-variant-numeric: tabular-nums; }
+.cashier-shift-history__panel {
+  border: 1px solid var(--koma-border-default);
+  border-radius: 1.25rem;
+  overflow: hidden;
+  background: var(--koma-surface-panel);
+}
+.cashier-shift-history__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .375rem .75rem;
+  justify-content: space-between;
+  padding: .375rem .625rem;
+  border-bottom: 1px solid var(--koma-border-default);
+}
+.cashier-shift-history__switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem;
+}
+.cashier-shift-history__bar button,
+.cashier-shift-history__retry {
+  min-height: 2.75rem;
+  border-radius: .5rem;
+  padding-inline: .625rem;
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--koma-text-secondary);
+}
+.cashier-shift-history__switcher button[aria-pressed="true"] {
+  background: var(--koma-action-bg);
+  color: var(--koma-action-text);
+}
+.cashier-shift-history__bar button:not([aria-pressed="true"]):not(:disabled):hover,
+.cashier-shift-history__retry:hover { background: var(--koma-surface-raised); }
+.cashier-shift-history__bar button:focus-visible,
+.cashier-shift-history__retry:focus-visible {
+  outline: 2px solid var(--koma-focus-ring);
+  outline-offset: 1px;
+}
+.cashier-shift-history__refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  justify-content: center;
+  min-width: 2.75rem;
+}
+.cashier-shift-history__refresh:disabled { color: var(--koma-text-subtle); }
+.cashier-shift-history__entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .625rem;
+  padding: .625rem .875rem;
+  font-size: .875rem;
+}
+.cashier-shift-history__mark {
+  display: grid;
+  place-items: center;
+  inline-size: 2rem;
+  block-size: 2rem;
+  border: 1px solid var(--koma-accent-border);
+  border-radius: .625rem;
+  color: var(--koma-accent-text);
+}
+.cashier-shift-history__mark[data-tone="cancelados"] {
+  border-color: var(--koma-danger-border);
+  color: var(--koma-danger-text);
+}
+.cashier-shift-history__entry-text { min-inline-size: 0; overflow-wrap: anywhere; }
+.cashier-shift-history__entry-text > *,
+.cashier-shift-history__date { display: block; }
+.cashier-shift-history__entry-text > span,
+.cashier-shift-history__date { font-size: .75rem; color: var(--koma-text-secondary); }
+.cashier-shift-history__entry time { text-align: end; }
+.cashier-shift-history__status { min-height: 4rem; padding: .875rem; font-size: .875rem; }
+.cashier-shift-history__footer { border-top: 1px solid var(--koma-border-default); padding: .625rem .875rem; }
+.cashier-shift-history__retry { text-decoration: underline; }
+@media (max-width: 480px) {
+  .cashier-shift-history__refresh span { display: none; }
+  .cashier-shift-history__entry { padding-inline: .625rem; }
+}

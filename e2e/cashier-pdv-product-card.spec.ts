@@ -327,7 +327,7 @@ test('PDV phone sales tabs are always visible, left-aligned and scrollbar-free',
     await expect(nav).toBeVisible();
     // Entregas faz parte da operação de Vendas, não dos cadastros de Equipe.
     await expect(nav.locator('.cashier-subnav__button')).toHaveText([
-      'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Entregas',
+      'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Entregas', 'Histórico',
     ]);
     await expect(page.getByRole('button', { name: /(?:Mostrar|Ocultar) telas de Vendas/ })).toHaveCount(0);
     await expect(nav.getByRole('button', { name: 'Novo pedido', exact: true })).toHaveAttribute('aria-current', 'page');

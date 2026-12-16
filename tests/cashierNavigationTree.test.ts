@@ -83,7 +83,7 @@ test('vendas and caixa expose existing operational views as children', () => {
   const caixa = parents().find((item) => item.id === 'financeiro');
 
   assert.deepEqual(vendas?.children?.map((child) => child.label), [
-    'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Retiradas', 'Entregas',
+    'Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Retiradas', 'Entregas', 'Histórico',
   ]);
   assert.deepEqual(caixa?.children?.map((child) => child.label), [
     'Turno atual', 'Movimentações', 'Fechamento',
