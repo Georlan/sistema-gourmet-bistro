@@ -360,13 +360,27 @@
     gap: 0;
     font-size: .75rem;
   }
-  /* The selected tab doubles as the mobile lane heading. */
-  .cashier-shell--mobile-orders .orders-toolbar .orders-mobile-stages [aria-selected="true"] {
-    flex-grow: 1.65;
+  /* Only reserve the dock and safe area below the scrollable list. */
+  .cashier-shell.cashier-shell--mobile-orders .cashier-content {
+    padding-bottom: calc(var(--mobile-nav-height, 4rem) + 5px) !important;
   }
-  @container queue-tab (width >= 3.9rem) {
-    .orders-workspace [aria-selected="true"] .orders-mobile-filter-label { display: inline; font-size: .75rem; }
-    .orders-workspace [aria-selected="true"] .orders-mobile-filter-icon { display: none; }
+  @container queue-tab (width >= 4.2em) {
+    .orders-workspace .orders-mobile-filter-label { display: inline; }
+    .orders-workspace .orders-mobile-filter-icon { display: none; }
+  }
+  @media (max-width: 384px) {
+    .cashier-shell--mobile-orders .orders-toolbar .orders-mobile-stages .orders-filter-button {
+      display: grid;
+      grid-template-columns: auto auto;
+      grid-template-rows: auto auto;
+      justify-content: center;
+      align-content: center;
+    }
+    .orders-workspace .orders-mobile-filter-icon { display: inline-flex; }
+    .orders-workspace .orders-mobile-stages .orders-filter-button strong { grid-area: 1 / 2; }
+    @container queue-tab (width >= 4em) {
+      .orders-workspace .orders-mobile-filter-label { display: inline; grid-column: 1 / -1; }
+    }
   }
   .cashier-shell--mobile-orders .orders-workspace .orders-search {
     grid-column: auto;
