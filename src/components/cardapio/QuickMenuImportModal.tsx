@@ -24,7 +24,14 @@ interface QuickMenuImportModalProps {
   authHeaders: Record<string, string>;
   existingCategories: CatalogCategory[];
   activeCardapioId?: string | null;
-  onImported: () => Promise<void> | void;
+  onImported: (result?: { mode: 'published' | 'draft' }) => Promise<void> | void;
+}
+
+interface DraftPlan {
+  confirmacao: string;
+  cardapio: { nome: string; publicado: boolean };
+  itens: Array<{ id: string; nome: string; acao: 'criar_pausado' | 'revisar_existente'; preco_pendente: boolean }>;
+  produtos_criados_ids?: string[];
 }
 
 const MAX_IMPORT_FILE_BYTES = 1024 * 1024; // 1 MB
@@ -38,7 +45,7 @@ export function QuickMenuImportModal({
   activeCardapioId,
   onImported,
 }: QuickMenuImportModalProps) {
-  const [step, setStep] = useState<'input' | 'preview' | 'done'>('input');
+  const [step, setStep] = useState<'input' | 'preview' | 'draft' | 'done'>('input');
   const [rawText, setRawText] = useState('');
   const [defaultCategory, setDefaultCategory] = useState('Geral');
   const [items, setItems] = useState<ParsedMenuItem[]>([]);
@@ -48,6 +55,7 @@ export function QuickMenuImportModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [importedCount, setImportedCount] = useState(0);
+  const [draft, setDraft] = useState<{ request: object; plan: DraftPlan } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedItems = useMemo(() => items.filter((item) => item.selected), [items]);
@@ -71,6 +79,7 @@ export function QuickMenuImportModal({
     setBulkCategoryName('');
     setError('');
     setImportedCount(0);
+    setDraft(null);
   };
 
   const handleClose = () => {
@@ -233,10 +242,52 @@ export function QuickMenuImportModal({
       }
       const createdList = Array.isArray(body) ? body : toPublish;
       setImportedCount(createdList.length);
-      await onImported();
+      await onImported({ mode: 'published' });
       setStep('done');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao publicar cardápio.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDraft = async (confirm: boolean) => {
+    if (!activeCardapioId || (confirm && !draft)) return;
+    const request = confirm && draft ? { ...draft.request, confirmacao: draft.plan.confirmacao } : {
+      cardapio_id: activeCardapioId,
+      products: selectedItems.map(item => ({
+        id: item.id,
+        nome: item.nome.trim(),
+        categoria_id: item.categoriaId,
+        categoria_nome: item.categoriaNome.trim(),
+        destino_impressao: item.destinoImpressao,
+        descricao: item.descricao.trim(),
+        preco: item.preco > 0 ? Math.round(item.preco * 100) / 100 : null,
+      })),
+    };
+    setError('');
+    setSubmitting(true);
+    try {
+      const response = await fetch(`${apiBaseUrl}/produtos/importar/rascunho`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        if (confirm && response.status === 409) { setDraft(null); setStep('preview'); }
+        throw new Error(typeof body?.detail === 'string' ? body.detail : 'Não foi possível preparar o rascunho.');
+      }
+      if (confirm) {
+        setImportedCount(body.produtos_criados_ids.length);
+        setStep('done');
+        await onImported({ mode: 'draft' });
+      } else {
+        setDraft({ request, plan: body });
+        setStep('draft');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível preparar o rascunho.');
     } finally {
       setSubmitting(false);
     }
@@ -467,14 +518,35 @@ export function QuickMenuImportModal({
             </div>
           )}
 
+          {step === 'draft' && draft && (
+            <section aria-label="Prévia do rascunho" className="space-y-3">
+              <h3 className="font-bold">Rascunho para {draft.plan.cardapio.nome}</h3>
+              <p className="text-sm text-koma-muted">
+                Os novos produtos ficarão pausados. Nenhum item existente ou cardápio publicado será alterado.
+              </p>
+              <ul className="divide-y divide-koma-border">
+                {draft.plan.itens.map(item => (
+                  <li key={item.id} className="flex min-h-11 flex-wrap items-center justify-between gap-1 py-2">
+                    <span className="font-semibold">{item.nome}</span>
+                    <span className="text-xs text-koma-muted">
+                      {item.acao === 'revisar_existente' ? 'Já existe: não será alterado'
+                        : item.preco_pendente ? 'Novo • preço pendente' : 'Novo • pausado'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           {step === 'done' && (
             <div className="py-8 text-center space-y-3">
               <CheckCircle2 size={36} className="mx-auto text-emerald-500" />
               <h3 className="text-base font-bold text-koma-foreground">
-                {importedCount} {importedCount === 1 ? 'produto publicado' : 'produtos publicados'} no cardápio
+                {importedCount} {draft ? (importedCount === 1 ? 'produto salvo como rascunho' : 'produtos salvos como rascunho') : (importedCount === 1 ? 'produto publicado' : 'produtos publicados no cardápio')}
               </h3>
               <p className="text-xs text-koma-muted">
-                Os produtos existentes foram preservados e as novas categorias já estão disponíveis para edição em lote.
+                {draft ? 'Os novos itens ficam pausados. Revise os preços antes de colocá-los à venda.'
+                  : 'Os produtos existentes foram preservados e as novas categorias já estão disponíveis para edição em lote.'}
               </p>
             </div>
           )}
@@ -491,6 +563,11 @@ export function QuickMenuImportModal({
               >
                 Voltar e editar texto
               </button>
+              {activeCardapioId && (
+                <button type="button" disabled={submitting || !selectedItems.length}
+                  className="min-h-11 rounded-xl border border-koma-border bg-koma-card px-4 text-xs font-bold disabled:opacity-40"
+                  onClick={() => void handleDraft(false)}>Preparar rascunho</button>
+              )}
               <button
                 type="button"
                 disabled={submitting || selectedItems.length === 0}
@@ -500,6 +577,16 @@ export function QuickMenuImportModal({
               >
                 {submitting && <RefreshCw size={14} className="animate-spin" />}
                 {submitting ? 'Publicando…' : `Publicar ${selectedItems.length} item(ns)`}
+              </button>
+            </>
+          ) : step === 'draft' && draft ? (
+            <>
+              <button type="button" disabled={submitting} onClick={() => { setDraft(null); setStep('preview'); }}
+                className="min-h-11 rounded-xl border border-koma-border px-4 text-xs font-semibold">Voltar à lista</button>
+              <button type="button" disabled={submitting || !draft.plan.itens.some(item => item.acao === 'criar_pausado')}
+                onClick={() => void handleDraft(true)} className="min-h-11 rounded-xl px-5 text-xs font-bold disabled:opacity-40"
+                style={{ background: 'var(--koma-action-bg)', color: 'var(--koma-action-text)' }}>
+                {submitting ? 'Salvando…' : 'Salvar itens pausados'}
               </button>
             </>
           ) : step === 'done' ? (

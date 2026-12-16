@@ -501,3 +501,17 @@ Para entregar, obtenha o nome e o e-mail controlado do dono e autorize o envio d
 - `POST /api/provisioning/agent-coordination/claims`: registra frente ativa (`scope`, `area`, `summary`, `tenant_id?`, `ttl_minutes <= 240`). Retorna `409 Conflict` se outro agente já possuir claim ativo no mesmo escopo/loja e `403` se `tenant_id=6`.
 - `POST /api/provisioning/agent-coordination/release`: encerra o claim (`claim_id`, `outcome`, `notes`).
 - Leitura pelos agentes via MCP (`ops_get_agent_coordination_board`) e painel em KÔMA Central (`/api/super-admin/integrations/mcp-health`).
+
+#### Preparar rascunho de cardápio por conversa ou pelo painel
+
+Use o mesmo contrato para qualquer cliente autorizado. O MCP de leitura não concede escrita: a rota HTTP exige autenticação do restaurante e a permissão existente `catalogo:administrar`. Não peça credenciais pelo chat.
+
+- Identifique o restaurante e o **cardápio de destino** antes de montar a proposta. Transforme a lista recebida em itens com ID estável, nome, código e nome da categoria; não invente preços. Exemplo sintético para `POST /produtos/importar/rascunho`:
+
+  ```json
+  {"cardapio_id":"ID_DO_CARDAPIO","products":[{"id":"sopa-caseira","nome":"Sopa caseira","categoria_id":"caldos","categoria_nome":"Caldos","preco":null}]}
+  ```
+
+- Sem `confirmacao`, a API **não escreve**. Retorna destino, se já está publicado, itens novos pausados, preços pendentes, possíveis cadastros existentes e categorias novas. Mostre essa diferença e o destino à pessoa. Itens com nome ou ID já existente são sugestões de revisão, não são alterados nem vinculados automaticamente.
+- Só após confirmação explícita envie o mesmo corpo com o valor `confirmacao` retornado pela prévia. O backend recalcula o plano; uma divergência devolve `409` e exige nova prévia. A resposta `produtos_criados_ids` comprova o que foi gravado. A auditoria anota operador e IDs, não o texto do chat.
+- Novos itens são gravados pausados mesmo quando têm preço informado, inclusive se o cardápio de destino já estiver publicado. Não publica, não ativa, não altera produtos existentes nem troca o cardápio vigente. Rever preço, ativar e publicar são decisões separadas. No painel: **Importar em massa → Preparar rascunho → Salvar itens pausados**.

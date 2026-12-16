@@ -9,6 +9,7 @@ from app.main import app
 from app.database import engine, Base, SessionLocal, current_restaurante_id
 from app.routes.auth import create_access_token
 from app.models import (
+    ActivityLog,
     Cardapio,
     Categoria,
     ConfiguracaoRestaurante,
@@ -823,6 +824,65 @@ def test_shared_product_has_one_identity_and_checkout_follows_active_memberships
         assert rejected.status_code == 400, rejected.text
         assert "cardápio inativo" in rejected.json()["detail"]
         assert client.post(f"/produtos/menus/{morning}/publicar", headers=headers).status_code == 409
+    finally:
+        current_restaurante_id.reset(token_var)
+        db.close()
+
+
+def test_draft_import_preview_then_paused_apply_without_touching_live_catalog():
+    db = SessionLocal()
+    tenant = 872
+    token_var = current_restaurante_id.set(tenant)
+    try:
+        restaurant, _, _, token = _ensure_tenant(db, tenant, "Bancada Rascunho", "bancada-rascunho")
+        headers = {"Authorization": f"Bearer {token}"}
+        def create_menu(name):
+            response = client.post("/produtos/menus", headers=headers, json={"nome": name, "identificador": name.lower()})
+            assert response.status_code == 201, response.text
+            return response.json()["id"]
+        lunch, night = create_menu("Dia"), create_menu("Noite")
+        db.add(Categoria(id="doces", nome="Doces", destino_impressao="BAR", restaurante_id=tenant))
+        db.flush()
+        db.add(Produto(id="pudim", nome="Pudim", categoria_id="doces", cardapio_id=lunch, preco=12, ativo=True, restaurante_id=tenant))
+        db.commit()
+        path = "/produtos/importar/rascunho"
+        base = {"cardapio_id": night, "products": [
+            {"id": "pudim-novo", "nome": "PUDIM", "categoria_id": "doces", "categoria_nome": "Doces", "preco": 21},
+            {"id": "sopa", "nome": "Sopa", "categoria_id": "caldos", "categoria_nome": "Caldos", "destino_impressao": "COZINHA"},
+            {"id": "bolo", "nome": "Bolo", "categoria_id": "cat-doces", "categoria_nome": "Doces", "preco": "14.50"},
+        ]}
+        with patch("app.routes.products.notify_catalog_update") as notify:
+            preview = client.post(path, json=base, headers=headers)
+            assert preview.status_code == 200, preview.text
+            plan = preview.json()
+            assert plan["status"] == "previa"
+            assert [x["acao"] for x in plan["itens"]] == ["revisar_existente", "criar_pausado", "criar_pausado"]
+            assert plan["itens"][0]["existentes_ids"] == ["pudim"]
+            assert plan["itens"][1]["preco_pendente"]
+            assert plan["itens"][2]["categoria_id"] == "doces"
+            assert not db.query(Produto).filter_by(restaurante_id=tenant, id="sopa").first()
+            assert not db.query(Categoria).filter_by(restaurante_id=tenant, id="caldos").first()
+            notify.assert_not_called()
+            confirmed = dict(base, confirmacao=plan["confirmacao"])
+            bad = client.post(path, headers=headers, json={**confirmed, "products": base["products"][:2]})
+            assert bad.status_code == 409, bad.text
+            assert client.post(path, headers=headers, json={**base, "cardapio_id": "outro-tenant"}).status_code == 404
+            saved = client.post(path, headers=headers, json=confirmed)
+            assert saved.status_code == 200, saved.text
+            assert saved.json()["produtos_criados_ids"] == ["sopa", "bolo"]
+            assert client.post(path, headers=headers, json=confirmed).status_code == 409
+            notify.assert_called_once()
+        assert db.query(ActivityLog).filter_by(restaurante_id=tenant, action="CATALOG_DRAFT_IMPORT").count() == 1
+        catalog = client.get("/produtos/catalogo", headers=headers).json()
+        assert catalog["cardapio_ativo_id"] == lunch
+        by_id = {row["id"]: row for row in catalog["produtos"]}
+        assert by_id["pudim"]["preco"] == 12
+        assert by_id["pudim"]["cardapio_id"] == lunch and by_id["pudim"]["ativo"]
+        assert by_id["sopa"]["preco"] == 0 and not by_id["sopa"]["ativo"]
+        assert by_id["bolo"]["preco"] == 14.50 and not by_id["bolo"]["ativo"]
+        assert by_id["sopa"]["cardapio_id"] == by_id["bolo"]["cardapio_id"] == night
+        public = client.get(f"/api/cardapio-digital/public?slug={restaurant.slug}").json()
+        assert [row["id"] for row in public["produtos"]] == ["pudim"]
     finally:
         current_restaurante_id.reset(token_var)
         db.close()
