@@ -86,6 +86,14 @@ export interface KanbanDetailOrder {
 
 export interface KanbanOrderDetailsProps {
   readonly order: KanbanDetailOrder;
+  readonly nextAction?: {
+    readonly label: string;
+    readonly disabled?: boolean;
+    readonly disabledReason?: string;
+    readonly requiresCourier?: boolean;
+    readonly action?: string;
+    readonly run: () => void;
+  } | null;
   readonly removeItem?: (itemId: string) => Promise<void>;
   readonly saveObservation?: (itemId: string, observation: string) => Promise<void>;
   readonly tableMovement?: CashierTableCard['tableMovement'];
@@ -203,6 +211,7 @@ function groupKanbanDetailItems(items: readonly KanbanDetailSourceItem[]): Kanba
 /** Modal UI only; owner callbacks preserve failure handling and close-on-success behavior. */
 export function KanbanOrderDetails({
   order: selectedKanbanOrder,
+  nextAction,
   transfer,
   actions,
   salonActions,
@@ -254,6 +263,9 @@ export function KanbanOrderDetails({
     && ['retirada', 'pickup', 'dine_in', 'consumo_local', 'consumo no local'].includes(selectedNormalizedFulfillment);
   const selectedDeliveryStatus = String(selectedKanbanOrder?.deliveryStatus || '').toLowerCase();
   const selectedIsReadyDelivery = selectedIsDelivery && selectedDeliveryStatus === 'pronto';
+  const legacyDispatch = nextAction === undefined && selectedIsReadyDelivery;
+  const showCourier = selectedDeliveryStatus === 'transito'
+    || (selectedIsReadyDelivery && nextAction !== null && nextAction?.action !== 'refresh' && nextAction?.requiresCourier !== false);
   const selectedCanAssignCourier = selectedIsDelivery
     && Boolean(selectedKanbanOrder.courierAssignment)
     && selectedDeliveryStatus === 'pronto';
@@ -269,7 +281,8 @@ export function KanbanOrderDetails({
   const itemsSubtotal = priceBreakdown.itemsSubtotal;
   const inferredDeliveryFee = priceBreakdown.inferredDeliveryFee;
   const discountAmount = priceBreakdown.discountAmount;
-  const selectedCanAdvanceDigital = selectedIsDigital && selectedIsReadyDelivery;
+  const showSubtotal = totalUnits > 1 || selectedIsDelivery || inferredDeliveryFee > 0
+    || discountAmount > 0 || Boolean(selectedKanbanOrder.prepaidPlatformFee) || itemsSubtotal !== selectedOrderTotal;
   const isGeneratedTableLabel = Number(selectedKanbanOrder.mesaId) > 0
     && new RegExp(`^mesa\\s*0*${Number(selectedKanbanOrder.mesaId)}$`, 'i').test(String(selectedKanbanOrder.identificador || '').trim());
   const paymentLabel = selectedKanbanOrder.paymentMethod && (Object.hasOwn(PAYMENT_LABELS, selectedKanbanOrder.paymentMethod) ? PAYMENT_LABELS[selectedKanbanOrder.paymentMethod as PaymentMethod] : selectedKanbanOrder.paymentMethod.replace(/_/g, ' '));
@@ -344,7 +357,6 @@ export function KanbanOrderDetails({
             </div>
           </div>
           <div className="orders-detail-modal__hero-side">
-            <strong>{formatCurrency(selectedOrderTotal)}</strong>
             <div className="kd-hero-controls">
             {(canChangeFulfillment || checkingFulfillment || fulfillmentCheckFailed || hasTableConversion) && <button type="button" className="kd-hero-change" disabled={transfer.isTransferring || checkingConversion} onClick={actions.convertDeliveryToPickup} aria-label={conversionLabel} title={conversionLabel}><CashierDetailActionArt kind="change" /></button>}
             <button
@@ -391,63 +403,6 @@ export function KanbanOrderDetails({
               </div>
             </div>
           )}
-          {(selectedKanbanOrder.paymentMethod || Number(selectedKanbanOrder.changeFor || 0) > 0 || Number(selectedKanbanOrder.amountPaid || 0) > 0 || ['approved', 'pending', 'pending_released'].includes(selectedKanbanOrder.onlinePaymentStatus || '')) && (() => {
-            const paid = Math.max(0, Number(selectedKanbanOrder.amountPaid || 0));
-            const due = Math.max(0, selectedKanbanOrder.amountDue ?? (selectedOrderTotal - paid));
-            const onlineApproved = ['approved', 'pending', 'pending_released'].includes(selectedKanbanOrder.onlinePaymentStatus || '');
-            // Online approval is not proof of a settled balance when the values are missing or disagree.
-            const fullyPaid = selectedOrderTotal > 0 && paid >= selectedOrderTotal && due < 0.01;
-            const needsVerification = onlineApproved && !fullyPaid && paid <= 0;
-            if (fullyPaid) {
-              return <div className="orders-detail-modal__payment is-paid kd-payment kd-payment--paid" aria-label="Pagamento do pedido">
-                <span className="kd-payment__paid-symbol" aria-hidden="true"><Check size={20} strokeWidth={2.5} /></span>
-                <div className="kd-payment__copy"><strong>{selectedIsDelivery ? 'Não cobrar' : 'Pago'}</strong><span>{(selectedKanbanOrder.confirmedPaymentMethod === 'pix' || (selectedKanbanOrder.onlinePaymentStatus === 'approved' && String(selectedKanbanOrder.paymentMethod || '').trim().toLowerCase() === 'pix')) ? 'Pago no Pix' : onlineApproved ? 'Pagamento online aprovado' : 'Pagamento registrado'}</span></div>
-              </div>;
-            }
-            if (needsVerification) {
-              return <div className="orders-detail-modal__payment kd-payment" aria-label="Pagamento do pedido">
-                <div className="kd-payment__copy"><strong>Conferir pagamento</strong><span>{selectedKanbanOrder.onlinePaymentStatus === 'approved' ? 'Pagamento online aprovado' : 'Pagamento não confirmado'}</span></div>
-              </div>;
-            }
-            return <div className="orders-detail-modal__payment kd-payment" aria-label="Pagamento do pedido">
-              <div className="kd-payment__copy">
-                <span>{selectedIsDelivery ? 'Cobrar na entrega' : 'Pagamento no atendimento'}</span>
-                {selectedIsDelivery && selectedOrderTotal > 0 && <strong>{formatCurrency(due)}</strong>}
-                {onlineApproved && paid > 0 && <span>Pagamento online registrado parcialmente</span>}
-                {selectedKanbanOrder.paymentMethod && <span className={selectedIsDelivery && /^(dinheiro|cartao|cartao_credito|cartao_debito)$/.test(selectedKanbanOrder.paymentMethod) ? 'sr-only' : undefined}>{paymentLabel}</span>}
-                {String(selectedKanbanOrder.paymentMethod || '').trim().toLowerCase() === 'dinheiro' && Number(selectedKanbanOrder.changeFor || 0) > 0 && <p>Troco para {formatCurrency(Number(selectedKanbanOrder.changeFor))}</p>}
-              </div>
-              {selectedIsDelivery && selectedKanbanOrder.paymentMethod && /^(dinheiro|cartao|cartao_credito|cartao_debito)$/.test(selectedKanbanOrder.paymentMethod) && <CourierPaymentArtwork method={selectedKanbanOrder.paymentMethod === 'dinheiro' ? 'cash' : 'card'} />}
-            </div>;
-          })()}
-          <div className="kd-price-breakdown" role="region" aria-label="Composição do total">
-            <div className="kd-price-breakdown__row">
-              <span>Itens ({totalUnits})</span>
-              <strong>{formatCurrency(itemsSubtotal)}</strong>
-            </div>
-            {(selectedIsDelivery || inferredDeliveryFee > 0) && (
-              <div className="kd-price-breakdown__row">
-                <span>Taxa de entrega</span>
-                <strong>{inferredDeliveryFee > 0 ? formatCurrency(inferredDeliveryFee) : 'Grátis'}</strong>
-              </div>
-            )}
-            {discountAmount > 0 && (
-              <div className="kd-price-breakdown__row is-discount">
-                <span>Desconto</span>
-                <strong>- {formatCurrency(discountAmount)}</strong>
-              </div>
-            )}
-            {!!selectedKanbanOrder.prepaidPlatformFee && (
-              <div className="kd-price-breakdown__row">
-                <span>Taxa de serviço iFood (pré-paga)</span>
-                <strong>{formatCurrency(selectedKanbanOrder.prepaidPlatformFee)}</strong>
-              </div>
-            )}
-            <div className="kd-price-breakdown__row is-total">
-              <span>Total do pedido</span>
-              <strong>{formatCurrency(selectedOrderTotal)}</strong>
-            </div>
-          </div>
           <details className="kd-items-disclosure" open>
             <summary><CashierDetailActionArt kind="items" /><span>Ver {totalUnits} {totalUnits === 1 ? 'item' : 'itens'}</span><span className="kd-items-chevron" aria-hidden="true">⌄</span></summary>
             {selectedKanbanOrder.tableContext && <TableOrderContext context={selectedKanbanOrder.tableContext} />}
@@ -495,13 +450,66 @@ export function KanbanOrderDetails({
               })}
             </div>
           </details>
-        </div>
-        <footer className="orders-detail-modal__footer kd-footer">
-          {salonActions && <div className="kd-actions-grid" aria-label="Ações da mesa">
-            <button type="button" onClick={salonActions.addConsumption} className="kd-action kd-action--add"><CashierDetailActionArt kind="add" /><span>Adicionar itens</span></button>
-            <button type="button" onClick={salonActions.receive} disabled={!salonActions.canReceive} className="kd-action kd-action--receive"><CashierDetailActionArt kind="receive" /><span>Receber</span></button>
-          </div>}
-          {selectedIsDelivery && ['pronto', 'transito'].includes(selectedDeliveryStatus) && selectedKanbanOrder.courierAssignment && (
+          <div className="kd-account">
+            {(selectedKanbanOrder.paymentMethod || Number(selectedKanbanOrder.changeFor || 0) > 0 || Number(selectedKanbanOrder.amountPaid || 0) > 0 || ['approved', 'pending', 'pending_released'].includes(selectedKanbanOrder.onlinePaymentStatus || '')) && (() => {
+              const paid = Math.max(0, Number(selectedKanbanOrder.amountPaid || 0));
+              const due = Math.max(0, selectedKanbanOrder.amountDue ?? (selectedOrderTotal - paid));
+              const onlineApproved = ['approved', 'pending', 'pending_released'].includes(selectedKanbanOrder.onlinePaymentStatus || '');
+              // Online approval is not proof of a settled balance when the values are missing or disagree.
+              const fullyPaid = selectedOrderTotal > 0 && paid >= selectedOrderTotal && due < 0.01;
+              const needsVerification = onlineApproved && !fullyPaid && paid <= 0;
+              if (fullyPaid) {
+                return <div className="orders-detail-modal__payment is-paid kd-payment kd-payment--paid" aria-label="Pagamento do pedido">
+                  <span className="kd-payment__paid-symbol" aria-hidden="true"><Check size={20} strokeWidth={2.5} /></span>
+                  <div className="kd-payment__copy"><strong>{selectedIsDelivery ? 'Não cobrar' : 'Pago'}</strong><span>{(selectedKanbanOrder.confirmedPaymentMethod === 'pix' || (selectedKanbanOrder.onlinePaymentStatus === 'approved' && String(selectedKanbanOrder.paymentMethod || '').trim().toLowerCase() === 'pix')) ? 'Pago no Pix' : onlineApproved ? 'Pagamento online aprovado' : 'Pagamento registrado'}</span></div>
+                </div>;
+              }
+              if (needsVerification) {
+                return <div className="orders-detail-modal__payment kd-payment" aria-label="Pagamento do pedido">
+                  <div className="kd-payment__copy"><strong>Conferir pagamento</strong><span>{selectedKanbanOrder.onlinePaymentStatus === 'approved' ? 'Pagamento online aprovado' : 'Pagamento não confirmado'}</span></div>
+                </div>;
+              }
+              return <div className="orders-detail-modal__payment kd-payment" aria-label="Pagamento do pedido">
+                <div className="kd-payment__copy">
+                  <span>{selectedIsDelivery ? 'Cobrar na entrega' : 'Pagamento no atendimento'}</span>
+                  {selectedIsDelivery && selectedOrderTotal > 0 && <strong>{formatCurrency(due)}</strong>}
+                  {onlineApproved && paid > 0 && <span>Pagamento online registrado parcialmente</span>}
+                  {selectedKanbanOrder.paymentMethod && <span className={selectedIsDelivery && /^(dinheiro|cartao|cartao_credito|cartao_debito)$/.test(selectedKanbanOrder.paymentMethod) ? 'sr-only' : undefined}>{paymentLabel}</span>}
+                  {String(selectedKanbanOrder.paymentMethod || '').trim().toLowerCase() === 'dinheiro' && Number(selectedKanbanOrder.changeFor || 0) > 0 && <p>Troco para {formatCurrency(Number(selectedKanbanOrder.changeFor))}</p>}
+                </div>
+                {selectedIsDelivery && selectedKanbanOrder.paymentMethod && /^(dinheiro|cartao|cartao_credito|cartao_debito)$/.test(selectedKanbanOrder.paymentMethod) && <CourierPaymentArtwork method={selectedKanbanOrder.paymentMethod === 'dinheiro' ? 'cash' : 'card'} />}
+              </div>;
+            })()}
+            <div className="kd-price-breakdown" role="region" aria-label="Composição do total">
+              {showSubtotal && <div className="kd-price-breakdown__row">
+                <span>Itens ({totalUnits})</span>
+                <strong>{formatCurrency(itemsSubtotal)}</strong>
+              </div>}
+              {(selectedIsDelivery || inferredDeliveryFee > 0) && (
+                <div className="kd-price-breakdown__row">
+                  <span>Taxa de entrega</span>
+                  <strong>{inferredDeliveryFee > 0 ? formatCurrency(inferredDeliveryFee) : 'Grátis'}</strong>
+                </div>
+              )}
+              {discountAmount > 0 && (
+                <div className="kd-price-breakdown__row is-discount">
+                  <span>Desconto</span>
+                  <strong>- {formatCurrency(discountAmount)}</strong>
+                </div>
+              )}
+              {!!selectedKanbanOrder.prepaidPlatformFee && (
+                <div className="kd-price-breakdown__row">
+                  <span>Taxa de serviço iFood (pré-paga)</span>
+                  <strong>{formatCurrency(selectedKanbanOrder.prepaidPlatformFee)}</strong>
+                </div>
+              )}
+              <div className="kd-price-breakdown__row is-total">
+                <span>Total do pedido</span>
+                <strong>{formatCurrency(selectedOrderTotal)}</strong>
+              </div>
+            </div>
+          </div>
+          {selectedIsDelivery && showCourier && selectedKanbanOrder.courierAssignment && (
             <div className="rounded-xl border border-koma-border bg-koma-panel/60 p-3 space-y-2">
               <div className="orders-detail-modal__section-title">
                 <span>Entregador</span>
@@ -513,7 +521,7 @@ export function KanbanOrderDetails({
                   value={selectedCourierId}
                   disabled={selectedKanbanOrder.courierAssignment.loading}
                   onChange={(event) => selectedKanbanOrder.courierAssignment?.onChange(event.target.value)}
-                  className="min-h-10 w-full rounded-xl border border-koma-border bg-koma-card px-3 text-xs font-bold text-koma-foreground outline-none focus:border-emerald-500/60 disabled:opacity-60"
+                  className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-card px-3 text-xs font-bold text-koma-foreground outline-none focus:border-emerald-500/60 disabled:opacity-60"
                 >
                   <option value="">
                     {selectedKanbanOrder.courierAssignment.loadState === 'error' ? 'Não foi possível carregar entregadores' : selectedKanbanOrder.courierAssignment.loading ? 'Sincronizando entregadores...' : 'Selecionar entregador...'}
@@ -529,39 +537,46 @@ export function KanbanOrderDetails({
               )}
             </div>
           )}
-            {selectedCanAdvanceDigital && (
-              <button
-                type="button"
-                disabled={selectedIsReadyDelivery && (!selectedCourierId || selectedKanbanOrder.courierAssignment?.loading)}
-                onClick={() => actions.advanceDigitalOrder(selectedCourierId || undefined)}
-                className="orders-detail-modal__primary-action disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Check size={15} />
-                <span>
-                  {selectedIsReadyDelivery
-                    ? 'Despachar pedido'
-                    : selectedIsDelivery
-                      ? 'Marcar como pronto'
-                      : selectedIsDineIn
-                        ? 'Marcar pronto para servir'
-                        : 'Marcar pronto para retirada'}
-                </span>
-              </button>
-            )}
-
-          {hasPrinting !== false && <div className="kd-actions-grid" aria-label="Impressão">
-            <button type="button" onClick={actions.printFullTable} className="kd-action kd-action--print"><CashierDetailActionArt kind="print" /><span>Reimprimir Total</span></button>
-            {selectedKanbanOrder.mesaId > 0 && <button type="button" onClick={actions.printTableValues} className="kd-action kd-action--bill"><CashierDetailActionArt kind="bill" /><span>Conta Total</span></button>}
-          </div>}
-          {hasPrinting === false && selectedKanbanOrder.mesaId > 0 && <DigitalReceiptAction order={{ mesaId: selectedKanbanOrder.mesaId, identificador: selectedKanbanOrder.identificador, itens: selectedKanbanOrder.itens as any, valorPago: selectedKanbanOrder.amountPaid || 0, telefone: selectedKanbanOrder.telefone }} restaurantConfig={restaurantConfig} taxaServicoAtiva={taxaServicoAtiva} serviceTaxRate={serviceTaxRate} onToast={onToast} label="Compartilhar conta" />}
-          {selectedKanbanOrder.mesaId > 0 && (selectedKanbanOrder.contextoSalao || salonActions) && <CashierTableDestinations source={selectedKanbanOrder.mesaId} transfer={transfer} actions={actions} />}
-          {selectedCanAssociateTable && <CashierTableDestinations association source={0} transfer={transfer} actions={actions} />}
+          <div className="kd-tools">
+            {hasPrinting !== false && <div className="kd-actions-grid" aria-label="Impressão">
+              <button type="button" onClick={actions.printFullTable} className="kd-action kd-action--print"><CashierDetailActionArt kind="print" /><span>Reimprimir Total</span></button>
+              {selectedKanbanOrder.mesaId > 0 && <button type="button" onClick={actions.printTableValues} className="kd-action kd-action--bill"><CashierDetailActionArt kind="bill" /><span>Conta Total</span></button>}
+            </div>}
+            {hasPrinting === false && selectedKanbanOrder.mesaId > 0 && <DigitalReceiptAction order={{ mesaId: selectedKanbanOrder.mesaId, identificador: selectedKanbanOrder.identificador, itens: selectedKanbanOrder.itens as any, valorPago: selectedKanbanOrder.amountPaid || 0, telefone: selectedKanbanOrder.telefone }} restaurantConfig={restaurantConfig} taxaServicoAtiva={taxaServicoAtiva} serviceTaxRate={serviceTaxRate} onToast={onToast} label="Compartilhar conta" />}
+            {selectedKanbanOrder.mesaId > 0 && (selectedKanbanOrder.contextoSalao || salonActions) && <CashierTableDestinations source={selectedKanbanOrder.mesaId} transfer={transfer} actions={actions} />}
+            {selectedCanAssociateTable && <CashierTableDestinations association source={0} transfer={transfer} actions={actions} />}
+          </div>
           {selectedIsDelivery && selectedDeliveryStatus === 'finalizado' && !(selectedKanbanOrder.mesaId > 0)
             ? <p className="text-sm text-koma-secondary">Entrega concluída.{Number(selectedKanbanOrder.amountDue || 0) > 0 && ' Registre o pagamento pendente no Caixa.'}</p>
             : <button type="button" onClick={selectedKanbanOrder.mesaId > 0 ? actions.cancelConsumption : actions.cancelOrder} className="kd-action kd-action--cancel">
             <CashierDetailActionArt kind="cancel" /><span>{selectedKanbanOrder.contextoSalao ? 'Cancelar toda a mesa e liberar' : selectedKanbanOrder.mesaId > 0 ? 'Cancelar somente este pedido' : 'Cancelar pedido'}</span>
           </button>}
-        </footer>
+        </div>
+        {(salonActions || nextAction || legacyDispatch) && <footer className="orders-detail-modal__footer kd-footer">
+          {salonActions && <div className="kd-actions-grid" aria-label="Ações da mesa">
+            <button type="button" onClick={salonActions.addConsumption} className="kd-action kd-action--add"><CashierDetailActionArt kind="add" /><span>Adicionar itens</span></button>
+            {nextAction?.action !== 'finalize' && <button type="button" onClick={salonActions.receive} disabled={!salonActions.canReceive} className={clsx("kd-action", !nextAction && "kd-action--receive")}><CashierDetailActionArt kind="receive" /><span>Receber</span></button>}
+          </div>}
+          {nextAction ? <>
+            {nextAction.disabled && nextAction.disabledReason && (
+              <p id="kd-action-reason" className="text-sm text-koma-secondary">{nextAction.disabledReason}</p>
+            )}
+            <button type="button" className="orders-detail-modal__primary-action"
+              disabled={nextAction.disabled}
+              aria-describedby={nextAction.disabled && nextAction.disabledReason ? 'kd-action-reason' : undefined}
+              onClick={() => nextAction.run()}>
+              <Check size={18} aria-hidden="true" />
+              <span>{nextAction.label}</span>
+            </button>
+          </> : legacyDispatch && (
+            <button type="button" className="orders-detail-modal__primary-action"
+              disabled={!selectedCourierId || selectedKanbanOrder.courierAssignment?.loading}
+              onClick={() => actions.advanceDigitalOrder(selectedCourierId)}>
+              <Check size={18} aria-hidden="true" />
+              <span>Despachar pedido</span>
+            </button>
+          )}
+        </footer>}
     </KanbanDetailFrame>
   );
 }
@@ -581,9 +596,9 @@ function KanbanDetailFrame({ close, children }: { close: () => void; children: R
     };
   }, []);
   return <div onClick={event => { if (event.target === event.currentTarget) close(); }}
-    className="fixed inset-0 bg-black/80 z-[80] flex items-center justify-center p-4 cursor-pointer">
+    className="fixed inset-0 bg-black/60 z-[80] flex items-center justify-center p-2 sm:p-4 cursor-pointer">
     <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="kanban-detail-title"
-      className="orders-detail-modal w-[min(96vw,82rem)] max-w-[82rem] max-h-[calc(100dvh-2rem)] overflow-hidden rounded-3xl flex flex-col text-left relative animate-scale-in"
+      className="orders-detail-modal w-full max-w-[38rem] max-h-full rounded-2xl flex flex-col text-left relative motion-safe:animate-scale-in"
       onKeyDown={event => {
         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
         if (event.key !== 'Tab') return;

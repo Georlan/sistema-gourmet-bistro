@@ -138,3 +138,43 @@ test('restaurante genérico com impressão e sem consumo local não reserva colu
   await expect(page.getByRole('navigation', { name: 'Telas desta área' })
     .getByRole('button', { name: 'Salão', exact: true })).toHaveCount(0);
 });
+
+test('Retiradas preserva o foco e permite avançar pelo detalhe uma única vez', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  const transitions: string[] = [];
+  const order = () => ({
+    id: 'qa-retirada', restaurante_id: 99001, numero_pedido: 707,
+    tipo: 'Retirada', identificador: 'Cliente QA', fechada: false, valor_pago: 0,
+    delivery_status: transitions.at(-1) ?? 'producao', delivery_forma_pagamento: 'dinheiro',
+    criado_em: new Date().toISOString(),
+    lancamentos: [{ id: 'qa-l', origem: 'cardapio', status: transitions.at(-1) ?? 'producao' }],
+    itens: [{ id: 'qa-item', produto_id: '101', produto: { nome: 'Prato' }, preco_unit: 10,
+      status: transitions.length ? 'pronto' : 'preparando', lancamento_id: 'qa-l' }],
+  });
+  for (const endpoint of ['delivery/ativos', 'detalhes/todos?*']) {
+    await page.route('**/comandas/' + endpoint, route => route.fulfill({ json: [order()] }));
+  }
+  await page.route('**/comandas/delivery/pendentes', route => route.fulfill({ json: [] }));
+  await page.route('**/comandas/qa-retirada/delivery/status?*', route => {
+    transitions.push(new URL(route.request().url()).searchParams.get('status_novo')!);
+    return route.fulfill({ json: order() });
+  });
+  await page.goto('/?view=caixa');
+  const card = page.locator('.orders-card--digital').filter({ hasText: 'Cliente QA' });
+  await card.waitFor({ state: 'attached' });
+  const tab = page.getByRole('tab', { name: /^Retiradas/ });
+  if (await tab.isVisible()) await tab.click();
+  await card.press('Enter');
+  const detail = page.locator('.orders-detail-modal');
+  await expect(detail.getByRole('button', { name: 'Fechar detalhes' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(card).toBeFocused();
+  await card.press('Enter');
+  const advance = detail.getByRole('button', { name: 'Pronto para retirada' });
+  await expect(advance).toBeInViewport({ ratio: 0.99 });
+  await advance.click();
+  await expect(detail).toHaveCount(0);
+  await expect(page.locator('.orders-card--closing').getByRole('button', { name: 'Receber e finalizar' })).toBeEnabled();
+  expect(transitions).toEqual(['pronto']);
+});
