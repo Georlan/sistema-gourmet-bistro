@@ -1898,6 +1898,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
             onInitialDigitalSnapshotConsumed={digitalBootstrap.consume}
             orders={orders}
             onRefreshOrders={fetchOrdersFromAPI}
+            onRefreshTables={fetchTables}
             apiBaseUrl={API_BASE_URL}
             authHeaders={managementAuthHeaders}
             activeWaiterNome={activeWaiterNome}
@@ -2049,6 +2050,7 @@ export default function App({ initialPortal }: { initialPortal?: OperationalPort
             onInitialDigitalSnapshotConsumed={digitalBootstrap.consume}
               orders={orders}
               onRefreshOrders={fetchOrdersFromAPI}
+              onRefreshTables={fetchTables}
               apiBaseUrl={API_BASE_URL}
               authHeaders={managementAuthHeaders}
               activeWaiterNome={activeWaiterNome}

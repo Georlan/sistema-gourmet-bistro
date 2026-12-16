@@ -7,16 +7,24 @@ for (const outcome of ['closed', 'closed-after-stale-read', 'partial', 'error'] 
     let released = false;
     await openOperationalScenario(page, { subtab: 'mesas', statuses: ['entregue', 'entregue'] });
     // Last route wins over the fixture's catch-all, falling through while occupied.
-    if (outcome === 'closed') {
+    if (outcome === 'closed' || outcome === 'closed-after-stale-read') {
       await page.route(`${API_ORIGIN}/comandas/detalhes/todos?*`, async route => {
         if (released) await route.fulfill({ json: [] });
         else await route.fallback();
       });
     }
+    await page.route(`${API_ORIGIN}/mesas/`, async route => {
+      if (released) await route.fulfill({ json: [
+        { id: 7, nome: 'Mesa 7', capacidade: 4, status: 'livre' },
+        { id: 8, nome: 'Mesa 8', capacidade: 4, status: 'livre' },
+      ] });
+      else await route.fallback();
+    });
     let focusedReads = 0;
     if (outcome === 'closed-after-stale-read') {
       await page.route(`${API_ORIGIN}/comandas/detalhes/todos?mesa_id=7&fechada=false`, async route => {
         focusedReads += 1;
+        released = true;
         await route.fulfill({ json: [] });
       });
     }
@@ -37,6 +45,7 @@ for (const outcome of ['closed', 'closed-after-stale-read', 'partial', 'error'] 
     const closed = page.locator('.cashier-topbar__identity').getByRole('status').filter({ hasText: 'Mesa 07 fechada.' });
     if (outcome === 'closed' || outcome === 'closed-after-stale-read') {
       await expect(closed).toBeVisible();
+      await expect(page.locator('article[data-table-status="occupied"]')).toHaveCount(0);
       if (outcome === 'closed-after-stale-read') expect(focusedReads).toBe(1);
     } else if (outcome === 'partial') {
       await expect(page.getByRole('status').filter({ hasText: 'Recebimento registrado na Mesa 07.' })).toBeVisible();
