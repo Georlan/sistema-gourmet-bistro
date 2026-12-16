@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { formatBackendDateTime } from '../../../utils/dateTime';
+import './cashierShiftOrderHistory.css';
 
 type Section = 'concluidos' | 'cancelados';
 
@@ -58,59 +60,70 @@ export function CashierShiftOrderHistory({ apiBaseUrl, authorization, isShiftOpe
   }, [apiBaseUrl, authorization, isShiftOpen, requestKey, section]);
 
   const result = state?.key === requestKey ? state.result : undefined;
-  return (
-    <div className="space-y-3">
-      <nav aria-label="Situação no histórico do turno" className="flex flex-wrap items-center gap-1.5">
-        {SECTIONS.map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={section === value}
-            className={`min-h-11 rounded-lg border px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 ${section === value ? 'border-koma-accent bg-koma-accent/10 text-koma-primary' : 'border-koma-border text-koma-secondary hover:text-koma-primary'}`}
-            onClick={() => {
-              if (value === section) return;
-              setState(undefined);
-              setSection(value);
-            }}
-          >
-            {label}
-          </button>
-        ))}
-        <span className="px-1 text-xs text-koma-secondary">Histórico do turno atual</span>
-      </nav>
+  const payload = result && result !== 'error' ? result : undefined;
+  const loading = isShiftOpen && !result;
+  const title = section === 'concluidos' ? 'Pedidos concluídos' : 'Pedidos cancelados';
+  const refresh = () => setAttempt(count => count + 1);
 
-      <section aria-label={section === 'concluidos' ? 'Pedidos concluídos' : 'Pedidos cancelados'} className="min-h-40 rounded-xl border border-koma-border bg-koma-card p-3 sm:p-4">
-        {!isShiftOpen || (result && result !== 'error' && !result.turno) ? <p role="status">Sem turno aberto.</p>
-          : result === 'error' ? (
-            <div role="alert">
-              <p>Não foi possível carregar o histórico do turno.</p>
-              <button type="button" className="min-h-11 px-2 underline" onClick={() => setAttempt(count => count + 1)}>Tentar novamente</button>
-            </div>
-          ) : !result ? <p role="status">Carregando histórico do turno…</p>
-            : (
-              <>
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3">
-                  <p className="text-sm text-koma-secondary">Turno aberto em {formatBackendDateTime(result.turno.aberto_em)}.</p>
-                  <button type="button" className="min-h-11 px-2 text-sm underline" onClick={() => setAttempt(count => count + 1)}>Atualizar histórico</button>
-                </div>
-                {section === 'cancelados' && <p className="mb-3 text-xs text-koma-secondary">Apenas cancelamentos integrais e pedidos recusados.</p>}
-                {result.pedidos.length === 0 ? <p role="status">{section === 'concluidos' ? 'Nenhum pedido concluído neste turno.' : 'Nenhum pedido cancelado neste turno.'}</p>
-                  : (
-                    <ul className="divide-y divide-koma-border">
-                      {result.pedidos.map(row => (
-                        <li key={row.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5">
-                          <div>
-                            <p className="font-semibold text-koma-primary">{row.mesa_id && row.tipo === 'Consumo no Local' ? `Mesa ${row.mesa_id} · Comanda #${row.numero_pedido}` : `Pedido #${row.numero_pedido}`}</p>
-                            <p className="text-xs text-koma-secondary">{row.tipo ?? 'Modalidade não registrada'}</p>
-                          </div>
-                          <time className="text-xs text-koma-secondary" dateTime={row.fechado_em}>{formatBackendDateTime(row.fechado_em)}</time>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                {result.mais_resultados && <p className="mt-3 text-xs text-koma-secondary">Exibindo os 50 registros mais recentes do turno.</p>}
-              </>
+  return (
+    <div className="cashier-shift-history">
+      <header className="cashier-shift-history__header">
+        <h1>Histórico do turno</h1>
+        <p>{payload?.turno ? <>Turno aberto em <time dateTime={payload.turno.aberto_em}>{formatBackendDateTime(payload.turno.aberto_em)}</time></> : 'Turno atual'}</p>
+      </header>
+
+      <section aria-label={title} aria-busy={loading} className="cashier-shift-history__panel">
+        <div className="cashier-shift-history__bar">
+          <nav aria-label="Situação no histórico do turno" className="cashier-shift-history__switcher">
+            {SECTIONS.map(([value, label]) => (
+              <button key={value} type="button" aria-pressed={section === value} onClick={() => {
+                if (value === section) return;
+                setState(undefined);
+                setSection(value);
+              }}>{label}</button>
+            ))}
+          </nav>
+          <button type="button" className="cashier-shift-history__refresh" aria-label="Atualizar histórico"
+            title="Atualizar histórico" disabled={!isShiftOpen || loading} onClick={refresh}>
+            <RefreshCw size={16} aria-hidden="true" /><span>Atualizar</span>
+          </button>
+        </div>
+
+        {!isShiftOpen || (payload && !payload.turno) ? (
+          <p className="cashier-shift-history__status" role="status">Sem turno aberto.</p>
+        ) : result === 'error' ? (
+          <div className="cashier-shift-history__status" role="alert">
+            <p>Não foi possível carregar o histórico do turno.</p>
+            <button type="button" className="cashier-shift-history__retry" onClick={refresh}>Tentar novamente</button>
+          </div>
+        ) : loading ? (
+          <p className="cashier-shift-history__status" role="status">Carregando histórico do turno…</p>
+        ) : payload ? (
+          <>
+            {payload.pedidos.length === 0 ? (
+              <p className="cashier-shift-history__status" role="status">{section === 'concluidos' ? 'Nenhum pedido concluído neste turno.' : 'Nenhum pedido cancelado neste turno.'}</p>
+            ) : (
+              <table className="cashier-shift-history__table" aria-label={title}>
+                <thead><tr><th scope="col">Pedido</th><th scope="col">Atendimento</th><th scope="col">Encerrado em</th></tr></thead>
+                <tbody>{payload.pedidos.map(row => (
+                  <tr key={row.id}>
+                    <th scope="row">{row.mesa_id != null && row.tipo === 'Consumo no Local'
+                      ? <>Mesa {row.mesa_id}<span>Comanda #{row.numero_pedido}</span></>
+                      : <>Pedido #{row.numero_pedido}</>}</th>
+                    <td>{row.tipo ?? 'Não registrado'}</td>
+                    <td><time dateTime={row.fechado_em}>{formatBackendDateTime(row.fechado_em)}</time></td>
+                  </tr>
+                ))}</tbody>
+              </table>
             )}
+            {(section === 'cancelados' || payload.mais_resultados) && (
+              <footer className="cashier-shift-history__footer">
+                {section === 'cancelados' && <p>Apenas cancelamentos integrais e pedidos recusados.</p>}
+                {payload.mais_resultados && <p>Exibindo os 50 registros mais recentes do turno.</p>}
+              </footer>
+            )}
+          </>
+        ) : null}
       </section>
     </div>
   );
