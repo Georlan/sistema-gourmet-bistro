@@ -39,7 +39,7 @@ def _administrator(user=Depends(get_current_user)):
 
 class AsaasChargeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    billing_type: str = Field(default="PIX", pattern="^(PIX|BOLETO|UNDEFINED)$")
+    billing_type: str = Field(default="PIX", pattern="^(PIX|BOLETO|CREDIT_CARD|UNDEFINED)$")
     allow_early: bool = False
     payer_cpf_cnpj: str | None = Field(default=None, max_length=20)
     payer_name: str | None = Field(default=None, max_length=120)

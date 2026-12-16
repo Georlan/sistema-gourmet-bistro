@@ -26,6 +26,7 @@ from ..services.saas_asaas_billing import (
     notify_saas_billing_realtime,
     reconcile_asaas_invoice_status,
     reconcile_asaas_payment_event,
+    reconcile_asaas_subscription_event,
 )
 from ..services.saas_billing_provider import resolve_active_saas_provider
 from ..services.saas_pricing_catalog import calculate_final_price, resolve_fee_rule
@@ -452,11 +453,30 @@ def super_admin_reprocess_webhook(
             raise HTTPException(404, "Evento de webhook não encontrado.")
         if row.provider != "asaas":
             raise HTTPException(409, "Reprocessamento disponível apenas para eventos Asaas.")
+        if row.processing_status not in {"failed", "received"}:
+            raise HTTPException(409, "Somente eventos com falha técnica ou presos em recebimento admitem reprocessamento.")
+
+        if str(row.event_type or "").upper().startswith("SUBSCRIPTION_"):
+            summary = row.payload_summary if isinstance(row.payload_summary, dict) else {}
+            sub_id = str(summary.get("subscriptionId") or "").strip()
+            if not sub_id:
+                raise HTTPException(409, "Evento de assinatura sem identificador de assinatura para reprocessamento.")
+            result = reconcile_asaas_subscription_event(
+                db,
+                event_id=row.provider_event_id,
+                event_type=row.event_type,
+                subscription_payload={
+                    "id": sub_id,
+                    "customer": row.provider_customer_id,
+                    "externalReference": row.external_reference,
+                },
+                raw_event_summary={"reprocessed_from": row.id, "original_event": row.provider_event_id},
+            )
+            return {"reprocessed": True, "originalEventId": row.id, **result}
+
         if not row.provider_payment_id:
             raise HTTPException(409, "Evento sem identificador de pagamento para reprocessamento.")
 
-        if row.processing_status != "failed":
-            raise HTTPException(409, "Somente eventos com falha técnica admitem reprocessamento.")
         result = reconcile_asaas_payment_event(
             db,
             event_id=row.provider_event_id,
