@@ -603,7 +603,7 @@ test('cards e detalhes exibem tag da Maquininha para origem smartpos e botÃ£o rÃ
 
   const view = CaixaOrdersWorkspace(viewProps);
   let stopped = 0;
-  invoke(button(view, 'Pronto'), 'onClick', { stopPropagation: () => stopped++ });
+  invoke(button(view, 'Pronto para servir'), 'onClick', { stopPropagation: () => stopped++ });
   assert.equal(stopped, 1);
   assert.deepEqual(markedReady, [props.columns.tableProduction[0].order]);
 

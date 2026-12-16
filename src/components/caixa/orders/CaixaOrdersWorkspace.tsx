@@ -22,6 +22,7 @@ import {
   getLatestCashierCardKey,
 } from '../../../domain/cashierOrderProjection';
 import { formatCurrency, operationalOriginLabel } from '../cashierPresentation';
+import { canMarkTableReady } from './cashierWorkspaceTypes';
 import type { CashierTableCard, DeliveryOrderView, OrdersStage, PendingCashPayment, PendingCashPaymentCard } from './cashierWorkspaceTypes';
 import { DigitalReceiptAction } from '../digital-receipt/DigitalReceiptAction';
 import { getDigitalOrderAssociation, getDigitalOrderCustomerLabel, getDigitalOrderFulfillmentLabel, getDigitalOrderPaymentSummary, getDigitalOrderSourceLabel, getDigitalOrderTableBlockLabel, getDigitalOrderVisualKind } from './digitalOrderPresentation';
@@ -165,7 +166,7 @@ const renderCompactItemsList = (
   const hiddenCount = itemList.length - visibleItems.length;
 
   return (
-    <div className={"orders-card__items p-2 rounded-lg space-y-1"}>
+    <div className={clsx("orders-card__items p-2 rounded-lg space-y-1", !isExpanded && !showAll && "orders-card__items--summary")}>
       {visibleItems.map((it, idx) => (
         <div key={`${it.name}-${idx}`} className="text-xs">
           <span className={"block font-semibold text-koma-foreground font-sans break-words"}>
@@ -180,7 +181,7 @@ const renderCompactItemsList = (
         <button
           type="button"
           onClick={(e) => onToggle(cardId, e)}
-          className={"mt-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:text-emerald-600 dark:text-emerald-300 underline cursor-pointer block transition-all"}
+          className={"min-h-11 mt-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 hover:text-emerald-600 dark:text-emerald-300 underline cursor-pointer block transition-all"}
         >
           {isExpanded ? <span className="inline-flex items-center gap-1"><ChevronUp size={12} aria-hidden="true" /> Recolher itens</span> : `+ ${hiddenCount} mais itens (expandir)`}
         </button>
@@ -448,6 +449,31 @@ export function CaixaOrdersWorkspaceView({
   } as React.CSSProperties;
 
 
+  const renderDigitalReceipt = (order: DeliveryOrderView) => hasPrinting !== false ? (
+    <button
+      type="button"
+      onClick={(e) => { e.stopPropagation(); actions.printConference(order); }}
+      className="orders-card__icon"
+      title="Imprimir pré-conta / conferência"
+      aria-label={`Imprimir conferência do pedido ${humanOrderNumber(order)}`}
+    >
+      <CashierPrintGlyph />
+    </button>
+  ) : (
+    <DigitalReceiptAction
+      compact
+      order={{
+        identificador: getDigitalOrderCustomerLabel(order),
+        itens: order.itens as any,
+        numeroPedido: order.numeroPedido,
+        total: order.total,
+        clientePhone: order.telefone,
+      }}
+      restaurantConfig={restaurantConfig}
+      onToast={onToast}
+    />
+  );
+
   const renderTableProduction = ({ order, tableMovement, smartPosState, presentation }: CashierTableCard) => {
     const isPendingConfirmation = String(order.comandaId || order.id || '').startsWith('temp-');
     const cardId = `prod-${order.id}`;
@@ -457,7 +483,10 @@ export function CaixaOrdersWorkspaceView({
     return (
       <div
         key={`table-prod-${order.id}`}
-        onClick={() => actions.inspectTableOrder(order)}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          actions.inspectTableOrder(order);
+        }}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (event.key === 'Enter' || event.key === ' ') {
@@ -470,7 +499,7 @@ export function CaixaOrdersWorkspaceView({
         tabIndex={0}
         aria-label={`${presentation.title}, ${presentation.subtitle}, ver detalhes`}
         className={clsx(
-          'orders-card orders-card--salon rounded-xl p-2.5 sm:p-3 space-y-2 text-left cursor-pointer',
+          'orders-card orders-card--salon text-left cursor-pointer',
           sla.borderTopClass
         )}
       >
@@ -482,44 +511,19 @@ export function CaixaOrdersWorkspaceView({
           </div>
           <div className="min-w-0">
             <strong className="orders-card__identity-title">{presentation.title}</strong>
-            <span className="orders-card__identity-subtitle">{presentation.supportingLabel}</span>
-            <span className={clsx('orders-card__age', sla.badgeClass)}>{sla.label}</span>
+            <span className="orders-card__identity-subtitle">
+              {order.itens.some(item => item.status === 'preparando') && 'Em preparo · '}
+              {presentation.supportingLabel}
+            </span>
           </div>
           <div className="orders-card__identity-side">
             <span className="orders-card__price">{formatCurrency(totalVal)}</span>
-            {hasPrinting !== false ? (
-              <button
-                type="button"
-                disabled={isPendingConfirmation}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (isPendingConfirmation) return;
-                  actions.printConference(order);
-                }}
-                className="orders-card__icon disabled:opacity-40 disabled:cursor-wait"
-                title={isPendingConfirmation ? 'Aguardando confirmação do pedido' : order.projectionScope === 'launch' ? `Reimprimir ${presentation.title}` : 'Imprimir conferência da mesa'}
-                aria-label={order.projectionScope === 'launch' ? `Reimprimir ${presentation.title}` : `Imprimir conferência de ${presentation.title}`}
-              >
-                <CashierPrintGlyph />
-              </button>
-            ) : (
-              <DigitalReceiptAction
-                compact
-                order={{
-                  mesaId: order.mesaId,
-                  identificador: presentation.title,
-                  itens: order.itens,
-                  valorPago: order.valorPago,
-                  clientePhone: order.clientePhone,
-                }}
-                restaurantConfig={restaurantConfig}
-                onToast={onToast}
-              />
-            )}
+            <span className={clsx('orders-card__age', sla.badgeClass)}>{sla.label}</span>
           </div>
         </div>
-        {(smartPosState || tableMovement.transferredFromMesaIds.length > 0 || tableMovement.mergedMesaIds.length > 0) && (
+        {(Number(order.valorPago) > 0 || smartPosState || tableMovement.transferredFromMesaIds.length > 0 || tableMovement.mergedMesaIds.length > 0) && (
         <div className="orders-card__identity-chips">
+          {Number(order.valorPago) > 0 && <span className="orders-card__paid">Já recebido {formatCurrency(Number(order.valorPago))}</span>}
           {smartPosState && (
             <span className={clsx('orders-card__chip', smartPosState.chipClass)}>{smartPosState.label}</span>
           )}
@@ -536,32 +540,45 @@ export function CaixaOrdersWorkspaceView({
         </div>
         )}
         {renderCompactItemsList(order.itens, cardId, isExpanded, toggleCardExpansion, hasPrinting === false)}
-        {(() => {
-          const canMarkReady = !isPendingConfirmation && !smartPosState?.blocksPayment
-            && order.itens.some((item) => item.status === 'preparando');
-          const primaryLabel = isPendingConfirmation
-            ? 'Aguardando confirmação…'
-            : smartPosState?.blocksPayment
-              ? smartPosState.ctaLabel
-              : 'Receber mesa';
-          return canMarkReady ? (
-            <div className="orders-card__foot-actions">
+        <div className="orders-card__controls">
+          {(() => {
+            const canMarkReady = canMarkTableReady({ order, smartPosState });
+            const primaryLabel = isPendingConfirmation
+              ? 'Aguardando confirmação…'
+              : smartPosState?.blocksPayment
+                ? smartPosState.ctaLabel
+                : 'Receber mesa';
+            return canMarkReady ? (
+              <div className="orders-card__foot-actions">
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  className="orders-card__action flex-1"
+                  title="Marcar lançamento como pronto para servir"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    actions.markTableItemsReady(order);
+                  }}
+                >
+                  Pronto para servir
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  className="orders-card__action orders-card__action--secondary"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    actions.openTablePayment(order, true);
+                  }}
+                >
+                  {primaryLabel}
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
-                disabled={isLoading}
-                className="orders-card__action orders-card__action--secondary"
-                title="Marcar lançamento como pronto para servir"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  actions.markTableItemsReady(order);
-                }}
-              >
-                Pronto
-              </button>
-              <button
-                type="button"
-                disabled={isLoading}
-                className="orders-card__action flex-1"
+                disabled={isPendingConfirmation || isLoading}
+                className="orders-card__action w-full"
                 onClick={(event) => {
                   event.stopPropagation();
                   actions.openTablePayment(order, true);
@@ -569,21 +586,38 @@ export function CaixaOrdersWorkspaceView({
               >
                 {primaryLabel}
               </button>
-            </div>
-          ) : (
+            );
+          })()}
+          {hasPrinting !== false ? (
             <button
               type="button"
-              disabled={isPendingConfirmation || isLoading}
-              className="orders-card__action w-full"
-              onClick={(event) => {
-                event.stopPropagation();
-                actions.openTablePayment(order, true);
+              disabled={isPendingConfirmation}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isPendingConfirmation) return;
+                actions.printConference(order);
               }}
+              className="orders-card__icon disabled:opacity-40 disabled:cursor-wait"
+              title={isPendingConfirmation ? 'Aguardando confirmação do pedido' : order.projectionScope === 'launch' ? `Reimprimir ${presentation.title}` : 'Imprimir conferência da mesa'}
+              aria-label={order.projectionScope === 'launch' ? `Reimprimir ${presentation.title}` : `Imprimir conferência de ${presentation.title}`}
             >
-              {primaryLabel}
+              <CashierPrintGlyph />
             </button>
-          );
-        })()}
+          ) : (
+            <DigitalReceiptAction
+              compact
+              order={{
+                mesaId: order.mesaId,
+                identificador: presentation.title,
+                itens: order.itens,
+                valorPago: order.valorPago,
+                clientePhone: order.clientePhone,
+              }}
+              restaurantConfig={restaurantConfig}
+              onToast={onToast}
+            />
+          )}
+        </div>
       </div>
     );
   };
@@ -610,7 +644,10 @@ export function CaixaOrdersWorkspaceView({
     return (
       <div
         key={order.id}
-        onClick={() => actions.inspectDigitalOrder(order)}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          actions.inspectDigitalOrder(order);
+        }}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (event.key === 'Enter' || event.key === ' ') {
@@ -622,7 +659,7 @@ export function CaixaOrdersWorkspaceView({
         tabIndex={0}
         aria-label={`${order.isQuickSale ? 'Venda rápida' : order.modalidade} pedido ${humanOrderNumber(order)}, ver detalhes`}
         className={clsx(
-          'orders-card orders-card--digital rounded-xl p-2.5 sm:p-3 space-y-2 text-left cursor-pointer',
+          'orders-card orders-card--digital text-left cursor-pointer',
           order.isQuickSale && 'orders-card--quick-sale',
           `orders-card--fulfillment-${order.modalidade}`,
           `orders-card--source-${getDigitalOrderVisualKind(order)}`,
@@ -640,39 +677,15 @@ export function CaixaOrdersWorkspaceView({
             <span className="orders-card__identity-subtitle">
               {order.isQuickSale
                 ? ''
-                : [getDigitalOrderAssociation(order), order.telefone].filter(Boolean).join(' · ')}
+                : [
+                    getDigitalOrderAssociation(order), order.telefone,
+                    !order.partner && !isSmartPosOrigin(order) && getDigitalOrderSourceLabel(order),
+                  ].filter(Boolean).join(' · ')}
             </span>
-            <span className={clsx('orders-card__age', sla.badgeClass)}>{sla.label}</span>
-
           </div>
-          <div className="orders-card__identity-side orders-card__identity-side--digital">
-            <div className="orders-card__money-actions">
-              <span className="orders-card__price">{formatCurrency(order.total)}</span>
-              {hasPrinting !== false ? (
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); actions.printConference(order); }}
-                  className="orders-card__icon"
-                  title="Imprimir pré-conta / conferência"
-                  aria-label={`Imprimir conferência do pedido ${humanOrderNumber(order)}`}
-                >
-                  <CashierPrintGlyph />
-                </button>
-              ) : (
-                <DigitalReceiptAction
-                  compact
-                  order={{
-                    identificador: getDigitalOrderCustomerLabel(order),
-                    itens: order.itens as any,
-                    numeroPedido: order.numeroPedido,
-                    total: order.total,
-                    clientePhone: order.telefone,
-                  }}
-                  restaurantConfig={restaurantConfig}
-                  onToast={onToast}
-                />
-              )}
-            </div>
+          <div className="orders-card__identity-side">
+            <span className="orders-card__price">{formatCurrency(order.total)}</span>
+            <span className={clsx('orders-card__age', sla.badgeClass)}>{sla.label}</span>
           </div>
         </div>
         <div className="orders-card__identity-chips">
@@ -686,34 +699,34 @@ export function CaixaOrdersWorkspaceView({
           {order.isQuickSale && (
             <span className="orders-card__chip">Balcão rápido</span>
           )}
-          {!order.partner && !isSmartPosOrigin(order) && (
-            <span className={"orders-card__chip is-muted"}>{getDigitalOrderSourceLabel(order)}</span>
-          )}
-          <span className="orders-card__chip">{getDigitalOrderPaymentSummary(order)}</span>
+          <span className="orders-card__payment" data-paid={Boolean(order.pago)}>{getDigitalOrderPaymentSummary(order)}</span>
         </div>
         {renderScheduleWindow(order)}
         {isDeliveryOrder && order.endereco && (
           <div className="orders-card__destination">
             <MapPin size={16} aria-hidden="true" />
-            <span>{order.endereco}</span>
+            <span title={order.endereco}>{order.endereco}</span>
           </div>
         )}
         {renderCompactItemsList(order.detailItems?.length ? order.detailItems : order.itens, cardId, isExpanded, toggleCardExpansion, hasPrinting === false)}
-        <button
-          type="button"
-          disabled={acceptance.stale || !capability.isAllowed}
-          title={capability.disabledReason}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (!capability.isAllowed) return;
-            if (capability.action === 'dispatch') actions.dispatchDelivery(String(order.id), selectedCourierId);
-            else actions.advanceDigitalOrder(order);
-          }}
-          className={"orders-card__action w-full py-2 px-3 min-h-11 sm:min-h-9 font-bold text-xs sm:text-sm rounded-xl transition-all cursor-pointer uppercase tracking-wider flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"}
-        >
-          <Check size={13} />
-          <span>{buttonText}</span>
-        </button>
+        <div className="orders-card__controls">
+          <button
+            type="button"
+            disabled={acceptance.stale || !capability.isAllowed}
+            title={capability.disabledReason}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!capability.isAllowed) return;
+              if (capability.action === 'dispatch') actions.dispatchDelivery(String(order.id), selectedCourierId);
+              else actions.advanceDigitalOrder(order);
+            }}
+            className={"orders-card__action w-full py-2 px-3 min-h-11 sm:min-h-9 font-bold text-xs sm:text-sm rounded-xl transition-all cursor-pointer uppercase tracking-wider flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"}
+          >
+            <Check size={13} />
+            <span>{buttonText}</span>
+          </button>
+          {renderDigitalReceipt(order)}
+        </div>
       </div>
     );
   };
@@ -731,7 +744,10 @@ export function CaixaOrdersWorkspaceView({
     return (
       <div
         key={`close-${order.id}`}
-        onClick={() => actions.inspectTableOrder(order)}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          actions.inspectTableOrder(order);
+        }}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (event.key === 'Enter' || event.key === ' ') {
@@ -744,7 +760,7 @@ export function CaixaOrdersWorkspaceView({
         tabIndex={0}
         aria-label={`${presentation.title}, ${badgeText.toLowerCase()}, ver detalhes`}
         className={clsx(
-          'orders-card orders-card--closing rounded-xl p-2.5 sm:p-3 space-y-2 text-left cursor-pointer',
+          'orders-card orders-card--closing text-left cursor-pointer',
           arrivals.has(`table:${order.id}`) && 'orders-card--arrived',
           sla.borderTopClass
         )}
@@ -766,34 +782,10 @@ export function CaixaOrdersWorkspaceView({
                 ? `${readyTableItems} de ${totalTableItems} ${totalTableItems === 1 ? 'item pronto' : 'itens prontos'} · ${presentation.supportingLabel}`
                 : presentation.supportingLabel}
             </span>
-            <span className={clsx('orders-card__age', sla.badgeClass)}>{sla.label}</span>
           </div>
           <div className="orders-card__identity-side">
             <span className="orders-card__price" title={pendingTableItems > 0 && !contaPedida ? 'Valor dos itens prontos' : 'Valor a receber'}>{formatCurrency(totalVal)}</span>
-            {hasPrinting !== false ? (
-              <button
-                type="button"
-                onClick={(e) => { e.stopPropagation(); actions.printConference(order); }}
-                className="orders-card__icon"
-                title={order.projectionScope === 'launch' ? `Reimprimir ${presentation.title}` : 'Imprimir conferência da mesa'}
-                aria-label={`Imprimir conferência da ${presentation.title}`}
-              >
-                <CashierPrintGlyph />
-              </button>
-            ) : (
-              <DigitalReceiptAction
-                compact
-                order={{
-                  mesaId: order.mesaId,
-                  identificador: presentation.title,
-                  itens: order.itens,
-                  valorPago: order.valorPago,
-                  clientePhone: order.clientePhone,
-                }}
-                restaurantConfig={restaurantConfig}
-                onToast={onToast}
-              />
-            )}
+            <span className={clsx('orders-card__age', sla.badgeClass)}>{sla.label}</span>
           </div>
         </div>
         {Number(order.valorPago || 0) > 0 && (
@@ -826,18 +818,44 @@ export function CaixaOrdersWorkspaceView({
           )}
         </div>
         {renderCompactItemsList(order.itens, cardId, isExpanded, toggleCardExpansion, hasPrinting === false)}
-        <button
-          type="button"
-          disabled={isLoading}
-          onClick={(e) => { e.stopPropagation(); actions.openTablePayment(order, true); }}
-          className={"orders-card__action w-full py-2 px-3 min-h-11 sm:min-h-9 font-bold text-xs sm:text-sm rounded-xl transition-all cursor-pointer uppercase tracking-wider flex items-center justify-center gap-1.5"}
-        >
-          {smartPosState?.blocksPayment ? (
-            <><Smartphone size={13} /><span>{smartPosState.ctaLabel}</span></>
+        <div className="orders-card__controls">
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={(e) => { e.stopPropagation(); actions.openTablePayment(order, true); }}
+            className={"orders-card__action w-full py-2 px-3 min-h-11 sm:min-h-9 font-bold text-xs sm:text-sm rounded-xl transition-all cursor-pointer uppercase tracking-wider flex items-center justify-center gap-1.5"}
+          >
+            {smartPosState?.blocksPayment ? (
+              <><Smartphone size={13} /><span>{smartPosState.ctaLabel}</span></>
+            ) : (
+              <><Check size={13} /><span>Receber mesa</span></>
+            )}
+          </button>
+          {hasPrinting !== false ? (
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); actions.printConference(order); }}
+              className="orders-card__icon"
+              title={order.projectionScope === 'launch' ? `Reimprimir ${presentation.title}` : 'Imprimir conferência da mesa'}
+              aria-label={`Imprimir conferência da ${presentation.title}`}
+            >
+              <CashierPrintGlyph />
+            </button>
           ) : (
-            <><Check size={13} /><span>Receber mesa</span></>
+            <DigitalReceiptAction
+              compact
+              order={{
+                mesaId: order.mesaId,
+                identificador: presentation.title,
+                itens: order.itens,
+                valorPago: order.valorPago,
+                clientePhone: order.clientePhone,
+              }}
+              restaurantConfig={restaurantConfig}
+              onToast={onToast}
+            />
           )}
-        </button>
+        </div>
       </div>
     );
   };
@@ -862,7 +880,10 @@ export function CaixaOrdersWorkspaceView({
     return (
       <div
         key={`transito-${order.id}`}
-        onClick={() => actions.inspectDigitalOrder(order)}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          actions.inspectDigitalOrder(order);
+        }}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (event.key === 'Enter' || event.key === ' ') {
@@ -874,7 +895,7 @@ export function CaixaOrdersWorkspaceView({
         tabIndex={0}
         aria-label={`${order.isQuickSale ? 'Venda rápida' : order.modalidade} pedido ${humanOrderNumber(order)}, ver detalhes`}
         className={clsx(
-          'orders-card orders-card--closing rounded-xl p-2.5 sm:p-3 space-y-2 text-left cursor-pointer',
+          'orders-card orders-card--closing text-left cursor-pointer',
           arrivals.has(`digital:${order.id}`) && 'orders-card--arrived',
           order.isQuickSale && 'orders-card--quick-sale',
           `orders-card--fulfillment-${order.modalidade}`,
@@ -893,39 +914,15 @@ export function CaixaOrdersWorkspaceView({
             <span className="orders-card__identity-subtitle">
               {order.isQuickSale
                 ? ''
-                : [getDigitalOrderAssociation(order), order.telefone].filter(Boolean).join(' · ')}
+                : [
+                    getDigitalOrderAssociation(order), order.telefone,
+                    !order.partner && !isSmartPosOrigin(order) && getDigitalOrderSourceLabel(order),
+                  ].filter(Boolean).join(' · ')}
             </span>
-            <span className={clsx('orders-card__age', sla.badgeClass)}>{sla.label}</span>
-
           </div>
-          <div className="orders-card__identity-side orders-card__identity-side--digital">
-            <div className="orders-card__money-actions">
-              <span className="orders-card__price">{formatCurrency(order.total)}</span>
-              {hasPrinting !== false ? (
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); actions.printConference(order); }}
-                  className="orders-card__icon"
-                  title="Imprimir pré-conta / conferência"
-                  aria-label={`Imprimir conferência do pedido ${humanOrderNumber(order)}`}
-                >
-                  <CashierPrintGlyph />
-                </button>
-              ) : (
-                <DigitalReceiptAction
-                  compact
-                  order={{
-                    identificador: getDigitalOrderCustomerLabel(order),
-                    itens: order.itens as any,
-                    numeroPedido: order.numeroPedido,
-                    total: order.total,
-                    clientePhone: order.telefone,
-                  }}
-                  restaurantConfig={restaurantConfig}
-                  onToast={onToast}
-                />
-              )}
-            </div>
+          <div className="orders-card__identity-side">
+            <span className="orders-card__price">{formatCurrency(order.total)}</span>
+            <span className={clsx('orders-card__age', sla.badgeClass)}>{sla.label}</span>
           </div>
         </div>
         {Number(order.amountPaid || 0) > 0 && Number(order.amountDue || 0) > 0 && (
@@ -942,16 +939,13 @@ export function CaixaOrdersWorkspaceView({
           {order.isQuickSale && (
             <span className="orders-card__chip">Balcão rápido</span>
           )}
-          {!order.partner && !isSmartPosOrigin(order) && (
-            <span className={"orders-card__chip is-muted"}>{getDigitalOrderSourceLabel(order)}</span>
-          )}
-          <span className="orders-card__chip">{getDigitalOrderPaymentSummary(order)}</span>
+          <span className="orders-card__payment" data-paid={Boolean(order.pago)}>{getDigitalOrderPaymentSummary(order)}</span>
         </div>
         {renderScheduleWindow(order)}
         {isDeliveryOrder && order.endereco && (
           <div className="orders-card__destination">
             <MapPin size={16} aria-hidden="true" />
-            <span>{order.endereco}</span>
+            <span title={order.endereco}>{order.endereco}</span>
           </div>
         )}
         {renderCompactItemsList(order.detailItems?.length ? order.detailItems : order.itens, cardId, isExpanded, toggleCardExpansion, hasPrinting === false)}
@@ -959,20 +953,23 @@ export function CaixaOrdersWorkspaceView({
         {isDeliveryOrder && !isReadyDelivery && order.motoboyId && (
           <span className="text-xs text-koma-subtle">Entregador: {courierName(order.motoboyId) || `#${order.motoboyId}`}</span>
         )}
-        <button
-          type="button"
-          disabled={acceptance.stale || !capability.isAllowed}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (!capability.isAllowed) return;
-            if (capability.action === 'dispatch') actions.dispatchDelivery(String(order.id), selectedCourierId);
-            else if (capability.action === 'finalize') actions.finalizeDigitalOrder(order);
-          }}
-          className={"orders-card__action w-full py-2 px-3 min-h-11 sm:min-h-9 font-bold text-xs sm:text-sm rounded-xl transition-all cursor-pointer uppercase tracking-wider flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"}
-        >
-          <Check size={13} />
-          <span>{capability.label}</span>
-        </button>
+        <div className="orders-card__controls">
+          <button
+            type="button"
+            disabled={acceptance.stale || !capability.isAllowed}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!capability.isAllowed) return;
+              if (capability.action === 'dispatch') actions.dispatchDelivery(String(order.id), selectedCourierId);
+              else if (capability.action === 'finalize') actions.finalizeDigitalOrder(order);
+            }}
+            className={"orders-card__action w-full py-2 px-3 min-h-11 sm:min-h-9 font-bold text-xs sm:text-sm rounded-xl transition-all cursor-pointer uppercase tracking-wider flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"}
+          >
+            <Check size={13} />
+            <span>{capability.label}</span>
+          </button>
+          {renderDigitalReceipt(order)}
+        </div>
       </div>
     );
   };

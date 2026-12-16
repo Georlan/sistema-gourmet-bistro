@@ -10,12 +10,14 @@ for (const theme of ['dark','light']) for (const size of ['padrao','gigante']) {
       localStorage.setItem('@koma:theme',theme);
       localStorage.setItem('koma_font_size',size);
     },{theme,size});
+    // Equal timestamps keep fixture order stable when checking the gap between adjacent cards.
+    const createdAt = new Date(Date.now() - 12 * 60000).toISOString();
     const orders=Array.from({length:8},(_,index)=>({
       id:`scan-check-${index}`,restaurante_id:99001,numero_pedido:101+index,
       tipo:index%2?'Delivery':'Retirada',identificador:`Cliente ${index} com nome comprido`,
       fechada:false,garcom_id:'caixa-e2e',valor_pago:0,delivery_status:'producao',
       delivery_telefone:'85999999999',delivery_forma_pagamento:'dinheiro',
-      criado_em:new Date(Date.now()-12*60000).toISOString(),
+      criado_em:createdAt,
       lancamentos:[{id:`scan-launch-${index}`,origem:index%2?'caixa':'cardapio',status:'producao'}],
       itens:[{id:`scan-item-${index}`,produto_id:'101',produto:{id:'101',nome:'Item do pedido',preco:29.9},preco_unit:29.9,status:'preparando',lancamento_id:`scan-launch-${index}`}],
     }));

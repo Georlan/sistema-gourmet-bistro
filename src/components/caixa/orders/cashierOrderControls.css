@@ -11,7 +11,7 @@
 [data-koma-theme="light"] .orders-workspace .orders-payment-note { color: #173d50; }
 .orders-workspace .orders-card__state:is([data-state="producao"],[data-state="aceito"],[data-state="bill"])::before { background: #a7cfe8; }
 [data-koma-theme="light"] .orders-workspace .orders-card__state:is([data-state="producao"],[data-state="aceito"],[data-state="bill"])::before { background: #31576c; }
-.orders-workspace .orders-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .65rem; border-radius: 1rem; backdrop-filter: none; box-shadow: inset 0 1px 0 #ffffff15, 0 3px 0 #082d204d !important; }
+.orders-workspace .orders-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .65rem; border-radius: 1rem; backdrop-filter: none; box-shadow: none !important; border: 0; background: transparent; }
 .orders-workspace .orders-search { flex: 1 1 18rem; width: auto; min-width: 0; }
 .orders-workspace .orders-search__input { min-height: 48px; padding: .7rem 2.8rem .7rem 2.5rem; background: var(--koma-surface-input); border: 1px solid var(--koma-border-strong); border-radius: .75rem; font-family: var(--koma-font-body); font-size: .85rem; font-weight: 450; box-shadow: inset 0 2px 3px #051b1618; }
 .orders-workspace .orders-search__input::-webkit-search-cancel-button { display: none; }
@@ -150,7 +150,7 @@
 @media (min-width: 769px) {
   .orders-workspace .orders-column.is-desktop-filtered { display: none; }
   .orders-workspace .orders-column__header { min-height: 3rem; padding-block: .4rem; }
-  .orders-workspace .orders-toolbar { padding: .375rem .5rem; gap: .5rem; }
+  .orders-workspace .orders-toolbar { padding: .125rem 0; gap: .5rem; }
   .orders-workspace .orders-search { flex: 1 1 8rem; container: order-search / inline-size; }
   @container order-search (width < 23em) {
     .orders-search__input::placeholder { color: transparent; }
@@ -345,11 +345,13 @@
     margin-bottom: 4px;
   }
   .cashier-shell--mobile-orders .orders-toolbar .orders-mobile-stages {
+    display: flex;
     width: 100%;
     min-width: 0;
     gap: 4px;
   }
   .cashier-shell--mobile-orders .orders-toolbar .orders-mobile-stages .orders-filter-button {
+    flex: 1 1 0;
     min-width: 0;
     min-height: 38px;
     height: 38px;
@@ -357,6 +359,14 @@
     flex-direction: column;
     gap: 0;
     font-size: .75rem;
+  }
+  /* The selected tab doubles as the mobile lane heading. */
+  .cashier-shell--mobile-orders .orders-toolbar .orders-mobile-stages [aria-selected="true"] {
+    flex-grow: 1.65;
+  }
+  @container queue-tab (width >= 3.9rem) {
+    .orders-workspace [aria-selected="true"] .orders-mobile-filter-label { display: inline; font-size: .75rem; }
+    .orders-workspace [aria-selected="true"] .orders-mobile-filter-icon { display: none; }
   }
   .cashier-shell--mobile-orders .orders-workspace .orders-search {
     grid-column: auto;
