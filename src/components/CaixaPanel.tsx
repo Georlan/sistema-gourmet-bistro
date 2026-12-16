@@ -737,7 +737,12 @@ export function CaixaPanel({
   // Never execute a transition from the copy captured when the dialog opened.
   const detailAction = (() => {
     const selected = selectedKanbanOrder;
-    if (!selected || !ordersVisible || cashShiftUiState !== 'open') return;
+    if (!selected || activeTab !== 'operacao' || !hasDeliverySnapshot) return;
+    const deliveries = activeSubTab === 'entregas' || activeSubTab === 'entregadores';
+    if (!ordersVisible && !deliveries && activeSubTab !== 'retiradas') return;
+    // Deliveries already supports dispatch independently of the cashier shift.
+    const dispatchOnly = cashShiftUiState !== 'open';
+    if (dispatchOnly && !deliveries) return;
     const returnToQueue = { action: 'refresh', label: 'Voltar à fila', run: () => setSelectedKanbanOrder(null) };
     if (selected.projectionScope === 'launch') {
       const card = cashierOrderColumns.tableProduction.find(({ order }) =>
@@ -766,7 +771,7 @@ export function CaixaPanel({
       selectedCourierId: courierId, couriersLoaded: motoboysLoadState === 'loaded', nowTimestamp,
     });
     const { action, label, disabledReason } = capability;
-    if (action === 'none' || action === 'accept') return;
+    if (action === 'none' || action === 'accept' || (dispatchOnly && action !== 'dispatch')) return;
     return {
       action, label, disabledReason, disabled: !capability.isAllowed || isLoading,
       requiresCourier: action !== 'dispatch' || order.deliveredBy !== 'marketplace',

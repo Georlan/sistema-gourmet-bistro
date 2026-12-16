@@ -1187,3 +1187,20 @@ test('cancelar retirada pronta usa lifecycle canônico e remove o pedido sem cob
     method: 'PUT', reason: 'Cliente desistiu da retirada',
   }]);
 });
+
+test('Entregas mantém o despacho no detalhe e exige seleção de entregador', async ({ page }) => {
+  await seedCashierSession(page, 'entregas');
+  const state = await mockFulfillmentBackend(page, { deliveryStatus: 'pronto' });
+  await page.goto('/?view=caixa');
+  const deliveries = page.locator('#cashier-deliveries-workspace');
+  await deliveries.getByRole('button', { name: 'Ver pedido', exact: true }).click();
+  const dialog = page.locator('.orders-detail-modal');
+  const dispatch = dialog.getByRole('button', { name: 'Despachar pedido', exact: true });
+  await expect(dispatch).toBeDisabled();
+  await dialog.getByRole('combobox', { name: /Entregador do pedido/ }).selectOption('7');
+  await expect(dispatch).toBeEnabled();
+  await dispatch.click();
+  await expect.poll(state.getDispatchCalls).toBe(1);
+  await expect(dialog).toHaveCount(0);
+  await expect(deliveries).toContainText('Em rota');
+});
