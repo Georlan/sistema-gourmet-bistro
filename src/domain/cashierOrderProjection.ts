@@ -488,7 +488,9 @@ export function getDigitalOrderActionCapability(
   }
 
   if (status === 'transito' || status === 'saiu_para_entrega') {
-    const finalizeLabel = order.pago ? 'Finalizar pedido' : isDelivery ? 'Fechar e pagar' : 'Receber e finalizar';
+    const finalizeLabel = isDelivery
+      ? (order.pago ? 'Marcar entregue' : 'Receber e marcar entregue')
+      : (order.pago ? 'Finalizar pedido' : 'Receber e finalizar');
     return {
       action: 'finalize',
       targetStatus: 'finalizado',

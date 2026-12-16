@@ -290,7 +290,7 @@ export function CashierCouriers({
       {!transit && !delivered && <button type="button" disabled={pending} onClick={() => onRequestFulfillmentConversion(order)}>Alterar para retirada</button>}
       {transit && !isMarketplaceDelivery && <button type="button" disabled={pending} onClick={() => onRequestCourierReassignment(order)}>Trocar entregador</button>}
       {acceptance && <button type="button" disabled={pending} onClick={() => void runOrderAction(order.id, () => handleRejectPendingDeliveryOrder(order))}>Recusar</button>}
-      {transit || delivered ? <button type="button" className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => handleFinalizarPedido(order.id))}>{delivered ? 'Receber saldo' : order.pago ? 'Marcar entregue' : 'Receber e marcar entregue'}</button>
+      {transit || delivered ? <button type="button" className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => handleFinalizarPedido(order.id))}>{capability.label}</button>
        : ready ? (
          isMarketplaceDelivery ? (
            <button type="button" className="primary" disabled={pending} onClick={() => void runOrderAction(order.id, () => handleDespacharKanban(order.id, ''))}>
@@ -302,7 +302,7 @@ export function CashierCouriers({
        )
        : (
          <button type="button" className="primary" disabled={pending || waitingPrepWindow} title={waitingPrepWindow ? capability.disabledReason : undefined} onClick={() => void runOrderAction(order.id, () => acceptance ? handleAcceptPendingDeliveryOrder(order) : handleAdvanceDigitalOrder(order))}>
-           {waitingPrepWindow ? (capability.disabledReason || 'Aguarde o horário de preparo') : acceptance ? 'Aceitar pedido' : 'Marcar como pronto'}
+           {waitingPrepWindow ? (capability.disabledReason || 'Aguarde o horário de preparo') : capability.label}
          </button>
        )}
     </FulfillmentTicket>;
