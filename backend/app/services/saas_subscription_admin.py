@@ -834,6 +834,7 @@ def preview_or_apply_subscription_config(
         rest.billing_mode = "subscription"
     if target_status == "suspended":
         rest.saas_status = "suspended"
+        db.info.setdefault("revoked_websocket_sessions", set()).add((restaurant_id, None))
     elif target_status != "canceled" and str(rest.saas_status or "").lower() != "active":
         rest.saas_status = "active"
 
@@ -1284,6 +1285,7 @@ def transition_subscription_lifecycle(
     if clean_action == "suspend":
         rest.saas_status = "suspended"
         sub.status = "suspended"
+        db.info.setdefault("revoked_websocket_sessions", set()).add((restaurant_id, None))
     elif clean_action == "reactivate":
         rest.saas_status = "active"
         if sub.trial_started_at is None:

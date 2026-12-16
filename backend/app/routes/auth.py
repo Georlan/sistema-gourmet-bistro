@@ -13,6 +13,7 @@ from ..models import ActivityLog, Restaurante, Usuario, Motoboy, MotoboyTokenAti
 from ..schemas import LoginRequest, LoginResponse, UsuarioAccessUpdate, UsuarioResponse, AtivarContaRequest
 from ..security import (
     create_access_token,
+    get_current_user,
     get_password_hash,
     get_user_token_version,
     qa_staff_access_remaining,
@@ -21,6 +22,7 @@ from ..security import (
     verify_password,
 )
 from ..services.client_ip import resolve_client_ip
+from ..services.courier_realtime import queue_courier_revocation
 from ..services.staff_login_rate_limit import (
     clear_staff_login_failures,
     record_staff_login_failure,
@@ -340,6 +342,49 @@ def login(
     }
 
 
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Revoga sessões e desconecta WebSockets ativos do usuário autenticado."""
+    if getattr(current_user, "is_support_mode", False):
+        from ..support_models import SupportSession
+        session_id = str(getattr(current_user, "support_session_id", ""))
+        operator = str(getattr(current_user, "support_operator", ""))
+        rec = db.query(SupportSession).filter(
+            SupportSession.id == session_id,
+            SupportSession.restaurante_id == current_user.restaurante_id,
+            SupportSession.status == "active",
+        ).first()
+        if rec:
+            rec.status = "ended"
+            rec.ended_at = datetime.datetime.now(datetime.timezone.utc)
+        db.info.setdefault("revoked_websocket_sessions", set()).add(
+            (int(current_user.restaurante_id), f"support:{operator}")
+        )
+        db.commit()
+        return
+
+    revoke_user_sessions(
+        db,
+        user_id=current_user.id,
+        restaurante_id=current_user.restaurante_id,
+    )
+    motoboy = db.query(Motoboy).filter(
+        Motoboy.restaurante_id == current_user.restaurante_id,
+        Motoboy.usuario_id == current_user.id,
+    ).first()
+    if motoboy:
+        db.query(MotoboyTokenAtivo).filter(
+            MotoboyTokenAtivo.motoboy_id == motoboy.id,
+            MotoboyTokenAtivo.restaurante_id == current_user.restaurante_id,
+            MotoboyTokenAtivo.revogado == False,
+        ).update({MotoboyTokenAtivo.revogado: True})
+        queue_courier_revocation(db, current_user.restaurante_id, motoboy.id)
+    db.commit()
+
+
 @router.post("/ativar", response_model=LoginResponse)
 def ativar_conta(
     payload: AtivarContaRequest,
@@ -464,6 +509,7 @@ def ativar_conta(
         "garcom": user_data,
         "usuario": user_data
     }
+
 
 @router.get("/usuarios", response_model=List[UsuarioResponse])
 def get_usuarios(
@@ -594,6 +640,7 @@ def update_usuario_access(
                     MotoboyTokenAtivo.restaurante_id == current_user.restaurante_id,
                     MotoboyTokenAtivo.revogado == False,
                 ).update({MotoboyTokenAtivo.revogado: True})
+                queue_courier_revocation(db, current_user.restaurante_id, motoboy.id)
         else:
             tel_clean = re.sub(r"\D", "", usuario.telefone or "")
             motoboy_tel = db.query(Motoboy).filter(
@@ -625,6 +672,7 @@ def update_usuario_access(
                 MotoboyTokenAtivo.restaurante_id == current_user.restaurante_id,
                 MotoboyTokenAtivo.revogado == False,
             ).update({MotoboyTokenAtivo.revogado: True})
+            queue_courier_revocation(db, current_user.restaurante_id, motoboy.id)
 
     db.add(ActivityLog(
         restaurante_id=current_user.restaurante_id,
@@ -715,6 +763,7 @@ def delete_usuario(
                 MotoboyTokenAtivo.restaurante_id == current_user.restaurante_id,
                 MotoboyTokenAtivo.revogado == False,
             ).update({MotoboyTokenAtivo.revogado: True})
+            queue_courier_revocation(db, current_user.restaurante_id, motoboy.id)
 
         if remover_cadastro:
             usuario.removed_at = datetime.datetime.now(datetime.timezone.utc)
