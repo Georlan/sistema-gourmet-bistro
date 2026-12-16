@@ -1,5 +1,7 @@
 # KÔMA — Operação Scale Up Tracker
 
+**04/12/2026 | B5 (Decisão estratégica — Cancelada):** a iniciativa de diferenciação de preços para cobertura de tarifas do Pix integrado foi **cancelada definitivamente por decisão do fundador** (não é pendência técnica). O Draft PR `#1657` foi encerrado sem merge, a branch `feat/b5-pix-fee-pricing` foi removida e a migration `20261204b5pixfee` nunca foi integrada à `main` nem aplicada ao banco (verificado `alembic_version = 20261202asaas1`). O KÔMA mantém 0% de comissão, sem acréscimos automáticos no checkout.
+
 **01/12/2026 | B1/B13:** registrada a [regressão de links contextuais](support-deep-link-incident-2026-12-01.md), reproduzida em bancada. Correção de retorno ao login separada do incidente PagBank (B5). Não contar merge, deploy ou homologação física sem evidência própria.
 
 ## Billing V5 e B14 — primeira cobrança

@@ -254,6 +254,12 @@ O caminho de reautenticação dos links não altera credenciais, gateway nem cal
 - **Validação e reversão.** Passaram 38 testes focais e 222 complementares. A simulação cobriu cobrança aprovada sem webhook, assinatura inválida, entrega tardia e replay. No aceite repetido, persistiram uma quitação, um lançamento e uma primeira via. A recuperação real registrada acima ocorreu na versão já publicada durante o incidente. Após publicação autorizada do PR, conferir o SHA servido, repetir o smoke e observar o próximo Pix real em leitura. Confirmar o destino do alerta antes de dar o monitoramento externo por ativo. Reversão por PR, preservando pedidos, filas e quitações. A operação do restaurante protegido foi consultada somente em leitura.
 - **Atualização 15/12/2026 (sem alteração de nota):** PR [#1858](https://github.com/Georlan/sistema-gourmet-bistro/pull/1858) (`c547fcbf1`, `b8-b9-gestao-crm`, `integrado`) reforçou em UI a separação entre Conciliação Financeira por período (`RelatorioFinanceiroTab` / `FinanceiroGestaoTab`), Fechamento de turno do Caixa e DRE Gerencial, sem alterar gateways, SmartPOS físico, cartão ou conciliação de adquirentes (pendências externas preservadas).
 
+#### Decisão estratégica B5 em 04/12/2026 — Cobertura de tarifas do Pix integrado (Cancelada)
+
+- **Status:** **Cancelada definitivamente por decisão estratégica do fundador** (não classificada como pendência técnica).
+- **Escopo descartado:** diferenciação de preços / acréscimo automático no checkout para repasse ou cobertura da tarifa do provedor no Pix integrado (Draft PR `#1657`, branch `feat/b5-pix-fee-pricing` e migration `20261204b5pixfee` encerrados/removidos sem merge na `main` e sem aplicação em banco).
+- **Diretriz comercial preservada:** o KÔMA mantém **0% de comissão** sobre pedidos online, não oferece acréscimos automáticos para compensar tarifas de pagamento no checkout e prioriza experiência simples e sem surpresas ao consumidor; o restaurante segue livre para definir normalmente os preços de seu cardápio considerando seus custos operacionais. PagBank Connect, Mercado Pago, Pix com chave própria, conciliação automática, segurança de webhooks, estornos e fechamento de caixa permanecem integralmente preservados.
+
 ---
 
 ### B6 — SaaS, planos e onboarding técnico
