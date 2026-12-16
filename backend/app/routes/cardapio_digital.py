@@ -308,15 +308,27 @@ def public_tenant_scope(
     slug: Optional[str],
     db: Session,
     current_user: Optional[Usuario] = None,
+    *,
+    fast_numeric_id: bool = False,
 ):
     """Mantém ORM e RLS vinculados ao mesmo tenant e restaura a sessão ao sair."""
-    rest_id = resolve_restaurant_id(
-        restaurante_id,
-        slug,
-        db,
-        current_user,
-        bind_session=False,
-    )
+    raw_id = str(restaurante_id).strip() if restaurante_id is not None else ""
+    raw_slug = str(slug).strip() if slug is not None else ""
+    if (
+        fast_numeric_id
+        and not raw_slug
+        and raw_id.isdigit()
+        and 1 <= int(raw_id) <= 2_147_483_647
+    ):
+        rest_id = int(raw_id)
+    else:
+        rest_id = resolve_restaurant_id(
+            restaurante_id,
+            slug,
+            db,
+            current_user,
+            bind_session=False,
+        )
     with tenant_session_scope(db, rest_id):
         yield rest_id
 
@@ -497,7 +509,9 @@ def obter_config_cardapio_digital(
         or request.query_params.get("qa_token")
         or ""
     ).strip() or None
-    with public_tenant_scope(restaurante_id, slug, db, current_user) as rest_id:
+    with public_tenant_scope(
+        restaurante_id, slug, db, current_user, fast_numeric_id=True
+    ) as rest_id:
         restaurante = db.query(Restaurante).filter(Restaurante.id == rest_id).first()
         if not restaurante:
             raise HTTPException(status_code=404, detail="Restaurante não encontrado.")
@@ -600,7 +614,9 @@ def obter_cardapio_publico(
     current_user: Optional[Usuario] = Depends(get_current_garcom_optional),
 ):
     """Snapshot público único: restaurante, categorias, produtos e complementos efetivos."""
-    with public_tenant_scope(restaurante_id, slug, db, current_user) as rest_id:
+    with public_tenant_scope(
+        restaurante_id, slug, db, current_user, fast_numeric_id=True
+    ) as rest_id:
         restaurante = db.query(Restaurante).filter(Restaurante.id == rest_id).first()
         if not restaurante:
             raise HTTPException(status_code=404, detail="Restaurante não encontrado.")

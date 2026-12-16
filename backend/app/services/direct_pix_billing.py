@@ -193,6 +193,7 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
             SaaSSubscription.trial_ends_at,
             asaas_refund_sales_restriction_filter(restaurant_id, now).label("refund_restricted"),
         )
+        .select_from(Restaurante)
         .outerjoin(SaaSSubscription, SaaSSubscription.restaurante_id == Restaurante.id)
         .filter(Restaurante.id == restaurant_id)
         .one_or_none()

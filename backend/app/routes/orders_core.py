@@ -6,6 +6,7 @@ import re
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Request, Body
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy import and_, exists, func, or_
 from typing import List, Literal, Optional
 from time import perf_counter
@@ -135,7 +136,7 @@ def get_comandas_detalhes(
     query = db.query(Comanda).options(
         selectinload(Comanda.itens).joinedload(Item.produto),
         joinedload(Comanda.criada_por),
-        selectinload(Comanda.lancamentos).selectinload(Lancamento.itens).joinedload(Item.produto),
+        selectinload(Comanda.lancamentos),
     ).filter(
         Comanda.restaurante_id == require_tenant_id(),
         _operational_online_payment_filter(),
@@ -145,6 +146,13 @@ def get_comandas_detalhes(
     if fechada is not None:
         query = query.filter(Comanda.fechada == fechada)
     checks = query.order_by(Comanda.criado_em.asc(), Comanda.id.asc()).all()
+    for check in checks:
+        items_by_launch: dict[str, list[Item]] = {}
+        for item in check.itens:
+            if item.lancamento_id:
+                items_by_launch.setdefault(item.lancamento_id, []).append(item)
+        for launch in check.lancamentos:
+            set_committed_value(launch, "itens", items_by_launch.get(launch.id, []))
     return project_check_details(db, checks, require_tenant_id())
 
 @router.get("/{comanda_id}", response_model=ComandaDetail)
