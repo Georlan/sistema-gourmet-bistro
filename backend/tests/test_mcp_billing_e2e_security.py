@@ -709,6 +709,7 @@ def test_mcp_billing_403_boundaries_and_tenant_user_isolation():
         ("POST", f"/api/super-admin/billing/restaurants/{TENANT_A}/subscription/preview", {"billingDueDay": 15, "reason": "Teste bloqueio 403"}),
         ("PUT", f"/api/super-admin/billing/restaurants/{TENANT_A}/subscription", {"billingDueDay": 15, "reason": "Teste bloqueio 403"}),
         ("POST", f"/api/super-admin/billing/restaurants/{TENANT_A}/subscription/emit-invoice", {"reason": "Teste bloqueio 403"}),
+        ("POST", f"/api/super-admin/billing/restaurants/{TENANT_A}/invoices/synthetic/prepare-asaas", {"reason": "Teste bloqueio 403", "external_unpaid_verified": True}),
         ("POST", f"/api/super-admin/billing/restaurants/{TENANT_A}/subscription/sync-asaas", {"reason": "Teste bloqueio 403"}),
         ("POST", f"/api/super-admin/billing/restaurants/{TENANT_A}/subscription/pull-asaas", {"reason": "Teste bloqueio 403"}),
         ("PUT", f"/api/super-admin/billing/restaurants/{TENANT_A}/payer", {"payer_name": "Teste", "reason": "Teste bloqueio 403"}),

@@ -287,11 +287,21 @@ def test_self_accept_emits_overdue_charge_immediately_without_blocking(monkeypat
         token_version=1,
     )
 
+    auth = {"Authorization": f"Bearer {admin_token}"}
+    before = client.get("/api/subscription", headers=auth)
+    assert before.status_code == 200, before.text
+    assert before.json()["contractAccepted"] is False
+
     res = client.post(
         "/api/contracts/self-accept",
         headers={"Authorization": f"Bearer {admin_token}"},
         json=_accept_payload(TENANT_SELF_OVERDUE),
     )
+    fresh = client.get("/api/subscription", headers=auth)
+    assert fresh.status_code == 200, fresh.text
+    assert fresh.json()["contractAccepted"] is True
+    assert fresh.json()["pendingContractOffer"] is None
+
     assert res.status_code == 201, res.text
     body = res.json()
     assert body["autoCharge"]["action"] == "emitted"
@@ -479,3 +489,67 @@ def test_self_accept_succeeds_and_logs_audit_when_post_accept_charge_fails(monke
             .first()
         )
         assert audit is not None
+
+
+
+@pytest.mark.parametrize("scenario", ["replaceable", "qr", "external_payment", "missing_review"])
+def test_prepare_legacy_manual_invoice_for_post_accept_asaas(monkeypatch, scenario):
+    from fastapi import HTTPException
+    from app.services import saas_subscription_admin
+
+    created_calls: list[dict] = []
+    _patch_asaas_ok(monkeypatch, created_calls)
+    tenant_id = TENANT_SELF_OVERDUE
+    due_at = dt.datetime(2026, 11, 30, 3, tzinfo=dt.timezone.utc)
+    admin_id = _seed_tenant(
+        tenant_id=tenant_id, trial_started_at=due_at-dt.timedelta(days=7),
+        trial_ends_at=due_at, due_at=due_at, delinquency_block_enabled=True,
+    )
+    invoice_id = str(uuid.uuid4())
+    reference = f"manual-{invoice_id}"
+    with SessionLocal() as db, tenant_session_scope(db, tenant_id):
+        db.add(DirectPixFeeInvoice(
+            id=invoice_id, restaurante_id=tenant_id, period="2026-11",
+            subscription_due_at=due_at, due_at=due_at, status="open", provider="manual_pix",
+            provider_payment_id=reference, fees=Decimal("0"), subscription_amount=Decimal("79.90"),
+            payment_payload={
+                "provider": "manual_pix", "status": "pending", "paymentId": reference,
+                "invoiceId": invoice_id, "qrCode": "real-pix" if scenario == "qr" else None,
+                "qrCodeBase64": "", "ticketUrl": None,
+                **({"externalPaymentReference": "observed-transaction"} if scenario == "external_payment" else {}),
+            },
+        ))
+        db.commit()
+        kwargs = dict(
+            actor="synthetic:operator", reason="Conferido sem pagamento no extrato de teste",
+            external_unpaid_verified=scenario != "missing_review",
+        )
+        if scenario != "replaceable":
+            with pytest.raises(HTTPException) as exc:
+                saas_subscription_admin.prepare_manual_invoice_for_asaas(db, tenant_id, invoice_id, **kwargs)
+            assert exc.value.status_code in {409, 422}
+            assert db.get(DirectPixFeeInvoice, invoice_id).provider_payment_id == reference
+            assert not created_calls
+            return
+        result = saas_subscription_admin.prepare_manual_invoice_for_asaas(db, tenant_id, invoice_id, **kwargs)
+        assert result["prepared"]
+        assert saas_subscription_admin.prepare_manual_invoice_for_asaas(db, tenant_id, invoice_id, **kwargs)["alreadyPrepared"]
+        assert not created_calls
+        assert db.query(SaaSSubscription).filter_by(restaurante_id=tenant_id).one().provider == "manual_pix"
+        assert db.query(SuperAdminAuditLog).filter_by(restaurante_id=tenant_id, action="SUPERADMIN_PREPARE_MANUAL_ASAAS").count() == 1
+
+    token = create_access_token(subject=str(admin_id), restaurante_id=tenant_id, role="admin", token_version=1)
+    res = TestClient(app).post(
+        "/api/contracts/self-accept", headers={"Authorization": f"Bearer {token}"},
+        json=_accept_payload(tenant_id),
+    )
+    assert res.status_code == 201, res.text
+    assert res.json()["autoCharge"]["action"] == "emitted"
+    assert len(created_calls) == 1
+    with SessionLocal() as db, tenant_session_scope(db, tenant_id):
+        invoice = db.query(DirectPixFeeInvoice).filter_by(restaurante_id=tenant_id).one()
+        assert invoice.id == invoice_id
+        assert invoice.provider == "asaas"
+        assert invoice.previous_payment_ids == [reference]
+        assert invoice.subscription_amount == Decimal("79.90")
+        assert invoice.status == "open"

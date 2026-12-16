@@ -34,21 +34,10 @@ def administrator(user=Depends(get_current_user)):
 
 
 def _build_pending_contract_offer(db, user, sub: SaaSSubscription | None):
-    from ..contract_models import RestaurantContractAcceptance
-    from ..models import Restaurante
     from ..saas_billing_models import SaaSCommercialGrant
     from ..subscription import subscription_annual_total, subscription_monthly_price
 
     tenant_id = int(user.restaurante_id)
-    has_contract = (
-        db.query(RestaurantContractAcceptance.id)
-        .filter(RestaurantContractAcceptance.restaurante_id == tenant_id)
-        .first()
-        is not None
-    )
-    if has_contract:
-        return None
-
     rest = db.query(Restaurante).filter(Restaurante.id == tenant_id).one_or_none()
     if rest is None:
         return None
@@ -143,9 +132,17 @@ def _build_pending_contract_offer(db, user, sub: SaaSSubscription | None):
 @router.get('')
 def current_subscription(user=Depends(administrator), db=Depends(get_db)):
     sub = db.query(SaaSSubscription).filter(SaaSSubscription.restaurante_id == user.restaurante_id).one_or_none()
-    pending_offer = _build_pending_contract_offer(db, user, sub)
+    from ..contract_models import RestaurantContractAcceptance
+
+    contract_accepted = (
+        db.query(RestaurantContractAcceptance.id)
+        .filter(RestaurantContractAcceptance.restaurante_id == user.restaurante_id)
+        .first()
+        is not None
+    )
+    pending_offer = None if contract_accepted else _build_pending_contract_offer(db, user, sub)
     if sub is None:
-        return {'subscription': None, 'pendingContractOffer': pending_offer}
+        return {'subscription': None, 'pendingContractOffer': pending_offer, 'contractAccepted': contract_accepted}
     normalized_status = str(sub.status or '').strip().lower()
     trial_starts_after_setup = (
         sub.trial_started_at is None
@@ -180,6 +177,7 @@ def current_subscription(user=Depends(administrator), db=Depends(get_db)):
     next_due_at = sub.current_period_end or sub.trial_ends_at
     return {
         'pendingContractOffer': pending_offer,
+        'contractAccepted': contract_accepted,
         'subscription': {
             'status': 'onboarding' if trial_starts_after_setup else sub.status,
             'provider': sub.provider,
