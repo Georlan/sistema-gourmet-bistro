@@ -892,29 +892,32 @@ def _is_base_provisional_preparation(db: Session, restaurante_id: int) -> bool:
                 db_info.setdefault("_koma_base_provisional_by_rid", {})[rid] = value
             return value
 
-        _, after_data = _load_provisioning_audit_snapshot(db, rid)
-        if not isinstance(after_data, dict) or after_data.get("trial_status") != "pending_setup":
+        sub_cache = db_info.get("_koma_sub_exists_by_rid") if isinstance(db_info, dict) else None
+        if isinstance(sub_cache, dict) and sub_cache.get(rid):
             base_provisional = _cache_base(False)
         else:
-            sub_cache = db_info.get("_koma_sub_exists_by_rid") if isinstance(db_info, dict) else None
-            if isinstance(sub_cache, dict) and rid in sub_cache:
-                sub_exists = True if sub_cache[rid] else None
-            else:
-                sub_exists = (
-                    db.query(SaaSSubscription.id)
-                    .filter(SaaSSubscription.restaurante_id == rid)
-                    .first()
-                )
-            if sub_exists is not None:
+            _, after_data = _load_provisioning_audit_snapshot(db, rid)
+            if not isinstance(after_data, dict) or after_data.get("trial_status") != "pending_setup":
                 base_provisional = _cache_base(False)
             else:
-                from ..contract_models import RestaurantContractAcceptance
-                contract_exists = (
-                    db.query(RestaurantContractAcceptance.id)
-                    .filter(RestaurantContractAcceptance.restaurante_id == rid)
-                    .first()
-                )
-                base_provisional = _cache_base(contract_exists is None)
+                if isinstance(sub_cache, dict) and rid in sub_cache:
+                    sub_exists = True if sub_cache[rid] else None
+                else:
+                    sub_exists = (
+                        db.query(SaaSSubscription.id)
+                        .filter(SaaSSubscription.restaurante_id == rid)
+                        .first()
+                    )
+                if sub_exists is not None:
+                    base_provisional = _cache_base(False)
+                else:
+                    from ..contract_models import RestaurantContractAcceptance
+                    contract_exists = (
+                        db.query(RestaurantContractAcceptance.id)
+                        .filter(RestaurantContractAcceptance.restaurante_id == rid)
+                        .first()
+                    )
+                    base_provisional = _cache_base(contract_exists is None)
 
     if not base_provisional:
         return False

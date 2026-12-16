@@ -292,6 +292,119 @@ def effective_modifier_rules_by_product(
     )
 
 
+def effective_modifier_rules_and_groups_for_validation(
+    db: Session,
+    restaurante_id: int,
+    products: Sequence[Produto],
+) -> tuple[dict[str, tuple[str, ...]], dict[str, dict[str, tuple[int, int, str]]], dict[str, GrupoModificador]]:
+    """Load modifier links, limits, and GrupoModificador rows in 1-2 queries for order validation."""
+    from types import SimpleNamespace
+    from sqlalchemy import Boolean, Integer, String, cast, literal, select, union_all
+
+    products = list(products)
+    if not products:
+        return {}, {}, {}
+
+    product_ids = [str(p.id) for p in products]
+    family_ids = {str(p.familia_id) for p in products if p.familia_id and not p.marmitaria_tamanho}
+    has_non_marmitaria = any(not p.marmitaria_tamanho for p in products)
+
+    branches = [
+        select(
+            literal("p").label("src"),
+            cast(ProdutoGrupoModificador.produto_id, String).label("owner_id"),
+            cast(ProdutoGrupoModificador.grupo_id, String).label("grupo_id"),
+            ProdutoGrupoModificador.min_selecoes.label("min_selecoes"),
+            ProdutoGrupoModificador.max_selecoes.label("max_selecoes"),
+            cast(ProdutoGrupoModificador.modo_selecao, String).label("modo_selecao"),
+            cast(literal(False), Boolean).label("incluir_subcategorias"),
+        ).where(
+            ProdutoGrupoModificador.restaurante_id == restaurante_id,
+            ProdutoGrupoModificador.produto_id.in_(product_ids),
+        )
+    ]
+    if family_ids:
+        branches.append(
+            select(
+                literal("f").label("src"),
+                cast(ProdutoFamiliaGrupoModificador.familia_id, String).label("owner_id"),
+                cast(ProdutoFamiliaGrupoModificador.grupo_id, String).label("grupo_id"),
+                cast(literal(None), Integer).label("min_selecoes"),
+                cast(literal(None), Integer).label("max_selecoes"),
+                cast(literal(None), String).label("modo_selecao"),
+                cast(literal(False), Boolean).label("incluir_subcategorias"),
+            ).where(
+                ProdutoFamiliaGrupoModificador.restaurante_id == restaurante_id,
+                ProdutoFamiliaGrupoModificador.familia_id.in_(family_ids),
+            )
+        )
+    if has_non_marmitaria:
+        branches.append(
+            select(
+                literal("c").label("src"),
+                cast(CategoriaGrupoModificador.categoria_id, String).label("owner_id"),
+                cast(CategoriaGrupoModificador.grupo_id, String).label("grupo_id"),
+                CategoriaGrupoModificador.min_selecoes.label("min_selecoes"),
+                CategoriaGrupoModificador.max_selecoes.label("max_selecoes"),
+                cast(CategoriaGrupoModificador.modo_selecao, String).label("modo_selecao"),
+                CategoriaGrupoModificador.incluir_subcategorias.label("incluir_subcategorias"),
+            ).where(
+                CategoriaGrupoModificador.restaurante_id == restaurante_id,
+            )
+        )
+
+    links_sq = union_all(*branches).subquery("mod_links_sq")
+    rows = (
+        db.query(
+            links_sq.c.src,
+            links_sq.c.owner_id,
+            links_sq.c.grupo_id,
+            links_sq.c.min_selecoes,
+            links_sq.c.max_selecoes,
+            links_sq.c.modo_selecao,
+            links_sq.c.incluir_subcategorias,
+            GrupoModificador,
+        )
+        .join(
+            GrupoModificador,
+            (GrupoModificador.id == links_sq.c.grupo_id)
+            & (GrupoModificador.restaurante_id == restaurante_id),
+        )
+        .all()
+    )
+
+    direct_links: list[SimpleNamespace] = []
+    family_links: list[SimpleNamespace] = []
+    category_links: list[SimpleNamespace] = []
+    groups_by_id: dict[str, GrupoModificador] = {}
+    needs_parents = False
+
+    for src, owner_id, grupo_id, min_sel, max_sel, modo_sel, inc_sub, group_obj in rows:
+        gid = str(grupo_id)
+        groups_by_id[gid] = group_obj
+        if src == "p":
+            direct_links.append(SimpleNamespace(
+                produto_id=owner_id, grupo_id=gid, min_selecoes=min_sel, max_selecoes=max_sel, modo_selecao=modo_sel,
+            ))
+        elif src == "f":
+            family_links.append(SimpleNamespace(familia_id=owner_id, grupo_id=gid))
+        else:
+            if inc_sub:
+                needs_parents = True
+            category_links.append(SimpleNamespace(
+                categoria_id=owner_id, grupo_id=gid, min_selecoes=min_sel, max_selecoes=max_sel,
+                modo_selecao=modo_sel, incluir_subcategorias=bool(inc_sub),
+            ))
+
+    parents = category_parent_map(db, restaurante_id) if (needs_parents and has_non_marmitaria) else {}
+    links = _ModifierLinks(tuple(direct_links), tuple(family_links), tuple(category_links), parents)
+    return (
+        _recommended_modifier_group_ids_by_product(db, restaurante_id, products, links=links),
+        modifier_limits_by_product(db, restaurante_id, products, links=links),
+        groups_by_id,
+    )
+
+
 def effective_modifier_payloads_by_product(
     db: Session,
     restaurante_id: int,

@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Sequence
 from sqlalchemy.orm import Session, joinedload, load_only, raiseload
 
-from ...catalog_addons import effective_modifier_rules_by_product
+from ...catalog_addons import effective_modifier_rules_and_groups_for_validation
 from ...domain.orders.pricing import to_money_decimal
 from ...domain.orders.types import FulfillmentType, normalize_to_fulfillment
 from ...domain.orders.validation import (
@@ -65,11 +65,15 @@ class ValidationDataLoader:
         enforce_minimum_pickup = False
         active_cardapio_id: str | None = None
         db_info = getattr(db, "info", None)
+        cached_order_configs = db_info.get("_koma_order_config_by_rid") if isinstance(db_info, dict) else None
         cached_configs = db_info.get("_koma_config_by_rid") if isinstance(db_info, dict) else None
-        if isinstance(cached_configs, dict) and restaurante_id in cached_configs:
+        if isinstance(cached_order_configs, dict) and restaurante_id in cached_order_configs:
+            config = cached_order_configs[restaurante_id]
+        elif isinstance(cached_configs, dict) and restaurante_id in cached_configs:
             config = cached_configs[restaurante_id]
         else:
-            config = (
+            from types import SimpleNamespace
+            config_row = (
                 db.query(ConfiguracaoRestaurante)
                 .options(
                     load_only(
@@ -77,6 +81,12 @@ class ValidationDataLoader:
                         ConfiguracaoRestaurante.pedido_minimo_retirada,
                         ConfiguracaoRestaurante.cardapio_ativo_id,
                         ConfiguracaoRestaurante.cardapios_adicionais_ids,
+                        ConfiguracaoRestaurante.tipo_taxa_entrega,
+                        ConfiguracaoRestaurante.taxa_entrega_fixa,
+                        ConfiguracaoRestaurante.tabela_taxas_bairros,
+                        ConfiguracaoRestaurante.tabela_taxas_km,
+                        ConfiguracaoRestaurante.frete_gratis_valor,
+                        ConfiguracaoRestaurante.promocoes,
                         raiseload=True,
                     ),
                     raiseload(ConfiguracaoRestaurante.restaurante),
@@ -84,6 +94,24 @@ class ValidationDataLoader:
                 .filter(ConfiguracaoRestaurante.restaurante_id == restaurante_id)
                 .first()
             )
+            config = (
+                SimpleNamespace(
+                    pedido_minimo=config_row.pedido_minimo,
+                    pedido_minimo_retirada=bool(getattr(config_row, "pedido_minimo_retirada", False)),
+                    cardapio_ativo_id=config_row.cardapio_ativo_id,
+                    cardapios_adicionais_ids=tuple(config_row.cardapios_adicionais_ids or ()),
+                    tipo_taxa_entrega=getattr(config_row, "tipo_taxa_entrega", None),
+                    taxa_entrega_fixa=getattr(config_row, "taxa_entrega_fixa", None),
+                    tabela_taxas_bairros=list(config_row.tabela_taxas_bairros or []),
+                    tabela_taxas_km=list(config_row.tabela_taxas_km or []),
+                    frete_gratis_valor=getattr(config_row, "frete_gratis_valor", None),
+                    promocoes=list(config_row.promocoes or []),
+                )
+                if config_row is not None
+                else None
+            )
+            if isinstance(db_info, dict):
+                db_info.setdefault("_koma_order_config_by_rid", {})[restaurante_id] = config
         if config:
             if config.pedido_minimo:
                 min_delivery_subtotal = to_money_decimal(config.pedido_minimo)
@@ -126,18 +154,9 @@ class ValidationDataLoader:
                     ProdutoCardapioExtra.cardapio_id.in_(menu_ids),
                 ).all():
                     extra_by_product.setdefault(product_id, []).append(menu_id)
-            grupos_by_prod, limits_by_product = effective_modifier_rules_by_product(
+            grupos_by_prod, limits_by_product, groups_by_id = effective_modifier_rules_and_groups_for_validation(
                 db, restaurante_id, prods,
             )
-            applicable_group_ids = {group_id for ids in grupos_by_prod.values() for group_id in ids}
-            if applicable_group_ids:
-                groups_by_id = {
-                    str(group.id): group
-                    for group in db.query(GrupoModificador).filter(
-                        GrupoModificador.restaurante_id == restaurante_id,
-                        GrupoModificador.id.in_(applicable_group_ids),
-                    ).all()
-                }
 
             for p in prods:
                 group_ids = grupos_by_prod.get(str(p.id), ())
@@ -270,6 +289,7 @@ class ValidationDataLoader:
                     is_usage_limit_reached=limit_reached,
                     is_first_purchase_only=bool(cupom.apenas_primeira_compra),
                     customer_has_previous_orders=has_prev_orders,
+                    cupom_id=cupom.id,
                 )
 
         # 6. Carregar Cashback

@@ -566,6 +566,12 @@ class CardapioWebAdapter:
                                 pedido_minimo_retirada=bool(getattr(configuracao, "pedido_minimo_retirada", False)),
                                 cardapio_ativo_id=configuracao.cardapio_ativo_id,
                                 cardapios_adicionais_ids=tuple(configuracao.cardapios_adicionais_ids or ()),
+                                tipo_taxa_entrega=getattr(configuracao, "tipo_taxa_entrega", None),
+                                taxa_entrega_fixa=getattr(configuracao, "taxa_entrega_fixa", None),
+                                tabela_taxas_bairros=list(configuracao.tabela_taxas_bairros or []),
+                                tabela_taxas_km=list(configuracao.tabela_taxas_km or []),
+                                frete_gratis_valor=getattr(configuracao, "frete_gratis_valor", None),
+                                promocoes=list(configuracao.promocoes or []),
                             )
                             if configuracao is not None
                             else None

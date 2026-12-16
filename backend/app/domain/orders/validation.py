@@ -82,6 +82,7 @@ class ValidationCoupon:
     is_usage_limit_reached: bool = False
     is_first_purchase_only: bool = False
     customer_has_previous_orders: bool = False
+    cupom_id: str | None = None
 
 
 @dataclass(frozen=True)

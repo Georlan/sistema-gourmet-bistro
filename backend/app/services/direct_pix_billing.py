@@ -151,8 +151,30 @@ def billing_summary(db: Session, restaurant_id: int, *, now=None, subscription_r
 
 
 def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
+    from sqlalchemy import func
+
     now = now or dt.datetime.now(dt.timezone.utc)
-    rest_sub_info = (
+    fee_cutoff = now - dt.timedelta(days=LEGACY_FEE_GRACE_DAYS)
+    legacy_fee_overdue_sq = (
+        db.query(DirectPixFeeInvoice.id)
+        .filter(
+            DirectPixFeeInvoice.restaurante_id == restaurant_id,
+            DirectPixFeeInvoice.status == "open",
+            DirectPixFeeInvoice.subscription_amount <= 0,
+            DirectPixFeeInvoice.due_at < fee_cutoff,
+        )
+        .exists()
+    )
+    min_open_sub_due_sq = (
+        db.query(func.min(DirectPixFeeInvoice.due_at))
+        .filter(
+            DirectPixFeeInvoice.restaurante_id == restaurant_id,
+            DirectPixFeeInvoice.status == "open",
+            DirectPixFeeInvoice.subscription_amount > 0,
+        )
+        .scalar_subquery()
+    )
+    row = (
         db.query(
             SaaSSubscription.grace_days,
             SaaSSubscription.grace_until,
@@ -163,23 +185,29 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
             Restaurante.plano,
             Restaurante.nome,
             Restaurante.print_destination_routing,
-            SaaSSubscription.restaurante_id,
+            SaaSSubscription.id,
+            legacy_fee_overdue_sq,
+            min_open_sub_due_sq,
+            SaaSSubscription.trial_started_at,
+            SaaSSubscription.current_period_end,
+            SaaSSubscription.trial_ends_at,
+            asaas_refund_sales_restriction_filter(restaurant_id, now).label("refund_restricted"),
         )
         .select_from(Restaurante)
         .outerjoin(SaaSSubscription, SaaSSubscription.restaurante_id == Restaurante.id)
         .filter(Restaurante.id == restaurant_id)
         .one_or_none()
     )
-    has_sub = rest_sub_info is not None and rest_sub_info[9] is not None
-    sub_grace_info = rest_sub_info if has_sub else None
+    sub_exists = row is not None and row[9] is not None
+    sub_grace_info = row[:9] if sub_exists else None
     db_info = getattr(db, "info", None)
     if isinstance(db_info, dict):
-        db_info.setdefault("_koma_sub_exists_by_rid", {})[restaurant_id] = has_sub
-        if rest_sub_info is not None:
+        db_info.setdefault("_koma_sub_exists_by_rid", {})[restaurant_id] = sub_exists
+        if row is not None:
             db_info.setdefault("_koma_restaurant_snapshot_by_rid", {})[restaurant_id] = {
-                "plano": rest_sub_info[6],
-                "nome": rest_sub_info[7],
-                "print_destination_routing": rest_sub_info[8],
+                "plano": row[6],
+                "nome": row[7],
+                "print_destination_routing": row[8],
             }
     if sub_grace_info is not None and str(sub_grace_info[2] or "").lower() == "onboarding":
         from .restaurant_provisioning import is_prepared_tenant_awaiting_commercial_release
@@ -221,15 +249,15 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
         and sub_grace_info[1] is not None
         and utc(now) <= utc(sub_grace_info[1])
     )
-    fee_cutoff = now - dt.timedelta(days=LEGACY_FEE_GRACE_DAYS)
     subscription_cutoff = now - dt.timedelta(days=effective_grace_days)
-    invoice_filters = [(DirectPixFeeInvoice.subscription_amount <= 0) & (DirectPixFeeInvoice.due_at < fee_cutoff)]
-    if not explicit_release_active:
-        invoice_filters.append((DirectPixFeeInvoice.subscription_amount > 0) & (DirectPixFeeInvoice.due_at < subscription_cutoff))
-    invoice_overdue = db.query(db.query(DirectPixFeeInvoice.id).filter(
-        DirectPixFeeInvoice.restaurante_id == restaurant_id, DirectPixFeeInvoice.status == 'open',
-        or_(*invoice_filters)).exists()).scalar()
-    if invoice_overdue:
+    legacy_fee_overdue = bool(row[10]) if row is not None else False
+    min_open_sub_due_at = row[11] if row is not None else None
+    sub_fee_overdue = (
+        not explicit_release_active
+        and min_open_sub_due_at is not None
+        and utc(min_open_sub_due_at) < utc(subscription_cutoff)
+    )
+    if legacy_fee_overdue or sub_fee_overdue:
         return False
     if (
         sub_grace_info is not None
@@ -241,19 +269,20 @@ def new_sales_allowed(db: Session, restaurant_id: int, *, now=None):
             return False
     if sub_grace_info is None or str(sub_grace_info[3] or "").lower() != "subscription":
         return True
-    from sqlalchemy import func
-    sub_overdue_clauses = [asaas_refund_sales_restriction_filter(restaurant_id, now)]
+    refund_restricted = bool(row[15])
+    if refund_restricted:
+        return False
     if not explicit_release_active:
-        sub_overdue_clauses.append(
-            SaaSSubscription.trial_started_at.isnot(None)
-            & SaaSSubscription.status.in_(['active','trialing','past_due'])
-            & (func.coalesce(SaaSSubscription.current_period_end, SaaSSubscription.trial_ends_at) < subscription_cutoff)
-        )
-    subscription_overdue = db.query(db.query(SaaSSubscription.restaurante_id).join(
-        Restaurante, Restaurante.id == SaaSSubscription.restaurante_id).filter(
-        SaaSSubscription.restaurante_id == restaurant_id, Restaurante.billing_mode == 'subscription',
-        or_(*sub_overdue_clauses)).exists()).scalar()
-    return not subscription_overdue
+        trial_started_at = row[12]
+        period_end = row[13] if row[13] is not None else row[14]
+        if (
+            trial_started_at is not None
+            and str(sub_grace_info[2] or "") in ("active", "trialing", "past_due")
+            and period_end is not None
+            and utc(period_end) < utc(subscription_cutoff)
+        ):
+            return False
+    return True
 
 
 def close_month(db: Session, *, restaurant_id: int, period: str) -> DirectPixFeeInvoice:

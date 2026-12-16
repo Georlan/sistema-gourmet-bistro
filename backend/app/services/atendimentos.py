@@ -121,6 +121,31 @@ def allocate_account_number(
     with nullcontext() if postgres else _ALLOCATION_LOCK:
         period_ref = _operational_period(opened_at)
         _advisory_number_lock(db, restaurante_id, period_ref)
+        mem_key = (restaurante_id, period_ref)
+        mem_max = _IN_MEMORY_MAX_NUMBER.get(mem_key, 0)
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
+        from sqlalchemy import case, update
+
+        fast_next = db.execute(
+            update(NumeradorOperacional)
+            .where(
+                NumeradorOperacional.restaurante_id == restaurante_id,
+                NumeradorOperacional.periodo_ref == period_ref,
+            )
+            .values(
+                ultimo_numero=case(
+                    (NumeradorOperacional.ultimo_numero < mem_max, mem_max + 1),
+                    else_=NumeradorOperacional.ultimo_numero + 1,
+                ),
+                atualizado_em=now_utc,
+            )
+            .returning(NumeradorOperacional.ultimo_numero)
+            .execution_options(synchronize_session=False)
+        ).scalar_one_or_none()
+        if fast_next is not None:
+            _IN_MEMORY_MAX_NUMBER[mem_key] = int(fast_next)
+            return int(fast_next), period_ref
+
         counter = (
             db.query(NumeradorOperacional)
             .filter(
@@ -651,31 +676,39 @@ def _ensure_related_open_comandas_linked(
     db.flush()
 
 
-def ensure_launch_identity(db: Session, lancamento: Lancamento) -> PedidoIdentidade:
-    existing = (
-        db.query(LancamentoIdentidade)
-        .filter(
-            LancamentoIdentidade.restaurante_id == lancamento.restaurante_id,
-            LancamentoIdentidade.lancamento_id == lancamento.id,
+def ensure_launch_identity(
+    db: Session,
+    lancamento: Lancamento,
+    *,
+    comanda: Comanda | None = None,
+    is_new_launch: bool = False,
+) -> PedidoIdentidade:
+    if not is_new_launch:
+        existing = (
+            db.query(LancamentoIdentidade)
+            .filter(
+                LancamentoIdentidade.restaurante_id == lancamento.restaurante_id,
+                LancamentoIdentidade.lancamento_id == lancamento.id,
+            )
+            .first()
         )
-        .first()
-    )
-    if existing is not None:
-        account = db.query(AtendimentoMesa).filter(
-            AtendimentoMesa.restaurante_id == lancamento.restaurante_id,
-            AtendimentoMesa.id == existing.atendimento_id,
-        ).one()
-        return PedidoIdentidade(
-            atendimento_id=account.id,
-            numero_conta=account.numero_conta,
-            sequencia=existing.sequencia,
-            label=format_order_family_id(account.numero_conta, existing.sequencia),
-        )
+        if existing is not None:
+            account = db.query(AtendimentoMesa).filter(
+                AtendimentoMesa.restaurante_id == lancamento.restaurante_id,
+                AtendimentoMesa.id == existing.atendimento_id,
+            ).one()
+            return PedidoIdentidade(
+                atendimento_id=account.id,
+                numero_conta=account.numero_conta,
+                sequencia=existing.sequencia,
+                label=format_order_family_id(account.numero_conta, existing.sequencia),
+            )
 
-    comanda = db.query(Comanda).filter(
-        Comanda.restaurante_id == lancamento.restaurante_id,
-        Comanda.id == lancamento.comanda_id,
-    ).first()
+    if comanda is None:
+        comanda = db.query(Comanda).filter(
+            Comanda.restaurante_id == lancamento.restaurante_id,
+            Comanda.id == lancamento.comanda_id,
+        ).first()
     if comanda is None:
         raise AtendimentoError("Comanda do lançamento não encontrada", status_code=404)
 

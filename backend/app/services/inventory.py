@@ -110,63 +110,35 @@ def consumir_estoque_dos_itens(
             if rec_pid is not None:
                 receitas_by_key.setdefault((rest_id, str(rec_pid)), []).append(rec)
 
-    if not receitas_by_key:
-        # Verifica se há componentes universais (sub-receitas/embalagens) ou modificadores antes do retorno rápido.
-        has_universal = False
-        for rest_id, prod_ids in by_rest_prods.items():
-            if (
-                db.query(FichaTecnicaComponente.id)
-                .filter(
-                    FichaTecnicaComponente.restaurante_id == rest_id,
-                    FichaTecnicaComponente.entidade_tipo == "produto",
-                    FichaTecnicaComponente.entidade_id.in_(prod_ids),
-                )
-                .first()
-                is not None
-            ):
-                has_universal = True
-                break
-        if not has_universal:
-            item_ids = [str(it.id) for it in eligible_items]
-            if item_ids:
-                db_info = getattr(db, "info", None)
-                empty_mod_ids = db_info.get("_koma_empty_modifier_item_ids") if isinstance(db_info, dict) else None
-                if isinstance(empty_mod_ids, set) and all(iid in empty_mod_ids for iid in item_ids):
-                    return
-                first_rid = int(eligible_items[0].restaurante_id)
-                has_mods = (
-                    db.query(ItemModificador.id)
-                    .filter(
-                        ItemModificador.restaurante_id == first_rid,
-                        ItemModificador.item_id.in_(item_ids),
-                    )
-                    .first()
-                    is not None
-                )
-                if not has_mods:
-                    return
-
-    # Carrega componentes extras de sub-receitas/embalagens e opções de modificadores.
-    extra_comps_by_prod: dict[tuple[int, str], list[FichaTecnicaComponente]] = {}
-    for rest_id, prod_ids in by_rest_prods.items():
-        for comp in (
-            db.query(FichaTecnicaComponente)
-            .filter(
-                FichaTecnicaComponente.restaurante_id == rest_id,
-                FichaTecnicaComponente.entidade_tipo == "produto",
-                FichaTecnicaComponente.entidade_id.in_(prod_ids),
-                FichaTecnicaComponente.sub_receita_id.isnot(None),
-            )
-            .all()
-        ):
-            extra_comps_by_prod.setdefault((rest_id, str(comp.entidade_id)), []).append(comp)
+    db_info = getattr(db, "info", None)
+    cached_item_mods = (
+        db_info.get("_koma_item_modifier_option_ids")
+        if isinstance(db_info, dict)
+        else None
+    )
+    empty_mod_ids = (
+        db_info.get("_koma_empty_modifier_item_ids")
+        if isinstance(db_info, dict)
+        else None
+    )
 
     mods_by_item: dict[tuple[int, str], list[str]] = {}
     all_opt_ids_by_rest: dict[int, set[str]] = {}
-    item_ids_by_rest: dict[int, set[str]] = {}
+    item_ids_to_query_by_rest: dict[int, set[str]] = {}
     for it in eligible_items:
-        item_ids_by_rest.setdefault(int(it.restaurante_id), set()).add(str(it.id))
-    for rest_id, iids in item_ids_by_rest.items():
+        rest_id = int(it.restaurante_id)
+        iid = str(it.id)
+        if isinstance(cached_item_mods, dict) and iid in cached_item_mods:
+            opt_ids = [str(oid) for oid in cached_item_mods[iid] if oid]
+            if opt_ids:
+                mods_by_item[(rest_id, iid)] = opt_ids
+                all_opt_ids_by_rest.setdefault(rest_id, set()).update(opt_ids)
+        elif isinstance(empty_mod_ids, set) and iid in empty_mod_ids:
+            continue
+        else:
+            item_ids_to_query_by_rest.setdefault(rest_id, set()).add(iid)
+
+    for rest_id, iids in item_ids_to_query_by_rest.items():
         for im in (
             db.query(ItemModificador)
             .filter(ItemModificador.restaurante_id == rest_id, ItemModificador.item_id.in_(iids))
@@ -175,30 +147,67 @@ def consumir_estoque_dos_itens(
             mods_by_item.setdefault((rest_id, str(im.item_id)), []).append(str(im.opcao_modificador_id))
             all_opt_ids_by_rest.setdefault(rest_id, set()).add(str(im.opcao_modificador_id))
 
+    # Carrega componentes extras de sub-receitas/embalagens e opções de modificadores em uma consulta por restaurante.
+    from sqlalchemy import and_, or_
+
+    extra_comps_by_prod: dict[tuple[int, str], list[FichaTecnicaComponente]] = {}
     mod_comps_by_opt: dict[tuple[int, str], list[FichaTecnicaComponente]] = {}
-    for rest_id, opt_ids in all_opt_ids_by_rest.items():
+    for rest_id, prod_ids in by_rest_prods.items():
+        opt_ids = all_opt_ids_by_rest.get(rest_id)
+        clauses = [
+            and_(
+                FichaTecnicaComponente.entidade_tipo == "produto",
+                FichaTecnicaComponente.entidade_id.in_(prod_ids),
+                FichaTecnicaComponente.sub_receita_id.isnot(None),
+            )
+        ]
+        if opt_ids:
+            clauses.append(
+                and_(
+                    FichaTecnicaComponente.entidade_tipo == "opcao_modificador",
+                    FichaTecnicaComponente.entidade_id.in_(opt_ids),
+                )
+            )
         for comp in (
             db.query(FichaTecnicaComponente)
             .filter(
                 FichaTecnicaComponente.restaurante_id == rest_id,
-                FichaTecnicaComponente.entidade_tipo == "opcao_modificador",
-                FichaTecnicaComponente.entidade_id.in_(opt_ids),
+                or_(*clauses),
             )
             .all()
         ):
-            mod_comps_by_opt.setdefault((rest_id, str(comp.entidade_id)), []).append(comp)
+            if comp.entidade_tipo == "produto":
+                extra_comps_by_prod.setdefault((rest_id, str(comp.entidade_id)), []).append(comp)
+            else:
+                mod_comps_by_opt.setdefault((rest_id, str(comp.entidade_id)), []).append(comp)
 
+    if not receitas_by_key and not extra_comps_by_prod and not mod_comps_by_opt:
+        return
+
+    loaded_prods = (
+        db_info.get("_koma_loaded_products_by_id")
+        if isinstance(db_info, dict)
+        else None
+    )
     produtos_by_key: dict[tuple[int, str], Produto] = {}
     for rest_id, prod_ids in by_rest_prods.items():
-        for prod in (
-            db.query(Produto)
-            .filter(
-                Produto.restaurante_id == rest_id,
-                Produto.id.in_(prod_ids),
-            )
-            .all()
-        ):
-            produtos_by_key[(rest_id, str(prod.id))] = prod
+        missing_pids: set[str] = set()
+        for pid in prod_ids:
+            cached_p = loaded_prods.get(pid) if isinstance(loaded_prods, dict) else None
+            if cached_p is not None and int(getattr(cached_p, "restaurante_id", 0) or 0) == rest_id:
+                produtos_by_key[(rest_id, pid)] = cached_p
+            else:
+                missing_pids.add(pid)
+        if missing_pids:
+            for prod in (
+                db.query(Produto)
+                .filter(
+                    Produto.restaurante_id == rest_id,
+                    Produto.id.in_(missing_pids),
+                )
+                .all()
+            ):
+                produtos_by_key[(rest_id, str(prod.id))] = prod
 
     for item in eligible_items:
         restaurante_id = int(item.restaurante_id)

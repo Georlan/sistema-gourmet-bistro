@@ -13,7 +13,7 @@ from decimal import Decimal
 import logging
 from typing import Any, Optional, Sequence
 import uuid
-from sqlalchemy import func, or_
+from sqlalchemy import func, literal, or_, select, union_all
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -178,6 +178,8 @@ class OrderApplicationService:
         db: Session,
         lancamento: Lancamento | None,
         comanda: Comanda,
+        *,
+        display_number: str | None = None,
     ) -> dict:
         """Monta os campos canônicos de identidade para eventos de domínio.
 
@@ -186,8 +188,7 @@ class OrderApplicationService:
         order_id = lancamento.id if lancamento else comanda.id
         check_id = comanda.id
         check_number = comanda.numero_pedido if comanda.numero_pedido else None
-        display_number = None
-        if lancamento and db is not None:
+        if display_number is None and lancamento and db is not None:
             try:
                 _, display_number = cls._resolve_order_identity(db, lancamento, comanda)
             except Exception:
@@ -229,11 +230,19 @@ class OrderApplicationService:
         if fulfillment != FulfillmentType.DELIVERY:
             return Decimal("0.00")
 
-        config = (
-            db.query(ConfiguracaoRestaurante)
-            .filter(ConfiguracaoRestaurante.restaurante_id == restaurante_id)
-            .first()
-        )
+        db_info = getattr(db, "info", None)
+        cached_order_configs = db_info.get("_koma_order_config_by_rid") if isinstance(db_info, dict) else None
+        cached_configs = db_info.get("_koma_config_by_rid") if isinstance(db_info, dict) else None
+        if isinstance(cached_order_configs, dict) and restaurante_id in cached_order_configs:
+            config = cached_order_configs[restaurante_id]
+        elif isinstance(cached_configs, dict) and restaurante_id in cached_configs:
+            config = cached_configs[restaurante_id]
+        else:
+            config = (
+                db.query(ConfiguracaoRestaurante)
+                .filter(ConfiguracaoRestaurante.restaurante_id == restaurante_id)
+                .first()
+            )
         if config is None:
             raise OrderValidationError(
                 "Configurações do restaurante não foram encontradas para calcular a entrega."
@@ -363,79 +372,136 @@ class OrderApplicationService:
         db_info = getattr(db, "info", None)
         # 1. Idempotência / Replay por Chave Idempotente
         if cmd.idempotency_key:
-            existing_lancamento = (
-                db.query(Lancamento)
-                .filter(
-                    Lancamento.restaurante_id == cmd.restaurant_id,
-                    Lancamento.idempotency_key == cmd.idempotency_key,
-                )
-                .first()
-            )
-            if existing_lancamento is not None:
-                comanda = (
-                    db.query(Comanda)
-                    .filter(
-                        Comanda.restaurante_id == cmd.restaurant_id,
-                        Comanda.id == existing_lancamento.comanda_id,
-                    )
-                    .first()
-                )
-                if comanda:
-                    cls._validate_service_idempotent_replay(comanda, cmd)
-                    return cls._to_order_dto(db=db, comanda=comanda, lancamento=existing_lancamento)
-
-            # Fallback de idempotência por comanda (omite se o adapter já verificou nesta sessão)
             checked_comanda_idem = (
                 db_info.get("_koma_checked_comanda_idem")
                 if isinstance(db_info, dict)
                 else None
             )
-            if checked_comanda_idem != (cmd.restaurant_id, cmd.idempotency_key):
-                existing_comanda = (
-                    db.query(Comanda)
+            if checked_comanda_idem == (cmd.restaurant_id, cmd.idempotency_key):
+                existing_lancamento = (
+                    db.query(Lancamento)
                     .filter(
-                        Comanda.restaurante_id == cmd.restaurant_id,
-                        Comanda.idempotency_key == cmd.idempotency_key,
+                        Lancamento.restaurante_id == cmd.restaurant_id,
+                        Lancamento.idempotency_key == cmd.idempotency_key,
                     )
                     .first()
                 )
-                if existing_comanda is not None:
-                    cls._validate_service_idempotent_replay(existing_comanda, cmd)
-                    lanc = (
-                        db.query(Lancamento)
-                        .filter(Lancamento.comanda_id == existing_comanda.id)
-                        .order_by(Lancamento.timestamp.asc())
+                if existing_lancamento is not None:
+                    comanda = (
+                        db.query(Comanda)
+                        .filter(
+                            Comanda.restaurante_id == cmd.restaurant_id,
+                            Comanda.id == existing_lancamento.comanda_id,
+                        )
                         .first()
                     )
-                    return cls._to_order_dto(db=db, comanda=existing_comanda, lancamento=lanc)
+                    if comanda:
+                        cls._validate_service_idempotent_replay(comanda, cmd)
+                        return cls._to_order_dto(db=db, comanda=comanda, lancamento=existing_lancamento)
+            else:
+                idem_hit = db.execute(
+                    union_all(
+                        select(
+                            literal("l").label("kind"),
+                            Lancamento.id.label("id"),
+                            Lancamento.comanda_id.label("comanda_id"),
+                        ).where(
+                            Lancamento.restaurante_id == cmd.restaurant_id,
+                            Lancamento.idempotency_key == cmd.idempotency_key,
+                        ),
+                        select(
+                            literal("c").label("kind"),
+                            Comanda.id.label("id"),
+                            Comanda.id.label("comanda_id"),
+                        ).where(
+                            Comanda.restaurante_id == cmd.restaurant_id,
+                            Comanda.idempotency_key == cmd.idempotency_key,
+                        ),
+                    ).limit(1)
+                ).first()
+                if idem_hit is not None:
+                    if idem_hit.kind == "l":
+                        existing_lancamento = (
+                            db.query(Lancamento)
+                            .filter(
+                                Lancamento.restaurante_id == cmd.restaurant_id,
+                                Lancamento.id == idem_hit.id,
+                            )
+                            .first()
+                        )
+                        comanda = (
+                            db.query(Comanda)
+                            .filter(
+                                Comanda.restaurante_id == cmd.restaurant_id,
+                                Comanda.id == idem_hit.comanda_id,
+                            )
+                            .first()
+                        )
+                        if existing_lancamento is not None and comanda is not None:
+                            cls._validate_service_idempotent_replay(comanda, cmd)
+                            return cls._to_order_dto(db=db, comanda=comanda, lancamento=existing_lancamento)
+                    else:
+                        existing_comanda = (
+                            db.query(Comanda)
+                            .filter(
+                                Comanda.restaurante_id == cmd.restaurant_id,
+                                Comanda.id == idem_hit.id,
+                            )
+                            .first()
+                        )
+                        if existing_comanda is not None:
+                            cls._validate_service_idempotent_replay(existing_comanda, cmd)
+                            lanc = (
+                                db.query(Lancamento)
+                                .filter(Lancamento.comanda_id == existing_comanda.id)
+                                .order_by(Lancamento.timestamp.asc())
+                                .first()
+                            )
+                            return cls._to_order_dto(db=db, comanda=existing_comanda, lancamento=lanc)
 
         from ...services.direct_pix_billing import new_sales_allowed
         if not new_sales_allowed(db, cmd.restaurant_id):
             raise OrderValidationError('Novas vendas indisponíveis: verifique a assinatura KÔMA em Meu Plano. Faturas e histórico continuam acessíveis.')
 
         from ...services.restaurant_provisioning import (
+            _is_base_provisional_preparation,
             is_provisional_preparation,
             is_superadmin_operational_qa_active,
         )
         if not bool(cmd.onboarding_test) and is_provisional_preparation(db, cmd.restaurant_id):
             raise OrderValidationError("Restaurante em fase de preparação. Operação comercial não liberada.")
 
-        qa_window_active = is_superadmin_operational_qa_active(db, cmd.restaurant_id)
+        qa_window_active = (
+            is_superadmin_operational_qa_active(db, cmd.restaurant_id)
+            if _is_base_provisional_preparation(db, cmd.restaurant_id)
+            else False
+        )
         is_qa_order = bool(cmd.onboarding_test) or qa_window_active
 
-        if cmd.coupon_code and not has_plan_entitlement(
-            db,
-            cmd.restaurant_id,
-            ENTITLEMENT_COUPONS,
-        ):
-            raise OrderValidationError("Cupom não disponível no plano atual.")
         wants_cashback = bool(cmd.usar_cashback) or cmd.cashback_discount > Decimal("0.00")
-        if wants_cashback and not has_plan_entitlement(
-            db,
-            cmd.restaurant_id,
-            ENTITLEMENT_LOYALTY,
-        ):
-            raise OrderValidationError("Cashback não disponível no plano atual.")
+        needed_entitlements = []
+        if cmd.coupon_code:
+            needed_entitlements.append(ENTITLEMENT_COUPONS)
+        if wants_cashback:
+            needed_entitlements.append(ENTITLEMENT_LOYALTY)
+        if needed_entitlements:
+            from ...services.plan_entitlements import resolve_plan_entitlements
+            snap = (
+                db_info.get("_koma_restaurant_snapshot_by_rid", {}).get(cmd.restaurant_id)
+                if isinstance(db_info, dict)
+                else None
+            )
+            stored_plan = snap.get("plano") if isinstance(snap, dict) else None
+            resolved_entitlements = resolve_plan_entitlements(
+                db,
+                cmd.restaurant_id,
+                stored_plan=stored_plan,
+                entitlements=needed_entitlements,
+            )
+            if cmd.coupon_code and not resolved_entitlements.get(ENTITLEMENT_COUPONS, False):
+                raise OrderValidationError("Cupom não disponível no plano atual.")
+            if wants_cashback and not resolved_entitlements.get(ENTITLEMENT_LOYALTY, False):
+                raise OrderValidationError("Cashback não disponível no plano atual.")
 
         # 2. Validação Pura e Contexto
         delivery_address_snapshot = cmd.delivery.address_snapshot if cmd.delivery else None
@@ -541,9 +607,16 @@ class OrderApplicationService:
             # A composição canônica já validou estoque lógico, tenant e modificadores.
             from ...models import ConfiguracaoRestaurante
             from ...promotions import apply_promotion_to_validated, validate_exclusive_promotion_parts
-            promotion_config = db.query(ConfiguracaoRestaurante).filter(
-                ConfiguracaoRestaurante.restaurante_id == cmd.restaurant_id,
-            ).first()
+            cached_order_configs = db_info.get("_koma_order_config_by_rid") if isinstance(db_info, dict) else None
+            cached_configs = db_info.get("_koma_config_by_rid") if isinstance(db_info, dict) else None
+            if isinstance(cached_order_configs, dict) and cmd.restaurant_id in cached_order_configs:
+                promotion_config = cached_order_configs[cmd.restaurant_id]
+            elif isinstance(cached_configs, dict) and cmd.restaurant_id in cached_configs:
+                promotion_config = cached_configs[cmd.restaurant_id]
+            else:
+                promotion_config = db.query(ConfiguracaoRestaurante).filter(
+                    ConfiguracaoRestaurante.restaurante_id == cmd.restaurant_id,
+                ).first()
             promotion = next((entry for entry in (promotion_config.promocoes or [])
                               if entry.get("id") == cmd.promotion_id), None) if promotion_config else None
             if promotion is None:
@@ -769,17 +842,22 @@ class OrderApplicationService:
                 )
             )
             if update_count > 0:
-                cupom_model = (
-                    db.query(Cupom)
-                    .filter(
-                        Cupom.restaurante_id == cmd.restaurant_id,
-                        Cupom.codigo.ilike(clean_code),
-                    )
-                    .first()
-                )
-                if cupom_model:
-                    cupom_db_id = cupom_model.id
+                cached_cupom_id = val_context.coupon.cupom_id if val_context.coupon else None
+                if cached_cupom_id:
+                    cupom_db_id = cached_cupom_id
                     coupon_discount_applied = quote.coupon_discount
+                else:
+                    cupom_model = (
+                        db.query(Cupom)
+                        .filter(
+                            Cupom.restaurante_id == cmd.restaurant_id,
+                            Cupom.codigo.ilike(clean_code),
+                        )
+                        .first()
+                    )
+                    if cupom_model:
+                        cupom_db_id = cupom_model.id
+                        coupon_discount_applied = quote.coupon_discount
             else:
                 # Limite de usos atingido concorrentemente sob o banco: cupom esgotado
                 cupom_db_id = None
@@ -950,10 +1028,13 @@ class OrderApplicationService:
             db.flush()
 
             # Identidade operacional canônica persistida (LancamentoIdentidade para salão, família para delivery/balcão)
-            sequence, display_number = cls._resolve_order_identity(db, novo_lancamento, comanda)
+            sequence, display_number = cls._resolve_order_identity(
+                db, novo_lancamento, comanda, is_new_launch=True,
+            )
 
             # 9. Persistência dos Itens e Modificadores
             itens_criados: list[Item] = []
+            modifier_rows: list[dict[str, Any]] = []
             item_modifiers_by_item_id: dict[str, tuple[OrderModifierDTO, ...]] = {}
             empty_modifier_item_ids: set[str] = set()
             product_names_by_id: dict[str, str] = {}
@@ -992,18 +1073,26 @@ class OrderApplicationService:
                         empty_modifier_item_ids.add(item_id)
 
                     for mod_quote in item_quote.modifiers:
-                        item_mod = ItemModificador(
-                            restaurante_id=cmd.restaurant_id,
-                            item_id=item_id,
-                            opcao_modificador_id=mod_quote.id,
-                            preco_aplicado=float(mod_quote.unit_price),
+                        modifier_rows.append(
+                            {
+                                "restaurante_id": cmd.restaurant_id,
+                                "item_id": item_id,
+                                "opcao_modificador_id": mod_quote.id,
+                                "preco_aplicado": float(mod_quote.unit_price),
+                            }
                         )
-                        db.add(item_mod)
 
             db.flush()
+            if modifier_rows:
+                from sqlalchemy import insert
+                db.execute(insert(ItemModificador), modifier_rows)
 
-            if isinstance(db_info, dict) and empty_modifier_item_ids:
-                db_info.setdefault("_koma_empty_modifier_item_ids", set()).update(empty_modifier_item_ids)
+            if isinstance(db_info, dict):
+                if empty_modifier_item_ids:
+                    db_info.setdefault("_koma_empty_modifier_item_ids", set()).update(empty_modifier_item_ids)
+                mod_opt_map = db_info.setdefault("_koma_item_modifier_option_ids", {})
+                for iid, mods_t in item_modifiers_by_item_id.items():
+                    mod_opt_map[iid] = tuple(m.modifier_id for m in mods_t)
 
             # 10. Consumo de Estoque (pedidos em produção baixam imediatamente, pendentes aguardam aceite)
             if not is_qa_order:
@@ -1012,7 +1101,7 @@ class OrderApplicationService:
             # 11. Transactional Outbox (mesma sessão ACID). Pagamentos online
             # só liberam este evento após confirmação autoritativa do provedor.
             if not cmd.defer_operational_publish and not is_qa_order:
-                eid = cls._event_identity_kwargs(db, novo_lancamento, comanda)
+                eid = cls._event_identity_kwargs(db, novo_lancamento, comanda, display_number=display_number)
                 event = OrderCreated(
                     restaurant_id=cmd.restaurant_id,
                     order_id=eid["order_id"],
@@ -1040,10 +1129,20 @@ class OrderApplicationService:
                 from ...services.central_whatsapp import enqueue_operator_alert
                 enqueue_operator_alert(db, event)
 
+            order_dto = cls._to_order_dto(
+                db=db,
+                comanda=comanda,
+                lancamento=novo_lancamento,
+                sequence=sequence,
+                display_number=display_number,
+                quote=quote,
+                items_override=itens_criados,
+                product_names_by_id=product_names_by_id,
+                item_modifiers_by_item_id=item_modifiers_by_item_id,
+            )
+
             if commit:
                 db.commit()
-                db.refresh(comanda)
-                db.refresh(novo_lancamento)
             elif isinstance(db_info, dict):
                 db_info.setdefault("_koma_created_order_ctx", {})[str(novo_lancamento.id)] = (
                     novo_lancamento, comanda, itens_criados,
@@ -1099,17 +1198,7 @@ class OrderApplicationService:
                     return cls._to_order_dto(db=db, comanda=winner_comanda, lancamento=lanc)
             raise
 
-        return cls._to_order_dto(
-            db=db,
-            comanda=comanda,
-            lancamento=novo_lancamento,
-            sequence=sequence,
-            display_number=display_number,
-            quote=quote,
-            items_override=itens_criados,
-            product_names_by_id=product_names_by_id,
-            item_modifiers_by_item_id=item_modifiers_by_item_id,
-        )
+        return order_dto
 
     @staticmethod
     def _ifood_schedule(db: Session, restaurant_id: int, comanda: Comanda, lancamento: Lancamento | None):
@@ -1720,6 +1809,8 @@ class OrderApplicationService:
         db: Session,
         lancamento: Lancamento,
         comanda: Comanda,
+        *,
+        is_new_launch: bool = False,
     ) -> tuple[int, str]:
         """Resolve a identidade humana do pedido.
 
@@ -1728,7 +1819,12 @@ class OrderApplicationService:
         independentes e usam somente o número da comanda, por exemplo 80.
         """
         if cls._uses_table_order_family(comanda):
-            identity = ensure_launch_identity(db, lancamento)
+            identity = ensure_launch_identity(
+                db,
+                lancamento,
+                comanda=comanda,
+                is_new_launch=is_new_launch,
+            )
             return identity.sequencia, identity.label
 
         return 1, str(comanda.numero_pedido) if comanda.numero_pedido else "1"
