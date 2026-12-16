@@ -246,7 +246,7 @@ test('transferência do Salão usa Comanda técnica e o destino selecionado', as
 
 test('busca e etapa móvel do Kanban sobrevivem à troca entre Pedidos e Salão', async ({ page }) => {
   await openOperationalScenario(page);
-  const search = page.getByPlaceholder('Buscar pedidos');
+  const search = page.getByPlaceholder('Buscar mesa, cliente, telefone ou item');
   await search.fill('segunda rodada');
   const closingTab = page.getByRole('tab', { name: /Mesas/ });
   const compact = await closingTab.isVisible();

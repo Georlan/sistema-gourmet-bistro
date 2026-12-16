@@ -1069,9 +1069,10 @@ export function CaixaOrdersWorkspaceView({
             aria-label="Buscar pedidos"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar pedidos"
+            placeholder="Buscar mesa, cliente, telefone ou item"
             className="orders-search__input"
           />
+          <span className="orders-search__compact-label" aria-hidden="true">Buscar pedidos</span>
           {searchQuery && (
             <button
               onClick={() => setSearchQuery('')}

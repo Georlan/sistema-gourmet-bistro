@@ -217,7 +217,7 @@ test('desktop: portal em document.body fica acima da barra de busca de Pedidos, 
   );
   await page.goto('/?view=caixa');
   const nav = page.getByRole('navigation', { name: 'Telas desta área' });
-  const searchInput = page.getByPlaceholder('Buscar pedidos');
+  const searchInput = page.getByPlaceholder('Buscar mesa, cliente, telefone ou item');
   await expect(searchInput).toBeVisible();
   const navBefore = await visibleBox(nav);
   const notice = page.getByTestId('koma-billing-notice');

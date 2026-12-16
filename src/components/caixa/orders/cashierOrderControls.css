@@ -14,6 +14,7 @@
 .orders-workspace .orders-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .65rem; border-radius: 1rem; backdrop-filter: none; box-shadow: none !important; border: 0; background: transparent; }
 .orders-workspace .orders-search { flex: 1 1 18rem; width: auto; min-width: 0; }
 .orders-workspace .orders-search__input { min-height: 48px; padding: .7rem 2.8rem .7rem 2.5rem; background: var(--koma-surface-input); border: 1px solid var(--koma-border-strong); border-radius: .75rem; font-family: var(--koma-font-body); font-size: .85rem; font-weight: 450; box-shadow: inset 0 2px 3px #051b1618; }
+.orders-workspace .orders-search__compact-label { display: none; }
 .orders-workspace .orders-search__input::-webkit-search-cancel-button { display: none; }
 .orders-workspace .orders-search__input:focus { border-color: var(--koma-accent-text); box-shadow: 0 0 0 2px var(--koma-accent-soft); }
 .orders-workspace .orders-search__clear { width: 40px; height: 40px; right: .25rem; background: transparent; font-size: 1rem; }
@@ -404,8 +405,16 @@
     .cashier-shell--mobile-orders .orders-workspace .orders-search:not(:focus-within):not(.has-query) .orders-search__input {
       padding-inline: 31px 5px;
     }
-    .cashier-shell--mobile-orders .orders-workspace .orders-search:not(:focus-within):not(.has-query) .orders-search__input::placeholder {
+    .cashier-shell--mobile-orders .orders-workspace .orders-search:not(:focus-within):not(.has-query) .orders-search__compact-label {
+      position: absolute;
+      inset: 0 5px 0 31px;
+      display: flex;
+      align-items: center;
       color: var(--koma-text-muted);
+      font-size: .75rem;
+      overflow: hidden;
+      white-space: nowrap;
+      pointer-events: none;
     }
   }
   .cashier-shell--mobile-orders .orders-toolbar__actions {
