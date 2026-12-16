@@ -59,6 +59,7 @@ for (const status of [503, 422, 502]) {
       await expect(page.locator('#pdv-submit-btn').locator('..').getByText('R$ 42,00', { exact: true })).toBeVisible();
       await page.locator('#pdv-submit-btn').click();
       const topbar = page.locator('.cashier-topbar');
+      if (page.viewportSize()!.width < 640) await expect(topbar).toHaveCSS('position', 'sticky');
       const notice = topbar.getByTestId('cashier-status-notice');
       await expect(notice).toHaveText('Pedido confirmado e enviado à cozinha.');
       await expect(notice).toBeVisible();

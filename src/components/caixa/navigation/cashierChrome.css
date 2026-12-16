@@ -601,7 +601,10 @@
 
 
 /* Operational notices share the same header lane as the Caixa illustration. */
-.cashier-shell .cashier-topbar { position: relative; }
+/* Phones already anchor the notice with their sticky header. */
+@media (min-width: 640px) and (max-width: 1199px) {
+  .cashier-shell .cashier-topbar { position: relative; }
+}
 .cashier-topbar__status {
   flex: 0 1 auto;
   min-inline-size: 0;
