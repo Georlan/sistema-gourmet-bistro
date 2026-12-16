@@ -96,6 +96,7 @@ test('delivery pronto despacha, registra o pagamento e só conclui no clique exp
   expect(paid).toBe(true);
   expect(transitions).toEqual(['aceito', 'pronto', 'transito']);
   await closing.getByRole('button', { name: 'Marcar entregue', exact: true }).click();
+  await expect(page.locator('.cashier-topbar').getByTestId('cashier-status-notice')).toHaveText('Pedido #87 finalizado.');
   await expect(closing.locator('.orders-card--closing')).toHaveCount(0);
   expect(transitions).toEqual(['aceito', 'pronto', 'transito', 'finalizado']);
 });
