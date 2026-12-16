@@ -31,6 +31,7 @@ from ..services.saas_billing_provider import resolve_active_saas_provider
 from ..services.saas_pricing_catalog import calculate_final_price, resolve_fee_rule
 from ..services.saas_subscription_admin import (
     cancel_unpaid_restaurant_invoice,
+    prepare_manual_invoice_for_asaas,
     confirm_external_manual_payment,
     emit_restaurant_eligible_invoice,
     get_restaurant_subscription_detail,
@@ -516,6 +517,13 @@ class SuperAdminEmitInvoicePayload(BaseModel):
     reason: str = Field(min_length=5, max_length=500)
 
 
+class SuperAdminPrepareManualAsaasPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    external_unpaid_verified: Literal[True]
+    reason: str = Field(min_length=5, max_length=500)
+
+
 class SuperAdminCancelInvoicePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -616,6 +624,21 @@ def super_admin_emit_restaurant_invoice(
             )
     notify_saas_billing_realtime(restaurant_id, event_type="invoice_emitted")
     return result
+
+
+@router.post("/restaurants/{restaurant_id}/invoices/{invoice_id}/prepare-asaas")
+def super_admin_prepare_manual_invoice_for_asaas(
+    restaurant_id: int,
+    invoice_id: str,
+    payload: SuperAdminPrepareManualAsaasPayload,
+    admin: dict = Depends(require_super_admin_permission("billing:manage")),
+):
+    actor = str(admin.get("user") or admin.get("email") or "superadmin")
+    with SessionLocal() as db, tenant_session_scope(db, restaurant_id):
+        return prepare_manual_invoice_for_asaas(
+            db, restaurant_id, invoice_id, actor=actor, reason=payload.reason,
+            external_unpaid_verified=payload.external_unpaid_verified,
+        )
 
 
 @router.post("/restaurants/{restaurant_id}/invoices/{invoice_id}/cancel")

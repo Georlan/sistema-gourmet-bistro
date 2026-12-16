@@ -124,6 +124,7 @@ type SubscriptionDetailResponse = {
     provider?: string | null;
     providerStatus?: string | null;
     providerPaymentId?: string | null;
+    canPrepareAsaas?: boolean;
     hostedInvoiceUrl?: string | null;
     paymentMethodType?: string | null;
     fees: string;
@@ -220,6 +221,7 @@ export function SuperAdminSubscriptionManagerModal({
     | { kind: 'suspend' }
     | { kind: 'cancel_subscription' }
     | { kind: 'cancel_invoice'; invoiceId: string }
+    | { kind: 'prepare_asaas'; invoiceId: string }
     | { kind: 'replace_asaas_subscription' }
     | null
   >(null);
@@ -520,6 +522,39 @@ export function SuperAdminSubscriptionManagerModal({
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.detail || 'Falha ao emitir cobrança elegível.');
       setFeedback(`Cobrança processada (${data?.status || 'emitida'}).`);
+      setReason('');
+      await loadDetail({ background: true });
+      onUpdated?.();
+    } catch (err) {
+      setError(superAdminErrorMessage(err));
+    } finally {
+      actionBusyRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  const prepareAsaasInvoice = async (invoiceId: string) => {
+    if (actionBusyRef.current) return;
+    if (reason.trim().length < 5) {
+      setError('Informe no campo Motivo como verificou que a fatura não foi paga.');
+      return;
+    }
+    actionBusyRef.current = true;
+    setBusy(true);
+    setError('');
+    setFeedback('');
+    try {
+      const res = await superAdminFetch(
+        `/api/super-admin/billing/restaurants/${encodeURIComponent(String(restaurantId))}/invoices/${encodeURIComponent(invoiceId)}/prepare-asaas`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: reason.trim(), external_unpaid_verified: true }),
+        },
+      );
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.detail || 'Não foi possível preparar a fatura para o Asaas.');
+      setFeedback('Fatura preparada para o Asaas. Nenhuma cobrança foi emitida e o acesso não mudou.');
       setReason('');
       await loadDetail({ background: true });
       onUpdated?.();
@@ -1581,6 +1616,16 @@ export function SuperAdminSubscriptionManagerModal({
                                 Conciliar
                               </button>
                             )}
+                            {inv.canPrepareAsaas && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setPendingDestructiveAction({ kind: 'prepare_asaas', invoiceId: inv.id })}
+                                className="rounded border border-koma-border px-2 py-1 hover:bg-koma-raised cursor-pointer"
+                              >
+                                Preparar para Asaas
+                              </button>
+                            )}
                             {inv.status === 'open' && (
                               <button
                                 type="button"
@@ -1654,7 +1699,9 @@ export function SuperAdminSubscriptionManagerModal({
                       ? 'Confirmar suspensão da assinatura'
                       : pendingDestructiveAction.kind === 'cancel_invoice'
                         ? `Confirmar cancelamento da fatura ${pendingDestructiveAction.invoiceId}`
-                        : 'Confirmar recriação da assinatura recorrente no Asaas'}
+                        : pendingDestructiveAction.kind === 'prepare_asaas'
+                          ? 'Preparar fatura para o Asaas'
+                          : 'Confirmar recriação da assinatura recorrente no Asaas'}
                 </strong>
                 <p className="text-koma-muted">
                   {pendingDestructiveAction.kind === 'cancel_subscription'
@@ -1663,7 +1710,9 @@ export function SuperAdminSubscriptionManagerModal({
                       ? 'Esta ação suspende a assinatura do restaurante e registra trilha auditável.'
                       : pendingDestructiveAction.kind === 'cancel_invoice'
                         ? 'Esta ação cancela a fatura em aberto (e envia DELETE no Asaas se aplicável).'
-                        : 'Esta ação substitui a assinatura recorrente atual vinculada no Asaas.'}
+                        : pendingDestructiveAction.kind === 'prepare_asaas'
+                          ? 'Só confirme após verificar no extrato que não houve pagamento por fora. Mantém o valor e o ciclo; não emite cobrança nem libera vendas.'
+                          : 'Esta ação substitui a assinatura recorrente atual vinculada no Asaas.'}
                 </p>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <button
@@ -1675,11 +1724,12 @@ export function SuperAdminSubscriptionManagerModal({
                       if (action.kind === 'cancel_subscription') void transitionLifecycle('cancel');
                       else if (action.kind === 'suspend') void transitionLifecycle('suspend');
                       else if (action.kind === 'cancel_invoice') void cancelInvoice(action.invoiceId);
+                      else if (action.kind === 'prepare_asaas') void prepareAsaasInvoice(action.invoiceId);
                       else if (action.kind === 'replace_asaas_subscription') void syncAsaas(true, true);
                     }}
                     className="sa-btn-danger min-h-9 px-3 text-xs cursor-pointer disabled:opacity-50"
                   >
-                    Confirmar ação
+                    {pendingDestructiveAction.kind === 'prepare_asaas' ? 'Confirmei no extrato: não houve pagamento' : 'Confirmar ação'}
                   </button>
                   <button
                     type="button"

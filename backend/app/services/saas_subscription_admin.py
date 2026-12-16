@@ -191,6 +191,7 @@ def _serialize_invoice(
         "provider": invoice.provider,
         "providerStatus": invoice.provider_status,
         "providerPaymentId": invoice.provider_payment_id,
+        "canPrepareAsaas": _is_nonpayable_manual_invoice(invoice),
         "externalReference": invoice.external_reference,
         "hostedInvoiceUrl": invoice.hosted_invoice_url or payload.get("ticketUrl"),
         "paymentMethodType": payload.get("paymentMethodType"),
@@ -1048,6 +1049,105 @@ def emit_restaurant_eligible_invoice(
     )
     db.commit()
     return result
+
+
+def _is_nonpayable_manual_invoice(invoice: DirectPixFeeInvoice) -> bool:
+    reference = f"manual-{invoice.id}"
+    previous = invoice.previous_payment_ids or []
+    payload = invoice.payment_payload
+    return not (
+        invoice.status != "open"
+        or invoice.provider != "manual_pix"
+        or invoice.provider_payment_id != reference
+        or invoice.provider_status not in {None, "", "PENDING"}
+        or invoice.external_reference
+        or invoice.hosted_invoice_url
+        or invoice.provider_customer_id
+        or invoice.paid_at
+        or invoice.confirmed_at
+        or previous
+        or Decimal(str(invoice.fees or 0)) != 0
+        or Decimal(str(invoice.subscription_amount or 0)) <= 0
+        or not isinstance(payload, dict)
+        or payload.get("provider") != "manual_pix"
+        or payload.get("status") != "pending"
+        or payload.get("invoiceId") != invoice.id
+        or payload.get("paymentId") != reference
+        or not payload.keys() <= {
+            "amount", "automaticRenewal", "dueAt", "expiresAt", "fees", "invoiceId",
+            "message", "paymentId", "paymentMethodType", "provider", "qrCode",
+            "qrCodeBase64", "status", "subscriptionAmount", "ticketUrl",
+        }
+        or any(payload.get(key) for key in ("qrCode", "qrCodeBase64", "ticketUrl"))
+    )
+
+
+def prepare_manual_invoice_for_asaas(
+    db: Session,
+    restaurant_id: int,
+    invoice_id: str,
+    *,
+    actor: str,
+    reason: str,
+    external_unpaid_verified: bool,
+    now: dt.datetime | None = None,
+) -> dict[str, Any]:
+    """Preserve the cycle and retire only a reconciled, non-payable manual reference.
+
+    No provider call, charge, contract acceptance or change in access occurs here.
+    The regular Asaas flow still requires a valid acceptance and due cycle.
+    """
+    clean_reason = reason.strip()
+    if not external_unpaid_verified or len(clean_reason) < 5:
+        raise HTTPException(422, "Confirme a ausência de pagamento no extrato e informe o motivo.")
+    now = utc(now) or dt.datetime.now(dt.timezone.utc)
+    # Same lock order as the canonical charge flow.
+    restaurant = db.query(Restaurante).filter_by(id=restaurant_id).with_for_update().one_or_none()
+    subscription = db.query(SaaSSubscription).filter_by(
+        restaurante_id=restaurant_id,
+    ).with_for_update().one_or_none()
+    invoice = db.query(DirectPixFeeInvoice).filter_by(
+        id=invoice_id, restaurante_id=restaurant_id,
+    ).with_for_update().one_or_none()
+    if not restaurant or not subscription or not invoice:
+        raise HTTPException(404, "Assinatura ou fatura não encontrada.")
+    reference = f"manual-{invoice.id}"
+    previous = list(invoice.previous_payment_ids or [])
+    if reference in previous and invoice.provider in {None, "asaas"}:
+        return {"prepared": True, "alreadyPrepared": True, "invoiceId": invoice.id}
+    cycle_due = utc(subscription.current_period_end) or utc(subscription.trial_ends_at)
+    if (
+        restaurant.billing_mode != "subscription"
+        or subscription.provider not in {"asaas", "manual_pix"}
+        or subscription.status not in {"active", "past_due", "trialing"}
+        or subscription.provider_subscription_id
+        or not subscription.trial_started_at
+        or not cycle_due
+        or utc(invoice.subscription_due_at) != cycle_due
+        or invoice.period != cycle_due.strftime("%Y-%m")
+        or any(now < d for d in (cycle_due, utc(subscription.trial_ends_at),
+                                 utc(subscription.first_charge_eligible_at)) if d)
+    ):
+        raise HTTPException(409, "A fatura não pertence ao ciclo SaaS atual e vencido.")
+    if not _is_nonpayable_manual_invoice(invoice):
+        raise HTTPException(409, "A referência manual não pode ser substituída com segurança.")
+    before_data = {
+        "invoice_id": invoice.id, "provider": invoice.provider, "reference": reference,
+        "status": invoice.status, "period": invoice.period,
+        "amount": str(invoice.subscription_amount),
+    }
+    invoice.previous_payment_ids = [reference]
+    invoice.provider = None
+    invoice.provider_payment_id = None
+    invoice.provider_status = None
+    invoice.payment_payload = None
+    db.add(SuperAdminAuditLog(
+        restaurante_id=restaurant_id, actor=actor, action="SUPERADMIN_PREPARE_MANUAL_ASAAS",
+        reason=clean_reason, before_data=before_data,
+        after_data={"invoice_id": invoice.id, "status": "open", "external_unpaid_verified": True},
+    ))
+    db.commit()
+    return {"prepared": True, "alreadyPrepared": False, "invoiceId": invoice.id}
 
 
 def cancel_unpaid_restaurant_invoice(

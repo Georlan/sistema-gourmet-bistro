@@ -173,6 +173,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   const token = accessToken || getOperatorAccessToken();
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [pendingOffer, setPendingOffer] = useState<PendingContractOffer | null>(null);
+  const [contractAccepted, setContractAccepted] = useState(false);
   const [offerOpen, setOfferOpen] = useState(contractReviewRequested);
   useEffect(() => {
     if (offerOpen) void import('./PendingContractOfferForm').catch(() => {});
@@ -309,6 +310,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         wasPendingBillingRef.current = nowPending;
         const offer = (data?.pendingContractOffer as PendingContractOffer | null) ?? null;
         setPendingOffer(offer);
+        if (data?.contractAccepted === true) setContractAccepted(true);
         setLoadError('');
         hasLoadedRef.current = true;
       } else if (!hasLoadedRef.current) {
@@ -334,6 +336,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
     hasLoadedRef.current = false;
     setSubscription(null);
     setPendingOffer(null);
+    setContractAccepted(false);
     setAccessPolicy(null);
     setPolicyUnavailable(false);
     void loadSubscription();
@@ -358,7 +361,8 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
     };
   }, [loadSubscription]);
 
-  const shouldPollPending = Boolean(token && shouldPollPendingBilling(subscription, charge));
+  const requiresAcceptance = pendingOffer?.required === true;
+  const shouldPollPending = Boolean(token && (requiresAcceptance || shouldPollPendingBilling(subscription, charge)));
 
   useEffect(() => {
     if (!token || !shouldPollPending) return;
@@ -370,6 +374,12 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
       pollController?.abort();
       pollController = new AbortController();
       try {
+        if (requiresAcceptance) {
+          // An open contract may be accepted from another session. Only read the
+          // account here; do not create or reconcile a payment before acceptance.
+          await loadSubscription({ background: true, silent: true });
+          return;
+        }
         const invoiceParam = charge?.invoiceId || subscription?.currentInvoice?.id;
         const shouldCheckAsaasStatus = Boolean(
           invoiceParam && (subscription?.provider === 'asaas' || subscription?.currentInvoice?.provider === 'asaas' || charge?.invoiceId),
@@ -384,7 +394,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
             const data = await response.json().catch(() => null);
             if (data?.status === 'approved' && active) {
               setCharge(prev => (prev ? { ...prev, ...data, status: 'approved' } : prev));
-              setNotice('Pagamento confirmado! As permissões e o novo ciclo já estão ativos.');
+              setNotice('Pagamento confirmado pelo Asaas.');
               await loadSubscription({ background: true, silent: true });
               emitBillingUpdated();
               return;
@@ -412,6 +422,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
   }, [
     token,
     shouldPollPending,
+    requiresAcceptance,
     charge?.invoiceId,
     subscription?.provider,
     subscription?.currentInvoice?.id,
@@ -485,7 +496,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
       }
       if (data?.status === 'approved') {
         setCharge(prev => (prev ? { ...prev, ...data, status: 'approved' } : data));
-        setNotice('Pagamento confirmado! As permissões e o novo ciclo já estão ativos.');
+        setNotice('Pagamento confirmado pelo Asaas.');
         await loadSubscription({ background: true });
         emitBillingUpdated();
       } else {
@@ -540,7 +551,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
     return <SubscriptionLoading review={offerOpen} />;
   }
 
-  if (!subscription && !pendingOffer) {
+  if (!subscription && !pendingOffer && !contractAccepted) {
     if (loadError) {
       return (
         <section
@@ -579,7 +590,13 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
       data-testid="subscription-control-panel"
       className="my-4 rounded-2xl border border-koma-border bg-koma-panel p-5 text-sm text-koma-foreground space-y-4"
     >
-      {pendingOffer?.required && (
+      {contractAccepted && (
+        <p role="status" className="flex items-center gap-2 rounded-xl border border-koma-border bg-koma-page px-3 py-2 text-xs font-semibold">
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Termos aceitos</span>
+        </p>
+      )}
+      {pendingOffer?.required && !contractAccepted && (
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3" data-testid="pending-contract-offer-card">
           <div className="flex min-h-32 flex-wrap items-start justify-between gap-3">
             <div>
@@ -626,6 +643,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
                   token={token}
                   pendingOffer={pendingOffer}
                   onAccepted={async message => {
+                    setContractAccepted(true);
                     setOfferOpen(false);
                     setNotice(message);
                     await loadSubscription({ background: true });
@@ -701,7 +719,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
           </p>
         </div>
 
-        {!isCanceled && !setupPending && !subscription.priceConflict && (!accessPolicy && policyLoading ? (
+        {!requiresAcceptance && !isCanceled && !setupPending && !subscription.priceConflict && (!accessPolicy && policyLoading ? (
           <div className="min-h-11 w-48 rounded-xl bg-koma-raised" aria-hidden="true" />
         ) : (
           <div className="flex flex-wrap items-center gap-2">
@@ -819,9 +837,11 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
             <strong className="uppercase mr-1.5">{currentInv.operatorStatus || 'pendente'}</strong>
             Fatura {currentInv.period} em aberto ({brl(currentInv.amount)})
             {currentInv.dueAt ? ` com vencimento em ${brtDate(currentInv.dueAt)}` : ''}.
-            {' '}{currentInv.operatorNextStep || 'Clique em Ver ou pagar cobrança para exibir o QR Code / Pix Copia e Cola.'}
+            {' '}{requiresAcceptance
+              ? 'Aceite os termos para continuar para o pagamento.'
+              : currentInv.operatorNextStep || 'Clique em Ver ou pagar cobrança para exibir o QR Code / Pix Copia e Cola.'}
           </span>
-          {currentInv.hostedInvoiceUrl && (
+          {!requiresAcceptance && currentInv.hostedInvoiceUrl && (
             <a href={currentInv.hostedInvoiceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold underline">
               Abrir fatura <ExternalLink className="h-3 w-3" />
             </a>
@@ -861,7 +881,7 @@ export function SubscriptionControl({ accessToken }: { accessToken?: string }) {
         </div>
       )}
 
-      {subscription.provider === 'asaas' && !isCanceled && !setupPending && !charge && !subscription.hasPayerTaxId && (
+      {!requiresAcceptance && subscription.provider === 'asaas' && !isCanceled && !setupPending && !charge && !subscription.hasPayerTaxId && (
         <div className="flex flex-wrap items-end gap-2 text-xs">
           <label className="block">
             <span className="block text-koma-muted mb-1">CPF ou CNPJ do pagador (caso seja a primeira cobrança no Asaas)</span>

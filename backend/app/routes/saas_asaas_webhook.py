@@ -21,7 +21,6 @@ from ..services.saas_asaas import (
 )
 from ..services.saas_asaas_billing import (
     ensure_asaas_invoice_charge,
-    grant_temporary_operational_release,
     reconcile_asaas_invoice_status,
     reconcile_asaas_payment_event,
     reconcile_asaas_subscription_event,
@@ -65,15 +64,7 @@ def create_or_get_asaas_subscription_charge(
         billing_type=body.billing_type,
         allow_early=body.allow_early,
     )
-    if result.get("invoiceId") and str(result.get("status") or "").lower() in {"open", "overdue", "pending"}:
-        release = grant_temporary_operational_release(
-            db,
-            restaurant_id=int(user.restaurante_id),
-            invoice_id=str(result["invoiceId"]),
-            billing_type=body.billing_type,
-        )
-        result["temporaryReleaseGranted"] = release["granted"]
-        result["temporaryReleaseUntil"] = release["releaseUntil"]
+    # Selecting a payment method does not settle an invoice or unlock sales.
     return result
 
 
