@@ -21,6 +21,7 @@ test('details use the shared typography, format time, keep focus and return with
   expect(await dialog.evaluate(el => el.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Fechar detalhes', exact: true })).toBeFocused();
+  await dialog.getByText('Mais opções', { exact: true }).click();
   await expect(dialog.getByRole('button', { name: /Reimprimir|Conta Total/ }).first()).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -162,6 +163,7 @@ for (const fail of [false, true]) {
     await showStage(page, 'Mesas');
     await page.locator('.orders-card--salon').first().click();
     const dialog = page.locator('.orders-detail-modal');
+    await dialog.getByText('Mais opções', { exact: true }).click();
     await dialog.getByRole('button', { name: 'Mesclar mesas', exact: true }).click();
     await dialog.getByRole('radio', { name: /^Mesa 8/ }).click();
     expect(writes).toBe(0);

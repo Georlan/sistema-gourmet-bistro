@@ -182,6 +182,11 @@ export function useOperationalOrders({
       retryTimerRef.current = null;
       setFetchError(current => current?.includes('comandas') || current?.startsWith('A leitura dos pedidos') ? null : current);
       setLoadedScopeKey(requestScopeKey);
+      // Only valid rows from a fresh, authenticated read can prove closure.
+      if (Array.isArray(comandas) && comandas.every((row) =>
+        row && typeof row.id === 'string' && row.fechada === false &&
+        (row.mesa_id === null || Number.isInteger(row.mesa_id)),
+      )) return mappedOrders as readonly Order[];
     } catch (err: any) {
       if (timedOut && requestScopeKey === scopeKeyRef.current) {
         const retry = timeoutRetriesRef.current < 2;

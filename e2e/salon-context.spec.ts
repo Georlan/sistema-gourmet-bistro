@@ -32,6 +32,7 @@ test('transferência nos detalhes só envia a Comanda técnica após confirmar',
   await page.locator('article[data-table-status="occupied"]').getByRole('button', { name: 'Ver comanda' }).click();
   const details = page.getByRole('dialog', { name: 'Mesa 07', exact: true });
   expect(state.actions.filter(action => action.path.includes('/transferir/'))).toEqual([]);
+  await details.getByText('Mais opções', { exact: true }).click();
   await details.getByRole('button', { name: 'Transferir', exact: true }).click();
   await expect(details.getByRole('button', { name: 'Confirmar transferência' })).toBeDisabled();
   await details.getByRole('radio', { name: /^Mesa 8/ }).click();
@@ -178,6 +179,7 @@ test('transferência do Caixa identifica destinos ocupados sem itens e livres', 
   ] }));
   await page.reload();
   await page.getByRole('button', { name: 'Ver comanda' }).first().click();
+  await page.locator('.orders-detail-modal').getByText('Mais opções', { exact: true }).click();
   await page.locator('.orders-detail-modal').getByRole('button', { name: 'Transferir', exact: true }).click();
   const picker = page.getByRole('radiogroup', { name: 'Mesa de destino' });
   await expect(picker.getByRole('radio', { name: 'Mesa 8 · Varanda · ocupada', exact: true })).toHaveAttribute('data-occupied', 'true');

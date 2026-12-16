@@ -482,6 +482,7 @@ export function useCheckoutController({
 
       const comandaIds: string[] = (selectedOrder as any).comandaIds || [selectedOrder.id];
       const isMesaPayment = isTableCheckoutOrder(selectedOrder);
+      let tablePaymentApproved = false;
       const shouldCloseDigitalOrder = shouldAutoCloseDigitalOrderAfterPayment(
         selectedOrder,
         selectedItemIds,
@@ -530,8 +531,9 @@ export function useCheckoutController({
           }
           throw new Error(errData.detail || 'Erro ao registrar pagamento da mesa');
         }
+        const payment = mixedPayment ? await res.json() : await res.json().catch(() => null);
+        tablePaymentApproved = payment?.status === 'aprovado' && Number(payment.valor) > 0;
         if (mixedPayment) {
-          const payment = await res.json();
           confirmedAmount = Number(payment.valor);
           confirmedApproved = payment.status === 'aprovado';
         }
@@ -686,7 +688,19 @@ export function useCheckoutController({
 
       setSelectedOrder(null);
       setShowCheckoutModal(false);
-      await Promise.all([onRefreshOrders(), fetchTurno()]);
+      const [openOrders] = await Promise.all([onRefreshOrders(), fetchTurno()]);
+      if (isMesaPayment && tablePaymentApproved) {
+        const tableId = Number(selectedOrder.mesaId);
+        const tableLabel = String(tableId).padStart(2, '0');
+        const tableCheckoutClosed = Array.isArray(openOrders) && !openOrders.some(
+          (order) => Number(order.mesaId) === tableId,
+        );
+        showToast(
+          tableCheckoutClosed ? `Mesa ${tableLabel} fechada.` : `Recebimento registrado na Mesa ${tableLabel}.`,
+          'success',
+          'operation',
+        );
+      }
     } catch (err: any) {
       setErrorMsg(err.message || 'Erro de conexão ao servidor.');
     } finally {

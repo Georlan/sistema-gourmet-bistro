@@ -37,7 +37,11 @@ for (const width of [390, 1366]) for (const scale of [1, 1.4]) for (const theme 
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name:'Pedido #107' })).toBeVisible();
     await expect(dialog.getByText('Ana Teste', {exact:true})).toHaveCount(1);
+    const contact = dialog.locator('.kd-secondary-disclosure').filter({ hasText: 'Contato do pedido' }).locator('summary');
+    await expect(dialog.getByText('11900000000', {exact:true})).not.toBeVisible();
+    await contact.click();
     await expect(dialog.getByText('11900000000', {exact:true})).toBeVisible();
+    await contact.click();
     await expect(dialog.getByText('Restaurante de teste', {exact:false})).toBeVisible();
     await expect(dialog.getByRole('textbox')).toHaveCount(0);
     expect(await ratio(dialog.getByText('Pagamento no atendimento', {exact:true}))).toBeGreaterThanOrEqual(4.5);
@@ -50,8 +54,8 @@ for (const width of [390, 1366]) for (const scale of [1, 1.4]) for (const theme 
     await dialog.getByRole('button', { name:'Marcar como pronto', exact:true }).click();
     expect(await page.evaluate(()=>(window as any).detailCalls[0].action)).toBe('advanceDigitalOrder');
     await dialog.getByText('Mais opções', {exact:true}).click();
-    await dialog.getByRole('button', {name:'Reimprimir produção',exact:true}).click();
-    expect(await page.evaluate(()=>(window as any).detailCalls[1].action)).toBe('reprintProduction');
+    await dialog.getByRole('button', {name:'Reimprimir Total',exact:true}).click();
+    expect(await page.evaluate(()=>(window as any).detailCalls[1].action)).toBe('printFullTable');
     await dialog.getByText('Mais opções', {exact:true}).click();
     await page.screenshot({path:test.info().outputPath(`pedido-${width}-${scale}-${theme}.png`)});
   });

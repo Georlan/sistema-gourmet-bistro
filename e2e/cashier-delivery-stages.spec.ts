@@ -93,6 +93,7 @@ test('delivery pronto avança à última coluna, despacha e permanece até fecha
   await page.getByRole('button', { name: 'Dinheiro', exact: true }).click();
   await page.getByRole('button', { name: /Receber saldo total/i }).click();
   await expect(closing.locator('.orders-card--closing')).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: 'Pedido #87 finalizado.' })).toBeVisible();
   expect(paid).toBe(true);
   expect(transitions).toEqual(['aceito', 'pronto', 'transito', 'finalizado']);
 });

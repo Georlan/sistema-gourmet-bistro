@@ -99,3 +99,17 @@
   .kd-tools > .kd-actions-grid:has(> :only-child) { width: auto; }
   .orders-detail-modal .kd-action-art { width: 24px; height: 24px; flex-basis: 24px; }
 }
+
+/* Keep reference data and secondary tools out of the reading path. */
+.kd-secondary-disclosure { min-width: 0; }
+.kd-secondary-disclosure > summary {
+  display: flex; align-items: center; gap: .55rem; min-height: 44px;
+  padding: .35rem .65rem; border-radius: .6rem; cursor: pointer; list-style: none;
+  color: var(--koma-text-secondary); font-size: .85rem; font-weight: 650;
+}
+.kd-secondary-disclosure > summary::-webkit-details-marker { display: none; }
+.kd-secondary-disclosure > summary > svg:last-child { margin-inline-start: auto; flex: none; }
+.kd-secondary-disclosure[open] > summary > svg:last-child { transform: rotate(180deg); }
+.kd-secondary-disclosure > summary:hover { background: var(--koma-surface-raised); }
+.kd-secondary-disclosure > summary:focus-visible { outline: 2px solid var(--koma-focus-ring); outline-offset: -2px; }
+.kd-order-options[open] > .kd-tools { margin-block: .35rem; }

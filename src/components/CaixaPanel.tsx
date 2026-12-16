@@ -816,6 +816,11 @@ export function CaixaPanel({
           {toastData.msg}
         </div>
       )}
+      <div className="cashier-operation-feedback" role="status" aria-live="polite" aria-atomic="true">
+        {toastData?.placement === 'operation' && toastData.type !== 'error' && (
+          <span className="cashier-operation-feedback__message">{toastData.msg}</span>
+        )}
+      </div>
       <SidebarProvider className="contents">
         {isMobileSidebarOpen && (
           <FeatureErrorBoundary label="Menu principal">
@@ -889,7 +894,7 @@ export function CaixaPanel({
                 {(activeTab === 'cardapio_digital' || activeSubTab === 'cardapio_digital') && 'Cardápio online'}
               </h2>
               <img className="cashier-topbar__art" src="/brand/cashier/cashier-counter-v1.svg" alt="" aria-hidden="true" width="80" height="48" />
-              {toastData && toastData.type !== 'error' && <span className="cashier-feedback-inline" role="status" title={toastData.msg}>{toastData.msg}</span>}
+              {toastData && toastData.type !== 'error' && toastData.placement !== 'operation' && <span className="cashier-feedback-inline" role="status" title={toastData.msg}>{toastData.msg}</span>}
             </div>
 
             <div className={"cashier-topbar__actions flex items-center gap-2 shrink-0"}>

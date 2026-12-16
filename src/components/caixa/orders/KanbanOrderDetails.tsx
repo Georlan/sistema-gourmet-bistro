@@ -3,7 +3,7 @@ import { OrderItemComposition } from '../../shared/OrderItemComposition';
 import { itemCompositionPresentation, itemCompositionSignature, type CompositionSource } from '../../../domain/orderItemComposition';
 import React from 'react';
 import clsx from 'clsx';
-import { X, Check, Trash2, Smartphone, Clock, AlertTriangle } from 'lucide-react';
+import { X, Check, Trash2, Smartphone, Clock, AlertTriangle, Ellipsis, ChevronDown } from 'lucide-react';
 import type { Table } from '../../../types';
 import type { TableOrderContext as Context } from '../../../domain/tableReadModel';
 import { TableOrderContext } from '../../shared/TableOrderContext';
@@ -264,6 +264,8 @@ export function KanbanOrderDetails({
   const selectedDeliveryStatus = String(selectedKanbanOrder?.deliveryStatus || '').toLowerCase();
   const selectedIsReadyDelivery = selectedIsDelivery && selectedDeliveryStatus === 'pronto';
   const legacyDispatch = nextAction === undefined && selectedIsReadyDelivery;
+  const deliveryAlreadyFinished = selectedIsDelivery && selectedDeliveryStatus === 'finalizado' && !(selectedKanbanOrder.mesaId > 0);
+  const hasSecondaryActions = hasPrinting !== false || selectedKanbanOrder.mesaId > 0 || selectedCanAssociateTable || !deliveryAlreadyFinished;
   const showCourier = selectedDeliveryStatus === 'transito'
     || (selectedIsReadyDelivery && nextAction !== null && nextAction?.action !== 'refresh' && nextAction?.requiresCourier !== false);
   const selectedCanAssignCourier = selectedIsDelivery
@@ -372,12 +374,6 @@ export function KanbanOrderDetails({
           </div>
         </div>
         <div className="orders-detail-modal__body">
-          {selectedKanbanOrder.identificador && !selectedIsQuickSale && !isGeneratedTableLabel && (
-            <div className="orders-detail-modal__customer">
-              <div><span>{selectedKanbanOrder.contextoSalao ? 'Atendimento' : 'Cliente'}</span><strong>{selectedKanbanOrder.identificador}</strong></div>
-              {selectedKanbanOrder.telefone && <span className="orders-detail-modal__phone">{selectedKanbanOrder.telefone}</span>}
-            </div>
-          )}
           {selectedIsDelivery && selectedKanbanOrder.endereco && <div className="orders-detail-modal__address">
             <svg viewBox="0 0 32 40" width="28" height="35" fill="none" aria-hidden="true"><path d="M16 37S3 23 3 15a13 13 0 1 1 26 0c0 8-13 22-13 22Z" fill="#a7cfe8" stroke="#15394f" strokeWidth="2"/><circle cx="16" cy="15" r="5" fill="#15394f"/></svg>
             <div><span>Endereço de entrega</span><strong>{selectedKanbanOrder.endereco}</strong></div>
@@ -537,20 +533,38 @@ export function KanbanOrderDetails({
               )}
             </div>
           )}
-          <div className="kd-tools">
-            {hasPrinting !== false && <div className="kd-actions-grid" aria-label="Impressão">
-              <button type="button" onClick={actions.printFullTable} className="kd-action kd-action--print"><CashierDetailActionArt kind="print" /><span>Reimprimir Total</span></button>
-              {selectedKanbanOrder.mesaId > 0 && <button type="button" onClick={actions.printTableValues} className="kd-action kd-action--bill"><CashierDetailActionArt kind="bill" /><span>Conta Total</span></button>}
-            </div>}
-            {hasPrinting === false && selectedKanbanOrder.mesaId > 0 && <DigitalReceiptAction order={{ mesaId: selectedKanbanOrder.mesaId, identificador: selectedKanbanOrder.identificador, itens: selectedKanbanOrder.itens as any, valorPago: selectedKanbanOrder.amountPaid || 0, telefone: selectedKanbanOrder.telefone }} restaurantConfig={restaurantConfig} taxaServicoAtiva={taxaServicoAtiva} serviceTaxRate={serviceTaxRate} onToast={onToast} label="Compartilhar conta" />}
-            {selectedKanbanOrder.mesaId > 0 && (selectedKanbanOrder.contextoSalao || salonActions) && <CashierTableDestinations source={selectedKanbanOrder.mesaId} transfer={transfer} actions={actions} />}
-            {selectedCanAssociateTable && <CashierTableDestinations association source={0} transfer={transfer} actions={actions} />}
-          </div>
-          {selectedIsDelivery && selectedDeliveryStatus === 'finalizado' && !(selectedKanbanOrder.mesaId > 0)
-            ? <p className="text-sm text-koma-secondary">Entrega concluída.{Number(selectedKanbanOrder.amountDue || 0) > 0 && ' Registre o pagamento pendente no Caixa.'}</p>
-            : <button type="button" onClick={selectedKanbanOrder.mesaId > 0 ? actions.cancelConsumption : actions.cancelOrder} className="kd-action kd-action--cancel">
-            <CashierDetailActionArt kind="cancel" /><span>{selectedKanbanOrder.contextoSalao ? 'Cancelar toda a mesa e liberar' : selectedKanbanOrder.mesaId > 0 ? 'Cancelar somente este pedido' : 'Cancelar pedido'}</span>
-          </button>}
+          {selectedKanbanOrder.identificador && !selectedIsQuickSale && !isGeneratedTableLabel && (
+            <details className="kd-secondary-disclosure">
+              <summary><span>Contato do pedido</span><ChevronDown size={16} aria-hidden="true" /></summary>
+              <div className="orders-detail-modal__customer">
+                <div><span>{selectedKanbanOrder.contextoSalao ? 'Atendimento' : 'Cliente'}</span><strong>{selectedKanbanOrder.identificador}</strong></div>
+                {selectedKanbanOrder.telefone && <span className="orders-detail-modal__phone">{selectedKanbanOrder.telefone}</span>}
+              </div>
+            </details>
+          )}
+          {deliveryAlreadyFinished && (
+            <p className="text-sm text-koma-secondary">Entrega concluída.{Number(selectedKanbanOrder.amountDue || 0) > 0 && ' Registre o pagamento pendente no Caixa.'}</p>
+          )}
+          {hasSecondaryActions && (
+            <details className="kd-secondary-disclosure kd-order-options" key={selectedKanbanOrder.id}>
+              <summary><Ellipsis size={18} aria-hidden="true" /><span>Mais opções</span><ChevronDown size={16} aria-hidden="true" /></summary>
+              <div className="kd-tools">
+                {hasPrinting !== false && <div className="kd-actions-grid" aria-label="Impressão">
+                  <button type="button" onClick={actions.printFullTable} className="kd-action kd-action--print"><CashierDetailActionArt kind="print" /><span>Reimprimir Total</span></button>
+                  {selectedKanbanOrder.mesaId > 0 && <button type="button" onClick={actions.printTableValues} className="kd-action kd-action--bill"><CashierDetailActionArt kind="bill" /><span>Conta Total</span></button>}
+                </div>}
+                {hasPrinting === false && selectedKanbanOrder.mesaId > 0 && <DigitalReceiptAction order={{ mesaId: selectedKanbanOrder.mesaId, identificador: selectedKanbanOrder.identificador, itens: selectedKanbanOrder.itens as any, valorPago: selectedKanbanOrder.amountPaid || 0, telefone: selectedKanbanOrder.telefone }} restaurantConfig={restaurantConfig} taxaServicoAtiva={taxaServicoAtiva} serviceTaxRate={serviceTaxRate} onToast={onToast} label="Compartilhar conta" />}
+                {selectedKanbanOrder.mesaId > 0 && (selectedKanbanOrder.contextoSalao || salonActions) && <CashierTableDestinations source={selectedKanbanOrder.mesaId} transfer={transfer} actions={actions} />}
+                {selectedCanAssociateTable && <CashierTableDestinations association source={0} transfer={transfer} actions={actions} />}
+              </div>
+              {!deliveryAlreadyFinished && (
+                <button type="button" onClick={selectedKanbanOrder.mesaId > 0 ? actions.cancelConsumption : actions.cancelOrder} className="kd-action kd-action--cancel">
+                  <CashierDetailActionArt kind="cancel" />
+                  <span>{selectedKanbanOrder.contextoSalao ? 'Cancelar toda a mesa e liberar' : selectedKanbanOrder.mesaId > 0 ? 'Cancelar somente este pedido' : 'Cancelar pedido'}</span>
+                </button>
+              )}
+            </details>
+          )}
         </div>
         {(salonActions || nextAction || legacyDispatch) && <footer className="orders-detail-modal__footer kd-footer">
           {salonActions && <div className="kd-actions-grid" aria-label="Ações da mesa">

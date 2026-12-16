@@ -5,7 +5,7 @@ export interface CaixaPanelProps {
   onInitialDigitalSnapshotConsumed?: () => void;
   initialDigitalSnapshot?: import('../app/data/useCashierBootstrap').DigitalBootstrap;
   orders: Order[];
-  onRefreshOrders: () => Promise<void>;
+  onRefreshOrders: () => Promise<readonly Order[] | void>;
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   activeWaiterNome: string;
@@ -81,7 +81,7 @@ export interface LoyaltyCustomer {
   status_beneficio?: 'RESGATAVEL' | 'SALDO_EM_FORMACAO' | 'SEM_SALDO' | 'PROGRAMA_INATIVO';
 }
 
-export type CashierNotice = (message: string, type?: 'success' | 'error' | 'info') => void;
+export type CashierNotice = (message: string, type?: 'success' | 'error' | 'info', placement?: 'operation') => void;
 
 export type CashierTab = 'operacao' | 'cardapio' | 'estoque' | 'financeiro' | 'clientes'
   | 'relatorios' | 'configuracoes' | 'permissoes_cargos' | 'impressao_salao'

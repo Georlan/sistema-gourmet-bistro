@@ -174,7 +174,8 @@ test('detalhes por teclado preservam a rota de impressão da fatia sem usar o n�
   const details = page.locator('.orders-detail-modal');
   await expect(details).toContainText('Prato em preparo');
   await expect(details).not.toContainText('Prato da segunda rodada');
-  await details.getByRole('button', { name: 'Reimprimir produção', exact: true }).click();
+  await details.getByText('Mais opções', { exact: true }).click();
+  await details.getByRole('button', { name: 'Reimprimir Total', exact: true }).click();
   await expect.poll(() => state.actions.filter(action => action.path.endsWith('/imprimir-recibo'))).toEqual([
     { path: '/comandas/check-phase7-24/imprimir-recibo', query: '', method: 'POST', body: null },
   ]);
@@ -187,7 +188,8 @@ test('falha de impressão mantém os detalhes abertos e não informa sucesso', a
   await launch.focus();
   await launch.press('Space');
   const details = page.locator('.orders-detail-modal');
-  await details.getByRole('button', { name: 'Reimprimir produção', exact: true }).click();
+  await details.getByText('Mais opções', { exact: true }).click();
+  await details.getByRole('button', { name: 'Reimprimir Total', exact: true }).click();
   await expect(page.getByText('Erro ao solicitar reimpressão.', { exact: true })).toBeVisible();
   await expect(details).toBeVisible();
   expect(state.actions.filter(action => action.path.endsWith('/imprimir-recibo'))).toHaveLength(1);
@@ -199,6 +201,7 @@ test('cancelar pelo detalhe do pedido envia somente os IDs dos itens daquela fat
   const details = page.locator('.orders-detail-modal');
   await expect(details).not.toContainText('Prato da segunda rodada');
   await expect(details.getByRole('combobox', { name: 'Mesa de destino' })).toHaveCount(0);
+  await details.getByText('Mais opções', { exact: true }).click();
   await details.getByRole('button', { name: 'Cancelar somente este pedido', exact: true }).click();
   const confirmation = page.getByRole('dialog', { name: 'Cancelar somente este pedido?' });
   await expect(confirmation.getByRole('button', { name: 'Cancelar pedido', exact: true })).toBeDisabled();
@@ -220,6 +223,7 @@ test('cancelar a mesa inteira permanece uma ação de Salão com motivo e escopo
   const details = page.locator('.orders-detail-modal');
   await expect(details).toContainText('Prato em preparo');
   await expect(details).toContainText('Prato da segunda rodada');
+  await details.getByText('Mais opções', { exact: true }).click();
   await details.getByRole('button', { name: 'Cancelar toda a mesa e liberar', exact: true }).click();
   const confirmation = page.getByRole('dialog', { name: 'Cancelar consumo e liberar Mesa 7?' });
   await expect(confirmation.getByRole('button', { name: 'Cancelar e liberar', exact: true })).toBeDisabled();
@@ -234,6 +238,7 @@ test('transferência do Salão usa Comanda técnica e o destino selecionado', as
   const state = await openOperationalScenario(page, { subtab: 'mesas' });
   await page.locator('article[data-table-status="occupied"]').getByRole('button', { name: 'Ver comanda' }).click();
   const details = page.locator('.orders-detail-modal');
+  await details.getByText('Mais opções', { exact: true }).click();
   await expect(details.getByRole('button', { name: 'Transferir', exact: true })).toBeDisabled();
   await details.getByRole('combobox', { name: 'Mesa de destino' }).selectOption('8');
   expect(state.actions.filter(action => action.path.includes('/transferir/'))).toHaveLength(0);

@@ -11,6 +11,7 @@ import './caixa/pdv/cashierPdvMobileWorkspace.css';
 import './caixa/pdv/cashierPdvTablePicker.css';
 import CashierPdvView from './caixa/pdv/CashierPdvView';
 import { useCashierPdv } from './caixa/pdv/useCashierPdv';
+import type { CaixaPanelProps } from './caixa/cashierContracts';
 import { KomaLogo } from './KomaLogo';
 
 const ATTENDANT_ORDER_TYPES = ['pickup', 'delivery'] as const;
@@ -24,7 +25,7 @@ interface AttendantQuickOrderPanelProps {
   cardapio_ativo_id?: string | null;
   cardapios_ativos_ids?: string[];
   catalogReady: boolean;
-  onRefreshOrders: () => Promise<void>;
+  onRefreshOrders: CaixaPanelProps['onRefreshOrders'];
   onOptimisticAddOrder?: (newOrder: any) => void;
   onLogout: () => void;
 }

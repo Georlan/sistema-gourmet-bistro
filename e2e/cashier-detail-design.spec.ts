@@ -19,6 +19,12 @@ for (const theme of ['dark', 'light']) {
     const cancel = dialog.getByRole('button', { name: 'Cancelar somente este pedido', exact: true });
     await expect(dialog.locator('.orders-detail-modal__items')).toBeVisible();
     await expect(dialog.getByRole('region', { name: 'Composição do total' })).toBeVisible();
+    const more = dialog.locator('.kd-order-options > summary');
+    await expect(more).toBeVisible();
+    await expect(print).not.toBeVisible();
+    await expect(cancel).not.toBeVisible();
+    await more.focus();
+    await page.keyboard.press('Enter');
     await expect(print).toBeVisible();
     await expect(cancel).toBeVisible();
     const printStyle = await print.evaluate(el => ({ foreground: getComputedStyle(el).color, background: getComputedStyle(el).backgroundColor }));
@@ -29,6 +35,7 @@ for (const theme of ['dark', 'light']) {
     await print.click();
     await expect(dialog).toHaveCount(0);
     await page.locator('.orders-card--salon').first().click();
+    await more.click();
     await cancel.click();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole('dialog').getByRole('button', { name: 'Cancelar pedido', exact: true })).toBeDisabled();

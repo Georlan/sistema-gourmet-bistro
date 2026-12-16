@@ -477,6 +477,7 @@ test('Retiradas e Entregas permitem completar o trabalho normal sem voltar ao Ka
   await seedCashierSession(page);
   const state = await mockFulfillmentBackend(page);
   await page.goto('/?view=caixa');
+  await openFulfillmentWorkspace(page, 'retiradas');
 
   const pickups = page.locator('#cashier-pickups-workspace');
   await expect(pickups).toBeVisible();
@@ -501,6 +502,7 @@ test('Retiradas e Entregas permitem completar o trabalho normal sem voltar ao Ka
   await pickupCheckout.click();
   await expect(page.getByRole('button', { name: 'Dinheiro', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('dialog', { name: 'Receber pagamento' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Receber pagamento' }).getByRole('heading', { name: 'Pedido #5001', exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 
   await page.reload();
@@ -1176,6 +1178,7 @@ test('cancelar retirada pronta usa lifecycle canônico e remove o pedido sem cob
   const card = page.locator('.orders-card--closing').filter({ hasText: 'Ana Retirada' });
   await expect(card).toBeVisible();
   await card.click();
+  await page.locator('.orders-detail-modal').getByText('Mais opções', { exact: true }).click();
   await page.locator('.orders-detail-modal').getByRole('button', { name: 'Cancelar pedido', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Cancelar este pedido?' });
   await dialog.getByPlaceholder('Ex.: pedido lançado por engano').fill('Cliente desistiu da retirada');

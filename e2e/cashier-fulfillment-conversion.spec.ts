@@ -44,6 +44,7 @@ for (const failure of [false, true]) {
     await card.click();
     const detail = page.locator('.orders-detail-modal');
     await expect(detail.getByRole('button', { name: 'Marcar pronto para retirada' })).toHaveCount(0);
+    await detail.getByText('Mais opções', { exact: true }).click();
     const associate = detail.getByRole('button', { name: 'Vincular mesa' });
     await associate.click();
     const chooser = detail.getByRole('region', { name: 'Vincular mesa' });

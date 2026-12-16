@@ -1183,9 +1183,11 @@ export function useCashierOrders({
     if (pendingDeliveryOrderIds.has(orderKey)) return false;
     setPendingDeliveryOrderIds((current) => new Set(current).add(orderKey));
     try {
+      const number = deliveryOrders.find(order => String(order.id) === orderKey)?.numeroPedido;
       const res = await fetch(`${apiBaseUrl}/comandas/${orderId}/fechar`, { method: 'PUT', headers: authHeaders });
       if (res.ok) {
         setSelectedKanbanOrder(null);
+        showToast(number ? `Pedido #${number} finalizado.` : 'Pedido finalizado.', 'success', 'operation');
         setDeliveryOrders((current) => current.filter((order) => String(order.id) !== String(orderId)));
         void Promise.all([fetchDeliveryOrders(), onRefreshOrders()]);
         return true;
