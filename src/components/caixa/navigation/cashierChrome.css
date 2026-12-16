@@ -846,3 +846,51 @@
   }
   .cashier-shell .cashier-billing-notice__action:hover { background: var(--koma-action-hover, var(--koma-action-bg)); }
 }
+
+/* Novos pedidos belongs beside the sales identity, not inside the queue filters. */
+.cashier-shell .cashier-topbar .cashier-topbar__incoming-orders {
+  flex: 0 0 auto;
+  min-height: 44px;
+  min-width: 44px;
+  gap: .35rem;
+  padding: 0 .55rem;
+  color: var(--koma-text-primary);
+  border-color: var(--koma-border-default);
+  background: var(--koma-surface-raised);
+}
+.cashier-shell .cashier-topbar .cashier-topbar__incoming-orders:hover {
+  border-color: var(--koma-border-strong);
+  background: var(--koma-surface-card);
+}
+.cashier-shell .cashier-topbar .cashier-topbar__incoming-orders[data-has-orders="true"] {
+  background: var(--kc-chrome-selected);
+  color: var(--kc-chrome-on-selected);
+  border-color: var(--koma-accent-border);
+}
+.cashier-shell .cashier-topbar .cashier-topbar__incoming-orders:focus-visible {
+  outline: 2px solid var(--koma-focus-ring);
+  outline-offset: -3px;
+}
+.cashier-shell .cashier-topbar .cashier-topbar__incoming-orders > img { flex: 0 0 1.75rem; }
+.cashier-shell .cashier-topbar .cashier-topbar__incoming-orders .orders-new-orders__count {
+  position: static;
+  width: auto;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding-inline: .2rem;
+  border: 0;
+  background: var(--kc-chrome-on-selected);
+  color: var(--kc-chrome-selected);
+}
+@media (max-width: 1023px) {
+  .cashier-shell .cashier-topbar .cashier-topbar__incoming-orders { width: 44px; justify-content: center; padding-inline: .2rem; }
+  .cashier-topbar__incoming-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .cashier-shell .cashier-topbar .cashier-topbar__incoming-orders .orders-new-orders__count {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    min-width: 1rem;
+    height: 1rem;
+    font-size: .65rem;
+  }
+}
