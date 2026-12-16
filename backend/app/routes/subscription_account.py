@@ -360,7 +360,11 @@ def cancel_subscription(user=Depends(administrator), db=Depends(get_db)):
                         if exc.status_code in {404, 410}:
                             open_inv.status = 'canceled'
                             open_inv.provider_status = 'DELETED'
-                        continue
+                            continue
+                        raise HTTPException(
+                            502,
+                            'Não foi possível consultar a cobrança em aberto no Asaas para cancelamento. Tente novamente.',
+                        ) from exc
                     remote_status = str((remote_pmt or {}).get('status') or '').upper()
                     if remote_status in {'CONFIRMED', 'RECEIVED', 'RECEIVED_IN_CASH'}:
                         reconcile_asaas_invoice_status(
@@ -377,6 +381,11 @@ def cancel_subscription(user=Depends(administrator), db=Depends(get_db)):
                             if exc.status_code in {404, 410}:
                                 open_inv.status = 'canceled'
                                 open_inv.provider_status = 'DELETED'
+                            else:
+                                raise HTTPException(
+                                    502,
+                                    'Não foi possível cancelar a cobrança em aberto no Asaas. Tente novamente.',
+                                ) from exc
             elif recurring:
                 if not sub.provider_subscription_id:
                     raise HTTPException(409, 'Assinatura sem vínculo com o provedor.')

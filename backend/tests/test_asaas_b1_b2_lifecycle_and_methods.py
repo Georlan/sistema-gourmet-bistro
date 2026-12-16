@@ -359,6 +359,23 @@ def test_b2_boleto_pass_through_vs_founder_absorption_and_settlement(monkeypatch
         assert inv.provider_fee_amount == Decimal("0.79")
         assert inv.net_amount == Decimal(res["grossAmount"]) - Decimal("0.79")
 
+        # Estorno integral com repasse inclui feePassThroughAmount no valor estornável
+        fake.payments_by_id[pmt_id] = {
+            **fake.payments_by_id[pmt_id],
+            "status": "REFUNDED",
+            "refunds": [{"status": "DONE", "value": gross_val}],
+        }
+        refund_res = reconcile_asaas_payment_event(
+            db,
+            event_id=f"evt_b2_ref_{uuid.uuid4().hex[:8]}",
+            event_type="PAYMENT_REFUNDED",
+            payment_payload={"id": pmt_id, "customer": "cus_b1b2_001"},
+            asaas_service=fake,
+        )
+        assert refund_res["reconciled"] is True
+        db.refresh(inv)
+        assert inv.status == "refunded"
+
 
 def test_b1_recover_missed_events_orphans_subscription_overdue_and_stuck_webhooks(monkeypatch):
     monkeypatch.setenv("KOMA_SAAS_BILLING_PROVIDER", "asaas")
@@ -614,3 +631,93 @@ def test_b1_super_admin_reprocess_webhook_accepts_subscription_and_stuck_receive
         ev_after = db.query(SaaSBillingWebhookEvent).filter_by(id=ev_id).one()
         assert sub_after.provider_subscription_id == "sub_reproc_1"
         assert ev_after.processing_status == "processed"
+
+
+def test_b1_recover_failed_webhook_without_tenant_id_and_retryable_cancel(monkeypatch):
+    from fastapi import HTTPException
+    from app.routes.subscription_account import cancel_subscription
+
+    now = dt.datetime.now(dt.timezone.utc)
+    with SessionLocal() as db:
+        rest, user, sub = _seed_asaas_tenant(
+            db,
+            slug=f"b1-nulltid-{uuid.uuid4().hex[:6]}",
+            plan="pro",
+            payment_method_type="pix",
+            status="active",
+            provider_subscription_id="sub_null_tid_1",
+        )
+        ev = SaaSBillingWebhookEvent(
+            id=str(uuid.uuid4()),
+            provider="asaas",
+            provider_event_id=f"evt_null_tid_{uuid.uuid4().hex[:8]}",
+            event_type="SUBSCRIPTION_INACTIVATED",
+            provider_payment_id=None,
+            provider_customer_id="cus_b1b2_001",
+            external_reference=None,
+            restaurante_id=None,
+            processing_status="failed",
+            processing_reason="gateway_lookup_failed:502",
+            payload_summary={"subscriptionId": "sub_null_tid_1"},
+            received_at=now - dt.timedelta(minutes=10),
+        )
+        db.add(ev)
+        db.commit()
+        ev_id = ev.id
+        rest_id = rest.id
+
+        fake_sub = _FakeAsaasB1B2(
+            subs_by_id={
+                "sub_null_tid_1": {
+                    "id": "sub_null_tid_1",
+                    "customer": "cus_b1b2_001",
+                    "status": "INACTIVE",
+                    "deleted": True,
+                    "externalReference": f"koma-sub-{rest_id}",
+                }
+            }
+        )
+        rec = recover_missed_asaas_events(db, restaurant_id=rest_id, now=now, asaas_service=fake_sub)
+        assert rec["reprocessedWebhooks"] == 1
+        db.refresh(sub)
+        db.refresh(ev)
+        assert sub.provider_subscription_id is None
+        assert ev.processing_status == "processed"
+        assert ev.restaurante_id == rest_id
+
+        # Agora testa cancel_subscription mantendo retryable se cancel_payment falhar (5xx/timeout)
+        inv = DirectPixFeeInvoice(
+            id=str(uuid.uuid4()),
+            restaurante_id=rest_id,
+            period="2026-12",
+            fees=Decimal("0.00"),
+            subscription_amount=Decimal("179.90"),
+            status="open",
+            provider="asaas",
+            provider_payment_id="pay_fail_cancel_1",
+            provider_status="PENDING",
+            external_reference="ref_fail_cancel_1",
+            due_at=sub.current_period_end,
+            subscription_due_at=sub.current_period_end,
+        )
+        db.add(inv)
+        db.commit()
+
+        class _FailingCancelAsaas(_FakeAsaasB1B2):
+            def cancel_payment(self, payment_id: str):
+                raise SaasAsaasError("Timeout no Asaas", status_code=504)
+
+        monkeypatch.setattr(
+            "app.routes.subscription_account.default_saas_asaas_service",
+            _FailingCancelAsaas(
+                payments_by_id={"pay_fail_cancel_1": {"id": "pay_fail_cancel_1", "status": "PENDING"}}
+            ),
+        )
+        with pytest.raises(HTTPException) as exc_info:
+            cancel_subscription(user=user, db=db)
+        assert exc_info.value.status_code == 502
+        db.rollback()
+        db.refresh(sub)
+        db.refresh(inv)
+        assert sub.status == "active"
+        assert inv.status == "open"

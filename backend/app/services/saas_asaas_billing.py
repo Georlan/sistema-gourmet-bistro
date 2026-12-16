@@ -1354,7 +1354,7 @@ def _record_partial_asaas_refund(db: Session, invoice: DirectPixFeeInvoice, paym
         return "partial_refund_without_completed_items"
 
     total = _completed_refunds_total(refunds)
-    gross = Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))
+    gross = _expected_invoice_charge_amount(invoice)
     if total is None or total >= gross:
         return "invalid_partial_refund_amount"
 
@@ -1462,7 +1462,7 @@ def _record_full_asaas_refund(
 ) -> bool | None:
     """Registra estorno terminal. None indica divergência nas parcelas informadas."""
     previous_status = invoice.status
-    gross = (Decimal(str(invoice.fees or 0)) + Decimal(str(invoice.subscription_amount or 0))).quantize(_MONEY_QUANTUM)
+    gross = _expected_invoice_charge_amount(invoice)
     refunds = payment.get("refunds")
     if refunds is not None and (not isinstance(refunds, list) or _completed_refunds_total(refunds) != gross):
         # Older/chargeback responses can omit the array; when supplied, it must
@@ -2093,13 +2093,16 @@ def recover_missed_asaas_events(
         if recovered_orphans or recovered_subscription_payments:
             db.commit()
 
-    # 3. Webhooks Asaas presos em failed ou received antigo
+    # 3. Webhooks Asaas presos em failed ou received antigo (inclusive sem restaurante_id ainda atribuído)
     stale_cutoff = now - dt.timedelta(minutes=max(1, int(stale_received_minutes)))
     stuck_events = (
         db.query(SaaSBillingWebhookEvent)
         .filter(
             SaaSBillingWebhookEvent.provider == "asaas",
-            SaaSBillingWebhookEvent.restaurante_id == restaurant_id,
+            or_(
+                SaaSBillingWebhookEvent.restaurante_id == restaurant_id,
+                SaaSBillingWebhookEvent.restaurante_id.is_(None),
+            ),
             or_(
                 SaaSBillingWebhookEvent.processing_status == "failed",
                 (SaaSBillingWebhookEvent.processing_status == "received")
@@ -2107,10 +2110,17 @@ def recover_missed_asaas_events(
             ),
         )
         .order_by(SaaSBillingWebhookEvent.received_at.asc())
-        .limit(5)
+        .limit(10)
         .all()
     )
     for ev in stuck_events:
+        if ev.restaurante_id is None:
+            ext_ref = str(ev.external_reference or "").strip()
+            parsed_inv = parse_asaas_invoice_reference(ext_ref) if ext_ref else None
+            parsed_sub = parse_asaas_subscription_reference(ext_ref) if (ext_ref and parsed_inv is None) else None
+            ref_rid = parsed_inv[0] if parsed_inv is not None else parsed_sub
+            if ref_rid is not None and ref_rid != int(restaurant_id):
+                continue
         try:
             if str(ev.event_type or "").startswith("SUBSCRIPTION_"):
                 summary = ev.payload_summary if isinstance(ev.payload_summary, dict) else {}
