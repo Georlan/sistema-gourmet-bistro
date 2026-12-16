@@ -1,4 +1,4 @@
-# GUIA VIVO DE EVOLUÇÃO KÔMA — PLANO MESTRE B0–B13 (v2.0)
+# GUIA VIVO DE EVOLUÇÃO KÔMA — PLANO MESTRE B0–B18 (inventário v3; histórico v2.0)
 
 **Guia de acompanhamento estratégico, arquitetural e de homologação. Não é fonte canônica do produto.** Se houver divergência, prevalecem código, configuração, contratos e testes versionados na `main`; oferta aceita e ativação em produção exigem evidência própria.
 **Repositório:** `Georlan/sistema-gourmet-bistro` (`main`)  
@@ -9,6 +9,8 @@
 **Base histórica preservada:** Auditoria independente ChatGPT de 22/11/2026 sobre SHA `96d3729f949ca3ff0f395777bdc37177000904dc`
 
 ---
+
+**Escopo prospectivo e Auditoria Integral v3 (16/12/2026):** consultar a [Seção M](#se%C3%A7%C3%A3o-m--invent%C3%A1rio-mestre-de-capacidades-16122026-revis%C3%A3o-de-escopo-v3) para o inventário B0–B18, a [Seção N](#se%C3%A7%C3%A3o-n--auditoria-integral-b0b18-16122026--guia-vivo-v3) e o inventário estruturado [`guia-vivo-v3-inventory.json`](./guia-vivo-v3-inventory.json) para as notas consolidadas atuais de B0–B18. As tabelas numéricas `v2.0` abaixo são preservadas exclusivamente como histórico.
 
 ## B14 — Conformidade jurídica, regulatória e governança
 
@@ -1028,3 +1030,362 @@ Base verificada: `origin/main` (`c58a8b3e4`). **Trava anti-inflação mantida:**
 | **B5/B8/B9 · Onda 5** — Gestão Estoque/Compras (`recebido_parcial`), Conciliação por período e CRM/Fidelidade/Cupons | `integrado` | `b8-b9-gestao-crm` (QA `#119`) | 15/12/2026 | `c547fcbf1` / [#1858](https://github.com/Georlan/sistema-gourmet-bistro/pull/1858) | Fixes P2/CI (`#106`/`#111`->`#117`); `focus:check -- --e2e` (`2 passed, 4 skipped` de `KOMA_B8_E2E_API`), suíte roteada `18 passed` em `390`/`1366`, `audit:light`, `audit:perf`, prints `360`/`390`/`1366` claro/escuro | Campanhas WhatsApp desligadas por flag; adquirentes dependem de B5/B7 | Publicação e homologação comercial B8/B9 em campo pendentes | Confirmar deploy e validar inventário/conciliação pós-publicação |
 | **B0–B2/B11–B12/B15/B17 · Onda 6** — Central Super Admin (Saúde, Acessos/Auditoria redigidos, WCAG 2.2 e prévias protegidas) | `integrado` (Central) / `bloqueado` (B15/B17 flag) | `central-evolucao` (QA `#128`) | 15/12/2026 | `f3baa9f6f` / [#1861](https://github.com/Georlan/sistema-gourmet-bistro/pull/1861) | Fix P2 (`#124`->`#126`: `tenantsAvailable`/`tenantsStatus` anti-zero falso); `focus:check -- --e2e` (`8 passed`), suíte Super Admin `78 passed` (3 specs legados fora de escopo), `audit:light`, `audit:perf`, prints `360`/`390`/`1366` claro/escuro | `isEvolutionPreviewEnabled` fechada em produção; 3 specs legados com seletores/WS preexistentes | Publicação da Central e contratos B15/B17 pendentes | Confirmar deploy em `central.komafood.com.br` e manter prévias fechadas em produção |
 | **B6/B10/B13/B14 · Onda 6** — Conta & assinatura, Fiscal (NFC-e) vs SaaS, Implantação/Ajuda e Prévias QA (`Totem`/`Balança`/`Rodízio`) | `integrado` (UI) / `bloqueado` (SEFAZ/hardware/QA flag) | `b6-b10-conta-fiscal` (QA `#131`) | 15/12/2026 | `c58a8b3e4` / [#1862](https://github.com/Georlan/sistema-gourmet-bistro/pull/1862) | Fix P2 (`#127`->`#130`: aguarda `/api/onboarding/status` antes de `CatalogAssistanceUpload`); `focus:check -- --e2e` (`96 passed` em `390`/`1366`), `audit:light`, `audit:perf`, prints `360`/`390`/`1366` claro/escuro | Confundir prévia QA (`qaPreviews.ts`, desligada em produção) com oferta comercial | Emissão SEFAZ NFC-e real (`0` providers), hardware Totem/Balança e fluxo Rodízio seguem `bloqueado` | Confirmar deploy Cloudflare Pages e manter prévia QA desligada em produção |
+
+---
+
+## Seção M — Inventário mestre de capacidades (16/12/2026, revisão de escopo v3)
+
+Esta seção é a referência prospectiva para a próxima auditoria de B0–B18; não altera a oferta, não ativa flags e não substitui evidências históricas. As pontuações anteriores são exclusivamente históricas. B15–B18 permanecem candidatos até aprovação de escopo e gates; B14 é transversal. Preservar IDs e backlog A01–L08. Fonte externa: inventário BeeFood → KÔMA de 16/12/2026 (painel observado em leitura e site público); telas, menus e anúncios não comprovam execução. KDS externo não abriu, Histórico parcialmente carregado, nenhuma transação ou hardware testado. Referências: https://beefood.app/ e https://beefood.com.br/planos-e-preco. Os registros de PR abaixo são evidências documentais a reconfirmar na auditoria, não nova homologação.
+
+### M.1 — Escopo por bloco e critérios de prova
+
+| ID | Capacidades a inventariar individualmente | Base registrada / prova exigida |
+|---|---|---|
+| B0 | Infra, CI/CD, observabilidade, backups, restauração integral, FinOps, saúde de dependências, alertas e central de operação | #1842/#1843/#1861; restaurar ambiente isolado e medir custo/recuperação |
+| B1 | Auth, RBAC por ação/loja, RLS, revogação, auditoria, isolamento de dispositivos, credenciais, webhooks, idempotência, privacidade e importação autorizada | #1843; testes negativos entre tenants e replay |
+| B2 | Hot paths, SQL/pool/índices, carregamento coordenado, cache, realtime, filas, frontend mobile e dispositivos modestos | #1841/#1843; cache frio, rede lenta, falha e primeira ação útil |
+| B3 | Catálogo mestre, famílias/variantes, pizza, combos, complementos compartilhados, edição em lote, importação revisada por imagem/iFood, preços programados, multicardápio por turno, exceções/feriados, pausa automática, disponibilidade, links/QR por modalidade, checkout, agendamento, cobertura e mínimo, cinco modelos de venda | #1832/#1834 citados no inventário; #1836/#1837/#1855/#1860 no Guia; mesmo SKU em dois turnos, virada de dia, conflito de preço e rollback |
+| B4 | Pedidos/PDV, mesas/comandas, agrupamento/transferência/reabertura, nome preservado, garçom, turno/caixa, sangria/suprimento, quebra, histórico de turnos encerrados e eventos por item, cancelados/concluídos, KDS por estação, preparo parcial, cronômetros, despacho, agendados, retirada, entrega, frota própria, impressão por via/setor, templates, reimpressão, balança/peso/rodízio | #1838/#1854/#1856/#1859; #1878 citado no inventário, verificar merge; fechar mesa sem recarregar, distinguir preparo/entrega/quitação, testar loja sem mesa/entrega e papel físico |
+| B5 | Pix próprio declarado vs confirmado, Pix integrado, cartão online/presencial, split/conta parcial/por item, TEF/Pinpad, SmartPOS, estorno, recebíveis, taxas, bruto/líquido/repasse, conciliação, fiado com limite/vencimento/parcial | #1858 e fundações históricas; TEF inventariar contrato, adapter, sessão, autorização, cancelamento, timeout, reconciliação e hardware separadamente; não presumir homologação |
+| B6 | Provisionamento, trial, planos/entitlements, contrato/aceite, assinatura Asaas, cobrança/renovação/reativação, bloqueio, Super Admin, adicionais e onboarding técnico | #1844/#1853/#1862; contrato canônico 2026-11-business-v4, preservar Founders e direitos aceitos; pagamento consumidor é B5 |
+| B7 | iFood prioritário: credenciamento, catálogo/de-para, eventos, aceite manual, replay, cancelamentos, sincronização, diagnóstico, conciliação; demais marketplaces somente por demanda e acesso oficial | #1857 UI, produção comercial bloqueada no Guia; provar retomada única e isolamento |
+| B8 | Estoque/insumos, inventário, unidades/conversões, mínimo, perdas, movimentações, compras/fornecedores, XML revisado, fichas/sub-receitas/rendimento, lotes/validade/FEFO, baixa por venda/adicional, custo datado, CMV teórico vs real, margem por canal, CP/CR, DRE competência, fluxo caixa, exportação e BI de vendas/produção/entregas | #1532/#1539/#1858/#1860; motor existente, não recriar; custo ausente não é zero; provar lote→venda→baixa→CMV→conciliação |
+| B9 | Clientes, vínculo confiável, RFV/recorrência, avaliações, cupons, pontos/cashback, reversão de benefícios, funil visita→produto→carrinho→checkout→pedido confirmado, UTM/atribuição, Pixel/CAPI/GA4/GTM conforme consentimento, campanhas oficiais WhatsApp/SMS, segmentação, opt-out e frequência | #1858/#1844; campanhas WA desligadas segundo Guia; medir recompra e conversão sem duplicar eventos |
+| B10 | Fiscal restaurante: cadastro tributário, A1/CSC, NFC-e/NF-e, autorização, cancelamento, inutilização, contingência, XML, eventos recebidos, carta de correção quando aplicável, pacote contador, multi-UF | #1862 UI; Guia registra zero providers reais; homologar jurisdição e separar NFS-e SaaS |
+| B11 | Escala 1/10/25/50/100 lojas, PG17, RTT 25ms, p95/5xx/timeouts, pool/transação/SQL, custo marginal e gatilhos | #1841; reproduzir benchmark, não extrapolar SQLite |
+| B12 | Continuidade, outbox, retry/replay, journal, impressão resiliente, rede móvel, offline real, reconexão e reconciliação | #1838/#1859; falha de rede/dispositivo sem duplicar pedido, pagamento ou impressão; spooler não comprova papel |
+| B13 | Implantação autônoma, importação autorizada com prévia/de-para/rollback, presets, primeiro pedido, ajuda contextual, diagnóstico, suporte, treinamento, novidades e sugestões | #1842/#1844/#1862; jornada dono→primeira venda→fechamento sem intervenção desnecessária |
+| B14 | Governança, contratos, LGPD, obrigações do KÔMA, NFS-e mensalidades, evidências e controles de ativação | matriz legal existente; verificar versão vigente, não confundir integração e ativação |
+| B15 | Redes/franquias/marcas, catálogo matriz, exceções locais, permissões, compras/estoque e DRE consolidados, publicação versionada, onboarding em lote | candidato existente L.4; #1861 prévia protegida; duas lojas sintéticas com isolamento e agregação sem duplicação |
+| B16 | API externa versionada, webhooks assinados, escopos/quotas/revogação, sandbox, portal/documentação, parceiros ERP/contabilidade/logística e indicação comercial | candidato existente L.4; adapter/outbox e MCP interno são fundações; parceiro integra pedido sintético e replay não duplica |
+| B17 | Inteligência operacional, resumo do turno, anomalias, previsão de demanda, compras e preço, assistente de cardápio, automação com preview/aprovação, trilha e limites | candidato existente L.4; #1861 prévia protegida; backtest e piloto voluntário, sem ações autônomas sensíveis |
+| B18 | Autoatendimento e Terminais: totem, tablet, pareamento mesa/comanda, sessão isolada/reset, acessibilidade, pagamento e pedido no mesmo motor, contingência, gestão de dispositivos | numeração proposta para candidato já existente; #1862 prévia QA; venda física completa, falha e recuperação; balança/rodízio continuam B3/B4, TEF B5 |
+
+### M.2 — Logística e navegação
+
+Logística avançada permanece subfrente B4 (despacho, frota, mapa, rastreio, taxa/km, bairros, prova de entrega, roteirização, acerto), com conectores B7/B16 e conciliação B5. Reservar B19 apenas se piloto justificar operação multioperador e dono independente; não é bloco ativo. Vendas → Entregas é operação, Equipe → Entregadores cadastro/permissões, Relatórios → Entregas análise. Histórico único por turno; expedição não é segunda fila. Cardápio → Produtos, Complementos, Cardápios, Horários, Links e QR; Operação → Cozinha, Impressão/dispositivos; Clientes → Base, Fidelidade, Campanhas habilitadas, Avaliações; Gestão → Estoque/compras, Receitas/produção, Financeiro, Fiscal, Equipe; Configurações → Empresa, Integrações, Auditoria, Conta/assinatura. Direção de navegação, não ordem de alteração de código. Ocultar módulos não aplicáveis, manter prévias explicitamente restritas, sem compra falsa. Painel inicial com indicadores acionáveis; BI detalhado usa mesma fonte.
+
+### M.3 — Sequência e limites comerciais
+
+1. Turno e expedição B4/B5/B7; 2. multicardápio B3/B15/B6 sem recadastro; 3. ficha técnica/CMV B8; 4. conversão/recorrência B9; 5. iFood e fiscal B7/B10; 6. pilotos B15–B18 conforme demanda. Programação manhã/almoço/noite não equivale a marca/unidade independente; eventual adicional exige validação de demanda, contrato e homologação. Não copiar preços, integrações ou ofertas BeeFood. Nenhuma alteração no product-contract.json nesta revisão.
+
+### M.4 — Contrato da próxima auditoria (sem pontuação nesta revisão)
+
+Fixar SHA de origin/main, confrontar PRs abertos/merges, scale-up-tracker, Product DNA, AGENTS.md, product-contract.json e código/testes. Decompor cada capacidade em critérios atômicos com IDs estáveis, peso justificado e evidência arquivo:linha/SHA/teste. Separar estrutura técnica, comportamento integrado, publicação e homologação; classificar ausente, não verificado, fundação, parcial, integrado, publicado, homologado ou bloqueado. Não inferir inexistência de ausência de busca; não contar mocks, telas ou flags como operação real. Uma nota atual por capacidade e por bloco será calculada posteriormente com denominador explícito, sem misturar histórico ou duplicar dependências. Para TEF, por exemplo, medir estrutura própria e reutilizável sem confundir com pagamento físico; apresentar lacunas e confiança. Proteger ID 6, usar dados sintéticos e ambientes isolados, sem transações reais. Não corrigir produto durante a auditoria; abrir backlog focal após relatório.
+
+---
+
+## Seção N — Auditoria Integral B0–B18 (16/12/2026 — Guia Vivo v3)
+
+- **SHA auditado (`origin/main` e confirmado em produção via `/api/contracts/readiness`):** `e3a23e5018d56087eeb8d7829d0efa46a84602f3`
+- **Escopo prospectivo de referência:** [PR #1883](https://github.com/Georlan/sistema-gourmet-bistro/pull/1883) (consolidado na [Seção M](#se%C3%A7%C3%A3o-m--invent%C3%A1rio-mestre-de-capacidades-16122026-revis%C3%A3o-de-escopo-v3); auditoria executada estritamente sobre código e evidências integradas na `origin/main`).
+- **Inventário estruturado:** [`docs/architecture/guia-vivo-v3-inventory.json`](./guia-vivo-v3-inventory.json) (19 blocos, 143 capacidades atômicas).
+- **Fórmula por capacidade:** `Nota = 20% Fundação + 35% Implementação + 15% Integração nas Jornadas + 15% Testes/Segurança/Recuperação + 15% Homologação Operacional`.
+- **Média consolidada:** **75.26%** nos blocos ativos (**B0–B14**) | **62.80%** no universo completo (**B0–B18**, incluindo candidatos não aprovados comercialmente).
+
+### N.1 — Painel Executivo (B0–B18)
+
+| Bloco | Nome | Nota Atual | Estado | Confiança | Maior Avanço | Principal Lacuna | Próximo Marco |
+|---|---|---:|---|---|---|---|---|
+| **B0** | Infraestrutura, disponibilidade e FinOps | **78.42%** | Operacional / Parcial avançado | Alta | Pipeline CI/CD segmentado por impacto + Production deploy convergence + worker_telemetry zero-PII + Backup freshness monitor. | DR completo (Storage + Evolution) não exercitado; serviços ociosos no Railway (pre-purge-backup-20260916, volume 500MB); telemetria de workers em memória. | Limpeza FinOps aprovada no Railway e ensaio de restore completo (DB + Storage + boot API). |
+| **B1** | Integridade e segurança | **83.40%** | Maduro (homologação pontual pendente) | Alta | 91 RLS InitPlan normalizadas + 0 índices duplicados aplicados no Supabase de produção (20261215b11o3) + ops-contract com bloqueio de ID 1/6. | Revogação imediata de WebSocket aberto (aguarda 180s); confirmação formal PagBank webhook ECDSA; 0% integridade de balanças. | Fechar revogação imediata de WS e confirmar assinatura PagBank em produção. |
+| **B2** | Performance e eficiência | **79.88%** | Operacional / Parcial avançado | Alta | Fix de QueuePool/event-loop (#1882) + 0 duplicate_index/InitPlan no Supabase + budgets de bundle em CI. | create_order ainda executa ~37-56 SQLs (meta <20); falta telemetria RUM de dispositivos modestos em campo. | Reduzir create_order para <20 SQLs e consolidar RUM em aparelho Android modesto. |
+| **B3** | Cardápio digital e modelos comerciais | **79.87%** | Operacional / Parcial avançado | Alta | Importação em rascunho pausado (#1834) publicado em produção + Cardápio V2 com promoções, pizza meio-a-meio, auto-pausa e entrega por bairros. | Modelos por peso/balança (2%) e rodízio/pessoa (2%) inexistem fora de prévia QA; falta troca automática por turno (CardapioTurno) e preços programados. | Implementar CardapioTurno + preços programados e evoluir importador para grupos de complementos. |
+| **B4** | Operação gastronômica, Caixa, PDV, Garçom e KDS | **91.50%** | Maduro (homologação pontual pendente) | Alta | Núcleo unificado OrderApplicationService + fechamento cego + histórico do turno (#1878) + fila Entregador/Garçom Onda 2/3. | Saída física em impressora térmica e uso em campo (Wi-Fi/4G real) de Garçom/Entregador não homologados; balança/rodízio inexistentes (1%). | Homologação física de impressão (58/80mm) e rodada de campo controlada em Android/Wi-Fi real. |
+| **B5** | Pagamentos e conciliação | **73.26%** | Operacional / Parcial avançado | Alta | MP Pix homologado em produção (99,25%) + Split por item/parcial validado em bancada + PagBank Connect estruturado + fundação SmartPOS PlugPag. | TEF genérico (SiTef/PayGo/Pinpad dedicado) com 0% código específico (apenas 21% por reuso SmartPOS); 0% Fiado; ausência de conciliação de taxas/recebíveis/repasse de adquirentes. | Estorno PagBank + conciliação de taxas/recebíveis e homologação física SmartPOS PlugPag. |
+| **B6** | SaaS, planos e onboarding técnico | **89.40%** | Maduro (homologação pontual pendente) | Alta | Motor único de provisionamento + trial D+7 + Asaas V5 com carência (#1881) e idempotência pré-POST (#1880) + prova real em produção (ID 3). | Add-ons avulsos não compráveis pelo cliente; cartão/boleto/Pix Automático no Asaas sem homologação. | Homologar cartão/boleto/Pix Automático Asaas e habilitar motor de contratação avulsa de add-ons. |
+| **B7** | Marketplaces | **62.10%** | Operacional / Parcial avançado | Alta | Fundação completa de iFood já na main (adapters, inbox SKIP LOCKED, outbox sync, cancelamento, de-para de catálogo e piloto #1809). | Polling/inbox worker e rota HTTP de webhook iFood não ligados no main.py; sem credenciamento oficial iFood nem conciliação de repasses financeiros; 0 adapters para 99Food/Keeta/Rappi. | Conectar worker/webhook iFood ao runtime e concluir credenciamento + homologação oficial iFood. |
+| **B8** | Financeiro, estoque, custos e produção | **84.92%** | Maduro (homologação pontual pendente) | Alta | Motor completo B8 (FEFO, sub-receitas, produção, ItemCustoSnapshot, XML revisado, CP/CR, DRE, Fluxo de Caixa) integrado na UI do Caixa. | Falta confronto CMV teórico vs real, relatório de margem por canal (iFood/Delivery/Mesa) e exportação CSV/OFX nas abas de DRE/Fluxo/CP/CR. | Entregar comparativo CMV teórico vs real + margem por canal + exportação B8 e homologar em campo. |
+| **B9** | CRM, fidelização e crescimento | **74.53%** | Operacional / Parcial avançado | Alta | Vínculo hash zero-PII + CRM 5 segmentos + cupons atômicos + funil PostHog completo + governança anti-spam WhatsApp pronta. | Sem estorno de pontos/cashback/cupom no cancelamento (19,25%); campanhas WhatsApp desligadas por flag; sem Pixel/CAPI/GTM com banner de consentimento. | Implementar reversão de benefícios no cancelamento e validar piloto controlado de WhatsApp/UTM. |
+| **B10** | Fiscal do restaurante | **45.16%** | Parcial / Bloqueado por dependência externa | Alta | Cofre cifrado A1/CSC + FiscalSequence atômica em PG17 + preflight CE. | Zero adapters em fiscal_providers (0 emissão real SEFAZ), create_preflighted_fiscal_document sem chamadores nas rotas de venda, NCM/CFOP/CSOSN somente leitura na UI. | Integrar primeiro provedor fiscal (FocusNFe/PlugNotas ou SEFAZ direto), editor tributário e emissão NFC-e em homologação. |
+| **B11** | Escalabilidade contínua | **75.78%** | Operacional / Parcial avançado | Alta | 180/180 HTTP 2xx no mix 100 lojas RTT=25ms na bancada PG17 (#1841) + matriz objetiva de gatilhos. | Espera p95 de 8,12s em fila e regressão de p50 em 1/10/25 lojas; colocalização Railway/Supabase e pooler dedicados pendentes. | Reduzir SQLs do create_order (B2.5) e revalidar benchmark 100 lojas RTT=25ms sem regressão de p50. |
+| **B12** | Continuidade operacional | **56.81%** | Parcial / Bloqueado por dependência externa | Alta | Outbox SKIP LOCKED + journals de impressão WAL/atômicos + recuperação pageshow/online + cache cifrado AES-GCM do Entregador. | 0% operação offline real para criar pedidos/mesas/pagamentos no PDV/Salão; falta simulação formal de queda total em campo. | Concluir prova física de queda/reconexão de impressão e definir arquitetura de fila offline para PDV/Garçom. |
+| **B13** | Implantação, suporte e sucesso do cliente | **77.74%** | Operacional / Parcial avançado | Alta | Jornada /comecar + presets + 1º item inline + QuickMenuImportModal com rascunho (#1834) + autodiagnóstico supportCode + deep links ?go=. | Importação de PDF/foto ainda depende de fila manual no Super Admin; importador não importa complementos; falta treinamento in-app. | Suportar complementos/XLSX no importador self-service e medir funil de ativação sem PII. |
+| **B14** | Conformidade jurídica e governança | **76.08%** | Operacional / Parcial avançado | Alta | Legal 3.8 publicada com trava dupla PJ + Asaas PJ aprovado em 14/12 + consultas autenticadas de 15/12 registradas (#1850). | Simples Nacional aguardando decisão; continuidade Pix PJ no Asaas e DPAs internacionais pendentes; NFS-e SaaS apenas prévia interna. | Concluir Simples Nacional + validação PJ Asaas para liberar Legal 3.9. |
+| **B15** | Redes, franquias e marcas (Candidato) | **16.18%** | Candidato (não aprovado comercialmente) | Alta | Troca segura de unidades para o mesmo dono (multistore.py + public/start multi-unidade) + prévia protegida na Central (#1861). | Catálogo matriz, compras/estoque/DRE consolidados e onboarding em lote inexistentes (3-4%); módulo multi/additional_brand não comercializável. | Validar demanda comercial e especificar contrato de catálogo matriz sem violar RLS por loja. |
+| **B16** | API, integrações e parceiros (Candidato) | **20.38%** | Candidato (não aprovado comercialmente) | Alta | Fundação sólida em agent_auth.py (escopos, rotação, SHA-256) e IntegrationOutbox + MCP interno READ ONLY. | Zero endpoints REST versionados para parceiros externos (/api/v1/partner/*), zero webhooks assinados configuráveis por parceiro e zero sandbox/portal. | Separar contrato de API externa v1 do MCP interno quando houver parceiro piloto. |
+| **B17** | Inteligência operacional e automação (Candidato) | **3.80%** | Candidato (não aprovado comercialmente) | Alta | Prévia protegida na Central (#1861) e fundações determinísticas (MenuIntelligenceMatrix, b8_reports, ops-contract Preview->Apply). | 0% inteligência ou automação configurável voltada ao restaurante em produção; isEvolutionPreviewEnabled desligado. | Entregar resumo determinístico de turno no painel antes de introduzir modelos preditivos/IA. |
+| **B18** | Autoatendimento e terminais (Candidato) | **24.00%** | Candidato (não aprovado comercialmente) | Alta | OrderChannel.KIOSK no motor de pedidos + SmartPOS Android/PlugPag + ManagedDevice/remote_command_engine com RLS. | Nenhuma tela real de Totem ou Tablet de mesa (apenas prévia QA); web_kiosk em ManagedDevice é Caixa/Web; 0% pareamento/reset de sessão e 0% pagamento em totem web. | Homologar SmartPOS físico (B5.7) e construir fluxo piloto de Totem/Tablet sobre o motor V2 existente. |
+
+### N.2 — Inventário Granular por Bloco e Capacidade (Resumo Ponderado)
+
+Cada capacidade abaixo é ponderada dentro do seu bloco (`Σ pesos = 100%`) e classificada nas 5 camadas de disponibilidade no JSON estruturado (`code_exists`, `operator_accessible`, `enabled`, `commercializable`, `validated_in_real_op`).
+
+#### B0 — Infraestrutura, disponibilidade e FinOps (**78.42%**)
+*Justificativa de pesos:* Pesos equilibrados com maior peso em Topologia/CI (20%), Backups/DR (20%) e Observabilidade (20%) por impacto direto em disponibilidade; FinOps (15%), Central (15%) e Alertas (10%).
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B0.1` | Topologia de Deploy & CI/CD | 20% | 100 | 95 | 90 | 90 | 90 | **93.75%** | Publicada | Manter cobertura de smoke pós-deploy e monitorar tempos de runner. |
+| `B0.2` | Observabilidade & Telemetria | 20% | 90 | 85 | 80 | 80 | 65 | **81.50%** | Implementada e integrada | Persistir métricas além do processo em memória e validar coleta RUM PostHog em produção. |
+| `B0.3` | Backups & Disaster Recovery (DR) | 20% | 85 | 75 | 70 | 75 | 55 | **73.25%** | Parcialmente implementada | Incluir Supabase Storage no DR e validar restore completo com boot da API. |
+| `B0.4` | FinOps & Gestão de Capacidade Ociosa | 15% | 90 | 70 | 65 | 75 | 50 | **71.00%** | Parcialmente implementada | Remover serviços/volumes ociosos no Railway (pre-purge-backup-20260916, volume 500MB) e decidir saída da Evolution. |
+| `B0.5` | Central Super Admin (Operações & Incidentes) | 15% | 85 | 75 | 70 | 65 | 40 | **69.50%** | Implementada e integrada | Validar operação contínua da Central 360° publicada em central.komafood.com.br. |
+| `B0.6` | Alertas Externos & Smoke Contínuo | 10% | 85 | 80 | 75 | 75 | 60 | **76.50%** | Publicada | Confirmar entrega contínua do canal #koma-ops-alertas. |
+
+#### B1 — Integridade e segurança (**83.40%**)
+*Justificativa de pesos:* RLS (25%), Auth/RBAC (20%) e Idempotência (20%) concentram 65% por serem invariantes de isolamento multitenant e financeiro; Dispositivos (10%), Webhooks (10%), Privacidade (10%) e Balanças (5%, ampliado).
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B1.1` | Isolamento Multitenant (RLS / FORCE RLS) | 25% | 100 | 95 | 95 | 95 | 85 | **94.50%** | Publicada | Manter zero warnings no Supabase Security Advisors a cada migration. |
+| `B1.2` | Autenticação, RBAC & Revogação de Sessão | 20% | 95 | 90 | 85 | 85 | 75 | **87.25%** | Publicada | Forçar desconexão imediata de WebSockets ao revogar sessão (sem esperar 180s). |
+| `B1.3` | Isolamento de Dispositivos & Comandos Remotos | 10% | 95 | 90 | 80 | 85 | 55 | **83.50%** | Implementada e integrada | Homologar execução de comandos remotos em dispositivos físicos. |
+| `B1.4` | Segurança de Webhooks & Hardware | 10% | 85 | 70 | 65 | 70 | 45 | **68.50%** | Parcialmente implementada | Confirmar comportamento ECDSA PagBank em produção e assinatura de hardware SmartPOS. |
+| `B1.5` | Idempotência Transacional & Financeira | 20% | 95 | 95 | 90 | 90 | 85 | **92.00%** | Publicada | Cobrir offline POS futuro quando B12.5 for construído. |
+| `B1.6` | Privacidade, Redação Zero-PII & Ops Autorizado | 10% | 95 | 90 | 85 | 85 | 65 | **85.75%** | Implementada e integrada | Validar auditoria contínua de logs zero-PII no PostHog em produção. |
+| `B1.7` | Integridade de Balanças / Pesos (Ampliado) | 5% | 15 | 0 | 0 | 0 | 0 | **3.00%** | Não identificada | Definir contrato anti-fraude de pesagem, tara e leitura serial/WebSerial. |
+
+#### B2 — Performance e eficiência (**79.88%**)
+*Justificativa de pesos:* Pool/Event-loop (25%), Índices (20%), Caching/Realtime (20%) e Bundle Budgets (15%) sustentam o tráfego atual; create_order <20 SQLs (10%) e RUM/Modestos (10%) representam o delta restante.
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B2.1` | Pool, Event-Loop & Hot-Paths SQL | 25% | 95 | 80 | 85 | 90 | 75 | **84.50%** | Publicada | Monitorar métricas de pool sob carga concorrente em produção. |
+| `B2.2` | Índices & Limpeza de Duplicados PG17 | 20% | 95 | 90 | 85 | 90 | 70 | **87.25%** | Publicada | Avaliar 74 FKs sem índice (INFO) conforme crescimento. |
+| `B2.3` | Caching HTTP (ETag / 304) & Realtime | 20% | 90 | 90 | 85 | 85 | 75 | **86.25%** | Publicada | Validar reconexão em rede móvel instável fora de bancada USB. |
+| `B2.4` | Frontend Bundle Budgets & A11y Contrast | 15% | 95 | 95 | 90 | 95 | 80 | **92.00%** | Publicada | Manter budgets verdes com lazy-loading de novos módulos. |
+| `B2.5` | Otimização create_order (<20 SQLs) | 10% | 80 | 45 | 50 | 65 | 30 | **53.50%** | Parcialmente implementada | Consolidar leituras de catálogo/modificadores/estoque de 37-56 SQLs para <20 SQLs. |
+| `B2.6` | RUM Dispositivos Modestos & Pesagem | 10% | 60 | 50 | 45 | 50 | 35 | **49.00%** | Parcialmente implementada | Coletar INP/LCP reais em celulares Android de entrada fora de USB reverse. |
+
+#### B3 — Cardápio digital e modelos comerciais (**79.87%**)
+*Justificativa de pesos:* Capacidades core do catálogo/checkout/unidade (B3.1-B3.6, B3.11, B3.13-B3.16) recebem 74% do peso; recursos avançados e novos modelos comerciais (B3.7-B3.10, B3.12, B3.17-B3.19) somam 26%.
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B3.1` | Catálogo mestre, categorias & disponibilidade | 10% | 100 | 100 | 100 | 95 | 90 | **97.75%** | Homologada | Manter. |
+| `B3.2` | Famílias / variações (ProdutoFamilia) | 6% | 100 | 95 | 95 | 90 | 75 | **92.25%** | Publicada | Validar adoção em lojas fora do piloto. |
+| `B3.3` | Pizza meio_a_meio (regras e limites por tamanho) | 6% | 100 | 100 | 95 | 95 | 75 | **94.75%** | Publicada | Homologação em pizzaria real. |
+| `B3.4` | Modificadores compartilhados & herança | 8% | 100 | 100 | 100 | 95 | 85 | **97.00%** | Homologada | Manter. |
+| `B3.5` | Combos, Compre&Ganhe e descontos (Promocao) | 6% | 100 | 95 | 95 | 95 | 75 | **93.00%** | Publicada | Validar campanhas em campo. |
+| `B3.6` | Edição em lote (edicao-lote) | 5% | 100 | 100 | 95 | 85 | 75 | **93.25%** | Publicada | Manter. |
+| `B3.7` | Importação revisável (rascunho pausado) | 5% | 100 | 90 | 90 | 85 | 60 | **86.75%** | Publicada | Suportar grupos de modificadores e XLSX no importador. |
+| `B3.8` | Preços programados (por horário/canal) | 3% | 40 | 20 | 20 | 20 | 0 | **21.00%** | Parcialmente implementada | Criar regra de preço programado por turno/dia/canal no Produto. |
+| `B3.9` | Multicardápio (manual vs automático por turno) | 5% | 85 | 65 | 70 | 80 | 50 | **69.75%** | Parcialmente implementada | Criar entidade CardapioTurno e troca automática por horário sem conflito na virada do dia. |
+| `B3.10` | Horários, exceções e feriados | 3% | 60 | 40 | 50 | 40 | 50 | **47.00%** | Parcialmente implementada | Adicionar calendário de exceções/feriados por data específica. |
+| `B3.11` | Auto-pausa operacional & capacidade | 4% | 100 | 95 | 95 | 95 | 75 | **93.00%** | Publicada | Validar disparo em pico real. |
+| `B3.12` | Links e QR Code por modalidade/mesa | 3% | 80 | 60 | 70 | 60 | 75 | **67.75%** | Publicada | Adicionar gerador de QR parametrizado por mesa/modalidade. |
+| `B3.13` | Checkout V2, agendamento & rastreamento | 8% | 100 | 95 | 95 | 95 | 90 | **95.25%** | Homologada | Permitir pagamento online em pedidos agendados quando aplicável. |
+| `B3.14` | Áreas/taxas de entrega (bairros/km) & pedido mínimo | 5% | 100 | 95 | 95 | 90 | 85 | **93.75%** | Homologada | Manter. |
+| `B3.15` | Modelo 1: Venda por unidade | 8% | 100 | 100 | 100 | 95 | 100 | **99.25%** | Homologada | Manter. |
+| `B3.16` | Modelo 2: Composição (Marmitaria vs PF/Executivo) | 6% | 85 | 75 | 80 | 85 | 60 | **77.00%** | Parcialmente implementada | Corrigir 2 specs preexistentes de Marmitaria e criar fluxo dedicado de PF/Executivo sem lógica fragmentada. |
+| `B3.17` | Modelo 3: Venda por peso / balança | 3% | 10 | 0 | 0 | 0 | 0 | **2.00%** | Não identificada | Modelar quantidade decimal/tara/preço por kg no catálogo e no motor de pedidos. |
+| `B3.18` | Modelo 4: Venda por pessoa (Rodízio / Buffet) | 3% | 10 | 0 | 0 | 0 | 0 | **2.00%** | Não identificada | Modelar cobrança por pessoa (adulto/meia/criança) e itens inclusos sem custo unitário. |
+| `B3.19` | Modelo 5: Venda mista (coexistência no carrinho) | 3% | 20 | 10 | 10 | 0 | 0 | **9.00%** | Fundação existente | Habilitar sale_model por item para coexistir unidade + peso + rodízio na mesma comanda. |
+
+#### B4 — Operação gastronômica, Caixa, PDV, Garçom e KDS (**91.50%**)
+*Justificativa de pesos:* Núcleo de pedidos/PDV (14%), Mesas/Identidade (12%), Turno/Fechamento (12%), Expedição (10%) e Impressão (10%+8%) concentram a operação diária; KDS/Garçom/Frota/Transferência/Histórico somam 32%; Balança/Rodízio (2%).
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B4.1` | Núcleo de Pedidos & PDV (OrderApplicationService) | 14% | 100 | 100 | 100 | 95 | 95 | **98.50%** | Homologada | Manter e otimizar SQLs (B2.5). |
+| `B4.2` | Mesas, Comandas & Identidade Preservada | 12% | 100 | 100 | 100 | 95 | 95 | **98.50%** | Homologada | Manter. |
+| `B4.3` | Agrupamento, transferência, divisão & reabertura | 8% | 100 | 100 | 95 | 95 | 85 | **96.25%** | Homologada | Manter. |
+| `B4.4` | App do Garçom (salão, permissões, rascunhos, histórico) | 8% | 100 | 95 | 95 | 90 | 55 | **89.25%** | Publicada | Validação de campo em celular/Wi-Fi real. |
+| `B4.5` | Turno, Caixa, Sangria, Suprimento & Fechamento Cego | 12% | 100 | 100 | 100 | 95 | 90 | **97.75%** | Homologada | Manter. |
+| `B4.6` | Histórico de turnos & pedidos concluídos/cancelados | 6% | 100 | 95 | 95 | 90 | 85 | **93.75%** | Homologada | Expandir filtro histórico para turnos encerrados anteriores. |
+| `B4.7` | KDS (preparo parcial, timers, estações/praças) | 6% | 95 | 80 | 90 | 90 | 75 | **85.25%** | Publicada | Adicionar abas por praça/estação e SLA configurável por produto. |
+| `B4.8` | Expedição, agendados, retirada & delivery | 10% | 100 | 95 | 95 | 95 | 85 | **94.50%** | Homologada | Corrigir exibição 'Não cobrar' quando valor_pago é parcial com status approved. |
+| `B4.9` | Frota própria & App do Entregador (PWA) | 4% | 100 | 95 | 95 | 90 | 55 | **89.25%** | Publicada | Validação em campo sob 4G/Wi-Fi intermitente. |
+| `B4.10` | Impressão por setor/via, templates & reimpressão | 10% | 100 | 95 | 95 | 95 | 55 | **90.00%** | Publicada | Prova física em papel para todos os templates/vias. |
+| `B4.11` | Agentes de Impressão (print-agent & print-android) | 8% | 95 | 85 | 85 | 90 | 45 | **81.75%** | Bloqueada por dependência externa ou física | Homologação física USB/Bluetooth/Rede 58/80mm e teste de reboot/queda. |
+| `B4.12` | Balança / Peso / Rodízio no PDV/Impressão | 2% | 5 | 0 | 0 | 0 | 0 | **1.00%** | Não identificada | Implementar ponte serial/WebSerial de balança e fluxos PDV de peso/rodízio. |
+
+#### B5 — Pagamentos e conciliação (**73.26%**)
+*Justificativa de pesos:* Pix integrado MP/PagBank (30%), Split/Conta parcial (15%), Cartão presencial (10%), Pix próprio (10%) e Estornos/Conciliação (15%) formam o núcleo atual; SmartPOS (10%), TEF (5%), Cartão online (3%) e Fiado (2%) medem a expansão.
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B5.1` | Pix próprio declarado vs confirmado (direct_pix) | 10% | 100 | 85 | 90 | 90 | 50 | **84.25%** | Publicada | Confirmar operação contínua em lojas além de bancada. |
+| `B5.2` | Pix integrado Mercado Pago | 15% | 100 | 100 | 100 | 95 | 100 | **99.25%** | Homologada | Manter. |
+| `B5.3` | Pix integrado PagBank Connect | 15% | 100 | 75 | 85 | 85 | 50 | **79.25%** | Implementada e integrada | Habilitar estorno PagBank em refunds.py e concluir validação em produção. |
+| `B5.4` | Cartão online (cardápio digital) | 3% | 25 | 0 | 0 | 0 | 0 | **5.00%** | Fundação existente | Estender OnlinePaymentProvider para captura/tokenização de cartão. |
+| `B5.5` | Cartão presencial (registro manual Caixa/Garçom/Entregador) | 10% | 100 | 85 | 90 | 85 | 75 | **87.25%** | Publicada | Integrar captura automática via SmartPOS/TEF. |
+| `B5.6` | Split / conta parcial / por item | 15% | 100 | 100 | 100 | 95 | 75 | **95.50%** | Publicada | Manter. |
+| `B5.7` | SmartPOS (smartpos.py + smartpos-android) | 10% | 90 | 55 | 40 | 85 | 0 | **56.00%** | Bloqueada por dependência externa ou física | Provisionamento/revogação de terminal, estorno integrado e homologação física em maquininha. |
+| `B5.8` | TEF (SiTef / PayGo / Pinpad dedicado) | 5% | 45 | 15 | 10 | 35 | 0 | **21.00%** | Fundação existente | Construir protocolo de sessão TEF, comunicação USB/Serial/BT Pinpad, adapters SiTef/PayGo, cancelamento/conciliação NSU e homologação física. |
+| `B5.9` | Estornos, taxas, recebíveis, bruto/líquido & conciliação | 15% | 75 | 45 | 60 | 75 | 25 | **54.75%** | Parcialmente implementada | Ingerir taxas reais de adquirentes, valor líquido, repasse bancário e agenda de recebíveis (EDI/extrato). |
+| `B5.10` | Fiado (crediário / conta cliente com limite e prazo) | 2% | 0 | 0 | 0 | 0 | 0 | **0.00%** | Não identificada | Modelar limite de crédito, vencimento, baixa parcial e integração com Contas a Receber. |
+
+#### B6 — SaaS, planos e onboarding técnico (**89.40%**)
+*Justificativa de pesos:* Provisionamento (15%), Planos/Entitlements (15%), Clickwrap (15%) e Cobrança Asaas (15%) sustentam a operação comercial; Trial (10%), Inadimplência (10%) e Desprovisionamento (10%) garantem governança; Add-ons avulsos (5%) e Perfis/Multiloja (5%).
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B6.1` | Provisioning universal (/comecar + API) | 15% | 100 | 95 | 95 | 95 | 90 | **95.25%** | Homologada | Manter. |
+| `B6.2` | Trial diferido (D+7 pós-implantação) | 10% | 100 | 90 | 90 | 90 | 85 | **91.25%** | Homologada | Manter. |
+| `B6.3` | Planos, catálogo & entitlements (capabilities) | 15% | 100 | 100 | 95 | 95 | 90 | **97.00%** | Homologada | Manter. |
+| `B6.4` | Contrato, aceite clickwrap & documentos | 15% | 100 | 95 | 95 | 95 | 90 | **95.25%** | Homologada | Manter. |
+| `B6.5` | Cobrança Asaas (V5), renovação & webhooks | 15% | 100 | 90 | 90 | 95 | 65 | **89.00%** | Publicada | Homologar cartão, boleto e Pix Automático no Asaas. |
+| `B6.6` | Bloqueio por inadimplência, carência & reativação | 10% | 100 | 90 | 90 | 90 | 75 | **89.75%** | Publicada | Validar jornada completa de suspensão/reativação em produção. |
+| `B6.7` | Super Admin & Desprovisionamento | 10% | 100 | 95 | 90 | 95 | 85 | **93.75%** | Homologada | Manter. |
+| `B6.8` | Add-ons comerciais avulsos | 5% | 80 | 35 | 30 | 60 | 0 | **41.75%** | Parcialmente implementada | Implementar checkout/ativação e cobrança proporcional de add-ons. |
+| `B6.9` | Onboarding técnico (presets, perfis & multiloja) | 5% | 85 | 60 | 65 | 80 | 50 | **67.25%** | Parcialmente implementada | Completar templates operacionais de novos segmentos. |
+
+#### B7 — Marketplaces (**62.10%**)
+*Justificativa de pesos:* Foco prioritário no iFood (90% distribuído entre Credenciamento 15%, Catálogo 15%, Ingress 15%, Fluxo Pedidos 15%, Cancelamentos 10%, Sync Outbound 10%, Conciliação 10%); Outros Marketplaces (10%).
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B7.1` | iFood: Credenciamento, OAuth & Binding de Loja | 15% | 85 | 55 | 60 | 75 | 0 | **56.50%** | Bloqueada por dependência externa ou física | Obter credenciais oficiais de parceiro iFood e fluxo OAuth multi-loja. |
+| `B7.2` | iFood: Catálogo, De-Para & Fila de Pendências | 15% | 90 | 80 | 80 | 85 | 0 | **70.75%** | Implementada e integrada | Adicionar publicação bidirecional de catálogo/disponibilidade na API iFood. |
+| `B7.3` | iFood: Ingress de Eventos (Polling/Webhook) & Inbox | 15% | 95 | 70 | 25 | 90 | 0 | **60.75%** | Parcialmente implementada | Ligar worker contínuo de polling/inbox no main.py e montar rota HTTP de webhook iFood. |
+| `B7.4` | iFood: Fluxo de Pedidos, Aceite Manual & Replay | 15% | 95 | 85 | 75 | 90 | 0 | **73.50%** | Implementada e integrada | Homologar no ciclo oficial iFood com pedidos controlados. |
+| `B7.5` | iFood: Cancelamentos (Motivos Autorizados & Outbox) | 10% | 95 | 90 | 85 | 85 | 0 | **76.00%** | Implementada e integrada | Validar cancelamento em homologação oficial iFood. |
+| `B7.6` | iFood: Sync Outbound de Status | 10% | 95 | 90 | 85 | 85 | 0 | **76.00%** | Implementada e integrada | Homologar eventos de despacho/conclusão no ambiente oficial iFood. |
+| `B7.7` | iFood: Diagnóstico, Pagamentos & Conciliação | 10% | 75 | 55 | 50 | 70 | 0 | **52.25%** | Parcialmente implementada | Integrar API Financial iFood (repasses, comissões e conciliação). |
+| `B7.8` | Outros Marketplaces (99Food, Rappi, Keeta, Aiqfome) | 10% | 55 | 15 | 20 | 35 | 0 | **24.50%** | Fundação existente | Construir adapters HTTP e webhooks conforme demanda comercial. |
+
+#### B8 — Financeiro, estoque, custos e produção (**84.92%**)
+*Justificativa de pesos:* Insumos/Estoque (15%), Fichas/FEFO/Produção (15%), Baixa Automática/Custo Datado (15%), CP/CR (15%) e DRE/Fluxo (15%) formam o motor; Inventário/Perdas (8%), XML/Compras (8%), CMV/Margem por canal (5%) e Exportação (4%).
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B8.1` | Insumos, Unidades/Conversões & Movimentações | 15% | 95 | 95 | 95 | 90 | 65 | **89.75%** | Publicada | Homologar em campo com operação contínua. |
+| `B8.2` | Inventário Físico & Perdas Detalhadas | 8% | 95 | 95 | 90 | 90 | 60 | **88.25%** | Publicada | Validação em campo. |
+| `B8.3` | Compras, Fornecedores & XML NF-e Revisado | 8% | 95 | 95 | 90 | 90 | 65 | **89.00%** | Publicada | Testar variedade de XMLs reais de fornecedores. |
+| `B8.4` | Fichas Técnicas, Sub-Receitas, Lotes/FEFO & Produção | 15% | 95 | 95 | 90 | 90 | 50 | **86.75%** | Publicada | Homologar ordens de produção e rendimento em cozinha real. |
+| `B8.5` | Baixa Automática & Custo Datado (ItemCustoSnapshot) | 15% | 95 | 90 | 95 | 90 | 55 | **86.50%** | Publicada | Validar acurácia de baixa com modificadores em loja real. |
+| `B8.6` | CMV Teórico vs Real & Margem por Canal | 5% | 75 | 55 | 60 | 70 | 40 | **59.75%** | Parcialmente implementada | Unificar menu_intelligence.py com ItemCustoSnapshot, adicionar CMV teórico vs real e margem por canal. |
+| `B8.7` | Contas a Pagar/Receber, Baixas & Recorrências | 15% | 95 | 95 | 90 | 90 | 50 | **86.75%** | Publicada | Homologação operacional e liberação comercial do módulo avulso. |
+| `B8.8` | DRE Gerencial (Competência) & Fluxo de Caixa | 15% | 95 | 90 | 90 | 90 | 45 | **84.25%** | Implementada e integrada | Integrar taxas/recebíveis de adquirentes (B5.9) e homologação contábil. |
+| `B8.9` | Exportação Financeira/Estoque & BI | 4% | 80 | 60 | 75 | 70 | 50 | **66.25%** | Parcialmente implementada | Adicionar exportação CSV/OFX dedicada em DRE, Fluxo de Caixa, CP/CR e Inventário. |
+
+#### B9 — CRM, fidelização e crescimento (**74.53%**)
+*Justificativa de pesos:* Vínculo/PII (20%), CRM/RFV (15%), Pontos/Cashback/Cupons (20%) e Funil PostHog (15%) formam a base ativa; Campanhas WhatsApp (15%), Reversão de benefícios (10%) e Pixel/CAPI/GTM (5%) medem lacunas de crescimento.
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B9.1` | Cadastro, Vínculo Confiável (Hash vs PII) & Histórico | 20% | 95 | 95 | 95 | 95 | 75 | **92.00%** | Publicada | Manter. |
+| `B9.2` | CRM, Segmentação RFV/Recorrência & Avaliações | 15% | 90 | 85 | 85 | 85 | 55 | **81.50%** | Implementada e integrada | Validar eficácia de recuperação em operação contínua. |
+| `B9.3` | Pontos, Cashback & Cupons (Validação Atômica) | 20% | 95 | 85 | 90 | 90 | 75 | **87.00%** | Publicada | Adicionar expiração automática de pontos/cashback. |
+| `B9.4` | Estorno/Reversão de Benefícios em Cancelamento | 10% | 40 | 15 | 15 | 25 | 0 | **19.25%** | Fundação existente | Implementar estorno automático de pontos/cashback e devolução de uso de cupom ao cancelar pedido. |
+| `B9.5` | Funil Analítico (Visit → Order) | 15% | 90 | 85 | 90 | 70 | 60 | **80.75%** | Publicada | Validar eventos em produção sem contaminação QA. |
+| `B9.6` | UTM/Atribuição, Pixel/CAPI/GA4/GTM com Consentimento | 5% | 50 | 30 | 25 | 30 | 0 | **28.75%** | Fundação existente | Implementar banner de consentimento e disparo condicional Pixel/CAPI/GTM. |
+| `B9.7` | Campanhas Oficiais WhatsApp/SMS, Opt-out & Cap | 15% | 95 | 85 | 70 | 95 | 0 | **73.50%** | Implementada e integrada | Migrar para API oficial Meta WhatsApp e validar opt-in em piloto. |
+
+#### B10 — Fiscal do restaurante (**45.16%**)
+*Justificativa de pesos:* Cadastro/Preflight (15%), Cofre A1/CSC (15%), Núcleo/Sequência (15%), Provedor SEFAZ (15%), Emissão NFC-e (15%) e Cancelamento/Contingência (10%) formam o mínimo viável; Tributação editável (5%), NF-e/Multi-UF (5%) e CC-e/Pacote Contador (5%).
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B10.1` | Cadastro fiscal, preflight & watcher de referências | 15% | 100 | 85 | 75 | 95 | 50 | **82.75%** | Implementada e integrada | Expandir preflight além de BR-CE. |
+| `B10.2` | Cofre cifrado A1 / CSC | 15% | 100 | 95 | 85 | 95 | 50 | **87.75%** | Implementada e integrada | Validar uso do certificado A1 em transmissão real. |
+| `B10.3` | Tributação editável por produto (NCM/CFOP/CSOSN) | 5% | 85 | 35 | 25 | 75 | 0 | **44.25%** | Parcialmente implementada | Implementar edição de NCM/CFOP/CSOSN/alíquotas e regra para adicionais/combos. |
+| `B10.4` | Núcleo de documento & numeração atômica (FiscalSequence) | 15% | 100 | 85 | 15 | 95 | 0 | **66.25%** | Parcialmente implementada | Conectar create_preflighted_fiscal_document às rotas de venda/fechamento. |
+| `B10.5` | Contrato de provedor & provedores reais SEFAZ | 15% | 100 | 0 | 0 | 75 | 0 | **31.25%** | Bloqueada por dependência externa ou física | Implementar adapter real de provedor fiscal ou XMLDSig/SOAP SEFAZ. |
+| `B10.6` | Emissão NFC-e (modelo 65) & DANFE NFC-e | 15% | 50 | 0 | 0 | 0 | 0 | **10.00%** | Fundação existente | Geração XML/QR Code NFC-e, transmissão e impressão DANFE. |
+| `B10.7` | NF-e (modelo 55) & Multi-UF | 5% | 25 | 0 | 0 | 0 | 0 | **5.00%** | Fundação existente | Remover trava de modelo 65/CE e implementar NF-e modelo 55. |
+| `B10.8` | Cancelamento, Inutilização & Contingência offline | 10% | 50 | 0 | 0 | 0 | 0 | **10.00%** | Fundação existente | Implementar cancelamento/inutilização e fila de contingência offline. |
+| `B10.9` | Eventos recebidos, CC-e, XML & Pacote Contador | 5% | 0 | 0 | 0 | 0 | 0 | **0.00%** | Não identificada | Implementar download de lote XML e carta de correção. |
+
+#### B11 — Escalabilidade contínua (**75.78%**)
+*Justificativa de pesos:* Eficiência 1-10 lojas (25%), Benchmarks PG17 (20%) e FinOps/Gatilhos (20%) sustentam o estágio atual; Capacidade 100 lojas RTT=25ms (25%) e Colocalização/Pooler (10%) definem o horizonte de escala.
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B11.1` | Eficiência Base (1–10 Lojas Compartilhadas) | 25% | 100 | 95 | 95 | 95 | 85 | **94.50%** | Publicada | Manter. |
+| `B11.2` | Benchmarks Reproduzíveis PG17 (1/10/100) | 20% | 100 | 95 | 85 | 95 | 75 | **91.50%** | Implementada e integrada | Automatizar comparação entre releases. |
+| `B11.3` | FinOps & Matriz de Gatilhos Objetivos | 20% | 95 | 90 | 80 | 80 | 65 | **84.25%** | Implementada e integrada | Monitorar gatilhos reais com crescimento de clientes. |
+| `B11.4` | Capacidade 100 Lojas em RTT=25ms | 25% | 80 | 55 | 50 | 70 | 25 | **57.00%** | Parcialmente implementada | Eliminar espera p95 > 500ms e regressão de p50 antes de certificar 100 lojas. |
+| `B11.5` | Colocalização / Transaction Pooler & Storage | 10% | 65 | 20 | 20 | 30 | 0 | **27.50%** | Fundação existente | Migrar PDFs BLOB para Storage e aprovar colocalização/Supavisor quando gatilho disparar. |
+
+#### B12 — Continuidade operacional (**56.81%**)
+*Justificativa de pesos:* Outbox server-side (25%), Journals de impressão (20%), Recuperação mobile (15%) e Shell/Cache Entregador (10%) sustentam a resiliência conectada; Offline real de mutações (20%) e Simulação de queda total (10%) refletem o limite atual.
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B12.1` | Outbox Transacional Server-Side & Retry/Replay | 25% | 95 | 90 | 85 | 90 | 75 | **88.00%** | Publicada | Manter. |
+| `B12.2` | Resiliência de Impressão (Journals Locais) | 20% | 90 | 85 | 80 | 85 | 45 | **79.25%** | Implementada e integrada | Homologar recuperação pós-queda de energia/rede em impressora real. |
+| `B12.3` | Recuperação de Rede Mobile (pageshow/online) | 15% | 85 | 80 | 80 | 75 | 40 | **74.25%** | Implementada e integrada | Validar sob queda real de 4G/Wi-Fi. |
+| `B12.4` | Shell PWA & Cache Cifrado Read-Only (Entregador) | 10% | 80 | 75 | 70 | 75 | 35 | **69.25%** | Implementada e integrada | Validar em campo no PWA instalado. |
+| `B12.5` | Operação Offline Real (Mutações PDV/Salão/Sync) | 20% | 10 | 0 | 0 | 0 | 0 | **2.00%** | Não identificada | Projetar e implementar fila offline idempotente e resolução de conflitos. |
+| `B12.6` | Simulação Formal de Queda Total & Campo | 10% | 25 | 0 | 0 | 0 | 0 | **5.00%** | Fundação existente | Executar bateria controlada de queda de internet/energia em campo. |
+
+#### B13 — Implantação, suporte e sucesso do cliente (**77.74%**)
+*Justificativa de pesos:* Onboarding autônomo (25%), Importação autorizada (20%), Ajuda/Diagnóstico (20%), Suporte Super Admin/Deep Links (15%) e Presets/1º pedido (15%) formam a operação; Treinamento/Changelog/Sugestões (5%).
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B13.1` | Onboarding Autônomo & Provisioning | 25% | 100 | 90 | 90 | 90 | 75 | **89.75%** | Publicada | Medir taxa de conclusão até 1º pedido em produção. |
+| `B13.2` | Presets de Segmento & 1º Pedido | 15% | 95 | 80 | 85 | 85 | 60 | **81.50%** | Publicada | Expandir presets (ex.: cafeteria, padaria). |
+| `B13.3` | Importação Autorizada (Prévia / De-Para / Rollback) | 20% | 80 | 55 | 65 | 75 | 40 | **62.25%** | Parcialmente implementada | Reduzir transcrição manual de PDF/foto e incluir importação de modificadores + rollback. |
+| `B13.4` | Ajuda Contextual & Autodiagnóstico | 20% | 95 | 90 | 85 | 90 | 65 | **86.50%** | Publicada | Validar uso contínuo pelos restaurantes. |
+| `B13.5` | Suporte Super Admin & Deep Links (?go=) | 15% | 95 | 85 | 85 | 80 | 55 | **81.75%** | Publicada | Validar deep links em WhatsApp/Android/iOS reais. |
+| `B13.6` | Treinamento, Novidades & Sugestões | 5% | 30 | 20 | 25 | 20 | 10 | **21.25%** | Fundação existente | Criar trilhas curtas de treinamento in-app e painel de novidades. |
+
+#### B14 — Conformidade jurídica e governança (**76.08%**)
+*Justificativa de pesos:* Pacote Legal v3.8 (25%), Transição PF->PJ/v3.9 (15%), Controles de ativação (20%) e LGPD/ROPA (20%) sustentam a operação; Obrigações próprias KÔMA (15%) e NFS-e SaaS (5%).
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B14.1` | Pacote Legal Vigente (v3.8) & Congelamento Histórico | 25% | 100 | 95 | 95 | 95 | 90 | **95.25%** | Homologada | Manter versões congeladas intactas. |
+| `B14.2` | Governança Transição PF→PJ & Candidato v3.9 | 15% | 95 | 90 | 80 | 90 | 55 | **84.25%** | Implementada e integrada | Ativar v3.9 somente após fechamento fiscal/Asaas PJ. |
+| `B14.3` | Controles de Ativação SaaS (Billing/Trial/Allowlist) | 20% | 95 | 90 | 85 | 90 | 65 | **86.50%** | Publicada | Manter guardrails de allowlist. |
+| `B14.4` | LGPD, ROPA, Retenção & Central de Direitos | 20% | 85 | 75 | 70 | 75 | 45 | **71.75%** | Parcialmente implementada | Automatizar exportação de titular e formalizar DPAs internacionais Railway/Supabase. |
+| `B14.5` | Obrigações Próprias KÔMA (Simples/CNPJ/Asaas PJ) | 15% | 70 | 45 | 30 | 40 | 25 | **44.00%** | Parcialmente implementada | Aguardar deferimento Simples Nacional e validar Pix PJ no Asaas. |
+| `B14.6` | NFS-e SaaS (Faturamento KÔMA) | 5% | 60 | 25 | 20 | 25 | 0 | **27.50%** | Fundação existente | Integrar emissão automática de NFS-e sobre mensalidades SaaS. |
+
+#### B15 — Redes, franquias e marcas (Candidato) (**16.18%**)
+*Justificativa de pesos:* Vínculo multiloja atual (20%) reflete multistore.py já existente; Catálogo matriz (30%), Compras/Estoque/DRE consolidados (30%) e Governança/Batch (20%) representam o produto comercial de redes.
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B15.1` | Vínculo Multiloja & Troca Segura de Unidade | 20% | 85 | 70 | 60 | 85 | 30 | **67.75%** | Implementada e integrada | Liberar UX de troca de unidade fora do Super Admin quando aprovado. |
+| `B15.2` | Catálogo Matriz, Exceções Locais & Publicação Versionada | 30% | 15 | 0 | 0 | 5 | 0 | **3.75%** | Não identificada | Modelar herança de catálogo matriz->unidade com override de preço/disponibilidade. |
+| `B15.3` | Compras, Estoque & DRE Consolidados de Rede | 30% | 15 | 0 | 0 | 0 | 0 | **3.00%** | Não identificada | Construir agregação read-only multi-tenant controlada por permissão de rede. |
+| `B15.4` | Governança Franqueadora & Onboarding em Lote | 20% | 15 | 0 | 0 | 0 | 0 | **3.00%** | Não identificada | Definir papéis de franqueador e importação em lote de unidades. |
+
+#### B16 — API, integrações e parceiros (Candidato) (**20.38%**)
+*Justificativa de pesos:* Auth com escopos/rotação (25%) e Webhooks Outbound/Outbox (25%) aproveitam fundações internas; API REST versionada externa (30%) e Portal/Sandbox/Parceiros (20%).
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B16.1` | Auth Escopada, Rotação & Revogação | 25% | 75 | 55 | 25 | 80 | 20 | **53.00%** | Parcialmente implementada | Estender de tokens internos de agente para OAuth/API keys por tenant/parceiro com quotas. |
+| `B16.2` | API REST Externa Versionada (Catálogo/Pedidos) | 30% | 25 | 5 | 0 | 10 | 0 | **8.25%** | Fundação existente | Expor endpoints públicos versionados v1 sobre OrderApplicationService e catálogo. |
+| `B16.3` | Webhooks Outbound Assinados, Retries & Replay | 25% | 45 | 10 | 10 | 20 | 0 | **17.00%** | Fundação existente | Permitir assinaturas de webhook por parceiro com assinatura HMAC e replay. |
+| `B16.4` | Portal Developer, Sandbox & Conectores ERP | 20% | 10 | 0 | 0 | 0 | 0 | **2.00%** | Não identificada | Publicar portal OpenAPI, sandbox isolado e conectores contábeis/ERP. |
+
+#### B17 — Inteligência operacional e automação (Candidato) (**3.80%**)
+*Justificativa de pesos:* Produto voltado ao restaurante: Resumo/Anomalias/Previsão (40%), Assistente de Cardápio (30%) e Automação com Preview/Aprovação (30%). Ferramentas MCP internas pertencem a B0/B13.
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B17.1` | Resumo do Turno, Anomalias & Previsão de Demanda | 40% | 25 | 0 | 0 | 0 | 0 | **5.00%** | Fundação existente | Implementar resumo automático de turno, detecção de anomalias e backtest de demanda. |
+| `B17.2` | Assistente de Cardápio & Precificação (IA) | 30% | 15 | 0 | 0 | 0 | 0 | **3.00%** | Não identificada | Construir assistente com preview e aprovação humana sobre CMV real. |
+| `B17.3` | Automação Configurável (Preview/Aprovação/Trilha) | 30% | 15 | 0 | 0 | 0 | 0 | **3.00%** | Não identificada | Criar motor de regras configuráveis com limites e aprovação obrigatória. |
+
+#### B18 — Autoatendimento e terminais (Candidato) (**24.00%**)
+*Justificativa de pesos:* Totem (20%), Tablet de mesa (15%), Pagamento+Pedido no mesmo motor (20%) e Gestão de terminais (15%) concentram o produto; Pareamento/Reset (10%), A11y dedicada (10%) e Contingência de terminal (10%).
+
+| ID | Capacidade | Peso | F (20%) | I (35%) | J (15%) | T (15%) | H (15%) | Nota | Maturidade | Trabalho Restante |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| `B18.1` | Totem de Autoatendimento (Fluxo Consumidor) | 20% | 35 | 5 | 0 | 0 | 0 | **8.75%** | Fundação existente | Construir interface de totem (modalidade, upsell, senha) sobre o catálogo V2. |
+| `B18.2` | Tablet de Mesa / Comanda | 15% | 25 | 0 | 0 | 0 | 0 | **5.00%** | Fundação existente | Criar modo tablet de mesa com pedido contínuo e chamada de garçom/conta. |
+| `B18.3` | Pareamento Mesa/Comanda, Sessão Isolada & Reset | 10% | 10 | 0 | 0 | 0 | 0 | **2.00%** | Não identificada | Implementar token de terminal, timeout de inatividade e limpeza de sessão. |
+| `B18.4` | Acessibilidade Dedicada de Totem/Tablet | 10% | 15 | 0 | 0 | 0 | 0 | **3.00%** | Não identificada | Adaptar modo quiosque com alvos táteis ampliados e leitura acessível. |
+| `B18.5` | Pagamento + Pedido no Mesmo Motor (Totem/SmartPOS) | 20% | 70 | 45 | 30 | 60 | 0 | **43.25%** | Bloqueada por dependência externa ou física | Homologar SmartPOS físico e integrar pagamento presencial no fluxo Totem. |
+| `B18.6` | Contingência de Terminal (Falha/Retomada) | 10% | 50 | 35 | 20 | 50 | 0 | **32.75%** | Parcialmente implementada | Estender recuperação de sessão interrompida para Totem/Tablet web. |
+| `B18.7` | Gestão de Terminais (ManagedDevice, Comandos Remotos) | 15% | 85 | 60 | 50 | 75 | 25 | **60.50%** | Parcialmente implementada | Separar web_kiosk (Caixa/Web) de terminais de consumidor e adicionar lock de quiosque. |
+
+### N.3 — Mapa de Reaproveitamento e Dependências Sistêmicas
+
+- **Motor único de pedidos (`OrderApplicationService` + `OrderPricingService`):** já aceita `OrderChannel.KIOSK`, `OrderChannel.IFOOD` e `meio_a_meio`, reduzindo em ~60% o esforço para B18 (Totem/Tablet), B16 (API externa v1) e novos modelos de venda (peso/rodízio).
+- **SmartPOS PlugPag (`smartpos_models.py` + `PaymentProvider` + `TerminalCoordinator.kt`):** fornece 85–90% da modelagem de intenção/idempotência/timeout reaproveitável para **B5.8 TEF** (cujo código específico de SiTef/PayGo/Pinpad hoje é `0%`, atingindo `21,00%` apenas pelas fundações reutilizáveis).
+- **Outbox & Inbox Duráveis (`IntegrationOutbox`, `SKIP LOCKED`, `PrintJournal`):** aceleram B7 (iFood/outros marketplaces), B16 (webhooks outbound de parceiros) e B12 (resiliência).
+- **B8 Histórico (`ItemCustoSnapshot` + FEFO):** já alimenta `b8_reports.py`; unificá-lo em `menu_intelligence.py` desbloqueia CMV teórico vs. real e margem por canal sem novo motor.
+- **Gargalos de maior efeito sistêmico:** (1) Ligar worker/webhook iFood + credenciamento (desbloqueia B7 e receita de canal); (2) Otimizar `create_order` para `<20` SQLs (desbloqueia B2.5 e B11.4 100 lojas `RTT=25ms`); (3) Homologação física `print-agent`/`print-android` + SmartPOS (desbloqueia B4.11, B5.7, B12.2 e B18.5); (4) Primeiro provedor fiscal real (desbloqueia B10 e venda comercial completa).
+
+### N.4 — Divergências Documentação vs. Código (16/12/2026)
+
+1. **B7 (iFood):** o Guia v2.0 listava B7 em `5,00%` citando PRs abertos; na `origin/main` (`e3a23e501`), adapters, inbox `SKIP LOCKED`, outbox sync, cancelamento, de-para e piloto `#1809` já estão integrados (`62,10%`). Faltam wiring de polling/webhook no `main.py`, credenciamento oficial e conciliação financeira.
+2. **B8 (CMV/Margem):** `menu_intelligence.py` ainda usa custo médio atual sem modificadores, e não existe comparativo `CMV teórico vs. real` nem margem por canal em `b8_reports.py`.
+3. **B9 (Reversão de benefícios):** `registrar_movimento_fidelidade` aceita apenas `ACUMULO` e `RESGATE`; não há estorno automático de pontos/cashback/cupom ao cancelar pedido.
+4. **B18 (`web_kiosk`):** `ManagedDevice.device_type == 'web_kiosk'` representa o **Caixa / Web** do operador na UI, não um totem de autoatendimento.
+5. **B12 (Offline):** `courier-sw.js` e `courierSnapshotCache.ts` cobrem apenas shell e leitura cifrada do Entregador; **0%** de fila offline para mutações de PDV/Garçom.
+
+### N.5 — Roadmap Priorizado
+
+- **Ganhos rápidos (1–2 sprints):** (1) Ligar worker/rota de webhook iFood + fechar conciliação de taxa/estorno PagBank (`B7.3`, `B5.3`); (2) Unificar `menu_intelligence.py` com `ItemCustoSnapshot` + exportação CSV/OFX no B8 (`B8.6`, `B8.9`); (3) Reversão de pontos/cupom no cancelamento (`B9.4`); (4) Revogação imediata de WebSocket aberto (`B1.2`); (5) Limpeza FinOps Railway (`B0.4`).
+- **Trabalhos estruturais:** (1) Reduzir `create_order` para `<20` SQLs (`B2.5` → `B11.4`); (2) `CardapioTurno` + preços programados (`B3.8`, `B3.9`); (3) Conciliação de taxas/recebíveis de adquirentes (`B5.9`); (4) Modelos por peso/rodízio sobre o motor único (`B3.17`, `B3.18`); (5) Arquitetura de fila offline PDV/Garçom (`B12.5`).
+- **Bloqueios externos / físicos:** (1) Homologação física de impressão 58/80mm e campo Wi-Fi/4G (`B4.11`, `B12.2`); (2) Credenciamento oficial iFood (`B7.1`); (3) Provedor fiscal SEFAZ + piloto NFC-e (`B10.5`, `B10.6`); (4) Homologação física SmartPOS PlugPag (`B5.7`); (5) Deferimento Simples Nacional + validação PJ Asaas para Legal 3.9 (`B14.5`, `B14.2`).
