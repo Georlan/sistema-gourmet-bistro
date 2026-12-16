@@ -42,6 +42,7 @@ import { shouldShowSalon } from '../domain/cashierSalonVisibility';
 import { useCashierNavigation } from './caixa/navigation/useCashierNavigation';
 import { useCashierPreferences } from './caixa/navigation/useCashierPreferences';
 import { CaixaOrdersWorkspace } from './caixa/orders/CaixaOrdersWorkspace';
+import { CashierShiftOrderHistory } from './caixa/orders/CashierShiftOrderHistory';
 import type { CashierTableCard } from './caixa/orders/cashierWorkspaceTypes';
 import { useCashierOrders } from './caixa/orders/useCashierOrders';
 import { useCourierReassignment } from './caixa/orders/useCourierReassignment';
@@ -1055,7 +1056,11 @@ export function CaixaPanel({
                     <button type="button" onClick={() => void fetchDeliveryOrders()}>Tentar novamente</button>
                   </div>
                 )}
-                {ordersVisible && <CaixaOrdersWorkspace
+                {ordersVisible && <CashierShiftOrderHistory key={`${billingIdentity}:${turno?.id ?? "sem-turno"}`}
+                  apiBaseUrl={apiBaseUrl}
+                  authorization={authHeaders.Authorization}
+                  isShiftOpen={cashShiftUiState === 'open'}
+                ><CaixaOrdersWorkspace
                   blocked={cashShiftUiState !== 'open'}
                   pixConferenceTrigger={
                     <DirectPixPendingPanel apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onRefreshOrders={onRefreshOrders} />
@@ -1122,7 +1127,7 @@ export function CaixaPanel({
                   hasPrinting={hasPrinting}
                   restaurantConfig={restauranteConfig}
                   onToast={showToast}
-                />}
+                /></CashierShiftOrderHistory>}
               </>
             )}
 

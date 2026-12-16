@@ -374,3 +374,10 @@ Backend servido `be7c39639867`, após publicação compatível em duas etapas.
 - [ ] Medir capacidade sob carga multitenant fora do D6; preservar orçamento de conexões e validar overlap de deploy antes de aumentar workers/réplicas.
 
 As pendências de impressão física, incidentes e integrações acima não são encerradas por esta rodada de segurança.
+
+### Vendas → Pedidos: histórico operacional do turno atual
+
+- **Ativos** mantém a fila existente. **Concluídos** e **Cancelados** são visualizações de leitura sob demanda, não uma nova máquina de estados nem um relatório de faturamento.
+- O servidor recorta pelo momento de encerramento da comanda no turno aberto do restaurante, da abertura (inclusive) até o instante de leitura (exclusive). Não usa a data do navegador, o momento em que o pedido entrou nem o turno de um pagamento. Sem turno aberto, não exibe outro período por padrão.
+- Exibe os 50 encerramentos mais recentes por situação, com aviso quando existe mais. Não retorna telefone, endereço ou dados de pagamento. O pedido que perdeu só alguns itens permanece na sua fila original; cancelamentos integrais e recusas entram em Cancelados.
+- Não inclui, nesta primeira fatia, outros turnos, filtros de período, motivos, nem cancelamentos de um lançamento quando a comanda segue ativa. O fluxo legado de cancelamento parcial não possui uma associação estruturada ao turno por lançamento. Não use o texto livre da auditoria como chave de produto.
