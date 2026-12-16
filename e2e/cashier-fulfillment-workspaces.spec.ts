@@ -401,13 +401,10 @@ test('filtros atuam dentro de Pedidos e preservam a busca', async ({ page }) => 
   const mobileFilters = page.getByRole('tablist', { name: 'Filas de atendimento' });
   await expect(board).toBeVisible();
   const toolbar = page.locator('.orders-toolbar');
-  const newOrders = toolbar.getByRole('button', { name: /Novos pedidos/ });
+  const newOrders = page.locator('.cashier-topbar__identity').getByRole('button', { name: /Novos pedidos/ });
   await expect(newOrders).toBeVisible();
-  const toolbarBounds = await toolbar.boundingBox();
-  const buttonBounds = await newOrders.boundingBox();
-  expect(toolbarBounds!.x + toolbarBounds!.width - buttonBounds!.x - buttonBounds!.width).toBeLessThan(22);
-  const actions = toolbar.locator('.orders-toolbar__actions');
-  await expect(actions.locator('.orders-auto-accept + .orders-new-orders')).toBeVisible();
+  await expect(toolbar.getByRole('button', { name: /Novos pedidos/ })).toHaveCount(0);
+  await expect(toolbar.locator('.orders-toolbar__actions .orders-auto-accept')).toBeVisible();
   await expect(toolbar.locator('summary[aria-label="Mais opções de pedidos"]')).toHaveCount(0);
   await expect(toolbar.getByText(/retiradas? prontas?/i)).toHaveCount(0);
   if (await mobileFilters.isVisible()) {
