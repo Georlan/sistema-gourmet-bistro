@@ -1721,6 +1721,14 @@ def cadastrar_motoboy(
             motoboy.nome = nome_clean
             motoboy.telefone = tel_clean
             motoboy.ativo = ativo_req
+            if not ativo_req:
+                from ..services.courier_realtime import queue_courier_revocation
+                db.query(MotoboyTokenAtivo).filter(
+                    MotoboyTokenAtivo.motoboy_id == motoboy.id,
+                    MotoboyTokenAtivo.restaurante_id == rest_id,
+                    MotoboyTokenAtivo.revogado == False,
+                ).update({MotoboyTokenAtivo.revogado: True})
+                queue_courier_revocation(db, rest_id, motoboy.id)
             if usuario_existente.status == "inativo" and ativo_req:
                 usuario_existente.status = "ativo"
         else:
