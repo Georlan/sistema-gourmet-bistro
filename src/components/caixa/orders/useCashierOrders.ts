@@ -17,6 +17,7 @@ import {
 } from './deliveryOrderProjection';
 import {
   getDigitalOrderActionCapability,
+  getCashierTableCustomerContext,
   isCashierTableOrder,
 } from '../../../domain/cashierOrderProjection';
 
@@ -420,6 +421,7 @@ export function useCashierOrders({
 
     setSelectedKanbanOrder({
       ...tableOrders[0],
+      ...getCashierTableCustomerContext(tableOrders),
       projectionScope: 'table',
       contextoSalao: true,
       tableContext: describeTableOrders(tableOrders),
@@ -1183,9 +1185,11 @@ export function useCashierOrders({
     if (pendingDeliveryOrderIds.has(orderKey)) return false;
     setPendingDeliveryOrderIds((current) => new Set(current).add(orderKey));
     try {
+      const number = deliveryOrders.find(order => String(order.id) === orderKey)?.numeroPedido;
       const res = await fetch(`${apiBaseUrl}/comandas/${orderId}/fechar`, { method: 'PUT', headers: authHeaders });
       if (res.ok) {
         setSelectedKanbanOrder(null);
+        showToast(number ? `Pedido #${number} finalizado.` : 'Pedido finalizado.', 'success', 'operation');
         setDeliveryOrders((current) => current.filter((order) => String(order.id) !== String(orderId)));
         void Promise.all([fetchDeliveryOrders(), onRefreshOrders()]);
         return true;
@@ -1349,7 +1353,10 @@ export function useCashierOrders({
 
   const handleReprintSelectedKanbanProduction = async (launchId?: string) => {
     try {
-      const selectedLaunchId = launchId || selectedKanbanOrder.lancamentoId;
+      const projectedLaunchId = selectedKanbanOrder.projectionScope === 'launch'
+        && selectedKanbanOrder.id !== selectedKanbanOrder.comandaId
+        ? selectedKanbanOrder.id : undefined;
+      const selectedLaunchId = launchId || selectedKanbanOrder.lancamentoId || projectedLaunchId;
       const printUrl = selectedLaunchId
         ? `${apiBaseUrl}/comandas/lancamentos/${encodeURIComponent(String(selectedLaunchId))}/reimprimir`
         : `${apiBaseUrl}/comandas/${selectedKanbanOrder.comandaId || selectedKanbanOrder.id}/imprimir-recibo`;
@@ -1415,6 +1422,7 @@ export function useCashierOrders({
     tableOrders[0] &&
     setSelectedKanbanOrder({
       ...tableOrders[0],
+      ...getCashierTableCustomerContext(tableOrders),
       projectionScope: 'table',
       contextoSalao: true,
       tableContext: describeTableOrders(tableOrders),

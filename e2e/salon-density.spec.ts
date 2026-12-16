@@ -33,6 +33,7 @@ test('30 mesas mantêm cards compactos e livres não esticam; detalhes cabem na 
   expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
   await expect(details.getByRole('button', { name: 'Adicionar itens', exact: true })).toBeVisible();
   await expect(details.getByRole('button', { name: 'Receber', exact: true })).toBeVisible();
+  await details.getByText('Mais opções', { exact: true }).click();
   await expect(details.getByRole('button', { name: 'Transferir', exact: true })).toBeVisible();
   await details.getByRole('button', { name: 'Fechar detalhes' }).scrollIntoViewIfNeeded();
   if (process.env.KOMA_CAPTURE_UI) await page.screenshot({ path: testInfo.outputPath('compact-salon-details.png') });

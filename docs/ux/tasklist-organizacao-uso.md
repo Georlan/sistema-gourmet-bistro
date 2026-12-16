@@ -374,3 +374,9 @@ Backend servido `be7c39639867`, após publicação compatível em duas etapas.
 - [ ] Medir capacidade sob carga multitenant fora do D6; preservar orçamento de conexões e validar overlap de deploy antes de aumentar workers/réplicas.
 
 As pendências de impressão física, incidentes e integrações acima não são encerradas por esta rodada de segurança.
+
+### Detalhe e confirmação de fechamento (Caixa) · 15/12/2026
+
+- Detalhe: ação principal no rodapé; contato e ferramentas de impressão, vínculo, transferência e cancelamento recolhidos. O recebimento mostra a identidade disponível do pedido.
+- Fechamento: aviso fora do modal, após conclusão confirmada. Pedido digital exige confirmação do encerramento; mesa exige recebimento aprovado e uma leitura válida sem comanda de mesa aberta. Se houver saldo, atualização concorrente ou confirmação insuficiente, não promete liberação.
+- Não muda valores, forma de cobrança, transições do backend ou permissões. A divergência B4/B5 de aprovação online com saldo parcial permanece fora deste escopo.

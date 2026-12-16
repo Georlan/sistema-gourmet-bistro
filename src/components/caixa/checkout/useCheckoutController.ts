@@ -440,6 +440,8 @@ export function useCheckoutController({
     }
   }, [showCheckoutModal, selectedOrder, selectedItemIds, mixedPayment]);
 
+  const tableProofScope = React.useRef({ apiBaseUrl, authorization: authHeaders.Authorization });
+  tableProofScope.current = { apiBaseUrl, authorization: authHeaders.Authorization };
   // Keep operator intent across canonical order refreshes during split payment.
   const receiveOnlyOrderId = React.useRef<string | null>(null);
 
@@ -486,6 +488,8 @@ export function useCheckoutController({
 
       const comandaIds: string[] = (selectedOrder as any).comandaIds || [selectedOrder.id];
       const isMesaPayment = isTableCheckoutOrder(selectedOrder);
+      let tablePaymentApproved = false;
+      let tablePaymentValue = 0;
       const shouldCloseDigitalOrder = shouldAutoCloseDigitalOrderAfterPayment(
         selectedOrder,
         selectedItemIds,
@@ -535,8 +539,10 @@ export function useCheckoutController({
           }
           throw new Error(errData.detail || 'Erro ao registrar pagamento da mesa');
         }
+        const payment = mixedPayment ? await res.json() : await res.json().catch(() => null);
+        tablePaymentValue = Number(payment?.valor || 0);
+        tablePaymentApproved = payment?.status === 'aprovado' && Number.isFinite(tablePaymentValue) && tablePaymentValue > 0;
         if (mixedPayment) {
-          const payment = await res.json();
           confirmedAmount = Number(payment.valor);
           confirmedApproved = payment.status === 'aprovado';
         }
@@ -695,7 +701,39 @@ export function useCheckoutController({
 
       setSelectedOrder(null);
       setShowCheckoutModal(false);
-      await Promise.all([onRefreshOrders(), fetchTurno()]);
+      const [openOrders] = await Promise.all([onRefreshOrders(), fetchTurno()]);
+      if (isMesaPayment && tablePaymentApproved) {
+        const tableId = Number(selectedOrder.mesaId);
+        const tableLabel = String(tableId).padStart(2, '0');
+        const sameTableScope = () => tableProofScope.current.apiBaseUrl === apiBaseUrl
+          && tableProofScope.current.authorization === authHeaders.Authorization;
+        if (!sameTableScope()) return;
+        let tableCheckoutClosed = Array.isArray(openOrders) && !openOrders.some(
+          (order) => Number(order.mesaId) === tableId,
+        );
+        if (!tableCheckoutClosed && toCents(tablePaymentValue) >= toCents(balanceBeforePayment)) {
+          // The full read is coalesced on websocket bursts; confirm locally with one bounded read of this table.
+          try {
+            const proof = await operationalFetch(
+              `${apiBaseUrl}/comandas/detalhes/todos?mesa_id=${tableId}&fechada=false`,
+              { headers: authHeaders, cache: 'no-store' },
+              2500,
+            );
+            if (proof.ok) {
+              const rows: unknown = await proof.json();
+              tableCheckoutClosed = Array.isArray(rows) && rows.length === 0;
+            }
+          } catch {
+            // The payment is confirmed; a failed verification is not proof of table closure.
+          }
+        }
+        if (!sameTableScope()) return;
+        showToast(
+          tableCheckoutClosed ? `Mesa ${tableLabel} fechada.` : `Recebimento registrado na Mesa ${tableLabel}.`,
+          'success',
+          'table',
+        );
+      }
     } catch (err: any) {
       setErrorMsg(err.message || 'Erro de conexão ao servidor.');
     } finally {

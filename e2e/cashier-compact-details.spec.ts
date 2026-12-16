@@ -39,7 +39,7 @@ for (const type of ['Retirada', 'Delivery']) {
     await expect(modal.locator('.orders-detail-modal__items')).not.toBeVisible();
     await modal.locator('.kd-items-disclosure > summary').click();
     await expect(modal.locator('.orders-detail-modal__items')).toBeVisible();
-    await modal.getByRole('button', { name: 'Reimprimir Total', exact: true }).click();
+    await modal.getByRole('button', { name: 'Reimprimir', exact: true }).click();
     await expect(modal).toHaveCount(0); expect(prints).toBe(1);
   });
 }
@@ -50,7 +50,8 @@ for (const width of [320, 390, 834, 1366]) {
     const state = await openOperationalScenario(page, { tableCount: 50 }); await showStage(page, 'Mesas');
     await page.locator('.orders-card--salon').first().click();
     const modal = page.locator('.orders-detail-modal');
-    await expect(modal.getByRole('button', { name: 'Reimprimir Total' })).toBeVisible();
+    await modal.getByText('Mais opções', { exact: true }).click();
+    await expect(modal.getByRole('button', { name: 'Reimprimir', exact: true })).toBeVisible();
     await expect(modal.getByRole('button', { name: 'Conta Total' })).toBeVisible();
     await expect(modal.getByRole('combobox')).toHaveCount(0);
     await modal.getByRole('button', { name: 'Transferir', exact: true }).click();
