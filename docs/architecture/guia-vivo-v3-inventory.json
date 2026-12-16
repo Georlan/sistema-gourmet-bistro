@@ -1,0 +1,4258 @@
+{
+  "schema_version": "guia-vivo-v3-2026-12-16",
+  "audited_at": "2026-12-16",
+  "repository": "Georlan/sistema-gourmet-bistro",
+  "origin_main_sha": "e3a23e5018d56087eeb8d7829d0efa46a84602f3",
+  "production_confirmed_sha": "e3a23e5018d56087eeb8d7829d0efa46a84602f3",
+  "prospective_scope_pr": 1883,
+  "scoring_methodology": {
+    "formula": "0.20*Fundacao + 0.35*Implementacao + 0.15*IntegracaoJornadas + 0.15*TestesSeguranca + 0.15*HomologacaoOperacional",
+    "weights": {
+      "F": 0.2,
+      "I": 0.35,
+      "J": 0.15,
+      "T": 0.15,
+      "H": 0.15
+    },
+    "notes": "Cada bloco pondera suas capacidades atômicas (soma=100%) por importância operacional, dependências e complexidade. Médias históricas v2.0 permanecem preservadas separadamente."
+  },
+  "summary": {
+    "total_blocks": 19,
+    "core_blocks_count": 15,
+    "candidate_blocks_count": 4,
+    "total_atomic_capacities": 143,
+    "average_core_b0_b14": 75.26,
+    "average_all_b0_b18": 62.8
+  },
+  "blocks": [
+    {
+      "id": "B0",
+      "name": "Infraestrutura, disponibilidade e FinOps",
+      "candidate": false,
+      "confidence": "Alta",
+      "weight_rationale": "Pesos equilibrados com maior peso em Topologia/CI (20%), Backups/DR (20%) e Observabilidade (20%) por impacto direto em disponibilidade; FinOps (15%), Central (15%) e Alertas (10%).",
+      "largest_advance": "Pipeline CI/CD segmentado por impacto + Production deploy convergence + worker_telemetry zero-PII + Backup freshness monitor.",
+      "main_gap": "DR completo (Storage + Evolution) não exercitado; serviços ociosos no Railway (pre-purge-backup-20260916, volume 500MB); telemetria de workers em memória.",
+      "next_milestone": "Limpeza FinOps aprovada no Railway e ensaio de restore completo (DB + Storage + boot API).",
+      "capacities": [
+        {
+          "id": "B0.1",
+          "name": "Topologia de Deploy & CI/CD",
+          "weight": 20,
+          "F": 100,
+          "I": 95,
+          "J": 90,
+          "T": 90,
+          "H": 90,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            ".github/workflows/quality-gate.yml",
+            ".github/workflows/production-deploy-gate.yml",
+            "docs/engineering/infra-contract.md:5-7"
+          ],
+          "dependencies": [],
+          "remaining_work": "Manter cobertura de smoke pós-deploy e monitorar tempos de runner.",
+          "score": 93.75
+        },
+        {
+          "id": "B0.2",
+          "name": "Observabilidade & Telemetria",
+          "weight": 20,
+          "F": 90,
+          "I": 85,
+          "J": 80,
+          "T": 80,
+          "H": 65,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/worker_telemetry.py:1-432",
+            "src/analytics/operational.ts:1-170",
+            "backend/tests/test_worker_telemetry_and_connectors.py"
+          ],
+          "dependencies": [
+            "B0.1"
+          ],
+          "remaining_work": "Persistir métricas além do processo em memória e validar coleta RUM PostHog em produção.",
+          "score": 81.5
+        },
+        {
+          "id": "B0.3",
+          "name": "Backups & Disaster Recovery (DR)",
+          "weight": 20,
+          "F": 85,
+          "I": 75,
+          "J": 70,
+          "T": 75,
+          "H": 55,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            ".github/workflows/backup-freshness-monitor.yml",
+            "docs/operations/backup-restore-drill.md:1-75",
+            "scripts/offsite_backup_package.py"
+          ],
+          "dependencies": [
+            "B0.1"
+          ],
+          "remaining_work": "Incluir Supabase Storage no DR e validar restore completo com boot da API.",
+          "score": 73.25
+        },
+        {
+          "id": "B0.4",
+          "name": "FinOps & Gestão de Capacidade Ociosa",
+          "weight": 15,
+          "F": 90,
+          "I": 70,
+          "J": 65,
+          "T": 75,
+          "H": 50,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "docs/engineering/infra-frugal-capacity.md:1-156",
+            "docs/engineering/infra-contract.md:40-49"
+          ],
+          "dependencies": [
+            "B0.1"
+          ],
+          "remaining_work": "Remover serviços/volumes ociosos no Railway (pre-purge-backup-20260916, volume 500MB) e decidir saída da Evolution.",
+          "score": 71.0
+        },
+        {
+          "id": "B0.5",
+          "name": "Central Super Admin (Operações & Incidentes)",
+          "weight": 15,
+          "F": 85,
+          "I": 75,
+          "J": 70,
+          "T": 65,
+          "H": 40,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/super-admin/SuperAdminOperationsTab.tsx:1-205",
+            "src/super-admin/SuperAdminIncidentCenterTab.tsx"
+          ],
+          "dependencies": [
+            "B0.2"
+          ],
+          "remaining_work": "Validar operação contínua da Central 360° publicada em central.komafood.com.br.",
+          "score": 69.5
+        },
+        {
+          "id": "B0.6",
+          "name": "Alertas Externos & Smoke Contínuo",
+          "weight": 10,
+          "F": 85,
+          "I": 80,
+          "J": 75,
+          "T": 75,
+          "H": 60,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "scripts/production-smoke.mjs",
+            ".github/workflows/production-smoke.yml",
+            ".github/workflows/external-availability-monitor.yml"
+          ],
+          "dependencies": [
+            "B0.1"
+          ],
+          "remaining_work": "Confirmar entrega contínua do canal #koma-ops-alertas.",
+          "score": 76.5
+        }
+      ],
+      "score": 78.42,
+      "status": "Operacional / Parcial avançado"
+    },
+    {
+      "id": "B1",
+      "name": "Integridade e segurança",
+      "candidate": false,
+      "confidence": "Alta",
+      "weight_rationale": "RLS (25%), Auth/RBAC (20%) e Idempotência (20%) concentram 65% por serem invariantes de isolamento multitenant e financeiro; Dispositivos (10%), Webhooks (10%), Privacidade (10%) e Balanças (5%, ampliado).",
+      "largest_advance": "91 RLS InitPlan normalizadas + 0 índices duplicados aplicados no Supabase de produção (20261215b11o3) + ops-contract com bloqueio de ID 1/6.",
+      "main_gap": "Revogação imediata de WebSocket aberto (aguarda 180s); confirmação formal PagBank webhook ECDSA; 0% integridade de balanças.",
+      "next_milestone": "Fechar revogação imediata de WS e confirmar assinatura PagBank em produção.",
+      "capacities": [
+        {
+          "id": "B1.1",
+          "name": "Isolamento Multitenant (RLS / FORCE RLS)",
+          "weight": 25,
+          "F": 100,
+          "I": 95,
+          "J": 95,
+          "T": 95,
+          "H": 85,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/database.py:251",
+            "backend/alembic/versions/20261215b11o3_rls_initplan_and_dedup_indexes.py:19-89",
+            "backend/tests/test_b11_scale_1_10_100_pg17.py:20-41"
+          ],
+          "dependencies": [],
+          "remaining_work": "Manter zero warnings no Supabase Security Advisors a cada migration.",
+          "score": 94.5
+        },
+        {
+          "id": "B1.2",
+          "name": "Autenticação, RBAC & Revogação de Sessão",
+          "weight": 20,
+          "F": 95,
+          "I": 90,
+          "J": 85,
+          "T": 85,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/security.py:94",
+            "backend/app/waiter_permissions.py:151",
+            "backend/app/routes/auth.py:561,574,701"
+          ],
+          "dependencies": [
+            "B1.1"
+          ],
+          "remaining_work": "Forçar desconexão imediata de WebSockets ao revogar sessão (sem esperar 180s).",
+          "score": 87.25
+        },
+        {
+          "id": "B1.3",
+          "name": "Isolamento de Dispositivos & Comandos Remotos",
+          "weight": 10,
+          "F": 95,
+          "I": 90,
+          "J": 80,
+          "T": 85,
+          "H": 55,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/central_control_models.py:80-155",
+            "backend/app/services/remote_command_engine.py:459,543"
+          ],
+          "dependencies": [
+            "B1.1",
+            "B1.2"
+          ],
+          "remaining_work": "Homologar execução de comandos remotos em dispositivos físicos.",
+          "score": 83.5
+        },
+        {
+          "id": "B1.4",
+          "name": "Segurança de Webhooks & Hardware",
+          "weight": 10,
+          "F": 85,
+          "I": 70,
+          "J": 65,
+          "T": 70,
+          "H": 45,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/routes/online_payments.py:364-400",
+            "backend/app/routes/saas_asaas_webhook.py:116-133",
+            "backend/app/routes/pagbank_payments.py:302-323"
+          ],
+          "dependencies": [
+            "B1.1"
+          ],
+          "remaining_work": "Confirmar comportamento ECDSA PagBank em produção e assinatura de hardware SmartPOS.",
+          "score": 68.5
+        },
+        {
+          "id": "B1.5",
+          "name": "Idempotência Transacional & Financeira",
+          "weight": 20,
+          "F": 95,
+          "I": 95,
+          "J": 90,
+          "T": 90,
+          "H": 85,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/application/orders/idempotency.py",
+            "backend/app/routes/saas_asaas_billing.py",
+            "backend/tests/test_order_idempotency_fingerprint.py"
+          ],
+          "dependencies": [
+            "B1.1"
+          ],
+          "remaining_work": "Cobrir offline POS futuro quando B12.5 for construído.",
+          "score": 92.0
+        },
+        {
+          "id": "B1.6",
+          "name": "Privacidade, Redação Zero-PII & Ops Autorizado",
+          "weight": 10,
+          "F": 95,
+          "I": 90,
+          "J": 85,
+          "T": 85,
+          "H": 65,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/super-admin/redaction.ts:1-37",
+            "scripts/lib/ops-contract.mjs:33-80",
+            "backend/app/services/agent_auth.py:1-198"
+          ],
+          "dependencies": [
+            "B1.2"
+          ],
+          "remaining_work": "Validar auditoria contínua de logs zero-PII no PostHog em produção.",
+          "score": 85.75
+        },
+        {
+          "id": "B1.7",
+          "name": "Integridade de Balanças / Pesos (Ampliado)",
+          "weight": 5,
+          "F": 15,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Não identificada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/components/qa/QaFeaturePreviews.tsx:203-242 (apenas simulação QA)"
+          ],
+          "dependencies": [
+            "B3.17",
+            "B4.12"
+          ],
+          "remaining_work": "Definir contrato anti-fraude de pesagem, tara e leitura serial/WebSerial.",
+          "score": 3.0
+        }
+      ],
+      "score": 83.4,
+      "status": "Maduro (homologação pontual pendente)"
+    },
+    {
+      "id": "B2",
+      "name": "Performance e eficiência",
+      "candidate": false,
+      "confidence": "Alta",
+      "weight_rationale": "Pool/Event-loop (25%), Índices (20%), Caching/Realtime (20%) e Bundle Budgets (15%) sustentam o tráfego atual; create_order <20 SQLs (10%) e RUM/Modestos (10%) representam o delta restante.",
+      "largest_advance": "Fix de QueuePool/event-loop (#1882) + 0 duplicate_index/InitPlan no Supabase + budgets de bundle em CI.",
+      "main_gap": "create_order ainda executa ~37-56 SQLs (meta <20); falta telemetria RUM de dispositivos modestos em campo.",
+      "next_milestone": "Reduzir create_order para <20 SQLs e consolidar RUM em aparelho Android modesto.",
+      "capacities": [
+        {
+          "id": "B2.1",
+          "name": "Pool, Event-Loop & Hot-Paths SQL",
+          "weight": 25,
+          "F": 95,
+          "I": 80,
+          "J": 85,
+          "T": 90,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/database.py:21,460-461,558",
+            "backend/app/database_diagnostics.py",
+            "backend/tests/test_frente1_pool_and_async_fixes.py:1-71"
+          ],
+          "dependencies": [
+            "B0.1"
+          ],
+          "remaining_work": "Monitorar métricas de pool sob carga concorrente em produção.",
+          "score": 84.5
+        },
+        {
+          "id": "B2.2",
+          "name": "Índices & Limpeza de Duplicados PG17",
+          "weight": 20,
+          "F": 95,
+          "I": 90,
+          "J": 85,
+          "T": 90,
+          "H": 70,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/alembic/versions/20261215b11o3_rls_initplan_and_dedup_indexes.py",
+            "Supabase Performance Advisors (0 duplicate_index)"
+          ],
+          "dependencies": [
+            "B1.1"
+          ],
+          "remaining_work": "Avaliar 74 FKs sem índice (INFO) conforme crescimento.",
+          "score": 87.25
+        },
+        {
+          "id": "B2.3",
+          "name": "Caching HTTP (ETag / 304) & Realtime",
+          "weight": 20,
+          "F": 90,
+          "I": 90,
+          "J": 85,
+          "T": 85,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "src/components/caixa/realtime/useCashierRealtime.ts:16-90"
+          ],
+          "dependencies": [
+            "B2.1"
+          ],
+          "remaining_work": "Validar reconexão em rede móvel instável fora de bancada USB.",
+          "score": 86.25
+        },
+        {
+          "id": "B2.4",
+          "name": "Frontend Bundle Budgets & A11y Contrast",
+          "weight": 15,
+          "F": 95,
+          "I": 95,
+          "J": 90,
+          "T": 95,
+          "H": 80,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "scripts/audit-cashier-loading.mjs:42-46",
+            "scripts/audit-cardapio-loading.mjs:57-61",
+            "scripts/light_mode_contrast_check.mjs"
+          ],
+          "dependencies": [],
+          "remaining_work": "Manter budgets verdes com lazy-loading de novos módulos.",
+          "score": 92.0
+        },
+        {
+          "id": "B2.5",
+          "name": "Otimização create_order (<20 SQLs)",
+          "weight": 10,
+          "F": 80,
+          "I": 45,
+          "J": 50,
+          "T": 65,
+          "H": 30,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/application/orders/service.py:355",
+            "docs/ux/tasklist-organizacao-uso.md:52-54"
+          ],
+          "dependencies": [
+            "B2.1"
+          ],
+          "remaining_work": "Consolidar leituras de catálogo/modificadores/estoque de 37-56 SQLs para <20 SQLs.",
+          "score": 53.5
+        },
+        {
+          "id": "B2.6",
+          "name": "RUM Dispositivos Modestos & Pesagem",
+          "weight": 10,
+          "F": 60,
+          "I": 50,
+          "J": 45,
+          "T": 50,
+          "H": 35,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/analytics/webVitals.ts",
+            "docs/engineering/homologacao-fisica-etapa-5/RESUMO-METRICAS.csv"
+          ],
+          "dependencies": [
+            "B0.2"
+          ],
+          "remaining_work": "Coletar INP/LCP reais em celulares Android de entrada fora de USB reverse.",
+          "score": 49.0
+        }
+      ],
+      "score": 79.88,
+      "status": "Operacional / Parcial avançado"
+    },
+    {
+      "id": "B3",
+      "name": "Cardápio digital e modelos comerciais",
+      "candidate": false,
+      "confidence": "Alta",
+      "weight_rationale": "Capacidades core do catálogo/checkout/unidade (B3.1-B3.6, B3.11, B3.13-B3.16) recebem 74% do peso; recursos avançados e novos modelos comerciais (B3.7-B3.10, B3.12, B3.17-B3.19) somam 26%.",
+      "largest_advance": "Importação em rascunho pausado (#1834) publicado em produção + Cardápio V2 com promoções, pizza meio-a-meio, auto-pausa e entrega por bairros.",
+      "main_gap": "Modelos por peso/balança (2%) e rodízio/pessoa (2%) inexistem fora de prévia QA; falta troca automática por turno (CardapioTurno) e preços programados.",
+      "next_milestone": "Implementar CardapioTurno + preços programados e evoluir importador para grupos de complementos.",
+      "capacities": [
+        {
+          "id": "B3.1",
+          "name": "Catálogo mestre, categorias & disponibilidade",
+          "weight": 10,
+          "F": 100,
+          "I": 100,
+          "J": 100,
+          "T": 95,
+          "H": 90,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/models.py:214-377",
+            "backend/app/routes/products.py:843",
+            "src/components/cardapio/CardapioProdutosTab.tsx"
+          ],
+          "dependencies": [],
+          "remaining_work": "Manter.",
+          "score": 97.75
+        },
+        {
+          "id": "B3.2",
+          "name": "Famílias / variações (ProdutoFamilia)",
+          "weight": 6,
+          "F": 100,
+          "I": 95,
+          "J": 95,
+          "T": 90,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/models.py:234-290",
+            "backend/app/routes/product_families.py:103-404"
+          ],
+          "dependencies": [
+            "B3.1"
+          ],
+          "remaining_work": "Validar adoção em lojas fora do piloto.",
+          "score": 92.25
+        },
+        {
+          "id": "B3.3",
+          "name": "Pizza meio_a_meio (regras e limites por tamanho)",
+          "weight": 6,
+          "F": 100,
+          "I": 100,
+          "J": 95,
+          "T": 95,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/models.py:1377-1378",
+            "backend/tests/test_pizza_meio_a_meio_pricing.py:97-303"
+          ],
+          "dependencies": [
+            "B3.1",
+            "B3.4"
+          ],
+          "remaining_work": "Homologação em pizzaria real.",
+          "score": 94.75
+        },
+        {
+          "id": "B3.4",
+          "name": "Modificadores compartilhados & herança",
+          "weight": 8,
+          "F": 100,
+          "I": 100,
+          "J": 100,
+          "T": 95,
+          "H": 85,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/models.py:1366-1419",
+            "backend/app/routes/modificadores.py",
+            "e2e/cardapio-live-modifier-sync.spec.ts"
+          ],
+          "dependencies": [
+            "B3.1"
+          ],
+          "remaining_work": "Manter.",
+          "score": 97.0
+        },
+        {
+          "id": "B3.5",
+          "name": "Combos, Compre&Ganhe e descontos (Promocao)",
+          "weight": 6,
+          "F": 100,
+          "I": 95,
+          "J": 95,
+          "T": 95,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/promotions.py:16-100",
+            "src/components/cardapio/PromotionsSettings.tsx",
+            "e2e/cardapio-promotions.spec.ts"
+          ],
+          "dependencies": [
+            "B3.1"
+          ],
+          "remaining_work": "Validar campanhas em campo.",
+          "score": 93.0
+        },
+        {
+          "id": "B3.6",
+          "name": "Edição em lote (edicao-lote)",
+          "weight": 5,
+          "F": 100,
+          "I": 100,
+          "J": 95,
+          "T": 85,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/routes/products.py:889-1084",
+            "src/components/cardapio/CardapioProdutosTab.tsx:1423-1585"
+          ],
+          "dependencies": [
+            "B3.1"
+          ],
+          "remaining_work": "Manter.",
+          "score": 93.25
+        },
+        {
+          "id": "B3.7",
+          "name": "Importação revisável (rascunho pausado)",
+          "weight": 5,
+          "F": 100,
+          "I": 90,
+          "J": 90,
+          "T": 85,
+          "H": 60,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/catalog_draft_import.py:19-118",
+            "src/components/cardapio/QuickMenuImportModal.tsx",
+            "e2e/catalog-draft-import.spec.ts"
+          ],
+          "dependencies": [
+            "B3.1"
+          ],
+          "remaining_work": "Suportar grupos de modificadores e XLSX no importador.",
+          "score": 86.75
+        },
+        {
+          "id": "B3.8",
+          "name": "Preços programados (por horário/canal)",
+          "weight": 3,
+          "F": 40,
+          "I": 20,
+          "J": 20,
+          "T": 20,
+          "H": 0,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/promotions.py:99 (apenas janela promocional)"
+          ],
+          "dependencies": [
+            "B3.1"
+          ],
+          "remaining_work": "Criar regra de preço programado por turno/dia/canal no Produto.",
+          "score": 21.0
+        },
+        {
+          "id": "B3.9",
+          "name": "Multicardápio (manual vs automático por turno)",
+          "weight": 5,
+          "F": 85,
+          "I": 65,
+          "J": 70,
+          "T": 80,
+          "H": 50,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/models.py:187-212,379-397",
+            "src/components/cardapio/CardapioDiarioEditor.tsx:18",
+            "e2e/catalog-menu-publication.spec.ts"
+          ],
+          "dependencies": [
+            "B3.1"
+          ],
+          "remaining_work": "Criar entidade CardapioTurno e troca automática por horário sem conflito na virada do dia.",
+          "score": 69.75
+        },
+        {
+          "id": "B3.10",
+          "name": "Horários, exceções e feriados",
+          "weight": 3,
+          "F": 60,
+          "I": 40,
+          "J": 50,
+          "T": 40,
+          "H": 50,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/routes/cardapio_digital.py:388-414",
+            "src/components/caixa/settings/CardapioDigitalSettingsPanel.tsx:135"
+          ],
+          "dependencies": [],
+          "remaining_work": "Adicionar calendário de exceções/feriados por data específica.",
+          "score": 47.0
+        },
+        {
+          "id": "B3.11",
+          "name": "Auto-pausa operacional & capacidade",
+          "weight": 4,
+          "F": 100,
+          "I": 95,
+          "J": 95,
+          "T": 95,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/routes/online_order_control.py:95-200",
+            "src/components/caixa/online-menu/OnlineOrderCapacitySettings.tsx"
+          ],
+          "dependencies": [
+            "B4.1"
+          ],
+          "remaining_work": "Validar disparo em pico real.",
+          "score": 93.0
+        },
+        {
+          "id": "B3.12",
+          "name": "Links e QR Code por modalidade/mesa",
+          "weight": 3,
+          "F": 80,
+          "I": 60,
+          "J": 70,
+          "T": 60,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/components/caixa/online-menu/OnlineMenuQrLinks.tsx:1-395"
+          ],
+          "dependencies": [
+            "B3.13"
+          ],
+          "remaining_work": "Adicionar gerador de QR parametrizado por mesa/modalidade.",
+          "score": 67.75
+        },
+        {
+          "id": "B3.13",
+          "name": "Checkout V2, agendamento & rastreamento",
+          "weight": 8,
+          "F": 100,
+          "I": 95,
+          "J": 95,
+          "T": 95,
+          "H": 90,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/routes/cardapio.py:90-331",
+            "backend/app/services/scheduled_orders.py:18-95",
+            "e2e/public-menu-order.spec.ts"
+          ],
+          "dependencies": [
+            "B4.1"
+          ],
+          "remaining_work": "Permitir pagamento online em pedidos agendados quando aplicável.",
+          "score": 95.25
+        },
+        {
+          "id": "B3.14",
+          "name": "Áreas/taxas de entrega (bairros/km) & pedido mínimo",
+          "weight": 5,
+          "F": 100,
+          "I": 95,
+          "J": 95,
+          "T": 90,
+          "H": 85,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/models.py:1204-1210",
+            "backend/app/routes/cardapio_digital.py:755-812",
+            "e2e/pdv-neighborhoods-and-autoaccept.spec.ts"
+          ],
+          "dependencies": [
+            "B3.13"
+          ],
+          "remaining_work": "Manter.",
+          "score": 93.75
+        },
+        {
+          "id": "B3.15",
+          "name": "Modelo 1: Venda por unidade",
+          "weight": 8,
+          "F": 100,
+          "I": 100,
+          "J": 100,
+          "T": 95,
+          "H": 100,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/application/orders/service.py",
+            "backend/app/domain/orders/pricing.py"
+          ],
+          "dependencies": [],
+          "remaining_work": "Manter.",
+          "score": 99.25
+        },
+        {
+          "id": "B3.16",
+          "name": "Modelo 2: Composição (Marmitaria vs PF/Executivo)",
+          "weight": 6,
+          "F": 85,
+          "I": 75,
+          "J": 80,
+          "T": 85,
+          "H": 60,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/marmitaria_catalog.py",
+            "backend/app/models.py:225,296,371"
+          ],
+          "dependencies": [
+            "B3.1",
+            "B3.4"
+          ],
+          "remaining_work": "Corrigir 2 specs preexistentes de Marmitaria e criar fluxo dedicado de PF/Executivo sem lógica fragmentada.",
+          "score": 77.0
+        },
+        {
+          "id": "B3.17",
+          "name": "Modelo 3: Venda por peso / balança",
+          "weight": 3,
+          "F": 10,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Não identificada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/components/qa/QaFeaturePreviews.tsx:203-242 (somente prévia QA)"
+          ],
+          "dependencies": [
+            "B1.7",
+            "B4.12"
+          ],
+          "remaining_work": "Modelar quantidade decimal/tara/preço por kg no catálogo e no motor de pedidos.",
+          "score": 2.0
+        },
+        {
+          "id": "B3.18",
+          "name": "Modelo 4: Venda por pessoa (Rodízio / Buffet)",
+          "weight": 3,
+          "F": 10,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Não identificada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/components/qa/QaFeaturePreviews.tsx:243-279 (somente prévia QA)"
+          ],
+          "dependencies": [
+            "B4.2"
+          ],
+          "remaining_work": "Modelar cobrança por pessoa (adulto/meia/criança) e itens inclusos sem custo unitário.",
+          "score": 2.0
+        },
+        {
+          "id": "B3.19",
+          "name": "Modelo 5: Venda mista (coexistência no carrinho)",
+          "weight": 3,
+          "F": 20,
+          "I": 10,
+          "J": 10,
+          "T": 0,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/application/orders/service.py"
+          ],
+          "dependencies": [
+            "B3.15",
+            "B3.16",
+            "B3.17",
+            "B3.18"
+          ],
+          "remaining_work": "Habilitar sale_model por item para coexistir unidade + peso + rodízio na mesma comanda.",
+          "score": 9.0
+        }
+      ],
+      "score": 79.87,
+      "status": "Operacional / Parcial avançado"
+    },
+    {
+      "id": "B4",
+      "name": "Operação gastronômica, Caixa, PDV, Garçom e KDS",
+      "candidate": false,
+      "confidence": "Alta",
+      "weight_rationale": "Núcleo de pedidos/PDV (14%), Mesas/Identidade (12%), Turno/Fechamento (12%), Expedição (10%) e Impressão (10%+8%) concentram a operação diária; KDS/Garçom/Frota/Transferência/Histórico somam 32%; Balança/Rodízio (2%).",
+      "largest_advance": "Núcleo unificado OrderApplicationService + fechamento cego + histórico do turno (#1878) + fila Entregador/Garçom Onda 2/3.",
+      "main_gap": "Saída física em impressora térmica e uso em campo (Wi-Fi/4G real) de Garçom/Entregador não homologados; balança/rodízio inexistentes (1%).",
+      "next_milestone": "Homologação física de impressão (58/80mm) e rodada de campo controlada em Android/Wi-Fi real.",
+      "capacities": [
+        {
+          "id": "B4.1",
+          "name": "Núcleo de Pedidos & PDV (OrderApplicationService)",
+          "weight": 14,
+          "F": 100,
+          "I": 100,
+          "J": 100,
+          "T": 95,
+          "H": 95,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/application/orders/service.py:1-1880",
+            "src/components/caixa/pdv/CashierPdvView.tsx",
+            "backend/tests/test_critical_pdv_caixa_flow.py"
+          ],
+          "dependencies": [
+            "B1.5"
+          ],
+          "remaining_work": "Manter e otimizar SQLs (B2.5).",
+          "score": 98.5
+        },
+        {
+          "id": "B4.2",
+          "name": "Mesas, Comandas & Identidade Preservada",
+          "weight": 12,
+          "F": 100,
+          "I": 100,
+          "J": 100,
+          "T": 95,
+          "H": 95,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/routes/tables.py:46-560",
+            "src/domain/orderIdentity.ts:1-67",
+            "src/domain/operationalState.ts:1-209"
+          ],
+          "dependencies": [
+            "B4.1"
+          ],
+          "remaining_work": "Manter.",
+          "score": 98.5
+        },
+        {
+          "id": "B4.3",
+          "name": "Agrupamento, transferência, divisão & reabertura",
+          "weight": 8,
+          "F": 100,
+          "I": 100,
+          "J": 95,
+          "T": 95,
+          "H": 85,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/routes/atendimentos.py:308-500",
+            "backend/tests/test_atendimento_concurrency_postgres.py"
+          ],
+          "dependencies": [
+            "B4.2"
+          ],
+          "remaining_work": "Manter.",
+          "score": 96.25
+        },
+        {
+          "id": "B4.4",
+          "name": "App do Garçom (salão, permissões, rascunhos, histórico)",
+          "weight": 8,
+          "F": 100,
+          "I": 95,
+          "J": 95,
+          "T": 90,
+          "H": 55,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/components/mesas/MesasView.tsx",
+            "backend/app/routes/waiter_history.py",
+            "e2e/waiter-onda3-consumption.spec.ts"
+          ],
+          "dependencies": [
+            "B4.2"
+          ],
+          "remaining_work": "Validação de campo em celular/Wi-Fi real.",
+          "score": 89.25
+        },
+        {
+          "id": "B4.5",
+          "name": "Turno, Caixa, Sangria, Suprimento & Fechamento Cego",
+          "weight": 12,
+          "F": 100,
+          "I": 100,
+          "J": 100,
+          "T": 95,
+          "H": 90,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/routes/caixa.py:351-612",
+            "backend/app/routes/financial_cash_routes.py:209-373",
+            "src/components/caixa/CaixaFechamentoTab.tsx"
+          ],
+          "dependencies": [
+            "B4.1"
+          ],
+          "remaining_work": "Manter.",
+          "score": 97.75
+        },
+        {
+          "id": "B4.6",
+          "name": "Histórico de turnos & pedidos concluídos/cancelados",
+          "weight": 6,
+          "F": 100,
+          "I": 95,
+          "J": 95,
+          "T": 90,
+          "H": 85,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "src/components/caixa/orders/CashierShiftOrderHistory.tsx:1-146",
+            "e2e/cashier-shift-order-history.spec.ts"
+          ],
+          "dependencies": [
+            "B4.5"
+          ],
+          "remaining_work": "Expandir filtro histórico para turnos encerrados anteriores.",
+          "score": 93.75
+        },
+        {
+          "id": "B4.7",
+          "name": "KDS (preparo parcial, timers, estações/praças)",
+          "weight": 6,
+          "F": 95,
+          "I": 80,
+          "J": 90,
+          "T": 90,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/components/caixa/kitchen/CashierKitchen.tsx:1-282",
+            "src/components/caixa/kitchen/kdsProjection.ts:1-198",
+            "e2e/kds-start-ready.spec.ts"
+          ],
+          "dependencies": [
+            "B4.1"
+          ],
+          "remaining_work": "Adicionar abas por praça/estação e SLA configurável por produto.",
+          "score": 85.25
+        },
+        {
+          "id": "B4.8",
+          "name": "Expedição, agendados, retirada & delivery",
+          "weight": 10,
+          "F": 100,
+          "I": 95,
+          "J": 95,
+          "T": 95,
+          "H": 85,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "src/components/caixa/orders/FulfillmentBoard.tsx",
+            "backend/app/application/orders/fulfillment_conversion.py",
+            "e2e/cashier-paid-review.spec.ts"
+          ],
+          "dependencies": [
+            "B4.1",
+            "B3.13"
+          ],
+          "remaining_work": "Corrigir exibição 'Não cobrar' quando valor_pago é parcial com status approved.",
+          "score": 94.5
+        },
+        {
+          "id": "B4.9",
+          "name": "Frota própria & App do Entregador (PWA)",
+          "weight": 4,
+          "F": 100,
+          "I": 95,
+          "J": 95,
+          "T": 90,
+          "H": 55,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/routes/orders_core.py:1691-1942",
+            "src/components/MotoboyPwaPage.tsx:1-620",
+            "e2e/motoboy-delivery-confirmation.spec.ts"
+          ],
+          "dependencies": [
+            "B4.8",
+            "B12.4"
+          ],
+          "remaining_work": "Validação em campo sob 4G/Wi-Fi intermitente.",
+          "score": 89.25
+        },
+        {
+          "id": "B4.10",
+          "name": "Impressão por setor/via, templates & reimpressão",
+          "weight": 10,
+          "F": 100,
+          "I": 95,
+          "J": 95,
+          "T": 95,
+          "H": 55,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/application/printing/service.py:1-898",
+            "backend/app/application/printing/comanda_renderer.py:23-760"
+          ],
+          "dependencies": [
+            "B4.1"
+          ],
+          "remaining_work": "Prova física em papel para todos os templates/vias.",
+          "score": 90.0
+        },
+        {
+          "id": "B4.11",
+          "name": "Agentes de Impressão (print-agent & print-android)",
+          "weight": 8,
+          "F": 95,
+          "I": 85,
+          "J": 85,
+          "T": 90,
+          "H": 45,
+          "maturity": "Bloqueada por dependência externa ou física",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "print-agent/agent.py",
+            "print-agent/journal.py",
+            "print-android/src/main/kotlin/br/com/koma/print/core/PrintJournalStore.kt:30"
+          ],
+          "dependencies": [
+            "B4.10",
+            "B12.2"
+          ],
+          "remaining_work": "Homologação física USB/Bluetooth/Rede 58/80mm e teste de reboot/queda.",
+          "score": 81.75
+        },
+        {
+          "id": "B4.12",
+          "name": "Balança / Peso / Rodízio no PDV/Impressão",
+          "weight": 2,
+          "F": 5,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Não identificada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/components/qa/QaFeaturePreviews.tsx (mock visual apenas)"
+          ],
+          "dependencies": [
+            "B3.17",
+            "B3.18"
+          ],
+          "remaining_work": "Implementar ponte serial/WebSerial de balança e fluxos PDV de peso/rodízio.",
+          "score": 1.0
+        }
+      ],
+      "score": 91.5,
+      "status": "Maduro (homologação pontual pendente)"
+    },
+    {
+      "id": "B5",
+      "name": "Pagamentos e conciliação",
+      "candidate": false,
+      "confidence": "Alta",
+      "weight_rationale": "Pix integrado MP/PagBank (30%), Split/Conta parcial (15%), Cartão presencial (10%), Pix próprio (10%) e Estornos/Conciliação (15%) formam o núcleo atual; SmartPOS (10%), TEF (5%), Cartão online (3%) e Fiado (2%) medem a expansão.",
+      "largest_advance": "MP Pix homologado em produção (99,25%) + Split por item/parcial validado em bancada + PagBank Connect estruturado + fundação SmartPOS PlugPag.",
+      "main_gap": "TEF genérico (SiTef/PayGo/Pinpad dedicado) com 0% código específico (apenas 21% por reuso SmartPOS); 0% Fiado; ausência de conciliação de taxas/recebíveis/repasse de adquirentes.",
+      "next_milestone": "Estorno PagBank + conciliação de taxas/recebíveis e homologação física SmartPOS PlugPag.",
+      "capacities": [
+        {
+          "id": "B5.1",
+          "name": "Pix próprio declarado vs confirmado (direct_pix)",
+          "weight": 10,
+          "F": 100,
+          "I": 85,
+          "J": 90,
+          "T": 90,
+          "H": 50,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/routes/direct_pix.py:30-120",
+            "backend/tests/test_direct_pix.py"
+          ],
+          "dependencies": [
+            "B4.1"
+          ],
+          "remaining_work": "Confirmar operação contínua em lojas além de bancada.",
+          "score": 84.25
+        },
+        {
+          "id": "B5.2",
+          "name": "Pix integrado Mercado Pago",
+          "weight": 15,
+          "F": 100,
+          "I": 100,
+          "J": 100,
+          "T": 95,
+          "H": 100,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/services/online_payments/mercado_pago.py",
+            "backend/app/services/online_payments/refunds.py:19-76"
+          ],
+          "dependencies": [
+            "B1.4",
+            "B1.5"
+          ],
+          "remaining_work": "Manter.",
+          "score": 99.25
+        },
+        {
+          "id": "B5.3",
+          "name": "Pix integrado PagBank Connect",
+          "weight": 15,
+          "F": 100,
+          "I": 75,
+          "J": 85,
+          "T": 85,
+          "H": 50,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/online_payments/pagbank/provider.py:253",
+            "backend/tests/test_pagbank_connect.py"
+          ],
+          "dependencies": [
+            "B1.4",
+            "B1.5"
+          ],
+          "remaining_work": "Habilitar estorno PagBank em refunds.py e concluir validação em produção.",
+          "score": 79.25
+        },
+        {
+          "id": "B5.4",
+          "name": "Cartão online (cardápio digital)",
+          "weight": 3,
+          "F": 25,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/online_payments/base.py:29-52 (apenas create_pix)"
+          ],
+          "dependencies": [
+            "B5.2",
+            "B5.3"
+          ],
+          "remaining_work": "Estender OnlinePaymentProvider para captura/tokenização de cartão.",
+          "score": 5.0
+        },
+        {
+          "id": "B5.5",
+          "name": "Cartão presencial (registro manual Caixa/Garçom/Entregador)",
+          "weight": 10,
+          "F": 100,
+          "I": 85,
+          "J": 90,
+          "T": 85,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/adapters/orders/web_adapter.py:110-120,402",
+            "src/components/caixa/checkout/SplitPaymentPlanner.tsx"
+          ],
+          "dependencies": [
+            "B4.1"
+          ],
+          "remaining_work": "Integrar captura automática via SmartPOS/TEF.",
+          "score": 87.25
+        },
+        {
+          "id": "B5.6",
+          "name": "Split / conta parcial / por item",
+          "weight": 15,
+          "F": 100,
+          "I": 100,
+          "J": 100,
+          "T": 95,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/application/orders/service.py:1281-1291",
+            "backend/tests/test_payment_item_concurrency_postgres.py"
+          ],
+          "dependencies": [
+            "B4.2"
+          ],
+          "remaining_work": "Manter.",
+          "score": 95.5
+        },
+        {
+          "id": "B5.7",
+          "name": "SmartPOS (smartpos.py + smartpos-android)",
+          "weight": 10,
+          "F": 90,
+          "I": 55,
+          "J": 40,
+          "T": 85,
+          "H": 0,
+          "maturity": "Bloqueada por dependência externa ou física",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/routes/smartpos.py",
+            "backend/app/services/payment_providers/registry.py:15-39",
+            "smartpos-android/"
+          ],
+          "dependencies": [
+            "B1.3",
+            "B1.5"
+          ],
+          "remaining_work": "Provisionamento/revogação de terminal, estorno integrado e homologação física em maquininha.",
+          "score": 56.0
+        },
+        {
+          "id": "B5.8",
+          "name": "TEF (SiTef / PayGo / Pinpad dedicado)",
+          "weight": 5,
+          "F": 45,
+          "I": 15,
+          "J": 10,
+          "T": 35,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "Reutiliza apenas SmartPosPaymentIntent (smartpos_models.py:68-160) e PaymentProvider (payment_providers/base.py:39-52); 0 arquivos TEF/SiTef/PayGo/Pinpad"
+          ],
+          "dependencies": [
+            "B5.7"
+          ],
+          "remaining_work": "Construir protocolo de sessão TEF, comunicação USB/Serial/BT Pinpad, adapters SiTef/PayGo, cancelamento/conciliação NSU e homologação física.",
+          "score": 21.0
+        },
+        {
+          "id": "B5.9",
+          "name": "Estornos, taxas, recebíveis, bruto/líquido & conciliação",
+          "weight": 15,
+          "F": 75,
+          "I": 45,
+          "J": 60,
+          "T": 75,
+          "H": 25,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/online_payments/refunds.py",
+            "src/components/caixa/payments/FinancialPendingCenter.tsx",
+            "backend/app/services/online_payments/service.py:345-393 (marketplace_fee=0.00)"
+          ],
+          "dependencies": [
+            "B5.2",
+            "B5.3"
+          ],
+          "remaining_work": "Ingerir taxas reais de adquirentes, valor líquido, repasse bancário e agenda de recebíveis (EDI/extrato).",
+          "score": 54.75
+        },
+        {
+          "id": "B5.10",
+          "name": "Fiado (crediário / conta cliente com limite e prazo)",
+          "weight": 2,
+          "F": 0,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Não identificada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "0 ocorrências de fiado/crediário/limite_credito no repositório"
+          ],
+          "dependencies": [
+            "B9.1",
+            "B8.7"
+          ],
+          "remaining_work": "Modelar limite de crédito, vencimento, baixa parcial e integração com Contas a Receber.",
+          "score": 0.0
+        }
+      ],
+      "score": 73.26,
+      "status": "Operacional / Parcial avançado"
+    },
+    {
+      "id": "B6",
+      "name": "SaaS, planos e onboarding técnico",
+      "candidate": false,
+      "confidence": "Alta",
+      "weight_rationale": "Provisionamento (15%), Planos/Entitlements (15%), Clickwrap (15%) e Cobrança Asaas (15%) sustentam a operação comercial; Trial (10%), Inadimplência (10%) e Desprovisionamento (10%) garantem governança; Add-ons avulsos (5%) e Perfis/Multiloja (5%).",
+      "largest_advance": "Motor único de provisionamento + trial D+7 + Asaas V5 com carência (#1881) e idempotência pré-POST (#1880) + prova real em produção (ID 3).",
+      "main_gap": "Add-ons avulsos não compráveis pelo cliente; cartão/boleto/Pix Automático no Asaas sem homologação.",
+      "next_milestone": "Homologar cartão/boleto/Pix Automático Asaas e habilitar motor de contratação avulsa de add-ons.",
+      "capacities": [
+        {
+          "id": "B6.1",
+          "name": "Provisioning universal (/comecar + API)",
+          "weight": 15,
+          "F": 100,
+          "I": 95,
+          "J": 95,
+          "T": 95,
+          "H": 90,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/routes/universal_provisioning.py:52-100",
+            "backend/tests/test_universal_provisioning.py"
+          ],
+          "dependencies": [
+            "B1.1"
+          ],
+          "remaining_work": "Manter.",
+          "score": 95.25
+        },
+        {
+          "id": "B6.2",
+          "name": "Trial diferido (D+7 pós-implantação)",
+          "weight": 10,
+          "F": 100,
+          "I": 90,
+          "J": 90,
+          "T": 90,
+          "H": 85,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/services/onboarding_trial.py:20-100"
+          ],
+          "dependencies": [
+            "B6.1"
+          ],
+          "remaining_work": "Manter.",
+          "score": 91.25
+        },
+        {
+          "id": "B6.3",
+          "name": "Planos, catálogo & entitlements (capabilities)",
+          "weight": 15,
+          "F": 100,
+          "I": 100,
+          "J": 95,
+          "T": 95,
+          "H": 90,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "product-contract.json:3-100",
+            "backend/app/services/capabilities.py:6-21",
+            "backend/tests/test_product_contract_gate.py"
+          ],
+          "dependencies": [
+            "B1.1"
+          ],
+          "remaining_work": "Manter.",
+          "score": 97.0
+        },
+        {
+          "id": "B6.4",
+          "name": "Contrato, aceite clickwrap & documentos",
+          "weight": 15,
+          "F": 100,
+          "I": 95,
+          "J": 95,
+          "T": 95,
+          "H": 90,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/routes/contracts.py",
+            "src/legal/PlanContractPageV2.tsx",
+            "backend/tests/test_contract_clickwrap.py"
+          ],
+          "dependencies": [
+            "B14.1"
+          ],
+          "remaining_work": "Manter.",
+          "score": 95.25
+        },
+        {
+          "id": "B6.5",
+          "name": "Cobrança Asaas (V5), renovação & webhooks",
+          "weight": 15,
+          "F": 100,
+          "I": 90,
+          "J": 90,
+          "T": 95,
+          "H": 65,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/services/saas_asaas_billing.py",
+            "backend/app/routes/saas_asaas_webhook.py",
+            "docs/operations/scale-up-tracker.md:9"
+          ],
+          "dependencies": [
+            "B1.4",
+            "B1.5",
+            "B6.4"
+          ],
+          "remaining_work": "Homologar cartão, boleto e Pix Automático no Asaas.",
+          "score": 89.0
+        },
+        {
+          "id": "B6.6",
+          "name": "Bloqueio por inadimplência, carência & reativação",
+          "weight": 10,
+          "F": 100,
+          "I": 90,
+          "J": 90,
+          "T": 90,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/saas_billing_models.py:135-137",
+            "backend/tests/test_asaas_overdue_grace_rule.py"
+          ],
+          "dependencies": [
+            "B6.5"
+          ],
+          "remaining_work": "Validar jornada completa de suspensão/reativação em produção.",
+          "score": 89.75
+        },
+        {
+          "id": "B6.7",
+          "name": "Super Admin & Desprovisionamento",
+          "weight": 10,
+          "F": 100,
+          "I": 95,
+          "J": 90,
+          "T": 95,
+          "H": 85,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": false,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/services/tenant_deprovisioning.py:30-100",
+            "backend/tests/test_tenant_deprovisioning.py"
+          ],
+          "dependencies": [
+            "B1.1",
+            "B1.6"
+          ],
+          "remaining_work": "Manter.",
+          "score": 93.75
+        },
+        {
+          "id": "B6.8",
+          "name": "Add-ons comerciais avulsos",
+          "weight": 5,
+          "F": 80,
+          "I": 35,
+          "J": 30,
+          "T": 60,
+          "H": 0,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "product-contract.json:112-309",
+            "src/components/assinatura/CommercialModulesCatalog.tsx"
+          ],
+          "dependencies": [
+            "B6.3",
+            "B6.5"
+          ],
+          "remaining_work": "Implementar checkout/ativação e cobrança proporcional de add-ons.",
+          "score": 41.75
+        },
+        {
+          "id": "B6.9",
+          "name": "Onboarding técnico (presets, perfis & multiloja)",
+          "weight": 5,
+          "F": 85,
+          "I": 60,
+          "J": 65,
+          "T": 80,
+          "H": 50,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/universal_presets.py:13-74",
+            "backend/app/routes/multistore.py:8-222"
+          ],
+          "dependencies": [
+            "B6.1"
+          ],
+          "remaining_work": "Completar templates operacionais de novos segmentos.",
+          "score": 67.25
+        }
+      ],
+      "score": 89.4,
+      "status": "Maduro (homologação pontual pendente)"
+    },
+    {
+      "id": "B7",
+      "name": "Marketplaces",
+      "candidate": false,
+      "confidence": "Alta",
+      "weight_rationale": "Foco prioritário no iFood (90% distribuído entre Credenciamento 15%, Catálogo 15%, Ingress 15%, Fluxo Pedidos 15%, Cancelamentos 10%, Sync Outbound 10%, Conciliação 10%); Outros Marketplaces (10%).",
+      "largest_advance": "Fundação completa de iFood já na main (adapters, inbox SKIP LOCKED, outbox sync, cancelamento, de-para de catálogo e piloto #1809).",
+      "main_gap": "Polling/inbox worker e rota HTTP de webhook iFood não ligados no main.py; sem credenciamento oficial iFood nem conciliação de repasses financeiros; 0 adapters para 99Food/Keeta/Rappi.",
+      "next_milestone": "Conectar worker/webhook iFood ao runtime e concluir credenciamento + homologação oficial iFood.",
+      "capacities": [
+        {
+          "id": "B7.1",
+          "name": "iFood: Credenciamento, OAuth & Binding de Loja",
+          "weight": 15,
+          "F": 85,
+          "I": 55,
+          "J": 60,
+          "T": 75,
+          "H": 0,
+          "maturity": "Bloqueada por dependência externa ou física",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/adapters/orders/ifood_api.py:229-254",
+            "backend/app/routes/ifood_channel_settings.py",
+            "backend/app/services/ifood_pilot.py:36"
+          ],
+          "dependencies": [
+            "B1.1"
+          ],
+          "remaining_work": "Obter credenciais oficiais de parceiro iFood e fluxo OAuth multi-loja.",
+          "score": 56.5
+        },
+        {
+          "id": "B7.2",
+          "name": "iFood: Catálogo, De-Para & Fila de Pendências",
+          "weight": 15,
+          "F": 90,
+          "I": 80,
+          "J": 80,
+          "T": 85,
+          "H": 0,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/ifood_catalog_linking.py:102-120",
+            "src/components/caixa/settings/CashierIfoodChannelSettings.tsx"
+          ],
+          "dependencies": [
+            "B3.1",
+            "B7.1"
+          ],
+          "remaining_work": "Adicionar publicação bidirecional de catálogo/disponibilidade na API iFood.",
+          "score": 70.75
+        },
+        {
+          "id": "B7.3",
+          "name": "iFood: Ingress de Eventos (Polling/Webhook) & Inbox",
+          "weight": 15,
+          "F": 95,
+          "I": 70,
+          "J": 25,
+          "T": 90,
+          "H": 0,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/ifood_event_ingress.py:40",
+            "backend/app/services/marketplace_inbox_consumer.py:914-954",
+            "backend/app/adapters/orders/ifood_webhook.py:6"
+          ],
+          "dependencies": [
+            "B7.1",
+            "B12.1"
+          ],
+          "remaining_work": "Ligar worker contínuo de polling/inbox no main.py e montar rota HTTP de webhook iFood.",
+          "score": 60.75
+        },
+        {
+          "id": "B7.4",
+          "name": "iFood: Fluxo de Pedidos, Aceite Manual & Replay",
+          "weight": 15,
+          "F": 95,
+          "I": 85,
+          "J": 75,
+          "T": 90,
+          "H": 0,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/application/orders/marketplace_ingress.py",
+            "backend/tests/test_ifood_homologation_readiness.py"
+          ],
+          "dependencies": [
+            "B4.1",
+            "B7.3"
+          ],
+          "remaining_work": "Homologar no ciclo oficial iFood com pedidos controlados.",
+          "score": 73.5
+        },
+        {
+          "id": "B7.5",
+          "name": "iFood: Cancelamentos (Motivos Autorizados & Outbox)",
+          "weight": 10,
+          "F": 95,
+          "I": 90,
+          "J": 85,
+          "T": 85,
+          "H": 0,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/routes/ifood_cancellation.py:34-66",
+            "src/components/caixa/orders/IfoodCancellationDialog.tsx"
+          ],
+          "dependencies": [
+            "B7.4",
+            "B12.1"
+          ],
+          "remaining_work": "Validar cancelamento em homologação oficial iFood.",
+          "score": 76.0
+        },
+        {
+          "id": "B7.6",
+          "name": "iFood: Sync Outbound de Status",
+          "weight": 10,
+          "F": 95,
+          "I": 90,
+          "J": 85,
+          "T": 85,
+          "H": 0,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/marketplace_outbound_sync.py:30-120",
+            "backend/app/services/outbox/dispatcher.py:334-394"
+          ],
+          "dependencies": [
+            "B7.4",
+            "B12.1"
+          ],
+          "remaining_work": "Homologar eventos de despacho/conclusão no ambiente oficial iFood.",
+          "score": 76.0
+        },
+        {
+          "id": "B7.7",
+          "name": "iFood: Diagnóstico, Pagamentos & Conciliação",
+          "weight": 10,
+          "F": 75,
+          "I": 55,
+          "J": 50,
+          "T": 70,
+          "H": 0,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/ifood_channel_settings.py:95-120",
+            "backend/tests/test_ifood_payment_ingest_to_caixa.py"
+          ],
+          "dependencies": [
+            "B7.4",
+            "B5.9"
+          ],
+          "remaining_work": "Integrar API Financial iFood (repasses, comissões e conciliação).",
+          "score": 52.25
+        },
+        {
+          "id": "B7.8",
+          "name": "Outros Marketplaces (99Food, Rappi, Keeta, Aiqfome)",
+          "weight": 10,
+          "F": 55,
+          "I": 15,
+          "J": 20,
+          "T": 35,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/domain/orders/types.py:26-27",
+            "backend/tests/test_marketplace_multichannel_pdv.py:239"
+          ],
+          "dependencies": [
+            "B7.3"
+          ],
+          "remaining_work": "Construir adapters HTTP e webhooks conforme demanda comercial.",
+          "score": 24.5
+        }
+      ],
+      "score": 62.1,
+      "status": "Operacional / Parcial avançado"
+    },
+    {
+      "id": "B8",
+      "name": "Financeiro, estoque, custos e produção",
+      "candidate": false,
+      "confidence": "Alta",
+      "weight_rationale": "Insumos/Estoque (15%), Fichas/FEFO/Produção (15%), Baixa Automática/Custo Datado (15%), CP/CR (15%) e DRE/Fluxo (15%) formam o motor; Inventário/Perdas (8%), XML/Compras (8%), CMV/Margem por canal (5%) e Exportação (4%).",
+      "largest_advance": "Motor completo B8 (FEFO, sub-receitas, produção, ItemCustoSnapshot, XML revisado, CP/CR, DRE, Fluxo de Caixa) integrado na UI do Caixa.",
+      "main_gap": "Falta confronto CMV teórico vs real, relatório de margem por canal (iFood/Delivery/Mesa) e exportação CSV/OFX nas abas de DRE/Fluxo/CP/CR.",
+      "next_milestone": "Entregar comparativo CMV teórico vs real + margem por canal + exportação B8 e homologar em campo.",
+      "capacities": [
+        {
+          "id": "B8.1",
+          "name": "Insumos, Unidades/Conversões & Movimentações",
+          "weight": 15,
+          "F": 95,
+          "I": 95,
+          "J": 95,
+          "T": 90,
+          "H": 65,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/routes/estoque.py:339-966",
+            "src/components/caixa/CashierInventory.tsx",
+            "backend/tests/test_b8_estoque_integrity.py"
+          ],
+          "dependencies": [
+            "B1.1"
+          ],
+          "remaining_work": "Homologar em campo com operação contínua.",
+          "score": 89.75
+        },
+        {
+          "id": "B8.2",
+          "name": "Inventário Físico & Perdas Detalhadas",
+          "weight": 8,
+          "F": 95,
+          "I": 95,
+          "J": 90,
+          "T": 90,
+          "H": 60,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/routes/estoque.py:985-1161",
+            "backend/app/services/b8_supply.py:1066"
+          ],
+          "dependencies": [
+            "B8.1"
+          ],
+          "remaining_work": "Validação em campo.",
+          "score": 88.25
+        },
+        {
+          "id": "B8.3",
+          "name": "Compras, Fornecedores & XML NF-e Revisado",
+          "weight": 8,
+          "F": 95,
+          "I": 95,
+          "J": 90,
+          "T": 90,
+          "H": 65,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/b8_supply.py:605-877",
+            "backend/tests/test_estoque_xml.py"
+          ],
+          "dependencies": [
+            "B8.1"
+          ],
+          "remaining_work": "Testar variedade de XMLs reais de fornecedores.",
+          "score": 89.0
+        },
+        {
+          "id": "B8.4",
+          "name": "Fichas Técnicas, Sub-Receitas, Lotes/FEFO & Produção",
+          "weight": 15,
+          "F": 95,
+          "I": 95,
+          "J": 90,
+          "T": 90,
+          "H": 50,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/b8_supply.py:134-539",
+            "backend/tests/test_b8_finance_and_production_engine.py"
+          ],
+          "dependencies": [
+            "B8.1"
+          ],
+          "remaining_work": "Homologar ordens de produção e rendimento em cozinha real.",
+          "score": 86.75
+        },
+        {
+          "id": "B8.5",
+          "name": "Baixa Automática & Custo Datado (ItemCustoSnapshot)",
+          "weight": 15,
+          "F": 95,
+          "I": 90,
+          "J": 95,
+          "T": 90,
+          "H": 55,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/inventory.py:118-471"
+          ],
+          "dependencies": [
+            "B8.4",
+            "B4.1"
+          ],
+          "remaining_work": "Validar acurácia de baixa com modificadores em loja real.",
+          "score": 86.5
+        },
+        {
+          "id": "B8.6",
+          "name": "CMV Teórico vs Real & Margem por Canal",
+          "weight": 5,
+          "F": 75,
+          "I": 55,
+          "J": 60,
+          "T": 70,
+          "H": 40,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/routes/b8_supply.py:692-760",
+            "backend/app/services/menu_intelligence.py:31-69"
+          ],
+          "dependencies": [
+            "B8.5"
+          ],
+          "remaining_work": "Unificar menu_intelligence.py com ItemCustoSnapshot, adicionar CMV teórico vs real e margem por canal.",
+          "score": 59.75
+        },
+        {
+          "id": "B8.7",
+          "name": "Contas a Pagar/Receber, Baixas & Recorrências",
+          "weight": 15,
+          "F": 95,
+          "I": 95,
+          "J": 90,
+          "T": 90,
+          "H": 50,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/b8_finance.py:151-742",
+            "src/components/caixa/finance/FinanceiroGestaoTab.tsx"
+          ],
+          "dependencies": [
+            "B1.1"
+          ],
+          "remaining_work": "Homologação operacional e liberação comercial do módulo avulso.",
+          "score": 86.75
+        },
+        {
+          "id": "B8.8",
+          "name": "DRE Gerencial (Competência) & Fluxo de Caixa",
+          "weight": 15,
+          "F": 95,
+          "I": 90,
+          "J": 90,
+          "T": 90,
+          "H": 45,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/b8_reports.py:27-286",
+            "src/components/caixa/reports/RelatorioDreTab.tsx"
+          ],
+          "dependencies": [
+            "B8.5",
+            "B8.7"
+          ],
+          "remaining_work": "Integrar taxas/recebíveis de adquirentes (B5.9) e homologação contábil.",
+          "score": 84.25
+        },
+        {
+          "id": "B8.9",
+          "name": "Exportação Financeira/Estoque & BI",
+          "weight": 4,
+          "F": 80,
+          "I": 60,
+          "J": 75,
+          "T": 70,
+          "H": 50,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/components/caixa/CashierReports.tsx:70-105"
+          ],
+          "dependencies": [
+            "B8.8"
+          ],
+          "remaining_work": "Adicionar exportação CSV/OFX dedicada em DRE, Fluxo de Caixa, CP/CR e Inventário.",
+          "score": 66.25
+        }
+      ],
+      "score": 84.92,
+      "status": "Maduro (homologação pontual pendente)"
+    },
+    {
+      "id": "B9",
+      "name": "CRM, fidelização e crescimento",
+      "candidate": false,
+      "confidence": "Alta",
+      "weight_rationale": "Vínculo/PII (20%), CRM/RFV (15%), Pontos/Cashback/Cupons (20%) e Funil PostHog (15%) formam a base ativa; Campanhas WhatsApp (15%), Reversão de benefícios (10%) e Pixel/CAPI/GTM (5%) medem lacunas de crescimento.",
+      "largest_advance": "Vínculo hash zero-PII + CRM 5 segmentos + cupons atômicos + funil PostHog completo + governança anti-spam WhatsApp pronta.",
+      "main_gap": "Sem estorno de pontos/cashback/cupom no cancelamento (19,25%); campanhas WhatsApp desligadas por flag; sem Pixel/CAPI/GTM com banner de consentimento.",
+      "next_milestone": "Implementar reversão de benefícios no cancelamento e validar piloto controlado de WhatsApp/UTM.",
+      "capacities": [
+        {
+          "id": "B9.1",
+          "name": "Cadastro, Vínculo Confiável (Hash vs PII) & Histórico",
+          "weight": 20,
+          "F": 95,
+          "I": 95,
+          "J": 95,
+          "T": 95,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/services/clientes.py:32-113",
+            "backend/tests/test_crm_contact_concurrency_postgres.py"
+          ],
+          "dependencies": [
+            "B1.6"
+          ],
+          "remaining_work": "Manter.",
+          "score": 92.0
+        },
+        {
+          "id": "B9.2",
+          "name": "CRM, Segmentação RFV/Recorrência & Avaliações",
+          "weight": 15,
+          "F": 90,
+          "I": 85,
+          "J": 85,
+          "T": 85,
+          "H": 55,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/customer_crm.py:540-630",
+            "backend/app/routes/customer_crm.py:102-207"
+          ],
+          "dependencies": [
+            "B9.1"
+          ],
+          "remaining_work": "Validar eficácia de recuperação em operação contínua.",
+          "score": 81.5
+        },
+        {
+          "id": "B9.3",
+          "name": "Pontos, Cashback & Cupons (Validação Atômica)",
+          "weight": 20,
+          "F": 95,
+          "I": 85,
+          "J": 90,
+          "T": 90,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/services/clientes.py:177-249",
+            "backend/app/routes/cupons.py:341-578"
+          ],
+          "dependencies": [
+            "B9.1",
+            "B4.1"
+          ],
+          "remaining_work": "Adicionar expiração automática de pontos/cashback.",
+          "score": 87.0
+        },
+        {
+          "id": "B9.4",
+          "name": "Estorno/Reversão de Benefícios em Cancelamento",
+          "weight": 10,
+          "F": 40,
+          "I": 15,
+          "J": 15,
+          "T": 25,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/clientes.py:194 (aceita apenas ACUMULO/RESGATE)"
+          ],
+          "dependencies": [
+            "B9.3",
+            "B4.6"
+          ],
+          "remaining_work": "Implementar estorno automático de pontos/cashback e devolução de uso de cupom ao cancelar pedido.",
+          "score": 19.25
+        },
+        {
+          "id": "B9.5",
+          "name": "Funil Analítico (Visit → Order)",
+          "weight": 15,
+          "F": 90,
+          "I": 85,
+          "J": 90,
+          "T": 70,
+          "H": 60,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/analytics/types.ts:6-98",
+            "src/cardapio/CardapioPage.tsx:561,1144,1202,1632"
+          ],
+          "dependencies": [
+            "B3.13"
+          ],
+          "remaining_work": "Validar eventos em produção sem contaminação QA.",
+          "score": 80.75
+        },
+        {
+          "id": "B9.6",
+          "name": "UTM/Atribuição, Pixel/CAPI/GA4/GTM com Consentimento",
+          "weight": 5,
+          "F": 50,
+          "I": 30,
+          "J": 25,
+          "T": 30,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/landing/marketingAttribution.ts:4-27",
+            "src/landing/config/publicMarketingAnalytics.json:2"
+          ],
+          "dependencies": [
+            "B9.5",
+            "B14.4"
+          ],
+          "remaining_work": "Implementar banner de consentimento e disparo condicional Pixel/CAPI/GTM.",
+          "score": 28.75
+        },
+        {
+          "id": "B9.7",
+          "name": "Campanhas Oficiais WhatsApp/SMS, Opt-out & Cap",
+          "weight": 15,
+          "F": 95,
+          "I": 85,
+          "J": 70,
+          "T": 95,
+          "H": 0,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/central_whatsapp_campaigns.py:26-61",
+            "backend/app/services/whatsapp_marketing_consent.py:34"
+          ],
+          "dependencies": [
+            "B9.1",
+            "B14.4",
+            "B0.4"
+          ],
+          "remaining_work": "Migrar para API oficial Meta WhatsApp e validar opt-in em piloto.",
+          "score": 73.5
+        }
+      ],
+      "score": 74.53,
+      "status": "Operacional / Parcial avançado"
+    },
+    {
+      "id": "B10",
+      "name": "Fiscal do restaurante",
+      "candidate": false,
+      "confidence": "Alta",
+      "weight_rationale": "Cadastro/Preflight (15%), Cofre A1/CSC (15%), Núcleo/Sequência (15%), Provedor SEFAZ (15%), Emissão NFC-e (15%) e Cancelamento/Contingência (10%) formam o mínimo viável; Tributação editável (5%), NF-e/Multi-UF (5%) e CC-e/Pacote Contador (5%).",
+      "largest_advance": "Cofre cifrado A1/CSC + FiscalSequence atômica em PG17 + preflight CE.",
+      "main_gap": "Zero adapters em fiscal_providers (0 emissão real SEFAZ), create_preflighted_fiscal_document sem chamadores nas rotas de venda, NCM/CFOP/CSOSN somente leitura na UI.",
+      "next_milestone": "Integrar primeiro provedor fiscal (FocusNFe/PlugNotas ou SEFAZ direto), editor tributário e emissão NFC-e em homologação.",
+      "capacities": [
+        {
+          "id": "B10.1",
+          "name": "Cadastro fiscal, preflight & watcher de referências",
+          "weight": 15,
+          "F": 100,
+          "I": 85,
+          "J": 75,
+          "T": 95,
+          "H": 50,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/fiscal_models.py:42-98",
+            "backend/app/routes/fiscal_onboarding.py:37-60",
+            "src/components/caixa/settings/CashierFiscalSettings.tsx"
+          ],
+          "dependencies": [
+            "B1.1"
+          ],
+          "remaining_work": "Expandir preflight além de BR-CE.",
+          "score": 82.75
+        },
+        {
+          "id": "B10.2",
+          "name": "Cofre cifrado A1 / CSC",
+          "weight": 15,
+          "F": 100,
+          "I": 95,
+          "J": 85,
+          "T": 95,
+          "H": 50,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/fiscal_credentials.py:18-60",
+            "backend/tests/test_fiscal_credentials.py"
+          ],
+          "dependencies": [
+            "B1.1",
+            "B10.1"
+          ],
+          "remaining_work": "Validar uso do certificado A1 em transmissão real.",
+          "score": 87.75
+        },
+        {
+          "id": "B10.3",
+          "name": "Tributação editável por produto (NCM/CFOP/CSOSN)",
+          "weight": 5,
+          "F": 85,
+          "I": 35,
+          "J": 25,
+          "T": 75,
+          "H": 0,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/fiscal_models.py:101-120",
+            "src/components/caixa/settings/CashierFiscalProducts.tsx:58-92 (read-only)"
+          ],
+          "dependencies": [
+            "B3.1",
+            "B10.1"
+          ],
+          "remaining_work": "Implementar edição de NCM/CFOP/CSOSN/alíquotas e regra para adicionais/combos.",
+          "score": 44.25
+        },
+        {
+          "id": "B10.4",
+          "name": "Núcleo de documento & numeração atômica (FiscalSequence)",
+          "weight": 15,
+          "F": 100,
+          "I": 85,
+          "J": 15,
+          "T": 95,
+          "H": 0,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/fiscal_issuance.py:50-108",
+            "backend/tests/test_fiscal_sequence_concurrency_postgres.py"
+          ],
+          "dependencies": [
+            "B10.1",
+            "B4.1"
+          ],
+          "remaining_work": "Conectar create_preflighted_fiscal_document às rotas de venda/fechamento.",
+          "score": 66.25
+        },
+        {
+          "id": "B10.5",
+          "name": "Contrato de provedor & provedores reais SEFAZ",
+          "weight": 15,
+          "F": 100,
+          "I": 0,
+          "J": 0,
+          "T": 75,
+          "H": 0,
+          "maturity": "Bloqueada por dependência externa ou física",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/fiscal/providers.py:109-167 (0 adapters registrados)"
+          ],
+          "dependencies": [
+            "B10.2",
+            "B10.4"
+          ],
+          "remaining_work": "Implementar adapter real de provedor fiscal ou XMLDSig/SOAP SEFAZ.",
+          "score": 31.25
+        },
+        {
+          "id": "B10.6",
+          "name": "Emissão NFC-e (modelo 65) & DANFE NFC-e",
+          "weight": 15,
+          "F": 50,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/fiscal/compliance.py:47-90"
+          ],
+          "dependencies": [
+            "B10.5"
+          ],
+          "remaining_work": "Geração XML/QR Code NFC-e, transmissão e impressão DANFE.",
+          "score": 10.0
+        },
+        {
+          "id": "B10.7",
+          "name": "NF-e (modelo 55) & Multi-UF",
+          "weight": 5,
+          "F": 25,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/fiscal_models.py:48 (CheckConstraint document_model = '65')"
+          ],
+          "dependencies": [
+            "B10.6"
+          ],
+          "remaining_work": "Remover trava de modelo 65/CE e implementar NF-e modelo 55.",
+          "score": 5.0
+        },
+        {
+          "id": "B10.8",
+          "name": "Cancelamento, Inutilização & Contingência offline",
+          "weight": 10,
+          "F": 50,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/fiscal_models.py:23-35 (enums apenas)"
+          ],
+          "dependencies": [
+            "B10.6"
+          ],
+          "remaining_work": "Implementar cancelamento/inutilização e fila de contingência offline.",
+          "score": 10.0
+        },
+        {
+          "id": "B10.9",
+          "name": "Eventos recebidos, CC-e, XML & Pacote Contador",
+          "weight": 5,
+          "F": 0,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Não identificada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "0 implementações de CC-e ou pacote contador"
+          ],
+          "dependencies": [
+            "B10.6"
+          ],
+          "remaining_work": "Implementar download de lote XML e carta de correção.",
+          "score": 0.0
+        }
+      ],
+      "score": 45.16,
+      "status": "Parcial / Bloqueado por dependência externa"
+    },
+    {
+      "id": "B11",
+      "name": "Escalabilidade contínua",
+      "candidate": false,
+      "confidence": "Alta",
+      "weight_rationale": "Eficiência 1-10 lojas (25%), Benchmarks PG17 (20%) e FinOps/Gatilhos (20%) sustentam o estágio atual; Capacidade 100 lojas RTT=25ms (25%) e Colocalização/Pooler (10%) definem o horizonte de escala.",
+      "largest_advance": "180/180 HTTP 2xx no mix 100 lojas RTT=25ms na bancada PG17 (#1841) + matriz objetiva de gatilhos.",
+      "main_gap": "Espera p95 de 8,12s em fila e regressão de p50 em 1/10/25 lojas; colocalização Railway/Supabase e pooler dedicados pendentes.",
+      "next_milestone": "Reduzir SQLs do create_order (B2.5) e revalidar benchmark 100 lojas RTT=25ms sem regressão de p50.",
+      "capacities": [
+        {
+          "id": "B11.1",
+          "name": "Eficiência Base (1–10 Lojas Compartilhadas)",
+          "weight": 25,
+          "F": 100,
+          "I": 95,
+          "J": 95,
+          "T": 95,
+          "H": 85,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "docs/engineering/b11-scale-efficiency-engine.md:69"
+          ],
+          "dependencies": [
+            "B2.1"
+          ],
+          "remaining_work": "Manter.",
+          "score": 94.5
+        },
+        {
+          "id": "B11.2",
+          "name": "Benchmarks Reproduzíveis PG17 (1/10/100)",
+          "weight": 20,
+          "F": 100,
+          "I": 95,
+          "J": 85,
+          "T": 95,
+          "H": 75,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/scripts/benchmark_b11_scale_1_10_100.py",
+            "backend/tests/test_b11_scale_1_10_100_pg17.py"
+          ],
+          "dependencies": [
+            "B2.1"
+          ],
+          "remaining_work": "Automatizar comparação entre releases.",
+          "score": 91.5
+        },
+        {
+          "id": "B11.3",
+          "name": "FinOps & Matriz de Gatilhos Objetivos",
+          "weight": 20,
+          "F": 95,
+          "I": 90,
+          "J": 80,
+          "T": 80,
+          "H": 65,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "docs/engineering/b11-scale-efficiency-engine.md:112-135"
+          ],
+          "dependencies": [
+            "B0.4"
+          ],
+          "remaining_work": "Monitorar gatilhos reais com crescimento de clientes.",
+          "score": 84.25
+        },
+        {
+          "id": "B11.4",
+          "name": "Capacidade 100 Lojas em RTT=25ms",
+          "weight": 25,
+          "F": 80,
+          "I": 55,
+          "J": 50,
+          "T": 70,
+          "H": 25,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "docs/ux/tasklist-organizacao-uso.md:52-54",
+            "GUIA_VIVO:348,455"
+          ],
+          "dependencies": [
+            "B2.5",
+            "B11.2"
+          ],
+          "remaining_work": "Eliminar espera p95 > 500ms e regressão de p50 antes de certificar 100 lojas.",
+          "score": 57.0
+        },
+        {
+          "id": "B11.5",
+          "name": "Colocalização / Transaction Pooler & Storage",
+          "weight": 10,
+          "F": 65,
+          "I": 20,
+          "J": 20,
+          "T": 30,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "docs/engineering/b11-scale-efficiency-engine.md:143-147"
+          ],
+          "dependencies": [
+            "B0.4",
+            "B11.3"
+          ],
+          "remaining_work": "Migrar PDFs BLOB para Storage e aprovar colocalização/Supavisor quando gatilho disparar.",
+          "score": 27.5
+        }
+      ],
+      "score": 75.78,
+      "status": "Operacional / Parcial avançado"
+    },
+    {
+      "id": "B12",
+      "name": "Continuidade operacional",
+      "candidate": false,
+      "confidence": "Alta",
+      "weight_rationale": "Outbox server-side (25%), Journals de impressão (20%), Recuperação mobile (15%) e Shell/Cache Entregador (10%) sustentam a resiliência conectada; Offline real de mutações (20%) e Simulação de queda total (10%) refletem o limite atual.",
+      "largest_advance": "Outbox SKIP LOCKED + journals de impressão WAL/atômicos + recuperação pageshow/online + cache cifrado AES-GCM do Entregador.",
+      "main_gap": "0% operação offline real para criar pedidos/mesas/pagamentos no PDV/Salão; falta simulação formal de queda total em campo.",
+      "next_milestone": "Concluir prova física de queda/reconexão de impressão e definir arquitetura de fila offline para PDV/Garçom.",
+      "capacities": [
+        {
+          "id": "B12.1",
+          "name": "Outbox Transacional Server-Side & Retry/Replay",
+          "weight": 25,
+          "F": 95,
+          "I": 90,
+          "J": 85,
+          "T": 90,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/services/outbox/worker.py:1-399",
+            "backend/tests/integration/test_transactional_outbox.py"
+          ],
+          "dependencies": [
+            "B1.5"
+          ],
+          "remaining_work": "Manter.",
+          "score": 88.0
+        },
+        {
+          "id": "B12.2",
+          "name": "Resiliência de Impressão (Journals Locais)",
+          "weight": 20,
+          "F": 90,
+          "I": 85,
+          "J": 80,
+          "T": 85,
+          "H": 45,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "print-agent/journal.py:16-60",
+            "print-android/.../PrintJournalStore.kt:30"
+          ],
+          "dependencies": [
+            "B4.11"
+          ],
+          "remaining_work": "Homologar recuperação pós-queda de energia/rede em impressora real.",
+          "score": 79.25
+        },
+        {
+          "id": "B12.3",
+          "name": "Recuperação de Rede Mobile (pageshow/online)",
+          "weight": 15,
+          "F": 85,
+          "I": 80,
+          "J": 80,
+          "T": 75,
+          "H": 40,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/components/caixa/realtime/useCashierRealtime.ts:63-66",
+            "src/utils/operationalRequest.ts:13-60"
+          ],
+          "dependencies": [
+            "B2.3"
+          ],
+          "remaining_work": "Validar sob queda real de 4G/Wi-Fi.",
+          "score": 74.25
+        },
+        {
+          "id": "B12.4",
+          "name": "Shell PWA & Cache Cifrado Read-Only (Entregador)",
+          "weight": 10,
+          "F": 80,
+          "I": 75,
+          "J": 70,
+          "T": 75,
+          "H": 35,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "public/courier-sw.js:1-50",
+            "src/components/courier/courierSnapshotCache.ts:1-92"
+          ],
+          "dependencies": [
+            "B4.9"
+          ],
+          "remaining_work": "Validar em campo no PWA instalado.",
+          "score": 69.25
+        },
+        {
+          "id": "B12.5",
+          "name": "Operação Offline Real (Mutações PDV/Salão/Sync)",
+          "weight": 20,
+          "F": 10,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Não identificada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "0 filas de mutação offline em IndexedDB / Background Sync"
+          ],
+          "dependencies": [
+            "B1.5",
+            "B4.1"
+          ],
+          "remaining_work": "Projetar e implementar fila offline idempotente e resolução de conflitos.",
+          "score": 2.0
+        },
+        {
+          "id": "B12.6",
+          "name": "Simulação Formal de Queda Total & Campo",
+          "weight": 10,
+          "F": 25,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "docs/engineering/homologacao-fisica-etapa-5/SAIDA-04-RETOMADA-ETAPA-5.md"
+          ],
+          "dependencies": [
+            "B12.2",
+            "B12.3"
+          ],
+          "remaining_work": "Executar bateria controlada de queda de internet/energia em campo.",
+          "score": 5.0
+        }
+      ],
+      "score": 56.81,
+      "status": "Parcial / Bloqueado por dependência externa"
+    },
+    {
+      "id": "B13",
+      "name": "Implantação, suporte e sucesso do cliente",
+      "candidate": false,
+      "confidence": "Alta",
+      "weight_rationale": "Onboarding autônomo (25%), Importação autorizada (20%), Ajuda/Diagnóstico (20%), Suporte Super Admin/Deep Links (15%) e Presets/1º pedido (15%) formam a operação; Treinamento/Changelog/Sugestões (5%).",
+      "largest_advance": "Jornada /comecar + presets + 1º item inline + QuickMenuImportModal com rascunho (#1834) + autodiagnóstico supportCode + deep links ?go=.",
+      "main_gap": "Importação de PDF/foto ainda depende de fila manual no Super Admin; importador não importa complementos; falta treinamento in-app.",
+      "next_milestone": "Suportar complementos/XLSX no importador self-service e medir funil de ativação sem PII.",
+      "capacities": [
+        {
+          "id": "B13.1",
+          "name": "Onboarding Autônomo & Provisioning",
+          "weight": 25,
+          "F": 100,
+          "I": 90,
+          "J": 90,
+          "T": 90,
+          "H": 75,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "src/components/onboarding/FirstAccessOnboarding.tsx",
+            "backend/app/routes/onboarding.py:631-840"
+          ],
+          "dependencies": [
+            "B6.1"
+          ],
+          "remaining_work": "Medir taxa de conclusão até 1º pedido em produção.",
+          "score": 89.75
+        },
+        {
+          "id": "B13.2",
+          "name": "Presets de Segmento & 1º Pedido",
+          "weight": 15,
+          "F": 95,
+          "I": 80,
+          "J": 85,
+          "T": 85,
+          "H": 60,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/components/cardapio/segmentCategoryPresets.ts:21-86",
+            "tests/segmentCategoryPresets.test.ts"
+          ],
+          "dependencies": [
+            "B13.1"
+          ],
+          "remaining_work": "Expandir presets (ex.: cafeteria, padaria).",
+          "score": 81.5
+        },
+        {
+          "id": "B13.3",
+          "name": "Importação Autorizada (Prévia / De-Para / Rollback)",
+          "weight": 20,
+          "F": 80,
+          "I": 55,
+          "J": 65,
+          "T": 75,
+          "H": 40,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/components/cardapio/QuickMenuImportModal.tsx",
+            "src/components/onboarding/CatalogAssistanceUpload.tsx",
+            "backend/app/routes/super_admin_catalog_assistance.py"
+          ],
+          "dependencies": [
+            "B3.7"
+          ],
+          "remaining_work": "Reduzir transcrição manual de PDF/foto e incluir importação de modificadores + rollback.",
+          "score": 62.25
+        },
+        {
+          "id": "B13.4",
+          "name": "Ajuda Contextual & Autodiagnóstico",
+          "weight": 20,
+          "F": 95,
+          "I": 90,
+          "J": 85,
+          "T": 90,
+          "H": 65,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/utils/supportCode.ts:158-168",
+            "backend/app/services/support_diagnostics.py:234-814",
+            "src/components/support/CustomerSupportWidget.tsx"
+          ],
+          "dependencies": [
+            "B0.2"
+          ],
+          "remaining_work": "Validar uso contínuo pelos restaurantes.",
+          "score": 86.5
+        },
+        {
+          "id": "B13.5",
+          "name": "Suporte Super Admin & Deep Links (?go=)",
+          "weight": 15,
+          "F": 95,
+          "I": 85,
+          "J": 85,
+          "T": 80,
+          "H": 55,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/super-admin/SuperAdminRestaurant360.tsx",
+            "src/components/caixa/navigation/cashierDeepLink.ts:38-282"
+          ],
+          "dependencies": [
+            "B13.4"
+          ],
+          "remaining_work": "Validar deep links em WhatsApp/Android/iOS reais.",
+          "score": 81.75
+        },
+        {
+          "id": "B13.6",
+          "name": "Treinamento, Novidades & Sugestões",
+          "weight": 5,
+          "F": 30,
+          "I": 20,
+          "J": 25,
+          "T": 20,
+          "H": 10,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/components/support/CustomerSupportWidget.tsx"
+          ],
+          "dependencies": [
+            "B13.4"
+          ],
+          "remaining_work": "Criar trilhas curtas de treinamento in-app e painel de novidades.",
+          "score": 21.25
+        }
+      ],
+      "score": 77.74,
+      "status": "Operacional / Parcial avançado"
+    },
+    {
+      "id": "B14",
+      "name": "Conformidade jurídica e governança",
+      "candidate": false,
+      "confidence": "Alta",
+      "weight_rationale": "Pacote Legal v3.8 (25%), Transição PF->PJ/v3.9 (15%), Controles de ativação (20%) e LGPD/ROPA (20%) sustentam a operação; Obrigações próprias KÔMA (15%) e NFS-e SaaS (5%).",
+      "largest_advance": "Legal 3.8 publicada com trava dupla PJ + Asaas PJ aprovado em 14/12 + consultas autenticadas de 15/12 registradas (#1850).",
+      "main_gap": "Simples Nacional aguardando decisão; continuidade Pix PJ no Asaas e DPAs internacionais pendentes; NFS-e SaaS apenas prévia interna.",
+      "next_milestone": "Concluir Simples Nacional + validação PJ Asaas para liberar Legal 3.9.",
+      "capacities": [
+        {
+          "id": "B14.1",
+          "name": "Pacote Legal Vigente (v3.8) & Congelamento Histórico",
+          "weight": 25,
+          "F": 100,
+          "I": 95,
+          "J": 95,
+          "T": 95,
+          "H": 90,
+          "maturity": "Homologada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/legal_config.py:11-25",
+            "src/legal/legalContentV38.ts",
+            "backend/tests/test_legal_bundle_selection.py"
+          ],
+          "dependencies": [],
+          "remaining_work": "Manter versões congeladas intactas.",
+          "score": 95.25
+        },
+        {
+          "id": "B14.2",
+          "name": "Governança Transição PF→PJ & Candidato v3.9",
+          "weight": 15,
+          "F": 95,
+          "I": 90,
+          "J": 80,
+          "T": 90,
+          "H": 55,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/legal_config.py:67-85",
+            "docs/legal/candidates/v3.9/",
+            "docs/legal/b14-conformidade.md"
+          ],
+          "dependencies": [
+            "B14.1",
+            "B14.5"
+          ],
+          "remaining_work": "Ativar v3.9 somente após fechamento fiscal/Asaas PJ.",
+          "score": 84.25
+        },
+        {
+          "id": "B14.3",
+          "name": "Controles de Ativação SaaS (Billing/Trial/Allowlist)",
+          "weight": 20,
+          "F": 95,
+          "I": 90,
+          "J": 85,
+          "T": 90,
+          "H": 65,
+          "maturity": "Publicada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": true
+          },
+          "evidence": [
+            "backend/app/config.py:380-381",
+            "backend/tests/test_p0b_billing_boundary_and_ops_alerts.py:330-366"
+          ],
+          "dependencies": [
+            "B6.5"
+          ],
+          "remaining_work": "Manter guardrails de allowlist.",
+          "score": 86.5
+        },
+        {
+          "id": "B14.4",
+          "name": "LGPD, ROPA, Retenção & Central de Direitos",
+          "weight": 20,
+          "F": 85,
+          "I": 75,
+          "J": 70,
+          "T": 75,
+          "H": 45,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": true,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/super-admin/SuperAdminLgpdTab.tsx",
+            "docs/legal/ropa-simplificado-v1.md",
+            "docs/legal/b14-conformidade.md:40,149-150"
+          ],
+          "dependencies": [
+            "B1.6"
+          ],
+          "remaining_work": "Automatizar exportação de titular e formalizar DPAs internacionais Railway/Supabase.",
+          "score": 71.75
+        },
+        {
+          "id": "B14.5",
+          "name": "Obrigações Próprias KÔMA (Simples/CNPJ/Asaas PJ)",
+          "weight": 15,
+          "F": 70,
+          "I": 45,
+          "J": 30,
+          "T": 40,
+          "H": 25,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "docs/legal/b14-conformidade.md:138-141,183-186"
+          ],
+          "dependencies": [],
+          "remaining_work": "Aguardar deferimento Simples Nacional e validar Pix PJ no Asaas.",
+          "score": 44.0
+        },
+        {
+          "id": "B14.6",
+          "name": "NFS-e SaaS (Faturamento KÔMA)",
+          "weight": 5,
+          "F": 60,
+          "I": 25,
+          "J": 20,
+          "T": 25,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "docs/legal/b14-conformidade.md:174"
+          ],
+          "dependencies": [
+            "B14.5"
+          ],
+          "remaining_work": "Integrar emissão automática de NFS-e sobre mensalidades SaaS.",
+          "score": 27.5
+        }
+      ],
+      "score": 76.08,
+      "status": "Operacional / Parcial avançado"
+    },
+    {
+      "id": "B15",
+      "name": "Redes, franquias e marcas (Candidato)",
+      "candidate": true,
+      "confidence": "Alta",
+      "weight_rationale": "Vínculo multiloja atual (20%) reflete multistore.py já existente; Catálogo matriz (30%), Compras/Estoque/DRE consolidados (30%) e Governança/Batch (20%) representam o produto comercial de redes.",
+      "largest_advance": "Troca segura de unidades para o mesmo dono (multistore.py + public/start multi-unidade) + prévia protegida na Central (#1861).",
+      "main_gap": "Catálogo matriz, compras/estoque/DRE consolidados e onboarding em lote inexistentes (3-4%); módulo multi/additional_brand não comercializável.",
+      "next_milestone": "Validar demanda comercial e especificar contrato de catálogo matriz sem violar RLS por loja.",
+      "capacities": [
+        {
+          "id": "B15.1",
+          "name": "Vínculo Multiloja & Troca Segura de Unidade",
+          "weight": 20,
+          "F": 85,
+          "I": 70,
+          "J": 60,
+          "T": 85,
+          "H": 30,
+          "maturity": "Implementada e integrada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/routes/multistore.py:8-222",
+            "src/super-admin/SuperAdminMultistore.tsx",
+            "backend/tests/test_multistore_postgres.py"
+          ],
+          "dependencies": [
+            "B1.1",
+            "B6.1"
+          ],
+          "remaining_work": "Liberar UX de troca de unidade fora do Super Admin quando aprovado.",
+          "score": 67.75
+        },
+        {
+          "id": "B15.2",
+          "name": "Catálogo Matriz, Exceções Locais & Publicação Versionada",
+          "weight": 30,
+          "F": 15,
+          "I": 0,
+          "J": 0,
+          "T": 5,
+          "H": 0,
+          "maturity": "Não identificada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/super-admin/evolutionContract.ts:47-63 (prévia estática desligada em produção)"
+          ],
+          "dependencies": [
+            "B15.1",
+            "B3.9"
+          ],
+          "remaining_work": "Modelar herança de catálogo matriz->unidade com override de preço/disponibilidade.",
+          "score": 3.75
+        },
+        {
+          "id": "B15.3",
+          "name": "Compras, Estoque & DRE Consolidados de Rede",
+          "weight": 30,
+          "F": 15,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Não identificada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/super-admin/SuperAdminMultistore.tsx:46"
+          ],
+          "dependencies": [
+            "B15.1",
+            "B8.8"
+          ],
+          "remaining_work": "Construir agregação read-only multi-tenant controlada por permissão de rede.",
+          "score": 3.0
+        },
+        {
+          "id": "B15.4",
+          "name": "Governança Franqueadora & Onboarding em Lote",
+          "weight": 20,
+          "F": 15,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Não identificada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/super-admin/evolutionContract.ts:70-73"
+          ],
+          "dependencies": [
+            "B15.1",
+            "B6.1"
+          ],
+          "remaining_work": "Definir papéis de franqueador e importação em lote de unidades.",
+          "score": 3.0
+        }
+      ],
+      "score": 16.18,
+      "status": "Candidato (não aprovado comercialmente)"
+    },
+    {
+      "id": "B16",
+      "name": "API, integrações e parceiros (Candidato)",
+      "candidate": true,
+      "confidence": "Alta",
+      "weight_rationale": "Auth com escopos/rotação (25%) e Webhooks Outbound/Outbox (25%) aproveitam fundações internas; API REST versionada externa (30%) e Portal/Sandbox/Parceiros (20%).",
+      "largest_advance": "Fundação sólida em agent_auth.py (escopos, rotação, SHA-256) e IntegrationOutbox + MCP interno READ ONLY.",
+      "main_gap": "Zero endpoints REST versionados para parceiros externos (/api/v1/partner/*), zero webhooks assinados configuráveis por parceiro e zero sandbox/portal.",
+      "next_milestone": "Separar contrato de API externa v1 do MCP interno quando houver parceiro piloto.",
+      "capacities": [
+        {
+          "id": "B16.1",
+          "name": "Auth Escopada, Rotação & Revogação",
+          "weight": 25,
+          "F": 75,
+          "I": 55,
+          "J": 25,
+          "T": 80,
+          "H": 20,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": true,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/services/agent_auth.py:1-198"
+          ],
+          "dependencies": [
+            "B1.2"
+          ],
+          "remaining_work": "Estender de tokens internos de agente para OAuth/API keys por tenant/parceiro com quotas.",
+          "score": 53.0
+        },
+        {
+          "id": "B16.2",
+          "name": "API REST Externa Versionada (Catálogo/Pedidos)",
+          "weight": 30,
+          "F": 25,
+          "I": 5,
+          "J": 0,
+          "T": 10,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/mcp_edge.py (apenas MCP interno)",
+            "backend/app/routes/universal_provisioning.py"
+          ],
+          "dependencies": [
+            "B16.1",
+            "B4.1"
+          ],
+          "remaining_work": "Expor endpoints públicos versionados v1 sobre OrderApplicationService e catálogo.",
+          "score": 8.25
+        },
+        {
+          "id": "B16.3",
+          "name": "Webhooks Outbound Assinados, Retries & Replay",
+          "weight": 25,
+          "F": 45,
+          "I": 10,
+          "J": 10,
+          "T": 20,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/models.py:2319 (IntegrationOutbox)"
+          ],
+          "dependencies": [
+            "B12.1",
+            "B16.1"
+          ],
+          "remaining_work": "Permitir assinaturas de webhook por parceiro com assinatura HMAC e replay.",
+          "score": 17.0
+        },
+        {
+          "id": "B16.4",
+          "name": "Portal Developer, Sandbox & Conectores ERP",
+          "weight": 20,
+          "F": 10,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Não identificada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "docs/operations/agent-operations-guide.md (uso interno apenas)"
+          ],
+          "dependencies": [
+            "B16.2",
+            "B16.3"
+          ],
+          "remaining_work": "Publicar portal OpenAPI, sandbox isolado e conectores contábeis/ERP.",
+          "score": 2.0
+        }
+      ],
+      "score": 20.38,
+      "status": "Candidato (não aprovado comercialmente)"
+    },
+    {
+      "id": "B17",
+      "name": "Inteligência operacional e automação (Candidato)",
+      "candidate": true,
+      "confidence": "Alta",
+      "weight_rationale": "Produto voltado ao restaurante: Resumo/Anomalias/Previsão (40%), Assistente de Cardápio (30%) e Automação com Preview/Aprovação (30%). Ferramentas MCP internas pertencem a B0/B13.",
+      "largest_advance": "Prévia protegida na Central (#1861) e fundações determinísticas (MenuIntelligenceMatrix, b8_reports, ops-contract Preview->Apply).",
+      "main_gap": "0% inteligência ou automação configurável voltada ao restaurante em produção; isEvolutionPreviewEnabled desligado.",
+      "next_milestone": "Entregar resumo determinístico de turno no painel antes de introduzir modelos preditivos/IA.",
+      "capacities": [
+        {
+          "id": "B17.1",
+          "name": "Resumo do Turno, Anomalias & Previsão de Demanda",
+          "weight": 40,
+          "F": 25,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/super-admin/evolutionContract.ts:76-81",
+            "src/components/caixa/reports/MenuIntelligenceMatrix.tsx"
+          ],
+          "dependencies": [
+            "B4.6",
+            "B8.8"
+          ],
+          "remaining_work": "Implementar resumo automático de turno, detecção de anomalias e backtest de demanda.",
+          "score": 5.0
+        },
+        {
+          "id": "B17.2",
+          "name": "Assistente de Cardápio & Precificação (IA)",
+          "weight": 30,
+          "F": 15,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Não identificada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/super-admin/evolutionContract.ts:82-86"
+          ],
+          "dependencies": [
+            "B3.1",
+            "B8.6"
+          ],
+          "remaining_work": "Construir assistente com preview e aprovação humana sobre CMV real.",
+          "score": 3.0
+        },
+        {
+          "id": "B17.3",
+          "name": "Automação Configurável (Preview/Aprovação/Trilha)",
+          "weight": 30,
+          "F": 15,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Não identificada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "src/super-admin/evolutionContract.ts:87-91",
+            "scripts/lib/ops-contract.mjs (padrão interno)"
+          ],
+          "dependencies": [
+            "B17.1",
+            "B1.6"
+          ],
+          "remaining_work": "Criar motor de regras configuráveis com limites e aprovação obrigatória.",
+          "score": 3.0
+        }
+      ],
+      "score": 3.8,
+      "status": "Candidato (não aprovado comercialmente)"
+    },
+    {
+      "id": "B18",
+      "name": "Autoatendimento e terminais (Candidato)",
+      "candidate": true,
+      "confidence": "Alta",
+      "weight_rationale": "Totem (20%), Tablet de mesa (15%), Pagamento+Pedido no mesmo motor (20%) e Gestão de terminais (15%) concentram o produto; Pareamento/Reset (10%), A11y dedicada (10%) e Contingência de terminal (10%).",
+      "largest_advance": "OrderChannel.KIOSK no motor de pedidos + SmartPOS Android/PlugPag + ManagedDevice/remote_command_engine com RLS.",
+      "main_gap": "Nenhuma tela real de Totem ou Tablet de mesa (apenas prévia QA); web_kiosk em ManagedDevice é Caixa/Web; 0% pareamento/reset de sessão e 0% pagamento em totem web.",
+      "next_milestone": "Homologar SmartPOS físico (B5.7) e construir fluxo piloto de Totem/Tablet sobre o motor V2 existente.",
+      "capacities": [
+        {
+          "id": "B18.1",
+          "name": "Totem de Autoatendimento (Fluxo Consumidor)",
+          "weight": 20,
+          "F": 35,
+          "I": 5,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/domain/orders/types.py:28 (OrderChannel.KIOSK)",
+            "src/components/qa/QaFeaturePreviews.tsx:128-201"
+          ],
+          "dependencies": [
+            "B3.13",
+            "B4.1"
+          ],
+          "remaining_work": "Construir interface de totem (modalidade, upsell, senha) sobre o catálogo V2.",
+          "score": 8.75
+        },
+        {
+          "id": "B18.2",
+          "name": "Tablet de Mesa / Comanda",
+          "weight": 15,
+          "F": 25,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Fundação existente",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "product-contract.json:207-222 (planned)"
+          ],
+          "dependencies": [
+            "B4.2",
+            "B3.13"
+          ],
+          "remaining_work": "Criar modo tablet de mesa com pedido contínuo e chamada de garçom/conta.",
+          "score": 5.0
+        },
+        {
+          "id": "B18.3",
+          "name": "Pareamento Mesa/Comanda, Sessão Isolada & Reset",
+          "weight": 10,
+          "F": 10,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Não identificada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "0 implementações de pareamento/reset automático"
+          ],
+          "dependencies": [
+            "B18.1",
+            "B18.2"
+          ],
+          "remaining_work": "Implementar token de terminal, timeout de inatividade e limpeza de sessão.",
+          "score": 2.0
+        },
+        {
+          "id": "B18.4",
+          "name": "Acessibilidade Dedicada de Totem/Tablet",
+          "weight": 10,
+          "F": 15,
+          "I": 0,
+          "J": 0,
+          "T": 0,
+          "H": 0,
+          "maturity": "Não identificada",
+          "layers": {
+            "code_exists": false,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "e2e/cardapio-foundation-accessibility.spec.ts (apenas web V2)"
+          ],
+          "dependencies": [
+            "B18.1"
+          ],
+          "remaining_work": "Adaptar modo quiosque com alvos táteis ampliados e leitura acessível.",
+          "score": 3.0
+        },
+        {
+          "id": "B18.5",
+          "name": "Pagamento + Pedido no Mesmo Motor (Totem/SmartPOS)",
+          "weight": 20,
+          "F": 70,
+          "I": 45,
+          "J": 30,
+          "T": 60,
+          "H": 0,
+          "maturity": "Bloqueada por dependência externa ou física",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "smartpos-android/",
+            "backend/app/routes/smartpos.py"
+          ],
+          "dependencies": [
+            "B5.7",
+            "B5.8"
+          ],
+          "remaining_work": "Homologar SmartPOS físico e integrar pagamento presencial no fluxo Totem.",
+          "score": 43.25
+        },
+        {
+          "id": "B18.6",
+          "name": "Contingência de Terminal (Falha/Retomada)",
+          "weight": 10,
+          "F": 50,
+          "I": 35,
+          "J": 20,
+          "T": 50,
+          "H": 0,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": false,
+            "enabled": false,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "smartpos-android/PendingOrderStore.kt",
+            "smartpos-android/FileOperationStore.kt"
+          ],
+          "dependencies": [
+            "B18.5",
+            "B12.1"
+          ],
+          "remaining_work": "Estender recuperação de sessão interrompida para Totem/Tablet web.",
+          "score": 32.75
+        },
+        {
+          "id": "B18.7",
+          "name": "Gestão de Terminais (ManagedDevice, Comandos Remotos)",
+          "weight": 15,
+          "F": 85,
+          "I": 60,
+          "J": 50,
+          "T": 75,
+          "H": 25,
+          "maturity": "Parcialmente implementada",
+          "layers": {
+            "code_exists": true,
+            "operator_accessible": true,
+            "enabled": true,
+            "commercializable": false,
+            "validated_in_real_op": false
+          },
+          "evidence": [
+            "backend/app/central_control_models.py:31-100",
+            "src/super-admin/SuperAdminDevicesTab.tsx:135"
+          ],
+          "dependencies": [
+            "B1.3"
+          ],
+          "remaining_work": "Separar web_kiosk (Caixa/Web) de terminais de consumidor e adicionar lock de quiosque.",
+          "score": 60.5
+        }
+      ],
+      "score": 24.0,
+      "status": "Candidato (não aprovado comercialmente)"
+    }
+  ],
+  "operational_journeys_9_types": [
+    {
+      "type": "Hamburgueria",
+      "shared_core": true,
+      "coverage": "Completa (exceto offline POS)",
+      "fragmentation": "Nenhuma; usa preset + OrderApplicationService"
+    },
+    {
+      "type": "Pizzaria",
+      "shared_core": true,
+      "coverage": "Completa (exceto offline POS)",
+      "fragmentation": "Baixa; regra_preco_meio_a_meio unificada em pricing.py + modifierPricing.ts"
+    },
+    {
+      "type": "Marmitaria",
+      "shared_core": "Parcial",
+      "coverage": "Completa no pedido/caixa; catálogo fragmentado",
+      "fragmentation": "Média; rota /cardapio/marmitaria e branches por marmitaria_tamanho em catalog_addons.py"
+    },
+    {
+      "type": "Restaurante à la carte",
+      "shared_core": true,
+      "coverage": "Completa (exceto offline POS)",
+      "fragmentation": "Nenhuma; mesas/comandas/transferência/via parcial no núcleo"
+    },
+    {
+      "type": "Self-service por peso",
+      "shared_core": false,
+      "coverage": "Bloqueada no Catálogo/Pedido",
+      "fragmentation": "Sem preço por kg, quantidade decimal em Item ou integração de balança"
+    },
+    {
+      "type": "Rodízio",
+      "shared_core": false,
+      "coverage": "Bloqueada no Catálogo/Pedido",
+      "fragmentation": "Sem cobrança por pessoa nem controle de itens inclusos"
+    },
+    {
+      "type": "Cafeteria",
+      "shared_core": true,
+      "coverage": "Completa (exceto offline POS)",
+      "fragmentation": "Sem preset dedicado (usa geral/restaurante)"
+    },
+    {
+      "type": "Dark kitchen",
+      "shared_core": true,
+      "coverage": "Parcial (canal próprio OK; B7/B15 pendentes)",
+      "fragmentation": "Delivery próprio unificado; iFood ainda não ligado em prod e multi-marca é single-tenant"
+    },
+    {
+      "type": "Rede com múltiplas unidades",
+      "shared_core": false,
+      "coverage": "Isolada por loja (sem operação consolidada)",
+      "fragmentation": "multistore.py apenas troca JWT entre unidades; sem catálogo matriz ou DRE consolidado"
+    }
+  ]
+}
