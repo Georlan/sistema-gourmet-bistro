@@ -24,7 +24,7 @@ interface QuickMenuImportModalProps {
   authHeaders: Record<string, string>;
   existingCategories: CatalogCategory[];
   activeCardapioId?: string | null;
-  onImported: () => Promise<void> | void;
+  onImported: (result?: { mode: 'published' | 'draft' }) => Promise<void> | void;
 }
 
 interface DraftPlan {
@@ -242,7 +242,7 @@ export function QuickMenuImportModal({
       }
       const createdList = Array.isArray(body) ? body : toPublish;
       setImportedCount(createdList.length);
-      await onImported();
+      await onImported({ mode: 'published' });
       setStep('done');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao publicar cardápio.');
@@ -281,7 +281,7 @@ export function QuickMenuImportModal({
       if (confirm) {
         setImportedCount(body.produtos_criados_ids.length);
         setStep('done');
-        await onImported();
+        await onImported({ mode: 'draft' });
       } else {
         setDraft({ request, plan: body });
         setStep('draft');

@@ -2172,12 +2172,16 @@ export default function CashierCatalog({
         authHeaders={authHeaders}
         existingCategories={apiCategorias}
         activeCardapioId={selectedCardapioId || cardapioAtivoId || null}
-        onImported={async () => {
+        onImported={async (result) => {
           invalidateCatalogCaches();
           if (onRefreshCategorias) await onRefreshCategorias();
           else await fetchCategorias();
           await fetchProdutos();
-          showToast('Cardápio importado e publicado.');
+          showToast(
+            result?.mode === 'draft'
+              ? 'Rascunho salvo com itens pausados (sem publicação).'
+              : 'Cardápio importado e publicado.'
+          );
         }}
       />
     </>
