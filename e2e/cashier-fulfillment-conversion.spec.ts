@@ -77,7 +77,8 @@ for (const failure of [false, true]) {
       if (await deliveriesTab.isVisible()) await deliveriesTab.click();
       await expect(card).toContainText('R$ 49,00');
       await card.click();
-      await expect(detail.getByRole('button', { name: 'Marcar como pronto', exact: true })).toHaveCount(0);
+      await expect(detail.getByRole('button', { name: 'Marcar como pronto', exact: true })).toBeEnabled();
+      await expect(detail.getByRole('button', { name: 'Marcar entregue', exact: true })).toHaveCount(0);
       await expect(detail.getByRole('button', { name: 'Marcar pronto para retirada' })).toHaveCount(0);
       await detail.getByRole('button', { name: 'Tipo e endereço' }).click();
       const revisionDialog = page.getByRole('dialog', { name: 'Alterar tipo do pedido' });

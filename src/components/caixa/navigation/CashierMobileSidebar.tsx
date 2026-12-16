@@ -60,7 +60,6 @@ export function CashierMobileSidebar({
 
   return (
     <>
-      {!isMobileSidebarOpen && <div {...swipe} className="cashier-sidebar__edge lg:hidden" aria-hidden="true" />}
       {isMobileSidebarOpen && (
         <div className="fixed inset-0 z-[90] flex lg:hidden animate-fade-in">
           <div

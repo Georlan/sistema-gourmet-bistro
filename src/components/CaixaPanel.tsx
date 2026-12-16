@@ -40,6 +40,7 @@ import { CashierSubNavigation } from './caixa/navigation/CashierSubNavigation';
 import { shouldShowSalon } from '../domain/cashierSalonVisibility';
 import { useCashierNavigation } from './caixa/navigation/useCashierNavigation';
 import { useCashierPreferences } from './caixa/navigation/useCashierPreferences';
+import { useSidebarSwipe } from './caixa/navigation/useSidebarSwipe';
 import { CaixaOrdersWorkspace } from './caixa/orders/CaixaOrdersWorkspace';
 import type { CashierTableCard } from './caixa/orders/cashierWorkspaceTypes';
 import { useCashierOrders } from './caixa/orders/useCashierOrders';
@@ -284,6 +285,7 @@ export function CaixaPanel({
     isSidebarTabActive,
     handleSidebarNavigation: navigateCashier,
   } = useCashierNavigation({ hasOnlineMenu, planId: currentPlanId, entitlements: planEntitlements, showToast });
+  const mobileMenuEdgeSwipe = useSidebarSwipe(setIsMobileSidebarOpen);
   const isOperationalShiftBlocked = activeTab === 'operacao' && cashShiftUiState !== 'open' && ['pedidos', 'balcao', 'mesas', 'kds', 'preparo', 'cozinha', 'retiradas'].includes(activeSubTab);
 
   const billingIdentity = `${restId}:${authHeaders.Authorization ?? ''}`;
@@ -817,6 +819,7 @@ export function CaixaPanel({
         )}
       </div>
       <SidebarProvider className="contents">
+        {!isMobileSidebarOpen && <div {...mobileMenuEdgeSwipe} className="cashier-sidebar__edge lg:hidden" aria-hidden="true" />}
         {isMobileSidebarOpen && (
           <FeatureErrorBoundary label="Menu principal">
             <React.Suspense fallback={null}>
