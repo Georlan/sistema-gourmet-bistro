@@ -42,6 +42,7 @@ import { shouldShowSalon } from '../domain/cashierSalonVisibility';
 import { useCashierNavigation } from './caixa/navigation/useCashierNavigation';
 import { useCashierPreferences } from './caixa/navigation/useCashierPreferences';
 import { CaixaOrdersWorkspace } from './caixa/orders/CaixaOrdersWorkspace';
+import { CashierNewOrdersButton } from './caixa/orders/CashierNewOrdersButton';
 import type { CashierTableCard } from './caixa/orders/cashierWorkspaceTypes';
 import { useCashierOrders } from './caixa/orders/useCashierOrders';
 import { useCourierReassignment } from './caixa/orders/useCourierReassignment';
@@ -889,6 +890,13 @@ export function CaixaPanel({
                 {(activeTab === 'cardapio_digital' || activeSubTab === 'cardapio_digital') && 'Cardápio online'}
               </h2>
               <img className="cashier-topbar__art" src="/brand/cashier/cashier-counter-v1.svg" alt="" aria-hidden="true" width="80" height="48" />
+              {ordersVisible && cashShiftUiState === 'open' && (
+                <CashierNewOrdersButton
+                  count={pendingAcceptanceOrders.length}
+                  open={isDrawerOpen}
+                  onOpen={() => setIsDrawerOpen(true)}
+                />
+              )}
               {toastData && toastData.type !== 'error' && <span className="cashier-feedback-inline" role="status" title={toastData.msg}>{toastData.msg}</span>}
             </div>
 
