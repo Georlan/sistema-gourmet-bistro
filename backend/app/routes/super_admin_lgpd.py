@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import datetime
+import json
 import os
+from pathlib import Path as FilePath
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, status
@@ -11,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func
 
 from ..database import SessionLocal, tenant_session_scope
-from ..legal_config import LEGAL_VERSION, get_legal_provider_identity
+from ..legal_config import LEGAL_VERSION, get_legal_provider_identity, get_pj_transition_readiness
 from ..models import Cliente, Lancamento, Restaurante, SuperAdminAuditLog
 from ..services.super_admin_rbac import has_super_admin_permission, require_super_admin_permission
 from .super_admin import _discover_restaurant_ids
@@ -464,3 +466,36 @@ def export_tenant_lgpd_package(
             }
     finally:
         db.close()
+
+
+def _load_candidate_manifest_summary() -> dict[str, Any] | None:
+    manifest_path = FilePath(__file__).resolve().parents[3] / "docs" / "legal" / "candidates" / "v3.9" / "manifest.json"
+    if not manifest_path.is_file():
+        return None
+    try:
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return {
+        "candidateRevision": raw.get("candidateRevision"),
+        "targetLegalVersion": raw.get("targetLegalVersion"),
+        "status": raw.get("status"),
+        "publishable": bool(raw.get("publishable", False)),
+        "activationAllowed": bool(raw.get("activationAllowed", False)),
+        "unresolvedFieldsCount": len(raw.get("unresolvedFields") or []),
+        "unresolvedFields": list(raw.get("unresolvedFields") or []),
+        "gates": list(raw.get("gates") or []),
+    }
+
+
+@router.get("/pj-readiness")
+def get_lgpd_pj_readiness(
+    admin: dict[str, Any] = Depends(require_super_admin_permission("lgpd:read")),
+) -> dict[str, Any]:
+    """Read-only PF->PJ transition readiness and blocker separation (third-party vs technical)."""
+    del admin
+    readiness = get_pj_transition_readiness()
+    return {
+        **readiness,
+        "candidateManifest": _load_candidate_manifest_summary(),
+    }
