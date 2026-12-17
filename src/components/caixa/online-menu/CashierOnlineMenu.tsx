@@ -12,6 +12,7 @@ import { OnlineOrderCapacitySettings } from './OnlineOrderCapacitySettings';
 import { OnlineOrderCustomerBlocks } from './OnlineOrderCustomerBlocks';
 
 interface Props {
+  headerHost?: HTMLElement | null;
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   activeSubTab: string;
@@ -55,7 +56,7 @@ type OnlineMenuSection = (typeof sectionBySubTab)[keyof typeof sectionBySubTab];
 
 /** Plan gate and online-channel composition only. Technical integrations live under Sistema. */
 export default function CashierOnlineMenu({
-  apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions, hasOnlineMenu, hasLoyalty, hasCoupons,
+  apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions, headerHost, hasOnlineMenu, hasLoyalty, hasCoupons,
 }: Props) {
   const authorization = authHeaders.Authorization || authHeaders.authorization;
   const restaurantId = readRestaurantIdFromAuthorization(authorization);
@@ -214,6 +215,7 @@ export default function CashierOnlineMenu({
           apiBaseUrl={apiBaseUrl}
           authHeaders={authHeaders}
           publicMenuUrl={publicMenuUrl}
+          headerHost={activeKey === 'perfil' ? headerHost : null}
           activeSection={activeSection === 'marca' ? 'marca' : 'perfil'}
           onSectionChange={(section) => {
             setActiveSubTab(

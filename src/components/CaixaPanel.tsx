@@ -298,9 +298,26 @@ export function CaixaPanel({
     navigateCashier(id, closeMobile);
   };
 
+  const [storeAppearanceHeader, setStoreAppearanceHeader] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const tabs = storeAppearanceHeader?.previousElementSibling;
+    if (!storeAppearanceHeader || !(tabs instanceof HTMLElement)) return;
+    const update = () => {
+      const offset = Number.parseFloat(getComputedStyle(tabs).top) || 0;
+      storeAppearanceHeader.style.top = `${offset + tabs.getBoundingClientRect().height}px`;
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(tabs);
+    window.addEventListener('resize', update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, [storeAppearanceHeader]);
+
   const cashierContentRef = useRef<HTMLDivElement>(null);
   const billingToolbarRef = useRef<HTMLDivElement>(null);
-  const catalogHeaderRef = useRef<HTMLDivElement>(null);
   const promotionsFocusPending = useRef(false);
 
   const openPromotionsFromOnlineMenu = () => {
@@ -1026,6 +1043,10 @@ export function CaixaPanel({
             counts={{ cardapio_produtos: apiProdutos.length, cardapio_preparo: apiCategorias.length }}
           />
 
+          {activeTab === 'cardapio_digital' && (
+            <div ref={setStoreAppearanceHeader} className="sticky z-30 shrink-0 empty:hidden md:static" />
+          )}
+
           <div ref={cashierContentRef} tabIndex={-1} className={"cashier-content min-w-0 min-h-0 flex-1 p-5 pb-20 lg:pb-5 relative"}>
             {isOperationalShiftBlocked && (
               <div data-testid="cashier-shift-blocker" className={"cashier-shift-blocker absolute inset-0 bg-koma-page z-50 flex flex-col items-center justify-center text-center p-6 space-y-4"}>
@@ -1545,7 +1566,7 @@ export function CaixaPanel({
               label="Cardápio online"
               retainInactiveProps
               load={loadCashierOnlineMenu}
-              sectionProps={{ apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions: openPromotionsFromOnlineMenu, hasOnlineMenu, hasLoyalty, hasCoupons }}
+              sectionProps={{ apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions: openPromotionsFromOnlineMenu, headerHost: storeAppearanceHeader, hasOnlineMenu, hasLoyalty, hasCoupons }}
             />
           </div>
         </main>

@@ -16,6 +16,7 @@ export function CardapioAssetUploader({
   apiBaseUrl,
   authHeaders,
   onChange,
+  draft,
 }: {
   type: AssetType;
   label: string;
@@ -23,6 +24,12 @@ export function CardapioAssetUploader({
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   onChange: (url: string) => void;
+  draft?: {
+    disabled: boolean;
+    changed: boolean;
+    onPrepare: (busy: boolean) => void;
+    onSelect: (file: File | null) => void;
+  };
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [status, setStatus] = useState<'idle' | 'busy' | 'success' | 'error'>('idle');
@@ -30,6 +37,8 @@ export function CardapioAssetUploader({
   const [dragging, setDragging] = useState(false);
 
   const upload = async (file: File) => {
+    if (isBusy || draft?.disabled) return;
+    if (inputRef.current) inputRef.current.value = '';
     if (!ACCEPTED_TYPES.includes(file.type.toLowerCase())) {
       setStatus('error');
       setMessage('Use PNG, JPG ou WEBP.');
@@ -43,9 +52,16 @@ export function CardapioAssetUploader({
 
     setStatus('busy');
     setMessage('Preparando imagem…');
+    draft?.onPrepare(true);
     try {
-      const formData = new FormData();
       const prepared = await prepareImageUpload(file, type);
+      if (draft) {
+        draft.onSelect(prepared);
+        setStatus('idle');
+        setMessage('');
+        return;
+      }
+      const formData = new FormData();
       formData.append('file', prepared);
       setMessage('Enviando imagem…');
       const response = await fetch(`${apiBaseUrl}/api/cardapio-digital/assets/${type}`, {
@@ -62,12 +78,18 @@ export function CardapioAssetUploader({
       setStatus('error');
       setMessage(error instanceof Error ? error.message : 'Erro de conexão ao enviar a imagem.');
     } finally {
+      draft?.onPrepare(false);
       setDragging(false);
-      if (inputRef.current) inputRef.current.value = '';
     }
   };
 
   const remove = async () => {
+    if (draft) {
+      draft.onSelect(null);
+      setStatus('idle');
+      setMessage('');
+      return;
+    }
     setStatus('busy');
     setMessage('Removendo imagem…');
     try {
@@ -94,7 +116,7 @@ export function CardapioAssetUploader({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
         <button
           type="button"
-          disabled={isBusy}
+          disabled={isBusy || draft?.disabled}
           onClick={() => inputRef.current?.click()}
           onDragOver={(event) => {
             event.preventDefault();
@@ -147,7 +169,7 @@ export function CardapioAssetUploader({
             <button
               type="button"
               aria-label={currentUrl ? `Trocar imagem do ${assetName}` : undefined}
-              disabled={isBusy}
+              disabled={isBusy || draft?.disabled}
               onClick={() => inputRef.current?.click()}
               className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-[9px] font-bold text-koma-secondary transition hover:bg-koma-raised disabled:opacity-50"
             >
@@ -158,7 +180,7 @@ export function CardapioAssetUploader({
               <button
                 type="button"
                 aria-label={`Remover ${assetName}`}
-                disabled={isBusy}
+                disabled={isBusy || draft?.disabled}
                 onClick={() => void remove()}
                 className="inline-flex min-h-9 items-center gap-1.5 rounded-xl px-3 py-2 text-[9px] font-bold text-rose-600 transition hover:bg-rose-500/10 dark:text-rose-300 disabled:opacity-50"
               >
@@ -166,6 +188,11 @@ export function CardapioAssetUploader({
               </button>
             )}
           </div>
+          {draft?.changed && (
+            <p role="status" className="mt-2 text-xs font-semibold text-koma-secondary">
+              {currentUrl ? 'Nova imagem no rascunho' : 'Remoção no rascunho'}
+            </p>
+          )}
           {message && (
             <div
               className={clsx(
