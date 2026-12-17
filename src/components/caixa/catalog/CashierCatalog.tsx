@@ -1120,6 +1120,20 @@ export default function CashierCatalog({
           <h3 className="font-bold">O que você quer adicionar?</h3>
           <div className="grid gap-3">
             <button disabled={creatingType} type="button" className="rounded-xl border border-koma-border p-3 text-left" onClick={() => { setFocusMarmitaId(null); setShowProductType(false); setShowMarmitaCreate(true); }}>Marmita<span className="block text-sm text-koma-muted">Escolha P, M ou G, informe o preço e defina a composição deste tamanho.</span></button>
+            <button
+              disabled={creatingType}
+              type="button"
+              className="rounded-xl border border-koma-border p-3 text-left"
+              onClick={() => {
+                startProduct();
+                setProdFormCategoriaId('');
+                setProdFormAtivo(false);
+                setShowProductType(false);
+              }}
+            >
+              Outro produto
+              <span className="block text-sm text-koma-muted">Cuscuz, tapioca ou outro item. Começa pausado.</span>
+            </button>
             {(['Sobremesas', 'Bebidas'] as const).map(kind => <button key={kind} disabled={creatingType} type="button" className="rounded-xl border border-koma-border p-3 text-left" onClick={async () => {
               setCreatingType(true);
               try {
@@ -1657,7 +1671,7 @@ export default function CashierCatalog({
                   {...issueProps('product-name')}
                   readOnly={isMarmitaria && Boolean(editingProduct) && isMarmita(editingProduct)}
                   required={productEditorTab === 'produto'}
-                  placeholder={isMarmitaria ? 'Ex: Pudim ou refrigerante' : 'Ex: Cheeseburger Duplo'}
+                  placeholder={isMarmitaria ? 'Ex: Cuscuz, pudim ou suco' : 'Ex: Cheeseburger Duplo'}
                   value={prodFormNome}
                   onChange={(e) => setProdFormNome(e.target.value)}
                   className="min-h-11 w-full px-3 py-2 bg-koma-input border border-koma-border rounded-xl text-base sm:text-xs text-koma-foreground focus:outline-none focus:border-koma-border-strong"

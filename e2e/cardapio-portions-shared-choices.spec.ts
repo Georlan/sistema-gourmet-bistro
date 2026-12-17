@@ -54,12 +54,15 @@ test('vitrine mantém preços de Cuscuz P/G e até três recheios inclusos', asy
   await modal.getByRole('button', { name: 'Adicionar uma unidade de Vinagrete', exact: true }).click();
   await expect(add).toContainText('8,50');
   await add.click();
+  await expect(modal).toHaveCount(0);
+  const cart = page.locator('#cart-drawer-container');
+  if (await cart.isVisible()) await page.locator('#btn-close-cart').click();
+  await expect(cart).not.toBeVisible();
 
   await page.getByRole('button', { name: /Cuscuz G, R\$ 14,25, ver detalhes/ }).click();
   await modal.getByRole('button', { name: 'Adicionar uma unidade de Calabresa', exact: true }).click();
   await expect(add).toContainText('14,25');
   await add.click();
-  const cart = page.locator('#cart-drawer-container');
   if (!await cart.isVisible()) await page.locator('#mobile-nav-cart:visible, #btn-cart-header:visible').first().click();
   await expect(cart.locator('#cart-items')).toContainText('Cuscuz P');
   await expect(cart.locator('#cart-items')).toContainText('Cuscuz G');
