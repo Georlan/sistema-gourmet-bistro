@@ -204,7 +204,7 @@ test('modo lista conserva Editar, preço, pausa e a descrição sob demanda', as
   const { card } = await prepare(page, 'dark', 'list');
   const product = card('Hambúrguer da Casa');
   await expect(product.getByRole('button', { name: /Editar preço/ })).toBeVisible();
-  await expect(product.getByRole('switch', { name: /Pausar/ })).toBeVisible();
+  await expect(product.getByRole('switch', { name: 'Disponibilidade de Hambúrguer da Casa', exact: true })).toBeVisible();
   const details = product.getByRole('button', { name: 'Descrição de Hambúrguer da Casa' });
   await expect(product.getByText(description)).toBeHidden();
   await details.click();

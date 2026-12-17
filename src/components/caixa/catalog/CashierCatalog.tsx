@@ -887,7 +887,7 @@ export default function CashierCatalog({
                 }));
                 await fetchProdutos();
                 if (activeCatalogWriteScope.current === catalogWriteScope) {
-                  showToast(ativo ? 'Produto publicado.' : 'Produto pausado.');
+                  showToast(ativo ? 'Produto ativado.' : 'Produto pausado.');
                 }
               } catch {
                 if (activeCatalogWriteScope.current === catalogWriteScope) {

@@ -848,7 +848,7 @@ export function CardapioProdutosTab({
         role="switch"
         aria-checked={isAvailable}
         aria-busy={pendingProductId === product.id || undefined}
-        aria-label={`${isAvailable ? 'Pausar' : 'Ativar'} ${product.nome}`}
+        aria-label={`Disponibilidade de ${product.nome}`}
         title={isAvailable ? 'Pausar venda' : 'Voltar a vender'}
         aria-disabled={isBusy || undefined}
         onClick={() => { if (!isBusy) void handleProductAvailability(product); }}
