@@ -81,6 +81,15 @@ for (const multiple of [false, true]) {
     if (!process.env.KOMA_REUSE_BASELINE) {
       await expect(page.getByRole('heading', { name: 'Nenhum produto neste cardápio' })).toBeVisible();
     }
+    if (!process.env.KOMA_REUSE_BASELINE) {
+      const findExisting = page.getByRole('button', { name: 'Buscar produto existente', exact: true });
+      await expect(findExisting).toBeInViewport();
+      if (capture && multiple && info.project.name === 'mobile-390') {
+        await page.screenshot({ path: `${capture}/depois-vazio.png`, animations: 'disabled' });
+      }
+      await findExisting.click();
+      await expect(search).toBeFocused();
+    }
     await searchFor('pudim');
     if (capture && process.env.KOMA_REUSE_BASELINE) {
       await expect(outside).toHaveCount(0);
@@ -117,6 +126,11 @@ for (const multiple of [false, true]) {
     await expect(page.getByTestId('cashier-status-notice')).toContainText('Pudim caseiro');
     if (capture) await page.screenshot({ path: `${capture}/${info.project.name}-incluído-${multiple ? 'vários' : 'único'}.png`, animations: 'disabled' });
     if (multiple) {
+      await pudimCard.getByRole('button', { name: 'Editar Pudim caseiro', exact: true }).click();
+      const editor = page.getByRole('dialog', { name: 'Editar produto' });
+      await expect(editor.getByLabel('Nome do produto')).toHaveValue(pudim.nome);
+      await page.keyboard.press('Escape');
+      await expect(editor).toBeHidden();
       const editing = await openCatalogMenuPicker(page);
       await expect(editing.getByRole('button', { name: /Manhã.*Publicado/ })).toBeVisible();
       await page.keyboard.press('Escape');

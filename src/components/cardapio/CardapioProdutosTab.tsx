@@ -1783,10 +1783,24 @@ export function CardapioProdutosTab({
                 <p className="text-sm text-koma-muted">
                   {produtos.length === 0
                     ? canSearchOtherProducts
-                      ? 'Busque pelo nome para reutilizar um produto já cadastrado ou use “Novo produto”.'
+                      ? 'Reutilize um cadastro sem duplicar o produto.'
                       : 'Use “Novo produto” para começar seu cardápio.'
                     : 'Nenhum produto corresponde à busca ou aos filtros.'}
                 </p>
+                {produtos.length === 0 && canSearchOtherProducts && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      searchTrigger.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                      setToolbarPanel('search');
+                      searchInput.current?.focus({ preventScroll: true });
+                    }}
+                    className="koma-catalog-button koma-catalog-filter inline-flex min-h-11 items-center justify-center gap-2 border border-koma-border bg-koma-card px-3 text-sm font-semibold text-koma-foreground hover:border-koma-border-strong hover:bg-koma-raised"
+                  >
+                    <Search size={16} aria-hidden="true" />
+                    Buscar produto existente
+                  </button>
+                )}
                 {produtos.length > 0 && hasFilters && (
                   <button
                     type="button"

@@ -267,6 +267,7 @@ export default function CashierCatalog({
   const [previousCustomizationIds, setPreviousCustomizationIds] = useState<string[]>([]);
   const [inheritedCustomizationIds, setInheritedCustomizationIds] = useState<string[]>([]);
   const [loadingCustomizations, setLoadingCustomizations] = useState(false);
+  const [customizationLoadAttempt, setCustomizationLoadAttempt] = useState(0);
   const [customizationError, setCustomizationError] = useState('');
   const [customizationsLoaded, setCustomizationsLoaded] = useState(false);
   const [customizationSearch, setCustomizationSearch] = useState('');
@@ -409,7 +410,7 @@ export default function CashierCatalog({
     }).finally(() => { if (!cancelled) setLoadingCustomizations(false); });
     return () => { cancelled = true; };
     // A autorização é a identidade de leitura; mudanças no formulário não disparam novas consultas.
-  }, [showProductModal, editingProduct?.id, editingFamilyId, hasVariants, apiBaseUrl, authorization, cacheScopeKey, canUseGroups]);
+  }, [showProductModal, editingProduct?.id, editingFamilyId, hasVariants, apiBaseUrl, authorization, cacheScopeKey, canUseGroups, customizationLoadAttempt]);
 
   // Existing families load into the same editor; reuse cached families when available.
   useEffect(() => {
@@ -2372,8 +2373,25 @@ export default function CashierCatalog({
                     </div>
                   )}
                   {linkError && <p role="alert" className="text-sm font-bold" style={{color:'var(--koma-danger-text)'}}>{linkError}</p>}
-                  {loadingCustomizations && <p className="text-xs text-koma-muted">Carregando escolhas e adicionais…</p>}
-                  {customizationError && <p role="alert" className="text-xs" style={{ color: 'var(--koma-danger-text)' }}>{customizationError} {hasVariants ? 'Reabra o produto antes de salvar.' : 'O produto simples pode ser salvo sem alterar seus vínculos.'}</p>}
+                  {loadingCustomizations && <p role="status" className="text-xs text-koma-muted">Carregando adicionais…</p>}
+                  {customizationError && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-koma-border bg-koma-card px-3 py-2">
+                      <p role="alert" className="text-xs text-[var(--koma-danger-text)]">
+                        {customizationError} {!hasVariants && 'Você pode salvar o produto sem mudar seus adicionais.'}
+                      </p>
+                      <button
+                        type="button"
+                        style={{ minHeight: 44 }}
+                        onClick={() => {
+                          document.getElementById(`${editorSectionId}-tab-adicionais`)?.focus();
+                          setCustomizationLoadAttempt(attempt => attempt + 1);
+                        }}
+                        className="rounded-lg border border-koma-border px-3 text-xs font-bold text-koma-foreground transition-colors hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                      >
+                        Tentar carregar novamente
+                      </button>
+                    </div>
+                  )}
                   {!loadingCustomizations && customizationsLoaded && customizationGroups.length === 0 && (
                     <p className="text-xs text-koma-muted">Ainda não há escolhas cadastradas. Crie grupos reutilizáveis na aba Complementos.</p>
                   )}

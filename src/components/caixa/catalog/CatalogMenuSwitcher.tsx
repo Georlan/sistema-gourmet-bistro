@@ -177,7 +177,10 @@ export function CatalogMenuSwitcher({
           setPickerOpen(true);
         }}
       >
-        <span className="min-w-0 truncate">{selectedMenu?.nome ?? 'Escolher'}</span>
+        <span className="grid min-w-0 text-left">
+          <span className="text-[0.625rem] font-medium leading-none text-koma-secondary" aria-hidden="true">Editando</span>
+          <span className="truncate leading-tight">{selectedMenu?.nome ?? 'Escolher'}</span>
+        </span>
         <ChevronDown size={14} aria-hidden="true" className="shrink-0" />
       </button>
       <button

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { X, Printer, Utensils, Wine, Ban, Check, Loader2 } from 'lucide-react';
 
@@ -36,6 +36,19 @@ export function CategoriaModal({
   const [destino, setDestino] = useState<'COZINHA' | 'BAR' | 'NENHUM'>('COZINHA');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  const modalId = useId();
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    nameInputRef.current?.focus();
+    return () => {
+      if (previous?.isConnected) requestAnimationFrame(() => {
+        if (previous.isConnected) previous.focus();
+      });
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen) {
@@ -149,19 +162,37 @@ export function CategoriaModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm animate-fade-in">
-      <div role="dialog" aria-modal="true" aria-labelledby="category-modal-title" className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-koma-border bg-koma-dialog text-left shadow-2xl">
+      <div role="dialog" aria-modal="true" aria-labelledby={`${modalId}-title`}
+        className="relative flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-koma-border bg-koma-dialog text-left shadow-2xl"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && !isSubmitting) {
+            event.stopPropagation();
+            onClose();
+          }
+          if (event.key !== 'Tab') return;
+          const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)'));
+          const first = controls[0];
+          const last = controls.at(-1);
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last?.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first?.focus();
+          }
+        }}>
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-koma-border bg-koma-raised">
+        <div className="flex shrink-0 items-center justify-between border-b border-koma-border bg-koma-raised px-4 py-2 sm:px-6">
           <div className="flex items-center gap-2.5">
             <div className="p-2 rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
               <Printer size={18} />
             </div>
             <div>
-              <h3 id="category-modal-title" className="text-base font-bold leading-tight text-koma-foreground">
+              <h3 id={`${modalId}-title`} className="text-base font-bold leading-tight text-koma-foreground">
                 {isEditing ? 'Editar categoria' : 'Nova categoria'}
               </h3>
               <p className="text-[10px] text-koma-subtle">
-                Organize os produtos e escolha onde a via será impressa.
+                Agrupe produtos parecidos.
               </p>
             </div>
           </div>
@@ -169,150 +200,79 @@ export function CategoriaModal({
             type="button"
             onClick={onClose}
             aria-label="Fechar"
-            className="p-1.5 text-koma-subtle hover:text-koma-foreground rounded-xl bg-koma-card hover:bg-koma-raised transition-colors cursor-pointer"
+            disabled={isSubmitting}
+            className="grid size-11 shrink-0 place-items-center p-1.5 text-koma-subtle hover:text-koma-foreground rounded-xl bg-koma-card hover:bg-koma-raised transition-colors cursor-pointer"
           >
             <X size={16} />
           </button>
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-5">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-col">
+          <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain px-4 py-3 sm:px-6">
           {errorMsg && (
-            <div className="p-3 bg-red-950/40 border border-red-900/50 rounded-xl text-red-400 text-xs font-medium">
+            <div role="alert" id={`${modalId}-error`} className="rounded-xl border border-[var(--koma-danger-border)] bg-[var(--koma-danger-bg)] px-3 py-2 text-xs font-medium text-[var(--koma-danger-text)]">
               {errorMsg}
             </div>
           )}
 
           {/* Nome Input */}
           <div className="space-y-1.5">
-            <label htmlFor="category-name" className="text-[11px] font-bold text-koma-secondary uppercase tracking-wider block">
+            <label htmlFor={`${modalId}-name`} className="text-[11px] font-bold text-koma-secondary uppercase tracking-wider block">
               Nome da categoria
             </label>
             <input
               type="text"
-              id="category-name"
+              id={`${modalId}-name`}
+              ref={nameInputRef}
               value={nome}
               onChange={(e) => handleNomeChange(e.target.value)}
-              placeholder="Ex: Hambúrgueres Bovinos, Bebidas, Sobremesas..."
+              placeholder="Ex.: Bebidas ou sobremesas"
               className="w-full bg-koma-input border border-koma-border rounded-xl px-3.5 py-2.5 text-xs text-koma-foreground placeholder:text-gray-500 focus:outline-none focus:border-[#10b981] transition-colors font-medium"
-              autoFocus
               required
             />
           </div>
 
 
 
-          {/* Destino de Impressão Cards */}
-          <div className="space-y-2 pt-1">
-            <label className="text-[11px] font-bold text-koma-secondary uppercase tracking-wider block">
-              Onde esta categoria deve imprimir?
-            </label>
-            <p className="text-[10px] text-koma-subtle leading-normal">
-              A escolha vale para todos os produtos desta categoria e pode ser trocada depois.
-            </p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-              {/* Option: COZINHA */}
-              <button
-                type="button"
-                onClick={() => setDestino('COZINHA')}
-                className={clsx(
-                  'relative p-3 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2',
-                  destino === 'COZINHA'
-                    ? 'border-emerald-500/45 bg-emerald-500/10 ring-1 ring-emerald-500/20'
-                    : 'border-koma-border bg-koma-raised/60 hover:border-emerald-500/25 hover:bg-koma-raised'
-                )}
-              >
-                <div className="flex justify-between items-center">
-                  <div className={clsx('p-1.5 rounded-lg', destino === 'COZINHA' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-koma-raised text-koma-subtle')}>
-                    <Utensils size={15} />
-                  </div>
-                  {destino === 'COZINHA' && (
-                    <div className="flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-zinc-950">
-                      <Check size={10} strokeWidth={3} />
-                    </div>
+          <fieldset className="min-w-0 space-y-2">
+            <legend className="text-xs font-bold text-koma-secondary">Onde imprimir os pedidos?</legend>
+            <div className="grid gap-1.5 sm:grid-cols-3">
+              {([
+                ['COZINHA', 'Imprimir na cozinha', Utensils],
+                ['BAR', 'Imprimir no bar', Wine],
+                ['NENHUM', 'Não imprimir', Ban],
+              ] as const).map(([value, label, Icon]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={destino === value}
+                  onClick={() => setDestino(value)}
+                  style={{ minHeight: 44 }}
+                  className={clsx(
+                    'flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]',
+                    destino === value
+                      ? 'border-[var(--koma-success-border)] bg-[var(--koma-success-bg)] text-[var(--koma-success-text)]'
+                      : 'border-koma-border bg-koma-card text-koma-foreground hover:bg-koma-raised',
                   )}
-                </div>
-                <div>
-                  <span className={clsx('font-bold text-xs block', destino === 'COZINHA' ? 'text-emerald-700 dark:text-emerald-300' : 'text-koma-foreground')}>
-                    Imprimir na cozinha
-                  </span>
-                  <span className="text-[9px] text-koma-subtle block leading-tight mt-0.5">
-                    Uma via para o preparo
-                  </span>
-                </div>
-              </button>
-
-              {/* Option: BAR */}
-              <button
-                type="button"
-                onClick={() => setDestino('BAR')}
-                className={clsx(
-                  'relative p-3 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2',
-                  destino === 'BAR'
-                    ? 'border-emerald-500/45 bg-emerald-500/10 ring-1 ring-emerald-500/20'
-                    : 'border-koma-border bg-koma-raised/60 hover:border-emerald-500/25 hover:bg-koma-raised'
-                )}
-              >
-                <div className="flex justify-between items-center">
-                  <div className={clsx('p-1.5 rounded-lg', destino === 'BAR' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-koma-raised text-koma-subtle')}>
-                    <Wine size={15} />
-                  </div>
-                  {destino === 'BAR' && (
-                    <div className="flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-zinc-950">
-                      <Check size={10} strokeWidth={3} />
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <span className={clsx('font-bold text-xs block', destino === 'BAR' ? 'text-emerald-700 dark:text-emerald-300' : 'text-koma-foreground')}>
-                    Imprimir no bar
-                  </span>
-                  <span className="text-[9px] text-koma-subtle block leading-tight mt-0.5">
-                    Bebidas em via separada
-                  </span>
-                </div>
-              </button>
-
-              {/* Option: NENHUM */}
-              <button
-                type="button"
-                onClick={() => setDestino('NENHUM')}
-                className={clsx(
-                  'relative p-3 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2',
-                  destino === 'NENHUM'
-                    ? 'border-emerald-500/45 bg-emerald-500/10 ring-1 ring-emerald-500/20'
-                    : 'border-koma-border bg-koma-raised/60 hover:border-emerald-500/25 hover:bg-koma-raised'
-                )}
-              >
-                <div className="flex justify-between items-center">
-                  <div className={clsx('p-1.5 rounded-lg', destino === 'NENHUM' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-koma-raised text-koma-subtle')}>
-                    <Ban size={15} />
-                  </div>
-                  {destino === 'NENHUM' && (
-                    <div className="flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-zinc-950">
-                      <Check size={10} strokeWidth={3} />
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <span className={clsx('font-bold text-xs block', destino === 'NENHUM' ? 'text-emerald-700 dark:text-emerald-300' : 'text-koma-foreground')}>
-                    Não imprimir
-                  </span>
-                  <span className="text-[9px] text-koma-subtle block leading-tight mt-0.5">
-                    Entrega direta, sem via
-                  </span>
-                </div>
-              </button>
+                >
+                  <Icon aria-hidden="true" size={15} className="shrink-0" />
+                  <span className="flex-1">{label}</span>
+                  {destino === value && <Check aria-hidden="true" size={14} className="shrink-0" />}
+                </button>
+              ))}
             </div>
+            <p className="text-xs text-koma-secondary">Vale para todos os produtos dessa categoria.</p>
+          </fieldset>
           </div>
 
           {/* Action Buttons */}
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-koma-border">
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-koma-border px-4 py-2 sm:px-6">
             <button
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
+              style={{ minHeight: 44 }}
               className="px-4 py-2 bg-koma-raised hover:bg-koma-card text-koma-secondary rounded-xl text-xs font-bold transition-all cursor-pointer border border-koma-border"
             >
               Cancelar
@@ -320,7 +280,8 @@ export function CategoriaModal({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="flex items-center gap-2 px-5 py-2 bg-[#10b981] hover:bg-[#059669] text-zinc-950 rounded-xl text-xs font-bold uppercase tracking-wider transition-all cursor-pointer shadow-lg disabled:opacity-50"
+              style={{ minHeight: 44, background: 'var(--koma-action-bg)', color: 'var(--koma-action-text)' }}
+              className="flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-[filter] hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] disabled:opacity-50"
             >
               {isSubmitting ? (
                 <>
