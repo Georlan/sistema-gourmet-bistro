@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import { CardapioAssetUploader } from '../CardapioAssetUploader';
-import './appearanceMobilePreview.css';
 import { buildMenuThemeTokens } from '../../cardapio/theme/komaMenuTheme';
 
 const AppearanceMobilePreview = React.lazy(() => import('./AppearanceMobilePreview'));

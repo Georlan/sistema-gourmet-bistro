@@ -1,3 +1,4 @@
+import '../../cardapio/appearanceMobilePreview.css';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePublicMenuSlug } from './usePublicMenuSlug';
 import { ArrowRight, ChevronDown, Gift, Lock } from 'lucide-react';
