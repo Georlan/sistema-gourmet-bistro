@@ -722,7 +722,7 @@
 .koma-catalog-list-card .koma-catalog-card-caption .koma-catalog-description { position: relative; }
 .koma-catalog-list-card .koma-catalog-card-caption .koma-catalog-description__text {
   top: auto;
-  bottom: calc(100% + .25rem);
+  bottom: 100%;
   inset-inline-start: -2rem;
   width: min(14.25rem, calc(100vw - 5rem));
 }
