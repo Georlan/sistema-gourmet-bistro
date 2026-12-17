@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { CatalogMenuSwitcher } from './CatalogMenuSwitcher';
 import { ProductEditorSectionHeader } from './ProductEditorSectionHeader';
 import { useActionDialog, userMessage } from '../../shared/useActionDialog';
@@ -52,6 +53,7 @@ interface Props {
   cardapioAtivoId?: string | null;
   cardapiosAtivosIds?: string[];
   cardapioAtivoNome?: string | null;
+  catalogHeaderTarget?: HTMLDivElement | null;
 }
 
 interface ProductCustomizationGroup {
@@ -108,6 +110,7 @@ export default function CashierCatalog({
   cardapioAtivoId,
   cardapiosAtivosIds,
   cardapioAtivoNome,
+  catalogHeaderTarget,
 }: Props) {
   // O catálogo é carregado sob demanda. Só o atalho do Cardápio online solicita foco.
   useEffect(() => {
@@ -743,35 +746,36 @@ export default function CashierCatalog({
               { label: 'categorias', value: apiCategorias.length },
             ]}
           />
-          {cardapios && cardapios.length > 0 && (
-            <CatalogMenuSwitcher
-              menus={cardapios}
-              selectedId={selectedCardapioId}
-              activeIds={activeMenuIds}
-              productCounts={menuProductCounts}
-              onSelect={setSelectedCardapioId}
-              onApplyActiveMenus={applyPublishedMenus}
-              publishing={isPublishingMenu}
-              actions={activeSelectedMenu ? [
-                {
-                  kind: 'reuse',
-                  label: 'Adicionar produto existente',
-                  onSelect: () => {
-                    setReuseSearch('');
-                    setReuseProductId(null);
-                    setReuseError('');
-                    setReuseMenuId(activeSelectedMenu.id);
+          {catalogHeaderTarget && cardapios && cardapios.length > 0 && createPortal(
+              <CatalogMenuSwitcher
+                menus={cardapios}
+                selectedId={selectedCardapioId}
+                activeIds={activeMenuIds}
+                productCounts={menuProductCounts}
+                onSelect={setSelectedCardapioId}
+                onApplyActiveMenus={applyPublishedMenus}
+                publishing={isPublishingMenu}
+                actions={activeSelectedMenu ? [
+                  {
+                    kind: 'reuse',
+                    label: 'Adicionar produto existente',
+                    onSelect: () => {
+                      setReuseSearch('');
+                      setReuseProductId(null);
+                      setReuseError('');
+                      setReuseMenuId(activeSelectedMenu.id);
+                    },
                   },
-                },
-                ...(!isSelectedMenuPublished ? [{
-                  kind: 'publish' as const,
-                  label: `Publicar só ${activeSelectedMenu.nome}`,
-                  disabled: isPublishingMenu,
-                  pending: isPublishingMenu,
-                  onSelect: () => handlePublishCardapio(activeSelectedMenu.id, activeSelectedMenu.nome),
-                }] : []),
-              ] : []}
-            />
+                  ...(!isSelectedMenuPublished ? [{
+                    kind: 'publish' as const,
+                    label: `Publicar só ${activeSelectedMenu.nome}`,
+                    disabled: isPublishingMenu,
+                    pending: isPublishingMenu,
+                    onSelect: () => handlePublishCardapio(activeSelectedMenu.id, activeSelectedMenu.nome),
+                  }] : []),
+                ] : []}
+              />,
+              catalogHeaderTarget,
           )}
           <CardapioProdutosTab
             produtos={displayedProdutos}

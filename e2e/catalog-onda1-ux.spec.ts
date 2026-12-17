@@ -1,3 +1,4 @@
+import { selectCatalogMenu } from './fixtures/catalogMenuPicker';
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -100,7 +101,7 @@ test('multi-cardápio, pendência de preço, intenção do editor, Escape e dist
   await expect(page.locator('article', { hasText: 'Tapioca Doce' })).toContainText('Sem preço');
 
   // 3. Busca em outro cardápio permite localizar e reutilizar produto existente sem duplicar SKU.
-  await page.getByRole('group', { name: 'Cardápio em edição' }).getByRole('button', { name: /^Meio-Dia/ }).click();
+  await selectCatalogMenu(page, /^Meio-Dia/);
   await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
   const searchBox = page.getByRole('searchbox', { name: 'Buscar produtos' });
   await searchBox.fill('Café');
@@ -115,7 +116,7 @@ test('multi-cardápio, pendência de preço, intenção do editor, Escape e dist
   await searchBox.press('Escape');
 
   // 4. Localizar item da Noite, abrir editor, validar Escape + retorno de foco.
-  await page.getByRole('group', { name: 'Cardápio em edição' }).getByRole('button', { name: /^Noite/ }).click();
+  await selectCatalogMenu(page, /^Noite/);
   const editTrigger = page.getByRole('button', { name: 'Editar X-Burger Artesanal', exact: true });
   await editTrigger.click();
   const editor = page.getByRole('dialog', { name: 'Editar produto' });

@@ -478,7 +478,7 @@
 }
 .cashier-shell .cashier-topbar__actions { gap: .4rem; }
 /* Utility actions: distinct hit areas, one raised focus for unread conversations. */
-.cashier-shell .cashier-topbar__actions > button {
+.cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > button {
   display: inline-flex; align-items: center; justify-content: center; gap: .45rem;
   min-height: 2.75rem; padding: .5rem .75rem;
   color: var(--koma-text-primary); background: var(--koma-surface-card);
@@ -488,14 +488,14 @@
   transition: color 150ms ease, background-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
 }
 
-.cashier-shell .cashier-topbar__actions > #btn-caixa-conversas-drawer[data-unread="true"] {
+.cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > #btn-caixa-conversas-drawer[data-unread="true"] {
   background: var(--kc-chrome-selected); color: var(--kc-chrome-on-selected);
 }
-.cashier-shell .cashier-topbar__actions > #btn-modo-pdv-fullscreen[aria-pressed="true"] {
+.cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > #btn-modo-pdv-fullscreen[aria-pressed="true"] {
   background: var(--koma-accent-soft); color: var(--koma-accent-text);
 }
 @media (hover: hover) {
-  .cashier-shell .cashier-topbar__actions > button:hover:not(:disabled) {
+  .cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > button:hover:not(:disabled) {
     background: var(--koma-surface-raised); border-color: var(--koma-border-strong);
     box-shadow: inset 0 1px 0 #ffffff35, 0 3px 0 #082d2066; transform: translateY(-1px);
   }
@@ -576,8 +576,8 @@
 .cashier-sidebar__edge { position: fixed; top: 0; bottom: 0; left: 0; width: 14px; z-index: 45; touch-action: pan-y; }
 .cashier-sidebar--mobile { touch-action: pan-y; }
 @media (prefers-reduced-motion: reduce) {
-  .cashier-shell .cashier-topbar__actions > button,.cashier-topbar__control > svg,.cashier-theme-toggle__symbols svg,.cashier-sidebar__rail > span { transition: none; }
-  .cashier-shell .cashier-topbar__actions > button:hover,.cashier-topbar__control:hover > svg { transform: none; }
+  .cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > button,.cashier-topbar__control > svg,.cashier-theme-toggle__symbols svg,.cashier-sidebar__rail > span { transition: none; }
+  .cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > button:hover,.cashier-topbar__control:hover > svg { transform: none; }
 }
 /* Both the occupied width and its fixed content follow the pointer. */
 [data-kc-dragging] > div { width: var(--kc-sidebar-drag-width) !important; transition: none !important; }
@@ -642,8 +642,8 @@
 /* Restaurant identity remains available on short POS screens as well. */
 .cashier-shell .cashier-sidebar__footer .cashier-operator { display: flex !important; }
 @media(max-width:639px) {
-  .cashier-shell .cashier-topbar__actions > #btn-caixa-conversas-drawer > span:not([role=status]) { display: none; }
-  .cashier-shell .cashier-topbar__actions > button { min-width: 44px; width: 44px; padding-inline: .35rem; }
+  .cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > #btn-caixa-conversas-drawer > span:not([role=status]) { display: none; }
+  .cashier-shell :is(.cashier-topbar__actions, .cashier-topbar__toolset) > button { min-width: 44px; width: 44px; padding-inline: .35rem; }
   .cashier-shell .cashier-topbar__actions { gap: .25rem; }
   .cashier-shell .cashier-topbar__identity { flex: 1; }
 }
@@ -882,4 +882,191 @@
     border-color: transparent;
   }
   .cashier-shell .cashier-billing-notice__action:hover { background: var(--koma-action-hover, var(--koma-action-bg)); }
+}
+
+/* Produtos: use the real header without borrowing any width from the category rail. */
+.cashier-topbar__catalog-slot { display: contents; }
+.cashier-topbar__tools,
+.cashier-topbar__toolset { display: contents; }
+
+.cashier-shell .cashier-topbar__tools-trigger { display: none; }
+.cashier-shell .cashier-topbar[data-catalog-header='true'] { position: relative; }
+.cashier-shell .cashier-topbar[data-catalog-header='true'] h2 { flex: 0 0 auto; }
+.cashier-shell .cashier-topbar[data-catalog-header='true'] .cashier-topbar__identity { flex: 1 1 auto; }
+
+.koma-catalog-menu-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  gap: .375rem;
+}
+
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .25rem;
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  padding-inline: .6rem;
+  border-radius: .7rem;
+  border: 1px solid var(--koma-border-default);
+  background: var(--koma-surface-card);
+  color: var(--koma-text-primary);
+  white-space: nowrap;
+}
+
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__edit {
+  flex: 0 1 auto;
+  max-inline-size: 14rem;
+}
+
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__live {
+  flex: 0 0 auto;
+  border-color: var(--koma-success-border);
+  background: var(--koma-success-bg);
+  color: var(--koma-success-text);
+}
+
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__live[data-published='false'] {
+  border-color: var(--koma-warning-border);
+  background: var(--koma-warning-bg);
+  color: var(--koma-warning-text);
+}
+
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__trigger:is(:hover,[aria-expanded='true']) {
+  border-color: var(--koma-border-strong);
+  background: var(--koma-surface-raised);
+}
+
+.koma-catalog-menu-header__picker {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: calc(100% + .375rem);
+  z-index: 90;
+  inline-size: min(19rem, calc(100vw - 1.5rem));
+  max-block-size: min(23rem, calc(100dvh - 5rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: .45rem;
+  border-radius: .75rem;
+  border: 1px solid var(--koma-border-default);
+  background: var(--koma-surface-card);
+  box-shadow: 0 12px 30px #00180b45;
+}
+
+.koma-catalog-menu-header__dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  inline-size: min(28rem, calc(100vw - 1.5rem));
+  max-block-size: calc(100dvh - 1.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: .9rem;
+  border: 1px solid var(--koma-border-strong);
+  background: var(--koma-surface-card);
+  color: var(--koma-text-primary);
+}
+.koma-catalog-menu-header__dialog::backdrop { background: rgb(0 12 6 / .58); }
+.koma-catalog-menu-header__dialog-body { padding: .875rem; }
+.koma-catalog-menu-header__publish-list { max-block-size: min(18rem, 43dvh); overflow-y: auto; overscroll-behavior: contain; }
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__picker button,
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__dialog button { box-shadow: none; }
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__switch {
+  appearance: none;
+  position: relative;
+  flex: 0 0 2.25rem;
+  inline-size: 2.25rem;
+  block-size: 1.25rem;
+  min-block-size: 1.25rem !important;
+  min-inline-size: 2.25rem !important;
+  padding: 0;
+  border: 1px solid var(--koma-border-strong);
+  border-radius: 999px;
+  background: var(--koma-surface-raised);
+}
+.koma-catalog-menu-header__switch::before {
+  content: '';
+  position: absolute;
+  inset-block-start: .14rem;
+  inset-inline-start: .14rem;
+  inline-size: .85rem;
+  block-size: .85rem;
+  border-radius: 50%;
+  background: var(--koma-text-secondary);
+}
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__switch:checked {
+  background: var(--koma-action-bg);
+  border-color: var(--koma-action-bg);
+}
+.koma-catalog-menu-header__switch:checked::before {
+  inset-inline-start: auto;
+  inset-inline-end: .14rem;
+  background: var(--koma-action-text);
+}
+.koma-catalog-menu-header__switch:disabled { opacity: .55; }
+.cashier-shell .cashier-topbar .koma-catalog-menu-header__switch:focus-visible { outline: none; }
+
+@media (min-width: 1024px) {
+  .cashier-shell .cashier-topbar .koma-catalog-menu-header__trigger { min-block-size: 2.25rem; }
+}
+@media (max-width: 1023px) {
+  .cashier-shell .cashier-topbar[data-catalog-header='true'] .cashier-topbar__art { display: none; }
+}
+@media (max-width: 767px) {
+  .cashier-shell .cashier-topbar[data-catalog-header='true'] { position: sticky; }
+  .cashier-shell .cashier-topbar[data-catalog-header='true'] .cashier-topbar__identity { gap: .35rem !important; }
+  .koma-catalog-menu-header { position: static; gap: .25rem; }
+  .cashier-shell .cashier-topbar .koma-catalog-menu-header__trigger { padding-inline: .375rem; }
+  .koma-catalog-menu-header__picker {
+    inset-inline-start: .65rem;
+    max-inline-size: calc(100% - 1.3rem);
+  }
+  .cashier-topbar__tools[data-compact='true'] { display: block; }
+  .cashier-shell .cashier-topbar__tools[data-compact='true'] .cashier-topbar__tools-trigger {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
+    padding: .4rem;
+    border: 1px solid var(--koma-border-default);
+    background: var(--koma-surface-card);
+    color: var(--koma-text-primary);
+  }
+  .cashier-topbar__tools-unread {
+    position: absolute;
+    inset-block-start: .45rem;
+    inset-inline-end: .45rem;
+    inline-size: .4rem;
+    block-size: .4rem;
+    border-radius: 50%;
+    background: var(--koma-action-bg);
+  }
+  .cashier-topbar__tools[data-compact='true'] .cashier-topbar__toolset {
+    display: none;
+    position: absolute;
+    inset-inline-end: .65rem;
+    inset-block-start: calc(100% + .375rem);
+    z-index: 90;
+    padding: .45rem;
+    gap: .35rem;
+    border-radius: .75rem;
+    border: 1px solid var(--koma-border-default);
+    background: var(--koma-surface-card);
+    box-shadow: 0 12px 30px #00180b45;
+  }
+  .cashier-topbar__tools[data-compact='true'][data-open='true'] .cashier-topbar__toolset {
+    display: flex;
+  }
+  [data-koma-setup-mode='true'] .cashier-shell .cashier-topbar[data-catalog-header='true'] h2,
+  .cashier-shell[data-koma-setup-mode='true'] .cashier-topbar[data-catalog-header='true'] h2 { display: block; }
+  [data-koma-setup-mode='true'] .cashier-topbar[data-catalog-header='true'] > div:first-child::after { content: none; }
+}
+@media (forced-colors: active) {
+  .cashier-shell .cashier-topbar .koma-catalog-menu-header__switch:checked { border: 2px solid Highlight; }
+  .koma-catalog-menu-header__switch:checked::before { background: Highlight; }
 }

@@ -79,6 +79,7 @@ import './caixa/checkout/cashierCheckout.css';
 import './caixa/orders/cashierActionControls.css';
 import './caixa/orders/cashierOrderColumns.css';
 import './caixa/navigation/cashierTypography.css';
+import { CashierHeaderTools } from './caixa/navigation/CashierHeaderTools';
 import { CashierTextSizeToggle } from './caixa/navigation/CashierTextSizeToggle';
 import { CashierThemeToggle } from './caixa/navigation/CashierThemeToggle';
 import './shared/komaThemeTransition.css';
@@ -299,6 +300,7 @@ export function CaixaPanel({
 
   const cashierContentRef = useRef<HTMLDivElement>(null);
   const billingToolbarRef = useRef<HTMLDivElement>(null);
+  const [catalogHeaderTarget, setCatalogHeaderTarget] = useState<HTMLDivElement | null>(null);
   const promotionsFocusPending = useRef(false);
 
   const openPromotionsFromOnlineMenu = () => {
@@ -433,6 +435,8 @@ export function CaixaPanel({
     cardapio_ativo_nome,
     cardapios,
   });
+  const hasCatalogHeader = activeTab === 'cardapio' && activeSubTab === 'produtos'
+    && Boolean(catalog.cardapios?.length);
   const { apiProdutos, apiCategorias, dynamicMenu, suggestedProductCode, fetchProdutos, fetchCategorias } =
     catalog;
   const [hasOpenedCheckout, setHasOpenedCheckout] = useState(false);
@@ -871,7 +875,10 @@ export function CaixaPanel({
         />
 
         <main className={"cashier-main min-w-0 min-h-0 flex-1 bg-koma-canvas flex flex-col w-full"}>
-          <header className={"cashier-topbar h-14 border-b border-koma-border bg-koma-panel px-4 sm:px-6 flex items-center justify-between shrink-0"}>
+          <header
+            className="cashier-topbar h-14 border-b border-koma-border bg-koma-panel px-4 sm:px-6 flex items-center justify-between shrink-0"
+            data-catalog-header={hasCatalogHeader}
+          >
             <div className={"cashier-topbar__identity flex items-center gap-2"}>
               <button
                 type="button"
@@ -901,6 +908,7 @@ export function CaixaPanel({
                 {(activeTab === 'assinatura_pix' || (activeTab === 'configuracoes' && activeSubTab === 'planos')) && 'Conta & assinatura'}
                 {(activeTab === 'cardapio_digital' || activeSubTab === 'cardapio_digital') && 'Cardápio online'}
               </h2>
+              {hasCatalogHeader && <div ref={setCatalogHeaderTarget} className="cashier-topbar__catalog-slot" />}
               <img className="cashier-topbar__art" src="/brand/cashier/cashier-counter-v1.svg" alt="" aria-hidden="true" width="80" height="48" />
               <div className="cashier-topbar__status" role="status" aria-live="polite" aria-atomic="true">
                 {toastData && toastData.type !== 'error' && (
@@ -913,48 +921,50 @@ export function CaixaPanel({
 
             <div className={"cashier-topbar__actions flex items-center gap-2 shrink-0"}>
               <div ref={billingToolbarRef} className="contents" />
-              <CashierThemeToggle theme={theme} />
-              <CashierTextSizeToggle size={fontSize} onChange={changeFontSize} />
-              <button
-                type="button"
-                onClick={() => setIsChatDrawerOpen(true)}
-                className={clsx(
-                  'cashier-topbar__control cashier-topbar__control--chat flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border relative',
-                  chatUnreadCount > 0
-                    ? 'bg-emerald-500/15 text-emerald-700 border-emerald-500/40 dark:text-emerald-300 hover:bg-emerald-500/25'
-                    : 'bg-koma-raised text-koma-secondary border-koma-border hover:bg-koma-card hover:text-koma-foreground',
-                )}
-                title="Conversas dos Pedidos"
-                aria-label={`Abrir conversas dos pedidos${chatUnreadCount > 0 ? `, ${chatUnreadCount} mensagens não lidas` : ""}`}
-                id="btn-caixa-conversas-drawer"
-                data-unread={chatUnreadCount > 0}
-              >
-                <MessageSquare size={15} />
-                <span>Conversas</span>
-                {chatUnreadCount > 0 && (
-                  <span role="status" aria-live="polite" className="px-1.5 py-0.2 rounded-full bg-emerald-500 text-black text-[10px] font-black leading-tight">
-                    {chatUnreadCount}
-                  </span>
-                )}
-              </button>
+              <CashierHeaderTools key={String(hasCatalogHeader)} compact={hasCatalogHeader} unread={chatUnreadCount}>
+                <CashierThemeToggle theme={theme} />
+                <CashierTextSizeToggle size={fontSize} onChange={changeFontSize} />
+                <button
+                  type="button"
+                  onClick={() => setIsChatDrawerOpen(true)}
+                  className={clsx(
+                    'cashier-topbar__control cashier-topbar__control--chat flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border relative',
+                    chatUnreadCount > 0
+                      ? 'bg-emerald-500/15 text-emerald-700 border-emerald-500/40 dark:text-emerald-300 hover:bg-emerald-500/25'
+                      : 'bg-koma-raised text-koma-secondary border-koma-border hover:bg-koma-card hover:text-koma-foreground',
+                  )}
+                  title="Conversas dos Pedidos"
+                  aria-label={`Abrir conversas dos pedidos${chatUnreadCount > 0 ? `, ${chatUnreadCount} mensagens não lidas` : ""}`}
+                  id="btn-caixa-conversas-drawer"
+                  data-unread={chatUnreadCount > 0}
+                >
+                  <MessageSquare size={15} />
+                  <span>Conversas</span>
+                  {chatUnreadCount > 0 && (
+                    <span role="status" aria-live="polite" className="px-1.5 py-0.2 rounded-full bg-emerald-500 text-black text-[10px] font-black leading-tight">
+                      {chatUnreadCount}
+                    </span>
+                  )}
+                </button>
 
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                className={clsx(
-                  'cashier-topbar__control flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border',
-                  isFullscreen
-                    ? 'bg-emerald-100 text-emerald-800 border-emerald-400 hover:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40 dark:hover:bg-emerald-500/30'
-                    : 'bg-koma-raised text-koma-secondary border-koma-border hover:bg-koma-card hover:text-koma-foreground',
-                )}
-                title={isFullscreen ? 'Sair do Modo PDV Tela Cheia' : 'Entrar no Modo PDV Tela Cheia'}
-                aria-label={isFullscreen ? 'Sair do modo PDV em tela cheia' : 'Entrar no modo PDV em tela cheia'}
-                aria-pressed={isFullscreen}
-                id="btn-modo-pdv-fullscreen"
-              >
-                {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-                <span className={"hidden sm:inline"}>{isFullscreen ? 'Sair da Tela Cheia' : 'Modo PDV'}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  className={clsx(
+                    'cashier-topbar__control flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border',
+                    isFullscreen
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-400 hover:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/40 dark:hover:bg-emerald-500/30'
+                      : 'bg-koma-raised text-koma-secondary border-koma-border hover:bg-koma-card hover:text-koma-foreground',
+                  )}
+                  title={isFullscreen ? 'Sair do Modo PDV Tela Cheia' : 'Entrar no Modo PDV Tela Cheia'}
+                  aria-label={isFullscreen ? 'Sair do modo PDV em tela cheia' : 'Entrar no modo PDV em tela cheia'}
+                  aria-pressed={isFullscreen}
+                  id="btn-modo-pdv-fullscreen"
+                >
+                  {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+                  <span className={"hidden sm:inline"}>{isFullscreen ? 'Sair da Tela Cheia' : 'Modo PDV'}</span>
+                </button>
+              </CashierHeaderTools>
             </div>
           </header>
 
@@ -1334,6 +1344,7 @@ export function CaixaPanel({
                 cardapioAtivoId: catalog.cardapio_ativo_id,
                 cardapiosAtivosIds: catalog.cardapios_ativos_ids,
                 cardapioAtivoNome: catalog.cardapio_ativo_nome,
+                catalogHeaderTarget: hasCatalogHeader ? catalogHeaderTarget : null,
               }}
             />
 

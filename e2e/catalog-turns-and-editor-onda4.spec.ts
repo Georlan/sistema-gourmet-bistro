@@ -1,3 +1,4 @@
+import { catalogMenuTrigger, openCatalogMenuPicker, selectCatalogMenu } from './fixtures/catalogMenuPicker';
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -60,7 +61,7 @@ for (const theme of ['dark', 'light'] as const) {
 
     const turnSection = page.getByRole('region', { name: 'Turnos e publicação do cardápio' });
     await expect(turnSection).toBeVisible({ timeout: 15_000 });
-    const menuButtons = turnSection.getByRole('group', { name: 'Cardápio em edição' });
+    const menuButtons = await openCatalogMenuPicker(page);
     const morning = menuButtons.getByRole('button', { name: /^Manhã/ });
     const published = menuButtons.getByRole('button', { name: /Meio-Dia.*Publicado/ });
     await expect(published).toHaveAttribute('aria-pressed', 'true');
@@ -69,11 +70,14 @@ for (const theme of ['dark', 'light'] as const) {
 
     // Seleção não publica; a etiqueta No ar permanece no cardápio publicado.
     await morning.click();
+    await expect(catalogMenuTrigger(page)).toHaveAccessibleName(/Manhã/);
+    await openCatalogMenuPicker(page);
     await expect(morning).toHaveAttribute('aria-pressed', 'true');
     await expect(morning).toHaveAccessibleName(/Não publicado/);
     await expect(published).toHaveAttribute('aria-pressed', 'false');
     await expect(turnSection.getByText('No ar', { exact: true })).toHaveCount(1);
 
+    await page.keyboard.press('Escape');
     const list = page.getByRole('region', { name: 'Lista de produtos' });
     await expect(list.locator('article')).toHaveCount(4);
     await page.getByRole('button', { name: /^Filtros/ }).click();
@@ -89,7 +93,7 @@ for (const theme of ['dark', 'light'] as const) {
     await page.keyboard.press('Escape');
 
     // 3. Editor de produto no mobile (1ª dobra) e desktop (comparativo + footer sem sobreposição)
-    await menuButtons.getByRole('button', { name: /^Meio-Dia/ }).click();
+    await selectCatalogMenu(page, /^Meio-Dia/);
     await page.getByRole('button', { name: 'Editar Prato Feito Tradicional', exact: true }).click();
     const editor = page.getByRole('dialog', { name: 'Editar produto' });
     await expect(editor).toBeVisible();

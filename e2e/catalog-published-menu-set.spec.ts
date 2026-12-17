@@ -1,3 +1,4 @@
+import { catalogMenuOptions, catalogMenuTrigger, openCatalogMenuPicker } from './fixtures/catalogMenuPicker';
 import { expect, test, type Page } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -16,7 +17,7 @@ type Fixture = { active: string[]; writes: CheckedSelection[]; singleCalls: numb
 const fixture = (): Fixture => ({ active: ['almoco'], writes: [], singleCalls: 0 });
 
 async function arrange(
-  page: Page, theme: string, reject: false | 409 | 422 = false, state = fixture(),
+  page: Page, theme: string, reject: false | 403 | 409 | 422 = false, state = fixture(), fixtureMenus = menus,
 ) {
   await mockCashierBackend(page);
   await seedCashierSession(page);
@@ -31,8 +32,8 @@ async function arrange(
       slug: 'bistro-qa',
       cardapio_ativo_id: state.active[0],
       cardapios_ativos_ids: state.active,
-      cardapio_ativo_nome: menus.find((menu) => menu.id === state.active[0])?.nome,
-      cardapios: menus,
+      cardapio_ativo_nome: fixtureMenus.find((menu) => menu.id === state.active[0])?.nome,
+      cardapios: fixtureMenus,
       categorias: [{ id: 'cat-pratos', nome: 'Pratos', destino_impressao: 'COZINHA' }],
       produtos: products,
     },
@@ -46,6 +47,7 @@ async function arrange(
     const payload = route.request().postDataJSON() as CheckedSelection;
     expect(Array.isArray(payload.expected_active_ids)).toBe(true);
     state.writes.push(payload);
+    if (reject === 403) return route.fulfill({ status: 403, json: { detail: 'Seu cargo não pode publicar cardápios.' } });
     if (reject === 422) return route.fulfill({ status: 422, json: { detail: [{ msg: 'Input should be a valid list' }] } });
     if (reject === 409) return route.fulfill({ status: 409, json: { detail: 'Mantenha produtos à venda. O cardápio atual não foi alterado.' } });
     if (JSON.stringify(payload.expected_active_ids) !== JSON.stringify(state.active)) {
@@ -64,15 +66,20 @@ async function arrange(
 for (const theme of ['dark', 'light']) {
   test(`seleciona cardápio para edição e publica múltiplos em uma única confirmação (${theme})`, async ({ page }, info) => {
     const { writes, single } = await arrange(page, theme);
-    const picker = page.getByRole('group', { name: 'Cardápio em edição' });
+    const picker = catalogMenuOptions(page);
     const productsList = page.getByRole('region', { name: 'Lista de produtos' });
     const evening = picker.getByRole('button', { name: /^Noite/ });
     const afternoon = picker.getByRole('button', { name: /^Meio-Dia/ });
     const morningButton = picker.getByRole('button', { name: /^Manhã/ });
-    const manage = page.getByRole('button', { name: 'Gerenciar cardápio' });
-    await expect(afternoon).toHaveAttribute('aria-pressed', 'true', { timeout: 15000 });
+    const manage = page.getByRole('button', { name: 'Gerenciar cardápio', includeHidden: true });
+    const trigger = catalogMenuTrigger(page);
+    await expect(trigger).toHaveAccessibleName(/Meio-Dia/, { timeout: 15000 });
+    await openCatalogMenuPicker(page);
+    await expect(afternoon).toBeFocused();
+    await expect(afternoon).toHaveAttribute('aria-pressed', 'true');
     await evening.click();
-    await expect(evening).toHaveAttribute('aria-pressed', 'true');
+    await expect(trigger).toHaveAccessibleName(/Noite/);
+    await expect(trigger).toBeFocused();
     await expect(productsList.getByRole('heading', { name: 'Caldo de galinha' })).toBeVisible();
     const panel = page.getByRole('group', { name: 'Ações do cardápio' });
     const out = process.env.KOMA_PUBLISHED_SET_CAPTURE;
@@ -86,8 +93,8 @@ for (const theme of ['dark', 'light']) {
     await expect(panel).toBeHidden();
     expect(writes).toHaveLength(0);
 
-    // Reativar o botão selecionado abre o gerenciamento sem tocar no catálogo ao vivo.
-    await evening.click();
+    // Escolha de edição e publicação abrem controles distintos sem mudar a lista.
+    await manage.click();
     const morning = panel.getByRole('checkbox', { name: /^Manhã/ });
     const lunch = panel.getByRole('checkbox', { name: /^Meio-Dia/ });
     const night = panel.getByRole('checkbox', { name: /^Noite/ });
@@ -104,11 +111,13 @@ for (const theme of ['dark', 'light']) {
     await night.check();
     if (out) await page.screenshot({ animations: 'disabled', path: `${out}/${info.project.name}-${theme}-rascunho.png` });
     expect(writes).toHaveLength(0);
-    await expect(evening).toHaveAccessibleName(/Não publicado/);
+    await expect(manage).toContainText('1 no ar');
     await apply.click();
     await expect.poll(() => writes).toEqual([{ ids: ['almoco', 'manha', 'noite'], expected_active_ids: ['almoco'] }]);
     await expect(panel).toBeHidden();
-    await expect(evening).toBeFocused();
+    await expect(manage).toBeFocused();
+    await expect(manage).toContainText('3 no ar');
+    await openCatalogMenuPicker(page);
     await expect(evening).toHaveAccessibleName(/Publicado/);
     await expect(morningButton).toHaveAccessibleName(/Publicado/);
     await expect(afternoon).toHaveAccessibleName(/Publicado/);
@@ -129,6 +138,8 @@ for (const theme of ['dark', 'light']) {
       { ids: ['noite'], expected_active_ids: ['almoco', 'manha', 'noite'] },
     ]);
     await expect(lunch).toBeHidden();
+    await expect(manage).toContainText('1 no ar');
+    await openCatalogMenuPicker(page);
     await expect(evening).toHaveAttribute('aria-pressed', 'true');
     await expect(afternoon).toHaveAccessibleName(/Não publicado/);
     expect(single()).toBe(0);
@@ -137,7 +148,7 @@ for (const theme of ['dark', 'light']) {
 
 test('descarta rascunho com Escape e mantém publicado se o servidor rejeitar', async ({ page }) => {
   const { writes, single } = await arrange(page, 'dark', 409);
-  const manage = page.getByRole('button', { name: 'Gerenciar cardápio' });
+  const manage = page.getByRole('button', { name: 'Gerenciar cardápio', includeHidden: true });
   const panel = page.getByRole('group', { name: 'Ações do cardápio' });
   const night = panel.getByRole('checkbox', { name: /^Noite/ });
   const apply = panel.getByRole('button', { name: 'Aplicar publicação' });
@@ -153,7 +164,9 @@ test('descarta rascunho com Escape e mantém publicado se o servidor rejeitar', 
   await apply.click();
   await expect(panel.getByRole('alert')).toContainText('O cardápio atual não foi alterado.');
   await expect(night).toBeChecked();
-  const picker = page.getByRole('group', { name: 'Cardápio em edição' });
+  await expect(manage).toContainText('1 no ar');
+  await page.keyboard.press('Escape');
+  const picker = await openCatalogMenuPicker(page);
   await expect(picker.getByRole('button', { name: /^Noite/ })).toHaveAccessibleName(/Não publicado/);
   await expect(picker.getByRole('button', { name: /^Meio-Dia/ })).toHaveAccessibleName(/Publicado/);
   expect(writes).toEqual([{ ids: ['almoco', 'noite'], expected_active_ids: ['almoco'] }]);
@@ -162,7 +175,7 @@ test('descarta rascunho com Escape e mantém publicado se o servidor rejeitar', 
 
 test('não grava sobre a publicação de outra sessão já recebida pelo catálogo', async ({ page }) => {
   const { writes, remotePublish } = await arrange(page, 'dark');
-  const manager = page.getByRole('button', { name: 'Gerenciar cardápio' });
+  const manager = page.getByRole('button', { name: 'Gerenciar cardápio', includeHidden: true });
   const panel = page.getByRole('group', { name: 'Ações do cardápio' });
   await manager.click();
   await panel.getByRole('checkbox', { name: /^Noite/ }).check();
@@ -190,8 +203,8 @@ test('servidor rejeita rascunho atrasado de outro painel sem sobrescrever o ante
     await arrange(second, 'dark', false, state);
     const controls = (p: Page) => p.getByRole('group', { name: 'Ações do cardápio' });
     const apply = (p: Page) => controls(p).getByRole('button', { name: 'Aplicar publicação' });
-    await page.getByRole('button', { name: 'Gerenciar cardápio' }).click();
-    await second.getByRole('button', { name: 'Gerenciar cardápio' }).click();
+    await page.getByRole('button', { name: 'Gerenciar cardápio', includeHidden: true }).click();
+    await second.getByRole('button', { name: 'Gerenciar cardápio', includeHidden: true }).click();
     await controls(page).getByRole('checkbox', { name: /^Manhã/ }).check();
     await controls(second).getByRole('checkbox', { name: /^Noite/ }).check();
 
@@ -217,10 +230,97 @@ test('servidor rejeita rascunho atrasado de outro painel sem sobrescrever o ante
 test('API legada rejeita a publicação protegida sem nova tentativa desprotegida', async ({ page }) => {
   const { writes, single } = await arrange(page, 'dark', 422);
   const panel = page.getByRole('group', { name: 'Ações do cardápio' });
-  await page.getByRole('button', { name: 'Gerenciar cardápio' }).click();
+  await page.getByRole('button', { name: 'Gerenciar cardápio', includeHidden: true }).click();
   await panel.getByRole('checkbox', { name: /^Noite/ }).check();
   await panel.getByRole('button', { name: 'Aplicar publicação' }).click();
   await expect(panel.getByRole('alert')).toContainText('Recarregue a tela');
   expect(writes).toEqual([{ ids: ['almoco', 'noite'], expected_active_ids: ['almoco'] }]);
   expect(single()).toBe(0);
+});
+
+test('mantém seleção ao servidor negar publicar por cargo, sem contornar a permissão', async ({ page }) => {
+  const { writes, single } = await arrange(page, 'dark', 403);
+  const manage = page.getByRole('button', { name: /^Gerenciar cardápio/, includeHidden: true });
+  await openCatalogMenuPicker(page);
+  await catalogMenuOptions(page).getByRole('button', { name: /^Noite/ }).click();
+  await expect(catalogMenuTrigger(page)).toHaveAccessibleName(/Noite/);
+  expect(writes).toHaveLength(0);
+  await manage.click();
+  const panel = page.getByRole('group', { name: 'Ações do cardápio' });
+  await panel.getByRole('checkbox', { name: /^Noite/ }).check();
+  await panel.getByRole('button', { name: 'Aplicar publicação' }).click();
+  await expect(panel.getByRole('alert')).toHaveText('Seu cargo não pode publicar cardápios.');
+  await expect(manage).toContainText('1 no ar');
+  await expect(page.getByRole('button', { name: /^Cardápio em edição: Noite/, includeHidden: true })).toBeAttached();
+  expect(writes).toEqual([{ ids: ['almoco', 'noite'], expected_active_ids: ['almoco'] }]);
+  expect(single()).toBe(0);
+});
+
+test('cabeçalho comporta nomes longos, muitos cardápios, utilitários e abas irmãs', async ({ page }) => {
+  const longName = 'Meio-Dia · Almoço executivo da cozinha da casa para retirada e salão';
+  const finalName = 'NoiteEspecialDaCasaParaEventosNoturnosComReservaAntecipada';
+  const additional = Array.from({ length: 15 }, (_, index) => ({
+    id: `extra-${index}`,
+    nome: index === 14 ? finalName : `Menu sazonal ${index + 1}`,
+    identificador: `extra-${index}`,
+    ordem_exibicao: 4 + index,
+  }));
+  const fixtureMenus = [...menus.map((item) => item.id === 'almoco' ? { ...item, nome: longName } : item), ...additional];
+  const { writes } = await arrange(page, 'light', false, fixture(), fixtureMenus);
+  const header = page.locator('.cashier-topbar');
+  const switcher = header.getByRole('region', { name: 'Turnos e publicação do cardápio' });
+  const selector = catalogMenuTrigger(page);
+  const tools = header.getByRole('button', { name: /^Ferramentas do cabeçalho/ });
+  const theme = header.getByRole('button', { name: /Usar tema/ });
+  const textSize = header.getByRole('button', { name: 'Texto grande' });
+  const chat = header.getByRole('button', { name: /^Abrir conversas dos pedidos/ });
+  const fullscreen = header.getByRole('button', { name: /modo PDV em tela cheia/ });
+  await expect(selector).toHaveAccessibleName(`Cardápio em edição: ${longName}`);
+  await expect(switcher.getByRole('button', { name: /Gerenciar cardápio/ })).toBeInViewport({ ratio: 1 });
+  await expect(selector).toBeInViewport({ ratio: 1 });
+  await expect(selector).toHaveAttribute('title', `Editar ${longName}`);
+  const narrow = (page.viewportSize()?.width || 0) < 768;
+  if (narrow) {
+    await expect(tools).toBeInViewport({ ratio: 1 });
+    await expect(theme).toBeHidden();
+    await tools.press('Enter');
+  }
+  await expect(theme).toBeVisible();
+  await expect(textSize).toBeVisible();
+  await expect(chat).toBeVisible();
+  await expect(fullscreen).toBeVisible();
+  if (narrow) {
+    await theme.focus();
+    await page.keyboard.press('Escape');
+    await expect(tools).toBeFocused();
+    await expect(theme).toBeHidden();
+  }
+  const options = await openCatalogMenuPicker(page);
+  await expect(options.getByRole('button')).toHaveCount(18);
+  await expect(options.getByRole('button', { name: new RegExp('^' + longName) })).toBeFocused();
+  await options.getByRole('button', { name: new RegExp('^' + finalName) }).click();
+  await expect(selector).toHaveAccessibleName(`Cardápio em edição: ${finalName}`);
+  await openCatalogMenuPicker(page);
+  await expect(options.getByRole('button', { name: new RegExp('^' + finalName) })).toBeFocused();
+  await expect(options.getByRole('button', { name: new RegExp('^' + finalName) })).toBeInViewport();
+  await page.keyboard.press('Escape');
+  expect(writes).toHaveLength(0);
+
+  await switcher.getByRole('button', { name: /Gerenciar cardápio/ }).click();
+  const modal = page.getByRole('dialog', { name: 'Cardápios no ar' });
+  await expect(modal.getByRole('button', {name: 'Aplicar publicação'})).toBeInViewport({ ratio: 1 });
+  await expect(modal.getByRole('checkbox')).toHaveCount(18);
+  await modal.getByRole('checkbox', { name: new RegExp('^' + finalName) }).check();
+  await modal.getByRole('button', { name: 'Cancelar' }).click();
+  await expect(modal).toBeHidden();
+  expect(writes).toHaveLength(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  await page.locator('.cashier-subnav').getByRole('button', { name: 'Complementos' }).click();
+  await expect(switcher).toHaveCount(0);
+  await expect(tools).toBeHidden();
+  await expect(theme).toBeVisible();
+  await expect(textSize).toBeVisible();
+  await expect(chat).toBeVisible();
+  await expect(fullscreen).toBeVisible();
 });

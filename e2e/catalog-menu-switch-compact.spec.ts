@@ -1,3 +1,4 @@
+import { catalogMenuOptions, catalogMenuTrigger, openCatalogMenuPicker } from './fixtures/catalogMenuPicker';
 import { expect, test } from '@playwright/test';
 import { cashierConfig, mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -62,13 +63,14 @@ for (const theme of ['dark', 'light'] as const) {
       document.documentElement.setAttribute('data-koma-theme', selectedTheme);
     }, theme);
 
-    const picker = page.getByRole('group', { name: 'Cardápio em edição' });
+    const picker = catalogMenuOptions(page);
     const list = page.getByRole('region', { name: 'Lista de produtos' });
     const published = picker.getByRole('button', { name: /^Meio-Dia.*Publicado/ });
     const morning = picker.getByRole('button', { name: /^Manhã/ });
     const filters = page.getByRole('button', { name: /^Filtros/ });
     const manage = page.getByRole('button', { name: 'Gerenciar cardápio' });
-    await expect(published).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+    await expect(catalogMenuTrigger(page)).toHaveAccessibleName(/Meio-Dia/, { timeout: 15_000 });
+    await expect(manage).toContainText('1 no ar');
     if (process.env.KOMA_MENU_CAPTURE) {
       const cardRegion = page.getByRole('region', { name: 'Turnos e publicação do cardápio' });
       const first = await list.locator('article').first().boundingBox();
@@ -88,18 +90,38 @@ for (const theme of ['dark', 'light'] as const) {
     await expect(page.getByText('Publicado agora:', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Visualizando:', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^2 sem preço/ })).toBeHidden();
+    const restingY = (await list.boundingBox())?.y;
+    const categories = page.getByRole('group', { name: 'Categorias do cardápio' });
+    const selector = page.getByRole('region', { name: 'Turnos e publicação do cardápio' });
+    const header = page.locator('.cashier-topbar');
+    await expect(header.getByRole('region', { name: 'Turnos e publicação do cardápio' })).toBeVisible();
+    expect(await categories.evaluate((element) => element.closest('.cashier-topbar') !== null)).toBe(false);
+    const headerBox = (await header.boundingBox())!;
+    const selectorBox = (await selector.boundingBox())!;
+    expect(selectorBox.y).toBeGreaterThanOrEqual(headerBox.y);
+    expect(selectorBox.y + selectorBox.height).toBeLessThanOrEqual(headerBox.y + headerBox.height + 1);
+    await catalogMenuTrigger(page).press('Enter');
+    await expect(published).toBeFocused();
+    expect((await list.boundingBox())?.y).toBe(restingY);
+    if (process.env.KOMA_MENU_CAPTURE) {
+      await page.screenshot({ path: `${process.env.KOMA_MENU_CAPTURE}/seletor-${info.project.name}-${theme}.png`, animations: 'disabled' });
+    }
     await morning.click();
+    await expect(catalogMenuTrigger(page)).toHaveAccessibleName(/Manhã/);
+    await openCatalogMenuPicker(page);
     await expect(morning).toHaveAttribute('aria-pressed', 'true');
     await expect(published).toHaveAttribute('aria-pressed', 'false');
     await expect(list.locator('article')).toHaveCount(4);
     await expect(morning).toHaveAccessibleName(/Não publicado/);
+    await page.keyboard.press('Escape');
     const before = await list.boundingBox();
     await manage.press('Enter');
     const actions = page.getByRole('group', { name: 'Ações do cardápio' });
+    await expect(page.getByRole('dialog', { name: 'Cardápios no ar' })).toBeVisible();
     await expect(actions.getByRole('checkbox', { name: /^Manhã/ })).toBeFocused();
     await expect(actions.getByRole('button', { name: 'Publicar só Manhã', exact: true })).toBeVisible();
-    if (process.env.KOMA_MENU_CAPTURE && info.project.name === 'mobile-390' && theme === 'dark') {
-      await page.screenshot({ path: `${process.env.KOMA_MENU_CAPTURE}/gerenciar-mobile-390-dark.png`, animations: 'disabled' });
+    if (process.env.KOMA_MENU_CAPTURE) {
+      await page.screenshot({ path: `${process.env.KOMA_MENU_CAPTURE}/gerenciar-${info.project.name}-${theme}.png`, animations: 'disabled' });
     }
     expect((await list.boundingBox())?.y).toBeCloseTo(before?.y ?? -1, 0);
     await page.keyboard.press('Escape');
