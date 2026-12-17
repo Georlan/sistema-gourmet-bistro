@@ -145,12 +145,13 @@ export default function CashierCatalog({
     ['fotos', 'Fotos'],
   ] as const;
   const editorSectionId = useId();
+  const productEditorScrollRef = useRef<HTMLDivElement | null>(null);
   const [productEditorTab, setProductEditorTab] = useState<(typeof productEditorSections)[number][0]>('produto');
   const sectionProps = (section: typeof productEditorTab) => ({
-    hidden: isMarmitaria ? section === 'variacoes' : productEditorTab !== section,
+    hidden: productEditorTab !== section,
     id: `${editorSectionId}-panel-${section}`,
-    role: isMarmitaria ? undefined : 'tabpanel',
-    'aria-labelledby': isMarmitaria ? undefined : `${editorSectionId}-tab-${section}`,
+    role: 'tabpanel',
+    'aria-labelledby': `${editorSectionId}-tab-${section}`,
   });
   const [editorIssue, setEditorIssue] = useState<{ section: typeof productEditorTab; field: string; message: string } | null>(null);
   const productModalRef = useRef<HTMLDivElement | null>(null);
@@ -182,6 +183,9 @@ export default function CashierCatalog({
     }
   }, [showProductModal]);
   useEffect(() => {
+    if (productEditorScrollRef.current) productEditorScrollRef.current.scrollTop = 0;
+  }, [productEditorTab]);
+  useEffect(() => {
     if (!editorIssue) return;
     document.getElementById(editorIssue.field)?.focus();
   }, [editorIssue]);
@@ -195,10 +199,10 @@ export default function CashierCatalog({
   });
   const renderSectionIntro = (section: typeof productEditorTab) => (
     <>
-      {!isMarmitaria && <ProductEditorSectionHeader section={section} hintOverride={hasVariants
+      <ProductEditorSectionHeader section={section} hintOverride={hasVariants && !isMarmitaria
         ? section === 'produto' ? 'Cada opção tem seu preço em Variações.'
           : section === 'venda' ? 'A disponibilidade de cada opção fica em Variações.' : undefined
-        : undefined} />}
+        : undefined} />
       {editorIssue?.section === section && (
         <p id={`${editorSectionId}-issue`} role="alert" className="koma-product-editor-error rounded-xl px-3 py-2 text-sm">
           {editorIssue.message}
@@ -336,6 +340,10 @@ export default function CashierCatalog({
   }, [activeTab, activeSubTab, apiBaseUrl, authorization, cacheScopeKey, isMarmitaria]);
 
   const canUseGroups = !(isMarmitaria && editingProduct?.marmitaria_tamanho);
+  // O perfil não muda a organização do editor. Cada recurso conserva seu contrato.
+  const visibleProductEditorSections = productEditorSections.filter(([section]) =>
+    (section !== 'variacoes' || !isMarmitaria) && (section !== 'adicionais' || canUseGroups),
+  );
   const pendingLinks = useRef<{scope:string; productId:string} | null>(null);
   const [linkError,setLinkError] = useState('');
   const groupFilterRef = useRef<HTMLInputElement>(null);
@@ -1208,7 +1216,7 @@ export default function CashierCatalog({
               </button>
             </div>
 
-            {!isMarmitaria && (() => {
+            {(() => {
               const selectedCategoryObj = apiCategorias.find((cat) => cat.id === prodFormCategoriaId);
               const routeCode = (selectedCategoryObj?.destino_impressao || 'COZINHA').toUpperCase();
               const routeLabel = routeCode === 'BAR' ? 'Bar' : routeCode === 'NENHUM' ? 'Sem preparo' : 'Cozinha';
@@ -1268,10 +1276,9 @@ export default function CashierCatalog({
               );
             })()}
 
-            {!isMarmitaria && (
-              <div role="tablist" aria-label="Seções do produto"
-                className="shrink-0 flex gap-1 overflow-x-auto [scrollbar-width:thin] border-b border-koma-border bg-koma-card px-4 py-1.5 sm:px-6 sm:py-2">
-                {productEditorSections.map(([tab, label], index) => (
+            <div role="tablist" aria-label="Seções do produto"
+              className="shrink-0 flex gap-1 overflow-x-auto [scrollbar-width:thin] border-b border-koma-border bg-koma-card px-4 py-1.5 sm:px-6 sm:py-2">
+                {visibleProductEditorSections.map(([tab, label], index) => (
                   <button key={tab} type="button" role="tab"
                     id={`${editorSectionId}-tab-${tab}`}
                     aria-controls={`${editorSectionId}-panel-${tab}`}
@@ -1279,33 +1286,31 @@ export default function CashierCatalog({
                     tabIndex={productEditorTab === tab ? 0 : -1}
                     onClick={() => setProductEditorTab(tab)}
                     onKeyDown={event => {
-                      const count = productEditorSections.length;
+                      const count = visibleProductEditorSections.length;
                       const next = event.key === 'ArrowRight' ? (index + 1) % count
                         : event.key === 'ArrowLeft' ? (index + count - 1) % count
                         : event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : null;
                       if (next === null) return;
                       event.preventDefault();
-                      setProductEditorTab(productEditorSections[next][0]);
+                      setProductEditorTab(visibleProductEditorSections[next][0]);
                       const button = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next];
                       button?.focus();
                     }}
                     className={`min-h-11 flex-1 shrink-0 rounded-lg border px-2 text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] ${productEditorTab === tab
                       ? 'border-transparent'
                       : 'border-transparent text-koma-secondary hover:bg-koma-raised'}`}
-                    style={
-                      productEditorTab === tab
-                        ? {
-                            background: 'var(--kc-chrome-selected, var(--koma-action-bg))',
-                            color: 'var(--kc-chrome-on-selected, var(--koma-action-text))',
-                          }
-                        : undefined
-                    }
+                    style={{
+                      minHeight: 'max(44px, 2.75rem)',
+                      ...(productEditorTab === tab ? {
+                        background: 'var(--kc-chrome-selected, var(--koma-action-bg))',
+                        color: 'var(--kc-chrome-on-selected, var(--koma-action-text))',
+                      } : {}),
+                    }}
                   >
                     {label}
                   </button>
                 ))}
-              </div>
-            )}
+            </div>
 
             <form noValidate
               onChange={() => { if (editorIssue) setEditorIssue(null); }}
@@ -1501,7 +1506,7 @@ export default function CashierCatalog({
                       const errorPayload = linkResponse ? await linkResponse.json().catch(() => ({})) : {};
                       pendingLinks.current = {scope:cacheScopeKey,productId:savedProductId};
                       setLinkError(typeof errorPayload.detail==='string' ? errorPayload.detail : 'Produto salvo. Tente salvar os vínculos novamente.');
-                      if (!isMarmitaria) setProductEditorTab('adicionais');
+                      setProductEditorTab('adicionais');
                       setEditingProduct(savedProduct);
                       setProdFormId(savedProductId);
                       await fetchProdutos();
@@ -1579,8 +1584,8 @@ export default function CashierCatalog({
               }}
               className="flex min-h-0 flex-1 flex-col text-xs"
             >
-              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 sm:px-6 sm:py-4">
-              <div className={!isMarmitaria ? 'grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(18rem,1fr)] lg:items-start lg:gap-5' : 'space-y-4'}>
+              <div ref={productEditorScrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 sm:px-6 sm:py-4">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.45fr)_minmax(18rem,1fr)] lg:items-start lg:gap-5">
               <div className="min-w-0 space-y-4">
               <div {...sectionProps('produto')} className="space-y-3 sm:space-y-4">
               {renderSectionIntro('produto')}
@@ -1604,7 +1609,6 @@ export default function CashierCatalog({
                 </div>
               )}
 
-              {isMarmitaria && <p className="text-sm text-koma-muted">{editingProduct && isMarmita(editingProduct) ? 'Edite preço, foto e descrição aqui. A quantidade de proteínas, guarnições e saladas é configurada nesta quentinha, em Produtos.' : 'Cadastre aqui sobremesas e bebidas. Todos aparecem na mesma lista de produtos.'}</p>}
               {isMarmitaria && editingProduct && isMarmita(editingProduct) && (
                 <div className="space-y-2">
                   <button
@@ -1652,7 +1656,7 @@ export default function CashierCatalog({
                   id="product-name"
                   {...issueProps('product-name')}
                   readOnly={isMarmitaria && Boolean(editingProduct) && isMarmita(editingProduct)}
-                  required={isMarmitaria || productEditorTab === 'produto'}
+                  required={productEditorTab === 'produto'}
                   placeholder={isMarmitaria ? 'Ex: Pudim ou refrigerante' : 'Ex: Cheeseburger Duplo'}
                   value={prodFormNome}
                   onChange={(e) => setProdFormNome(e.target.value)}
@@ -1671,7 +1675,7 @@ export default function CashierCatalog({
                   <MoneyInput
                     id="product-price"
                   {...issueProps('product-price')}
-                    required={isMarmitaria || productEditorTab === 'produto'}
+                    required={productEditorTab === 'produto'}
                     placeholder="25.90"
                     value={prodFormPreco}
                     onValueChange={setProdFormPreco}
@@ -1690,7 +1694,7 @@ export default function CashierCatalog({
                       id="product-category"
                   {...issueProps('product-category')}
                       disabled={Boolean(editingFamilyId) || (isMarmitaria && Boolean(editingProduct) && isMarmita(editingProduct))}
-                      required={isMarmitaria || productEditorTab === 'produto'}
+                      required={productEditorTab === 'produto'}
                       value={prodFormCategoriaId}
                       onChange={(e) => setProdFormCategoriaId(e.target.value)}
                       className="min-h-11 flex-1 px-3 py-2 bg-koma-input border border-koma-border rounded-xl text-sm text-koma-foreground focus:outline-none focus:border-koma-border-strong"
@@ -1746,9 +1750,8 @@ export default function CashierCatalog({
 
 
               </div>
-              <div {...sectionProps('variacoes')} className="space-y-3 sm:space-y-4">
+              {!isMarmitaria && <div {...sectionProps('variacoes')} className="space-y-3 sm:space-y-4">
               {renderSectionIntro('variacoes')}
-              {!isMarmitaria && (
                 <section aria-label="Sabores e tamanhos do produto" className="space-y-3 rounded-xl border border-koma-border bg-koma-panel p-3">
                   <label className="flex min-h-11 items-center justify-between gap-3 text-xs font-bold text-koma-foreground">
                     <span>Este produto tem sabores ou tamanhos?</span>
@@ -1878,8 +1881,6 @@ export default function CashierCatalog({
                     </>
                   )}
                 </section>
-              )}
-              {!isMarmitaria && (
                 <details className="rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs">
                   <summary className="flex min-h-10 cursor-pointer items-center justify-between font-bold text-koma-secondary">
                     <span>Quando usar variação, escolha inclusa ou adicional?</span>
@@ -1899,12 +1900,10 @@ export default function CashierCatalog({
                     </div>
                   </div>
                 </details>
-              )}
-
-              </div>
+              </div>}
               <div {...sectionProps('venda')} className="space-y-3 sm:space-y-4">
               {renderSectionIntro('venda')}
-              <div className={!isMarmitaria ? 'grid grid-cols-1 gap-3 md:grid-cols-2 md:items-start' : 'space-y-3'}>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:items-start">
               <div className="min-w-0 space-y-3">
               {!hasVariants && <div className="flex items-center justify-between gap-3 rounded-xl border border-koma-border bg-koma-panel p-3">
                 <span>
@@ -2324,9 +2323,8 @@ export default function CashierCatalog({
               </section>
 
               </div>
-              <div {...sectionProps('adicionais')} className="space-y-3 sm:space-y-4">
+              {canUseGroups && <div {...sectionProps('adicionais')} className="space-y-3 sm:space-y-4">
               {renderSectionIntro('adicionais')}
-              {canUseGroups && (
                 <section aria-label="Personalizações deste produto" className="space-y-3 rounded-xl border border-koma-border bg-koma-panel p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <button type="button" disabled={!customizationsLoaded || !customizationGroups.length}
@@ -2444,12 +2442,10 @@ export default function CashierCatalog({
                     <p className="text-xs text-koma-muted">Para editar grupos ou limites, use Cardápio → Complementos.</p>
                   )}
                 </section>
-              )}
-
-              </div>
+              </div>}
               </div>
 
-              {!isMarmitaria && (() => {
+              {(() => {
                 const selectedCategoryObj = apiCategorias.find((cat) => cat.id === prodFormCategoriaId);
                 const selectedMenuIds = [prodFormCardapioId, ...prodFormExtraMenuIds].filter(Boolean);
                 const basePrice = Number(prodFormPreco || 0);
@@ -2613,8 +2609,8 @@ export default function CashierCatalog({
                       </div>
                     )}
 
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      <button
+                    {(!isMarmitaria || canUseGroups) && <div className="grid auto-cols-fr grid-flow-col gap-2 text-xs">
+                      {!isMarmitaria && <button
                         type="button"
                         onClick={() => setProductEditorTab('variacoes')}
                         className="rounded-xl border border-koma-border bg-koma-card p-2 text-left transition-colors hover:bg-koma-raised"
@@ -2623,8 +2619,8 @@ export default function CashierCatalog({
                         <strong className="mt-0.5 block font-bold text-koma-foreground tabular-nums">
                           {hasVariants ? `${variantRows.length} opções` : 'Item único'}
                         </strong>
-                      </button>
-                      <button
+                      </button>}
+                      {canUseGroups && <button
                         type="button"
                         onClick={() => setProductEditorTab('adicionais')}
                         className="rounded-xl border border-koma-border bg-koma-card p-2 text-left transition-colors hover:bg-koma-raised"
@@ -2633,8 +2629,8 @@ export default function CashierCatalog({
                         <strong className="mt-0.5 block font-bold text-koma-foreground tabular-nums">
                           {linkedGroupCount} {linkedGroupCount === 1 ? 'grupo' : 'grupos'}
                         </strong>
-                      </button>
-                    </div>
+                      </button>}
+                    </div>}
                   </aside>
                 );
               })()}
