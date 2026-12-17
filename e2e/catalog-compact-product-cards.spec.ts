@@ -1,0 +1,249 @@
+import { writeFileSync } from 'node:fs';
+import { expect, test, type Page, type Route } from '@playwright/test';
+import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
+
+const description = 'Pão brioche tostado, hambúrguer de 160 g, queijo prato e molho da casa.';
+const products = [
+  { id: 'burger-a', nome: 'Hambúrguer da Casa', preco: 26.9, categoria_id: 'cat-lanches', cardapio_id: 'noite', ativo: true, descricao: description, imagem: '/qa-catalog-card.svg' },
+  { id: 'burger-b', nome: 'Hambúrguer Especial de Alho Assado', preco: 39.9, categoria_id: 'cat-lanches', cardapio_id: 'noite', ativo: false, descricao: 'Creme de alho assado na casa.', preco_promocional: 34.9 },
+  { id: 'burger-c', nome: 'Hambúrguer Simples', preco: 0, categoria_id: 'cat-lanches', cardapio_id: 'noite', ativo: false, descricao: '' },
+  { id: 'burger-d', nome: 'Hambúrguer de Frango', preco: 19.9, categoria_id: 'cat-lanches', cardapio_id: 'noite', ativo: true, descricao: 'Filé de frango.' },
+  { id: 'burger-e', nome: 'Hambúrguer Vegetal', preco: 29.9, categoria_id: 'cat-lanches', cardapio_id: 'noite', ativo: true, descricao: 'Grão-de-bico.' },
+];
+
+async function prepare(page: Page, selectedTheme = 'dark', viewMode = 'cards') {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.addInitScript(({ theme, mode }) => {
+    sessionStorage.setItem('koma_active_tab', 'cardapio');
+    sessionStorage.setItem('koma_active_subtab', 'produtos');
+    localStorage.setItem('koma_theme', theme);
+    localStorage.setItem('koma_catalog_view_mode', mode);
+  }, { theme: selectedTheme, mode: viewMode });
+  const fixture = products.map((p) => ({ ...p }));
+  const mutations: Array<{ method: string; url: string; patch: Record<string, unknown> | null }> = [];
+  let response: ((route: Route) => Promise<void>) | undefined;
+  await page.route('**/qa-catalog-card.svg', (route) => route.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56"><rect width="56" height="56" rx="8" fill="#503326"/><path fill="#e5a052" d="M7 24c0-16 42-16 42 0zM7 37h42c0 8-42 8-42 0z"/><path fill="#f5c055" d="M7 27h42v3l-9 4-9-4H7z"/><path fill="#99ab55" d="M7 33h42v2H7z"/></svg>',
+  }));
+  await page.route('**/produtos/catalogo', (route) => route.fulfill({ json: {
+    categorias: [{ id: 'cat-lanches', nome: 'Lanches', destino_impressao: 'COZINHA' }],
+    cardapio_ativo_id: 'noite', cardapios_ativos_ids: ['noite'], cardapio_ativo_nome: 'Noite',
+    cardapios: [{ id: 'noite', nome: 'Noite', identificador: 'noite', ordem_exibicao: 1 }],
+    produtos: fixture,
+  } }));
+  await page.route(/\/produtos\/burger-[abcde]$/, async (route) => {
+    const req = route.request();
+    const patch = req.method() === 'PUT' ? req.postDataJSON() as Record<string, unknown> : null;
+    mutations.push({ method: req.method(), url: req.url(), patch });
+    const handler = response;
+    if (handler) {
+      response = undefined;
+      return handler(route);
+    }
+    const product = fixture.find((p) => req.url().endsWith('/' + p.id));
+    Object.assign(product!, patch);
+    await route.fulfill({ json: product });
+  });
+  await page.goto('/?view=caixa');
+  const list = page.getByRole('region', { name: 'Lista de produtos' });
+  await expect(list.locator('article')).toHaveCount(5);
+  const card = (name: string) => list.locator('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  return { list, card, mutations, nextResponse: (fn: (route: Route) => Promise<void>) => { response = fn; } };
+}
+
+test('a área do cartão abre uma vez; o foco volta ao botão nativo', async ({ page }, info) => {
+  const { card } = await prepare(page);
+  const product = card('Hambúrguer da Casa');
+  const category = product.getByText('Lanches', { exact: true });
+  await category.scrollIntoViewIfNeeded();
+  const point = (await category.boundingBox())!;
+  const x = point.x + point.width / 2;
+  const y = point.y + point.height / 2;
+  if (info.project.use.hasTouch) await page.touchscreen.tap(x, y);
+  else await page.mouse.click(x, y);
+  const editor = page.getByRole('dialog', { name: 'Editar produto' });
+  const editButton = product.getByRole('button', { name: 'Editar Hambúrguer da Casa' });
+  await expect(editor).toHaveCount(1);
+  await expect(editor.locator('#product-name')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(editor).toHaveCount(0);
+  await expect(editButton).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(editor).toHaveCount(1);
+});
+
+test('descrição fica recolhida, abre por hover ou toque e por teclado; não abre editor', async ({ page }, info) => {
+  const { card } = await prepare(page);
+  const product = card('Hambúrguer da Casa');
+  const details = product.getByRole('button', { name: 'Descrição de Hambúrguer da Casa' });
+  const body = product.getByText(description, { exact: true });
+  await expect(body).toBeHidden();
+  await expect(card('Hambúrguer Simples').getByRole('button', { name: /Descrição/ })).toHaveCount(0);
+  if (info.project.use.hasTouch) {
+    await details.tap();
+    await expect(details).toHaveAttribute('aria-expanded', 'true');
+    await expect(body).toBeVisible();
+    await details.tap();
+  } else {
+    await details.hover();
+    await expect(details).toHaveAttribute('aria-expanded', 'true');
+    await expect(body).toBeVisible();
+    await page.getByRole('button', { name: 'Abrir busca de produtos' }).hover();
+  }
+  await expect(body).toBeHidden();
+  await product.getByRole('button', { name: 'Editar Hambúrguer da Casa' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(details).toBeFocused();
+  await expect(body).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(body).toBeHidden();
+  await expect(details).toBeFocused();
+  await expect(page.getByRole('dialog', { name: 'Editar produto' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Abrir busca de produtos' }).click();
+  await page.getByRole('searchbox', { name: 'Buscar produtos' }).fill('queijo prato');
+  await expect(product).toBeVisible();
+});
+
+test('preço, pausa e menu são controles independentes e conservam seus retornos', async ({ page }) => {
+  const { card, mutations, nextResponse } = await prepare(page);
+  const product = card('Hambúrguer da Casa');
+  const editor = page.getByRole('dialog', { name: 'Editar produto' });
+  const price = product.getByRole('button', { name: /Editar preço de Hambúrguer da Casa/ });
+  await price.click();
+  const input = product.getByRole('textbox', { name: 'Novo preço de Hambúrguer da Casa' });
+  await expect(input).toBeFocused();
+  await input.fill('29,90');
+  nextResponse((route) => route.fulfill({ status: 422, json: { detail: 'Não foi possível atualizar o preço.' } }));
+  await input.press('Enter');
+  await expect(page.getByText('Não foi possível atualizar o preço.', { exact: true })).toBeVisible();
+  await expect(input).toHaveValue('29,90');
+  expect(mutations).toHaveLength(1);
+  await input.press('Enter');
+  await expect(price).toContainText('29,90');
+  await expect(price).toBeFocused();
+
+  const toggle = product.getByRole('switch', { name: /Hambúrguer da Casa/ });
+  nextResponse((route) => route.abort('failed'));
+  await toggle.click();
+  await expect(page.getByText('Erro de conexão ao atualizar a disponibilidade.', { exact: true })).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  expect(mutations.map((call) => call.patch)).toEqual([{ preco: 29.9 }, { preco: 29.9 }, { ativo: false }, { ativo: false }, { ativo: true }]);
+
+  const menu = product.getByRole('button', { name: 'Ações de Hambúrguer da Casa' });
+  await menu.click();
+  const shortcuts = product.getByRole('group', { name: 'Atalhos de Hambúrguer da Casa' });
+  await expect(shortcuts.getByRole('button', { name: 'Destacar Hambúrguer da Casa' })).toBeVisible();
+  await expect(shortcuts.getByRole('button', { name: 'Duplicar Hambúrguer da Casa' })).toBeVisible();
+  await shortcuts.getByRole('button', { name: 'Excluir Hambúrguer da Casa' }).click();
+  const confirm = page.getByRole('alertdialog').filter({ hasText: 'O histórico das vendas será preservado.' });
+  await expect(confirm).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(confirm).toHaveCount(0);
+  await expect(editor).toHaveCount(0);
+  expect(mutations).toHaveLength(5);
+});
+
+test('preço, estado e mais ações ficam no mesmo alinhamento e não se sobrepõem', async ({ page }) => {
+  const { card } = await prepare(page);
+  for (const name of ['Hambúrguer da Casa', 'Hambúrguer Especial de Alho Assado', 'Hambúrguer Simples']) {
+    const product = card(name);
+    const p = await product.getByRole('button', { name: /Editar preço|Definir preço/ }).boundingBox();
+    const status = await product.getByRole('switch').boundingBox();
+    const more = await product.getByRole('button', { name: /Ações de / }).boundingBox();
+    expect(p && status && more
+      && Math.abs((p.y + p.height / 2) - (status.y + status.height / 2)) < 2
+      && Math.abs((more.y + more.height / 2) - (status.y + status.height / 2)) < 2
+      && p.x + p.width <= status.x + 1 && status.x + status.width <= more.x + 1).toBe(true);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test('uma pausa pendente não muda o estado nem envia outro PUT', async ({ page }) => {
+  const { card, mutations, nextResponse } = await prepare(page);
+  const product = card('Hambúrguer da Casa');
+  const toggle = product.getByRole('switch', { name: /Hambúrguer da Casa/ });
+  let complete!: () => void;
+  const finish = new Promise<void>((resolve) => { complete = resolve; });
+  nextResponse(async (route) => {
+    await finish;
+    await route.fulfill({ status: 409, json: { detail: 'Não foi possível atualizar a disponibilidade.' } });
+  });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-busy', 'true');
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(toggle).toContainText('Salvando');
+  const bounds = (await toggle.boundingBox())!;
+  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await expect.poll(() => mutations.length).toBe(1);
+  complete();
+  await expect(page.getByText('Não foi possível atualizar a disponibilidade.', { exact: true })).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(toggle).not.toHaveAttribute('aria-busy', 'true');
+  expect(mutations).toHaveLength(1);
+});
+
+test('modo lista conserva Editar, preço, pausa e a descrição sob demanda', async ({ page }) => {
+  const { card } = await prepare(page, 'dark', 'list');
+  const product = card('Hambúrguer da Casa');
+  await expect(product.getByRole('button', { name: /Editar preço/ })).toBeVisible();
+  await expect(product.getByRole('switch', { name: /Pausar/ })).toBeVisible();
+  const details = product.getByRole('button', { name: 'Descrição de Hambúrguer da Casa' });
+  await expect(product.getByText(description)).toBeHidden();
+  await details.click();
+  await expect(product.getByText(description)).toBeVisible();
+  await product.getByRole('button', { name: 'Editar', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Editar produto' })).toHaveCount(1);
+});
+
+test('captura comparativa da mesma loja sintética', async ({ page }) => {
+  const path = process.env.KOMA_CATALOG_CARD_CAPTURE;
+  test.skip(!path, 'Somente quando solicitado para gerar evidência visual');
+  for (const theme of ['dark', 'light']) {
+    await prepare(page, theme);
+    await page.mouse.move(1, 1);
+    await page.evaluate((selectedTheme) => {
+      document.documentElement.setAttribute('data-koma-theme', selectedTheme);
+    }, theme);
+    await page.evaluate(() => document.fonts.ready);
+    const width = page.viewportSize()!.width;
+    const list = page.getByRole('region', { name: 'Lista de produtos' });
+    await list.locator('article').first().evaluate((first) => {
+      first.scrollIntoView({ block: 'start' });
+      let container = first.parentElement;
+      while (container && !['auto', 'scroll'].includes(getComputedStyle(container).overflowY)) container = container.parentElement;
+      (container || document.scrollingElement)?.scrollBy(0, -125);
+    });
+    const metrics = await list.locator('article').evaluateAll((cards) => cards.map((card) => {
+      const bounds = card.getBoundingClientRect();
+      return { title: card.querySelector('h3')?.textContent, height: bounds.height, width: bounds.width };
+    }));
+    writeFileSync(path + '-' + width + '-' + theme + '.json', JSON.stringify(metrics, null, 2));
+    for (const [name, file] of [
+      ['Hambúrguer da Casa', 'ativo'],
+      ['Hambúrguer Especial de Alho Assado', 'pausado-promocao'],
+      ['Hambúrguer Simples', 'sem-preco'],
+    ]) {
+      const card = list.locator('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
+      await card.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      if (process.env.KOMA_CATALOG_CARD_CANDIDATE) {
+        await expect(card.getByRole('button', { name: /^Descrição de /, expanded: true })).toHaveCount(0);
+      }
+      await card.screenshot({ path: path + '-' + width + '-' + theme + '-' + file + '.png', animations: 'disabled' });
+    }
+    if (process.env.KOMA_CATALOG_CARD_CANDIDATE) {
+      await list.locator('article').first().evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      const trigger = list.getByRole('button', { name: 'Descrição de Hambúrguer da Casa' });
+      if (width < 600) await trigger.tap();
+      else await trigger.hover();
+      await expect(list.getByText(description, { exact: true })).toBeVisible();
+      await page.screenshot({ path: path + '-' + width + '-' + theme + '-descricao.png', animations: 'disabled' });
+    }
+    await page.unrouteAll();
+  }
+});

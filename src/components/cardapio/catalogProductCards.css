@@ -456,3 +456,186 @@
   min-width: 44px;
   min-height: 44px;
 }
+
+/* A single native edit button covers the card; action islands layer above it. */
+.koma-catalog-interactive-card .koma-catalog-open::after {
+  inset: 0;
+  z-index: 1;
+  border-radius: 18px 18px 24px 7px;
+}
+
+.koma-catalog-interactive-card .koma-catalog-open:focus-visible::after {
+  outline-offset: -2px;
+}
+
+.koma-catalog-interactive-card:has(.koma-catalog-open:focus-visible) .koma-catalog-open {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.koma-catalog-compact-card .koma-catalog-open {
+  overflow-wrap: anywhere;
+}
+
+.koma-catalog-card-caption {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: .25rem;
+}
+
+.koma-catalog-card-caption:empty {
+  display: none;
+}
+
+.koma-catalog-card-caption .koma-catalog-description {
+  position: static;
+  flex: 0 0 auto;
+}
+
+.koma-catalog-card-caption .koma-catalog-description__text {
+  top: auto;
+  inset-inline-start: .625rem;
+  width: min(18rem, calc(100% - 1.25rem));
+}
+
+.koma-catalog-description {
+  position: relative;
+  z-index: 2;
+  align-self: start;
+  width: max-content;
+  max-width: 100%;
+}
+
+.koma-catalog-description[data-open="true"] {
+  z-index: 5;
+}
+
+.koma-catalog-description__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  padding-inline: .375rem;
+  min-height: 1.5rem;
+  border-radius: .375rem;
+  font-size: .75rem;
+  font-weight: 600;
+  color: var(--koma-text-secondary);
+}
+
+.koma-catalog-description__trigger:is(:hover, [aria-expanded="true"]) {
+  background: var(--koma-surface-raised);
+  color: var(--koma-text-primary);
+}
+
+.koma-catalog-description__text {
+  position: absolute;
+  top: 100%;
+  inset-inline-start: 0;
+  width: min(14.25rem, calc(100vw - 3rem));
+  border: 1px solid var(--koma-border-strong);
+  border-radius: .75rem;
+  padding: .625rem .75rem;
+  background: var(--koma-surface-panel);
+  color: var(--koma-text-primary);
+  font-size: .8125rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  box-shadow: 0 .4rem 1rem rgb(0 0 0 / 20%);
+}
+
+@media (pointer: coarse) {
+  .koma-catalog-description__trigger { min-height: 2.25rem; }
+}
+
+.koma-catalog-card-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: .25rem;
+  min-width: 0;
+}
+
+.koma-catalog-card-actions > * {
+  position: relative;
+  z-index: 2;
+}
+
+.koma-catalog-card-actions > [data-catalog-product-actions]:has(> button[aria-expanded="true"]) {
+  z-index: 6;
+}
+
+.koma-catalog-card-price {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.koma-catalog-card-price .koma-catalog-price {
+  margin: 0;
+  min-width: 0;
+  padding-inline: .125rem;
+  gap: .25rem;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.koma-catalog-card-price .koma-catalog-price-discount {
+  flex-direction: column;
+  gap: .125rem;
+}
+
+.koma-catalog-compact-card .koma-catalog-define-price {
+  display: none;
+}
+
+.koma-catalog-card-actions:has(.koma-catalog-price-form) > .koma-catalog-card-price {
+  width: 100%;
+  grid-column: 1 / -1;
+}
+
+.koma-catalog-card-actions:has(.koma-catalog-price-form) > .koma-catalog-availability {
+  grid-column: 2;
+}
+
+.koma-catalog-compact-card .koma-catalog-availability {
+  width: 5.25rem;
+  justify-content: center;
+  gap: .25rem;
+  padding-inline: .25rem;
+  white-space: nowrap;
+}
+
+.koma-catalog-compact-card .koma-catalog-availability__track {
+  width: 1.375rem;
+  height: .75rem;
+}
+
+.koma-catalog-compact-card .koma-catalog-availability__indicator {
+  width: .5rem;
+  height: .5rem;
+  translate: none;
+  transform: translateX(.0625rem);
+}
+
+.koma-catalog-compact-card .koma-catalog-availability[aria-checked="true"] .koma-catalog-availability__indicator {
+  transform: translateX(.625rem);
+}
+
+.koma-catalog-availability[aria-disabled="true"] {
+  opacity: .6;
+  cursor: progress;
+}
+
+.koma-catalog-compact-card .koma-catalog-availability[aria-busy="true"] .koma-catalog-availability__track {
+  visibility: hidden;
+}
+
+.koma-catalog-product-card :is(.koma-catalog-price, .koma-catalog-availability, .koma-catalog-description__trigger, .koma-catalog-price-form input):focus-visible {
+  outline: 2px solid var(--koma-focus-ring);
+  outline-offset: -2px;
+}
+
+.koma-catalog-list-card .koma-catalog-description__text {
+  top: auto;
+  bottom: 100%;
+}

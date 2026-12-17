@@ -34,6 +34,7 @@ import type { CardapioMenu, Product } from '../../types';
 import { productIsInMenu, type CatalogCategory } from '../../catalog/catalog';
 import { getEffectiveProductPrice, getProductBadgeLabel } from '../../domain/productMerchandising';
 import { smartSearchMatch } from '../../domain';
+import { CatalogProductDescription } from './CatalogProductDescription';
 
 export interface BatchEditPayload {
   reajuste_percentual?: number;
@@ -206,6 +207,9 @@ export function CardapioProdutosTab({
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [editingPriceValue, setEditingPriceValue] = useState('');
   const [savingPriceId, setSavingPriceId] = useState<string | null>(null);
+  const productAvailabilityPending = useRef(false);
+  const priceUpdatePending = useRef(false);
+  const priceFocusRestore = useRef<string | null>(null);
   const [batchPriceMode, setBatchPriceMode] = useState<'percent' | 'delta' | 'fixed'>('percent');
   const [batchPriceAdjustment, setBatchPriceAdjustment] = useState('');
   const [batchCategoryId, setBatchCategoryId] = useState('');
@@ -656,11 +660,13 @@ export function CardapioProdutosTab({
   };
 
   const handleProductAvailability = async (product: Product) => {
-    if (pendingProductId) return;
+    if (productAvailabilityPending.current) return;
+    productAvailabilityPending.current = true;
     setPendingProductId(product.id);
     try {
       await onToggleProduct(product, product.ativo === false);
     } finally {
+      productAvailabilityPending.current = false;
       setPendingProductId(null);
     }
   };
@@ -676,30 +682,36 @@ export function CardapioProdutosTab({
   };
 
   const startInlinePriceEdit = (product: Product) => {
-    if (!onQuickPriceUpdate || selectionMode) return;
+    if (!onQuickPriceUpdate || selectionMode || priceUpdatePending.current) return;
     setEditingPriceId(product.id);
     const numeric = Number(product.preco || 0);
     setEditingPriceValue(numeric > 0 ? numeric.toFixed(2).replace('.', ',') : '');
   };
 
-  const cancelInlinePriceEdit = () => {
+  const cancelInlinePriceEdit = (productId?: string, restoreFocus = true) => {
+    if (productId && restoreFocus) priceFocusRestore.current = productId;
     setEditingPriceId(null);
     setEditingPriceValue('');
   };
 
   const commitInlinePriceEdit = async (product: Product) => {
-    if (!onQuickPriceUpdate || savingPriceId) return;
+    if (!onQuickPriceUpdate || priceUpdatePending.current) return;
     const parsed = parsePriceInput(editingPriceValue);
     if (parsed === null) return;
     if (Math.abs(parsed - Number(product.preco || 0)) < 0.001) {
-      cancelInlinePriceEdit();
+      cancelInlinePriceEdit(product.id);
       return;
     }
+    priceUpdatePending.current = true;
     setSavingPriceId(product.id);
     try {
       const saved = await onQuickPriceUpdate(product, parsed);
-      if (saved) cancelInlinePriceEdit();
+      const active = document.activeElement;
+      const inPriceForm = active === document.body || Boolean(active?.closest('.koma-catalog-price-form'));
+      if (saved) cancelInlinePriceEdit(product.id, inPriceForm);
+      else if (inPriceForm) priceFocusRestore.current = product.id;
     } finally {
+      priceUpdatePending.current = false;
       setSavingPriceId(null);
     }
   };
@@ -712,8 +724,8 @@ export function CardapioProdutosTab({
 
     if (isEditing && onQuickPriceUpdate) {
       return (
-        <div className="flex items-center gap-1.5">
-          <div className="relative w-28">
+        <div className="koma-catalog-price-form flex items-center gap-1.5" aria-busy={isSaving}>
+          <div className="relative w-28 min-w-0">
             <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-koma-muted">
               R$
             </span>
@@ -721,6 +733,12 @@ export function CardapioProdutosTab({
               type="text"
               inputMode="decimal"
               autoFocus
+              ref={(input) => {
+                if (input && !isSaving && priceFocusRestore.current === product.id) {
+                  priceFocusRestore.current = null;
+                  input.focus({ preventScroll: true });
+                }
+              }}
               value={editingPriceValue}
               disabled={isSaving}
               aria-label={`Novo preço de ${product.nome}`}
@@ -731,7 +749,7 @@ export function CardapioProdutosTab({
                   void commitInlinePriceEdit(product);
                 } else if (event.key === 'Escape') {
                   event.preventDefault();
-                  cancelInlinePriceEdit();
+                  if (!priceUpdatePending.current) cancelInlinePriceEdit(product.id);
                 }
               }}
               className="min-h-11 w-full rounded-xl border border-koma-border-strong bg-koma-input pl-8 pr-2 text-sm font-bold text-koma-foreground tabular-nums outline-none"
@@ -753,7 +771,7 @@ export function CardapioProdutosTab({
           <button
             type="button"
             disabled={isSaving}
-            onClick={cancelInlinePriceEdit}
+            onClick={() => cancelInlinePriceEdit(product.id)}
             aria-label="Cancelar edição de preço"
             className="grid h-[44px] w-[44px] shrink-0 place-items-center rounded-xl border border-koma-border bg-koma-raised text-koma-secondary transition hover:text-koma-foreground disabled:opacity-40"
           >
@@ -777,7 +795,7 @@ export function CardapioProdutosTab({
         <span>Sem preço</span>
       </span>
     ) : priceInfo.hasDiscount && priceInfo.originalPrice != null ? (
-      <span className="flex flex-wrap items-baseline gap-1.5 tabular-nums">
+      <span className="koma-catalog-price-discount flex flex-wrap items-baseline gap-1.5 tabular-nums">
         <span className="text-xs text-koma-muted line-through">
           De {formatBRL(priceInfo.originalPrice)}
         </span>
@@ -799,13 +817,19 @@ export function CardapioProdutosTab({
       <button
         type="button"
         onClick={() => startInlinePriceEdit(product)}
+        ref={(button) => {
+          if (button && priceFocusRestore.current === product.id) {
+            priceFocusRestore.current = null;
+            button.focus({ preventScroll: true });
+          }
+        }}
         title={isMissingPrice ? 'Definir preço rapidamente' : 'Clique para editar o preço rapidamente'}
         aria-label={isMissingPrice ? `Definir preço de ${product.nome}` : `Editar preço de ${product.nome}: ${formatBRL(priceInfo.effectivePrice)}`}
-        className="group inline-flex min-h-11 items-center gap-2 rounded-xl border border-transparent px-2 -ml-2 text-left transition hover:border-koma-border hover:bg-koma-raised"
+        className="koma-catalog-price group inline-flex min-h-11 items-center gap-2 rounded-xl border border-transparent px-2 -ml-2 text-left transition hover:border-koma-border hover:bg-koma-raised"
       >
         {priceContent}
         {isMissingPrice ? (
-          <span className="text-xs font-semibold text-koma-secondary underline underline-offset-2">
+          <span className="koma-catalog-define-price text-xs font-semibold text-koma-secondary underline underline-offset-2">
             Definir
           </span>
         ) : (
@@ -817,20 +841,21 @@ export function CardapioProdutosTab({
 
   const renderAvailabilitySwitch = (product: Product) => {
     const isAvailable = product.ativo !== false;
-    const isBusy = pendingProductId === product.id || pendingBatchAction || pendingCategoryAction;
+    const isBusy = Boolean(pendingProductId) || pendingBatchAction || pendingCategoryAction;
     return (
       <button
         type="button"
         role="switch"
         aria-checked={isAvailable}
+        aria-busy={pendingProductId === product.id || undefined}
         aria-label={`${isAvailable ? 'Pausar' : 'Ativar'} ${product.nome}`}
         title={isAvailable ? 'Pausar venda' : 'Voltar a vender'}
-        disabled={isBusy}
-        onClick={() => void handleProductAvailability(product)}
-        className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-koma-border bg-koma-panel px-2.5 text-xs font-semibold text-koma-foreground transition hover:border-koma-border-strong disabled:opacity-50"
+        aria-disabled={isBusy || undefined}
+        onClick={() => { if (!isBusy) void handleProductAvailability(product); }}
+        className="koma-catalog-availability inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-koma-border bg-koma-panel px-2.5 text-xs font-semibold text-koma-foreground transition hover:border-koma-border-strong disabled:opacity-50"
       >
         <span
-          className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors"
+          className="koma-catalog-availability__track relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors"
           style={
             isAvailable
               ? { background: 'var(--koma-action-bg)', borderColor: 'var(--koma-action-bg)' }
@@ -840,7 +865,7 @@ export function CardapioProdutosTab({
         >
           <span
             className={clsx(
-              'inline-block h-3.5 w-3.5 rounded-full transition-transform',
+              'koma-catalog-availability__indicator inline-block h-3.5 w-3.5 rounded-full transition-transform',
               isAvailable ? 'translate-x-4' : 'translate-x-0.5',
             )}
             style={{ background: 'var(--koma-surface-card)' }}
@@ -850,7 +875,7 @@ export function CardapioProdutosTab({
           className="text-xs font-semibold"
           style={{ color: isAvailable ? 'var(--koma-success-text)' : 'var(--koma-danger-text)' }}
         >
-          {pendingProductId === product.id ? 'Salvando...' : isAvailable ? 'Ativo' : 'Pausado'}
+          {pendingProductId === product.id ? 'Salvando…' : isAvailable ? 'Ativo' : 'Pausado'}
         </span>
       </button>
     );
@@ -861,9 +886,16 @@ export function CardapioProdutosTab({
     const actionsId = `${productActionsPrefix}-${product.id}`;
     const actionClass = 'inline-flex min-h-[44px] items-center gap-2 rounded-lg px-2 text-left text-xs font-semibold transition hover:bg-koma-raised';
     const closeActions = () => setOpenProductActionsId(null);
+    const runAction = (button: HTMLButtonElement, action: () => void) => {
+      // Capture a stable focus target before removing the menu items or opening confirmation.
+      button.closest<HTMLElement>('[data-catalog-product-actions]')?.querySelector('button')?.focus({ preventScroll: true });
+      closeActions();
+      action();
+    };
     return (
       <div
         className="relative shrink-0"
+        data-catalog-product-actions=""
         onBlur={(event) => {
           if (isOpen && !event.currentTarget.contains(event.relatedTarget)) closeActions();
         }}
@@ -896,7 +928,7 @@ export function CardapioProdutosTab({
               type="button"
               aria-label={product.destaque ? `Remover destaque de ${product.nome}` : `Destacar ${product.nome}`}
               disabled={pendingHighlightId === product.id}
-              onClick={() => { closeActions(); void handleProductHighlight(product); }}
+              onClick={(event) => runAction(event.currentTarget, () => { void handleProductHighlight(product); })}
               className={`${actionClass} text-koma-foreground`}
             >
               <Star size={15} aria-hidden="true" /> {product.destaque ? 'Tirar destaque' : 'Destacar'}
@@ -905,7 +937,7 @@ export function CardapioProdutosTab({
           <button
             type="button"
             aria-label={`Duplicar ${product.nome}`}
-            onClick={() => { closeActions(); onDuplicateProduct(product); }}
+            onClick={(event) => runAction(event.currentTarget, () => onDuplicateProduct(product))}
             className={`${actionClass} text-koma-foreground`}
           >
             <Copy size={15} aria-hidden="true" /> Duplicar
@@ -913,7 +945,7 @@ export function CardapioProdutosTab({
           <button
             type="button"
             aria-label={`Excluir ${product.nome}`}
-            onClick={() => { closeActions(); void onRemoveProduct(product); }}
+            onClick={(event) => runAction(event.currentTarget, () => { void onRemoveProduct(product); })}
             className={actionClass}
             style={{ color: 'var(--koma-danger-text)' }}
           >
@@ -1784,7 +1816,7 @@ export function CardapioProdutosTab({
                     <article
                       key={`family-${product.familia_id}`}
                       data-family-id={product.familia_id}
-                      className="koma-catalog-product-card flex min-w-0 flex-col gap-3 border border-koma-border p-3.5"
+                      className="koma-catalog-product-card koma-catalog-interactive-card relative flex min-w-0 flex-col gap-3 border border-koma-border p-3.5"
                     >
                       <div className="flex items-start gap-3">
                         <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-koma-raised text-koma-secondary">
@@ -1833,9 +1865,12 @@ export function CardapioProdutosTab({
                         </span>
                         <button
                           type="button"
-                          onClick={() => onEditProduct(product)}
+                          onClick={(event) => {
+                            event.currentTarget.focus({ preventScroll: true });
+                            onEditProduct(product);
+                          }}
                           aria-label={`Editar variações de ${familyName}`}
-                          className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-panel"
+                          className="koma-catalog-open inline-flex min-h-11 items-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-panel"
                         >
                           <Edit3 size={14} /> Editar variações
                         </button>
@@ -1854,7 +1889,7 @@ export function CardapioProdutosTab({
                     <article
                       key={product.id}
                       className={clsx(
-                        'koma-catalog-product-card flex min-w-0 flex-col gap-3 border p-3 md:flex-row md:items-center md:justify-between',
+                        'koma-catalog-product-card koma-catalog-list-card flex min-w-0 flex-col gap-3 border p-3 md:flex-row md:items-center md:justify-between',
                         'border-koma-border',
                         isSelected && 'ring-2 ring-[color:var(--koma-focus-ring)]',
                       )}
@@ -1898,9 +1933,7 @@ export function CardapioProdutosTab({
                               </span>
                             )}
                           </div>
-                          {product.descricao && (
-                            <p className="line-clamp-1 text-xs text-koma-muted">{product.descricao}</p>
-                          )}
+                          <CatalogProductDescription name={product.nome} description={product.descricao || ''} />
                           {renderProductBadges(product)}
                         </div>
                       </div>
@@ -1929,12 +1962,13 @@ export function CardapioProdutosTab({
                   <article
                     key={product.id}
                     className={clsx(
-                      'koma-catalog-product-card flex min-w-0 flex-col gap-2 border p-2.5 sm:gap-3 sm:p-3.5',
-                        'border-koma-border',
+                      'koma-catalog-product-card koma-catalog-compact-card relative flex min-w-0 flex-col gap-1.5 border p-2.5',
+                      'border-koma-border',
+                      !selectionMode && 'koma-catalog-interactive-card',
                       isSelected && 'ring-2 ring-[color:var(--koma-focus-ring)]',
                     )}
                   >
-                    <div className="relative flex items-center gap-3">
+                    <div className="flex items-center gap-2.5">
                       {selectionMode && (
                         <input
                           type="checkbox"
@@ -1944,60 +1978,60 @@ export function CardapioProdutosTab({
                           className="mt-1 h-5 w-5 shrink-0 rounded border-koma-border accent-[var(--koma-action-bg)]"
                         />
                       )}
-                      <div className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-xl bg-koma-raised text-koma-secondary">
+                      <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-koma-raised text-koma-secondary">
                         {product.imagem ? (
                           <img
                             src={product.imagem}
                             alt=""
                             loading="lazy"
                             decoding="async"
-                            width={56}
-                            height={56}
+                            width={48}
+                            height={48}
                             className="h-full w-full object-cover"
                           />
                         ) : (
-                          <CatalogPhotoPlaceholder size={28} />
+                          <CatalogPhotoPlaceholder size={25} />
                         )}
                       </div>
                       <div className="min-w-0 flex-1 space-y-1">
                         <h3
                           aria-label={product.nome}
-                          className="line-clamp-2 break-words text-base font-bold leading-snug tracking-tight text-koma-foreground"
+                          className="line-clamp-2 break-words text-base font-bold leading-tight tracking-tight text-koma-foreground"
                           style={{ fontFamily: 'var(--koma-font-display)' }}
                         >
                           {selectionMode ? product.nome : (
                             <button
                               type="button"
                               aria-label={`Editar ${product.nome}`}
-                              onClick={() => onEditProduct(product)}
+                              onClick={(event) => {
+                                event.currentTarget.focus({ preventScroll: true });
+                                onEditProduct(product);
+                              }}
                               className="koma-catalog-open text-left hover:underline underline-offset-2"
                             >
                               {product.nome}
                             </button>
                           )}
                         </h3>
-                        {categoryFilter === 'TODAS' && categoryName && (
-                          <p className="truncate text-xs text-koma-muted">{categoryName}</p>
-                        )}
+                        <div className="koma-catalog-card-caption">
+                          {categoryFilter === 'TODAS' && categoryName && (
+                            <p className="truncate text-xs text-koma-muted">{categoryName}</p>
+                          )}
+                          {!selectionMode && <CatalogProductDescription name={product.nome} description={product.descricao || ''} />}
+                        </div>
                       </div>
                       {!selectionMode && <ChevronRight size={16} aria-hidden="true" className="ml-auto shrink-0 text-koma-secondary" />}
                     </div>
 
-                    {product.descricao && (
-                      <p className="line-clamp-1 text-xs leading-relaxed text-koma-secondary">
-                        {product.descricao}
-                      </p>
-                    )}
-
                     {renderProductBadges(product)}
 
-                    <div className="mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-koma-border pt-1.5 sm:pt-2">
-                      {renderInlinePrice(product)}
+                    <div className="koma-catalog-card-actions mt-auto border-t border-koma-border pt-1.5">
+                      <div className="koma-catalog-card-price">{renderInlinePrice(product)}</div>
                       {!selectionMode && (
-                        <div className="ml-auto flex items-center gap-1">
+                        <>
                           {renderAvailabilitySwitch(product)}
                           {renderProductActions(product)}
-                        </div>
+                        </>
                       )}
                     </div>
                   </article>
