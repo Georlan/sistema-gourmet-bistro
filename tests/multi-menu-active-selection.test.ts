@@ -461,8 +461,9 @@ test('CashierCatalog marks all active simultaneous menus with indicator in carda
     [['Manhã', true, true], ['Meio-Dia', false, true], ['Noite', false, false]],
   );
 
-  // 3. O botão de gestão de cardápios adicionais ativos reflete o estado
-  assert.match(html, /Retirar Manhã dos ativos/);
+  // Selecionar fica na faixa; o controlador separado abre a publicação.
+  assert.match(html, /aria-label="Gerenciar cardápio"[^>]*aria-expanded="false"/);
+  assert.doesNotMatch(html, /Retirar Manhã dos ativos/);
 });
 
 test('shared product retains the same ID and is offered once in the active menu union', () => {

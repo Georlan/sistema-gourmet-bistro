@@ -467,21 +467,27 @@ export default function CashierCatalog({
     }
   };
 
-  const toggleAdditionalMenu = async (id: string) => {
-    if (isPublishingMenu) return;
-    const next = activeMenuIds.includes(id) ? activeMenuIds.filter((value) => value !== id) : [...activeMenuIds, id];
-    if (!next.length) { showToast('Mantenha ao menos um cardápio ativo.', 'error'); return; }
+  const applyPublishedMenus = async (ids: string[]): Promise<string | null> => {
+    if (isPublishingMenu || ids.length === 0) return 'Mantenha pelo menos um cardápio no ar.';
     setIsPublishingMenu(true);
     try {
-      const response = await fetch(`${apiBaseUrl}/produtos/menus/ativos`, { method: 'PUT', headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
+      const response = await fetch(`${apiBaseUrl}/produtos/menus/ativos`, {
+        method: 'PUT',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify(ids),
+      });
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(userMessage(errorData.detail, 'Não foi possível atualizar os cardápios ativos.'));
+        return userMessage(errorData.detail, 'Não foi possível atualizar os cardápios no ar.');
       }
       await fetchProdutos();
-      showToast('Cardápios ativos atualizados.');
-    } catch (err) { showToast(err instanceof Error ? err.message : 'Erro ao atualizar cardápios.', 'error'); }
-    finally { setIsPublishingMenu(false); }
+      showToast('Publicação atualizada.');
+      return null;
+    } catch {
+      return 'Não foi possível confirmar a publicação. Confira os cardápios no ar antes de tentar novamente.';
+    } finally {
+      setIsPublishingMenu(false);
+    }
   };
 
   const [familyLabels, setFamilyLabels] = useState<Record<string, string>>({});
@@ -749,6 +755,8 @@ export default function CashierCatalog({
               activeIds={activeMenuIds}
               productCounts={menuProductCounts}
               onSelect={setSelectedCardapioId}
+              onApplyActiveMenus={applyPublishedMenus}
+              publishing={isPublishingMenu}
               actions={activeSelectedMenu ? [
                 {
                   kind: 'reuse',
@@ -760,17 +768,9 @@ export default function CashierCatalog({
                     setReuseMenuId(activeSelectedMenu.id);
                   },
                 },
-                ...(activeMenuIds.length > 0 && (!isSelectedMenuPublished || activeMenuIds.length > 1) ? [{
-                  kind: 'toggle' as const,
-                  label: isSelectedMenuPublished
-                    ? `Retirar ${activeSelectedMenu.nome} dos ativos`
-                    : `Ativar ${activeSelectedMenu.nome} junto`,
-                  disabled: isPublishingMenu,
-                  onSelect: () => toggleAdditionalMenu(activeSelectedMenu.id),
-                }] : []),
                 ...(!isSelectedMenuPublished ? [{
                   kind: 'publish' as const,
-                  label: `Publicar ${activeSelectedMenu.nome}`,
+                  label: `Publicar só ${activeSelectedMenu.nome}`,
                   disabled: isPublishingMenu,
                   pending: isPublishingMenu,
                   onSelect: () => handlePublishCardapio(activeSelectedMenu.id, activeSelectedMenu.nome),

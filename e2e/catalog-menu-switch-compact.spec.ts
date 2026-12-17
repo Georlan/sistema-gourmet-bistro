@@ -96,8 +96,8 @@ for (const theme of ['dark', 'light'] as const) {
     const before = await list.boundingBox();
     await manage.press('Enter');
     const actions = page.getByRole('group', { name: 'Ações do cardápio' });
-    await expect(actions.getByRole('button', { name: 'Adicionar produto existente' })).toBeFocused();
-    await expect(actions.getByRole('button', { name: 'Publicar Manhã', exact: true })).toBeVisible();
+    await expect(actions.getByRole('checkbox', { name: /^Manhã/ })).toBeFocused();
+    await expect(actions.getByRole('button', { name: 'Publicar só Manhã', exact: true })).toBeVisible();
     if (process.env.KOMA_MENU_CAPTURE && info.project.name === 'mobile-390' && theme === 'dark') {
       await page.screenshot({ path: `${process.env.KOMA_MENU_CAPTURE}/gerenciar-mobile-390-dark.png`, animations: 'disabled' });
     }
