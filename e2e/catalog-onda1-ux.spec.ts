@@ -109,7 +109,7 @@ test('multi-cardápio, pendência de preço, intenção do editor, Escape e dist
   const crossSection = page.getByRole('region', { name: 'Encontrado em outros cardápios' });
   await expect(crossSection).toContainText('Café Coado');
   await expect(crossSection).toContainText('Manhã');
-  await crossSection.getByRole('button', { name: 'Incluir em Meio-Dia' }).click();
+  await crossSection.getByRole('button', { name: 'Incluir Café Coado em Meio-Dia' }).click();
   await expect(page.locator('article', { hasText: 'Café Coado' })).toContainText('Compartilhado: Manhã, Meio-Dia');
   await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
   await searchBox.fill('');
