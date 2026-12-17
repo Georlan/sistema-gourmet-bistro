@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession, cashierConfig } from './fixtures/cashier';
 
 test('catalog search, alphabetical daily choices, add and remove preserve a failed edit', async ({ page }, info) => {
-  test.skip(!['desktop-1366', 'mobile-390'].includes(info.project.name));
+  test.skip(!['desktop-1366', 'mobile-390', 'mobile-360'].includes(info.project.name));
   await mockCashierBackend(page);
   await seedCashierSession(page);
   await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
@@ -55,7 +55,16 @@ test('catalog search, alphabetical daily choices, add and remove preserve a fail
   const proteins = page.getByRole('region', { name: 'Opções de Proteínas' });
   await expect(proteins).toBeVisible();
   expect(await proteins.getByRole('checkbox').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))).toEqual(['Acém cozido — Proteínas', 'Costela cozida — Proteínas', 'Frango cozido — Proteínas']);
+  await page.getByRole('navigation',{name:'Filtrar por grupo'}).getByRole('button',{name:/^Proteínas/}).click();
+  await page.getByLabel('Buscar opção do cardápio diário').fill('acem');
+  await expect(proteins.getByRole('checkbox')).toHaveCount(1);
+  await proteins.getByRole('button', {name:'Atribuir a produtos'}).click();
+  await expect(page.getByRole('dialog',{name:'Atribuir a produtos'})).toBeVisible();
+  await page.getByRole('dialog',{name:'Atribuir a produtos'}).getByRole('button',{name:'Cancelar'}).click();
+  await expect(proteins.getByRole('button',{name:'Atribuir a produtos'})).toBeFocused();
   await proteins.getByRole('button', { name: 'Cadastrar / editar' }).click();
+  await expect(page.getByPlaceholder('Nome da opção (ex: Bacon Crocante)')).toHaveCount(3);
+  expect(await page.locator('#complement-group-form').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
   await expect(page.getByLabel('Sincronizar adicionais com')).not.toBeVisible();
   await page.getByLabel('Nome da nova opção').fill(' acem cozido ');
   await page.getByRole('button', { name: 'Adicionar à lista', exact: true }).click();
@@ -81,9 +90,11 @@ test('catalog search, alphabetical daily choices, add and remove preserve a fail
   await expect(page.getByText('Falha temporária no cadastro.', { exact: true })).toBeVisible();
   await expect(page.getByPlaceholder('Nome da opção (ex: Bacon Crocante)').first()).toHaveValue('Porco cozido');
   await page.getByRole('button', { name: 'Atualizar Grupo', exact: true }).click();
+  await page.getByLabel('Buscar opção do cardápio diário').fill('');
   await expect(proteins.getByRole('checkbox', { name: 'Porco cozido — Proteínas' })).toBeVisible();
   await expect(page.getByRole('article', { name: 'Costela cozida adicional — Adicionais pagos' })).toHaveCount(0);
   expect(writes).toBe(2);
+  await page.getByRole('navigation',{name:'Filtrar por grupo'}).getByRole('button',{name:/^Proteínas/}).click();
   await proteins.getByRole('button', { name: 'Cadastrar / editar' }).click();
   await page.getByLabel('Nome da nova opção').fill('Peixe cozido');
   await page.getByRole('button', { name: 'Atualizar Grupo', exact: true }).click();
@@ -112,7 +123,12 @@ test('catalog search, alphabetical daily choices, add and remove preserve a fail
     await page.reload();
     await expect(page.getByRole('checkbox')).toHaveCount(35);
     await expect(page.getByRole('article')).toHaveCount(18);
-    await page.screenshot({ path: `${process.env.KOMA_DAILY_SCREENSHOTS}/complementos-compactos-${info.project.name}.png`, fullPage: true });
+    const boxes = await page.getByRole('checkbox').evaluateAll(nodes=>nodes.slice(0,2).map(n=>({x:n.getBoundingClientRect().x,y:n.getBoundingClientRect().y})));
+    expect(boxes[1].x).toBeGreaterThan(boxes[0].x);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(()=>innerWidth));
+    await page.screenshot({ path: `${process.env.KOMA_DAILY_SCREENSHOTS}/complementos-compactos-${info.project.name}.png`, fullPage: false });
+    await page.getByRole('button',{name:'Cadastros',exact:true}).click();
+    await page.screenshot({ path: `${process.env.KOMA_DAILY_SCREENSHOTS}/complementos-grupos-${info.project.name}.png`, fullPage: false });
   }
 });
 
@@ -141,11 +157,12 @@ test('marmitaria permite cadastrar sabor obrigatório vinculado somente à bebid
   await page.getByRole('button', { name: 'Cadastros', exact: true }).click();
   await page.getByRole('button', { name: 'Novo Grupo', exact: true }).click();
   await expect(page.getByLabel('Mínimo de seleções do grupo')).not.toBeVisible();
-  await page.getByRole('button', { name: 'Limites e produtos vinculados' }).click();
+  await page.getByRole('button', { name: 'Limites de seleção' }).click();
   await page.getByPlaceholder('Ex: Queijos e Cremosos, Molhos, Ponto da Carne').fill('Sabor da Pitchulinha');
   await page.getByLabel('Tipo de seleção do grupo').selectOption('obrigatorio');
   await page.getByLabel('Mínimo de seleções do grupo').fill('1');
   await page.getByLabel('Máximo de seleções do grupo').fill('1');
+  await page.getByText('Vincular produtos (0)',{exact:true}).click();
   await page.getByRole('button', { name: 'Pitchulinha', exact: true }).click();
   for (const flavor of ['Pepsi', 'Guaraná', 'Laranja']) {
     await page.getByLabel('Nome da nova opção').fill(flavor);

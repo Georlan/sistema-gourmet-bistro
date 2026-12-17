@@ -1412,3 +1412,11 @@ Base final `89abdb14`, com #1901. Revisar em sequência [atribuição #1902](htt
 **Açaí.** Em seis testes de abertura fria com respostas em ordens opostas e uma falha 503, Novo Grupo permaneceu desabilitado até a recuperação. A abertura incluindo nova tentativa levou de 2629 a 6192 ms no Vite local com um executor. A primeira rodada concorrente excedeu 5 s antes das requisições. O resultado não mede latência de produção.
 
 **Antes de integrar.** Revalidar os checks de cada PR contra a base final e obter revisão e aprovação do proprietário. Pendentes aparelho físico e jornada completa de venda de açaí em loja de QA. Não houve teste em loja real.
+
+### Complementos — revisão de densidade e atalhos (17/12/2026)
+
+Base #1905, `9d255e92`. Cardápio do dia agora usa grade uniforme, todos os grupos ou filtro horizontal por grupo, duas colunas em 360/390 px e quatro em 1366 px no QA de 53 opções. A busca e disponibilidade mantêm a ordem estável durante o rascunho. A edição e atribuição do grupo selecionado usam o cadastro completo, nunca somente as opções visíveis. Marcar/pausar em lote afeta apenas as opções visíveis e exige revisão antes de salvar. Adicionais automáticos acompanham a origem; preço e regra continuam editáveis no grupo.
+
+Cadastros usa grade compacta de grupos e filtros por incluído, com acréscimo ou sem vínculo. Nome abre editor; atribuição não exige editar regras. O editor oferece associação de produtos logo após o nome (seleção visível respeita a pesquisa) e entrada compacta de opção/preço. Categorias e regras menos usadas ficam sob demanda. Sem novo motor ou mudança de dados/API; preserva Produtos #1905, IDs, validação de pedidos, opções herdadas, concorrência e histórico. Sem agendamento novo.
+
+QA Chromium: cenário de 53 opções, editor sem rolagem horizontal, busca filtrada sem perder opções ao editar, cancelamento volta foco, regras de Cuscuz P/G no Caixa e digital, duplicidade, falha de salvamento e reenvio. Perfis geral, marmitaria, pizzaria, açaí e churrasco; não acessou loja real. Pendente validação do proprietário em produção e aparelho físico.

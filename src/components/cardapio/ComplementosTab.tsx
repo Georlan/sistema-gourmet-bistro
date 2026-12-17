@@ -73,6 +73,8 @@ function StoreComplements({
   const [matches,setMatches] = useState<ReturnType<typeof reviewGroups>>([]);
   const confirmed = useRef(false);
   const [assigning,setAssigning] = useState<GrupoModificador | null>(null);
+  const [groupFilter,setGroupFilter] = useState("all");
+  const [productQuery,setProductQuery] = useState("");
   const [search, setSearch] = useState('');
   const groupSearchRef = useRef<HTMLInputElement>(null);
   const [optionSearch, setOptionSearch] = useState('');
@@ -201,6 +203,7 @@ function StoreComplements({
       || grupo.min_selecoes > 1
     )));
     setOptionSearch('');
+    setProductQuery('');
     setNewOptionName('');
     setNewOptionPrice('0');
     setNewOptionError('');
@@ -295,10 +298,13 @@ function StoreComplements({
     ));
   };
 
+  const visibleProducts = produtos.filter(p => normalizeChoice(p.nome).includes(normalizeChoice(productQuery)));
+  const allVisibleProductsSelected = visibleProducts.length > 0 && visibleProducts.every(p => selectedProductIds.includes(p.id));
   const handleSelectAllProducts = () => {
-    setSelectedProductIds((prev) => (
-      prev.length === produtos.length ? [] : produtos.map((product) => product.id)
-    ));
+    const visibleIds = new Set(visibleProducts.map(p => p.id));
+    setSelectedProductIds(prev => allVisibleProductsSelected
+      ? prev.filter(id => !visibleIds.has(id))
+      : [...new Set([...prev, ...visibleIds])]);
   };
 
   const handleSaveGrupo = async (event: React.FormEvent) => {
@@ -446,8 +452,12 @@ function StoreComplements({
   const validOptionsForReview = opcoes.map(o=>normalizeChoice(o.nome)).filter(Boolean);
   const filteredGrupos = useMemo(() => {
     const query = normalizeChoice(search);
-    return [...grupos].filter((group) => normalizeChoice(group.nome).includes(query) || group.opcoes.some(option => normalizeChoice(option.nome).includes(query))).sort((a, b) => Number(Boolean(a.grupo_origem_id)) - Number(Boolean(b.grupo_origem_id)) || a.nome.localeCompare(b.nome, 'pt-BR'));
-  }, [grupos, search]);
+    return [...grupos].filter(group => groupFilter==='all' ||
+      (groupFilter==='included' && group.opcoes.some(o=>Number(o.preco_adicional)===0)) ||
+      (groupFilter==='paid' && group.opcoes.some(o=>Number(o.preco_adicional)>0)) ||
+      (groupFilter==='unlinked' && !group.produto_ids.length && !group.produto_ids_herdados?.length && !group.categoria_ids?.length))
+      .filter((group) => normalizeChoice(group.nome).includes(query) || group.opcoes.some(option => normalizeChoice(option.nome).includes(query))).sort((a, b) => Number(Boolean(a.grupo_origem_id)) - Number(Boolean(b.grupo_origem_id)) || a.nome.localeCompare(b.nome, 'pt-BR'));
+  }, [grupos, search, groupFilter]);
 
   // Reverse-usage lineage computed purely from already-loaded produtos, categorias, and grupos.
   const groupUsageMap = useMemo(() => {
@@ -466,7 +476,7 @@ function StoreComplements({
   }, [grupos, produtos]);
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2 min-w-0">
       {actionDialog.dialog}
       {matches.length>0 && <ReviewGroup matches={matches} editing={!!editingGrupo} close={()=>setMatches([])}
         reuse={group=>{setMatches([]);setAssigning(group);}}
@@ -522,10 +532,16 @@ function StoreComplements({
           <button onClick={() => void fetchCatalogBindings()} className="font-bold underline">Tentar novamente</button>
         </div>
       )}
-      {marmitariaCadastro && dailyMode && !catalogError && (loading ? <p role="status" className="p-6 text-koma-muted">Carregando cardápio do dia…</p> : <CardapioDiarioEditor menuContext={menuContext} grupos={grupos} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onEditGroup={handleOpenModal} onDirtyChange={setDailyPending} onReload={fetchCatalogBindings} onSaved={async () => { onShowNotification?.('Cardápio do dia salvo.', 'success'); await fetchCatalogBindings(); }} />)}
+      {marmitariaCadastro && dailyMode && !catalogError && (loading ? <p role="status" className="p-6 text-koma-muted">Carregando cardápio do dia…</p> : <CardapioDiarioEditor menuContext={menuContext} grupos={grupos} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onEditGroup={handleOpenModal} onAssignGroup={setAssigning} onNewGroup={()=>handleOpenModal()} onDirtyChange={setDailyPending} onReload={fetchCatalogBindings} onSaved={async () => { onShowNotification?.('Cardápio do dia salvo.', 'success'); await fetchCatalogBindings(); }} />)}
       {(!marmitariaCadastro || !dailyMode) && !catalogError && <div className="space-y-3">
       <div>
         <div className="flex flex-wrap items-center gap-2">
+          <nav aria-label="Tipos de complementos" className="flex min-w-0 max-w-full gap-1 overflow-x-auto">
+            {[['all','Todos'],['included','Incluídos'],['paid','Com acréscimo'],['unlinked','Sem vínculo']].map(([id,label])=>
+              <button type="button" key={id} aria-pressed={groupFilter===id} onClick={()=>setGroupFilter(id)}
+                className="min-h-11 shrink-0 rounded-xl border border-koma-border px-3 text-sm font-bold"
+                style={groupFilter===id?{background:'var(--kc-chrome-selected, var(--koma-action-bg))',color:'var(--kc-chrome-on-selected, var(--koma-action-text))'}:undefined}>{label}</button>)}
+          </nav>
           <div className="relative min-w-36 flex-1">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
             <input
@@ -567,6 +583,7 @@ function StoreComplements({
               type="button"
               onClick={() => {
                 setSearch('');
+                setGroupFilter('all');
                 groupSearchRef.current?.focus();
               }}
               className="mt-2 inline-flex min-h-11 items-center rounded-xl border border-koma-border bg-koma-panel px-4 text-sm font-semibold text-koma-foreground transition hover:bg-koma-raised"
@@ -576,16 +593,22 @@ function StoreComplements({
           )}
         </div>
       ) : (
-        <div className="columns-1 md:columns-2 xl:columns-3 gap-4">
+        <div className="grid items-start grid-cols-[repeat(auto-fill,minmax(min(100%,17.5rem),1fr))] gap-2.5">
           {filteredGrupos.map((group) => {
             const usage = groupUsageMap.get(group.id) ?? { count: 0, names: [] };
             const previewNames = usage.names.slice(0, 3);
             const extraCount = Math.max(0, usage.count - previewNames.length);
             return (
-            <div key={group.id} className="bg-koma-card border border-koma-border rounded-2xl mb-4 break-inside-avoid p-4 flex flex-col justify-between">
+            <div key={group.id} className="bg-koma-card border border-koma-border rounded-xl break-inside-avoid p-2.5 flex min-w-0 flex-col justify-between">
               <div>
                 <div className="flex items-start justify-between gap-2">
                   <div>
+                    <h4
+                      className="mt-1 font-bold text-sm text-koma-foreground"
+                      style={{ fontFamily: 'var(--koma-font-display)' }}
+                    >
+                      <button type="button" onClick={()=>handleOpenModal(group)} className="text-left hover:underline focus-visible:outline-2">{group.nome}</button>
+                    </h4>
                     {(() => {
                       const hasPaid = group.opcoes.some(option => Number(option.preco_adicional) > 0);
                       const allPaid = hasPaid && group.opcoes.every(option => Number(option.preco_adicional) > 0);
@@ -598,7 +621,7 @@ function StoreComplements({
                           : 'Escolhas incluídas no preço';
                       return (
                         <p
-                          className="inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold"
+                          className="text-xs font-semibold leading-snug"
                           style={
                             hasPaid
                               ? { background: 'var(--koma-warning-bg)', borderColor: 'var(--koma-warning-border)', color: 'var(--koma-warning-text)' }
@@ -609,14 +632,8 @@ function StoreComplements({
                         </p>
                       );
                     })()}
-                    <h4
-                      className="mt-1 font-bold text-sm text-koma-foreground"
-                      style={{ fontFamily: 'var(--koma-font-display)' }}
-                    >
-                      {group.nome}
-                    </h4>
                     <p className="text-xs text-koma-muted mt-0.5 tabular-nums">
-                      {group.min_selecoes === 0
+                      {marmitariaCadastro && !group.validar_limites_no_pedido ? 'Limites por produto quando configurados' : group.min_selecoes === 0
                           ? `Até ${group.max_selecoes} ${group.max_selecoes === 1 ? 'opção' : 'opções'}`
                           : group.min_selecoes === group.max_selecoes
                             ? `Escolha ${group.min_selecoes} ${group.min_selecoes === 1 ? 'opção' : 'opções'}`
@@ -632,15 +649,7 @@ function StoreComplements({
                     >
                       <Edit3 className="w-4 h-4" />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteGrupo(group.id)}
-                      className="grid min-h-11 min-w-11 place-items-center rounded-xl hover:bg-koma-raised transition-colors"
-                      style={{ color: 'var(--koma-danger-text)' }}
-                      title="Excluir"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+
                   </div>
                 </div>
 
@@ -651,7 +660,7 @@ function StoreComplements({
                 )}
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <button type="button" onClick={e=>{e.currentTarget.focus();setAssigning(group);}}
-                    className="min-h-11 rounded-xl border border-koma-border bg-koma-raised px-3 text-sm font-bold text-koma-foreground focus-visible:outline-2">
+                    className="min-h-11 flex-1 rounded-xl border border-koma-border bg-koma-raised px-2 text-xs font-bold text-koma-foreground focus-visible:outline-2">
                     Atribuir a produtos
                   </button>
                 </div>
@@ -659,7 +668,7 @@ function StoreComplements({
                   if(event.currentTarget.open) expanded.current.add(group.id);
                   else expanded.current.delete(group.id);
                 }} className="mt-1 space-y-1.5">
-                  <summary className="cursor-pointer py-3 text-sm font-semibold text-koma-secondary">Ver <span>{group.opcoes.length} {group.opcoes.length===1?'opção cadastrada':'opções cadastradas'}</span></summary>
+                  <summary className="cursor-pointer min-h-11 py-3 text-xs font-semibold text-koma-secondary">Ver <span>{group.opcoes.length} {group.opcoes.length===1?'opção cadastrada':'opções cadastradas'}</span></summary>
                   {[...group.opcoes].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' })).map((option) => (
                     <div key={option.id || option.nome} className="flex items-center justify-between gap-2 text-xs bg-koma-raised px-2.5 py-2 rounded-xl border border-koma-border">
                       <span className="min-w-0 flex-1 text-koma-foreground font-medium">
@@ -686,10 +695,11 @@ function StoreComplements({
                       )}
                     </div>
                   ))}
+                  <button type="button" onClick={()=>handleDeleteGrupo(group.id)} className="min-h-11 text-xs font-bold px-2" style={{color:'var(--koma-danger-text)'}}>Excluir grupo</button>
                 </details>
               </div>
 
-              <div className="mt-1 pt-3 border-t border-koma-border text-xs text-koma-muted space-y-1.5">
+              <div className="mt-1 pt-2 border-t border-koma-border text-xs text-koma-muted space-y-1.5">
                 {usage.count > 0 ? (
                   <p className="leading-relaxed">
                     <strong className="font-semibold text-koma-foreground tabular-nums">
@@ -737,8 +747,8 @@ function StoreComplements({
             if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
             else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
           }}
-          className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-2xl max-h-[calc(100dvh_-_2rem)] overflow-hidden rounded-2xl border border-koma-border bg-koma-panel p-0 text-koma-foreground shadow-2xl backdrop:bg-black/60">
-          <div className="p-4 sm:p-6 space-y-5 max-h-[calc(100dvh_-_2rem)] flex flex-col">
+          className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-3xl max-h-[calc(100dvh_-_2rem)] overflow-hidden rounded-2xl border border-koma-border bg-koma-panel p-0 text-koma-foreground shadow-2xl backdrop:bg-black/60">
+          <div className="p-3 sm:p-4 space-y-3 max-h-[calc(100dvh_-_2rem)] flex flex-col">
             <div className="flex items-center justify-between border-b border-koma-border pb-3 shrink-0">
               <h3 id={dialogTitleId} className="font-bold text-sm text-koma-foreground flex items-center gap-2" style={{ fontFamily: 'var(--koma-font-display)' }}>
                 <Layers className="w-4 h-4" style={{ color: 'var(--koma-success-text)' }} />
@@ -756,8 +766,8 @@ function StoreComplements({
             </div>
 
             {editingGrupo && (groupUsageMap.get(editingGrupo.id)?.count || 0)>1 && <p role="status" className="p-2 text-sm font-bold">Alterações neste grupo afetam {groupUsageMap.get(editingGrupo.id)?.count} produtos.</p>}
-            <form id="complement-group-form" onSubmit={handleSaveGrupo} className="min-h-0 overflow-y-auto flex-1 pr-1">
-              <fieldset disabled={saving} className="space-y-4">
+            <form id="complement-group-form" onSubmit={handleSaveGrupo} className="min-h-0 min-w-0 overflow-y-auto flex-1 pr-1">
+              <fieldset disabled={saving} className="min-w-0 space-y-4">
               <div>
                 <label htmlFor={groupNameId} className="block text-xs font-bold text-koma-muted mb-1">Nome do Grupo</label>
                 <input
@@ -772,23 +782,86 @@ function StoreComplements({
                 />
               </div>
 
+              <details className="space-y-2 rounded-xl border border-koma-border px-3">
+                <summary className="min-h-11 py-3 cursor-pointer text-sm font-bold">Vincular produtos ({selectedProductIds.length})</summary>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <label className="text-sm font-bold text-koma-foreground">Produtos ({selectedProductIds.length} selecionados)</label>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSelectAllProducts}
+                    disabled={!visibleProducts.length}
+                    className="text-xs font-bold text-koma-muted hover:text-koma-foreground shrink-0"
+                  >
+                    {allVisibleProductsSelected ? 'Desmarcar visíveis' : 'Selecionar visíveis'}
+                  </button>
+                </div>
+
+                <input type="search" aria-label="Buscar produto para vincular" placeholder="Buscar produto" value={productQuery} onChange={e=>setProductQuery(e.target.value)} className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 text-sm"/>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 max-h-44 overflow-y-auto p-1 bg-koma-card border border-koma-border rounded-xl">
+                  {visibleProducts.map((product) => {
+                    const selected = selectedProductIds.includes(product.id);
+                    return (
+                      <button
+                        key={product.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => toggleProductSelection(product.id)}
+                        className={clsx(
+                          'flex min-h-10 items-center gap-2 p-2 rounded-lg text-left text-xs transition border',
+                          selected
+                            ? 'font-bold'
+                            : 'bg-koma-raised border-transparent text-koma-muted hover:text-koma-foreground',
+                        )}
+                        style={
+                          selected
+                            ? {
+                                background: 'var(--koma-success-bg)',
+                                borderColor: 'var(--koma-success-border)',
+                                color: 'var(--koma-success-text)',
+                              }
+                            : undefined
+                        }
+                      >
+                        <span
+                          className="w-4 h-4 rounded flex items-center justify-center border shrink-0"
+                          style={
+                            selected
+                              ? {
+                                  background: 'var(--koma-action-bg)',
+                                  borderColor: 'var(--koma-action-bg)',
+                                  color: 'var(--koma-action-text)',
+                                }
+                              : { borderColor: 'var(--koma-border-strong)' }
+                          }
+                        >
+                          {selected && <Check className="w-3 h-3 stroke-[3]" />}
+                        </span>
+                        <span className="truncate">{product.nome}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </details>
+
               {marmitariaCadastro && (
                 <button
                   type="button"
                   aria-expanded={showGroupRules}
                   onClick={() => setShowGroupRules(value => !value)}
-                  className="text-xs font-bold underline"
+                  className="min-h-11 rounded-xl border border-koma-border px-3 text-xs font-bold"
                   style={{ color: 'var(--koma-success-text)' }}
                 >
-                  Limites e produtos vinculados
+                  Limites de seleção
                 </button>
               )}
-              {marmitariaCadastro && showGroupRules && <p className="text-xs text-koma-muted">Para sabores e escolhas de outros produtos, defina os limites e vincule somente os produtos correspondentes. Nas quentinhas, os limites definidos em Produtos continuam valendo.</p>}
+              {marmitariaCadastro && showGroupRules && <p className="text-xs text-koma-muted">Quentinhas usam os limites de Produtos. Para outros itens, escolha os limites abaixo.</p>}
               {!marmitariaCadastro && (
                 <div className="rounded-xl border border-koma-border bg-koma-card p-3 space-y-3">
                   <div>
                     <p className="text-xs font-bold text-koma-foreground">Como o cliente escolhe?</p>
-                    <p className="mt-1 text-xs text-koma-muted">Escolhas sem cobrança e adicionais pagos usam o mesmo cadastro. O preço de cada opção define se há acréscimo; a obrigatoriedade é outra regra.</p>
+                    <p className="mt-1 text-xs text-koma-muted">R$ 0 = incluído. Outros valores = adicional pago.</p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
@@ -874,45 +947,44 @@ function StoreComplements({
 
               {marmitariaCadastro && !showGroupRules && (
                 <div
-                  className="rounded-xl border p-3 text-xs"
+                  className="text-xs text-koma-secondary"
                   style={{
                     background: 'var(--koma-success-bg)',
                     borderColor: 'var(--koma-success-border)',
                     color: 'var(--koma-text-secondary)',
                   }}
                 >
-                  Para quentinhas, configure o mínimo e o máximo em cada tamanho na aba Produtos. Para outros produtos, abra Limites e produtos vinculados.
+                  Para quentinhas, configure o mínimo e o máximo em cada tamanho na aba Produtos.
                 </div>
               )}
               {marmitariaCadastro && <div
-                className="space-y-3 rounded-xl border p-3"
+                className="space-y-2 rounded-xl border border-koma-border p-2"
                 style={{
                   background: 'var(--koma-success-bg)',
                   borderColor: 'var(--koma-success-border)',
                 }}
               >
-                <h4 className="text-sm font-bold text-koma-foreground">Adicionar em {nome || 'novo grupo'}</h4>
-                <label className="block text-xs text-koma-muted">Nome da nova opção
+                <div className="grid grid-cols-[minmax(0,1fr)_6rem_auto] items-end gap-2">
+                <label className="block min-w-0 text-xs text-koma-muted">Nome da nova opção
                   <input aria-label="Nome da nova opção" placeholder="Ex.: Costela cozida" value={newOptionName} disabled={saving} onChange={event => { setNewOptionName(event.target.value); setNewOptionError(''); }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleAddOpcao(); } }} className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" />
                 </label>
-                <div className="flex items-end gap-3">
-                  <label className="min-w-0 flex-1 text-xs text-koma-muted">Valor desta opção (R$)
+                  <label className="min-w-0 text-xs text-koma-muted">Preço (R$)
                     <input aria-label="Valor da nova opção" type="number" min="0" step="0.01" value={newOptionPrice} disabled={saving} onChange={event => { setNewOptionPrice(event.target.value); setNewOptionError(''); }} className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground tabular-nums" />
                   </label>
                   <button
                     type="button"
                     onClick={handleAddOpcao}
                     disabled={saving || !newOptionName.trim()}
-                    className="min-h-11 shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold disabled:opacity-50"
+                    className="min-h-11 shrink-0 rounded-xl px-2.5 py-2 text-xs font-bold disabled:opacity-50"
                     style={{
                       background: 'var(--koma-action-bg)',
                       color: 'var(--koma-action-text)',
                     }}
                   >
-                    Adicionar à lista
+                    <Plus size={18}/><span className="sr-only">Adicionar à lista</span>
                   </button>
                 </div>
-                <p className="text-xs text-koma-muted">Zero significa sem cobrança nesta opção. As alterações só entram no cardápio ao salvar o grupo.</p>
+                <p className="text-xs text-koma-muted">R$ 0 = incluído.</p>
                 {editingGrupo && grupos.some(group => group.grupo_origem_id === editingGrupo.id) && <p className="text-xs text-koma-muted">O adicional pago será criado automaticamente com o preço configurado no grupo de adicionais.</p>}
                 {newOptionError && <p role="alert" className="text-xs font-semibold" style={{ color: 'var(--koma-danger-text)' }}>{newOptionError}</p>}
               </div>}
@@ -930,7 +1002,7 @@ function StoreComplements({
                   </button>}
                 </div>
                 <label className="block text-xs text-koma-muted">Buscar opção neste grupo<input aria-label="Buscar opção neste grupo" value={optionSearch} onChange={event => setOptionSearch(event.target.value)} placeholder="Ex.: costela" className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" /></label>
-                <p className="text-xs text-koma-muted">R$ 0 = escolha incluída no preço (como mal passado). Um valor maior que zero = adicional cobrado. Remover preserva pedidos antigos.</p>
+
                 <div className="space-y-2">
                   {opcoes.map((option, index) => ({ option, index })).filter(({ option }) => !option.nome || option.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').includes(optionSearch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR'))).map(({ option, index }) => (
                     <div key={`${option.id || 'new'}-${index}`} className="flex items-center gap-2 bg-koma-card p-2 rounded-xl border border-koma-border">
@@ -991,11 +1063,11 @@ function StoreComplements({
                 </details>
               )}
 
-              <div className={marmitariaCadastro && !showGroupRules ? 'hidden' : 'space-y-2 pt-2 border-t border-koma-border'}>
+              <details className={marmitariaCadastro && !showGroupRules ? 'hidden' : 'space-y-2 pt-2 border-t border-koma-border'}>
+                <summary className="min-h-11 py-3 cursor-pointer font-bold text-sm">Categorias ({selectedCategoryIds.length})</summary>
                 <div>
-                  <label className="text-xs font-bold text-koma-muted">Vincular por Categoria</label>
                   <p className="text-xs text-koma-subtle mt-0.5">
-                    É a opção recomendada: um vínculo em “Hambúrgueres” pode valer para Bovinos, Suínos e Frango.
+                    Inclui todos os produtos da categoria.
                   </p>
                 </div>
 
@@ -1061,73 +1133,15 @@ function StoreComplements({
                   />
                   <span>Incluir automaticamente todas as subcategorias atuais e futuras</span>
                 </label>
-              </div>
+              </details>
 
-              <div className={marmitariaCadastro && !showGroupRules ? 'hidden' : 'space-y-2 pt-2 border-t border-koma-border'}>
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <label className="text-xs font-bold text-koma-muted">Produtos específicos</label>
-                    <p className="text-xs text-koma-subtle mt-0.5">Use para exceções, sem substituir o vínculo por categoria.</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleSelectAllProducts}
-                    className="text-xs font-bold text-koma-muted hover:text-koma-foreground shrink-0"
-                  >
-                    {selectedProductIds.length === produtos.length && produtos.length > 0 ? 'Desmarcar todos' : 'Selecionar todos'}
-                  </button>
-                </div>
 
-                <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto p-1 bg-koma-card border border-koma-border rounded-xl">
-                  {produtos.map((product) => {
-                    const selected = selectedProductIds.includes(product.id);
-                    return (
-                      <button
-                        key={product.id}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => toggleProductSelection(product.id)}
-                        className={clsx(
-                          'flex min-h-10 items-center gap-2 p-2 rounded-lg text-left text-xs transition border',
-                          selected
-                            ? 'font-bold'
-                            : 'bg-koma-raised border-transparent text-koma-muted hover:text-koma-foreground',
-                        )}
-                        style={
-                          selected
-                            ? {
-                                background: 'var(--koma-success-bg)',
-                                borderColor: 'var(--koma-success-border)',
-                                color: 'var(--koma-success-text)',
-                              }
-                            : undefined
-                        }
-                      >
-                        <span
-                          className="w-4 h-4 rounded flex items-center justify-center border shrink-0"
-                          style={
-                            selected
-                              ? {
-                                  background: 'var(--koma-action-bg)',
-                                  borderColor: 'var(--koma-action-bg)',
-                                  color: 'var(--koma-action-text)',
-                                }
-                              : { borderColor: 'var(--koma-border-strong)' }
-                          }
-                        >
-                          {selected && <Check className="w-3 h-3 stroke-[3]" />}
-                        </span>
-                        <span className="truncate">{product.nome}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
 
               {new Set(validOptionsForReview).size < validOptionsForReview.length && <p role="status">Há opções com o mesmo nome neste grupo. Confira os preços antes de salvar.</p>}
               </fieldset>
             </form>
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-koma-border shrink-0">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-koma-border shrink-0">
+
                 <button
                   type="button"
                   disabled={saving}
