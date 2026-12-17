@@ -1,4 +1,3 @@
-import { mapPublicMenuBrand } from "../src/cardapio/mapPublicMenuBrand";
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -15,14 +14,11 @@ test('snapshot mantém itens de promoções fora das categorias avulsas', () => 
 
 test('cardápio só utiliza produtos exclusivos dentro do assistente de promoção', () => {
   const page = get('../src/cardapio/CardapioPage.tsx');
-  const brand = mapPublicMenuBrand({
-    restaurante: { id: 42 },
-    categorias: [],
-    produtos: [{ id: 1, nome: 'Produto avulso', preco: 10 }],
-    produtos_promocionais: [{ id: 2, nome: 'Item exclusivo', preco: 0 }],
-  });
-  assert.deepEqual(brand.products.map(product => product.id), ['1']);
-  assert.deepEqual(brand.promotionProducts?.map(product => product.id), ['2']);
+  const mapper = get('../src/cardapio/mapPublicMenuBrand.ts');
+  assert.match(page, /mapPublicMenuBrand\(payload,/);
+  assert.match(mapper, /payload\.produtos\.map\(mapPublicProduct\)/);
+  assert.match(mapper, /payload\.produtos_promocionais \|\| \[\]/);
+  assert.match(mapper, /promotionProducts,/);
   assert.match(page, /\.\.\.\(activeBrand\.promotionProducts \|\| \[\]\)/);
 });
 

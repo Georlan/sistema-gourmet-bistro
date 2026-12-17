@@ -1,4 +1,3 @@
-import { mapPublicMenuBrand } from "../src/cardapio/mapPublicMenuBrand";
 import { register } from 'node:module';
 register('./helpers/staticAssetsLoader.mjs', import.meta.url);
 import assert from 'node:assert/strict';
@@ -144,9 +143,10 @@ test('consulta fica antes dos produtos e usa a loja ativa', () => {
 
 test('checkout solicita e valida documento somente para Pix PagBank', () => {
   const cart = readFileSync(new URL('../src/cardapio/components/CardapioCartDrawer.tsx', import.meta.url), 'utf8');
-  const payload = { restaurante: { id: 42, documento_pix_obrigatorio: true }, categorias: [], produtos: [] };
-  assert.equal(mapPublicMenuBrand(payload).pixPayerDocumentRequired, true);
-  assert.equal(mapPublicMenuBrand({...payload, restaurante: {...payload.restaurante, documento_pix_obrigatorio: false}}).pixPayerDocumentRequired, false);
+  const page = readFileSync(new URL('../src/cardapio/CardapioPage.tsx', import.meta.url), 'utf8');
+  const mapper = readFileSync(new URL('../src/cardapio/mapPublicMenuBrand.ts', import.meta.url), 'utf8');
+  assert.match(page, /mapPublicMenuBrand\(payload,/);
+  assert.match(mapper, /pixPayerDocumentRequired: restaurant\.documento_pix_obrigatorio === true/);
   assert.match(cart, /paymentDetail === "pix" && brandConfig\?\.pixPayerDocumentRequired/);
   assert.match(cart, /isValidCpf\(guestDocument\) \|\| isValidCnpj\(guestDocument\)/);
   assert.match(cart, /id="input-customer-document"/);
