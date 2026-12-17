@@ -48,6 +48,7 @@ test('link extras to proteins, preserve prices and refresh both groups after a s
   await expect(page.getByText('Sincronizado com Proteínas.', { exact: false })).toBeVisible();
   await expect(page.locator('.break-inside-avoid').getByRole('heading')).toHaveText(['Proteínas', 'Adicionais pagos']);
   await expect(page.getByRole('button', { name: 'Pausar Frango adicional', exact: true })).toHaveCount(0);
+  for (const summary of await page.locator('summary').filter({hasText:/cadastrada/ }).all()) await summary.click();
   await page.getByRole('button', { name: 'Pausar Frango', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Reativar Frango', exact: true })).toBeVisible();
   await expect(page.getByText('Pausado', { exact: true })).toHaveCount(2);
