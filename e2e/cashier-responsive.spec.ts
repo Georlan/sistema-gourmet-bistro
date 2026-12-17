@@ -256,7 +256,7 @@ test('áreas de gestão usam navegação consolidada sem listas redundantes', as
   await expect(catalogProducts).toBeVisible();
   await catalogProducts.click();
   await expect(cashierSubnavButton(page, 'Preparo e impressão')).toBeVisible();
-  await expect(page.getByLabel('Buscar produtos')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Abrir busca de produtos', exact: true })).toBeVisible();
   await expect(page.getByLabel('Categorias do cardápio')).toBeVisible();
   const filters = page.getByRole('button', { name: 'Filtros', exact: true });
   await expect(page.getByLabel('Filtrar por disponibilidade')).toBeHidden();
@@ -345,7 +345,7 @@ test('Cardápio mantém filtros e ações principais fáceis em qualquer largura
     await page.screenshot({ path: test.info().outputPath('Preparo.png'), animations: 'disabled' });
   }
   await menuNav.getByRole('button', { name: 'Produtos', exact: true }).click();
-  await expect(page.getByLabel('Buscar produtos')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Abrir busca de produtos', exact: true })).toBeVisible();
   await expect(page.getByLabel('Categorias do cardápio')).toBeVisible();
   const filters = page.getByRole('button', { name: 'Filtros', exact: true });
   if (await filters.isVisible()) await filters.click();

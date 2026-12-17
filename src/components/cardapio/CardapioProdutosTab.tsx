@@ -179,13 +179,18 @@ export function CardapioProdutosTab({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('TODOS');
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('TODAS');
   const [showPhotoFilters, setShowPhotoFilters] = useState(false);
-  const [toolbarPanel, setToolbarPanel] = useState<'filters' | 'actions' | null>(null);
+  const [toolbarPanel, setToolbarPanel] = useState<'filters' | 'actions' | 'search' | null>(null);
   const filterTrigger = useRef<HTMLButtonElement>(null);
+  const searchTrigger = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const searchPopover = useRef<HTMLDivElement>(null);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
   const actionsPopover = useRef<HTMLDivElement>(null);
   const filtersPopover = useRef<HTMLDivElement>(null);
   const allCategoriesButton = useRef<HTMLButtonElement>(null);
   const filtersId = useId();
+  const searchId = useId();
+  const searchActiveId = useId();
   const actionsId = useId();
   const activeFilterCount = Number(statusFilter !== 'TODOS') + Number(mediaFilter !== 'TODAS');
   const hasFilters = Boolean(search.trim()) || categoryFilter !== 'TODAS' || activeFilterCount > 0;
@@ -215,8 +220,9 @@ export function CardapioProdutosTab({
   useLayoutEffect(() => {
     if (!toolbarPanel) return;
     const isFilters = toolbarPanel === 'filters';
-    const trigger = (isFilters ? filterTrigger : actionsTrigger).current;
-    const panel = (isFilters ? filtersPopover : actionsPopover).current;
+    const isSearch = toolbarPanel === 'search';
+    const trigger = (isSearch ? searchTrigger : isFilters ? filterTrigger : actionsTrigger).current;
+    const panel = (isSearch ? searchPopover : isFilters ? filtersPopover : actionsPopover).current;
     if (!trigger || !panel) return;
 
     const position = () => {
@@ -238,7 +244,7 @@ export function CardapioProdutosTab({
         return;
       }
 
-      const width = Math.min(isFilters ? 328 : 248, rightEdge - leftEdge);
+      const width = Math.min(isSearch ? 320 : isFilters ? 328 : 248, rightEdge - leftEdge);
       panel.style.width = `${width}px`;
       const naturalHeight = panel.scrollHeight + 2;
       const below = Math.max(0, bottomEdge - rect.bottom - gap);
@@ -261,7 +267,7 @@ export function CardapioProdutosTab({
     // The portal sits outside the Caixa shell; use the palette from its trigger.
     const palette = window.getComputedStyle(trigger);
     for (const token of [
-      '--koma-surface-card', '--koma-surface-dialog', '--koma-surface-raised',
+      '--koma-surface-card', '--koma-surface-dialog', '--koma-surface-raised', '--koma-surface-input',
       '--koma-border-default', '--koma-border-strong', '--koma-text-primary',
       '--koma-text-muted', '--koma-focus-ring', '--kc-chrome-selected', '--kc-chrome-on-selected',
     ]) {
@@ -269,7 +275,7 @@ export function CardapioProdutosTab({
       if (value) panel.style.setProperty(token, value);
     }
     position();
-    panel.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+    (isSearch ? searchInput.current : panel.querySelector<HTMLButtonElement>('button:not(:disabled)'))?.focus({ preventScroll: true });
     const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(position) : null;
     resizeObserver?.observe(trigger);
     const contentObserver = new MutationObserver(position);
@@ -301,7 +307,7 @@ export function CardapioProdutosTab({
 
   const closeToolbarPanel = (returnFocus = false) => {
     if (returnFocus) {
-      (toolbarPanel === 'filters' ? filterTrigger : actionsTrigger).current?.focus({ preventScroll: true });
+      (toolbarPanel === 'search' ? searchTrigger : toolbarPanel === 'filters' ? filterTrigger : actionsTrigger).current?.focus({ preventScroll: true });
     }
     setToolbarPanel(null);
   };
@@ -1002,72 +1008,7 @@ export function CardapioProdutosTab({
   }
 
   return (
-    <div className="cardapio-products-mobile grid grid-cols-1 gap-1 sm:gap-2">
-      <aside className="cardapio-products-categories flex min-w-0 items-center gap-1.5">
-        <h2 className="koma-catalog-categories-heading hidden shrink-0 items-center gap-1.5 lg:flex">
-          <Tag size={14} aria-hidden="true" />
-          Categorias
-        </h2>
-
-        <div
-          className="koma-catalog-category-strip flex min-w-0 items-center gap-0.5 overflow-x-auto"
-          role="group"
-          aria-label="Categorias do cardápio"
-        >
-          <button
-            type="button"
-            ref={allCategoriesButton}
-            onClick={() => setCategoryFilter('TODAS')}
-            aria-pressed={categoryFilter === 'TODAS'}
-            aria-label={`Todos os produtos: ${produtos.length} ${produtos.length === 1 ? 'item' : 'itens'}`}
-            className="koma-catalog-button koma-catalog-category"
-          >
-            <span>Todos<span className="hidden sm:inline"> os produtos</span></span>
-            <span className="koma-catalog-category-count">{produtos.length}</span>
-          </button>
-
-          {categorias.map((category) => {
-            const stats = categoryStats.get(String(category.id)) ?? { total: 0, available: 0, paused: 0 };
-            const active = categoryFilter === String(category.id);
-            const pausedLabel = `${stats.paused} pausado${stats.paused === 1 ? '' : 's'}`;
-            return (
-              <button
-                key={category.id}
-                type="button"
-                onClick={() => setCategoryFilter(String(category.id))}
-                aria-pressed={active}
-                aria-label={`${category.nome}: ${stats.total} ${stats.total === 1 ? 'item' : 'itens'}${stats.paused > 0 ? `, ${pausedLabel}` : ''}`}
-                title={category.nome}
-                className="koma-catalog-button koma-catalog-category"
-              >
-                <span className="min-w-0 max-w-40 truncate lg:max-w-56">{category.nome}</span>
-                {stats.paused > 0 && (
-                  <span title={pausedLabel} className="koma-catalog-category-paused flex shrink-0" aria-hidden="true">
-                    <PauseCircle size={13} />
-                  </span>
-                )}
-                <span className="koma-catalog-category-count">{stats.total}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {onCreateCategory && categorias.length === 0 && (
-          <div className="shrink-0 lg:pl-1">
-            <button
-              type="button"
-              onClick={onCreateCategory}
-              aria-label="Nova categoria"
-              title="Nova categoria"
-              className="koma-catalog-button koma-catalog-category-create flex min-h-11 min-w-11 w-full items-center justify-center gap-1.5 border border-dashed border-koma-border-strong px-2 text-sm font-semibold text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground lg:px-3"
-            >
-              <Plus size={15} aria-hidden="true" />
-              <span>Nova categoria</span>
-            </button>
-          </div>
-        )}
-      </aside>
-
+    <div className="cardapio-products-mobile grid grid-cols-1">
       <div className="min-w-0 space-y-1.5 sm:space-y-3">
         <section
           aria-label="Ferramentas de produtos"
@@ -1077,7 +1018,8 @@ export function CardapioProdutosTab({
               toolbarPanel && event.relatedTarget &&
               !event.currentTarget.contains(event.relatedTarget) &&
               !actionsPopover.current?.contains(event.relatedTarget) &&
-              !filtersPopover.current?.contains(event.relatedTarget)
+              !filtersPopover.current?.contains(event.relatedTarget) &&
+              !searchPopover.current?.contains(event.relatedTarget)
             ) closeToolbarPanel();
           }}
           onKeyDown={(event) => {
@@ -1086,36 +1028,76 @@ export function CardapioProdutosTab({
             closeToolbarPanel(true);
           }}
         >
-          <div className="koma-catalog-toolbar-main flex flex-col gap-1.5">
-            <label className="relative min-w-0 flex-1">
-              <Search size={18} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
-              <input
-                type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Buscar produto"
-                aria-label="Buscar produtos"
-                className="h-[44px] w-full rounded-xl border border-koma-border bg-koma-input pl-10 pr-11 text-sm text-koma-foreground placeholder:text-koma-muted transition focus:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--koma-focus-ring)] [&::-webkit-search-cancel-button]:hidden"
-              />
-              {search && (
+          <div className="koma-catalog-toolbar-main">
+            <aside className="cardapio-products-categories flex min-w-0 items-center gap-1.5">
+              <div
+                className="koma-catalog-category-strip flex min-w-0 items-center overflow-x-auto"
+                role="group"
+                aria-label="Categorias do cardápio"
+              >
                 <button
                   type="button"
-                  onClick={() => setSearch('')}
-                  aria-label="Limpar busca"
-                  className="koma-catalog-button absolute inset-y-0 right-0 inline-flex w-[44px] items-center justify-center text-koma-muted hover:text-koma-foreground"
+                  ref={allCategoriesButton}
+                  onClick={() => setCategoryFilter('TODAS')}
+                  aria-pressed={categoryFilter === 'TODAS'}
+                  aria-label={`Todos os produtos: ${produtos.length} ${produtos.length === 1 ? 'item' : 'itens'}`}
+                  className="koma-catalog-button koma-catalog-category"
                 >
-                  <X size={16} aria-hidden="true" />
+                  <span>Todos<span className="hidden sm:inline"> os produtos</span></span>
+                  <span className="koma-catalog-category-count">{produtos.length}</span>
                 </button>
-              )}
-            </label>
 
-            <div className="koma-catalog-toolbar-tools flex min-w-0 flex-wrap items-center gap-1.5">
+                {categorias.map((category) => {
+                  const stats = categoryStats.get(String(category.id)) ?? { total: 0, available: 0, paused: 0 };
+                  const active = categoryFilter === String(category.id);
+                  const pausedLabel = `${stats.paused} pausado${stats.paused === 1 ? '' : 's'}`;
+                  return (
+                    <button
+                      key={category.id}
+                      type="button"
+                      onClick={() => setCategoryFilter(String(category.id))}
+                      aria-pressed={active}
+                      aria-label={`${category.nome}: ${stats.total} ${stats.total === 1 ? 'item' : 'itens'}${stats.paused > 0 ? `, ${pausedLabel}` : ''}`}
+                      title={category.nome}
+                      className="koma-catalog-button koma-catalog-category"
+                    >
+                      <span className="min-w-0 max-w-40 truncate lg:max-w-56">{category.nome}</span>
+                      {stats.paused > 0 && (
+                        <span title={pausedLabel} className="koma-catalog-category-paused flex shrink-0" aria-hidden="true">
+                          <PauseCircle size={13} />
+                        </span>
+                      )}
+                      <span className="koma-catalog-category-count">{stats.total}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {onCreateCategory && categorias.length === 0 && (
+                <div className="shrink-0 lg:pl-1">
+                  <button
+                    type="button"
+                    onClick={onCreateCategory}
+                    aria-label="Nova categoria"
+                    title="Nova categoria"
+                    className="koma-catalog-button koma-catalog-category-create flex min-h-11 min-w-11 w-full items-center justify-center gap-1.5 border border-dashed border-koma-border-strong px-2 text-sm font-semibold text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground lg:px-3"
+                  >
+                    <Plus size={15} aria-hidden="true" />
+                    <span>Nova categoria</span>
+                  </button>
+                </div>
+              )}
+            </aside>
+
+            <div className="koma-catalog-toolbar-tools flex min-w-0 flex-wrap items-center justify-end gap-1">
               <button
                 type="button"
                 onClick={onCreateProduct}
+                aria-label="Novo produto"
                 className="cardapio-products-create koma-catalog-button koma-catalog-primary inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 px-2 text-sm font-bold sm:gap-2 sm:px-3"
               >
-                <Plus size={16} className="shrink-0" aria-hidden="true" /> Novo produto
+                <Plus size={16} className="shrink-0" aria-hidden="true" />
+                <span>Novo<span className="hidden min-[380px]:inline"> produto</span></span>
               </button>
               {previewUrl && (
                 <a
@@ -1126,9 +1108,7 @@ export function CardapioProdutosTab({
                   className="koma-catalog-button koma-catalog-quiet cardapio-products-preview inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 px-2 text-xs font-semibold text-koma-secondary hover:text-koma-foreground"
                 >
                   <Eye size={16} aria-hidden="true" />
-                  <span className="sr-only min-[372px]:hidden">Ver cardápio</span>
-                  <span className="hidden min-[372px]:inline sm:hidden">Vitrine<span className="sr-only">: ver cardápio</span></span>
-                  <span className="hidden sm:inline">Ver cardápio</span>
+                  <span className="sr-only sm:not-sr-only">Ver cardápio</span>
                 </a>
               )}
               <button
@@ -1155,8 +1135,71 @@ export function CardapioProdutosTab({
               >
                 <Ellipsis size={19} aria-hidden="true" />
               </button>
+              <button
+                type="button"
+                ref={searchTrigger}
+                aria-label="Abrir busca de produtos"
+                aria-controls={searchId}
+                aria-expanded={toolbarPanel === 'search'}
+                aria-describedby={search.trim() ? searchActiveId : undefined}
+                data-search-active={search.trim() ? 'true' : undefined}
+                title={search.trim() ? 'Buscar produtos (busca ativa)' : 'Buscar produtos'}
+                onClick={() => setToolbarPanel(value => value === 'search' ? null : 'search')}
+                className="koma-catalog-button koma-catalog-search-trigger grid min-h-[44px] min-w-[44px] shrink-0 place-items-center border border-koma-border bg-koma-card text-koma-secondary"
+              >
+                <Search size={18} aria-hidden="true" />
+              </button>
+              {search.trim() && <span id={searchActiveId} className="sr-only">Busca ativa: {search}</span>}
             </div>
           </div>
+
+          {typeof document !== 'undefined' && createPortal(
+            <div
+              ref={searchPopover}
+              id={searchId}
+              hidden={toolbarPanel !== 'search'}
+              role="search"
+              aria-label="Pesquisa de produtos do catálogo"
+              className="koma-catalog-actions-popover koma-catalog-search-popover"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && event.target === searchInput.current && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  closeToolbarPanel(true);
+                }
+                if (event.key === 'Tab' && (event.shiftKey ? event.target === searchInput.current : !search || event.target !== searchInput.current)) {
+                  if (event.shiftKey) event.preventDefault();
+                  closeToolbarPanel(true);
+                }
+              }}
+            >
+              <div className="koma-catalog-search-field">
+                <Search size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  ref={searchInput}
+                  type="search"
+                  autoComplete="off"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Buscar produto"
+                  aria-label="Buscar produtos"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearch('');
+                      searchInput.current?.focus({ preventScroll: true });
+                    }}
+                    aria-label="Limpar busca"
+                    className="koma-catalog-button absolute inset-y-0 right-0 inline-flex w-[44px] items-center justify-center"
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>,
+            document.body,
+          )}
 
           {typeof document !== 'undefined' && createPortal(
             <div

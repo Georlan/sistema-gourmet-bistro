@@ -99,14 +99,18 @@ test('multi-cardápio, pendência de preço, intenção do editor, Escape e dist
 
   // 3. Busca em outro cardápio permite localizar e reutilizar produto existente sem duplicar SKU.
   await page.getByRole('group', { name: 'Cardápio em edição' }).getByRole('button', { name: /^Meio-Dia/ }).click();
+  await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
   const searchBox = page.getByRole('searchbox', { name: 'Buscar produtos' });
   await searchBox.fill('Café');
+  await searchBox.press('Enter');
   const crossSection = page.getByRole('region', { name: 'Encontrado em outros cardápios' });
   await expect(crossSection).toContainText('Café Coado');
   await expect(crossSection).toContainText('Manhã');
   await crossSection.getByRole('button', { name: 'Incluir em Meio-Dia' }).click();
   await expect(page.locator('article', { hasText: 'Café Coado' })).toContainText('Compartilhado: Manhã, Meio-Dia');
+  await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
   await searchBox.fill('');
+  await searchBox.press('Escape');
 
   // 4. Localizar item da Noite, abrir editor, validar Escape + retorno de foco.
   await page.getByRole('group', { name: 'Cardápio em edição' }).getByRole('button', { name: /^Noite/ }).click();

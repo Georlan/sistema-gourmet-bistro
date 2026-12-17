@@ -269,6 +269,7 @@ test('adiciona sobremesa e suco na lista das marmitas e reaproveita categorias',
   await expect(page.getByLabel('Categoria', { exact: true })).toHaveValue('bebidas');
   expect(categoryCreates).toBe(2);
   await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
+  await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
   await page.getByRole('searchbox', { name: 'Buscar produtos' }).fill('Quentinha');
   await expect(row('Quentinha G')).toHaveCount(1);
   await expect(row('Pudim caseiro')).toHaveCount(0);

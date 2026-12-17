@@ -45,7 +45,8 @@ for (const theme of ['dark', 'light'] as const) {
         await page.screenshot({ path: `/tmp/koma-toolbar-evidence/${phase}-${info.project.name}-${theme}.png`, animations: 'disabled' });
         console.log(`catalog-toolbar ${phase} ${info.project.name} ${theme}: primeiro produto inicia em ${result?.y}px`);
       }
-      await expect(page.getByRole('searchbox', { name: 'Buscar produtos' })).toBeInViewport();
+      await expect(page.getByRole('button', { name: 'Abrir busca de produtos', exact: true })).toBeInViewport();
+      await expect(page.getByRole('searchbox', { name: 'Buscar produtos' })).toBeHidden();
       const create = page.getByRole('button', { name: 'Novo produto', exact: true });
       await expect(create).toBeInViewport();
       expect((await create.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -101,7 +102,7 @@ for (const theme of ['dark', 'light'] as const) {
 
       await more.click();
       const search = page.getByRole('searchbox', { name: 'Buscar produtos' });
-      await search.click();
+      await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
       await expect(panel).toBeHidden();
       await expect(search).toBeFocused();
     });

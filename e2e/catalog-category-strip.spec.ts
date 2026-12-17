@@ -64,8 +64,10 @@ test('limpar os filtros recupera o catálogo sem recarregar', async ({ page }, i
   const availability = page.getByRole('group', { name: 'Filtrar por disponibilidade' });
   await availability.getByRole('button', { name: /^Pausados/ }).click();
 
+  await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
   const search = page.getByRole('searchbox', { name: 'Buscar produtos' });
   await search.fill('produto inexistente');
+  await search.press('Enter');
   await expect(page.getByRole('heading', { name: 'Nenhum produto encontrado' })).toBeVisible();
   const clearFilters = page.getByRole('button', { name: 'Limpar filtros', exact: true });
   await expect(clearFilters).toBeVisible();
@@ -81,10 +83,12 @@ test('limpar os filtros recupera o catálogo sem recarregar', async ({ page }, i
     await page.keyboard.press('Enter');
   }
 
-  await expect(search).toHaveValue('');
   const allCategories = categories.getByRole('button', { name: /^Todos/ });
   await expect(allCategories).toHaveAttribute('aria-pressed', 'true');
   await expect(allCategories).toBeFocused();
+  await page.getByRole('button', { name: 'Abrir busca de produtos', exact: true }).click();
+  await expect(search).toHaveValue('');
+  await search.press('Escape');
   await expect(list.getByRole('heading', { name: 'Bauru', exact: true })).toBeVisible();
   await expect(list.getByRole('heading', { name: 'Suco', exact: true })).toBeVisible();
   await expect(clearFilters).toHaveCount(0);
