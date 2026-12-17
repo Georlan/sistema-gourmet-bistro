@@ -144,6 +144,83 @@
   color: var(--koma-action-text);
 }
 
+/* Body-portaled like the KÔMA billing notice, above sticky chrome but below dialogs. */
+.koma-catalog-actions-popover {
+  position: fixed;
+  z-index: 75;
+  display: grid;
+  gap: .125rem;
+  padding: .375rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--koma-border-strong);
+  border-radius: .9rem;
+  background: var(--koma-surface-dialog, var(--koma-surface-card));
+  color: var(--koma-text-primary);
+  box-shadow: 0 12px 28px rgb(3 18 11 / 28%);
+}
+
+.koma-catalog-actions-popover[hidden] { display: none; }
+
+.koma-catalog-actions-display {
+  display: grid;
+  gap: .125rem;
+  padding-block: .125rem .375rem;
+  margin-bottom: .125rem;
+  border-bottom: 1px solid var(--koma-border-default);
+}
+
+.koma-catalog-actions-label {
+  padding-inline: .5rem;
+  color: var(--koma-text-muted);
+  font-size: .75rem;
+  font-weight: 650;
+}
+
+.koma-catalog-actions-popover .koma-catalog-action-option {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: .5rem;
+  padding-inline: .5rem;
+  color: var(--koma-text-primary);
+  font-size: .875rem;
+  font-weight: 600;
+  text-align: start;
+}
+
+.koma-catalog-action-option:is(:hover, [aria-pressed='true']) {
+  background: var(--koma-surface-raised);
+}
+
+/* The filter disclosure is a tight two-column panel; labels and Fotos stay readable. */
+.koma-catalog-filters-popover .koma-catalog-filters-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .25rem;
+  margin-block-end: .25rem;
+}
+
+.koma-catalog-filters-popover .koma-catalog-actions-label {
+  grid-column: 1 / -1;
+}
+
+.koma-catalog-filters-popover .koma-catalog-filter-option {
+  color: var(--koma-text-secondary);
+  border: 1px solid var(--koma-border-default);
+}
+
+.koma-catalog-filters-popover .koma-catalog-filter-option:hover {
+  color: var(--koma-text-primary);
+  background: var(--koma-surface-raised);
+}
+
+.koma-catalog-filters-photos {
+  padding-top: .375rem;
+  border-top: 1px solid var(--koma-border-default);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .koma-catalog-button { transition: none; }
 }
