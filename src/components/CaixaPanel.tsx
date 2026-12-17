@@ -318,6 +318,7 @@ export function CaixaPanel({
 
   const cashierContentRef = useRef<HTMLDivElement>(null);
   const billingToolbarRef = useRef<HTMLDivElement>(null);
+  const catalogHeaderRef = useRef<HTMLDivElement>(null);
   const promotionsFocusPending = useRef(false);
 
   const openPromotionsFromOnlineMenu = () => {
