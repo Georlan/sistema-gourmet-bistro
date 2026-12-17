@@ -25,11 +25,13 @@ for (const canPublish of [false, true]) {
         {id:'arroz',nome:'Arroz branco',categoria_id:'refeicoes',cardapio_id:'noite',preco:0,ativo:false},
       ],
     }}));
-    await page.route('**/produtos/menus/noite/publicar', route => {
+    await page.route('**/produtos/menus/ativos', route => {
+      expect(route.request().method()).toBe('PUT');
+      expect(route.request().postDataJSON()).toEqual({ ids: ['noite'], expected_active_ids: ['almoco'] });
       posts++;
       if (!canPublish) return route.fulfill({status:409,json:{detail:'Ative pelo menos um produto com preço antes de publicar. O cardápio atual não foi alterado.'}});
       active = 'noite';
-      return route.fulfill({json:{status:'publicado',cardapio_ativo_id:'noite',cardapio_ativo_nome:'Noite'}});
+      return route.fulfill({json:{cardapios_ativos_ids:['noite']}});
     });
 
     await page.goto('/?view=caixa');
@@ -37,7 +39,7 @@ for (const canPublish of [false, true]) {
     await expect(menus.getByRole('button', {name:/Meio-Dia.*Publicado/})).toBeVisible();
     await menus.getByRole('button', {name:/^Noite/}).click();
     await page.getByRole('button', {name:'Gerenciar cardápio'}).click();
-    await page.getByRole('button', {name:'Publicar Noite'}).click();
+    await page.getByRole('button', {name:'Publicar só Noite'}).click();
     const dialog = page.getByRole('alertdialog', {name:'Publicar Noite?'});
     await expect(dialog).toContainText('Noite vai substituir Meio-Dia.');
     await expect(dialog).toContainText(canPublish ? '1 produto avulso à venda.' : 'Nenhum produto avulso ativo com preço.');
@@ -46,7 +48,7 @@ for (const canPublish of [false, true]) {
     await dialog.getByRole('button', {name:'Cancelar'}).click();
     expect(posts).toBe(0);
     await page.getByRole('button', {name:'Gerenciar cardápio'}).click();
-    await page.getByRole('button', {name:'Publicar Noite'}).click();
+    await page.getByRole('button', {name:'Publicar só Noite'}).click();
     await dialog.getByRole('button', {name:'Confirmar publicação'}).click();
     await expect.poll(()=>posts).toBe(1);
     if (canPublish) {
