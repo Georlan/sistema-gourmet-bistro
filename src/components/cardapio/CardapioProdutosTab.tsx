@@ -75,6 +75,7 @@ interface CardapioProdutosTabProps {
   selectedMenuId?: string | null;
   allProducts?: Product[];
   onSelectMenu?: (menuId: string) => void;
+  canIncludeExistingInMenu?: (product: Product) => boolean;
   onIncludeExistingInMenu?: (product: Product, targetMenuId: string) => Promise<void>;
 }
 
@@ -173,6 +174,7 @@ export function CardapioProdutosTab({
   selectedMenuId = null,
   allProducts = [],
   onSelectMenu,
+  canIncludeExistingInMenu,
   onIncludeExistingInMenu,
 }: CardapioProdutosTabProps) {
   const [search, setSearch] = useState('');
@@ -218,6 +220,8 @@ export function CardapioProdutosTab({
   const [inlineCategoryName, setInlineCategoryName] = useState('');
   const [inlineCategoryRoute, setInlineCategoryRoute] = useState<'COZINHA' | 'BAR' | 'NENHUM'>('COZINHA');
   const [pendingIncludeProductId, setPendingIncludeProductId] = useState<string | null>(null);
+  const [includeError, setIncludeError] = useState<{ productId: string; menuId: string; message: string } | null>(null);
+  const includePending = useRef(false);
   const pendingMenuZeroPriceIdRef = useRef<string | null>(null);
   const previousMenuIdRef = useRef<string | null>(selectedMenuId);
 
@@ -1749,22 +1753,7 @@ export function CardapioProdutosTab({
         )}
 
         {filteredProducts.length === 0 ? (
-          outsideMenuMatches.length > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-koma-border bg-koma-panel px-4 py-3 text-sm">
-              <span className="text-koma-secondary">
-                Nenhum produto em <strong className="text-koma-foreground">{currentMenuName || 'este cardápio'}</strong> para “{search.trim()}”.
-              </span>
-              {hasFilters && (
-                <button
-                  type="button"
-                  onClick={clearFilters}
-                  className="koma-catalog-button koma-catalog-filter inline-flex min-h-11 items-center justify-center border border-koma-border bg-koma-card px-3.5 text-xs font-semibold text-koma-foreground"
-                >
-                  Limpar filtros
-                </button>
-              )}
-            </div>
-          ) : (
+          outsideMenuMatches.length > 0 ? null : (
             <section className="grid min-h-72 place-items-center rounded-2xl border border-koma-border bg-koma-panel p-8 text-center">
               <div className="max-w-md space-y-2">
                 <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl border border-koma-border bg-koma-raised text-koma-muted">
@@ -2051,7 +2040,7 @@ export function CardapioProdutosTab({
         {outsideMenuMatches.length > 0 && (
           <section
             aria-label={externalResultsTitle}
-            className="rounded-2xl border border-koma-border bg-koma-panel p-3.5 space-y-2.5"
+            className="rounded-xl border border-koma-border bg-koma-panel p-2.5 space-y-2"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -2064,7 +2053,7 @@ export function CardapioProdutosTab({
                 </h3>
               </div>
               <p className="text-xs text-koma-muted">
-                Reutilize o cadastro neste cardápio sem criar outro produto.
+                O preço e o status ativo ou pausado são mantidos.
               </p>
             </div>
             <div className="space-y-2">
@@ -2073,19 +2062,17 @@ export function CardapioProdutosTab({
                 const canInclude = Boolean(
                   onIncludeExistingInMenu
                   && selectedMenuId
-                  && !product.familia_id
-                  && !product.marmitaria_tamanho
-                  && !categorias.some(category => category.id === product.categoria_id && category.marmitaria_tamanho),
+                  && canIncludeExistingInMenu?.(product),
                 );
                 const firstMenu = productMenus[0];
                 return (
                   <div
                     key={`cross-${product.id}`}
-                    className="flex flex-col gap-2.5 rounded-xl border border-koma-border bg-koma-card p-3 sm:flex-row sm:items-center sm:justify-between"
+                    className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg border border-koma-border bg-koma-card px-2.5 py-2 sm:justify-between"
                   >
-                    <div className="min-w-0 space-y-1">
+                    <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <strong className="text-sm font-bold text-koma-foreground">{product.nome}</strong>
+                        <strong className="text-sm font-bold text-koma-foreground [overflow-wrap:anywhere]">{product.nome}</strong>
                         <span
                           className="rounded-full border px-2 py-0.5 text-xs font-semibold tabular-nums"
                           style={
@@ -2105,42 +2092,59 @@ export function CardapioProdutosTab({
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      {onSelectMenu && firstMenu && (
-                        <button
-                          type="button"
-                          onClick={() => onSelectMenu(firstMenu.id)}
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-panel px-3 text-xs font-semibold text-koma-foreground hover:bg-koma-raised"
-                        >
-                          Ir para {firstMenu.nome}
-                        </button>
-                      )}
                       {canInclude && currentMenuName && (
                         <button
                           type="button"
-                          disabled={pendingIncludeProductId === product.id}
-                          onClick={async () => {
-                            if (!onIncludeExistingInMenu || !selectedMenuId) return;
+                          aria-disabled={pendingIncludeProductId !== null}
+                          aria-label={`Incluir ${product.nome} em ${currentMenuName}`}
+                          onClick={async (event) => {
+                            if (!onIncludeExistingInMenu || !selectedMenuId || includePending.current) return;
+                            const control = event.currentTarget;
+                            includePending.current = true;
                             setPendingIncludeProductId(product.id);
+                            setIncludeError(null);
+                            let included = false;
                             try {
                               await onIncludeExistingInMenu(product, selectedMenuId);
+                              included = true;
+                            } catch (error) {
+                              setIncludeError({
+                                productId: product.id,
+                                menuId: selectedMenuId,
+                                message: error instanceof Error ? error.message : 'Não foi possível incluir agora. Tente novamente.',
+                              });
                             } finally {
+                              includePending.current = false;
                               setPendingIncludeProductId(null);
+                              requestAnimationFrame(() => {
+                                if (document.activeElement !== document.body && document.activeElement !== control) return;
+                                (included || !control.isConnected ? searchTrigger.current : control)?.focus({ preventScroll: true });
+                              });
                             }
                           }}
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-xs font-bold disabled:opacity-50"
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-xs font-bold aria-disabled:opacity-50"
                           style={{ background: 'var(--koma-action-bg)', color: 'var(--koma-action-text)' }}
                         >
                           {pendingIncludeProductId === product.id ? 'Incluindo…' : `Incluir em ${currentMenuName}`}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => onEditProduct(product)}
-                        className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-raised px-3 text-xs font-semibold text-koma-foreground hover:bg-koma-panel"
-                      >
-                        <Edit3 size={14} aria-hidden="true" /> Editar
-                      </button>
+                      {!canInclude && (
+                        firstMenu && onSelectMenu ? (
+                          <button type="button" onClick={() => onSelectMenu(firstMenu.id)}
+                            className="koma-catalog-button inline-flex min-h-11 items-center gap-1.5 px-2 text-xs font-semibold text-koma-foreground">
+                            Ir para {firstMenu.nome}
+                          </button>
+                        ) : (
+                          <button type="button" onClick={() => onEditProduct(product)}
+                            className="koma-catalog-button inline-flex min-h-11 items-center gap-1.5 px-2 text-xs font-semibold text-koma-foreground">
+                            <Edit3 size={14} aria-hidden="true" /> Editar
+                          </button>
+                        )
+                      )}
                     </div>
+                    {includeError?.productId === product.id && includeError.menuId === selectedMenuId && (
+                      <p role="alert" className="basis-full text-xs text-koma-danger-text">{includeError.message}</p>
+                    )}
                   </div>
                 );
               })}

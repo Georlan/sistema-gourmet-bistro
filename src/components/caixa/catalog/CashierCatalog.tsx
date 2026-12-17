@@ -300,6 +300,7 @@ export default function CashierCatalog({
   const [reuseSearch, setReuseSearch] = useState('');
   const [reuseProductId, setReuseProductId] = useState<string | null>(null);
   const [reuseSaving, setReuseSaving] = useState(false);
+  const reuseRequestPending = useRef(false);
   const [reuseError, setReuseError] = useState('');
 
   useEffect(() => {
@@ -607,19 +608,24 @@ export default function CashierCatalog({
   }, [apiProdutos, cardapios, optimisticOverrides, selectedCardapioId]);
 
   const includeExistingProductInMenu = async (product: Product, targetMenuId: string) => {
-    const response = await fetch(
-      `${apiBaseUrl}/produtos/${encodeURIComponent(product.id)}/cardapios/${encodeURIComponent(targetMenuId)}`,
-      { method: 'PUT', headers: authHeaders },
-    );
-    const body = await response.json().catch(() => null);
-    if (!response.ok) {
-      showToast(typeof body?.detail === 'string' ? body.detail : 'Não foi possível incluir o produto no cardápio.', 'error');
-      return;
+    if (reuseRequestPending.current) throw new Error('Aguarde a inclusão que já está em andamento.');
+    reuseRequestPending.current = true;
+    try {
+      const response = await fetch(
+        `${apiBaseUrl}/produtos/${encodeURIComponent(product.id)}/cardapios/${encodeURIComponent(targetMenuId)}`,
+        { method: 'PUT', headers: authHeaders },
+      );
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(userMessage(body?.detail, 'Não foi possível incluir o produto no cardápio.'));
+      }
+      invalidateCatalogCaches();
+      await fetchProdutos();
+      const targetName = cardapios?.find((menu) => menu.id === targetMenuId)?.nome;
+      showToast(targetName ? `"${product.nome}" incluído em ${targetName}.` : 'Produto incluído no cardápio.', 'success');
+    } finally {
+      reuseRequestPending.current = false;
     }
-    invalidateCatalogCaches();
-    await fetchProdutos();
-    const targetName = cardapios?.find((menu) => menu.id === targetMenuId)?.nome;
-    showToast(targetName ? `"${product.nome}" incluído em ${targetName} sem duplicar cadastro.` : 'Produto incluído no cardápio.', 'success');
   };
 
   const activeSelectedMenu = cardapios?.find((c) => c.id === selectedCardapioId);
@@ -675,6 +681,10 @@ export default function CashierCatalog({
 
   const isMarmitaCategory = (category: CatalogCategory) => /^(marmitas?|quentinhas?)$/i.test(category.nome.trim()) || Boolean(category.marmitaria_tamanho);
   const isMarmita = (product: Product) => Boolean(product.marmitaria_tamanho) || apiCategorias.some(category => category.id === product.categoria_id && isMarmitaCategory(category));
+  const canReuseCatalogProduct = (product: Product) =>
+    !product.familia_id && !product.marmitaria_tamanho
+    && !apiCategorias.some(category => category.id === product.categoria_id && category.marmitaria_tamanho)
+    && !(isMarmitaria && isMarmita(product));
   const startProduct = () => {
     lastProductTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setEditingProduct(null);
@@ -791,6 +801,7 @@ export default function CashierCatalog({
             selectedMenuId={selectedCardapioId}
             allProducts={apiProdutos}
             onSelectMenu={(menuId) => setSelectedCardapioId(menuId)}
+            canIncludeExistingInMenu={canReuseCatalogProduct}
             onIncludeExistingInMenu={includeExistingProductInMenu}
             customizationGroups={isMarmitaria ? [] : customizationGroups}
             familyLabels={familyLabels}
@@ -1019,7 +1030,7 @@ export default function CashierCatalog({
       {reuseMenuId && (() => {
         const search = reuseSearch.trim().toLocaleLowerCase('pt-BR');
         const candidates = apiProdutos.filter(product =>
-          !product.familia_id && !(isMarmitaria && isMarmita(product))
+          canReuseCatalogProduct(product)
           && !productIsInMenu(product, reuseMenuId)
           && product.nome.toLocaleLowerCase('pt-BR').includes(search));
         return (
@@ -1056,22 +1067,13 @@ export default function CashierCatalog({
                   className="min-h-11 rounded-xl px-4 text-sm font-bold disabled:opacity-50"
                   style={{ background: 'var(--koma-action-bg)', color: 'var(--koma-action-text)' }}
                   onClick={async () => {
-                    if (!reuseProductId || reuseSaving) return;
+                    const product = candidates.find(item => item.id === reuseProductId);
+                    if (!product || reuseRequestPending.current) return;
                     setReuseSaving(true);
                     setReuseError('');
                     try {
-                      const response = await fetch(
-                        `${apiBaseUrl}/produtos/${encodeURIComponent(reuseProductId)}/cardapios/${encodeURIComponent(reuseMenuId)}`,
-                        { method: 'PUT', headers: authHeaders },
-                      );
-                      if (!response.ok) {
-                        const body = await response.json().catch(() => null);
-                        throw new Error(typeof body?.detail === 'string' ? body.detail : 'Não foi possível adicionar o produto.');
-                      }
-                      invalidateCatalogCaches();
+                      await includeExistingProductInMenu(product, reuseMenuId);
                       setReuseMenuId(null);
-                      showToast('Produto adicionado ao cardápio.', 'success');
-                      await fetchProdutos();
                     } catch (error) {
                       setReuseError(error instanceof Error ? error.message : 'Não foi possível adicionar o produto. Tente novamente.');
                     } finally {
