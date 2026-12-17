@@ -84,6 +84,7 @@ for (const theme of ['dark', 'light'] as const) {
         await page.keyboard.press('Escape');
       }
     }
+    await expect(page.getByRole('link', { name: 'Ver cardápio', exact: true })).toHaveAttribute('href', /\/c\/bistro-qa(?:[?#]|$)/);
     await expect(page.getByText('Publicado agora:', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Visualizando:', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^2 sem preço/ })).toBeHidden();
