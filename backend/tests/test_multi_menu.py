@@ -1010,3 +1010,115 @@ def test_checked_publication_rejects_stale_ordered_selection_and_keeps_product_p
     finally:
         current_restaurante_id.reset(token_var)
         db.close()
+
+
+def test_portion_sizes_share_choices_without_leaking_paused_drafts_into_sale():
+    """Independent SKUs, zero-cost choices, no photo requirement and no accidental release."""
+    from app.models import GrupoModificador, OpcaoModificador, ProdutoGrupoModificador
+
+    tenant = 905
+    tenant_scope = current_restaurante_id.set(tenant)
+    db = SessionLocal()
+    try:
+        restaurant, _, _, token = _ensure_tenant(db, tenant, "Bancada tamanhos", "bancada-tamanhos")
+        headers = {"Authorization": f"Bearer {token}"}
+        menu_ids = []
+        for name, slug in [("Manhã", "manha"), ("Noite", "noite")]:
+            response = client.post("/produtos/menus", headers=headers, json={"nome": name, "identificador": slug})
+            assert response.status_code == 201, response.text
+            menu_ids.append(response.json()["id"])
+        morning, night = menu_ids
+        category = "qa905-cuscuz"
+        db.add(Categoria(id=category, restaurante_id=tenant, nome="Cuscuz"))
+        db.commit()
+
+        small, large, draft, tomorrow = ("qa905-" + suffix for suffix in ("p", "g", "paused", "night"))
+        price_by_id = {small: 8.50, large: 14.25}
+        live_items = [
+            (small, "Cuscuz P", 8.50, morning, True),
+            (large, "Cuscuz G", 14.25, morning, True),
+            (draft, "Cuscuz de teste pausado", 19, morning, False),
+            (tomorrow, "Cuscuz preparado para amanhã", 20, night, True),
+        ]
+        for product_id, name, price, assigned_menu, active in live_items:
+            created = client.post("/produtos/", headers=headers, json={
+                "id": product_id, "nome": name, "preco": price, "ativo": active,
+                "categoria_id": category, "cardapio_id": assigned_menu,
+            })
+            assert created.status_code == 201, created.text
+
+        fillings, toppings = "qa905-fillings", "qa905-toppings"
+        db.add_all([
+            GrupoModificador(id=fillings, restaurante_id=tenant, nome="Recheios incluídos",
+                            tipo="obrigatorio", min_selecoes=1, max_selecoes=3,
+                            validar_limites_no_pedido=True),
+            GrupoModificador(id=toppings, restaurante_id=tenant, nome="Finalização",
+                            tipo="opcional", min_selecoes=0, max_selecoes=3),
+        ])
+        db.flush()
+        for group_id, option_names in [
+            (fillings, ["Calabresa", "Ovo", "Frango", "Queijo"]),
+            (toppings, ["Vinagrete", "Molho branco", "Cheiro-verde"]),
+        ]:
+            for index, name in enumerate(option_names):
+                db.add(OpcaoModificador(
+                    id=f"{group_id}-{index}", restaurante_id=tenant, grupo_id=group_id,
+                    nome=name, preco_adicional=0, ativo=True,
+                ))
+            for sku in (small, large):
+                db.add(ProdutoGrupoModificador(
+                    restaurante_id=tenant, produto_id=sku, grupo_id=group_id,
+                    min_selecoes=None, max_selecoes=None, modo_selecao="tipos",
+                ))
+        db.commit()
+
+        assert client.post(f"/produtos/menus/{morning}/publicar", headers=headers).status_code == 200
+        public = client.get(f"/api/cardapio-digital/public?slug={restaurant.slug}")
+        assert public.status_code == 200, public.text
+        public_items = {row["id"]: row for row in public.json()["produtos"]}
+        assert {sku: row["preco"] for sku, row in public_items.items()} == price_by_id
+        for row in public_items.values():
+            assert not row["imagem_url"]
+            groups = {group["id"]: group for group in row["grupos_modificadores"]}
+            assert groups.keys() == {fillings, toppings}
+            assert (groups[fillings]["min_selecoes"], groups[fillings]["max_selecoes"]) == (1, 3)
+            assert groups[toppings]["min_selecoes"] == 0
+            assert all(option["preco_adicional"] == 0 for group in groups.values() for option in group["opcoes"])
+
+        def order(items):
+            return client.post("/cardapio/pedidos", json={
+                "restaurante_id": tenant, "itens": items, "cliente_nome": "Bancada",
+                "cliente_telefone": "11988887776", "endereco_entrega": "Rua de teste, 100",
+                "forma_pagamento": "na_entrega", "tipo_pedido": "delivery",
+            })
+
+        def item(sku, choices=()):
+            return {"produto_id": sku, "quantidade": 1, "modificador_ids": list(choices)}
+
+        paused = order([item(draft)])
+        assert paused.status_code == 404, paused.text
+        unlisted = order([item(tomorrow)])
+        assert unlisted.status_code == 400, unlisted.text
+        assert "cardápio inativo" in unlisted.json()["detail"]
+        for quantity in (0, 4):
+            invalid_choices = order([item(small, [f"{fillings}-{index}" for index in range(quantity)])])
+            assert invalid_choices.status_code == 400, invalid_choices.text
+            assert "entre 1 e 3 opções" in invalid_choices.json()["detail"]
+
+        valid = order([
+            item(small, [f"{fillings}-{index}" for index in range(3)] + [f"{toppings}-0"]),
+            item(large, [f"{fillings}-0"]),
+        ])
+        assert valid.status_code == 201, valid.text
+        orders = client.get("/comandas/detalhes/todos?fechada=false", headers=headers)
+        assert orders.status_code == 200, orders.text
+        placed = next(comanda for comanda in orders.json() if comanda["id"] == valid.json()["comanda_id"])
+        assert {row["produto_id"]: row["preco_unit"] for row in placed["itens"]} == price_by_id
+        catalog = client.get("/produtos/catalogo", headers=headers).json()
+        assert catalog["cardapios_ativos_ids"] == [morning]
+        by_id = {row["id"]: row for row in catalog["produtos"]}
+        assert not by_id[draft]["ativo"]
+        assert by_id[tomorrow]["cardapio_id"] == night
+    finally:
+        current_restaurante_id.reset(tenant_scope)
+        db.close()
