@@ -336,14 +336,24 @@ export default function CashierCatalog({
   }, [activeTab, activeSubTab, apiBaseUrl, authorization, cacheScopeKey, isMarmitaria]);
 
   const canUseGroups = !(isMarmitaria && editingProduct?.marmitaria_tamanho);
+  const pendingLinks = useRef<{scope:string; productId:string} | null>(null);
+  const [linkError,setLinkError] = useState('');
   const groupFilterRef = useRef<HTMLInputElement>(null);
   // Carrega os grupos quando o editor é aberto, reutilizando o cache em memória
   // até ser invalidado por uma mutação ou troca de tenant/auth.
   useEffect(() => {
     if (!showProductModal || !canUseGroups) {
+      pendingLinks.current = null;
+      setLinkError('');
       setCustomizationsLoaded(false);
       return;
     }
+    // After a successful POST a failed link write promotes the draft to an existing SKU.
+    // Keep its selections and original snapshot until retry or close.
+    if (pendingLinks.current?.scope === cacheScopeKey &&
+        pendingLinks.current.productId === editingProduct?.id && !hasVariants) return;
+    pendingLinks.current = null;
+    setLinkError('');
     let cancelled = false;
     setLoadingCustomizations(true);
     setCustomizationsLoaded(false);
@@ -1486,9 +1496,12 @@ export default function CashierCatalog({
                           grupos_diretos_anteriores: previous,
                         }),
                       },
-                    );
-                    if (!linkResponse.ok) {
-                      const errorPayload = await linkResponse.json().catch(() => ({}));
+                    ).catch(()=>null);
+                    if (!linkResponse?.ok) {
+                      const errorPayload = linkResponse ? await linkResponse.json().catch(() => ({})) : {};
+                      pendingLinks.current = {scope:cacheScopeKey,productId:savedProductId};
+                      setLinkError(typeof errorPayload.detail==='string' ? errorPayload.detail : 'Produto salvo. Tente salvar os vínculos novamente.');
+                      if (!isMarmitaria) setProductEditorTab('adicionais');
                       setEditingProduct(savedProduct);
                       setProdFormId(savedProductId);
                       await fetchProdutos();
@@ -1498,6 +1511,8 @@ export default function CashierCatalog({
                       );
                       return;
                     }
+                    pendingLinks.current = null;
+                    setLinkError('');
                     setPreviousCustomizationIds(selected);
                     customizationGroupsCacheRef.current = null;
                   }
@@ -2344,6 +2359,7 @@ export default function CashierCatalog({
                       />
                     </div>
                   )}
+                  {linkError && <p role="alert" className="text-sm font-bold" style={{color:'var(--koma-danger-text)'}}>{linkError}</p>}
                   {loadingCustomizations && <p className="text-xs text-koma-muted">Carregando escolhas e adicionais…</p>}
                   {customizationError && <p role="alert" className="text-xs" style={{ color: 'var(--koma-danger-text)' }}>{customizationError} {hasVariants ? 'Reabra o produto antes de salvar.' : 'O produto simples pode ser salvo sem alterar seus vínculos.'}</p>}
                   {!loadingCustomizations && customizationsLoaded && customizationGroups.length === 0 && (

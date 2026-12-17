@@ -70,6 +70,7 @@ test('multi-cardápio, pendência de preço, intenção do editor, Escape e dist
     if(route.request().method()==='PUT'){
       linkWrites++;
       expect(route.request().postDataJSON()).toEqual({grupo_ids:['grp-extras','grp-ponto'],grupos_diretos_anteriores:['grp-ponto']});
+      if(linkWrites===1) return route.fulfill({status:503,json:{detail:'Tente salvar os vínculos novamente.'}});
       modifierGroups[1].produto_ids.push('burger-1');
     }
     const pid = new URL(route.request().url()).pathname.split('/')[2];
@@ -156,7 +157,10 @@ test('multi-cardápio, pendência de preço, intenção do editor, Escape e dist
   await editor.getByRole('tab', { name: 'Produto', exact: true }).click();
   await expect(editor.locator('#product-description')).toHaveValue('Pão brioche, blend 160g e queijo prato.');
   await editor.getByRole('button', { name: 'Salvar alterações' }).click();
-  await expect.poll(()=>linkWrites).toBe(1);
+  await expect(editor.getByRole('alert').filter({hasText:'Tente salvar os vínculos novamente.'})).toBeVisible();
+  await expect(editor.getByLabel('Associar Adicionais da casa ao produto')).toBeChecked();
+  await editor.getByRole('button', { name: 'Salvar alterações' }).click();
+  await expect.poll(()=>linkWrites).toBe(2);
   await expect(editor).toHaveCount(0);
   await expect(page.locator('article', { hasText: 'X-Burger Artesanal' })).toContainText('queijo prato');
 
