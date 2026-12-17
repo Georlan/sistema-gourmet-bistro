@@ -6,7 +6,7 @@ import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 
 import { MAX_IMAGE_UPLOAD_SOURCE_BYTES, prepareImageUpload } from '../../../utils/imageUpload';
 import { buildMultipartUploadHeaders } from '../../../utils/multipartUpload';
-import { ArrowUpRight, CheckCircle2, ChefHat, Image as ImageIcon, Layers, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { CheckCircle2, ChefHat, Image as ImageIcon, Layers, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { productIsInMenu, type CatalogCategory } from '../../../catalog/catalog';
 import { Product, CardapioMenu } from '../../../types';
@@ -20,6 +20,7 @@ import { CardapioCategoriasTab } from '../../cardapio/CardapioCategoriasTab';
 import { CardapioProdutosTab, type BatchEditPayload } from '../../cardapio/CardapioProdutosTab';
 import { CategoriaModal } from '../../cardapio/CategoriaModal';
 import { QuickMenuImportModal } from '../../cardapio/QuickMenuImportModal';
+import { normalizeChoice } from '../../../domain/complementReview';
 import ComplementosTab from '../../cardapio/ComplementosTab';
 import MoneyInput from '../../MoneyInput';
 import MarmitariaTamanhos from '../../cardapio/MarmitariaTamanhos';
@@ -146,7 +147,7 @@ export default function CashierCatalog({
   const editorSectionId = useId();
   const [productEditorTab, setProductEditorTab] = useState<(typeof productEditorSections)[number][0]>('produto');
   const sectionProps = (section: typeof productEditorTab) => ({
-    hidden: isMarmitaria ? section === 'variacoes' || section === 'adicionais' : productEditorTab !== section,
+    hidden: isMarmitaria ? section === 'variacoes' : productEditorTab !== section,
     id: `${editorSectionId}-panel-${section}`,
     role: isMarmitaria ? undefined : 'tabpanel',
     'aria-labelledby': isMarmitaria ? undefined : `${editorSectionId}-tab-${section}`,
@@ -334,10 +335,25 @@ export default function CashierCatalog({
     return () => { cancelled = true; };
   }, [activeTab, activeSubTab, apiBaseUrl, authorization, cacheScopeKey, isMarmitaria]);
 
+  const canUseGroups = !(isMarmitaria && editingProduct?.marmitaria_tamanho);
+  const pendingLinks = useRef<{scope:string; productId:string} | null>(null);
+  const [linkError,setLinkError] = useState('');
+  const groupFilterRef = useRef<HTMLInputElement>(null);
   // Carrega os grupos quando o editor é aberto, reutilizando o cache em memória
   // até ser invalidado por uma mutação ou troca de tenant/auth.
   useEffect(() => {
-    if (!showProductModal || isMarmitaria) return;
+    if (!showProductModal || !canUseGroups) {
+      pendingLinks.current = null;
+      setLinkError('');
+      setCustomizationsLoaded(false);
+      return;
+    }
+    // After a successful POST a failed link write promotes the draft to an existing SKU.
+    // Keep its selections and original snapshot until retry or close.
+    if (pendingLinks.current?.scope === cacheScopeKey &&
+        pendingLinks.current.productId === editingProduct?.id && !hasVariants) return;
+    pendingLinks.current = null;
+    setLinkError('');
     let cancelled = false;
     setLoadingCustomizations(true);
     setCustomizationsLoaded(false);
@@ -385,7 +401,7 @@ export default function CashierCatalog({
     }).finally(() => { if (!cancelled) setLoadingCustomizations(false); });
     return () => { cancelled = true; };
     // A autorização é a identidade de leitura; mudanças no formulário não disparam novas consultas.
-  }, [showProductModal, editingProduct?.id, editingFamilyId, hasVariants, apiBaseUrl, authorization, cacheScopeKey, isMarmitaria]);
+  }, [showProductModal, editingProduct?.id, editingFamilyId, hasVariants, apiBaseUrl, authorization, cacheScopeKey, canUseGroups]);
 
   // Existing families load into the same editor; reuse cached families when available.
   useEffect(() => {
@@ -1003,6 +1019,10 @@ export default function CashierCatalog({
             authHeaders={authHeaders}
             produtos={apiProdutos}
             marmitariaCadastro={isMarmitaria}
+            menuContext={cardapios?.length ? {
+              selected:activeSelectedMenu?.nome,
+              published:cardapios.filter(c=>activeMenuIds.includes(c.id)).map(c=>c.nome),
+            }:undefined}
             onShowNotification={(msg, type) => showToast(msg, type === 'error' ? 'error' : 'success')}
             onGroupsChanged={() => {
               customizationGroupsCacheRef.current = null;
@@ -1462,7 +1482,7 @@ export default function CashierCatalog({
                   // o produto recém-criado, evitando criar uma duplicata no retry.
                   const selected = [...selectedCustomizationIds].sort();
                   const previous = [...previousCustomizationIds].sort();
-                  const changedLinks = customizationsLoaded
+                  const changedLinks = canUseGroups && customizationsLoaded
                     && (selected.length !== previous.length
                       || selected.some((id, index) => id !== previous[index]));
                   if (changedLinks) {
@@ -1476,9 +1496,12 @@ export default function CashierCatalog({
                           grupos_diretos_anteriores: previous,
                         }),
                       },
-                    );
-                    if (!linkResponse.ok) {
-                      const errorPayload = await linkResponse.json().catch(() => ({}));
+                    ).catch(()=>null);
+                    if (!linkResponse?.ok) {
+                      const errorPayload = linkResponse ? await linkResponse.json().catch(() => ({})) : {};
+                      pendingLinks.current = {scope:cacheScopeKey,productId:savedProductId};
+                      setLinkError(typeof errorPayload.detail==='string' ? errorPayload.detail : 'Produto salvo. Tente salvar os vínculos novamente.');
+                      if (!isMarmitaria) setProductEditorTab('adicionais');
                       setEditingProduct(savedProduct);
                       setProdFormId(savedProductId);
                       await fetchProdutos();
@@ -1488,6 +1511,8 @@ export default function CashierCatalog({
                       );
                       return;
                     }
+                    pendingLinks.current = null;
+                    setLinkError('');
                     setPreviousCustomizationIds(selected);
                     customizationGroupsCacheRef.current = null;
                   }
@@ -2301,58 +2326,31 @@ export default function CashierCatalog({
               </div>
               <div {...sectionProps('adicionais')} className="space-y-3 sm:space-y-4">
               {renderSectionIntro('adicionais')}
-              {!isMarmitaria && (
+              {canUseGroups && (
                 <section aria-label="Personalizações deste produto" className="space-y-3 rounded-xl border border-koma-border bg-koma-panel p-3">
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                    <span
-                      className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold"
-                      style={{
-                        background: 'var(--koma-info-bg)',
-                        borderColor: 'var(--koma-info-border)',
-                        color: 'var(--koma-info-text)',
-                      }}
-                    >
-                      Escolha inclusa (R$ 0)
-                    </span>
-                    <span
-                      className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold"
-                      style={{
-                        background: 'var(--koma-warning-bg)',
-                        borderColor: 'var(--koma-warning-border)',
-                        color: 'var(--koma-warning-text)',
-                      }}
-                    >
-                      Adicional pago (+R$)
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-full border border-koma-border bg-koma-card px-2 py-0.5 font-medium text-koma-muted">
-                      Sabores/Tamanhos ficam em Variações
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="space-y-1">
-                      <h4 className="text-sm font-bold text-koma-foreground">{hasVariants ? 'Personalizações compartilhadas' : 'O cliente pode personalizar?'}</h4>
-                      <p className="text-xs text-koma-muted">
-                        {hasVariants ? 'A seleção vale para todas as variações deste produto.' :
-                          'Reutilize grupos existentes abaixo sem recriar opções.'}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowProductModal(false);
-                        setActiveSubTab('complementos');
-                      }}
-                      className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-card px-3 text-xs font-bold text-koma-foreground transition hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
-                    >
-                      <span>Gerenciar em Complementos</span>
-                      <ArrowUpRight size={14} aria-hidden="true" />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button type="button" disabled={!customizationsLoaded || !customizationGroups.length}
+                      onClick={()=>groupFilterRef.current?.focus()}
+                      className="min-h-11 rounded-xl border border-koma-border bg-koma-card px-3 text-sm font-bold text-koma-foreground focus-visible:outline-2">
+                      Usar grupo existente
                     </button>
+                    {customizationsLoaded && <span aria-live="polite" className="text-xs font-semibold text-koma-secondary">
+                      {new Set([...selectedCustomizationIds,...inheritedCustomizationIds]).size} selecionados
+                    </span>}
                   </div>
+                  <p className="text-xs text-koma-secondary">
+                    {hasVariants ? 'Vale para todas as variações. Para uma só, use Atribuir em Complementos.' :
+                      'Salve o produto para aplicar. Desmarcar não exclui o grupo.'}
+                  </p>
+                  {customizationsLoaded && customizationGroups.some(g=>previousCustomizationIds.includes(g.id)!==selectedCustomizationIds.includes(g.id)) &&
+                    <p role="status" className="text-sm font-semibold">{customizationGroups.filter(g=>previousCustomizationIds.includes(g.id)!==selectedCustomizationIds.includes(g.id))
+                      .map(g=>(selectedCustomizationIds.includes(g.id)?'Adicionar ':'Remover vínculo com ')+g.nome).join(' · ')}</p>}
                   {customizationsLoaded && customizationGroups.length > 0 && (
                     <div className="relative">
                       <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" aria-hidden="true" />
                       <input
                         type="search"
+                        ref={groupFilterRef}
                         value={customizationSearch}
                         onChange={(event) => setCustomizationSearch(event.target.value)}
                         aria-label="Filtrar grupos de opções"
@@ -2361,17 +2359,18 @@ export default function CashierCatalog({
                       />
                     </div>
                   )}
+                  {linkError && <p role="alert" className="text-sm font-bold" style={{color:'var(--koma-danger-text)'}}>{linkError}</p>}
                   {loadingCustomizations && <p className="text-xs text-koma-muted">Carregando escolhas e adicionais…</p>}
                   {customizationError && <p role="alert" className="text-xs" style={{ color: 'var(--koma-danger-text)' }}>{customizationError} {hasVariants ? 'Reabra o produto antes de salvar.' : 'O produto simples pode ser salvo sem alterar seus vínculos.'}</p>}
                   {!loadingCustomizations && customizationsLoaded && customizationGroups.length === 0 && (
                     <p className="text-xs text-koma-muted">Ainda não há escolhas cadastradas. Crie grupos reutilizáveis na aba Complementos.</p>
                   )}
                   {customizationsLoaded && (() => {
-                    const query = customizationSearch.trim().toLocaleLowerCase('pt-BR');
+                    const query = normalizeChoice(customizationSearch);
                     const visibleGroups = query
                       ? customizationGroups.filter(group =>
-                          group.nome.toLocaleLowerCase('pt-BR').includes(query)
-                          || group.opcoes.some(option => option.nome.toLocaleLowerCase('pt-BR').includes(query)))
+                          normalizeChoice(group.nome).includes(query)
+                          || group.opcoes.some(option => normalizeChoice(option.nome).includes(query)))
                       : customizationGroups;
                     if (customizationGroups.length > 0 && visibleGroups.length === 0) {
                       return (
@@ -2407,9 +2406,10 @@ export default function CashierCatalog({
                               className="mt-0.5 h-4 w-4 accent-[var(--koma-action-bg)]"
                               checked={selected || inherited}
                               disabled={isLoading || inherited}
-                              onChange={event => setSelectedCustomizationIds(ids =>
-                                event.target.checked ? [...ids, group.id] : ids.filter(id => id !== group.id)
-                              )}
+                              onChange={event => {
+                                const checked = event.currentTarget.checked;
+                                setSelectedCustomizationIds(ids => checked ? [...ids, group.id] : ids.filter(id => id !== group.id));
+                              }}
                               aria-label={`Associar ${group.nome} ao produto`}
                             />
                             <span className="min-w-0 flex-1 space-y-1.5">
@@ -2426,7 +2426,7 @@ export default function CashierCatalog({
                                   {pricingLabel}
                                 </span>
                                 <span className="rounded-full border border-koma-border bg-koma-raised px-2 py-0.5 text-[11px] font-semibold text-koma-secondary">
-                                  {group.min_selecoes > 0 ? 'Obrigatória' : 'Opcional'}
+                                  {group.min_selecoes > 0 ? 'Obrigatória' : 'Opcional'} · {group.min_selecoes} a {group.max_selecoes}
                                 </span>
                               </span>
                               <span className="block text-koma-secondary leading-relaxed">

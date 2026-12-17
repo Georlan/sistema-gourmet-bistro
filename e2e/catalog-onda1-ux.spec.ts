@@ -45,7 +45,7 @@ test('multi-cardápio, pendência de preço, intenção do editor, Escape e dist
       nome: 'Adicionais da casa',
       min_selecoes: 0,
       max_selecoes: 3,
-      produto_ids: ['burger-1'],
+      produto_ids: [] as string[],
       categoria_ids: [],
       opcoes: [
         { id: 'op-3', nome: 'Bacon crocante', preco_adicional: 5.5, ativo: true },
@@ -65,7 +65,14 @@ test('multi-cardápio, pendência de preço, intenção do editor, Escape e dist
     },
   }));
   await page.route('**/cardapio/modificadores/grupos', (route) => route.fulfill({ json: modifierGroups }));
+  let linkWrites = 0;
   await page.route('**/produtos/*/personalizacoes', (route) => {
+    if(route.request().method()==='PUT'){
+      linkWrites++;
+      expect(route.request().postDataJSON()).toEqual({grupo_ids:['grp-extras','grp-ponto'],grupos_diretos_anteriores:['grp-ponto']});
+      if(linkWrites===1) return route.fulfill({status:503,json:{detail:'Tente salvar os vínculos novamente.'}});
+      modifierGroups[1].produto_ids.push('burger-1');
+    }
     const pid = new URL(route.request().url()).pathname.split('/')[2];
     return route.fulfill({
       json: {
@@ -134,15 +141,26 @@ test('multi-cardápio, pendência de preço, intenção do editor, Escape e dist
   await expect(editor.getByRole('heading', { name: 'Preço, turnos e disponibilidade' })).toBeVisible();
   await expect(editor.getByRole('region', { name: 'Operação e preparo' })).toContainText('Em breve');
 
+  await editor.getByRole('tab', {name:'Produto',exact:true}).click();
+  await editor.locator('#product-description').fill('Pão brioche, blend 160g e queijo prato.');
   await editor.getByRole('tab', { name: 'Adicionais', exact: true }).click();
+  await editor.getByRole('button',{name:'Usar grupo existente'}).click();
+  await expect(editor.getByLabel('Filtrar grupos de opções')).toBeFocused();
+  await editor.getByLabel('Associar Adicionais da casa ao produto').check();
+  await expect(editor.getByText('Adicionar Adicionais da casa')).toBeVisible();
+  expect(linkWrites).toBe(0);
   await expect(editor.getByText('Escolha inclusa (R$ 0)').first()).toBeVisible();
   await expect(editor.getByText('Adicional pago (+R$)').first()).toBeVisible();
   await expect(editor.getByText(/Bacon crocante \(\+R\$ 5,50\)/)).toBeVisible();
   await expect(editor.getByText(/Ao ponto \(incluso\)/)).toBeVisible();
 
   await editor.getByRole('tab', { name: 'Produto', exact: true }).click();
-  await editor.locator('#product-description').fill('Pão brioche, blend 160g e queijo prato.');
+  await expect(editor.locator('#product-description')).toHaveValue('Pão brioche, blend 160g e queijo prato.');
   await editor.getByRole('button', { name: 'Salvar alterações' }).click();
+  await expect(editor.getByRole('alert').filter({hasText:'Tente salvar os vínculos novamente.'})).toBeVisible();
+  await expect(editor.getByLabel('Associar Adicionais da casa ao produto')).toBeChecked();
+  await editor.getByRole('button', { name: 'Salvar alterações' }).click();
+  await expect.poll(()=>linkWrites).toBe(2);
   await expect(editor).toHaveCount(0);
   await expect(page.locator('article', { hasText: 'X-Burger Artesanal' })).toContainText('queijo prato');
 

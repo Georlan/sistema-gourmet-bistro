@@ -5,6 +5,7 @@ import type { GrupoModificador } from './ComplementosTab';
 
 type Props = {
   grupos: GrupoModificador[];
+  menuContext?: {selected?: string; published: string[]};
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   onSaved: () => Promise<void>;
@@ -15,7 +16,7 @@ type Props = {
 const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
 
 /** Availability draft; never recreates options or edits composition/prices. */
-export function CardapioDiarioEditor({ grupos, apiBaseUrl, authHeaders, onSaved, onReload, onEditGroup, onDirtyChange }: Props) {
+export function CardapioDiarioEditor({ menuContext, grupos, apiBaseUrl, authHeaders, onSaved, onReload, onEditGroup, onDirtyChange }: Props) {
   const original = useMemo(() => new Map(grupos.flatMap(g => g.opcoes.filter(o => o.id).map(o => [o.id!, o.ativo !== false] as const))), [grupos]);
   const [draft, setDraft] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState('');
@@ -48,22 +49,21 @@ export function CardapioDiarioEditor({ grupos, apiBaseUrl, authHeaders, onSaved,
   const summaryStats = useMemo(() => {
     let editableTotal = 0;
     let editableActive = 0;
-    let automaticGroups = 0;
-    let editableGroups = 0;
+    let savedActive = 0;
     for (const group of grupos) {
       const automatic = Boolean(group.grupo_origem_id) && group.opcoes.every(option => Boolean(option.opcao_origem_id));
       if (automatic) {
-        automaticGroups += 1;
         continue;
       }
-      editableGroups += 1;
+
       for (const option of group.opcoes) {
         if (!option.id || option.opcao_origem_id) continue;
         editableTotal += 1;
+        if (original.get(option.id)) savedActive += 1;
         if ((draft[option.id] ?? original.get(option.id) ?? false)) editableActive += 1;
       }
     }
-    return { editableTotal, editableActive, automaticGroups, editableGroups };
+    return { editableTotal, editableActive, savedActive };
   }, [draft, grupos, original]);
 
   const setGroupAvailability = (group: GrupoModificador, targetActive: boolean) => {
@@ -114,23 +114,24 @@ export function CardapioDiarioEditor({ grupos, apiBaseUrl, authHeaders, onSaved,
               </h2>
             </div>
             <p className="mt-2 text-sm text-koma-muted">
-              Marque as opções disponíveis hoje por grupo. Revise e salve para publicar no cardápio.
+              Você edita a disponibilidade dos complementos. Salvar altera agora todos os produtos vinculados.
             </p>
             <p className="mt-1 text-xs text-koma-muted">
-              Vale para todas as quentinhas e canais vinculados sem alterar preços, tamanhos ou fichas técnicas. Horários de funcionamento ficam em Cardápio Online.
+              {menuContext && <span className="block font-semibold text-koma-foreground">Em Produtos · {menuContext.selected || 'Sem seleção'} | No ar · {menuContext.published.join(', ') || 'Nenhum'}</span>}
+              Para outro dia, prepare um cardápio fora do ar em Produtos. Publicação manual. Complementos compartilhados valem em todos.
             </p>
           </div>
           <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
             <div className="rounded-xl border border-koma-border bg-koma-card px-3 py-2">
-              <span className="block text-[11px] text-koma-muted">Disponíveis</span>
+              <span className="block text-[11px] text-koma-muted">Na seleção</span>
               <strong className="text-sm font-bold text-koma-foreground">
                 {summaryStats.editableActive}/{summaryStats.editableTotal}
               </strong>
             </div>
             <div className="rounded-xl border border-koma-border bg-koma-card px-3 py-2">
-              <span className="block text-[11px] text-koma-muted">Grupos</span>
+              <span className="block text-[11px] text-koma-muted">Salvas</span>
               <strong className="text-sm font-bold text-koma-foreground">
-                {summaryStats.editableGroups}{summaryStats.automaticGroups > 0 ? `+${summaryStats.automaticGroups}` : ''}
+                {summaryStats.savedActive}/{summaryStats.editableTotal}
               </strong>
             </div>
             <div className="rounded-xl border border-koma-border bg-koma-card px-3 py-2">
