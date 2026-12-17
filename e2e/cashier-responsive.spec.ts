@@ -150,7 +150,7 @@ test('Caixa respeita scroll móvel e colunas simultâneas no desktop', async ({ 
     }
     await page.getByRole('tab', { name: /Retiradas/ }).click();
     await expect(page.getByRole('tab', { name: /Retiradas/ })).toHaveAttribute('aria-selected', 'true');
-    await expect(enabledColumns.filter({ has: page.getByRole('heading', { name: 'Retiradas', exact: true }) })).toBeVisible();
+    await expect(enabledColumns.and(page.getByRole('region', { name: 'Retiradas', exact: true }))).toBeVisible();
   } else {
     await expect(stageTabs).toBeHidden();
     await expect(enabledColumns).toHaveCount(3);
@@ -417,7 +417,7 @@ test('Relatórios preservam uma leitura responsiva sem consultas legadas duplica
 
   const reportsSubnav = page.locator('.cashier-subnav');
   const reportLabels = ['Visão geral', 'Recebimentos', 'DRE Gerencial', 'Fluxo de Caixa',
-    'Contas a pagar e receber', 'Vendas por produto', 'Inteligência do Cardápio', 'Desempenho da equipe'];
+    'Contas a pagar e receber', 'Vendas por produto', 'Inteligência do Cardápio', 'Desempenho da equipe', 'Entregas'];
   await expect(reportsSubnav.locator('button[data-navigation-id]')).toHaveCount(reportLabels.length);
   for (const label of reportLabels) await expect(reportsSubnav.getByRole('button', { name: label, exact: true })).toHaveCount(1);
 
@@ -431,7 +431,7 @@ test('Relatórios preservam uma leitura responsiva sem consultas legadas duplica
   }
 
   await reportsSubnav.getByRole('button', { name: 'Recebimentos', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Recebimentos por meio' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Conciliação por meio de pagamento', exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 
   await reportsSubnav.getByRole('button', { name: 'Vendas por produto', exact: true }).click();

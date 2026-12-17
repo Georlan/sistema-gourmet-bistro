@@ -110,8 +110,13 @@ for (const theme of ['dark', 'light'] as const) {
         }
       }
 
-      const subnavButtons = page.locator('.cashier-subnav__button');
-      await expect(subnavButtons).toHaveCount(5);
+      const salesTabs = ['Pedidos', 'Novo pedido', 'Salão', 'Cozinha', 'Entregas', 'Histórico'];
+      const subnav = page.locator('.cashier-subnav');
+      const subnavButtons = subnav.locator('.cashier-subnav__button');
+      await expect(subnavButtons).toHaveCount(salesTabs.length);
+      for (const tab of salesTabs) {
+        await expect(subnav.getByRole('button', { name: new RegExp(`^${tab}(?: \\d+)?$`) })).toHaveCount(1);
+      }
       for (const button of await subnavButtons.all()) {
         const buttonBox = await button.boundingBox();
         expect(buttonBox?.height ?? 0).toBeGreaterThanOrEqual(44);
