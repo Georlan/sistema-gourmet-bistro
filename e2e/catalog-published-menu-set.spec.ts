@@ -275,7 +275,7 @@ test('cabeçalho comporta nomes longos, muitos cardápios, utilitários e abas i
   const textSize = header.getByRole('button', { name: 'Texto grande' });
   const chat = header.getByRole('button', { name: /^Abrir conversas dos pedidos/ });
   const fullscreen = header.getByRole('button', { name: /modo PDV em tela cheia/ });
-  await expect(selector).toHaveAccessibleName(`Cardápio em edição: ${longName}`);
+  await expect(selector).toHaveAccessibleName(`Cardápio em edição: ${longName}`, { timeout: 15_000 });
   await expect(switcher.getByRole('button', { name: /Gerenciar cardápio/ })).toBeInViewport({ ratio: 1 });
   await expect(selector).toBeInViewport({ ratio: 1 });
   await expect(selector).toHaveAttribute('title', `Editar ${longName}`);

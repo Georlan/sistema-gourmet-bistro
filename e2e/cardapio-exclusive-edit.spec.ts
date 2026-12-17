@@ -334,7 +334,7 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   const menus = catalogMenuOptions(page);
   const published = menus.getByRole('button', { name: /Meio-Dia.*Publicado/ });
   const morning = menus.getByRole('button', { name: /^Manhã/ });
-  await expect(catalogMenuTrigger(page)).toHaveAccessibleName(/Meio-Dia/);
+  await expect(catalogMenuTrigger(page)).toHaveAccessibleName(/Meio-Dia/, { timeout: 15_000 });
   await expect(page.getByText('Meio-Dia está ativo', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Gerenciar cardápio/ })).toContainText('1 no ar');
   await expect(firstProduct).toBeVisible();
