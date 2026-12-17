@@ -49,6 +49,7 @@ interface ComplementosTabProps {
   onShowNotification?: (msg: string, type?: 'success' | 'error') => void;
   onGroupsChanged?: () => void;
   marmitariaCadastro?: boolean;
+  menuContext?: {selected?: string; published: string[]};
 }
 
 export default function ComplementosTab(props: ComplementosTabProps) {
@@ -62,6 +63,7 @@ function StoreComplements({
   onShowNotification,
   onGroupsChanged,
   marmitariaCadastro = false,
+  menuContext,
 }: ComplementosTabProps) {
   const actionDialog = useActionDialog(authHeaders.Authorization);
   const [grupos, setGrupos] = useState<GrupoModificador[]>([]);
@@ -486,6 +488,7 @@ function StoreComplements({
       }} />}
       {marmitariaCadastro && <div className="flex flex-wrap items-center gap-2" aria-label="Modo de edição dos complementos">
         <button
+          aria-pressed={dailyMode}
           onClick={() => setDailyMode(true)}
           className={clsx('min-h-11 rounded-xl border px-4 py-2 text-sm font-bold transition-colors', dailyMode ? 'border-transparent' : 'border-koma-border bg-koma-card text-koma-secondary hover:text-koma-foreground')}
           style={dailyMode ? { background: 'var(--kc-chrome-selected, var(--koma-action-bg))', color: 'var(--kc-chrome-on-selected, var(--koma-action-text))' } : undefined}
@@ -494,6 +497,7 @@ function StoreComplements({
         </button>
         <button
           disabled={dailyPending}
+          aria-pressed={!dailyMode}
           onClick={() => setDailyMode(false)}
           className={clsx('min-h-11 rounded-xl border px-4 py-2 text-sm font-bold transition-colors disabled:opacity-40', !dailyMode ? 'border-transparent' : 'border-koma-border bg-koma-card text-koma-secondary hover:text-koma-foreground')}
           style={!dailyMode ? { background: 'var(--kc-chrome-selected, var(--koma-action-bg))', color: 'var(--kc-chrome-on-selected, var(--koma-action-text))' } : undefined}
@@ -518,7 +522,7 @@ function StoreComplements({
           <button onClick={() => void fetchCatalogBindings()} className="font-bold underline">Tentar novamente</button>
         </div>
       )}
-      {marmitariaCadastro && dailyMode && !catalogError && (loading ? <p role="status" className="p-6 text-koma-muted">Carregando cardápio do dia…</p> : <CardapioDiarioEditor grupos={grupos} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onEditGroup={handleOpenModal} onDirtyChange={setDailyPending} onReload={fetchCatalogBindings} onSaved={async () => { onShowNotification?.('Cardápio do dia salvo.', 'success'); await fetchCatalogBindings(); }} />)}
+      {marmitariaCadastro && dailyMode && !catalogError && (loading ? <p role="status" className="p-6 text-koma-muted">Carregando cardápio do dia…</p> : <CardapioDiarioEditor menuContext={menuContext} grupos={grupos} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onEditGroup={handleOpenModal} onDirtyChange={setDailyPending} onReload={fetchCatalogBindings} onSaved={async () => { onShowNotification?.('Cardápio do dia salvo.', 'success'); await fetchCatalogBindings(); }} />)}
       {(!marmitariaCadastro || !dailyMode) && !catalogError && <div className="space-y-3">
       <div>
         <div className="flex flex-wrap items-center gap-2">

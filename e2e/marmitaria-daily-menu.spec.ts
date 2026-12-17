@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { mockCashierBackend, seedCashierSession, cashierConfig } from './fixtures/cashier';
 
 test('daily marmitaria selection reviews once, preserves draft on failure and synchronizes extras', async ({ page }, info) => {
-  test.skip(!['desktop-1366', 'mobile-390'].includes(info.project.name));
+  test.skip(!['desktop-1366', 'mobile-390', 'mobile-360'].includes(info.project.name));
   await mockCashierBackend(page);
   await seedCashierSession(page);
   await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
