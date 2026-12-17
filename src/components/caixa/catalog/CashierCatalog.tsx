@@ -53,7 +53,8 @@ interface Props {
   cardapioAtivoId?: string | null;
   cardapiosAtivosIds?: string[];
   cardapioAtivoNome?: string | null;
-  catalogHeaderTarget?: HTMLDivElement | null;
+  catalogHeaderRef?: RefObject<HTMLDivElement | null>;
+  hasCatalogHeader?: boolean;
 }
 
 interface ProductCustomizationGroup {
@@ -110,7 +111,8 @@ export default function CashierCatalog({
   cardapioAtivoId,
   cardapiosAtivosIds,
   cardapioAtivoNome,
-  catalogHeaderTarget,
+  catalogHeaderRef,
+  hasCatalogHeader,
 }: Props) {
   // O catálogo é carregado sob demanda. Só o atalho do Cardápio online solicita foco.
   useEffect(() => {
@@ -283,6 +285,11 @@ export default function CashierCatalog({
     setOptimisticOverrides({});
   }, [apiProdutos]);
 
+  const [catalogHeaderTarget, setCatalogHeaderTarget] = useState<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    // The shell owns the slot; this deferred Products section owns the picker and its state.
+    setCatalogHeaderTarget(hasCatalogHeader ? catalogHeaderRef?.current ?? null : null);
+  }, [catalogHeaderRef, hasCatalogHeader]);
   const [selectedCardapioId, setSelectedCardapioId] = useState<string | null>(
     () => cardapioAtivoId || (cardapios && cardapios.length > 0 ? cardapios[0].id : null),
   );

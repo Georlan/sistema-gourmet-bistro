@@ -300,7 +300,7 @@ export function CaixaPanel({
 
   const cashierContentRef = useRef<HTMLDivElement>(null);
   const billingToolbarRef = useRef<HTMLDivElement>(null);
-  const [catalogHeaderTarget, setCatalogHeaderTarget] = useState<HTMLDivElement | null>(null);
+  const catalogHeaderRef = useRef<HTMLDivElement>(null);
   const promotionsFocusPending = useRef(false);
 
   const openPromotionsFromOnlineMenu = () => {
@@ -908,7 +908,7 @@ export function CaixaPanel({
                 {(activeTab === 'assinatura_pix' || (activeTab === 'configuracoes' && activeSubTab === 'planos')) && 'Conta & assinatura'}
                 {(activeTab === 'cardapio_digital' || activeSubTab === 'cardapio_digital') && 'Cardápio online'}
               </h2>
-              {hasCatalogHeader && <div ref={setCatalogHeaderTarget} className="cashier-topbar__catalog-slot" />}
+              {hasCatalogHeader && <div ref={catalogHeaderRef} className="cashier-topbar__catalog-slot" />}
               <img className="cashier-topbar__art" src="/brand/cashier/cashier-counter-v1.svg" alt="" aria-hidden="true" width="80" height="48" />
               <div className="cashier-topbar__status" role="status" aria-live="polite" aria-atomic="true">
                 {toastData && toastData.type !== 'error' && (
@@ -1344,7 +1344,8 @@ export function CaixaPanel({
                 cardapioAtivoId: catalog.cardapio_ativo_id,
                 cardapiosAtivosIds: catalog.cardapios_ativos_ids,
                 cardapioAtivoNome: catalog.cardapio_ativo_nome,
-                catalogHeaderTarget: hasCatalogHeader ? catalogHeaderTarget : null,
+                catalogHeaderRef,
+                hasCatalogHeader,
               }}
             />
 
