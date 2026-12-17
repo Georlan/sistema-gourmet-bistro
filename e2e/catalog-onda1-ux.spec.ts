@@ -91,10 +91,12 @@ test('multi-cardápio, pendência de preço, intenção do editor, Escape e dist
   const sucoCard = page.locator('article', { hasText: 'Suco Natural 400ml' });
   await expect(sucoCard).toContainText('Compartilhado: Manhã, Meio-Dia, Noite');
 
-  // 2. Pendência de preço em outro turno é visível imediatamente (inclusive no mobile 390px) e leva direto ao item.
+  // 2. Pendência de outro turno fica em Filtros, sem abrir nova linha, e leva ao item.
+  await page.getByRole('button', { name: /^Filtros/ }).click();
   const pendingOtherMenu = page.getByRole('button', { name: '1 sem preço em Manhã' });
   await expect(pendingOtherMenu).toBeVisible();
   await pendingOtherMenu.click();
+  await page.keyboard.press('Escape');
   await expect(page.locator('article', { hasText: 'Tapioca Doce' })).toContainText('Sem preço');
 
   // 3. Busca em outro cardápio permite localizar e reutilizar produto existente sem duplicar SKU.

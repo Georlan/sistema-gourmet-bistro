@@ -414,6 +414,7 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   await expect(published).toHaveAttribute('aria-pressed', 'false');
   await expect(morning).toHaveAttribute('aria-pressed', 'true');
   await expect(list.getByRole('heading', { name: 'Cuscuz', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Gerenciar cardápio' }).click();
   await expect(page.getByRole('button', { name: 'Publicar Manhã', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Ativar Manhã junto', exact: true })).toBeVisible();
   await published.click();
