@@ -17,7 +17,7 @@ interface Props {
   productCounts: ReadonlyMap<string, number>;
   actions: MenuAction[];
   onSelect: (menuId: string) => void;
-  onApplyActiveMenus: (ids: string[]) => Promise<string | null>;
+  onApplyActiveMenus: (ids: string[], expectedIds: string[]) => Promise<string | null>;
   publishing: boolean;
 }
 
@@ -93,7 +93,7 @@ export function CatalogMenuSwitcher({
     setSaving(true);
     setError(null);
     try {
-      const message = await onApplyActiveMenus(draft.ids);
+      const message = await onApplyActiveMenus(draft.ids, draft.original);
       if (message) setError(message);
       else closeAndFocus();
     } finally {
@@ -257,15 +257,15 @@ export function CatalogMenuSwitcher({
               </p>
             )}
             {stale && !saving && (
-              <div className="px-1 pt-1 text-xs text-koma-secondary" role="status">
-                A publicação mudou. Atualize a seleção antes de aplicar.
+              <div className="px-1 pt-1 text-xs text-koma-secondary">
+                <p role={error ? 'alert' : 'status'}>{error || 'A publicação mudou. Atualize a seleção antes de aplicar.'}</p>
                 <button type="button" onClick={() => {
                   resetDraft();
                   panel.current?.querySelector<HTMLInputElement>('input:not(:disabled)')?.focus({ preventScroll: true });
                 }} className={`block min-h-11 underline ${focusRing}`}>Atualizar seleção</button>
               </div>
             )}
-            {error && <p role="alert" className="px-1 pt-1 text-xs" style={{ color: 'var(--koma-danger-text)' }}>{error}</p>}
+            {error && !stale && <p role="alert" className="px-1 pt-1 text-xs" style={{ color: 'var(--koma-danger-text)' }}>{error}</p>}
             <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-1.5 pt-2">
               <button
                 type="button"

@@ -886,3 +886,127 @@ def test_draft_import_preview_then_paused_apply_without_touching_live_catalog():
     finally:
         current_restaurante_id.reset(token_var)
         db.close()
+
+
+def test_checked_publication_rejects_stale_ordered_selection_and_keeps_product_prices():
+    tenant = 897
+    token_var = current_restaurante_id.set(tenant)
+    db = SessionLocal()
+    try:
+        restaurant, _, _, token = _ensure_tenant(db, tenant, "Bancada publicação comparada", "bancada-publicacao-comparada")
+        headers = {"Authorization": f"Bearer {token}"}
+        morning, lunch, evening = [
+            client.post("/produtos/menus", json={
+                "nome": name, "identificador": slug, "ordem_exibicao": index,
+            }, headers=headers).json()["id"]
+            for index, (name, slug) in enumerate([("Manhã", "manha"), ("Meio-Dia", "almoco"), ("Noite", "noite")], 1)
+        ]
+        category = "comidas-publicacao-comparada"
+        db.add(Categoria(id=category, restaurante_id=tenant, nome="Comidas"))
+        db.commit()
+
+        morning_id, lunch_id, shared_id = [
+            f"publication-cas-{name}" for name in ("morning", "lunch", "shared")
+        ]
+        for product_id, name, price, primary, extras in [
+            (morning_id, "Cuscuz", 9.50, morning, []),
+            (lunch_id, "Cuscuz", 14.25, lunch, []),
+            (shared_id, "Suco", 6.00, morning, [lunch, evening]),
+        ]:
+            response = client.post("/produtos/", headers=headers, json={
+                "id": product_id, "nome": name, "preco": price, "ativo": True,
+                "categoria_id": category, "cardapio_id": primary, "cardapios_extras_ids": extras,
+            })
+            assert response.status_code == 201, response.text
+
+        route = "/produtos/menus/ativos"
+        catalog = "/produtos/catalogo"
+        assert client.post(f"/produtos/menus/{morning}/publicar", headers=headers).status_code == 200
+        first_panel = client.get(catalog, headers=headers).json()["cardapios_ativos_ids"]
+        second_panel = client.get(catalog, headers=headers).json()["cardapios_ativos_ids"]
+        assert first_panel == second_panel == [morning]
+
+        response = client.put(route, headers=headers, json={"ids": [morning, lunch], "expected_active_ids": first_panel})
+        assert response.status_code == 200, response.text
+        assert response.json()["cardapios_ativos_ids"] == [morning, lunch]
+
+        from sqlalchemy import event
+
+        config_writes: list[str] = []
+
+        def record_config_write(_connection, _cursor, statement, *_args):
+            sql = statement.strip().lower()
+            if sql.startswith(("insert", "update", "delete")) and ConfiguracaoRestaurante.__tablename__ in sql:
+                config_writes.append(sql)
+
+        event.listen(engine, "before_cursor_execute", record_config_write)
+        try:
+            with patch("app.routes.products.notify_catalog_update") as notify:
+                stale = client.put(route, headers=headers, json={"ids": [evening], "expected_active_ids": second_panel})
+                assert stale.status_code == 409, stale.text
+                assert stale.json()["detail"]["code"] == "active_menu_set_changed"
+                reversed_expectation = client.put(route, headers=headers, json={
+                    "ids": [morning, lunch], "expected_active_ids": [lunch, morning],
+                })
+                assert reversed_expectation.status_code == 409, reversed_expectation.text
+                unchanged = client.put(route, headers=headers, json={
+                    "ids": [lunch, morning], "expected_active_ids": [morning, lunch],
+                })
+                assert unchanged.status_code == 200, unchanged.text
+                assert unchanged.json()["cardapios_ativos_ids"] == [morning, lunch]
+                notify.assert_not_called()
+        finally:
+            event.remove(engine, "before_cursor_execute", record_config_write)
+        assert not config_writes
+
+        live = client.get(catalog, headers=headers).json()
+        assert live["cardapios_ativos_ids"] == [morning, lunch]
+        assert live["cardapio_ativo_id"] == morning
+        prices = {morning_id: 9.50, lunch_id: 14.25, shared_id: 6.00}
+        assert {item["id"]: item["preco"] for item in live["produtos"] if item["id"] in prices} == prices
+        public = client.get(f"/api/cardapio-digital/public?slug={restaurant.slug}")
+        assert public.status_code == 200, public.text
+        items = [item for item in public.json()["produtos"] if item["id"] in prices]
+        assert len(items) == 3
+        assert {item["id"]: item["preco"] for item in items} == prices
+        assert len([item for item in items if item["nome"] == "Cuscuz"]) == 2
+
+        order = client.post("/cardapio/pedidos", json={
+            "restaurante_id": tenant,
+            "itens": [{"produto_id": product_id, "quantidade": 1} for product_id in prices],
+            "cliente_nome": "Bancada", "cliente_telefone": "11988887771",
+            "endereco_entrega": "Rua de teste, 100", "forma_pagamento": "na_entrega", "tipo_pedido": "delivery",
+        })
+        assert order.status_code == 201, order.text
+        pickup = client.get("/comandas/detalhes/todos?fechada=false", headers=headers)
+        assert pickup.status_code == 200, pickup.text
+        placed = next(comanda for comanda in pickup.json() if comanda["id"] == order.json()["comanda_id"])
+        assert len(placed["itens"]) == 3
+        assert {item["produto_id"]: item["preco_unit"] for item in placed["itens"]} == prices
+
+        # Old clients may still send the bare ordered list.
+        legacy = client.put(route, headers=headers, json=[lunch])
+        assert legacy.status_code == 200, legacy.text
+        assert legacy.json()["cardapios_ativos_ids"] == [lunch]
+        assert client.put(route, headers=headers, json={"ids": [lunch]}).status_code == 422
+
+        if engine.dialect.name == "postgresql":
+            from concurrent.futures import ThreadPoolExecutor
+            from threading import Barrier
+
+            # As duas requisições leem o mesmo principal e disputam o lock no servidor.
+            start = Barrier(2, timeout=5)
+
+            def race_update(target):
+                start.wait()
+                return client.put(route, headers=headers, json={"ids": target, "expected_active_ids": [lunch]})
+
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                concurrent = list(workers.map(race_update, [[lunch, morning], [evening]]))
+            assert sorted(response.status_code for response in concurrent) == [200, 409]
+            winner = next(response.json()["cardapios_ativos_ids"] for response in concurrent if response.status_code == 200)
+            assert client.get(catalog, headers=headers).json()["cardapios_ativos_ids"] == winner
+
+    finally:
+        current_restaurante_id.reset(token_var)
+        db.close()

@@ -155,6 +155,14 @@ class CatalogoResponse(BaseModel):
     cardapios: List[CardapioResponse] = Field(default_factory=list)
 
 
+class CheckedMenuSelectionRequest(BaseModel):
+    """A seleção conferida falha, em vez de gravar, em versões legadas da API."""
+    model_config = ConfigDict(extra="forbid")
+
+    ids: list[str]
+    expected_active_ids: list[str] = Field(max_length=50)
+
+
 class MoverProdutoCardapioRequest(BaseModel):
     cardapio_id: Optional[str] = None
 
@@ -641,22 +649,38 @@ def publish_cardapio(
 
 @router.put("/menus/ativos")
 def set_active_cardapios(
-    data: list[str],
+    data: CheckedMenuSelectionRequest | list[str],
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(require_permission("catalogo:administrar")),
 ):
-    """Replace the active set atomically; all IDs must belong to this tenant."""
+    """Replace the active set atomically; compare ordered state for checked requests."""
     del current_user
     rest_id = require_tenant_id()
-    ids = list(dict.fromkeys(data))
-    if not ids or len(ids) > 50 or len(ids) != len(data):
+    desired = data.ids if isinstance(data, CheckedMenuSelectionRequest) else data
+    ids = list(dict.fromkeys(desired))
+    if not ids or len(ids) > 50 or len(ids) != len(desired):
         raise HTTPException(status_code=400, detail="Selecione ao menos um cardápio, sem duplicações.")
     lock_catalog(db, rest_id)
     query = db.query(ConfiguracaoRestaurante).filter(ConfiguracaoRestaurante.restaurante_id == rest_id)
     if db.bind and db.bind.dialect.name == "postgresql":
         query = query.with_for_update(of=ConfiguracaoRestaurante)
-    config = query.first()
+    config = query.populate_existing().first()
+
+    if isinstance(data, CheckedMenuSelectionRequest):
+        actual = (
+            [config.cardapio_ativo_id, *(config.cardapios_adicionais_ids or [])]
+            if config and config.cardapio_ativo_id else []
+        )
+        if actual != data.expected_active_ids:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+                "code": "active_menu_set_changed",
+                "message": "Os cardápios no ar mudaram. Atualize a seleção antes de aplicar.",
+            })
+        # Reordering an unchanged set is not a publication; preserve the current primary.
+        if set(ids) == set(actual):
+            return {"cardapios_ativos_ids": actual}
+
     menus = db.query(Cardapio.id).filter(Cardapio.restaurante_id == rest_id, Cardapio.id.in_(ids)).all()
     if len(menus) != len(ids):
         raise HTTPException(status_code=404, detail="Cardápio não encontrado.")

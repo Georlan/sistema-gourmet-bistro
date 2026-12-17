@@ -425,6 +425,37 @@ export default function CashierCatalog({
     [cardapios, apiProdutos],
   );
 
+  const applyPublishedMenus = async (ids: string[], expectedIds: string[]): Promise<string | null> => {
+    if (isPublishingMenu || ids.length === 0) return 'Mantenha pelo menos um cardápio no ar.';
+    setIsPublishingMenu(true);
+    try {
+      const response = await fetch(`${apiBaseUrl}/produtos/menus/ativos`, {
+        method: 'PUT',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        // Versões antigas só aceitam lista: este objeto falha sem gravar durante o rollout.
+        body: JSON.stringify({ ids, expected_active_ids: expectedIds }),
+      });
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        if (response.status === 409 && errorData.detail?.code === 'active_menu_set_changed') {
+          await fetchProdutos();
+          return userMessage(errorData.detail.message, 'A publicação mudou. Atualize a seleção e tente novamente.');
+        }
+        if (response.status === 422) {
+          return 'Não foi possível validar a publicação. Recarregue a tela e tente novamente.';
+        }
+        return userMessage(errorData.detail, 'Não foi possível atualizar os cardápios no ar.');
+      }
+      await fetchProdutos();
+      showToast('Publicação atualizada.');
+      return null;
+    } catch {
+      return 'Não foi possível confirmar a publicação. Confira os cardápios no ar antes de tentar novamente.';
+    } finally {
+      setIsPublishingMenu(false);
+    }
+  };
+
   const handlePublishCardapio = async (targetMenuId: string, targetMenuNome: string) => {
     if (isPublishingMenu) return;
     const currentMenuNames = activeMenuIds.map(
@@ -448,46 +479,8 @@ export default function CashierCatalog({
     ].filter(Boolean).join('\n');
     if (!await actionDialog.ask(summary, `Publicar ${targetMenuNome}?`, 'Confirmar publicação')) return;
 
-    setIsPublishingMenu(true);
-    try {
-      const response = await fetch(`${apiBaseUrl}/produtos/menus/${encodeURIComponent(targetMenuId)}/publicar`, {
-        method: 'POST',
-        headers: authHeaders,
-      });
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(userMessage(errorData.detail, 'Não foi possível publicar o cardápio.'));
-      }
-      showToast(`Cardápio "${targetMenuNome}" publicado com sucesso! Agora ativo no PDV e Cardápio Digital.`);
-      await fetchProdutos();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Erro ao publicar cardápio.', 'error');
-    } finally {
-      setIsPublishingMenu(false);
-    }
-  };
-
-  const applyPublishedMenus = async (ids: string[]): Promise<string | null> => {
-    if (isPublishingMenu || ids.length === 0) return 'Mantenha pelo menos um cardápio no ar.';
-    setIsPublishingMenu(true);
-    try {
-      const response = await fetch(`${apiBaseUrl}/produtos/menus/ativos`, {
-        method: 'PUT',
-        headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify(ids),
-      });
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        return userMessage(errorData.detail, 'Não foi possível atualizar os cardápios no ar.');
-      }
-      await fetchProdutos();
-      showToast('Publicação atualizada.');
-      return null;
-    } catch {
-      return 'Não foi possível confirmar a publicação. Confira os cardápios no ar antes de tentar novamente.';
-    } finally {
-      setIsPublishingMenu(false);
-    }
+    const error = await applyPublishedMenus([targetMenuId], activeMenuIds);
+    if (error) showToast(error, 'error');
   };
 
   const [familyLabels, setFamilyLabels] = useState<Record<string, string>>({});

@@ -25,11 +25,13 @@ for (const canPublish of [false, true]) {
         {id:'arroz',nome:'Arroz branco',categoria_id:'refeicoes',cardapio_id:'noite',preco:0,ativo:false},
       ],
     }}));
-    await page.route('**/produtos/menus/noite/publicar', route => {
+    await page.route('**/produtos/menus/ativos', route => {
+      expect(route.request().method()).toBe('PUT');
+      expect(route.request().postDataJSON()).toEqual({ ids: ['noite'], expected_active_ids: ['almoco'] });
       posts++;
       if (!canPublish) return route.fulfill({status:409,json:{detail:'Ative pelo menos um produto com preço antes de publicar. O cardápio atual não foi alterado.'}});
       active = 'noite';
-      return route.fulfill({json:{status:'publicado',cardapio_ativo_id:'noite',cardapio_ativo_nome:'Noite'}});
+      return route.fulfill({json:{cardapios_ativos_ids:['noite']}});
     });
 
     await page.goto('/?view=caixa');
