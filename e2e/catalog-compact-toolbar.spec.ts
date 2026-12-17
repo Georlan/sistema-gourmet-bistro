@@ -58,6 +58,21 @@ for (const theme of ['dark', 'light'] as const) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     });
 
+    test('guia de categorias mantém alvo de toque, contagem, distintivo de pausa e seleção', async ({ page }) => {
+      const categories = page.getByRole('group', { name: 'Categorias do cardápio' });
+      const all = categories.getByRole('button', { name: 'Todos os produtos: 3 itens' });
+      const beverages = categories.getByRole('button', { name: 'Bebidas: 1 item, 1 pausado' });
+      await expect(all).toHaveAttribute('aria-pressed', 'true');
+      expect((await all.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await beverages.press('Enter');
+      await expect(beverages).toHaveAttribute('aria-pressed', 'true');
+      await expect(all).toHaveAttribute('aria-pressed', 'false');
+      await expect(page.getByRole('heading', { name: 'Suco natural', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Sanduíche da casa', exact: true })).toBeHidden();
+      await expect(beverages.locator('[title="1 pausado"]')).toBeVisible();
+      expect(await beverages.evaluate(node => getComputedStyle(node, '::after').height)).toBe('2px');
+    });
+
     test('filtros e ações abrem com teclado sem esconder contexto e fecham devolvendo foco', async ({ page }) => {
       const filters = page.getByRole('button', { name: /^Filtros/ });
       const more = page.getByRole('button', { name: 'Mais ações', exact: true });
