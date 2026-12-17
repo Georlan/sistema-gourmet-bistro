@@ -20,6 +20,7 @@ test('editar produto exclusivo preserva o uso somente em promoções', async ({p
   const card = page.locator('article').filter({has:page.getByRole('heading',{name:'Bebida do conjunto',exact:true})});
   await expect(card).toContainText('Só em promoções');
   await card.getByRole('button',{name:'Editar Bebida do conjunto',exact:true}).click();
+  await page.getByRole('tab', { name: 'Venda', exact: true }).click();
   await expect(page.getByRole('checkbox',{name:'Vender somente em promoções'})).toBeChecked();
   const saved=page.waitForRequest(r=>r.method()==='PUT' && r.url().endsWith('/produtos/exclusive'));
   await page.getByRole('button',{name:'Salvar alterações',exact:true}).click();
@@ -210,7 +211,7 @@ test('edição em abas preserva o rascunho sem salvar ao navegar', async ({ page
   await dialog.locator('#variant-price-0').fill('700');
   await dialog.getByRole('tab', { name: 'Adicionais' }).click();
   await expect(dialog.getByText('O cliente pode personalizar?')).toHaveCount(0);
-  await expect(dialog.getByText('Personalizações compartilhadas')).toBeVisible();
+  await expect(dialog.getByText(/^Vale para todas as variações\./)).toBeVisible();
   await dialog.getByRole('tab', { name: 'Produto' }).click();
   await expect(dialog.locator('#product-name')).toHaveValue('Pastel Médio');
   await dialog.getByRole('tab', { name: 'Variações' }).click();
