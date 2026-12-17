@@ -12,9 +12,9 @@ for (const theme of ['dark','light']) test('Cuscuz, vínculos e cancelamento ' +
   await page.route('**/caixa/configuracoes',r=>r.fulfill({json:{...cashierConfig,operation_profile:'marmitaria'}}));
   const produtos = ['P','G'].map((size,i)=>({id:'sku-'+size,nome:'Cuscuz '+size,preco:10+i*5,ativo:true,categoria_id:'cat'}));
   await page.route('**/produtos/catalogo',r=>r.fulfill({json:{produtos,categorias:[{id:'cat',nome:'Pratos'}]}}));
-  const group = {id:'g',nome:'Recheios',min_selecoes:0,max_selecoes:3,tipo:'opcional',produto_ids:['sku-P'],opcoes:['Ovo','Frango','Carne','Queijo'].map(nome=>({id:nome,nome,preco_adicional:0,ativo:true}))};
+  const group = {id:'g',nome:'Recheios',min_selecoes:0,max_selecoes:3,tipo:'opcional',produto_ids:['sku-P'],produto_ids_herdados:['sku-P'],opcoes:['Ovo','Frango','Carne','Queijo'].map(nome=>({id:nome,nome,preco_adicional:0,ativo:true}))};
   await page.route('**/cardapio/modificadores/grupos',r=>r.fulfill({json:[group]}));
-  await page.route('**/cardapio/modificadores/categorias-hierarquia',r=>r.fulfill({json:[]}));
+  await page.route('**/cardapio/modificadores/categorias-hierarquia',r=>r.fulfill({json:[{id:'cat',nome:'Pratos'}]}));
   await page.goto('/?view=caixa');
   await page.getByRole('button',{name:'Cadastros',exact:true}).click();
   const heading=page.getByRole('heading',{name:'Recheios',exact:true});
@@ -32,6 +32,19 @@ for (const theme of ['dark','light']) test('Cuscuz, vínculos e cancelamento ' +
   await open.click();
   const dialog=page.getByRole('dialog',{name:'Atribuir a produtos'});
   await expect(dialog.getByRole('checkbox',{name:/Cuscuz P/})).toBeChecked();
+  const small = dialog.getByRole('checkbox',{name:/Cuscuz P/});
+  await small.uncheck();
+  await expect(dialog.getByText('Remover vínculo direto · Cuscuz P (continua recebendo pela categoria ou família)')).toBeVisible();
+  if (theme === 'dark' && process.env.KOMA_FIRST_USE_CAPTURE) await page.screenshot({
+    path: process.env.KOMA_FIRST_USE_CAPTURE + '-atribuir-' + info.project.name + '.png', animations: 'disabled',
+  });
+  expect(writes).toBe(0);
+  await small.check();
+  const search = dialog.getByRole('searchbox',{name:'Buscar produto ou variação'});
+  await search.fill('Prátos Cuscuz G');
+  await expect(dialog.getByRole('checkbox',{name:/Cuscuz G/})).toBeVisible();
+  await expect(small).toHaveCount(0);
+  await search.clear();
   await dialog.getByRole('button',{name:'Cancelar'}).click();
   await expect(open).toBeFocused();
   expect(writes).toBe(0);

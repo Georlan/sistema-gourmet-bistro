@@ -486,7 +486,7 @@ function StoreComplements({
           dialogRef.current?.querySelector('form')?.requestSubmit();
           confirmed.current=false;
         }} />}
-      {assigning && <AssignGroup group={assigning} products={produtos} close={()=>setAssigning(null)} save={async ids=>{
+      {assigning && <AssignGroup group={assigning} products={produtos} categories={categorias} close={()=>setAssigning(null)} save={async ids=>{
         const response = await fetch(`${apiBaseUrl}/cardapio/modificadores/grupos/${encodeURIComponent(assigning.id)}/produtos`,{
           method:'PATCH', headers:{...authHeaders,'Content-Type':'application/json'},
           body:JSON.stringify({produto_ids:ids,produto_ids_anteriores:assigning.produto_ids}),

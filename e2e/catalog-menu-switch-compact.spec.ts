@@ -71,6 +71,7 @@ for (const theme of ['dark', 'light'] as const) {
     const manage = page.getByRole('button', { name: 'Gerenciar cardápio' });
     await expect(catalogMenuTrigger(page)).toHaveAccessibleName(/Meio-Dia/, { timeout: 15_000 });
     await expect(manage).toContainText('1 no ar');
+    await expect(catalogMenuTrigger(page).getByText('Editando', { exact: true })).toBeVisible();
     if (process.env.KOMA_MENU_CAPTURE) {
       const cardRegion = page.getByRole('region', { name: 'Turnos e publicação do cardápio' });
       const first = await list.locator('article').first().boundingBox();
