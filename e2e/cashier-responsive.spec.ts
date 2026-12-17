@@ -258,9 +258,16 @@ test('áreas de gestão usam navegação consolidada sem listas redundantes', as
   await expect(cashierSubnavButton(page, 'Preparo e impressão')).toBeVisible();
   await expect(page.getByLabel('Buscar produtos')).toBeVisible();
   await expect(page.getByLabel('Categorias do cardápio')).toBeVisible();
+  const filters = page.getByRole('button', { name: 'Filtros', exact: true });
+  await expect(page.getByLabel('Filtrar por disponibilidade')).toBeHidden();
+  await filters.click();
   await expect(page.getByLabel('Filtrar por disponibilidade')).toBeVisible();
-  // Products offers one inline category action; the Preparo toolbar is not mounted here.
+  await filters.click();
+  // Products keeps one category action under Mais ações; the Preparo toolbar is not mounted here.
+  const actions = page.getByRole('button', { name: 'Mais ações', exact: true });
+  await actions.click();
   await expect(page.getByRole('button', { name: 'Nova categoria', exact: true })).toHaveCount(1);
+  await actions.click();
   await expect(page.getByLabel('Buscar categorias')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Pratos', exact: true })).toHaveCount(0);
 

@@ -83,7 +83,7 @@ type ViewMode = 'cards' | 'list';
 const VIEW_MODE_STORAGE_KEY = 'koma_catalog_view_mode';
 
 const statusFilterOptions: { value: StatusFilter; label: string }[] = [
-  { value: 'TODOS', label: 'Todos' },
+  { value: 'TODOS', label: 'Qualquer status' },
   { value: 'ATIVOS', label: 'Ativos' },
   { value: 'PAUSADOS', label: 'Pausados' },
   { value: 'DESTAQUES', label: 'Destaques' },
@@ -178,8 +178,9 @@ export function CardapioProdutosTab({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('TODOS');
   const [mediaFilter, setMediaFilter] = useState<MediaFilter>('TODAS');
   const [showPhotoFilters, setShowPhotoFilters] = useState(false);
-  const [showMobileFilters, setShowMobileFilters] = useState(false);
-  const [showMobileActions, setShowMobileActions] = useState(false);
+  const [toolbarPanel, setToolbarPanel] = useState<'filters' | 'actions' | null>(null);
+  const filterTrigger = useRef<HTMLButtonElement>(null);
+  const actionsTrigger = useRef<HTMLButtonElement>(null);
   const allCategoriesButton = useRef<HTMLButtonElement>(null);
   const filtersId = useId();
   const actionsId = useId();
@@ -214,6 +215,18 @@ export function CardapioProdutosTab({
     setStatusFilter('TODOS');
     setMediaFilter('TODAS');
     allCategoriesButton.current?.focus();
+  };
+
+  const closeToolbarPanel = (returnFocus = false) => {
+    if (returnFocus) {
+      (toolbarPanel === 'filters' ? filterTrigger : actionsTrigger).current?.focus();
+    }
+    setToolbarPanel(null);
+  };
+
+  const runToolbarAction = (action: () => void) => {
+    closeToolbarPanel(true);
+    action();
   };
 
   const handleViewModeChange = (next: ViewMode) => {
@@ -888,18 +901,15 @@ export function CardapioProdutosTab({
   }
 
   return (
-    <div className="cardapio-products-mobile grid grid-cols-1 gap-1.5 sm:gap-3">
-      <aside className="cardapio-products-categories flex min-w-0 items-center gap-1.5 rounded-2xl border border-koma-border bg-koma-panel p-1.5 sm:p-2.5">
-        <div className="hidden shrink-0 items-center gap-2 border-r border-koma-border pr-2 pl-1.5 lg:flex">
+    <div className="cardapio-products-mobile grid grid-cols-1 gap-1 sm:gap-2">
+      <aside className="cardapio-products-categories flex min-w-0 items-center gap-1.5 border-b border-koma-border bg-koma-panel px-1 py-0.5">
+        <div className="hidden shrink-0 items-center px-2.5 lg:flex">
           <h2
             className="text-xs font-bold uppercase tracking-wider text-koma-muted"
             style={{ fontFamily: 'var(--koma-font-display)' }}
           >
             Categorias
           </h2>
-          <span className="text-xs font-semibold text-koma-muted tabular-nums">
-            {categorias.length}
-          </span>
         </div>
 
         <div
@@ -912,8 +922,9 @@ export function CardapioProdutosTab({
             ref={allCategoriesButton}
             onClick={() => setCategoryFilter('TODAS')}
             aria-pressed={categoryFilter === 'TODAS'}
+            aria-label={`Todos os produtos: ${produtos.length} itens`}
             className={clsx(
-              'koma-catalog-button koma-catalog-category flex min-h-11 shrink-0 items-center justify-between gap-2 border px-3 py-2 text-left text-sm',
+              'koma-catalog-button koma-catalog-category flex min-h-[44px] shrink-0 items-center justify-between gap-1.5 border px-2.5 text-left text-sm',
               categoryFilter === 'TODAS'
                 ? 'border-transparent font-bold'
                 : 'border-transparent text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground',
@@ -928,8 +939,7 @@ export function CardapioProdutosTab({
             }
           >
             <span className="flex min-w-0 items-center gap-2">
-              <PackageOpen size={15} className="shrink-0" aria-hidden="true" />
-              <span className="truncate font-bold">Todos</span>
+              <span className="truncate font-semibold">Todos<span className="hidden sm:inline"> os produtos</span></span>
             </span>
             <span className="shrink-0 text-xs font-semibold opacity-80 tabular-nums">
               {produtos.length}
@@ -946,7 +956,7 @@ export function CardapioProdutosTab({
                 onClick={() => setCategoryFilter(String(category.id))}
                 aria-pressed={active}
                 className={clsx(
-                  'koma-catalog-button koma-catalog-category flex min-h-11 shrink-0 items-center justify-between gap-2 border px-3 py-2 text-left text-sm',
+                  'koma-catalog-button koma-catalog-category flex min-h-[44px] shrink-0 items-center justify-between gap-1.5 border px-2.5 text-left text-sm',
                   active
                     ? 'border-transparent font-bold'
                     : 'border-transparent text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground',
@@ -980,7 +990,7 @@ export function CardapioProdutosTab({
           })}
         </div>
 
-        {onCreateCategory && (
+        {onCreateCategory && categorias.length === 0 && (
           <div className="shrink-0 lg:pl-1">
             <button
               type="button"
@@ -990,174 +1000,152 @@ export function CardapioProdutosTab({
               className="koma-catalog-button koma-catalog-category-create flex min-h-11 min-w-11 w-full items-center justify-center gap-1.5 border border-dashed border-koma-border-strong px-2 text-sm font-semibold text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground lg:px-3"
             >
               <Plus size={15} aria-hidden="true" />
-              <span className={categorias.length > 0 ? 'hidden lg:inline' : undefined}>Nova categoria</span>
+              <span>Nova categoria</span>
             </button>
           </div>
         )}
       </aside>
 
       <div className="min-w-0 space-y-1.5 sm:space-y-3">
-        <section className="cardapio-products-toolbar rounded-2xl border border-koma-border bg-koma-panel p-2 sm:p-3 space-y-1.5 sm:space-y-3">
-          <div className="koma-catalog-toolbar-main flex flex-col gap-2">
+        <section
+          aria-label="Ferramentas de produtos"
+          className="cardapio-products-toolbar min-w-0 space-y-1"
+          onBlur={(event) => {
+            if (toolbarPanel && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closeToolbarPanel();
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !toolbarPanel) return;
+            event.stopPropagation();
+            closeToolbarPanel(true);
+          }}
+        >
+          <div className="koma-catalog-toolbar-main flex flex-col gap-1.5">
             <label className="relative min-w-0 flex-1">
-              <Search size={18} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
+              <Search size={18} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
               <input
                 type="search"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Buscar produto"
                 aria-label="Buscar produtos"
-                className="h-11 w-full rounded-xl border border-koma-border bg-koma-input pl-10 pr-11 text-sm text-koma-foreground placeholder:text-koma-muted outline-none transition focus:border-koma-border-strong [&::-webkit-search-cancel-button]:hidden"
+                className="h-[44px] w-full rounded-xl border border-koma-border bg-koma-input pl-10 pr-11 text-sm text-koma-foreground placeholder:text-koma-muted transition focus:border-koma-border-strong focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--koma-focus-ring)] [&::-webkit-search-cancel-button]:hidden"
               />
               {search && (
                 <button
                   type="button"
                   onClick={() => setSearch('')}
                   aria-label="Limpar busca"
-                  className="absolute inset-y-0 right-0 inline-flex w-11 items-center justify-center rounded-xl text-koma-muted hover:text-koma-foreground"
+                  className="koma-catalog-button absolute inset-y-0 right-0 inline-flex w-[44px] items-center justify-center text-koma-muted hover:text-koma-foreground"
                 >
-                  <X size={16} />
+                  <X size={16} aria-hidden="true" />
                 </button>
               )}
             </label>
 
-            <div className="koma-catalog-toolbar-tools grid min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 md:flex md:max-w-full md:flex-wrap">
+            <div className="koma-catalog-toolbar-tools flex min-w-0 flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={onCreateProduct}
-                className="cardapio-products-create koma-catalog-button koma-catalog-primary inline-flex min-h-11 min-w-0 items-center justify-center gap-2 px-2.5 text-sm font-bold sm:px-4"
+                className="cardapio-products-create koma-catalog-button koma-catalog-primary inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1 px-2 text-sm font-bold sm:gap-2 sm:px-3"
               >
                 <Plus size={16} className="shrink-0" aria-hidden="true" /> Novo produto
               </button>
+              {previewUrl && (
+                <a
+                  href={previewUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  title="Ver cardápio (nova aba)"
+                  className="koma-catalog-button koma-catalog-quiet cardapio-products-preview inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 px-2 text-xs font-semibold text-koma-secondary hover:text-koma-foreground"
+                >
+                  <Eye size={16} aria-hidden="true" />
+                  <span className="sr-only min-[372px]:hidden">Ver cardápio</span>
+                  <span className="hidden min-[372px]:inline sm:hidden">Vitrine<span className="sr-only">: ver cardápio</span></span>
+                  <span className="hidden sm:inline">Ver cardápio</span>
+                </a>
+              )}
               <button
                 type="button"
+                ref={filterTrigger}
                 aria-controls={filtersId}
-                aria-expanded={showMobileFilters}
-                onClick={() => {
-                  setShowMobileFilters(value => !value);
-                  setShowMobileActions(false);
-                }}
-                className="koma-catalog-button koma-catalog-filter inline-flex min-h-11 items-center justify-center gap-1.5 border border-koma-border bg-koma-card px-2.5 text-sm font-semibold text-koma-foreground md:hidden"
+                aria-expanded={toolbarPanel === 'filters'}
+                onClick={() => setToolbarPanel(value => value === 'filters' ? null : 'filters')}
+                className="koma-catalog-button koma-catalog-filter inline-flex min-h-[44px] items-center justify-center gap-1 border border-koma-border bg-koma-card px-2 text-xs font-semibold text-koma-foreground"
               >
                 <SlidersHorizontal size={15} aria-hidden="true" />
                 Filtros
-                {activeFilterCount > 0 && <span className="rounded-full bg-koma-raised px-1.5 tabular-nums">{activeFilterCount}</span>}
+                {activeFilterCount > 0 && <span title="Filtros ativos" className="rounded-full bg-koma-raised px-1 tabular-nums">{activeFilterCount}</span>}
               </button>
               <button
                 type="button"
+                ref={actionsTrigger}
                 aria-label="Mais ações"
                 title="Mais ações"
                 aria-controls={actionsId}
-                aria-expanded={showMobileActions}
-                onClick={() => {
-                  setShowMobileActions(value => !value);
-                  setShowMobileFilters(false);
-                }}
-                className="koma-catalog-button koma-catalog-more inline-flex min-h-11 min-w-11 items-center justify-center px-2 text-koma-secondary md:hidden"
+                aria-expanded={toolbarPanel === 'actions'}
+                onClick={() => setToolbarPanel(value => value === 'actions' ? null : 'actions')}
+                className="koma-catalog-button koma-catalog-more grid min-h-[44px] min-w-[44px] place-items-center border border-koma-border bg-koma-card text-koma-secondary"
               >
                 <Ellipsis size={19} aria-hidden="true" />
               </button>
-              <div id={actionsId} className={clsx('col-span-full flex-wrap items-center gap-2 pt-1 md:contents', showMobileActions ? 'flex' : 'hidden')}>
-                <div
-                  role="group"
-                  aria-label="Modo de visualização"
-                  className="inline-flex min-h-11 items-center rounded-xl border border-koma-border bg-koma-canvas p-1"
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleViewModeChange('cards')}
-                    aria-pressed={viewMode === 'cards'}
-                    className={clsx(
-                      'koma-catalog-button koma-catalog-segment inline-flex min-h-11 items-center gap-1.5 px-2.5 text-xs font-semibold',
-                      viewMode === 'cards' ? 'font-bold' : 'text-koma-secondary hover:text-koma-foreground',
-                    )}
-                    style={
-                      viewMode === 'cards'
-                        ? {
-                            background: 'var(--kc-chrome-selected, var(--koma-surface-card))',
-                            color: 'var(--kc-chrome-on-selected, var(--koma-text-primary))',
-                          }
-                        : undefined
-                    }
-                  >
-                    <LayoutGrid size={14} aria-hidden="true" />
-                    <span>Grade</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleViewModeChange('list')}
-                    aria-pressed={viewMode === 'list'}
-                    className={clsx(
-                      'koma-catalog-button koma-catalog-segment inline-flex min-h-11 items-center gap-1.5 px-2.5 text-xs font-semibold',
-                      viewMode === 'list' ? 'font-bold' : 'text-koma-secondary hover:text-koma-foreground',
-                    )}
-                    style={
-                      viewMode === 'list'
-                        ? {
-                            background: 'var(--kc-chrome-selected, var(--koma-surface-card))',
-                            color: 'var(--kc-chrome-on-selected, var(--koma-text-primary))',
-                          }
-                        : undefined
-                    }
-                  >
-                    <List size={14} aria-hidden="true" />
-                    <span>Lista</span>
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    cancelInlinePriceEdit();
-                    if (selectionMode) leaveSelectionMode();
-                    else setSelectionMode(true);
-                  }}
-                  aria-pressed={selectionMode}
-                  className="koma-catalog-button cardapio-products-select inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3.5 text-xs font-semibold transition"
-                  style={
-                    selectionMode
-                      ? {
-                          background: 'var(--koma-surface-raised)',
-                          borderColor: 'var(--koma-border-strong)',
-                          color: 'var(--koma-text-primary)',
-                        }
-                      : {
-                          background: 'var(--koma-surface-card)',
-                          borderColor: 'var(--koma-border-default)',
-                          color: 'var(--koma-text-primary)',
-                        }
-                  }
-                >
-                  {selectionMode ? <X size={15} /> : <ListChecks size={15} />}
-                  {selectionMode ? 'Cancelar seleção' : 'Selecionar produtos'}
-                </button>
-
-                {previewUrl && (
-                  <a
-                    href={previewUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="koma-catalog-button koma-catalog-quiet cardapio-products-preview inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-card px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-raised"
-                  >
-                    <Eye size={15} /> Ver cardápio
-                  </a>
-                )}
-
-                {onOpenImportModal && (
-                  <button
-                    type="button"
-                    onClick={onOpenImportModal}
-                    className="koma-catalog-button koma-catalog-quiet inline-flex min-h-11 items-center justify-center gap-2 px-3.5 text-xs font-semibold text-koma-secondary"
-                  >
-                    <FileSpreadsheet size={15} /> Importar em massa
-                  </button>
-                )}
-              </div>
             </div>
           </div>
 
-          {!showMobileFilters && (statusCounts.zeroPrice > 0 || otherMenusZeroPrice.length > 0) && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 md:hidden" aria-label="Filtros rápidos de preço">
+          <div id={actionsId} hidden={toolbarPanel !== 'actions'} aria-label="Ações do catálogo">
+            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-koma-border bg-koma-panel p-1.5">
+              <div role="group" aria-label="Modo de visualização" className="inline-flex flex-wrap items-center gap-1">
+                <span className="px-1 text-xs font-semibold text-koma-muted">Exibir:</span>
+                {([
+                  { value: 'cards', label: 'Grade', icon: LayoutGrid },
+                  { value: 'list', label: 'Lista', icon: List },
+                ] as const).map(({ value, label, icon: Icon }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => handleViewModeChange(value)}
+                    aria-pressed={viewMode === value}
+                    className={clsx('koma-catalog-button koma-catalog-segment inline-flex min-h-[44px] items-center gap-1.5 px-2 text-xs font-semibold', viewMode === value ? 'bg-koma-raised text-koma-foreground' : 'text-koma-secondary hover:bg-koma-raised')}
+                  >
+                    <Icon size={14} aria-hidden="true" /> {label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => runToolbarAction(() => {
+                  cancelInlinePriceEdit();
+                  if (selectionMode) leaveSelectionMode();
+                  else setSelectionMode(true);
+                })}
+                aria-pressed={selectionMode}
+                className="koma-catalog-button koma-catalog-quiet inline-flex min-h-[44px] items-center gap-1.5 px-2 text-xs font-semibold text-koma-foreground"
+              >
+                {selectionMode ? <X size={15} aria-hidden="true" /> : <ListChecks size={15} aria-hidden="true" />}
+                {selectionMode ? 'Cancelar seleção' : 'Selecionar produtos'}
+              </button>
+              {onCreateCategory && categorias.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => runToolbarAction(onCreateCategory)}
+                  className="koma-catalog-button koma-catalog-quiet inline-flex min-h-[44px] items-center gap-1.5 px-2 text-xs font-semibold text-koma-foreground"
+                >
+                  <Plus size={15} aria-hidden="true" /> Nova categoria
+                </button>
+              )}
+              {onOpenImportModal && (
+                <button
+                  type="button"
+                  onClick={() => runToolbarAction(onOpenImportModal)}
+                  className="koma-catalog-button koma-catalog-quiet inline-flex min-h-[44px] items-center gap-1.5 px-2 text-xs font-semibold text-koma-foreground"
+                >
+                  <FileSpreadsheet size={15} aria-hidden="true" /> Importar em massa
+                </button>
+              )}
+            </div>
+          </div>
+
+          {(statusCounts.zeroPrice > 0 || otherMenusZeroPrice.length > 0) && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5" aria-label="Filtros rápidos de preço">
               {statusCounts.zeroPrice > 0 && (
                 <button
                   type="button"
@@ -1204,13 +1192,14 @@ export function CardapioProdutosTab({
             </div>
           )}
 
-          <div id={filtersId} className={clsx('space-y-2', !showMobileFilters && 'hidden md:block')}>
-            <div className="flex flex-wrap items-center gap-2 border-t border-koma-border pt-3">
+          <div id={filtersId} hidden={toolbarPanel !== 'filters'} className="space-y-1 rounded-xl border border-koma-border bg-koma-panel p-1.5">
+            <div className="flex flex-wrap items-center gap-1">
               <div
-                className="flex flex-wrap items-center gap-1 rounded-xl border border-koma-border bg-koma-canvas p-1"
+                className="flex flex-wrap items-center gap-1"
                 role="group"
                 aria-label="Filtrar por disponibilidade"
               >
+                <span className="px-2 text-xs font-semibold text-koma-muted">Disponibilidade:</span>
                 {statusFilterOptions.map((option) => {
                   const count = option.value === 'TODOS'
                     ? statusCounts.total
@@ -1229,7 +1218,7 @@ export function CardapioProdutosTab({
                       onClick={() => setStatusFilter(option.value)}
                       aria-pressed={isActive}
                       className={clsx(
-                        'koma-catalog-button koma-catalog-segment min-h-11 px-2.5 py-1.5 text-xs font-semibold',
+                        'koma-catalog-button koma-catalog-segment min-h-[44px] px-2 py-1.5 text-xs font-semibold',
                         isActive ? 'font-bold' : 'text-koma-secondary hover:text-koma-foreground',
                       )}
                       style={
@@ -1246,34 +1235,6 @@ export function CardapioProdutosTab({
                     </button>
                   );
                 })}
-                {statusCounts.zeroPrice > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setStatusFilter(statusFilter === 'SEM_PRECO' ? 'TODOS' : 'SEM_PRECO')}
-                    aria-pressed={statusFilter === 'SEM_PRECO'}
-                    className={clsx(
-                      'koma-catalog-button koma-catalog-segment inline-flex min-h-11 items-center gap-1.5 border px-2.5 py-1.5 text-xs tabular-nums',
-                      statusFilter === 'SEM_PRECO' ? 'font-bold' : 'font-semibold',
-                    )}
-                    style={
-                      statusFilter === 'SEM_PRECO'
-                        ? {
-                            background: 'var(--koma-warning-bg)',
-                            borderColor: 'var(--koma-warning-border)',
-                            color: 'var(--koma-warning-text)',
-                          }
-                        : {
-                            borderColor: 'transparent',
-                            color: 'var(--koma-warning-text)',
-                          }
-                    }
-                  >
-                    <AlertCircle size={13} aria-hidden="true" />
-                    <span>
-                      {statusCounts.zeroPrice} sem preço{currentMenuName ? ` em ${currentMenuName}` : ''}
-                    </span>
-                  </button>
-                )}
               </div>
 
               <button
@@ -1281,7 +1242,7 @@ export function CardapioProdutosTab({
                 onClick={() => setShowPhotoFilters((current) => !current)}
                 title={`${mediaCoverage}% dos produtos têm foto`}
                 aria-expanded={showPhotoFilters}
-                className="koma-catalog-button koma-catalog-filter inline-flex min-h-11 items-center gap-1.5 border border-koma-border bg-koma-card px-3 text-xs font-semibold text-koma-secondary"
+                className="koma-catalog-button koma-catalog-filter inline-flex min-h-[44px] items-center gap-1.5 border border-koma-border bg-koma-card px-2 text-xs font-semibold text-koma-secondary"
               >
                 <ImageIcon size={14} aria-hidden="true" />
                 <span>Fotos</span>
@@ -1290,28 +1251,11 @@ export function CardapioProdutosTab({
                 )}
               </button>
 
-              {otherMenusZeroPrice.map(({ menu, count }) => (
-                <button
-                  key={menu.id}
-                  type="button"
-                  onClick={() => {
-                    pendingMenuZeroPriceIdRef.current = menu.id;
-                    setSearch('');
-                    setCategoryFilter('TODAS');
-                    setStatusFilter('SEM_PRECO');
-                    onSelectMenu?.(menu.id);
-                  }}
-                  className="koma-catalog-button inline-flex min-h-11 items-center gap-1.5 border border-koma-border bg-koma-card px-2.5 text-xs font-semibold text-koma-foreground transition-colors hover:bg-koma-raised tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
-                >
-                  <AlertCircle size={13} style={{ color: 'var(--koma-warning-text)' }} aria-hidden="true" />
-                  <span>{count} sem preço em {menu.nome}</span>
-                </button>
-              ))}
             </div>
 
             {showPhotoFilters && (
               <div
-                className="flex flex-wrap items-center gap-2 rounded-xl border border-koma-border bg-koma-canvas p-2"
+                className="flex flex-wrap items-center gap-1 border-t border-koma-border px-1 pt-1"
                 aria-label="Filtrar por fotos do produto"
               >
                 <span className="px-1 text-xs font-bold text-koma-muted">Fotos:</span>
@@ -1331,7 +1275,7 @@ export function CardapioProdutosTab({
                       onClick={() => setMediaFilter(option.value)}
                       aria-pressed={isActive}
                       className={clsx(
-                        'koma-catalog-button koma-catalog-segment min-h-11 px-3 py-1.5 text-xs font-semibold',
+                        'koma-catalog-button koma-catalog-segment min-h-[44px] px-2.5 py-1.5 text-xs font-semibold',
                         isActive ? 'font-bold' : 'text-koma-secondary hover:text-koma-foreground',
                       )}
                       style={

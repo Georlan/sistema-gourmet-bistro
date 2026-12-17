@@ -86,20 +86,30 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 17.5rem), 1fr));
 }
 
-@media (min-width: 768px) {
-  .cardapio-products-toolbar {
-    container-type: inline-size;
-  }
+.cardapio-products-mobile .cardapio-products-toolbar {
+  container-type: inline-size;
+  padding: 0.25rem;
 }
 
-@container (min-width: 51rem) {
+/* The unlayered base mobile rule sets buttons to 40px. Keep these touch targets at 44px. */
+.cardapio-products-mobile :is(.cardapio-products-categories, .cardapio-products-toolbar)
+  :is(button, input[type='search'], .cardapio-products-preview) {
+  min-height: 44px;
+}
+
+.cardapio-products-toolbar :is(.koma-catalog-more, .cardapio-products-preview) {
+  min-width: 44px;
+  flex-shrink: 0;
+}
+
+@container (min-width: 39rem) {
   .koma-catalog-toolbar-main {
     flex-direction: row;
     align-items: center;
   }
 
   .koma-catalog-toolbar-tools {
-    max-width: calc(100% - 12rem);
+    flex: none;
   }
 }
 
