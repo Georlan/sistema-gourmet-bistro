@@ -121,6 +121,57 @@ test('Escape no campo de busca devolve o foco e Enter reabre com o mesmo resulta
   await expect(result).toBeVisible();
 });
 
+for (const dismissal of ['Escape após Tab', 'Voltar ao cardápio'] as const) {
+  test(`busca devolve foco ao acionador com ${dismissal} e conserva a consulta`, async ({ page }) => {
+    await openMenu(page);
+    const trigger = page.getByRole('button', { name: 'Buscar no cardápio', exact: true });
+    const dialog = page.getByRole('dialog', { name: 'Buscar no cardápio' });
+    const input = dialog.getByRole('textbox');
+
+    await trigger.press('Enter');
+    await expect(input).toBeFocused();
+    await page.keyboard.type('Pizza');
+    await expect(dialog.getByRole('heading', { name: 'Pizza Margherita Especial' })).toBeVisible();
+
+    if (dismissal === 'Escape após Tab') {
+      await page.keyboard.press('Tab');
+      await expect(dialog.getByRole('button', { name: 'Limpar busca' })).toBeFocused();
+      await page.keyboard.press('Escape');
+    } else {
+      await page.keyboard.press('Shift+Tab');
+      await expect(dialog.getByRole('button', { name: 'Voltar ao cardápio' })).toBeFocused();
+      await page.keyboard.press('Enter');
+    }
+
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue('Pizza');
+    await expect(dialog.getByRole('heading', { name: 'Pizza Margherita Especial' })).toBeVisible();
+  });
+}
+
+test('selecionar um resultado entrega o foco aos detalhes, não ao acionador da busca', async ({ page }) => {
+  await openMenu(page);
+  const trigger = page.getByRole('button', { name: 'Buscar no cardápio', exact: true });
+  const search = page.getByRole('dialog', { name: 'Buscar no cardápio' });
+
+  await trigger.press('Enter');
+  await expect(search.getByRole('textbox')).toBeFocused();
+  await page.keyboard.type('Pizza');
+  await page.keyboard.press('Tab');
+  await expect(search.getByRole('button', { name: 'Limpar busca' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(search.getByRole('button', { name: /Pizza Margherita Especial.*ver detalhes/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  await expect(search).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Pizza Margherita Especial' })
+    .getByRole('button', { name: 'Fechar detalhes do produto' })).toBeFocused();
+  await expect(trigger).not.toBeFocused();
+});
+
 for (const theme of ['dark', 'light'] as const) test(`modal contém foco visível em ${theme}; Escape devolve ao acionador`, async ({ page }) => {
   await openMenu(page, theme);
   const trigger = page.locator('#product-card-101').getByRole('button', { name: /ver detalhes/ });
