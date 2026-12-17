@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
+import { cashierConfig, mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
 for (const theme of ['dark', 'light'] as const) {
   test(`seletor compacto mantém ações e pendências (${theme})`, async ({ page }, info) => {
@@ -11,6 +11,10 @@ for (const theme of ['dark', 'light'] as const) {
       localStorage.setItem('koma_theme', selectedTheme);
     }, theme);
 
+    await page.route('**/caixa/configuracoes', route => route.fulfill({
+      json: { ...cashierConfig, restaurante_id: 99001, operation_profile: 'generic' },
+    }));
+    await page.route('**/api/cardapio-digital/config?*', route => route.fulfill({ json: { id: 99001, slug: 'bistro-qa' } }));
     await page.route('**/produtos/catalogo', (route) => route.fulfill({
       json: {
         slug: 'bistro-qa',
@@ -72,6 +76,13 @@ for (const theme of ['dark', 'light'] as const) {
       console.log(JSON.stringify({ project: info.project.name, theme, firstProductY: first?.y, menuHeight: menu?.height }));
       await page.screenshot({ path: `${process.env.KOMA_MENU_CAPTURE}/${info.project.name}-${theme}.png`, animations: 'disabled' });
       if (process.env.KOMA_MENU_BASELINE) return;
+      if (info.project.name === 'mobile-390' && theme === 'dark') {
+        const search = page.getByRole('button', { name: 'Abrir busca de produtos', exact: true });
+        await search.press('Enter');
+        await expect(page.getByRole('searchbox', { name: 'Buscar produtos' })).toBeFocused();
+        await page.screenshot({ path: `${process.env.KOMA_MENU_CAPTURE}/busca-mobile-390-dark.png`, animations: 'disabled' });
+        await page.keyboard.press('Escape');
+      }
     }
     await expect(page.getByText('Publicado agora:', { exact: true })).toHaveCount(0);
     await expect(page.getByText('Visualizando:', { exact: true })).toHaveCount(0);
