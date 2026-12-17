@@ -5,7 +5,7 @@ import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 import { MAX_IMAGE_UPLOAD_SOURCE_BYTES, prepareImageUpload } from '../../../utils/imageUpload';
 import { buildMultipartUploadHeaders } from '../../../utils/multipartUpload';
 import { ArrowUpRight, CheckCircle2, ChefHat, Eye, Globe, Image as ImageIcon, Layers, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { productIsInMenu, type CatalogCategory } from '../../../catalog/catalog';
 import { Product, CardapioMenu } from '../../../types';
 import {
@@ -34,6 +34,7 @@ interface Props {
   authHeaders: Record<string, string>;
   activeTab: string;
   activeSubTab: string;
+  promotionsFocusPending?: RefObject<boolean>;
   setActiveTab?: (tab: CashierTab) => void;
   setActiveSubTab: (tab: string) => void;
   showToast: CashierNotice;
@@ -86,6 +87,7 @@ export default function CashierCatalog({
   authHeaders,
   activeTab,
   activeSubTab,
+  promotionsFocusPending,
   setActiveTab,
   setActiveSubTab,
   showToast,
@@ -106,6 +108,16 @@ export default function CashierCatalog({
   cardapiosAtivosIds,
   cardapioAtivoNome,
 }: Props) {
+  // O catálogo é carregado sob demanda. Só o atalho do Cardápio online solicita foco.
+  useEffect(() => {
+    if (activeSubTab !== 'promocoes' || !promotionsFocusPending?.current) return;
+    promotionsFocusPending.current = false;
+    const heading = document.getElementById('menu-promotions-heading');
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }, [activeSubTab, promotionsFocusPending]);
+
   const actionDialog = useActionDialog(authHeaders.Authorization);
   const isMarmitaria = restauranteConfig?.operation_profile === 'marmitaria';
   const authorization = authHeaders.Authorization || authHeaders.authorization;

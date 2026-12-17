@@ -299,8 +299,16 @@ export function CaixaPanel({
 
   const cashierContentRef = useRef<HTMLDivElement>(null);
   const billingToolbarRef = useRef<HTMLDivElement>(null);
+  const promotionsFocusPending = useRef(false);
+
+  const openPromotionsFromOnlineMenu = () => {
+    promotionsFocusPending.current = true;
+    setActiveTab('cardapio');
+    setActiveSubTab('promocoes');
+  };
 
   useLayoutEffect(() => {
+    if (activeTab !== 'cardapio' || activeSubTab !== 'promocoes') promotionsFocusPending.current = false;
     if (!window.matchMedia('(max-width: 1023px)').matches) return;
     cashierContentRef.current?.scrollTo(0, 0);
     window.scrollTo(0, 0);
@@ -877,7 +885,11 @@ export function CaixaPanel({
               >
                 <Menu size={16} />
               </button>
-              <h2 className={"font-serif font-bold text-xs sm:text-sm tracking-tight text-koma-foreground truncate"}>
+              <h2
+                aria-hidden={activeTab === 'clientes' || isSidebarTabActive('relatorios_visao_geral') || undefined}
+                role={isSidebarTabActive('estoque_inventario') ? 'presentation' : undefined}
+                className={"font-serif font-bold text-xs sm:text-sm tracking-tight text-koma-foreground truncate"}
+              >
                 {(activeTab === 'relatorios' || activeTab === 'dashboard') && 'Relatórios'}
                 {activeTab === 'operacao' && 'Vendas'}
                 {activeTab === 'cardapio' && 'Cardápio'}
@@ -1298,6 +1310,7 @@ export function CaixaPanel({
               label="Cardápio"
               load={loadCashierCatalog}
               sectionProps={{
+                promotionsFocusPending,
                 apiBaseUrl,
                 authHeaders,
                 activeTab,
@@ -1520,7 +1533,7 @@ export function CaixaPanel({
               label="Cardápio online"
               retainInactiveProps
               load={loadCashierOnlineMenu}
-              sectionProps={{ apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, hasOnlineMenu, hasLoyalty, hasCoupons }}
+              sectionProps={{ apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions: openPromotionsFromOnlineMenu, hasOnlineMenu, hasLoyalty, hasCoupons }}
             />
           </div>
         </main>

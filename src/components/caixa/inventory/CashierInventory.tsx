@@ -276,6 +276,7 @@ export default function CashierInventory({
         <div className="space-y-4">
           <OperationalBanner
             id="stock-inventory-heading"
+            screenTitle={sessoesContagemEstoque.length === 0 ? 'Inventário' : undefined}
             eyebrow="CONFERÊNCIA"
             title={sessoesContagemEstoque.length === 0 ? 'Faça a primeira' : 'Estoque real'}
             accent={sessoesContagemEstoque.length === 0 ? 'conferência' : 'sob controle'}

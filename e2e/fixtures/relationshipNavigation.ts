@@ -33,10 +33,9 @@ export async function expectRelationshipSelected(page: Page, requested: Relation
   // rendered presentation instead of branching on an instantaneous isVisible().
   try {
     await expect.poll(async () => {
-      if (await horizontal.isVisible()) return horizontal.getAttribute('aria-current');
-      if (await sidebarChild.isVisible()) return sidebarChild.getAttribute('aria-current');
-      return null;
-    }, { message: `Esperando destino ativo do Relacionamento: ${destination}` }).toBe('page');
+      if (await horizontal.isVisible()) return await horizontal.getAttribute('aria-current') === 'page';
+      return await sidebarChild.isVisible() && await sidebarChild.getAttribute('data-active') === 'true';
+    }, { message: `Esperando destino ativo do Relacionamento: ${destination}` }).toBe(true);
   } catch (error) {
     const snapshot = await page.evaluate(() => ({
       activeTab: sessionStorage.getItem('koma_active_tab'),

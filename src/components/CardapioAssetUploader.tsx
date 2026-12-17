@@ -87,6 +87,7 @@ export function CardapioAssetUploader({
   };
 
   const isBusy = status === 'busy';
+  const assetName = type === 'logo' ? 'logotipo' : 'banner';
 
   return (
     <div className="rounded-2xl border border-koma-border bg-koma-card p-3.5 sm:p-4">
@@ -145,6 +146,7 @@ export function CardapioAssetUploader({
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
               type="button"
+              aria-label={currentUrl ? `Trocar imagem do ${assetName}` : undefined}
               disabled={isBusy}
               onClick={() => inputRef.current?.click()}
               className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-[9px] font-bold text-koma-secondary transition hover:bg-koma-raised disabled:opacity-50"
@@ -155,6 +157,7 @@ export function CardapioAssetUploader({
             {currentUrl && (
               <button
                 type="button"
+                aria-label={`Remover ${assetName}`}
                 disabled={isBusy}
                 onClick={() => void remove()}
                 className="inline-flex min-h-9 items-center gap-1.5 rounded-xl px-3 py-2 text-[9px] font-bold text-rose-600 transition hover:bg-rose-500/10 dark:text-rose-300 disabled:opacity-50"

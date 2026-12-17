@@ -17,6 +17,7 @@ interface Props {
   activeSubTab: string;
   setActiveSubTab: (tab: string) => void;
   setActiveTab: (tab: CashierTab) => void;
+  onOpenPromotions: () => void;
   hasOnlineMenu: boolean;
   hasLoyalty: boolean;
   hasCoupons: boolean;
@@ -54,7 +55,7 @@ type OnlineMenuSection = (typeof sectionBySubTab)[keyof typeof sectionBySubTab];
 
 /** Plan gate and online-channel composition only. Technical integrations live under Sistema. */
 export default function CashierOnlineMenu({
-  apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, hasOnlineMenu, hasLoyalty, hasCoupons,
+  apiBaseUrl, authHeaders, activeSubTab, setActiveSubTab, setActiveTab, onOpenPromotions, hasOnlineMenu, hasLoyalty, hasCoupons,
 }: Props) {
   const authorization = authHeaders.Authorization || authHeaders.authorization;
   const restaurantId = readRestaurantIdFromAuthorization(authorization);
@@ -252,10 +253,7 @@ export default function CashierOnlineMenu({
             <div className="mt-4 flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setActiveTab('cardapio');
-                  setActiveSubTab('promocoes');
-                }}
+                onClick={onOpenPromotions}
                 className="inline-flex min-h-11 items-center gap-2 rounded-xl px-4 text-xs font-semibold transition"
                 style={{
                   background: 'var(--koma-action-bg)',

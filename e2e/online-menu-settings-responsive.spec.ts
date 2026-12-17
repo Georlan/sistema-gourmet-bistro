@@ -100,6 +100,35 @@ async function openOnlineMenu(page: Page, theme: 'dark' | 'light') {
   await expect(page.locator('.cashier-topbar h2')).toHaveText(/^Cardápio online$/i);
 }
 
+for (const activation of ['clique', 'Enter', 'Space'] as const) {
+  test(`atalho Abrir Promoções e vitrine transfere o foco por ${activation}`, async ({ page }) => {
+    await setup(page, activation === 'clique' ? 'light' : 'dark');
+    await page.goto('/?view=caixa');
+    await expect(page.locator('.cashier-topbar')).toBeVisible();
+    await navigate(page, 'Cardápio online');
+    const shortcut = page.getByRole('button', { name: 'Abrir Promoções e vitrine' });
+    if (activation === 'clique') await shortcut.click();
+    else await shortcut.press(activation);
+
+    const heading = page.getByRole('heading', { name: 'Promoções e vitrine', level: 1 });
+    await expect(heading).toBeFocused();
+    await expect(heading).toHaveAttribute('tabindex', '-1');
+    const newOffer = page.getByRole('button', { name: 'Nova oferta', exact: true });
+    await expect(newOffer).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    await page.keyboard.press('Tab');
+    await expect(newOffer).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(heading).not.toBeFocused();
+
+    await navigateHorizontal(page, 'Produtos');
+    const tab = page.locator('.cashier-subnav').getByRole('button', { name: 'Promoções e vitrine' });
+    await tab.press('Enter');
+    await expect(heading).toBeAttached();
+    await expect(tab).toBeFocused();
+  });
+}
+
 const mobileViewports = [
   { width: 360, height: 800 },
   { width: 390, height: 844 },
@@ -135,7 +164,7 @@ for (const theme of ['dark', 'light'] as const) {
       await expectNoHorizontalOverflow(page);
 
       await navigateHorizontal(page, 'Entrega');
-      await expect(page.getByRole('heading', { name: 'Entrega', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Entrega e taxas', exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Taxas de Entrega por Bairro', exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Adicionar bairro', exact: true })).toBeVisible();
       await expect(page.getByLabel('Valor por km da entrega')).toHaveCount(0);
@@ -176,7 +205,7 @@ test('cardápio online mantém abas verticais e horizontais no notebook', async 
   }
 
   await navigateHorizontal(page, 'Entrega');
-  await expect(page.getByRole('heading', { name: 'Entrega', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Entrega e taxas', exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
 
@@ -276,4 +305,38 @@ test('setup exige linhas completas e salva horários agrupados após meia-noite'
   await page.getByRole('button', { name: 'Salvar e voltar para implantação' }).click();
   await expect(page).toHaveURL(/\/ativar\?resume=1/);
   expect(saved?.horarios_funcionamento).toEqual([{ days: 'Terça a domingo', hours: '18:00 - 01:00' }]);
+});
+
+test('Estoque e Cardápio online retomam a última aba da sessão sem desviar atalhos', async ({ page }) => {
+  await setup(page, 'light');
+  await page.goto('/?view=caixa');
+  const active = page.locator('.cashier-subnav [aria-current="page"]');
+  await expect(active).toBeVisible({ timeout: 15000 });
+
+  await navigate(page, 'Estoque & compras');
+  await expect(active).toHaveText('Ingredientes');
+  await navigateHorizontal(page, 'Inventário');
+  await navigate(page, 'Cardápio online');
+  await expect(active).toHaveText('Loja e aparência');
+  await navigateHorizontal(page, 'Divulgação');
+
+  await navigate(page, 'Estoque & compras');
+  await expect(active).toHaveText('Inventário');
+  await expect(page.getByRole('button', { name: 'Novo inventário' })).toBeVisible();
+  await navigate(page, 'Cardápio online');
+  await expect(active).toHaveText('Divulgação');
+  await expect(page.getByRole('heading', { name: 'Link e QR Code' })).toBeVisible();
+
+  for (const label of ['Fornecedores', 'Pagamentos']) {
+    const sidebar = page.locator('.cashier-sidebar:visible');
+    if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
+    const search = sidebar.getByRole('combobox', { name: 'Pesquisar funções do KÔMA' });
+    await search.fill(label);
+    await search.press('Enter');
+    await expect(active).toHaveText(label);
+  }
+  await navigate(page, 'Estoque & compras');
+  await expect(active).toHaveText('Fornecedores');
+  await navigate(page, 'Cardápio online');
+  await expect(active).toHaveText('Pagamentos');
 });

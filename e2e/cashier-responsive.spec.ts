@@ -150,7 +150,7 @@ test('Caixa respeita scroll móvel e colunas simultâneas no desktop', async ({ 
     }
     await page.getByRole('tab', { name: /Retiradas/ }).click();
     await expect(page.getByRole('tab', { name: /Retiradas/ })).toHaveAttribute('aria-selected', 'true');
-    await expect(enabledColumns.filter({ has: page.getByRole('heading', { name: 'Retiradas', exact: true }) })).toBeVisible();
+    await expect(enabledColumns.and(page.getByRole('region', { name: 'Retiradas', exact: true }))).toBeVisible();
   } else {
     await expect(stageTabs).toBeHidden();
     await expect(enabledColumns).toHaveCount(3);
@@ -417,7 +417,7 @@ test('Relatórios preservam uma leitura responsiva sem consultas legadas duplica
 
   const reportsSubnav = page.locator('.cashier-subnav');
   const reportLabels = ['Visão geral', 'Recebimentos', 'DRE Gerencial', 'Fluxo de Caixa',
-    'Contas a pagar e receber', 'Vendas por produto', 'Inteligência do Cardápio', 'Desempenho da equipe'];
+    'Contas a pagar e receber', 'Vendas por produto', 'Inteligência do Cardápio', 'Desempenho da equipe', 'Entregas'];
   await expect(reportsSubnav.locator('button[data-navigation-id]')).toHaveCount(reportLabels.length);
   for (const label of reportLabels) await expect(reportsSubnav.getByRole('button', { name: label, exact: true })).toHaveCount(1);
 
@@ -431,7 +431,7 @@ test('Relatórios preservam uma leitura responsiva sem consultas legadas duplica
   }
 
   await reportsSubnav.getByRole('button', { name: 'Recebimentos', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Recebimentos por meio' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Conciliação por meio de pagamento', exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 
   await reportsSubnav.getByRole('button', { name: 'Vendas por produto', exact: true }).click();
@@ -524,8 +524,39 @@ test('estoque mantém títulos, listas e ações utilizáveis em qualquer largur
   await expectNoHorizontalOverflow(page);
 
   await cashierSubnavButton(page, 'Inventário').click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Faça a primeira', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('heading', { level: 1, name: 'Inventário', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('heading', { name: 'Nenhum inventário realizado' })).toHaveCount(0);
   await expect(page.getByText('Nenhum inventário realizado', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Novo inventário' })).toBeEnabled();
   await expectNoHorizontalOverflow(page);
+});
+
+test('títulos de Relacionamento, Visão geral e Inventário vazio identificam cada tela uma vez', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await page.goto('/?view=caixa');
+  await expect(page.locator('.cashier-topbar')).toBeVisible();
+
+  const sidebar = page.locator('.cashier-sidebar:visible');
+  const main = page.getByRole('main');
+  for (const [area, title, helper] of [
+    ['Relacionamento', 'Relacionamento', 'Quem contatar hoje'],
+    ['Relatórios', 'Relatórios — Visão geral', 'Decisões em uma leitura'],
+    ['Estoque & compras', 'Inventário', 'Faça a primeira conferência'],
+  ]) {
+    if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
+    await sidebar.getByRole('button', { name: area, exact: true }).click();
+    if (title === 'Inventário') await cashierSubnavButton(page, 'Inventário').click();
+
+    await expect(main.getByRole('heading', { level: 1 })).toHaveAccessibleName(title);
+    await expect(main.getByText(helper, { exact: true })).toBeVisible();
+    await expect(main.getByRole('heading').first()).toHaveAccessibleName(title);
+    await expect(main.getByRole('heading', { name: title, exact: true })).toHaveCount(1);
+    if (area === 'Relacionamento') {
+      await expect(main.getByRole('heading', { level: 2, name: helper })).toBeVisible();
+    } else {
+      await expect(main.getByRole('heading', { name: helper })).toHaveCount(0);
+    }
+  }
 });
