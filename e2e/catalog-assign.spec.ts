@@ -48,3 +48,39 @@ for (const theme of ['dark','light']) test('Cuscuz, vínculos e cancelamento ' +
   await expect(page.getByText('Cuscuz G, Cuscuz P')).toBeVisible();
   expect(writes).toBe(2);
 });
+
+test('revisão não grava nem substitui ao abrir reutilização', async ({page})=>{
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.addInitScript(()=>{
+    sessionStorage.setItem('koma_active_tab','cardapio');
+    sessionStorage.setItem('koma_active_subtab','complementos');
+  });
+  let writes=0;
+  const group={id:'g',nome:'Molhos',tipo:'opcional',min_selecoes:0,max_selecoes:1,validar_limites_no_pedido:true,produto_ids:[],opcoes:[{id:'o',nome:'Alho',ativo:true,preco_adicional:0}]};
+  await page.route('**/caixa/configuracoes',r=>r.fulfill({json:{...cashierConfig,operation_profile:'generic'}}));
+  await page.route('**/cardapio/modificadores/categorias-hierarquia',r=>r.fulfill({json:[]}));
+  await page.route('**/cardapio/modificadores/grupos',r=>{
+    if(r.request().method()==='GET') return r.fulfill({json:[group]});
+    writes++;
+    return r.fulfill({json:{...group,id:'new'}});
+  });
+  await page.goto('/?view=caixa');
+  await page.getByRole('button',{name:'Novo Grupo',exact:true}).click();
+  const draft=page.getByRole('dialog',{name:'Novo Grupo de Complementos'});
+  await draft.getByLabel('Nome do Grupo').fill(' Mólhos ');
+  await draft.getByLabel('Nome da opção 1').fill('Alho');
+  await draft.getByRole('button',{name:'Criar Grupo'}).click();
+  const review=page.getByRole('dialog',{name:'Revisar grupos'});
+  await expect(review.getByText(/Igual para revisar/)).toBeVisible();
+  await review.getByText('Ver',{exact:true}).click();
+  await expect(review.getByText(/Alho/)).toBeVisible();
+  await review.getByText('Reutilizar',{exact:true}).click();
+  await page.getByRole('dialog',{name:'Atribuir a produtos'}).getByText('Cancelar').click();
+  await expect(draft.getByLabel('Nome da opção 1')).toHaveValue('Alho');
+  expect(writes).toBe(0);
+  await draft.getByRole('button',{name:'Criar Grupo'}).click();
+  await review.getByText('Criar mesmo assim').click();
+  await expect(draft).toHaveCount(0);
+  expect(writes).toBe(1);
+});
