@@ -58,6 +58,54 @@ for (const theme of ['dark', 'light'] as const) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     });
 
+    test('Mais ações flutua em coluna sem deslocar o catálogo e fecha de forma previsível', async ({ page }, info) => {
+      const more = page.getByRole('button', { name: 'Mais ações', exact: true });
+      const products = page.getByRole('region', { name: 'Lista de produtos' });
+      const menuId = await more.getAttribute('aria-controls');
+      const panel = page.locator('[id=' + JSON.stringify(menuId) + ']');
+      const before = (await products.boundingBox())!;
+      await more.press('Enter');
+      await expect(panel).toBeVisible();
+      const after = (await products.boundingBox())!;
+      const phase = process.env.KOMA_CATALOG_POPOVER_EVIDENCE;
+      if (phase) {
+        await page.screenshot({ path: '/tmp/koma-overlays-evidence/' + phase + '-' + info.project.name + '-' + theme + '.png', animations: 'disabled' });
+        console.log('catalog-popover', phase, info.project.name, theme, 'delta', after.y - before.y);
+      }
+      expect(after.y).toBeCloseTo(before.y, 1);
+      const view = await panel.boundingBox();
+      const viewport = page.viewportSize()!;
+      expect(view!.x).toBeGreaterThanOrEqual(8);
+      expect(view!.x + view!.width).toBeLessThanOrEqual(viewport.width - 8);
+      expect(view!.y + view!.height).toBeLessThanOrEqual(viewport.height - 8);
+      const option = panel.getByRole('button', { name: 'Selecionar produtos', exact: true });
+      const importer = panel.getByRole('button', { name: 'Importar em massa', exact: true });
+      expect((await option.boundingBox())!.y + 44).toBeLessThanOrEqual((await importer.boundingBox())!.y);
+      await expect(panel.getByRole('button', { name: 'Grade', exact: true })).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      await expect(panel.getByRole('button', { name: 'Lista', exact: true })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(panel).toBeHidden();
+      await expect(more).toBeFocused();
+
+      await more.press('Enter');
+      await page.keyboard.press('Shift+Tab');
+      await expect(panel).toBeHidden();
+      await expect(more).toBeFocused();
+
+      await more.press('Enter');
+      await page.keyboard.press('End');
+      await expect(importer).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(panel).toBeHidden();
+
+      await more.click();
+      const search = page.getByRole('searchbox', { name: 'Buscar produtos' });
+      await search.click();
+      await expect(panel).toBeHidden();
+      await expect(search).toBeFocused();
+    });
+
     test('guia de categorias mantém alvo de toque, contagem, distintivo de pausa e seleção', async ({ page }) => {
       const categories = page.getByRole('group', { name: 'Categorias do cardápio' });
       const all = categories.getByRole('button', { name: 'Todos os produtos: 3 itens' });
@@ -71,6 +119,42 @@ for (const theme of ['dark', 'light'] as const) {
       await expect(page.getByRole('heading', { name: 'Sanduíche da casa', exact: true })).toBeHidden();
       await expect(beverages.locator('[title="1 pausado"]')).toBeVisible();
       expect(await beverages.evaluate(node => getComputedStyle(node, '::after').height)).toBe('2px');
+    });
+
+    test('Filtros abre por cima dos produtos e expande Fotos sem empurrar a lista', async ({ page }, info) => {
+      const products = page.getByRole('region', { name: 'Lista de produtos' });
+      const filters = page.getByRole('button', { name: 'Filtros', exact: true });
+      const more = page.getByRole('button', { name: 'Mais ações', exact: true });
+      const filterId = await filters.getAttribute('aria-controls');
+      const panel = page.locator('[id=' + JSON.stringify(filterId) + ']');
+      const y = (await products.boundingBox())!.y;
+      await filters.press('Enter');
+      await expect(panel).toBeVisible();
+      expect((await products.boundingBox())!.y).toBeCloseTo(y, 1);
+      const availability = panel.getByRole('group', { name: 'Filtrar por disponibilidade' });
+      const groupWidth = (await availability.boundingBox())!.width;
+      const panelWidth = (await panel.boundingBox())!.width;
+      expect(groupWidth).toBeGreaterThanOrEqual(panelWidth - 24);
+      for (const button of await availability.getByRole('button').all()) {
+        expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+      await expect(panel.getByRole('button', { name: /^Qualquer status/ })).toBeFocused();
+      await panel.getByRole('button', { name: 'Fotos', exact: true }).click();
+      await expect(panel.getByRole('button', { name: /^Sem foto/ })).toBeVisible();
+      expect((await products.boundingBox())!.y).toBeCloseTo(y, 1);
+      const bounds = (await panel.boundingBox())!;
+      const viewport = page.viewportSize()!;
+      expect(bounds.x).toBeGreaterThanOrEqual(8);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width - 8);
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height - 8);
+      if (process.env.KOMA_CATALOG_POPOVER_EVIDENCE) {
+        await page.screenshot({ path: `/tmp/koma-overlays-evidence/filtros-${info.project.name}-${theme}.png`, animations: 'disabled' });
+      }
+      await more.click();
+      await expect(panel).toBeHidden();
+      await expect(more).toHaveAttribute('aria-expanded', 'true');
+      await page.keyboard.press('Escape');
+      await expect(more).toBeFocused();
     });
 
     test('filtros e ações abrem com teclado sem esconder contexto e fecham devolvendo foco', async ({ page }) => {
