@@ -1,3 +1,4 @@
+import { normalizeChoice } from '../../domain/complementReview';
 import React, { useEffect, useRef, useState } from 'react';
 import type { GrupoModificador } from './ComplementosTab';
 import { userMessage } from '../shared/useActionDialog';
@@ -6,8 +7,6 @@ export type AssignmentProduct = {
   id: string; nome: string; preco: number; categoria_id?: string;
   marmitaria_tamanho?: string | null; variacao_rotulo?: string | null;
 };
-
-export const normalizeChoice = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').trim().replace(/\s+/g,' ').toLowerCase();
 
 export function AssignGroup({ group, products, save, close }: {
   group: GrupoModificador;
