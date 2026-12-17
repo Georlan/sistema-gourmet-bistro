@@ -902,18 +902,14 @@ export function CardapioProdutosTab({
 
   return (
     <div className="cardapio-products-mobile grid grid-cols-1 gap-1 sm:gap-2">
-      <aside className="cardapio-products-categories flex min-w-0 items-center gap-1.5 border-b border-koma-border bg-koma-panel px-1 py-0.5">
-        <div className="hidden shrink-0 items-center px-2.5 lg:flex">
-          <h2
-            className="text-xs font-bold uppercase tracking-wider text-koma-muted"
-            style={{ fontFamily: 'var(--koma-font-display)' }}
-          >
-            Categorias
-          </h2>
-        </div>
+      <aside className="cardapio-products-categories flex min-w-0 items-center gap-1.5">
+        <h2 className="koma-catalog-categories-heading hidden shrink-0 items-center gap-1.5 lg:flex">
+          <Tag size={14} aria-hidden="true" />
+          Categorias
+        </h2>
 
         <div
-          className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:thin] "
+          className="koma-catalog-category-strip flex min-w-0 items-center gap-0.5 overflow-x-auto"
           role="group"
           aria-label="Categorias do cardápio"
         >
@@ -922,69 +918,34 @@ export function CardapioProdutosTab({
             ref={allCategoriesButton}
             onClick={() => setCategoryFilter('TODAS')}
             aria-pressed={categoryFilter === 'TODAS'}
-            aria-label={`Todos os produtos: ${produtos.length} itens`}
-            className={clsx(
-              'koma-catalog-button koma-catalog-category flex min-h-[44px] shrink-0 items-center justify-between gap-1.5 border px-2.5 text-left text-sm',
-              categoryFilter === 'TODAS'
-                ? 'border-transparent font-bold'
-                : 'border-transparent text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground',
-            )}
-            style={
-              categoryFilter === 'TODAS'
-                ? {
-                    background: 'var(--kc-chrome-selected, var(--koma-action-bg))',
-                    color: 'var(--kc-chrome-on-selected, var(--koma-action-text))',
-                  }
-                : undefined
-            }
+            aria-label={`Todos os produtos: ${produtos.length} ${produtos.length === 1 ? 'item' : 'itens'}`}
+            className="koma-catalog-button koma-catalog-category"
           >
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate font-semibold">Todos<span className="hidden sm:inline"> os produtos</span></span>
-            </span>
-            <span className="shrink-0 text-xs font-semibold opacity-80 tabular-nums">
-              {produtos.length}
-            </span>
+            <span>Todos<span className="hidden sm:inline"> os produtos</span></span>
+            <span className="koma-catalog-category-count">{produtos.length}</span>
           </button>
 
           {categorias.map((category) => {
             const stats = categoryStats.get(String(category.id)) ?? { total: 0, available: 0, paused: 0 };
             const active = categoryFilter === String(category.id);
+            const pausedLabel = `${stats.paused} pausado${stats.paused === 1 ? '' : 's'}`;
             return (
               <button
                 key={category.id}
                 type="button"
                 onClick={() => setCategoryFilter(String(category.id))}
                 aria-pressed={active}
-                className={clsx(
-                  'koma-catalog-button koma-catalog-category flex min-h-[44px] shrink-0 items-center justify-between gap-1.5 border px-2.5 text-left text-sm',
-                  active
-                    ? 'border-transparent font-bold'
-                    : 'border-transparent text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground',
-                )}
-                style={
-                  active
-                    ? {
-                        background: 'var(--kc-chrome-selected, var(--koma-action-bg))',
-                        color: 'var(--kc-chrome-on-selected, var(--koma-action-text))',
-                      }
-                    : undefined
-                }
+                aria-label={`${category.nome}: ${stats.total} ${stats.total === 1 ? 'item' : 'itens'}${stats.paused > 0 ? `, ${pausedLabel}` : ''}`}
+                title={category.nome}
+                className="koma-catalog-button koma-catalog-category"
               >
-                <span className="min-w-0 max-w-40 truncate font-semibold lg:max-w-56">
-                  {category.nome}
-                </span>
-                <span className="flex shrink-0 items-center gap-1.5">
-                  {stats.paused > 0 && (
-                    <span
-                      title={`${stats.paused} pausado${stats.paused === 1 ? '' : 's'}`}
-                      className="inline-flex h-2 w-2 rounded-full"
-                      style={{ background: 'var(--koma-danger-text)' }}
-                    />
-                  )}
-                  <span className="text-xs font-semibold opacity-75 tabular-nums">
-                    {stats.total}
+                <span className="min-w-0 max-w-40 truncate lg:max-w-56">{category.nome}</span>
+                {stats.paused > 0 && (
+                  <span title={pausedLabel} className="koma-catalog-category-paused flex shrink-0" aria-hidden="true">
+                    <PauseCircle size={13} />
                   </span>
-                </span>
+                )}
+                <span className="koma-catalog-category-count">{stats.total}</span>
               </button>
             );
           })}

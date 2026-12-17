@@ -404,7 +404,7 @@ test('Cardápio mantém filtros e ações principais fáceis em qualquer largura
   await printRouteGroup.getByRole('button', { name: 'Não imprimir para Pratos' }).click();
   await routeRequest;
   await page.locator('article').filter({ has: page.getByRole('heading', { name: 'Pratos', exact: true }) }).getByRole('button', { name: 'Ver 1 produto', exact: true }).click();
-  await expect(page.getByRole('button', { name: /^Pratos 1/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: /^Pratos: 1 item/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText('Risoto da casa', { exact: true })).toBeVisible();
   await expect(page.getByText('Suco natural', { exact: true })).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
