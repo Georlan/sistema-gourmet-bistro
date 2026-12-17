@@ -1,3 +1,4 @@
+import { catalogMenuOptions, catalogMenuTrigger, openCatalogMenuPicker, selectCatalogMenu } from './fixtures/catalogMenuPicker';
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession, cashierConfig } from './fixtures/cashier';
 
@@ -330,12 +331,12 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   const toolbar = page.locator('.cardapio-products-toolbar');
   const list = page.getByRole('region', { name: 'Lista de produtos' });
   const firstProduct = list.getByRole('heading', { name: 'Risoto da casa', exact: true });
-  const menus = page.getByRole('group', { name: 'Cardápio em edição' });
+  const menus = catalogMenuOptions(page);
   const published = menus.getByRole('button', { name: /Meio-Dia.*Publicado/ });
   const morning = menus.getByRole('button', { name: /^Manhã/ });
-  await expect(published).toHaveAttribute('aria-pressed', 'true');
+  await expect(catalogMenuTrigger(page)).toHaveAccessibleName(/Meio-Dia/, { timeout: 15_000 });
   await expect(page.getByText('Meio-Dia está ativo', { exact: true })).toHaveCount(0);
-  await expect(menus.getByText('Publicado', { exact: true })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^Gerenciar cardápio/ })).toContainText('1 no ar');
   await expect(firstProduct).toBeVisible();
   if (process.env.KOMA_CATALOG_EVIDENCE === '1') {
     await page.screenshot({ path: info.outputPath(`Cardapios-${info.project.name}.png`), animations: 'disabled' });
@@ -408,16 +409,19 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   await expect(firstProduct).toHaveCount(0);
   await categories.getByRole('button', { name: /^Todos/ }).click();
   await expect(firstProduct).toBeVisible();
+  await openCatalogMenuPicker(page);
   await expect(published).toHaveAttribute('aria-pressed', 'true');
 
   await morning.click();
+  await openCatalogMenuPicker(page);
   await expect(published).toHaveAttribute('aria-pressed', 'false');
   await expect(morning).toHaveAttribute('aria-pressed', 'true');
   await expect(list.getByRole('heading', { name: 'Cuscuz', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Gerenciar cardápio' }).click();
   await expect(page.getByRole('button', { name: 'Publicar só Manhã', exact: true })).toBeVisible();
   await expect(page.getByRole('group', { name: 'Ações do cardápio' }).getByRole('checkbox', { name: /^Manhã/ })).not.toBeChecked();
-  await published.click();
+  await page.getByRole('dialog', { name: 'Cardápios no ar' }).getByRole('button', { name: 'Cancelar' }).click();
+  await selectCatalogMenu(page, /^Meio-Dia/);
   await expect(firstProduct).toBeVisible();
   if (!mobile) return;
 

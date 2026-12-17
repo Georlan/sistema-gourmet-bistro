@@ -8,7 +8,7 @@ import { planWaiterRepeat } from '../src/domain/waiterRepeatItem';
 import { MenuPanel } from '../src/components/MenuPanel';
 import { MesaConsumptionPanel } from '../src/components/mesas/MesaConsumptionPanel';
 import CashierPdvView from '../src/components/caixa/pdv/CashierPdvView';
-import CashierCatalog from '../src/components/caixa/catalog/CashierCatalog';
+import { CatalogMenuSwitcher } from '../src/components/caixa/catalog/CatalogMenuSwitcher';
 import type { useCashierPdv, PdvCartItem } from '../src/components/caixa/pdv/useCashierPdv';
 import { EMPTY_DELIVERY_ADDRESS } from '../src/domain/deliveryAddress';
 import type { AppSettings, CardapioMenu, DraftItem, Order, Product } from '../src/types';
@@ -422,7 +422,7 @@ test('CashierPdvView renders unavailable search matches with active menu status 
   assert.match(html, /Cardápio inativo/);
 });
 
-test('CashierCatalog marks all active simultaneous menus with indicator in cardapio tabs', () => {
+test('CatalogMenuSwitcher shows editing menu and live menu count separately in the collapsed picker', () => {
   const menus: CardapioMenu[] = [
     { id: 'menu-manha', nome: 'Manhã', identificador: 'manha', ordem_exibicao: 1 },
     { id: 'menu-almoco', nome: 'Meio-Dia', identificador: 'almoco', ordem_exibicao: 2 },
@@ -430,39 +430,24 @@ test('CashierCatalog marks all active simultaneous menus with indicator in carda
   ];
 
   const html = renderToStaticMarkup(
-    createElement(CashierCatalog, {
-      apiBaseUrl: '',
-      authHeaders: {},
-      activeTab: 'cardapio',
-      activeSubTab: 'produtos',
-      setActiveSubTab: () => {},
-      showToast: () => {},
-      apiProdutos: [],
-      apiCategorias: [],
-      suggestedProductCode: '001',
-      hasOnlineMenu: true,
-      hasPrinting: true,
-      fetchProdutos: async () => {},
-      fetchCategorias: async () => {},
-      catalogReady: true,
-      restauranteConfig: {},
-      onRefreshCategorias: async () => {},
-      cardapios: menus,
-      cardapioAtivoId: 'menu-manha',
-      cardapiosAtivosIds: ['menu-manha', 'menu-almoco'],
-      cardapioAtivoNome: 'Manhã',
+    createElement(CatalogMenuSwitcher, {
+      menus,
+      selectedId: 'menu-manha',
+      activeIds: ['menu-manha', 'menu-almoco'],
+      productCounts: new Map(),
+      actions: [],
+      onSelect: () => {},
+      onApplyActiveMenus: async () => null,
+      publishing: false,
     }),
   );
 
-  // Publication is independent from the menu currently selected for editing.
-  const menuButtons = [...html.matchAll(/<button\b[^>]*aria-pressed="(true|false)"[^>]*>\s*<span[^>]*>(Manhã|Meio-Dia|Noite)<\/span>(.*?)<\/button>/g)];
-  assert.deepEqual(
-    menuButtons.map(([, selected, name, content]) => [name, selected === 'true', content.includes('>Publicado</span>')]),
-    [['Manhã', true, true], ['Meio-Dia', false, true], ['Noite', false, false]],
-  );
-
-  // Selecionar fica na faixa; o controlador separado abre a publicação.
-  assert.match(html, /aria-label="Gerenciar cardápio"[^>]*aria-expanded="false"/);
+  assert.match(html, /aria-label="Cardápio em edição: Manhã"[^>]*aria-expanded="false"/);
+  assert.match(html, /aria-label="Gerenciar cardápio: 2 no ar"[^>]*aria-expanded="false"/);
+  assert.match(html, /role="group" aria-label="Cardápio em edição" hidden=""/);
+  assert.match(html, /<dialog[^>]*aria-labelledby=/);
+  assert.doesNotMatch(html, /<dialog[^>]* open=/);
+  assert.doesNotMatch(html, /aria-label="(?:Manhã|Meio-Dia|Noite), [^"]*produtos?, /);
   assert.doesNotMatch(html, /Retirar Manhã dos ativos/);
 });
 

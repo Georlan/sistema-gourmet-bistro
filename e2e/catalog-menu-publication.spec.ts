@@ -1,3 +1,4 @@
+import { openCatalogMenuPicker } from './fixtures/catalogMenuPicker';
 import { expect, test } from '@playwright/test';
 import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 
@@ -35,7 +36,7 @@ for (const canPublish of [false, true]) {
     });
 
     await page.goto('/?view=caixa');
-    const menus = page.getByRole('group', {name:'Cardápio em edição'});
+    const menus = await openCatalogMenuPicker(page);
     await expect(menus.getByRole('button', {name:/Meio-Dia.*Publicado/})).toBeVisible();
     await menus.getByRole('button', {name:/^Noite/}).click();
     await page.getByRole('button', {name:'Gerenciar cardápio'}).click();
@@ -51,10 +52,13 @@ for (const canPublish of [false, true]) {
     await page.getByRole('button', {name:'Publicar só Noite'}).click();
     await dialog.getByRole('button', {name:'Confirmar publicação'}).click();
     await expect.poll(()=>posts).toBe(1);
+    if (!canPublish) {
+      await expect(page.getByText('Ative pelo menos um produto com preço antes de publicar. O cardápio atual não foi alterado.')).toBeVisible();
+    }
+    await openCatalogMenuPicker(page);
     if (canPublish) {
       await expect(menus.getByRole('button', {name:/Noite.*Publicado/})).toBeVisible();
     } else {
-      await expect(page.getByText('Ative pelo menos um produto com preço antes de publicar. O cardápio atual não foi alterado.')).toBeVisible();
       await expect(menus.getByRole('button', {name:/Meio-Dia.*Publicado/})).toBeVisible();
     }
   });
