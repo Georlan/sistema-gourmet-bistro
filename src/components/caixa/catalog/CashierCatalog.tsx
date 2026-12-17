@@ -6,7 +6,7 @@ import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 import { MAX_IMAGE_UPLOAD_SOURCE_BYTES, prepareImageUpload } from '../../../utils/imageUpload';
 import { buildMultipartUploadHeaders } from '../../../utils/multipartUpload';
 import { ArrowUpRight, CheckCircle2, ChefHat, Image as ImageIcon, Layers, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { productIsInMenu, type CatalogCategory } from '../../../catalog/catalog';
 import { Product, CardapioMenu } from '../../../types';
 import {
@@ -262,6 +262,12 @@ export default function CashierCatalog({
   const [customizationSearch, setCustomizationSearch] = useState('');
 
   const cacheScopeKey = `${apiBaseUrl}|${authorization || ''}`;
+  const catalogWriteScope = useMemo(() => ({}), [cacheScopeKey]);
+  const activeCatalogWriteScope = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    activeCatalogWriteScope.current = catalogWriteScope;
+    return () => { activeCatalogWriteScope.current = null; };
+  }, [catalogWriteScope]);
   const customizationGroupsCacheRef = useRef<{ key: string; data: ProductCustomizationGroup[] } | null>(null);
   const productFamiliesCacheRef = useRef<{ key: string; data: CatalogProductFamily[] } | null>(null);
 
@@ -548,36 +554,32 @@ export default function CashierCatalog({
       showToast('Informe um preço válido.', 'error');
       return false;
     }
-    setOptimisticOverrides((current) => ({
-      ...current,
-      [product.id]: { ...current[product.id], preco: novoPreco },
-    }));
     try {
       const response = await fetch(`${apiBaseUrl}/produtos/${product.id}`, {
         method: 'PUT',
         headers: { ...authHeaders, 'Content-Type': 'application/json' },
         body: JSON.stringify({ preco: novoPreco }),
       });
+      if (activeCatalogWriteScope.current !== catalogWriteScope) return false;
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        setOptimisticOverrides((current) => {
-          const next = { ...current };
-          delete next[product.id];
-          return next;
-        });
-        showToast(errorData.detail || 'Não foi possível atualizar o preço.', 'error');
+        if (activeCatalogWriteScope.current === catalogWriteScope) {
+          showToast(errorData.detail || 'Não foi possível atualizar o preço.', 'error');
+        }
         return false;
       }
+      setOptimisticOverrides((current) => ({
+        ...current,
+        [product.id]: { ...current[product.id], preco: novoPreco },
+      }));
       await fetchProdutos();
+      if (activeCatalogWriteScope.current !== catalogWriteScope) return false;
       showToast('Preço atualizado.');
       return true;
     } catch {
-      setOptimisticOverrides((current) => {
-        const next = { ...current };
-        delete next[product.id];
-        return next;
-      });
-      showToast('Erro de conexão ao atualizar o preço.', 'error');
+      if (activeCatalogWriteScope.current === catalogWriteScope) {
+        showToast('Erro de conexão ao atualizar o preço.', 'error');
+      }
       return false;
     }
   };
@@ -857,26 +859,30 @@ export default function CashierCatalog({
               }
             }}
             onToggleProduct={async (product, ativo) => {
-              setOptimisticOverrides((current) => ({
-                ...current,
-                [product.id]: { ...current[product.id], ativo },
-              }));
-              const response = await fetch(`${apiBaseUrl}/produtos/${product.id}`, {
-                method: 'PUT',
-                headers: { ...authHeaders, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ativo }),
-              });
-              if (!response.ok) {
-                setOptimisticOverrides((current) => {
-                  const next = { ...current };
-                  delete next[product.id];
-                  return next;
+              try {
+                const response = await fetch(`${apiBaseUrl}/produtos/${product.id}`, {
+                  method: 'PUT',
+                  headers: { ...authHeaders, 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ ativo }),
                 });
-                showToast('Não foi possível atualizar a disponibilidade.', 'error');
-                return;
+                if (activeCatalogWriteScope.current !== catalogWriteScope) return;
+                if (!response.ok) {
+                  showToast('Não foi possível atualizar a disponibilidade.', 'error');
+                  return;
+                }
+                setOptimisticOverrides((current) => ({
+                  ...current,
+                  [product.id]: { ...current[product.id], ativo },
+                }));
+                await fetchProdutos();
+                if (activeCatalogWriteScope.current === catalogWriteScope) {
+                  showToast(ativo ? 'Produto publicado.' : 'Produto pausado.');
+                }
+              } catch {
+                if (activeCatalogWriteScope.current === catalogWriteScope) {
+                  showToast('Erro de conexão ao atualizar a disponibilidade.', 'error');
+                }
               }
-              await fetchProdutos();
-              showToast(ativo ? 'Produto publicado.' : 'Produto pausado.');
             }}
             onToggleHighlight={handleToggleHighlight}
             onQuickPriceUpdate={handleQuickPriceUpdate}
