@@ -7,6 +7,7 @@ import { MenuSearchGlyph } from "./MenuSvgAssets";
 
 interface MenuSearchOverlayProps {
   open: boolean;
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
   query: string;
   onQueryChange: (value: string) => void;
   onClose: () => void;
@@ -19,6 +20,7 @@ interface MenuSearchOverlayProps {
 
 export default function MenuSearchOverlay({
   open,
+  triggerRef,
   query,
   onQueryChange,
   onClose,
@@ -34,14 +36,17 @@ export default function MenuSearchOverlay({
     if (!open) return;
     const timer = window.setTimeout(() => inputRef.current?.focus(), 40);
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      const fromInput = e.target === inputRef.current;
+      onClose();
+      if (fromInput) triggerRef.current?.focus({ preventScroll: true });
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, onClose]);
+  }, [open, onClose, triggerRef]);
 
   const results = useMemo(() => {
     if (!open) return [];

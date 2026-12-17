@@ -142,6 +142,7 @@ export default function CardapioPage() {
   const checkoutOrderCreatedRef = useRef(false);
   const [draftRestoreIssues, setDraftRestoreIssues] = useState<string[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const emptyCartTrigger = useRef<HTMLElement | null>(null);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
@@ -230,6 +231,11 @@ export default function CardapioPage() {
 
   // The page owns primary navigation; drawers only request a transition.
   const navigatePrimary = useCallback((tab: "home" | "bag" | "orders" | "account", source: string) => {
+    if (tab === "bag") {
+      emptyCartTrigger.current = cart.length === 0
+        ? document.getElementById(source === "dock" ? "mobile-nav-cart" : "btn-cart-header")
+        : null;
+    }
     setSelectedProduct(null);
     setEditingCartItem(null);
     setProductModalOrigin(null);
@@ -246,7 +252,7 @@ export default function CardapioPage() {
     if (tab !== "account") setAuthMode("login");
     if (tab !== "bag") setCouponToApply("");
     trackAnalyticsEvent("public_menu_navigation_requested", { action: tab, source });
-  }, [user]);
+  }, [user, cart.length]);
 
   const openCart = useCallback(() => navigatePrimary("bag", "cart"), [navigatePrimary]);
   const handleOpenOrdersDrawer = useCallback(() => navigatePrimary("orders", "order_tracking"), [navigatePrimary]);
@@ -970,11 +976,13 @@ export default function CardapioPage() {
       event.preventDefault();
       setIsCartOpen(false);
       setCouponToApply("");
+      if (cart.length === 0) emptyCartTrigger.current?.focus({ preventScroll: true });
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     isCartOpen,
+    cart.length,
     selectedProduct,
     selectedPromotion,
     pixModalOrder,

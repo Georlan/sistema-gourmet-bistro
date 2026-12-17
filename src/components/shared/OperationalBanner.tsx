@@ -5,6 +5,7 @@ export interface OperationalBannerMetric {
 }
 interface OperationalBannerProps {
   id: string;
+  screenTitle?: string;
   eyebrow: string;
   title: string;
   accent: string;
@@ -14,6 +15,14 @@ interface OperationalBannerProps {
 }
 
 /** Compatibility boundary: keep the accessible screen heading, without a summary UI or registry. */
-export function OperationalBanner({ id, title }: OperationalBannerProps) {
+export function OperationalBanner({ id, screenTitle, title, accent }: OperationalBannerProps) {
+  if (screenTitle) {
+    return (
+      <div className="sr-only">
+        <h1 id={id}>{screenTitle}</h1>
+        <p>{title} {accent}</p>
+      </div>
+    );
+  }
   return <h1 id={id} className="sr-only">{title}</h1>;
 }

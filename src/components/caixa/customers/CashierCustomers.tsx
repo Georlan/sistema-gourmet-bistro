@@ -830,9 +830,9 @@ export default function CashierCustomers({
 
               <div className="flex flex-col gap-3 py-1 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h3 className="text-lg font-bold text-koma-foreground">
+                  <h2 className="text-lg font-bold text-koma-foreground">
                     Quem contatar hoje
-                  </h3>
+                  </h2>
                 </div>
                 <button
                   type="button"
@@ -861,7 +861,7 @@ export default function CashierCustomers({
                             <span className="inline-flex items-center gap-1.5 rounded-full bg-koma-raised px-2 py-1 text-xs font-medium text-koma-muted">
                               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500"/>Prioridade {opp.prioridade}
                             </span>
-                            <h4 className="mt-1.5 text-base font-bold text-koma-foreground">{opp.titulo}</h4>
+                            <h3 className="mt-1.5 text-base font-bold text-koma-foreground">{opp.titulo}</h3>
                           </div>
                           <div className="text-right shrink-0">
                             <strong className="block font-mono tabular-nums text-2xl font-black text-emerald-700 dark:text-emerald-300">

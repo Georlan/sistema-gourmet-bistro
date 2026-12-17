@@ -304,11 +304,23 @@ test('configurações espelham os mesmos sete destinos no menu vertical e horizo
   }
 
   await navigateHorizontal(page, 'Mesas');
-  await expect(sidebar.getByRole('button', { name: 'Mesas', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(sidebar.getByRole('button', { name: 'Mesas', exact: true })).toHaveAttribute('data-active', 'true');
   await expect(page.getByText('Configuração das mesas')).toBeVisible();
   await expect(page.getByText('Mesas por situação', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Mesas prontas para receber', { exact: true })).toHaveCount(0);
   await expect(page.locator('[data-operational-state]')).toHaveCount(0);
   await expect(page.locator('.cashier-settings-tab')).toHaveCount(0);
   await expectNoHorizontalOverflow(page);
+});
+
+test('menu lateral marca somente a área atual ao trocar de Cardápio online para Caixa', async ({ page }) => {
+  await openCashier(page, 'light');
+  const sidebar = page.locator('.cashier-sidebar:visible');
+  for (const [area, subTab] of [['Cardápio online', 'Loja e aparência'], ['Caixa', 'Turno atual']]) {
+    await navigate(page, area);
+    await expect(page.locator('.cashier-subnav [aria-current="page"]')).toHaveText(subTab);
+    if (!await sidebar.isVisible()) await page.getByRole('button', { name: 'Abrir menu principal' }).click();
+    await expect(sidebar.getByRole('button', { name: area, exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(sidebar.locator('[aria-current]')).toHaveCount(1);
+  }
 });

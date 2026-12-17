@@ -64,7 +64,7 @@ test('five destinations, benefit tabs, legacy restoration and module return shar
   const visibleSidebarChildren = page.locator('.cashier-sidebar:visible .cashier-nav-child:visible');
   if (await visibleSidebarChildren.count()) {
     await expect(visibleSidebarChildren).toHaveCount(5);
-    await expect(visibleSidebarChildren.first()).toHaveAttribute('aria-current', 'page');
+    await expect(visibleSidebarChildren.first()).toHaveAttribute('data-active', 'true');
   }
   // Edge controls keep a stable slot so showing an arrow cannot resize
   // the scroller and pull the selected tab back during a swipe.

@@ -36,6 +36,10 @@ const SESSION_KEY_BY_PORTAL: Record<OperationalPortal, string> = {
 };
 const ACTIVE_PORTAL_KEY = 'koma_active_operational_portal';
 const LOGGED_OUT_TAB_KEY = 'koma_operational_logged_out';
+export const CASHIER_LAST_SUBTAB_KEYS = {
+  estoque: 'koma_estoque_last_subtab',
+  cardapio_digital: 'koma_cardapio_digital_last_subtab',
+} as const;
 const FALLBACK_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 const CAIXA_ALIAS_KEYS = [
   'koma_caixa_token',
@@ -167,6 +171,7 @@ export function saveOperatorSession(token: string, user: any, requestedPortal?: 
   const previous = getOperatorSession();
   if (previous && (previous.user.id !== minimalUser.id || previous.user.restaurante_id !== minimalUser.restaurante_id)) {
     clearKeys(storage, ['koma_settings_vFinal_v3', 'koma_restaurant_name_v3',
+      ...Object.values(CASHIER_LAST_SUBTAB_KEYS),
       'koma_caixa_selected_table_v3', 'koma_garcom_selected_table_v3', 'koma_onboarding_setup_mode',
       PENDING_DEEP_LINK_KEY, RECENT_API_ERRORS_KEY]);
     stripGoParamFromUrl();
@@ -215,6 +220,7 @@ export function clearOperatorSession(portal?: OperationalPortal, notify = true):
     ? [SESSION_KEY_BY_PORTAL[selectedPortal], ...(selectedPortal === 'garcom' ? WAITER_ALIAS_KEYS : CAIXA_ALIAS_KEYS)]
     : [...Object.values(SESSION_KEY_BY_PORTAL), ...CAIXA_ALIAS_KEYS, ...WAITER_ALIAS_KEYS]);
   clearKeys(storage, ['koma_settings_vFinal_v3', 'koma_restaurant_name_v3',
+    ...Object.values(CASHIER_LAST_SUBTAB_KEYS),
     'koma_caixa_selected_table_v3', 'koma_garcom_selected_table_v3', 'koma_onboarding_setup_mode',
     ...(notify ? [PENDING_DEEP_LINK_KEY] : [])]);
   if (notify) {
