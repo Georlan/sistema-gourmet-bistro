@@ -36,6 +36,7 @@ for (const canPublish of [false, true]) {
     const menus = page.getByRole('group', {name:'Cardápio em edição'});
     await expect(menus.getByRole('button', {name:/Meio-Dia.*Publicado/})).toBeVisible();
     await menus.getByRole('button', {name:/^Noite/}).click();
+    await page.getByRole('button', {name:'Gerenciar cardápio'}).click();
     await page.getByRole('button', {name:'Publicar Noite'}).click();
     const dialog = page.getByRole('alertdialog', {name:'Publicar Noite?'});
     await expect(dialog).toContainText('Noite vai substituir Meio-Dia.');
@@ -44,6 +45,7 @@ for (const canPublish of [false, true]) {
     await expect(dialog).not.toContainText('Arroz branco');
     await dialog.getByRole('button', {name:'Cancelar'}).click();
     expect(posts).toBe(0);
+    await page.getByRole('button', {name:'Gerenciar cardápio'}).click();
     await page.getByRole('button', {name:'Publicar Noite'}).click();
     await dialog.getByRole('button', {name:'Confirmar publicação'}).click();
     await expect.poll(()=>posts).toBe(1);

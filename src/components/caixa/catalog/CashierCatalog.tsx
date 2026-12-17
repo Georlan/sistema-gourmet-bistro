@@ -1,10 +1,11 @@
+import { CatalogMenuSwitcher } from './CatalogMenuSwitcher';
 import { ProductEditorSectionHeader } from './ProductEditorSectionHeader';
 import { useActionDialog, userMessage } from '../../shared/useActionDialog';
 import { snapshotFetch as fetch } from '../../../utils/snapshotFetch';
 
 import { MAX_IMAGE_UPLOAD_SOURCE_BYTES, prepareImageUpload } from '../../../utils/imageUpload';
 import { buildMultipartUploadHeaders } from '../../../utils/multipartUpload';
-import { ArrowUpRight, CheckCircle2, ChefHat, Eye, Globe, Image as ImageIcon, Layers, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, ChefHat, Image as ImageIcon, Layers, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { productIsInMenu, type CatalogCategory } from '../../../catalog/catalog';
 import { Product, CardapioMenu } from '../../../types';
@@ -416,9 +417,12 @@ export default function CashierCatalog({
   }, [showProductModal, editingFamilyId, isMarmitaria, apiBaseUrl, authorization, cacheScopeKey]);
 
   const activeMenuIds = cardapiosAtivosIds?.length ? cardapiosAtivosIds : cardapioAtivoId ? [cardapioAtivoId] : [];
-  const publishedMenus = useMemo(
-    () => (cardapios || []).filter((menu) => activeMenuIds.includes(menu.id)),
-    [cardapios, activeMenuIds],
+  const menuProductCounts = useMemo(
+    () => new Map((cardapios ?? []).map((menu) => [
+      menu.id,
+      apiProdutos.filter((product) => productIsInMenu(product, menu.id)).length,
+    ])),
+    [cardapios, apiProdutos],
   );
 
   const handlePublishCardapio = async (targetMenuId: string, targetMenuNome: string) => {
@@ -739,187 +743,40 @@ export default function CashierCatalog({
             ]}
           />
           {cardapios && cardapios.length > 0 && (
-            <section
-              aria-label="Turnos e publicação do cardápio"
-              className="rounded-2xl border border-koma-border bg-koma-card p-1.5 sm:p-3.5 space-y-1.5 sm:space-y-2"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-koma-border pb-1 text-[11px] sm:pb-1.5 sm:text-xs">
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 sm:gap-1.5">
-                  {publishedMenus.length > 0 ? (
-                    <span
-                      data-testid="published-turn-pill"
-                      className="inline-flex max-w-full items-center gap-1 rounded-lg border px-1.5 py-0.5 font-semibold sm:px-2"
-                      style={{
-                        background: 'var(--koma-success-bg)',
-                        borderColor: 'var(--koma-success-border)',
-                        color: 'var(--koma-success-text)',
-                      }}
-                    >
-                      <Globe size={11} className="shrink-0" aria-hidden="true" />
-                      <span>Publicado agora:</span>
-                      <strong>{publishedMenus.map((menu) => menu.nome).join(', ')}</strong>
-                    </span>
-                  ) : (
-                    <span
-                      data-testid="published-turn-pill"
-                      className="inline-flex max-w-full items-center gap-1 rounded-lg border px-1.5 py-0.5 font-semibold sm:px-2"
-                      style={{
-                        background: 'var(--koma-warning-bg)',
-                        borderColor: 'var(--koma-warning-border)',
-                        color: 'var(--koma-warning-text)',
-                      }}
-                    >
-                      <Globe size={11} className="shrink-0" aria-hidden="true" />
-                      <span>Nenhum cardápio publicado</span>
-                    </span>
-                  )}
-
-                  {activeSelectedMenu && (
-                    <span
-                      data-testid="viewing-turn-pill"
-                      className="inline-flex max-w-full items-center gap-1 rounded-lg border px-1.5 py-0.5 font-semibold sm:px-2"
-                      style={
-                        isSelectedMenuPublished
-                          ? {
-                              background: 'var(--koma-surface-panel)',
-                              borderColor: 'var(--koma-border-default)',
-                              color: 'var(--koma-text-secondary)',
-                            }
-                          : {
-                              background: 'var(--koma-warning-bg)',
-                              borderColor: 'var(--koma-warning-border)',
-                              color: 'var(--koma-warning-text)',
-                            }
-                      }
-                    >
-                      <Eye size={11} className="shrink-0" aria-hidden="true" />
-                      <span>Visualizando:</span>
-                      <strong className={isSelectedMenuPublished ? 'text-koma-foreground' : undefined}>
-                        {activeSelectedMenu.nome}
-                      </strong>
-                      <span className="opacity-85">
-                        {isSelectedMenuPublished ? '· No ar' : '· Não publicado'}
-                      </span>
-                    </span>
-                  )}
-                </div>
-
-                {!isSelectedMenuPublished && publishedMenus[0] && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCardapioId(publishedMenus[0].id)}
-                    className="hidden sm:inline-flex min-h-8 shrink-0 rounded-lg border border-koma-border bg-koma-panel px-2.5 py-1 text-xs font-semibold text-koma-foreground transition-colors hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
-                  >
-                    Ver publicado ({publishedMenus[0].nome})
-                  </button>
-                )}
-              </div>
-
-              <div className="flex min-w-0 flex-col justify-between gap-2 lg:flex-row lg:items-center">
-                <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto pb-0.5 lg:pb-0" role="group" aria-label="Cardápio em edição">
-                  <span className="shrink-0 pr-1 text-xs font-semibold text-koma-secondary">
-                    Turnos
-                  </span>
-                  {cardapios.map((menu) => {
-                    const isSelected = menu.id === selectedCardapioId;
-                    const isPublished = activeMenuIds.includes(menu.id);
-                    const itemCount = apiProdutos.filter((p) => productIsInMenu(p, menu.id)).length;
-                    return (
-                      <button
-                        key={menu.id}
-                        type="button"
-                        onClick={() => setSelectedCardapioId(menu.id)}
-                        aria-pressed={isSelected}
-                        className={`relative flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 py-2 rounded-xl sm:px-3 text-xs font-semibold transition-colors border cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] ${
-                          isSelected && isPublished
-                            ? 'border-transparent font-bold'
-                            : isSelected
-                              ? 'bg-koma-raised border-koma-border-strong text-koma-foreground font-bold shadow-xs'
-                              : isPublished
-                                ? 'font-semibold hover:opacity-90'
-                                : 'bg-koma-panel border-koma-border text-koma-secondary hover:text-koma-foreground hover:bg-koma-raised'
-                        }`}
-                        style={
-                          isSelected && isPublished
-                            ? {
-                                background: 'var(--kc-chrome-selected, var(--koma-action-bg))',
-                                color: 'var(--kc-chrome-on-selected, var(--koma-action-text))',
-                              }
-                            : !isSelected && isPublished
-                              ? {
-                                  background: 'var(--koma-success-bg)',
-                                  borderColor: 'var(--koma-success-border)',
-                                  color: 'var(--koma-success-text)',
-                                }
-                              : isSelected && !isPublished
-                                ? { boxShadow: 'inset 0 -2px 0 var(--koma-warning-text)' }
-                                : undefined
-                        }
-                      >
-                        {isSelected && !isPublished && <Eye size={13} aria-hidden="true" />}
-                        <span>{menu.nome}</span>
-                        <span className="text-xs font-medium tabular-nums opacity-80">
-                          {itemCount}
-                        </span>
-                        {isPublished && (
-                          <span className="border-l border-current/25 pl-1.5 text-[11px] font-semibold">Publicado</span>
-                        )}
-                        {isSelected && !isPublished && (
-                          <span className="border-l border-koma-border pl-1.5 text-[11px] font-semibold text-koma-secondary">
-                            Visualizando
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
-                  {activeSelectedMenu && (
-                    <button
-                      type="button"
-                      onClick={() => { setReuseSearch(''); setReuseProductId(null); setReuseError(''); setReuseMenuId(activeSelectedMenu.id); }}
-                      className="min-h-11 shrink-0 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs font-semibold text-koma-foreground transition-colors hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
-                    >
-                      Adicionar produto existente
-                    </button>
-                  )}
-                  {activeSelectedMenu && (!isSelectedMenuPublished || activeMenuIds.length > 1) && (
-                    <>
-                      {activeMenuIds.length > 0 && (
-                        <button
-                          type="button"
-                          disabled={isPublishingMenu}
-                          onClick={() => toggleAdditionalMenu(activeSelectedMenu.id)}
-                          className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-xs font-semibold text-koma-foreground transition-colors hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
-                        >
-                          {isSelectedMenuPublished ? `Retirar ${activeSelectedMenu.nome} dos ativos` : `Ativar ${activeSelectedMenu.nome} junto`}
-                        </button>
-                      )}
-                      {!isSelectedMenuPublished && (
-                        <button
-                          type="button"
-                          disabled={isPublishingMenu}
-                          onClick={() => handlePublishCardapio(activeSelectedMenu.id, activeSelectedMenu.nome)}
-                          className="inline-flex min-h-11 items-center gap-1.5 px-3.5 py-1.5 rounded-xl disabled:opacity-50 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
-                          style={{
-                            background: 'var(--koma-action-bg)',
-                            color: 'var(--koma-action-text)',
-                          }}
-                        >
-                          {isPublishingMenu ? (
-                            <RefreshCw size={13} className="animate-spin" />
-                          ) : (
-                            <CheckCircle2 size={13} />
-                          )}
-                          <span>Publicar {activeSelectedMenu.nome}</span>
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-            </section>
+            <CatalogMenuSwitcher
+              menus={cardapios}
+              selectedId={selectedCardapioId}
+              activeIds={activeMenuIds}
+              productCounts={menuProductCounts}
+              onSelect={setSelectedCardapioId}
+              actions={activeSelectedMenu ? [
+                {
+                  kind: 'reuse',
+                  label: 'Adicionar produto existente',
+                  onSelect: () => {
+                    setReuseSearch('');
+                    setReuseProductId(null);
+                    setReuseError('');
+                    setReuseMenuId(activeSelectedMenu.id);
+                  },
+                },
+                ...(activeMenuIds.length > 0 && (!isSelectedMenuPublished || activeMenuIds.length > 1) ? [{
+                  kind: 'toggle' as const,
+                  label: isSelectedMenuPublished
+                    ? `Retirar ${activeSelectedMenu.nome} dos ativos`
+                    : `Ativar ${activeSelectedMenu.nome} junto`,
+                  disabled: isPublishingMenu,
+                  onSelect: () => toggleAdditionalMenu(activeSelectedMenu.id),
+                }] : []),
+                ...(!isSelectedMenuPublished ? [{
+                  kind: 'publish' as const,
+                  label: `Publicar ${activeSelectedMenu.nome}`,
+                  disabled: isPublishingMenu,
+                  pending: isPublishingMenu,
+                  onSelect: () => handlePublishCardapio(activeSelectedMenu.id, activeSelectedMenu.nome),
+                }] : []),
+              ] : []}
+            />
           )}
           <CardapioProdutosTab
             produtos={displayedProdutos}

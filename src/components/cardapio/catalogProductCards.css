@@ -71,17 +71,11 @@
 }
 
 /* Categories are a single task-focused strip, not a second filled toolbar. */
-.koma-catalog-categories-heading {
-  padding-inline: .5rem .25rem;
-  margin: 0;
-  font-size: .75rem;
-  font-weight: 650;
-  color: var(--koma-text-muted);
-}
-
 .koma-catalog-category-strip {
   max-width: 100%;
-  padding: 2px 1px;
+  flex: 1;
+  padding: 1px;
+  gap: .25rem;
   scrollbar-width: thin;
   scrollbar-color: var(--koma-border-strong) transparent;
   overscroll-behavior-x: contain;
@@ -94,9 +88,10 @@
   align-items: center;
   gap: .375rem;
   padding-inline: .625rem;
-  border: 1px solid transparent;
-  border-radius: .55rem;
-  color: var(--koma-text-secondary);
+  border: 1px solid var(--koma-border-default);
+  border-radius: .5rem;
+  background: var(--koma-surface-input);
+  color: var(--koma-text-primary);
   font-size: .875rem;
   font-weight: 650;
   white-space: nowrap;
@@ -119,15 +114,19 @@
 
 .koma-catalog-category-paused { color: var(--koma-danger-text); }
 
-.koma-catalog-category:hover,
-.koma-catalog-category[aria-pressed='true'] {
+.koma-catalog-category:hover {
   background: var(--koma-surface-raised);
-  color: var(--koma-text-primary);
+  border-color: var(--koma-border-strong);
 }
 
 .koma-catalog-category[aria-pressed='true'] {
-  border-color: var(--koma-border-strong);
+  border-color: var(--kc-chrome-selected, var(--koma-action-bg));
+  background: var(--kc-chrome-selected, var(--koma-action-bg));
+  color: var(--kc-chrome-on-selected, var(--koma-action-text));
 }
+
+.koma-catalog-category[aria-pressed='true']:focus-visible { outline-color: currentColor; }
+.koma-catalog-category[aria-pressed='true'] .koma-catalog-category-paused { color: inherit; }
 
 .koma-catalog-category[aria-pressed='true']::after {
   position: absolute;
@@ -135,13 +134,13 @@
   inset: auto .625rem 2px;
   height: 2px;
   border-radius: 1px;
-  background: var(--koma-focus-ring);
+  background: currentColor;
 }
 
 .koma-catalog-category[aria-pressed='true'] .koma-catalog-category-count {
-  border-color: transparent;
-  background: var(--koma-action-bg);
-  color: var(--koma-action-text);
+  border-color: color-mix(in srgb, currentColor 35%, transparent);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit;
 }
 
 /* Body-portaled like the KÔMA billing notice, above sticky chrome but below dialogs. */
@@ -254,14 +253,90 @@
   flex-shrink: 0;
 }
 
-@container (min-width: 39rem) {
+/* The bounded rail owns its own scroll. The action cluster never shrinks into it. */
+.koma-catalog-toolbar-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: .25rem;
+}
+
+.koma-catalog-toolbar-main .cardapio-products-categories {
+  position: static;
+  border-radius: .6rem;
+  background: var(--koma-surface-panel);
+}
+
+.koma-catalog-search-trigger {
+  position: relative;
+  flex: 0 0 44px;
+  inline-size: 44px;
+  min-inline-size: 44px;
+}
+
+.koma-catalog-search-trigger:is(:hover, [aria-expanded='true'], [data-search-active='true']) {
+  border-color: var(--koma-border-strong);
+  background: var(--koma-surface-raised);
+  color: var(--koma-text-primary);
+}
+
+.koma-catalog-search-trigger[data-search-active='true']::after {
+  content: '';
+  position: absolute;
+  top: .4rem;
+  right: .4rem;
+  width: .4rem;
+  height: .4rem;
+  border-radius: 50%;
+  background: var(--koma-focus-ring);
+}
+
+.koma-catalog-search-field {
+  position: relative;
+  color: var(--koma-text-secondary);
+}
+
+.koma-catalog-search-field input {
+  width: 100%;
+  height: 44px;
+  padding-inline: 2.5rem 2.75rem;
+  border: 1px solid var(--koma-border-default);
+  border-radius: .6rem;
+  background: var(--koma-surface-input);
+  color: var(--koma-text-primary);
+  font-size: .875rem;
+}
+
+.koma-catalog-search-field input::placeholder { color: var(--koma-text-muted); }
+.koma-catalog-search-field input::-webkit-search-cancel-button { display: none; }
+.koma-catalog-search-field input:focus-visible {
+  outline: 2px solid var(--koma-focus-ring);
+  outline-offset: -2px;
+}
+
+@media (max-width: 767px) {
+  .koma-catalog-toolbar-tools .cardapio-products-preview {
+    border: 1px solid var(--koma-border-default);
+    background: var(--koma-surface-card);
+  }
+
+  .cardapio-products-mobile .cardapio-products-toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: var(--koma-surface-canvas);
+  }
+}
+
+@container (min-width: 50rem) {
   .koma-catalog-toolbar-main {
-    flex-direction: row;
-    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .625rem;
   }
 
   .koma-catalog-toolbar-tools {
-    flex: none;
+    flex-wrap: nowrap;
+    gap: .375rem;
   }
 }
 

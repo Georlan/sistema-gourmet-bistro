@@ -455,7 +455,7 @@ test('CashierCatalog marks all active simultaneous menus with indicator in carda
   );
 
   // Publication is independent from the menu currently selected for editing.
-  const menuButtons = [...html.matchAll(/<button\b[^>]*aria-pressed="(true|false)"[^>]*>\s*<span>(Manhã|Meio-Dia|Noite)<\/span>(.*?)<\/button>/g)];
+  const menuButtons = [...html.matchAll(/<button\b[^>]*aria-pressed="(true|false)"[^>]*>\s*<span[^>]*>(Manhã|Meio-Dia|Noite)<\/span>(.*?)<\/button>/g)];
   assert.deepEqual(
     menuButtons.map(([, selected, name, content]) => [name, selected === 'true', content.includes('>Publicado</span>')]),
     [['Manhã', true, true], ['Meio-Dia', false, true], ['Noite', false, false]],

@@ -44,6 +44,7 @@ test('the owner adds one existing product to the evening without duplicating or 
   const menus = page.getByRole('group', { name: 'Cardápio em edição' });
   const night = menus.getByRole('button', { name: /^Noite/ });
   await night.click();
+  await page.getByRole('button', { name: 'Gerenciar cardápio' }).click();
   await page.getByRole('button', { name: 'Adicionar produto existente' }).click();
   const dialog = page.getByRole('dialog', { name: 'Adicionar a Noite' });
   await dialog.getByRole('textbox', { name: 'Buscar produto existente' }).fill('pud');
