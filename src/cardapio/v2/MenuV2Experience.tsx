@@ -1,3 +1,4 @@
+import "./komaMenu.css";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import NumberFlow from "@number-flow/react";
@@ -71,7 +72,6 @@ import MenuProductCard, { formatMenuPrice } from "./MenuProductCard";
 import MenuPromotionsShowcase from "./MenuPromotionsShowcase";
 import MenuSearchOverlay from "./MenuSearchOverlay";
 import MenuKomaPlatformModal from "./MenuKomaPlatformModal";
-import "./komaMenu.css";
 
 export interface MenuV2ExperienceProps {
   activeBrand: BrandConfig;

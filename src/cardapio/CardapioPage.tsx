@@ -47,6 +47,7 @@ import type { CustomerHistoryOrder } from "./components/CardapioCustomerOrderHis
 import { ManualPixReceiptContact } from "./components/ManualPixReceiptContact";
 import { DirectPixCustomerConfirm } from "./components/DirectPixCustomerConfirm";
 import MenuV2Experience from "./v2/MenuV2Experience";
+export { MenuV2Experience, mapPublicMenuBrand };
 import { KomaLoading } from "../components/app/KomaLoading";
 
 import { QRCodeSVG } from "qrcode.react";

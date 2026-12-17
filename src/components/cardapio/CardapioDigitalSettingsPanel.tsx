@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import { CardapioAssetUploader } from '../CardapioAssetUploader';
+import './appearanceMobilePreview.css';
 import { buildMenuThemeTokens } from '../../cardapio/theme/komaMenuTheme';
 
 const AppearanceMobilePreview = React.lazy(() => import('./AppearanceMobilePreview'));
@@ -731,16 +732,16 @@ export function CardapioDigitalSettingsPanel({
         <dialog ref={mobileDialog} aria-label="Prévia do cardápio" onClose={() => {
           setPreviewOpen(false);
           if (visible) previewButton.current?.focus({preventScroll: true});
-        }} className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden bg-koma-page p-2 text-koma-foreground">
-          <div className="mx-auto flex h-full max-w-[420px] flex-col gap-1.5">
+        }} className="online-preview-dialog">
+          <div className="online-preview-body">
             <div className="flex items-center justify-between gap-2 px-1">
               <h2 className="font-display text-sm font-bold">Cardápio do cliente</h2>
               <span className="ml-auto text-xs text-koma-muted">Prévia</span>
               <button type="button" onClick={() => mobileDialog.current?.close()} aria-label="Fechar prévia"
                 className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-koma-border"><X size={18} /></button>
             </div>
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[1.8rem] border-[5px] border-neutral-800 bg-neutral-800 px-0.5 pb-0.5">
-              <div aria-hidden="true" className="mx-auto my-1 h-2 w-14 shrink-0 rounded-full bg-neutral-950" />
+            <div className="online-preview-device">
+              <div aria-hidden="true" className="online-preview-camera" />
               {previewOpen && visible && (
                 <React.Suspense fallback={<p className="bg-koma-panel p-3 text-center text-sm text-koma-foreground">Carregando prévia…</p>}>
                   <AppearanceMobilePreview key={config.id} apiBaseUrl={apiBaseUrl} restaurantId={config.id} draft={{

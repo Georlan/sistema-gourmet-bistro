@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { mapPublicMenuBrand } from '../../cardapio/mapPublicMenuBrand';
 import type { PublicMenuPayload } from '../../cardapio/publicMenuClient';
-import MenuV2Experience from '../../cardapio/v2/MenuV2Experience';
+import { MenuV2Experience, mapPublicMenuBrand } from '../../cardapio/CardapioPage';
 import { WS_BASE_URL } from '../../config/api';
 
 const ignore = () => {};
@@ -75,7 +74,7 @@ export default function AppearanceMobilePreview({apiBaseUrl, restaurantId, draft
       {error && <p className="p-2 text-center text-xs" role="status">{error} <button type="button" className="min-h-11 px-2 underline" onClick={() => setAttempt(n => n + 1)}>Tentar novamente</button></p>}
       {!brand && !error && <p className="p-4 text-center text-sm" role="status">Carregando cardápio…</p>}
       {brand && (
-        <div className="relative isolate min-h-0 flex-1 overflow-hidden rounded-[1.25rem] bg-koma-page [transform:translateZ(0)]">
+        <div className="online-preview-screen">
           <div tabIndex={0} aria-label="Amostra visual do cardápio do cliente" className="h-full overflow-y-auto overscroll-contain">
             <div inert>
               <MenuV2Experience appearancePreview activeBrand={brand} searchQuery="" setSearchQuery={ignore}
