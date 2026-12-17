@@ -367,7 +367,7 @@ test('Produtos distingue cardápio publicado e edição, com ações essenciais 
   const editTarget = risotoCard.getByRole('button', { name: 'Editar Risoto da casa', exact: true });
   await expect(editTarget).toBeVisible();
   // Open from the thumbnail area, not from the price or availability controls.
-  const cover = await risotoCard.locator('.relative').first().boundingBox();
+  const cover = await risotoCard.getByTestId('catalog-product-thumbnail').boundingBox();
   expect(cover).not.toBeNull();
   await page.mouse.click(cover!.x + 18, cover!.y + 22);
   const productEditor = page.getByRole('dialog', { name: 'Editar produto' });

@@ -23,16 +23,20 @@ async function prepare(page: Page, selectedTheme = 'dark', viewMode = 'cards') {
   const fixture = products.map((p) => ({ ...p }));
   const mutations: Array<{ method: string; url: string; patch: Record<string, unknown> | null }> = [];
   let response: ((route: Route) => Promise<void>) | undefined;
+  let catalogReads = 0;
   await page.route('**/qa-catalog-card.svg', (route) => route.fulfill({
     contentType: 'image/svg+xml',
     body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56"><rect width="56" height="56" rx="8" fill="#503326"/><path fill="#e5a052" d="M7 24c0-16 42-16 42 0zM7 37h42c0 8-42 8-42 0z"/><path fill="#f5c055" d="M7 27h42v3l-9 4-9-4H7z"/><path fill="#99ab55" d="M7 33h42v2H7z"/></svg>',
   }));
-  await page.route('**/produtos/catalogo', (route) => route.fulfill({ json: {
-    categorias: [{ id: 'cat-lanches', nome: 'Lanches', destino_impressao: 'COZINHA' }],
-    cardapio_ativo_id: 'noite', cardapios_ativos_ids: ['noite'], cardapio_ativo_nome: 'Noite',
-    cardapios: [{ id: 'noite', nome: 'Noite', identificador: 'noite', ordem_exibicao: 1 }],
-    produtos: fixture,
-  } }));
+  await page.route('**/produtos/catalogo', (route) => {
+    catalogReads += 1;
+    return route.fulfill({ json: {
+      categorias: [{ id: 'cat-lanches', nome: 'Lanches', destino_impressao: 'COZINHA' }],
+      cardapio_ativo_id: 'noite', cardapios_ativos_ids: ['noite'], cardapio_ativo_nome: 'Noite',
+      cardapios: [{ id: 'noite', nome: 'Noite', identificador: 'noite', ordem_exibicao: 1 }],
+      produtos: fixture,
+    } });
+  });
   await page.route(/\/produtos\/burger-[abcde]$/, async (route) => {
     const req = route.request();
     const patch = req.method() === 'PUT' ? req.postDataJSON() as Record<string, unknown> : null;
@@ -50,7 +54,7 @@ async function prepare(page: Page, selectedTheme = 'dark', viewMode = 'cards') {
   const list = page.getByRole('region', { name: 'Lista de produtos' });
   await expect(list.locator('article')).toHaveCount(5);
   const card = (name: string) => list.locator('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
-  return { list, card, mutations, nextResponse: (fn: (route: Route) => Promise<void>) => { response = fn; } };
+  return { list, card, mutations, catalogReads: () => catalogReads, nextResponse: (fn: (route: Route) => Promise<void>) => { response = fn; } };
 }
 
 test('a área do cartão abre uma vez; o foco volta ao botão nativo', async ({ page }, info) => {
@@ -75,7 +79,8 @@ test('a área do cartão abre uma vez; o foco volta ao botão nativo', async ({ 
 });
 
 test('descrição fica recolhida, abre por hover ou toque e por teclado; não abre editor', async ({ page }, info) => {
-  const { card } = await prepare(page);
+  const { card, mutations, catalogReads } = await prepare(page);
+  const initialReads = catalogReads();
   const product = card('Hambúrguer da Casa');
   const details = product.getByRole('button', { name: 'Descrição de Hambúrguer da Casa' });
   const body = product.getByText(description, { exact: true });
@@ -104,6 +109,8 @@ test('descrição fica recolhida, abre por hover ou toque e por teclado; não ab
   await page.getByRole('button', { name: 'Abrir busca de produtos' }).click();
   await page.getByRole('searchbox', { name: 'Buscar produtos' }).fill('queijo prato');
   await expect(product).toBeVisible();
+  expect(catalogReads()).toBe(initialReads);
+  expect(mutations).toEqual([]);
 });
 
 test('preço, pausa e menu são controles independentes e conservam seus retornos', async ({ page }) => {
@@ -140,6 +147,11 @@ test('preço, pausa e menu são controles independentes e conservam seus retorno
   const shortcuts = product.getByRole('group', { name: 'Atalhos de Hambúrguer da Casa' });
   await expect(shortcuts.getByRole('button', { name: 'Destacar Hambúrguer da Casa' })).toBeVisible();
   await expect(shortcuts.getByRole('button', { name: 'Duplicar Hambúrguer da Casa' })).toBeVisible();
+  await shortcuts.getByRole('button', { name: 'Destacar Hambúrguer da Casa' }).focus();
+  await page.keyboard.press('Escape');
+  await expect(shortcuts).toBeHidden();
+  await expect(menu).toBeFocused();
+  await menu.click();
   await shortcuts.getByRole('button', { name: 'Excluir Hambúrguer da Casa' }).click();
   const confirm = page.getByRole('alertdialog').filter({ hasText: 'O histórico das vendas será preservado.' });
   await expect(confirm).toBeVisible();

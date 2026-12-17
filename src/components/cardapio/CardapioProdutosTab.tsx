@@ -1978,7 +1978,7 @@ export function CardapioProdutosTab({
                           className="mt-1 h-5 w-5 shrink-0 rounded border-koma-border accent-[var(--koma-action-bg)]"
                         />
                       )}
-                      <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-koma-raised text-koma-secondary">
+                      <div data-testid="catalog-product-thumbnail" className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-koma-raised text-koma-secondary">
                         {product.imagem ? (
                           <img
                             src={product.imagem}
