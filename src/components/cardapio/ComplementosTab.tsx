@@ -1,7 +1,9 @@
 import { useActionDialog, userMessage } from '../shared/useActionDialog';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, Edit3, Layers, Plus, Search, Trash2, X } from 'lucide-react';
-import { AssignGroup, normalizeChoice, type AssignmentProduct } from './AssignGroup';
+import { AssignGroup, type AssignmentProduct } from './AssignGroup';
+import { normalizeChoice, reviewGroups } from '../../domain/complementReview';
+import { ReviewGroup } from './ReviewGroup';
 import clsx from 'clsx';
 import { CardapioDiarioEditor } from './CardapioDiarioEditor';
 import { type MeioAMeioPricingRule, meioAMeioPricingRuleLabel, normalizeMeioAMeioPricingRule } from '../../domain/modifierPricing';
@@ -47,21 +49,29 @@ interface ComplementosTabProps {
   onShowNotification?: (msg: string, type?: 'success' | 'error') => void;
   onGroupsChanged?: () => void;
   marmitariaCadastro?: boolean;
+  menuContext?: {selected?: string; published: string[]};
 }
 
-export default function ComplementosTab({
+export default function ComplementosTab(props: ComplementosTabProps) {
+  return <StoreComplements key={props.apiBaseUrl + props.authHeaders.Authorization} {...props} />;
+}
+
+function StoreComplements({
   apiBaseUrl,
   authHeaders,
   produtos,
   onShowNotification,
   onGroupsChanged,
   marmitariaCadastro = false,
+  menuContext,
 }: ComplementosTabProps) {
   const actionDialog = useActionDialog(authHeaders.Authorization);
   const [grupos, setGrupos] = useState<GrupoModificador[]>([]);
   const [categorias, setCategorias] = useState<CategoriaHierarquia[]>([]);
   const expanded = useRef(new Set<string>());
   const [loading, setLoading] = useState(true);
+  const [matches,setMatches] = useState<ReturnType<typeof reviewGroups>>([]);
+  const confirmed = useRef(false);
   const [assigning,setAssigning] = useState<GrupoModificador | null>(null);
   const [search, setSearch] = useState('');
   const groupSearchRef = useRef<HTMLInputElement>(null);
@@ -293,6 +303,9 @@ export default function ComplementosTab({
 
   const handleSaveGrupo = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (saving) return;
+    const reviewed = confirmed.current;
+    confirmed.current = false;
     if (!nome.trim()) {
       onShowNotification?.('Informe o nome do grupo de complementos.', 'error');
       return;
@@ -313,6 +326,16 @@ export default function ComplementosTab({
       return;
     }
 
+    if (!reviewed) {
+      const similar = reviewGroups(grupos, {
+        id: editingGrupo?.id || '', nome, tipo, min_selecoes:min, max_selecoes:max,
+        opcoes:validOptions, produto_ids:selectedProductIds, regra_preco_meio_a_meio:regraMeioAMeio,
+        validar_limites_no_pedido:editingGrupo ? editingGrupo.validar_limites_no_pedido : tipo!=='meio_a_meio' && !grupoOrigemId,
+        grupo_origem_id:grupoOrigemId || null, preco_novo_adicional:grupoOrigemId?Number(precoNovoAdicional):null,
+        preco_novo_ovo:grupoOrigemId?Number(precoNovoOvo):null,
+      });
+      if(similar.length) {setMatches(similar); return;}
+    }
     try {
       setSaving(true);
       const payload = {
@@ -420,6 +443,7 @@ export default function ComplementosTab({
     } finally { setPendingOptionId(null); }
   };
 
+  const validOptionsForReview = opcoes.map(o=>normalizeChoice(o.nome)).filter(Boolean);
   const filteredGrupos = useMemo(() => {
     const query = normalizeChoice(search);
     return [...grupos].filter((group) => normalizeChoice(group.nome).includes(query) || group.opcoes.some(option => normalizeChoice(option.nome).includes(query))).sort((a, b) => Number(Boolean(a.grupo_origem_id)) - Number(Boolean(b.grupo_origem_id)) || a.nome.localeCompare(b.nome, 'pt-BR'));
@@ -444,6 +468,14 @@ export default function ComplementosTab({
   return (
     <div className="space-y-3">
       {actionDialog.dialog}
+      {matches.length>0 && <ReviewGroup matches={matches} editing={!!editingGrupo} close={()=>setMatches([])}
+        reuse={group=>{setMatches([]);setAssigning(group);}}
+        proceed={()=>{
+          setMatches([]);
+          confirmed.current=true;
+          dialogRef.current?.querySelector('form')?.requestSubmit();
+          confirmed.current=false;
+        }} />}
       {assigning && <AssignGroup group={assigning} products={produtos} close={()=>setAssigning(null)} save={async ids=>{
         const response = await fetch(`${apiBaseUrl}/cardapio/modificadores/grupos/${encodeURIComponent(assigning.id)}/produtos`,{
           method:'PATCH', headers:{...authHeaders,'Content-Type':'application/json'},
@@ -456,6 +488,7 @@ export default function ComplementosTab({
       }} />}
       {marmitariaCadastro && <div className="flex flex-wrap items-center gap-2" aria-label="Modo de edição dos complementos">
         <button
+          aria-pressed={dailyMode}
           onClick={() => setDailyMode(true)}
           className={clsx('min-h-11 rounded-xl border px-4 py-2 text-sm font-bold transition-colors', dailyMode ? 'border-transparent' : 'border-koma-border bg-koma-card text-koma-secondary hover:text-koma-foreground')}
           style={dailyMode ? { background: 'var(--kc-chrome-selected, var(--koma-action-bg))', color: 'var(--kc-chrome-on-selected, var(--koma-action-text))' } : undefined}
@@ -464,6 +497,7 @@ export default function ComplementosTab({
         </button>
         <button
           disabled={dailyPending}
+          aria-pressed={!dailyMode}
           onClick={() => setDailyMode(false)}
           className={clsx('min-h-11 rounded-xl border px-4 py-2 text-sm font-bold transition-colors disabled:opacity-40', !dailyMode ? 'border-transparent' : 'border-koma-border bg-koma-card text-koma-secondary hover:text-koma-foreground')}
           style={!dailyMode ? { background: 'var(--kc-chrome-selected, var(--koma-action-bg))', color: 'var(--kc-chrome-on-selected, var(--koma-action-text))' } : undefined}
@@ -488,7 +522,7 @@ export default function ComplementosTab({
           <button onClick={() => void fetchCatalogBindings()} className="font-bold underline">Tentar novamente</button>
         </div>
       )}
-      {marmitariaCadastro && dailyMode && !catalogError && (loading ? <p role="status" className="p-6 text-koma-muted">Carregando cardápio do dia…</p> : <CardapioDiarioEditor grupos={grupos} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onEditGroup={handleOpenModal} onDirtyChange={setDailyPending} onReload={fetchCatalogBindings} onSaved={async () => { onShowNotification?.('Cardápio do dia salvo.', 'success'); await fetchCatalogBindings(); }} />)}
+      {marmitariaCadastro && dailyMode && !catalogError && (loading ? <p role="status" className="p-6 text-koma-muted">Carregando cardápio do dia…</p> : <CardapioDiarioEditor menuContext={menuContext} grupos={grupos} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onEditGroup={handleOpenModal} onDirtyChange={setDailyPending} onReload={fetchCatalogBindings} onSaved={async () => { onShowNotification?.('Cardápio do dia salvo.', 'success'); await fetchCatalogBindings(); }} />)}
       {(!marmitariaCadastro || !dailyMode) && !catalogError && <div className="space-y-3">
       <div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1090,6 +1124,7 @@ export default function ComplementosTab({
                 </div>
               </div>
 
+              {new Set(validOptionsForReview).size < validOptionsForReview.length && <p role="status">Há opções com o mesmo nome neste grupo. Confira os preços antes de salvar.</p>}
               </fieldset>
             </form>
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-koma-border shrink-0">
