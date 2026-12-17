@@ -1280,7 +1280,7 @@ export function CardapioProdutosTab({
               onKeyDown={handleToolbarPopoverKeys}
               className="koma-catalog-actions-popover koma-catalog-filters-popover"
             >
-            <div className="koma-catalog-filters-options">
+            <div className="koma-catalog-filters-body">
               <div
                 className="koma-catalog-filters-options"
                 role="group"
@@ -1329,7 +1329,7 @@ export function CardapioProdutosTab({
                 onClick={() => setShowPhotoFilters((current) => !current)}
                 title={`${mediaCoverage}% dos produtos têm foto`}
                 aria-expanded={showPhotoFilters}
-                className="koma-catalog-button koma-catalog-filter inline-flex min-h-[44px] items-center gap-1.5 border border-koma-border bg-koma-card px-2 text-xs font-semibold text-koma-secondary"
+                className="koma-catalog-button koma-catalog-filter inline-flex min-h-[44px] items-center gap-1.5 justify-self-start border border-koma-border bg-koma-card px-2 text-xs font-semibold text-koma-secondary"
               >
                 <ImageIcon size={14} aria-hidden="true" />
                 <span>Fotos</span>

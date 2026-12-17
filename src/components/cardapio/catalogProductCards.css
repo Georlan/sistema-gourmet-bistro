@@ -195,6 +195,11 @@
 }
 
 /* The filter disclosure is a tight two-column panel; labels and Fotos stay readable. */
+.koma-catalog-filters-body {
+  display: grid;
+  gap: .125rem;
+}
+
 .koma-catalog-filters-popover .koma-catalog-filters-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -209,6 +214,10 @@
 .koma-catalog-filters-popover .koma-catalog-filter-option {
   color: var(--koma-text-secondary);
   border: 1px solid var(--koma-border-default);
+}
+
+.koma-catalog-filters-popover :is(.koma-catalog-segment, .koma-catalog-filter) {
+  min-height: 44px;
 }
 
 .koma-catalog-filters-popover .koma-catalog-filter-option:hover {

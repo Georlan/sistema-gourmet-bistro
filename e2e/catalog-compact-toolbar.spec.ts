@@ -121,7 +121,7 @@ for (const theme of ['dark', 'light'] as const) {
       expect(await beverages.evaluate(node => getComputedStyle(node, '::after').height)).toBe('2px');
     });
 
-    test('Filtros abre por cima dos produtos e expande Fotos sem empurrar a lista', async ({ page }) => {
+    test('Filtros abre por cima dos produtos e expande Fotos sem empurrar a lista', async ({ page }, info) => {
       const products = page.getByRole('region', { name: 'Lista de produtos' });
       const filters = page.getByRole('button', { name: 'Filtros', exact: true });
       const more = page.getByRole('button', { name: 'Mais ações', exact: true });
@@ -131,6 +131,13 @@ for (const theme of ['dark', 'light'] as const) {
       await filters.press('Enter');
       await expect(panel).toBeVisible();
       expect((await products.boundingBox())!.y).toBeCloseTo(y, 1);
+      const availability = panel.getByRole('group', { name: 'Filtrar por disponibilidade' });
+      const groupWidth = (await availability.boundingBox())!.width;
+      const panelWidth = (await panel.boundingBox())!.width;
+      expect(groupWidth).toBeGreaterThanOrEqual(panelWidth - 24);
+      for (const button of await availability.getByRole('button').all()) {
+        expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
       await expect(panel.getByRole('button', { name: /^Qualquer status/ })).toBeFocused();
       await panel.getByRole('button', { name: 'Fotos', exact: true }).click();
       await expect(panel.getByRole('button', { name: /^Sem foto/ })).toBeVisible();
@@ -140,6 +147,9 @@ for (const theme of ['dark', 'light'] as const) {
       expect(bounds.x).toBeGreaterThanOrEqual(8);
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width - 8);
       expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height - 8);
+      if (process.env.KOMA_CATALOG_POPOVER_EVIDENCE) {
+        await page.screenshot({ path: `/tmp/koma-overlays-evidence/filtros-${info.project.name}-${theme}.png`, animations: 'disabled' });
+      }
       await more.click();
       await expect(panel).toBeHidden();
       await expect(more).toHaveAttribute('aria-expanded', 'true');
