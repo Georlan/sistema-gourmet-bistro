@@ -691,3 +691,23 @@ def test_protein_toggle_does_not_touch_unrelated_sides_or_salads():
     assert next(o for o in result[extras['id']]['opcoes'] if o['opcao_origem_id'] == chicken_id)['ativo'] is False
     assert {o['id']: o['ativo'] for o in result[sides['id']]['opcoes']} == side_ids
     assert {o['id']: o['ativo'] for o in result[salads['id']]['opcoes']} == salad_ids
+
+
+def test_assign_only_direct_products_with_snapshot():
+    url = "/cardapio/modificadores/grupos"
+    headers = _auth_headers()
+    group = client.post(url, headers=headers, json={
+        "nome": "Molhos", "min_selecoes": 0, "max_selecoes": 1, "tipo": "opcional",
+        "opcoes": [{"nome": "Vinagrete", "preco_adicional": 2, "ativo": True}], "produto_ids": [],
+    }).json()
+    path = f"{url}/{group['id']}/produtos"
+    data = {"produto_ids": ["prod-burger-1"], "produto_ids_anteriores": []}
+    assert client.patch(path, headers=headers, json={**data, "produto_ids": ["alien"]}).status_code == 422
+    assert client.patch(path, headers=headers, json=data).status_code == 200
+    assert client.patch(path, headers=headers, json=data).status_code == 409
+    assert client.patch(path, headers=headers, json={
+        "produto_ids": [], "produto_ids_anteriores": data["produto_ids"],
+    }).status_code == 200
+    after = next(g for g in client.get(url, headers=headers).json() if g["id"] == group["id"])
+    assert after["opcoes"] == group["opcoes"]
+    assert after["produto_ids"] == []

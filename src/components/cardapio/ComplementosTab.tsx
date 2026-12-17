@@ -1,6 +1,7 @@
 import { useActionDialog, userMessage } from '../shared/useActionDialog';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, Edit3, Layers, Plus, Search, Trash2, X } from 'lucide-react';
+import { AssignGroup, normalizeChoice, type AssignmentProduct } from './AssignGroup';
 import clsx from 'clsx';
 import { CardapioDiarioEditor } from './CardapioDiarioEditor';
 import { type MeioAMeioPricingRule, meioAMeioPricingRuleLabel, normalizeMeioAMeioPricingRule } from '../../domain/modifierPricing';
@@ -23,6 +24,8 @@ export interface GrupoModificador {
   regra_preco_meio_a_meio?: MeioAMeioPricingRule;
   opcoes: OpcaoModificador[];
   produto_ids: string[];
+  produto_ids_herdados?: string[];
+  validar_limites_no_pedido?: boolean;
   categoria_ids?: string[];
   incluir_subcategorias?: boolean;
   grupo_origem_id?: string | null;
@@ -40,7 +43,7 @@ interface CategoriaHierarquia {
 interface ComplementosTabProps {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
-  produtos: Array<{ id: string; nome: string; preco: number; categoria_id?: string }>;
+  produtos: AssignmentProduct[];
   onShowNotification?: (msg: string, type?: 'success' | 'error') => void;
   onGroupsChanged?: () => void;
   marmitariaCadastro?: boolean;
@@ -57,7 +60,9 @@ export default function ComplementosTab({
   const actionDialog = useActionDialog(authHeaders.Authorization);
   const [grupos, setGrupos] = useState<GrupoModificador[]>([]);
   const [categorias, setCategorias] = useState<CategoriaHierarquia[]>([]);
+  const expanded = useRef(new Set<string>());
   const [loading, setLoading] = useState(true);
+  const [assigning,setAssigning] = useState<GrupoModificador | null>(null);
   const [search, setSearch] = useState('');
   const groupSearchRef = useRef<HTMLInputElement>(null);
   const [optionSearch, setOptionSearch] = useState('');
@@ -117,7 +122,7 @@ export default function ComplementosTab({
         fetch(`${apiBaseUrl}/cardapio/modificadores/categorias-hierarquia`, { headers: authHeaders }),
       ]);
 
-      if (!groupsRes.ok) {
+      if (!groupsRes.ok || !categoriesRes.ok) {
         throw new Error('Não foi possível carregar os grupos de complementos.');
       }
       const groupsData = await groupsRes.json();
@@ -224,7 +229,7 @@ export default function ComplementosTab({
 
   const prepareNewOption = (): OpcaoModificador | null => {
     const optionName = newOptionName.trim();
-    const normalized = (value: string) => value.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
+    const normalized = normalizeChoice;
     if (!optionName) return null;
     if (opcoes.some(option => normalized(option.nome) === normalized(optionName))) {
       setNewOptionError('Essa opção já está na lista. Use a busca para encontrá-la.');
@@ -325,6 +330,7 @@ export default function ComplementosTab({
           preco_adicional: parseFloat(String(option.preco_adicional)) || 0,
         })),
         produto_ids: selectedProductIds,
+        ...(editingGrupo ? { produto_ids_anteriores: editingGrupo.produto_ids } : { validar_limites_no_pedido: tipo !== 'meio_a_meio' && !grupoOrigemId }),
         categoria_ids: selectedCategoryIds,
         incluir_subcategorias: includeSubcategories,
         // A complete snapshot prevents a stale cadastro from changing statuses,
@@ -415,66 +421,39 @@ export default function ComplementosTab({
   };
 
   const filteredGrupos = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase('pt-BR');
-    return [...grupos].filter((group) => group.nome.toLocaleLowerCase('pt-BR').includes(query) || group.opcoes.some(option => option.nome.toLocaleLowerCase('pt-BR').includes(query))).sort((a, b) => Number(Boolean(a.grupo_origem_id)) - Number(Boolean(b.grupo_origem_id)) || a.nome.localeCompare(b.nome, 'pt-BR'));
+    const query = normalizeChoice(search);
+    return [...grupos].filter((group) => normalizeChoice(group.nome).includes(query) || group.opcoes.some(option => normalizeChoice(option.nome).includes(query))).sort((a, b) => Number(Boolean(a.grupo_origem_id)) - Number(Boolean(b.grupo_origem_id)) || a.nome.localeCompare(b.nome, 'pt-BR'));
   }, [grupos, search]);
 
   // Reverse-usage lineage computed purely from already-loaded produtos, categorias, and grupos.
   const groupUsageMap = useMemo(() => {
-    const childrenByParent = new Map<string, string[]>();
-    for (const category of categorias) {
-      if (!category.parent_id) continue;
-      const list = childrenByParent.get(category.parent_id) ?? [];
-      list.push(category.id);
-      childrenByParent.set(category.parent_id, list);
-    }
-
-    const productsById = new Map(produtos.map((product) => [String(product.id), product]));
+    const productsById = new Map(produtos.map(p => [p.id,p]));
     const usage = new Map<string, { count: number; names: string[] }>();
-
     for (const group of grupos) {
-      const matchedIds = new Set<string>();
-      for (const productId of group.produto_ids || []) {
-        if (productsById.has(String(productId))) {
-          matchedIds.add(String(productId));
-        }
-      }
-
-      const categoryIds = group.categoria_ids || [];
-      if (categoryIds.length > 0) {
-        const coveredCategories = new Set<string>(categoryIds.map(String));
-        if (group.incluir_subcategorias !== false) {
-          const queue = [...coveredCategories];
-          while (queue.length > 0) {
-            const current = queue.shift()!;
-            for (const childId of childrenByParent.get(current) ?? []) {
-              if (!coveredCategories.has(childId)) {
-                coveredCategories.add(childId);
-                queue.push(childId);
-              }
-            }
-          }
-        }
-        for (const product of produtos) {
-          if (product.categoria_id && coveredCategories.has(String(product.categoria_id))) {
-            matchedIds.add(String(product.id));
-          }
-        }
-      }
-
+      const matchedIds = new Set([...(group.produto_ids || []), ...(group.produto_ids_herdados || [])]);
       const names = Array.from(matchedIds)
         .map((id) => productsById.get(id)?.nome)
         .filter((name): name is string => Boolean(name))
         .sort((a, b) => a.localeCompare(b, 'pt-BR'));
-      usage.set(group.id, { count: names.length, names });
+      usage.set(group.id, { count: matchedIds.size, names });
     }
 
     return usage;
-  }, [categorias, grupos, produtos]);
+  }, [grupos, produtos]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {actionDialog.dialog}
+      {assigning && <AssignGroup group={assigning} products={produtos} close={()=>setAssigning(null)} save={async ids=>{
+        const response = await fetch(`${apiBaseUrl}/cardapio/modificadores/grupos/${encodeURIComponent(assigning.id)}/produtos`,{
+          method:'PATCH', headers:{...authHeaders,'Content-Type':'application/json'},
+          body:JSON.stringify({produto_ids:ids,produto_ids_anteriores:assigning.produto_ids}),
+        });
+        if(!response.ok) throw new Error(userMessage((await response.json().catch(()=>({}))).detail,'Não foi possível atribuir. Tente novamente.'));
+        setGrupos(prev=>prev.map(g=>g.id===assigning.id?{...g,produto_ids:ids}:g));
+        onGroupsChanged?.();
+        onShowNotification?.('Vínculos atualizados.', 'success');
+      }} />}
       {marmitariaCadastro && <div className="flex flex-wrap items-center gap-2" aria-label="Modo de edição dos complementos">
         <button
           onClick={() => setDailyMode(true)}
@@ -510,23 +489,10 @@ export default function ComplementosTab({
         </div>
       )}
       {marmitariaCadastro && dailyMode && !catalogError && (loading ? <p role="status" className="p-6 text-koma-muted">Carregando cardápio do dia…</p> : <CardapioDiarioEditor grupos={grupos} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onEditGroup={handleOpenModal} onDirtyChange={setDailyPending} onReload={fetchCatalogBindings} onSaved={async () => { onShowNotification?.('Cardápio do dia salvo.', 'success'); await fetchCatalogBindings(); }} />)}
-      {(!marmitariaCadastro || !dailyMode) && !catalogError && <details open className="space-y-4">
-        <summary className="cursor-pointer font-bold text-koma-foreground">Escolhas do produto e adicionais</summary>
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 bg-koma-panel border border-koma-border p-4 rounded-2xl">
-        <div>
-          <div className="flex items-center gap-2 font-bold text-sm" style={{ color: 'var(--koma-success-text)', fontFamily: 'var(--koma-font-display)' }}>
-            <Layers className="w-5 h-5" />
-            <span>Personalizações dos produtos</span>
-          </div>
-          <p className="text-xs text-koma-muted mt-1 max-w-2xl">
-            {marmitariaCadastro
-              ? 'Cadastre proteínas e acompanhamentos. Ajuste os limites das quentinhas em Produtos.'
-              : 'Organize escolhas incluídas (R$ 0) e adicionais pagos (+R$). Para tamanhos ou sabores com preço próprio, use Variações dentro do produto.'}
-          </p>
-        </div>
-
+      {(!marmitariaCadastro || !dailyMode) && !catalogError && <div className="space-y-3">
+      <div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
+          <div className="relative min-w-36 flex-1">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
             <input
               ref={groupSearchRef}
@@ -535,11 +501,12 @@ export default function ComplementosTab({
               placeholder="Buscar grupo ou opção"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              className="min-h-11 pl-9 pr-3 py-2 bg-koma-input border border-koma-border rounded-xl text-sm text-koma-foreground placeholder:text-koma-muted focus:outline-none focus:border-koma-border-strong w-48 sm:w-64"
+              className="min-h-11 pl-9 pr-3 py-2 bg-koma-input border border-koma-border rounded-xl text-sm text-koma-foreground placeholder:text-koma-muted focus:outline-none focus:border-koma-border-strong w-full"
             />
           </div>
           <button
             type="button"
+            disabled={loading}
             onClick={() => handleOpenModal()}
             className="inline-flex min-h-11 items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition-colors"
             style={{
@@ -585,7 +552,7 @@ export default function ComplementosTab({
               <div>
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    {!marmitariaCadastro && (() => {
+                    {(() => {
                       const hasPaid = group.opcoes.some(option => Number(option.preco_adicional) > 0);
                       const allPaid = hasPaid && group.opcoes.every(option => Number(option.preco_adicional) > 0);
                       const typeLabel = group.tipo === 'meio_a_meio'
@@ -615,9 +582,7 @@ export default function ComplementosTab({
                       {group.nome}
                     </h4>
                     <p className="text-xs text-koma-muted mt-0.5 tabular-nums">
-                      {marmitariaCadastro
-                        ? <>{group.opcoes.length} {group.opcoes.length === 1 ? 'opção cadastrada' : 'opções cadastradas'}</>
-                        : group.min_selecoes === 0
+                      {group.min_selecoes === 0
                           ? `Até ${group.max_selecoes} ${group.max_selecoes === 1 ? 'opção' : 'opções'}`
                           : group.min_selecoes === group.max_selecoes
                             ? `Escolha ${group.min_selecoes} ${group.min_selecoes === 1 ? 'opção' : 'opções'}`
@@ -650,7 +615,17 @@ export default function ComplementosTab({
                     Sincronizado com {grupos.find(item => item.id === group.grupo_origem_id)?.nome || 'complementos'}. Altere a disponibilidade na origem.
                   </p>
                 )}
-                <div className="mt-3 space-y-1.5">
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={e=>{e.currentTarget.focus();setAssigning(group);}}
+                    className="min-h-11 rounded-xl border border-koma-border bg-koma-raised px-3 text-sm font-bold text-koma-foreground focus-visible:outline-2">
+                    Atribuir a produtos
+                  </button>
+                </div>
+                <details open={expanded.current.has(group.id)} onToggle={event=>{
+                  if(event.currentTarget.open) expanded.current.add(group.id);
+                  else expanded.current.delete(group.id);
+                }} className="mt-1 space-y-1.5">
+                  <summary className="cursor-pointer py-3 text-sm font-semibold text-koma-secondary">Ver <span>{group.opcoes.length} {group.opcoes.length===1?'opção cadastrada':'opções cadastradas'}</span></summary>
                   {[...group.opcoes].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' })).map((option) => (
                     <div key={option.id || option.nome} className="flex items-center justify-between gap-2 text-xs bg-koma-raised px-2.5 py-2 rounded-xl border border-koma-border">
                       <span className="min-w-0 flex-1 text-koma-foreground font-medium">
@@ -677,10 +652,10 @@ export default function ComplementosTab({
                       )}
                     </div>
                   ))}
-                </div>
+                </details>
               </div>
 
-              <div className="mt-4 pt-3 border-t border-koma-border text-xs text-koma-muted space-y-1.5">
+              <div className="mt-1 pt-3 border-t border-koma-border text-xs text-koma-muted space-y-1.5">
                 {usage.count > 0 ? (
                   <p className="leading-relaxed">
                     <strong className="font-semibold text-koma-foreground tabular-nums">
@@ -693,9 +668,7 @@ export default function ComplementosTab({
                   </p>
                 ) : (
                   <p className="text-koma-muted">
-                    {marmitariaCadastro
-                      ? 'Confira limites e produtos vinculados em Editar. Nas quentinhas, configure os limites de cada tamanho em Produtos.'
-                      : 'Ainda não vinculado a nenhum produto.'}
+                    Ainda não vinculado a nenhum produto.
                   </p>
                 )}
 
@@ -715,7 +688,7 @@ export default function ComplementosTab({
         </div>
       )}
 
-      </details>}
+      </div>}
       {isModalOpen && (
         <dialog ref={dialogRef} aria-modal="true" aria-labelledby={dialogTitleId}
           onCancel={event => { event.preventDefault(); if (!saving) setIsModalOpen(false); }}
@@ -748,6 +721,7 @@ export default function ComplementosTab({
               </button>
             </div>
 
+            {editingGrupo && (groupUsageMap.get(editingGrupo.id)?.count || 0)>1 && <p role="status" className="p-2 text-sm font-bold">Alterações neste grupo afetam {groupUsageMap.get(editingGrupo.id)?.count} produtos.</p>}
             <form id="complement-group-form" onSubmit={handleSaveGrupo} className="min-h-0 overflow-y-auto flex-1 pr-1">
               <fieldset disabled={saving} className="space-y-4">
               <div>

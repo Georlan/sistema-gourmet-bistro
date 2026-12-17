@@ -224,6 +224,15 @@ def _recommended_modifier_group_ids_by_product(
     return resolved
 
 
+def inherited_modifier_groups(db: Session, restaurante_id: int) -> dict[str, tuple[str, ...]]:
+    products = db.query(Produto).filter(Produto.restaurante_id == restaurante_id).all()
+    links = _modifier_links(db, restaurante_id, products)
+    return _recommended_modifier_group_ids_by_product(
+        db, restaurante_id, products,
+        links=_ModifierLinks((), links.families, links.categories, links.parents),
+    )
+
+
 def effective_modifier_group_ids_by_product(
     db: Session,
     restaurante_id: int,

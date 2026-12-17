@@ -10,6 +10,7 @@ from ..adapters.orders.waiter_modifiers_adapter import WaiterModifiersAdapter
 from ..catalog_addons import (
     CategoriaGrupoModificador,
     category_hierarchy_payload,
+    inherited_modifier_groups,
     effective_modifier_payloads_by_product,
     replace_category_links_for_group,
     affected_modifier_group_ids,
@@ -67,6 +68,7 @@ class OpcaoModificadorSnapshot(BaseModel):
 
 class GrupoModificadorCreateV2(GrupoModificadorCreate):
     validar_limites_no_pedido: StrictBool | None = None
+    produto_ids_anteriores: Optional[List[str]] = None
     opcoes_originais: Optional[List[OpcaoModificadorSnapshot]] = None
     categoria_ids: List[str] = Field(default_factory=list)
     incluir_subcategorias: bool = True
@@ -76,6 +78,7 @@ class GrupoModificadorCreateV2(GrupoModificadorCreate):
 
 
 class GrupoModificadorResponseV2(GrupoModificadorResponse):
+    produto_ids_herdados: List[str] = Field(default_factory=list)
     validar_limites_no_pedido: bool = False
     categoria_ids: List[str] = Field(default_factory=list)
     incluir_subcategorias: bool = True
@@ -389,7 +392,13 @@ def listar_grupos(db: Session = Depends(get_db), current_user: Usuario = Depends
         GrupoModificador.restaurante_id == rest_id,
         GrupoModificador.tipo != ARCHIVED_MODIFIER_TYPE,
     ).all()
-    return _serialize_grupos(grupos, db)
+    result = _serialize_grupos(grupos, db)
+    by_id = {group.id: group for group in result}
+    for pid, ids in inherited_modifier_groups(db, rest_id).items():
+        for gid in ids:
+            if gid in by_id:
+                by_id[gid].produto_ids_herdados.append(pid)
+    return result
 
 
 @router.get("/categorias-hierarquia")
@@ -592,6 +601,66 @@ def atualizar_disponibilidade_opcao(
     return opcao
 
 
+def _replace_direct_links(db, rest_id, grupo_id, product_ids, previous):
+    links = db.query(ProdutoGrupoModificador).filter_by(restaurante_id=rest_id, grupo_id=grupo_id).all()
+    by_product = {link.produto_id: link for link in links}
+    if previous is not None and set(previous) != set(by_product):
+        raise HTTPException(409, "Os vínculos mudaram. Reabra o grupo para conferir.")
+    if any(link.min_selecoes is not None and link.produto_id not in product_ids for link in links):
+        db.rollback()
+        raise HTTPException(422, "Remova o grupo na configuração da marmita antes de desvincular.")
+    for link in links:
+        if link.produto_id not in product_ids:
+            db.delete(link)
+    for pid in product_ids - by_product.keys():
+        db.add(ProdutoGrupoModificador(restaurante_id=rest_id, produto_id=pid, grupo_id=grupo_id))
+
+
+class DirectLinks(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    produto_ids: List[str]
+    produto_ids_anteriores: List[str]
+
+
+@router.patch("/grupos/{grupo_id}/produtos")
+def assign_products(
+    grupo_id: str,
+    payload: DirectLinks,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_permission("catalogo:administrar")),
+):
+    rest_id = require_tenant_id()
+    _lock_catalog(db, rest_id)
+    group = db.query(GrupoModificador).filter(
+        GrupoModificador.restaurante_id == rest_id,
+        GrupoModificador.id == grupo_id,
+        GrupoModificador.tipo != ARCHIVED_MODIFIER_TYPE,
+    ).first()
+    if not group:
+        raise HTTPException(404, "Grupo não encontrado.")
+    if any(not pid or pid != pid.strip() for pid in payload.produto_ids):
+        raise HTTPException(422, "Produto inválido.")
+    _validate_product_ids(db, rest_id, payload.produto_ids)
+    selected = set(payload.produto_ids)
+    added = selected - set(payload.produto_ids_anteriores)
+    if added:
+        inherited = inherited_modifier_groups(db, rest_id)
+        if any(grupo_id in inherited.get(pid, ()) for pid in added):
+            raise HTTPException(409, "O produto já recebe o grupo da categoria ou família.")
+        if db.query(Produto).filter(Produto.restaurante_id == rest_id, Produto.id.in_(added),
+                                    Produto.marmitaria_tamanho.isnot(None)).first():
+            raise HTTPException(422, "Configure os limites da quentinha em Produtos.")
+    affected = affected_modifier_group_ids(db, rest_id, {grupo_id})
+    before = snapshot_required_modifier_feasibility(db, rest_id, group_ids=affected)
+    _replace_direct_links(db, rest_id, grupo_id, selected, payload.produto_ids_anteriores)
+    db.flush()
+    validate_feasible_required_modifier_groups(db, rest_id, group_ids=affected, before=before)
+    db.commit()
+    _notify_catalog_update(background_tasks, rest_id, "Vínculos de complementos atualizados.")
+    return {"produto_ids": sorted(selected)}
+
+
 @router.put("/grupos/{grupo_id}", response_model=GrupoModificadorResponseV2)
 def atualizar_grupo(
     grupo_id: str,
@@ -639,16 +708,7 @@ def atualizar_grupo(
     )
     if payload.produto_ids is not None:
         product_ids = set(payload.produto_ids)
-        links = db.query(ProdutoGrupoModificador).filter_by(restaurante_id=rest_id, grupo_id=grupo_id).all()
-        by_product = {link.produto_id: link for link in links}
-        if any(link.min_selecoes is not None and link.produto_id not in product_ids for link in links):
-            db.rollback()
-            raise HTTPException(422, "Remova o grupo na configuração da marmita antes de desvincular.")
-        for link in links:
-            if link.produto_id not in product_ids:
-                db.delete(link)
-        for pid in product_ids - by_product.keys():
-            db.add(ProdutoGrupoModificador(restaurante_id=rest_id, produto_id=pid, grupo_id=grupo_id))
+        _replace_direct_links(db, rest_id, grupo_id, product_ids, payload.produto_ids_anteriores)
     try:
         replace_category_links_for_group(
             db, restaurante_id=rest_id, grupo_id=grupo_id,
