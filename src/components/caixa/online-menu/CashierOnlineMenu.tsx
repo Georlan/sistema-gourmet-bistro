@@ -215,6 +215,7 @@ export default function CashierOnlineMenu({
           authHeaders={authHeaders}
           publicMenuUrl={publicMenuUrl}
           activeSection={activeSection === 'marca' ? 'marca' : 'perfil'}
+          visible={activeKey === 'perfil'}
           onSectionChange={(section) => {
             setActiveSubTab(
               section === 'pedidos'
