@@ -13,6 +13,7 @@ export function CardapioAssetUploader({
   type,
   label,
   currentUrl,
+  compactOnMobile = false,
   apiBaseUrl,
   authHeaders,
   onChange,
@@ -20,6 +21,7 @@ export function CardapioAssetUploader({
   type: AssetType;
   label: string;
   currentUrl: string;
+  compactOnMobile?: boolean;
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   onChange: (url: string) => void;
@@ -90,8 +92,8 @@ export function CardapioAssetUploader({
   const assetName = type === 'logo' ? 'logotipo' : 'banner';
 
   return (
-    <div className="rounded-2xl border border-koma-border bg-koma-card p-3.5 sm:p-4">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+    <div className={clsx("rounded-2xl border border-koma-border bg-koma-card sm:p-4", compactOnMobile ? "p-2" : "p-3.5")}>
+      <div className={clsx("flex sm:flex-row sm:items-center sm:gap-4", compactOnMobile ? "items-center gap-2" : "flex-col gap-4")}>
         <button
           type="button"
           disabled={isBusy}
@@ -109,7 +111,9 @@ export function CardapioAssetUploader({
           }}
           className={clsx(
             'relative flex shrink-0 items-center justify-center overflow-hidden rounded-2xl border bg-koma-raised transition',
-            type === 'logo' ? 'h-28 w-28' : 'h-28 w-full sm:w-48',
+            compactOnMobile
+              ? clsx('online-menu-asset-thumb', type === 'logo' ? 'online-menu-asset-thumb--logo' : 'online-menu-asset-thumb--banner')
+              : type === 'logo' ? 'h-28 w-28' : 'h-28 w-full sm:w-48',
             dragging ? 'border-emerald-500 ring-2 ring-emerald-500/20' : 'border-koma-border hover:border-emerald-500/45',
             isBusy && 'cursor-wait opacity-70',
           )}
@@ -137,19 +141,19 @@ export function CardapioAssetUploader({
 
         <div className="min-w-0 flex-1">
           <h4 className="text-xs font-black text-koma-foreground">{label}</h4>
-          <p className="mt-1 text-[10px] leading-relaxed text-koma-muted">
+          <p className={clsx("mt-1 text-[10px] leading-relaxed text-koma-muted", compactOnMobile && "hidden sm:block")}>
             {type === 'logo'
               ? 'Use uma versão legível em fundo escuro. Formato quadrado funciona melhor.'
               : 'Use uma foto horizontal que represente bem o restaurante ou seus produtos.'}
           </p>
-          <p className="mt-1.5 text-[9px] text-koma-subtle">PNG, JPG ou WEBP · até 20 MB · otimização automática</p>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          <p className={clsx("mt-1.5 text-[9px] text-koma-subtle", compactOnMobile && "hidden sm:block")}>PNG, JPG ou WEBP · até 20 MB · otimização automática</p>
+          <div className={clsx("flex flex-wrap items-center gap-2 sm:mt-3", compactOnMobile ? "mt-0.5" : "mt-3")}>
             <button
               type="button"
               aria-label={currentUrl ? `Trocar imagem do ${assetName}` : undefined}
               disabled={isBusy}
               onClick={() => inputRef.current?.click()}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 text-[9px] font-bold text-koma-secondary transition hover:bg-koma-raised disabled:opacity-50"
+              className={clsx("inline-flex items-center gap-1.5 rounded-xl border border-koma-border bg-koma-panel px-3 py-2 font-bold text-koma-secondary transition hover:bg-koma-raised disabled:opacity-50", compactOnMobile ? "online-menu-asset-button" : "min-h-9 text-[9px]")}
             >
               {currentUrl ? <RefreshCw size={11} /> : <Upload size={11} />}
               {currentUrl ? 'Trocar imagem' : 'Escolher imagem'}
@@ -160,7 +164,7 @@ export function CardapioAssetUploader({
                 aria-label={`Remover ${assetName}`}
                 disabled={isBusy}
                 onClick={() => void remove()}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl px-3 py-2 text-[9px] font-bold text-rose-600 transition hover:bg-rose-500/10 dark:text-rose-300 disabled:opacity-50"
+                className={clsx("inline-flex items-center gap-1.5 rounded-xl px-3 py-2 font-bold text-rose-600 transition hover:bg-rose-500/10 dark:text-rose-300 disabled:opacity-50", compactOnMobile ? "online-menu-asset-button" : "min-h-9 text-[9px]")}
               >
                 <Trash2 size={11} /> Remover
               </button>

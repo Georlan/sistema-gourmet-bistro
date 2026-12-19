@@ -1,3 +1,4 @@
+import '../../cardapio/appearanceMobilePreview.css';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePublicMenuSlug } from './usePublicMenuSlug';
 import { ArrowRight, ChevronDown, Gift, Lock } from 'lucide-react';
@@ -215,6 +216,7 @@ export default function CashierOnlineMenu({
           authHeaders={authHeaders}
           publicMenuUrl={publicMenuUrl}
           activeSection={activeSection === 'marca' ? 'marca' : 'perfil'}
+          visible={activeKey === 'perfil'}
           onSectionChange={(section) => {
             setActiveSubTab(
               section === 'pedidos'

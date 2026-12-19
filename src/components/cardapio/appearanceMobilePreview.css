@@ -1,0 +1,74 @@
+.online-preview-dialog {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  padding: 8px;
+  color: var(--koma-text-primary);
+  background: var(--koma-surface-page);
+}
+.online-preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 420px;
+  height: 100%;
+  margin-inline: auto;
+}
+.online-preview-device {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 5px solid #252525;
+  border-radius: 1.8rem;
+  background: #252525;
+  padding: 0 2px 2px;
+}
+.online-preview-camera {
+  flex: none;
+  width: 56px;
+  height: 8px;
+  margin: 4px auto;
+  border-radius: 999px;
+  background: #0a0a0a;
+}
+.online-preview-screen {
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 1.25rem;
+  background: var(--koma-surface-page);
+  transform: translateZ(0);
+}
+
+.online-menu-asset-thumb {
+  width: 64px;
+  height: 64px;
+}
+.online-menu-asset-button {
+  min-height: 44px;
+  font-size: 12px;
+}
+@media (min-width: 640px) {
+  .online-menu-asset-thumb {
+    height: 112px;
+  }
+  .online-menu-asset-thumb--logo {
+    width: 112px;
+  }
+  .online-menu-asset-thumb--banner {
+    width: 192px;
+  }
+  .online-menu-asset-button {
+    min-height: 36px;
+    font-size: 9px;
+  }
+}

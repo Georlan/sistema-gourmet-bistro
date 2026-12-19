@@ -1,7 +1,7 @@
 import type { OrdersStage } from '../orders/cashierWorkspaceTypes';
 import { useEffect, useRef, useState } from 'react';
 import { initAnalytics, trackOperationalAction, trackOperationalScreen } from '../../../analytics';
-import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/FirstAccessOnboarding';
+import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/setupNavigation';
 import type { CashierTab } from '../cashierContracts';
 import {
   type SubscriptionEntitlements,

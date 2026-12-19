@@ -7,6 +7,8 @@ import {
   ChevronDown,
   Clock3,
   ExternalLink,
+  Eye,
+  X,
   Instagram,
   Loader2,
   MapPin,
@@ -19,6 +21,8 @@ import {
 import clsx from 'clsx';
 import { CardapioAssetUploader } from '../CardapioAssetUploader';
 import { buildMenuThemeTokens } from '../../cardapio/theme/komaMenuTheme';
+
+const AppearanceMobilePreview = React.lazy(() => import('./AppearanceMobilePreview'));
 
 export type CardapioDigitalSettingsSection = 'perfil' | 'pedidos' | 'marca';
 
@@ -113,6 +117,7 @@ interface CardapioDigitalSettingsPanelProps {
   authHeaders: Record<string, string>;
   publicMenuUrl: string | null;
   activeSection: CardapioDigitalSettingsSection;
+  visible?: boolean;
   onSectionChange: (section: CardapioDigitalSettingsSection) => void;
   onSetupComplete?: () => Promise<void>;
   onSetupDirtyChange?: (dirty: boolean) => void;
@@ -470,6 +475,7 @@ export function CardapioDigitalSettingsPanel({
   authHeaders,
   publicMenuUrl,
   activeSection,
+  visible = true,
   onSectionChange,
   onSetupComplete,
   onSetupDirtyChange,
@@ -481,6 +487,28 @@ export function CardapioDigitalSettingsPanel({
   const setupMode = Boolean(onSetupComplete) || isInitialSetup();
   const [config, setConfig] = useState<StoreAppearanceConfig>(emptyConfig);
   const [savedConfig, setSavedConfig] = useState<StoreAppearanceConfig | null>(null);
+  const mobileDialog = useRef<HTMLDialogElement>(null);
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  useEffect(() => {
+    if (!visible && mobileDialog.current?.open) mobileDialog.current.close();
+    if (!visible) setPreviewOpen(false);
+  }, [visible]);
+  useEffect(() => {
+    if (!previewOpen) return;
+    const desktop = window.matchMedia('(min-width: 640px)');
+    const closeAtDesktop = () => {
+      if (desktop.matches && mobileDialog.current?.open) mobileDialog.current.close();
+    };
+    desktop.addEventListener('change', closeAtDesktop);
+    return () => desktop.removeEventListener('change', closeAtDesktop);
+  }, [previewOpen]);
+  function showMobilePreview() {
+    if (!mobileDialog.current || mobileDialog.current.open) return;
+    mobileDialog.current.showModal();
+    setPreviewOpen(true);
+  }
+
   const [isLoading, setIsLoading] = useState(true);
   const [hasLoadedConfig, setHasLoadedConfig] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -664,7 +692,7 @@ export function CardapioDigitalSettingsPanel({
   return (
     <div className="online-menu-editor space-y-4 text-left animate-fade-in" style={onSetupComplete ? { paddingBottom: 0 } : undefined}>
       {!onSetupComplete && (
-        <header className="online-menu-editor__header flex flex-col gap-3 rounded-2xl border border-koma-border bg-koma-panel px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+        <header className="online-menu-editor__header flex items-center justify-between gap-2 rounded-2xl border border-koma-border bg-koma-panel px-3 py-2 sm:gap-3 sm:px-5 sm:py-4">
           <div className="min-w-0">
             <h2
               className="text-base font-bold text-koma-foreground"
@@ -672,24 +700,60 @@ export function CardapioDigitalSettingsPanel({
             >
               {setupMode ? 'Dados do restaurante' : 'Loja e aparência'}
             </h2>
-            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
+            <p className="mt-1 hidden max-w-2xl text-xs leading-relaxed text-koma-muted sm:block">
               {setupMode
                 ? 'Informe nome público, WhatsApp e endereço. Essas informações também serão exibidas no cardápio online.'
                 : 'Configure nome, contato, endereço, logotipo e capa exibidos no cardápio público.'}
             </p>
           </div>
+          {!setupMode && (config.id ? (
+            <button type="button" ref={previewButton} onClick={showMobilePreview} aria-haspopup="dialog"
+              aria-expanded={previewOpen} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-raised px-3 text-sm font-semibold sm:hidden">
+              <Eye size={16} aria-hidden="true" /> Prévia
+            </button>
+          ) : publicMenuUrl && (
+            <a href={publicMenuUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 shrink-0 items-center rounded-xl border border-koma-border px-3 text-xs font-semibold sm:hidden">Ver cardápio</a>
+          ))}
           {publicMenuUrl && (
             <a
               href={publicMenuUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card"
+              className="hidden min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 sm:inline-flex text-xs font-semibold text-koma-foreground transition hover:bg-koma-card"
             >
               <ExternalLink size={14} aria-hidden="true" /> Ver como cliente
             </a>
           )}
         </header>
       )}
+
+      {!setupMode && config.id ? (
+        <dialog ref={mobileDialog} aria-label="Prévia do cardápio" onClose={() => {
+          setPreviewOpen(false);
+          if (visible) previewButton.current?.focus({preventScroll: true});
+        }} className="online-preview-dialog">
+          <div className="online-preview-body">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h2 className="font-display text-sm font-bold">Cardápio do cliente</h2>
+              <span className="ml-auto text-xs text-koma-muted">Prévia</span>
+              <button type="button" onClick={() => mobileDialog.current?.close()} aria-label="Fechar prévia"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl border border-koma-border"><X size={18} /></button>
+            </div>
+            <div className="online-preview-device">
+              <div aria-hidden="true" className="online-preview-camera" />
+              {previewOpen && visible && (
+                <React.Suspense fallback={<p className="bg-koma-panel p-3 text-center text-sm text-koma-foreground">Carregando prévia…</p>}>
+                  <AppearanceMobilePreview key={config.id} apiBaseUrl={apiBaseUrl} restaurantId={config.id} draft={{
+                    nome: config.nome, subtitulo: config.subtitulo, sobre_nos: config.sobre_nos,
+                    endereco: config.endereco, google_maps_url: config.google_maps_url,
+                    logo_url: config.logo_url, banner_url: config.banner_url, cor_primaria: config.cor_primaria, socials: config.socials,
+                  }} />
+                </React.Suspense>
+              )}
+            </div>
+          </div>
+        </dialog>
+      ) : null}
 
       {loadError && (
         <div
@@ -715,10 +779,10 @@ export function CardapioDigitalSettingsPanel({
       )}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start">
-        <div className="min-w-0 space-y-4">
+        <div className="min-w-0 space-y-2.5 sm:space-y-4">
           {!readiness.ready && (
             <div
-              className="flex items-start gap-2.5 rounded-xl border p-3.5 text-xs"
+              className={clsx("items-start gap-2.5 rounded-xl border p-3.5 text-xs", setupMode ? "flex" : "hidden sm:flex")}
               style={{
                 background: 'var(--koma-warning-bg)',
                 borderColor: 'var(--koma-warning-border)',
@@ -732,20 +796,20 @@ export function CardapioDigitalSettingsPanel({
             </div>
           )}
 
-          <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5">
-            <div className="mb-4">
+          <section className="rounded-2xl border border-koma-border bg-koma-panel p-3 sm:p-5">
+            <div className="mb-2 sm:mb-4">
               <h3
                 className="text-sm font-bold text-koma-foreground"
                 style={{ fontFamily: 'var(--koma-font-display)' }}
               >
                 Informações principais
               </h3>
-              <p className="mt-1 text-xs leading-relaxed text-koma-muted">
+              <p className="mt-1 hidden text-xs leading-relaxed text-koma-muted sm:block">
                 Identidade da loja, contato e endereço exibidos para seus clientes.
               </p>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="sm:col-span-2">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
+              <label className="col-span-2">
                 <FieldLabel>Nome público do restaurante</FieldLabel>
                 <input
                   disabled={Boolean(onSetupComplete) && isSaving}
@@ -756,18 +820,6 @@ export function CardapioDigitalSettingsPanel({
                   placeholder="Ex.: Pizzeria Bella Italia"
                 />
               </label>
-              {!onSetupComplete && (
-                <label className="sm:col-span-2">
-                  <FieldLabel>Slogan / frase curta</FieldLabel>
-                  <input
-                    value={config.subtitulo}
-                    onChange={(event) => updateConfig('subtitulo', event.target.value)}
-                    maxLength={180}
-                    className="h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 text-sm text-koma-foreground outline-none focus:border-koma-border-strong"
-                    placeholder="Ex.: Pizza artesanal no forno a lenha"
-                  />
-                </label>
-              )}
               <label>
                 <FieldLabel>WhatsApp</FieldLabel>
                 <div className="relative">
@@ -781,8 +833,8 @@ export function CardapioDigitalSettingsPanel({
                   />
                 </div>
               </label>
-              <label className="sm:col-span-2">
-                <FieldLabel>Endereço físico</FieldLabel>
+              <label className="min-w-0 sm:col-span-2">
+                <FieldLabel>Endereço</FieldLabel>
                 <div className="relative">
                   <MapPin size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
                   <input
@@ -803,7 +855,7 @@ export function CardapioDigitalSettingsPanel({
               id="online-menu-brand-section"
               title="Logo e capa"
               ref={brandSectionRef}
-              className="scroll-mt-4 rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5"
+              className="scroll-mt-4 rounded-2xl border border-koma-border bg-koma-panel p-3 sm:p-5"
             >
               <div className="mb-4">
                 <h3
@@ -813,13 +865,14 @@ export function CardapioDigitalSettingsPanel({
                   Marca e aparência
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-koma-muted">
-                  Logo e capa exibidos no topo do cardápio público. Imagens enviadas entram no ar imediatamente.
+                  Trocas de logo e capa entram no ar na hora.
                 </p>
               </div>
               <div className="space-y-4">
                 <CardapioAssetUploader
                   type="logo"
                   label="Logotipo do restaurante"
+                  compactOnMobile
                   currentUrl={config.logo_url}
                   apiBaseUrl={apiBaseUrl}
                   authHeaders={authHeaders}
@@ -828,6 +881,7 @@ export function CardapioDigitalSettingsPanel({
                 <CardapioAssetUploader
                   type="banner"
                   label="Banner / capa"
+                  compactOnMobile
                   currentUrl={config.banner_url}
                   apiBaseUrl={apiBaseUrl}
                   authHeaders={authHeaders}
@@ -851,7 +905,12 @@ export function CardapioDigitalSettingsPanel({
                     </button>
                   </div>
 
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <details className="mt-2">
+                    <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-sm font-semibold">
+                      <span className="h-4 w-4 rounded-full border border-koma-border" style={{backgroundColor: normalizeConfigBrandColor(config.cor_primaria)}} aria-hidden="true" />
+                      Escolher cor <ChevronDown size={14} aria-hidden="true" />
+                    </summary>
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
                     {BRAND_COLOR_PRESETS.map((preset) => {
                       const active = normalizeConfigBrandColor(config.cor_primaria) === preset.hex;
                       return (
@@ -889,7 +948,8 @@ export function CardapioDigitalSettingsPanel({
                         {normalizeConfigBrandColor(config.cor_primaria)}
                       </span>
                     </label>
-                  </div>
+                    </div>
+                  </details>
                 </div>
               </div>
             </section>
@@ -904,7 +964,7 @@ export function CardapioDigitalSettingsPanel({
                 >
                   Informações adicionais
                 </strong>
-                <span className="mt-1 block text-xs leading-relaxed text-koma-muted">
+                <span className="mt-1 hidden text-xs leading-relaxed text-koma-muted sm:block">
                   Sobre o restaurante, Instagram e link do Google Maps.
                 </span>
               </div>
@@ -915,6 +975,18 @@ export function CardapioDigitalSettingsPanel({
             </summary>
             <div className="border-t border-koma-border px-4 py-4 sm:px-5">
               <div className="grid gap-4 sm:grid-cols-2">
+              {!onSetupComplete && (
+                <label className="sm:col-span-2">
+                  <FieldLabel>Slogan / frase curta</FieldLabel>
+                  <input
+                    value={config.subtitulo}
+                    onChange={(event) => updateConfig('subtitulo', event.target.value)}
+                    maxLength={180}
+                    className="h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3.5 text-sm text-koma-foreground outline-none focus:border-koma-border-strong"
+                    placeholder="Ex.: Pizza artesanal no forno a lenha"
+                  />
+                </label>
+              )}
                 <label className="sm:col-span-2">
                   <FieldLabel>Sobre o restaurante</FieldLabel>
                   <textarea
@@ -1003,7 +1075,7 @@ export function CardapioDigitalSettingsPanel({
           )}
         </div>
 
-        <PhonePreview config={config} publicMenuUrl={publicMenuUrl} compact={Boolean(onSetupComplete)} />
+        <div className={setupMode ? undefined : "hidden sm:block"}><PhonePreview config={config} publicMenuUrl={publicMenuUrl} compact={Boolean(onSetupComplete)} /></div>
       </div>
     </div>
   );

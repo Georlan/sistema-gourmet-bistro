@@ -1,3 +1,4 @@
+import "./komaMenu.css";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import NumberFlow from "@number-flow/react";
@@ -71,10 +72,10 @@ import MenuProductCard, { formatMenuPrice } from "./MenuProductCard";
 import MenuPromotionsShowcase from "./MenuPromotionsShowcase";
 import MenuSearchOverlay from "./MenuSearchOverlay";
 import MenuKomaPlatformModal from "./MenuKomaPlatformModal";
-import "./komaMenu.css";
 
 export interface MenuV2ExperienceProps {
   activeBrand: BrandConfig;
+  appearancePreview?: boolean;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   selectedCategory: string;
@@ -128,6 +129,7 @@ function readInitialThemeMode(): MenuThemeMode {
 
 export default function MenuV2Experience({
   activeBrand,
+  appearancePreview = false,
   searchQuery,
   setSearchQuery,
   selectedCategory,
@@ -203,6 +205,7 @@ export default function MenuV2Experience({
     let cancelled = false;
     if (!activeBrand.id) return;
     setPopularIds(activeBrand.popularProductIds || []);
+    if (appearancePreview) return;
     void fetchPopularProducts({
       apiBaseUrl: API_BASE_URL,
       slug: activeBrand.slug,
@@ -219,10 +222,10 @@ export default function MenuV2Experience({
     return () => {
       cancelled = true;
     };
-  }, [activeBrand.id, activeBrand.slug, activeBrand.popularProductIds]);
+  }, [activeBrand.id, activeBrand.slug, activeBrand.popularProductIds, appearancePreview]);
 
   useEffect(() => {
-    if (typeof document === "undefined") return;
+    if (appearancePreview || typeof document === "undefined") return;
     const root = document.documentElement;
     root.setAttribute("data-koma-theme", themeMode);
     for (const [key, value] of Object.entries(themeTokens.vars)) {
@@ -266,7 +269,7 @@ export default function MenuV2Experience({
     } catch {
       // Ignore storage access errors
     }
-  }, [themeMode, themeTokens]);
+  }, [themeMode, themeTokens, appearancePreview]);
 
   const handleToggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
     themeTransition.change(e.currentTarget, () => {
@@ -275,6 +278,7 @@ export default function MenuV2Experience({
   };
 
   const handleShare = useCallback(async () => {
+    if (appearancePreview) return;
     const url = window.location.href;
     if (navigator.share) {
       try {
@@ -296,7 +300,7 @@ export default function MenuV2Experience({
     } catch {
       // Ignore clipboard failure
     }
-  }, [activeBrand.name, onNotify]);
+  }, [activeBrand.name, appearancePreview, onNotify]);
 
   const activePromotions = useActivePromotions(activeBrand.promotions);
   const fulfillment = useMemo(() => getFulfillmentAvailability(activeBrand), [activeBrand]);
@@ -392,7 +396,7 @@ export default function MenuV2Experience({
   const isManualScrollRef = useRef(false);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (appearancePreview || typeof window === "undefined") return;
     let rafId = 0;
 
     const updateActiveCategory = () => {
@@ -428,7 +432,7 @@ export default function MenuV2Experience({
       window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("resize", handleScroll);
     };
-  }, [groupedCategories]);
+  }, [appearancePreview, groupedCategories]);
 
   useEffect(() => {
     const track = catTrackRef.current;
