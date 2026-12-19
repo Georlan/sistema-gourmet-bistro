@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Check, RotateCcw, Search, Plus } from 'lucide-react';
+import { ArrowRight, Check, Pencil, RotateCcw, Search, Plus } from 'lucide-react';
 import clsx from 'clsx';
 import type { GrupoModificador } from './ComplementosTab';
 
@@ -225,49 +225,54 @@ export function CardapioDiarioEditor({ menuContext, grupos, apiBaseUrl, authHead
           </button>
         </div>
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(min(100%,14rem),1fr))] gap-2">
+      <div className="space-y-3">
         {visible.map(group => {
           const fullGroup = groups.find(g => g.id === group.id)!;
           const automatic = Boolean(fullGroup.grupo_origem_id) && fullGroup.opcoes.every(option => Boolean(option.opcao_origem_id));
           const editableOptions = group.opcoes.filter(o => o.id && !o.opcao_origem_id);
           const availableCount = group.opcoes.filter(o => o.id && active(o.opcao_origem_id || o.id)).length;
-          const pendingInGroup = editableOptions.filter(o => o.id && draft[o.id] != null && draft[o.id] !== original.get(o.id)).length;
           const allActive = editableOptions.length > 0 && editableOptions.every(o => o.id && active(o.id));
           const allPaused = editableOptions.length > 0 && editableOptions.every(o => o.id && !active(o.id));
 
           return (
-            <section key={group.id} aria-label={`Opções de ${group.nome}`} className="contents">
-              <div className={clsx("col-span-full flex flex-wrap items-center justify-between gap-2 py-1", !selectedGroup && "hidden")}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="font-bold text-koma-foreground" style={{ fontFamily: 'var(--koma-font-display)' }}>
+            <section key={group.id} aria-label={`Opções de ${group.nome}`} className="min-w-0 rounded-xl border border-koma-border bg-koma-panel p-2.5 sm:p-3">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 pb-2">
+                <div className="min-w-0 flex-1">
+                  <h3 className="break-words font-bold text-koma-foreground" style={{ fontFamily: 'var(--koma-font-display)' }}>
                     {group.nome}
                   </h3>
-                  <span className="text-xs text-koma-muted tabular-nums">
-                    {availableCount} de {group.opcoes.length} disponíveis
+                  <span className="text-xs text-koma-secondary tabular-nums">
+                    {availableCount}/{group.opcoes.length} disponíveis
                   </span>
-                  {pendingInGroup > 0 && (
-                    <span
-                      className="rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums"
-                      style={{
-                        background: 'var(--koma-warning-bg)',
-                        borderColor: 'var(--koma-warning-border)',
-                        color: 'var(--koma-warning-text)',
-                      }}
-                    >
-                      {pendingInGroup} {pendingInGroup === 1 ? 'alteração' : 'alterações'}
-                    </span>
-                  )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {!automatic && editableOptions.length > 1 && (
-                    <>
-                      <button
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={saving || changes.length > 0}
+                    onClick={() => onEditGroup(fullGroup)}
+                    aria-label={automatic ? `Editar preços e regras de ${group.nome}` : `Cadastrar / editar ${group.nome}`}
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-koma-border bg-koma-card px-2.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)] disabled:opacity-40"
+                  >
+                    <Pencil size={14} aria-hidden="true" /> Editar
+                  </button>
+                  <button type="button" disabled={saving || changes.length > 0}
+                    onClick={() => onAssignGroup(fullGroup)}
+                    aria-label={`Atribuir a produtos: ${group.nome}`}
+                    className="min-h-11 rounded-lg border border-koma-border bg-koma-card px-2.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)] disabled:opacity-40">
+                    Atribuir
+                  </button>
+                </div>
+              </div>
+
+              {!automatic && editableOptions.length > 1 && (
+                <div className="mb-2 flex flex-wrap items-center gap-1.5 border-t border-koma-border pt-1.5">
+                  <button
                         type="button"
                         disabled={saving || review || allActive}
                         onClick={() => setGroupAvailability(group, true)}
                         aria-label={`Disponibilizar todas de ${group.nome}`}
-                        className="min-h-10 rounded-lg border border-koma-border bg-koma-card px-2.5 text-xs font-semibold text-koma-secondary transition hover:bg-koma-raised hover:text-koma-foreground disabled:opacity-40"
+                        className="min-h-11 rounded-lg px-2.5 text-xs font-semibold text-koma-secondary transition hover:bg-koma-raised hover:text-koma-foreground disabled:opacity-40"
                       >
                         Marcar visíveis
                       </button>
@@ -276,42 +281,20 @@ export function CardapioDiarioEditor({ menuContext, grupos, apiBaseUrl, authHead
                         disabled={saving || review || allPaused}
                         onClick={() => setGroupAvailability(group, false)}
                         aria-label={`Pausar todas de ${group.nome}`}
-                        className="min-h-10 rounded-lg border border-koma-border bg-koma-card px-2.5 text-xs font-semibold text-koma-secondary transition hover:bg-koma-raised hover:text-koma-foreground disabled:opacity-40"
+                        className="min-h-11 rounded-lg px-2.5 text-xs font-semibold text-koma-secondary transition hover:bg-koma-raised hover:text-koma-foreground disabled:opacity-40"
                       >
                         Pausar visíveis
                       </button>
-                    </>
-                  )}
-                  {(
-                    <button
-                      type="button"
-                      disabled={saving || changes.length > 0}
-                      onClick={() => onEditGroup(fullGroup)}
-                      className="min-h-10 rounded-lg border border-koma-border bg-koma-card px-3 text-xs font-semibold text-koma-foreground transition hover:bg-koma-raised disabled:opacity-40"
-                    >
-                      {automatic ? 'Editar preços e regras' : 'Cadastrar / editar'}
-                    </button>
-                  )}
-                  <button type="button" disabled={saving || changes.length > 0}
-                    onClick={() => onAssignGroup(fullGroup)}
-                    className="min-h-10 rounded-lg border border-koma-border bg-koma-card px-3 text-xs font-semibold text-koma-foreground disabled:opacity-40">
-                    Atribuir a produtos
-                  </button>
-                  {automatic && (
-                    <span className="rounded-full border border-koma-border bg-koma-raised px-2.5 py-1 text-xs font-semibold text-koma-muted">
-                      Sincronizado
-                    </span>
-                  )}
                 </div>
-              </div>
+              )}
 
               {group.grupo_origem_id && (
-                <p className={clsx("col-span-full text-xs text-koma-muted",!selectedGroup && "hidden")}>
-                  Disponibilidade automática: acompanha {grupos.find(g => g.id === group.grupo_origem_id)?.nome || 'a origem'}. Altere as opções no grupo de origem.
+                <p className="mb-2 rounded-lg bg-koma-raised px-2 py-1.5 text-xs text-koma-secondary">
+                  Acompanha {grupos.find(g => g.id === group.grupo_origem_id)?.nome || 'a origem'}.
                 </p>
               )}
 
-              <div className="contents">
+              <div className="grid grid-cols-2 items-stretch gap-1.5 sm:grid-cols-[repeat(auto-fill,minmax(min(100%,12rem),1fr))]">
                 {group.opcoes.map(option => {
                   const id = option.id || '';
                   const checked = active(option.opcao_origem_id || id);
@@ -321,7 +304,7 @@ export function CardapioDiarioEditor({ menuContext, grupos, apiBaseUrl, authHead
                       <article
                         key={id || option.nome}
                         aria-label={`${option.nome} — ${group.nome}`}
-                        className="flex min-h-[76px] items-center gap-2 rounded-xl border border-koma-border bg-koma-card p-2.5"
+                        className="flex min-h-14 min-w-0 items-center gap-2 rounded-lg border border-koma-border bg-koma-card px-2 py-1.5"
                       >
                         <span
                           aria-hidden="true"
@@ -329,8 +312,7 @@ export function CardapioDiarioEditor({ menuContext, grupos, apiBaseUrl, authHead
                           style={{ background: checked ? 'var(--koma-action-bg)' : 'var(--koma-text-subtle)' }}
                         />
                         <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-semibold text-koma-foreground">{option.nome}</span>
-                          <span className="block text-xs text-koma-secondary">{group.nome}</span>
+                          <span className="block break-words text-sm font-semibold leading-tight text-koma-foreground">{option.nome}</span>
                           <span className="mt-0.5 block text-xs text-koma-muted tabular-nums">
                             {checked ? 'Disponível' : 'Pausado'} · <span>Automático</span>
                             {option.preco_adicional > 0 ? ` · + ${Number(option.preco_adicional).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}` : ''}
@@ -344,7 +326,7 @@ export function CardapioDiarioEditor({ menuContext, grupos, apiBaseUrl, authHead
                       key={id || option.nome}
                       title={changed ? 'Alteração pendente' : undefined}
                       className={clsx(
-                        'flex min-h-[76px] cursor-pointer items-center gap-2 rounded-xl border p-2.5 transition-colors focus-within:ring-2 focus-within:ring-[var(--koma-focus-ring)]',
+                        'flex min-h-14 min-w-0 cursor-pointer items-center gap-2 rounded-lg border px-2 py-1.5 transition-colors hover:bg-koma-raised focus-within:ring-2 focus-within:ring-[var(--koma-focus-ring)]',
                         checked ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-koma-border bg-koma-card',
                       )}
                     >
@@ -357,11 +339,10 @@ export function CardapioDiarioEditor({ menuContext, grupos, apiBaseUrl, authHead
                         className="h-4 w-4 shrink-0 accent-emerald-600"
                       />
                       <span className="min-w-0 flex-1">
-                        <span className="block text-sm font-semibold text-koma-foreground">{option.nome}</span>
-                        <span className="block text-xs text-koma-secondary">{group.nome}</span>
+                        <span className="block break-words text-sm font-semibold leading-tight text-koma-foreground">{option.nome}</span>
                           <span className="mt-0.5 block text-xs text-koma-muted tabular-nums">
                           {checked ? 'Disponível' : 'Pausado'}
-                          {changed ? ' · pendente' : ''}
+                          {changed && <><span className="ml-1.5 inline-block size-1.5 rounded-full align-middle" aria-hidden="true" style={{ background: 'var(--koma-warning-text)' }} /><span className="sr-only">, alteração pendente</span></>}
                           {option.preco_adicional > 0 ? ` · + ${Number(option.preco_adicional).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}` : ''}
                         </span>
                       </span>

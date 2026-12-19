@@ -38,6 +38,18 @@ test('daily marmitaria selection reviews once, preserves draft on failure and sy
   });
   await page.goto('/?view=caixa');
   await expect(page.getByRole('heading', { name: 'O que vamos servir?' })).toBeVisible();
+  const proteins = page.getByRole('region', { name: 'Opções de Proteínas' });
+  const sides = page.getByRole('region', { name: 'Opções de Guarnições' });
+  await expect(proteins.getByRole('heading', { name: 'Proteínas', exact: true })).toBeVisible();
+  await expect(sides.getByRole('heading', { name: 'Guarnições', exact: true })).toBeVisible();
+  await expect(proteins.getByRole('checkbox')).toHaveCount(2);
+  await expect(sides.getByRole('checkbox')).toHaveCount(1);
+  await expect(proteins.getByRole('checkbox', { name: /Arroz/ })).toHaveCount(0);
+  await proteins.getByRole('button', { name: 'Cadastrar / editar Proteínas' }).click();
+  const editor = page.getByRole('dialog', { name: /Editar Grupo/ });
+  await expect(editor.getByLabel('Nome do Grupo')).toHaveValue('Proteínas');
+  await editor.getByRole('button', { name: 'Cancelar' }).click();
+  expect(writes).toBe(0);
   const chicken = page.getByRole('checkbox', { name: 'Frango cozido — Proteínas', exact: true });
   const beef = page.getByRole('checkbox', { name: 'Acém cozido — Proteínas', exact: true });
   const rice = page.getByRole('checkbox', { name: 'Arroz refogado — Guarnições', exact: true });
@@ -55,6 +67,15 @@ test('daily marmitaria selection reviews once, preserves draft on failure and sy
   await expect(page.getByRole('button', { name: 'Revisar alterações', exact: true })).toBeDisabled();
   // Playwright may scroll the page to click the protein. Measure document
   // coordinates, not viewport coordinates, to detect actual row movement.
+  await proteins.getByRole('button', { name: 'Pausar todas de Proteínas' }).click();
+  await expect(chicken).not.toBeChecked();
+  await expect(beef).not.toBeChecked();
+  await expect(rice).toBeChecked();
+  await expect(salad).toBeChecked();
+  expect(writes).toBe(0);
+  await page.getByRole('button', { name: 'Desfazer seleção', exact: true }).click();
+  await expect(chicken).toBeChecked();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   const riceBeforePause = await rice.evaluate(el => el.getBoundingClientRect().top + window.scrollY);
   await chicken.uncheck();
   const riceAfterPause = await rice.evaluate(el => el.getBoundingClientRect().top + window.scrollY);
