@@ -37,6 +37,7 @@ test('daily marmitaria selection reviews once, preserves draft on failure and sy
     sessionStorage.setItem('koma_active_subtab', 'complementos');
   });
   await page.goto('/?view=caixa');
+  await page.getByRole('button', { name: 'Cardápio do dia', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'O que vamos servir?' })).toBeVisible();
   const proteins = page.getByRole('region', { name: 'Opções de Proteínas' });
   const sides = page.getByRole('region', { name: 'Opções de Guarnições' });
@@ -98,7 +99,7 @@ test('daily marmitaria selection reviews once, preserves draft on failure and sy
   await availabilityFilter.selectOption('todos');
   await expect(extra).toContainText('Pausado');
   await expect(extra).toContainText('R$ 5,00');
-  await expect(page.getByRole('button', { name: 'Cadastros', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Grupos', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Revisar alterações', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Revisão do cardápio diário' })).toBeVisible();
   expect(writes).toBe(0);
@@ -118,6 +119,7 @@ test('daily marmitaria selection reviews once, preserves draft on failure and sy
   await page.getByLabel('Filtrar opções do dia').selectOption('todos');
   (groups[3].opcoes as any[]).push({ id: 'manual-extra', nome: 'Farofa extra', preco_adicional: 3, ativo: false });
   await page.reload();
+  await page.getByRole('button', { name: 'Cardápio do dia', exact: true }).click();
   const manualExtra = extras.getByRole('checkbox', { name: 'Farofa extra — Adicionais pagos', exact: true });
   await expect(manualExtra).toBeEnabled();
   await expect(extras.getByRole('checkbox')).toHaveCount(1);

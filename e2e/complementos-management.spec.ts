@@ -52,6 +52,7 @@ test('catalog search, alphabetical daily choices, add and remove preserve a fail
     sessionStorage.setItem('koma_active_subtab', 'complementos');
   });
   await page.goto('/?view=caixa');
+  await page.getByRole('button', { name: 'Cardápio do dia', exact: true }).click();
   const proteins = page.getByRole('region', { name: 'Opções de Proteínas' });
   await expect(proteins).toBeVisible();
   expect(await proteins.getByRole('checkbox').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label')))).toEqual(['Acém cozido — Proteínas', 'Costela cozida — Proteínas', 'Frango cozido — Proteínas']);
@@ -100,7 +101,7 @@ test('catalog search, alphabetical daily choices, add and remove preserve a fail
   await page.getByRole('button', { name: 'Atualizar Grupo', exact: true }).click();
   await expect(proteins.getByRole('checkbox', { name: 'Peixe cozido — Proteínas' })).toBeVisible();
   expect(writes).toBe(3);
-  await page.getByRole('button', { name: 'Cadastros', exact: true }).click();
+  await page.getByRole('button', { name: 'Grupos', exact: true }).click();
   await page.getByRole('button', { name: 'Novo Grupo', exact: true }).click();
   await page.getByLabel('Nome da nova opção').fill('Rascunho');
   await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
@@ -121,13 +122,14 @@ test('catalog search, alphabetical daily choices, add and remove preserve a fail
     groups.push({ id: 'sides', nome: 'Guarnições', tipo: 'opcional', min_selecoes: 0, max_selecoes: 20, produto_ids: [], opcoes: ['Arroz à grega', 'Arroz colorido', 'Arroz de leite', 'Arroz refogado', 'Baião', 'Cuscuz', 'Cuscuz temperado', 'Farofa', 'Feijão de corda', 'Feijoada', 'Macarrão', 'Purê'].map((nome, index) => ({ id: `side-${index}`, nome, ativo: index % 3 !== 0, preco_adicional: 0 })) });
     groups.push({ id: 'salads', nome: 'Saladas', tipo: 'opcional', min_selecoes: 0, max_selecoes: 20, produto_ids: [], opcoes: ['Batata doce', 'Salada tropical', 'Salada verde', 'Verdura de maionese', 'Vinagrete'].map((nome, index) => ({ id: `salad-${index}`, nome, ativo: index > 0, preco_adicional: 0 })) });
     await page.reload();
+  await page.getByRole('button', { name: 'Cardápio do dia', exact: true }).click();
     await expect(page.getByRole('checkbox')).toHaveCount(35);
     await expect(page.getByRole('article')).toHaveCount(18);
     const boxes = await page.getByRole('checkbox').evaluateAll(nodes=>nodes.slice(0,2).map(n=>({x:n.getBoundingClientRect().x,y:n.getBoundingClientRect().y})));
     expect(boxes[1].x).toBeGreaterThan(boxes[0].x);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(await page.evaluate(()=>innerWidth));
     await page.screenshot({ path: `${process.env.KOMA_DAILY_SCREENSHOTS}/complementos-compactos-${info.project.name}.png`, fullPage: false });
-    await page.getByRole('button',{name:'Cadastros',exact:true}).click();
+    await page.getByRole('button',{name:'Grupos',exact:true}).click();
     await page.screenshot({ path: `${process.env.KOMA_DAILY_SCREENSHOTS}/complementos-grupos-${info.project.name}.png`, fullPage: false });
   }
 });
@@ -154,7 +156,7 @@ test('marmitaria permite cadastrar sabor obrigatório vinculado somente à bebid
   await page.route('**/cardapio/modificadores/categorias-hierarquia', route => route.fulfill({ json: [] }));
   await page.addInitScript(() => { sessionStorage.setItem('koma_active_tab', 'cardapio'); sessionStorage.setItem('koma_active_subtab', 'complementos'); });
   await page.goto('/?view=caixa');
-  await page.getByRole('button', { name: 'Cadastros', exact: true }).click();
+  await page.getByRole('button', { name: 'Grupos', exact: true }).click();
   await page.getByRole('button', { name: 'Novo Grupo', exact: true }).click();
   await expect(page.getByLabel('Mínimo de seleções do grupo')).not.toBeVisible();
   await page.getByRole('button', { name: 'Limites de seleção' }).click();

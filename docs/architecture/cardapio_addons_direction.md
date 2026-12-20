@@ -1,5 +1,16 @@
 # Cardápio: direção de produto para adicionais
 
+## Entrada por grupos — 20/12/2026
+
+Complementos abre em **Grupos** para todos os perfis. Busque por grupo ou opção
+e filtre por tipo ou falta de vínculo. Cada linha reúne regra, produtos
+vinculados, disponibilidade e os atalhos **Opções**, **Vincular** e
+**Editar**. Nome e opções/preços aparecem antes dos vínculos e das regras no
+editor. As regras de preço, herança, arquivos históricos e limites por tamanho
+não mudam. Opções automáticas não ganham um segundo controle de disponibilidade.
+Na marmitaria, **Cardápio do dia** continua disponível para revisão e gravação
+atômica em lote; **Grupos** substitui o rótulo anterior **Cadastros**.
+
 ## Adicionais sincronizados no cardápio diário — 05/10/2026
 
 Opções com origem sincronizada são informativas, sem checkbox, rótulo clicável

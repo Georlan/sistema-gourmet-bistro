@@ -23,7 +23,7 @@ for (const profile of ['generic', 'marmitaria', 'pizzaria', 'acai', 'churrasco']
       await route.fulfill({ status: 201, json: group });
     });
     await page.goto('/?view=caixa');
-    if (profile === 'marmitaria') await page.getByRole('button', { name: 'Cadastros', exact: true }).click();
+    if (profile === 'marmitaria') await page.getByRole('button', { name: 'Grupos', exact: true }).click();
     const opener = page.getByRole('button', { name: 'Novo Grupo', exact: true });
     await opener.click();
     const dialog = page.getByRole('dialog', { name: 'Novo Grupo de Complementos', exact: true });
