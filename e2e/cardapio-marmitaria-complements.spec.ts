@@ -31,7 +31,8 @@ test('pausa e reativa complemento do dia, preservando estado em falha', async ({
   }
   await page.locator('.cashier-sidebar:visible').getByRole('button', { name: /^Cardápio$/ }).click();
   await page.locator('.cashier-subnav').getByRole('button', { name: 'Complementos', exact: true }).click();
-  await page.locator('summary').filter({hasText:/cadastrada/}).click();
+  await page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Proteínas', exact: true }) })
+    .getByRole('button', { name: 'Opções (1)', exact: true }).click();
   await page.getByRole('button', { name: 'Pausar Frango', exact: true }).click();
   await expect(page.getByText('Pausado', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Reativar Frango', exact: true }).click();
