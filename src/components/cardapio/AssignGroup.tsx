@@ -102,7 +102,8 @@ export function AssignGroup({ group, products, categories, save, close }: {
         })}
       </div>
       <div aria-live="polite" className="max-h-28 overflow-auto">
-        <strong>Marcados aqui: {ids.size}</strong>
+        <strong className="text-koma-foreground">Vínculos diretos marcados: {ids.size}</strong>
+        {changes.length === 0 && <p className="text-xs text-koma-secondary">Marque ou desmarque um produto para revisar a mudança.</p>}
         {changes.map(p => <p key={p.id}>{ids.has(p.id) ? 'Adicionar' : 'Remover vínculo direto'} · {label(p)}{!ids.has(p.id) && inherited.has(p.id) ? ' (continua recebendo pela categoria ou família)' : ''}</p>)}
       </div>
       {error && <p role="alert">{error}</p>}

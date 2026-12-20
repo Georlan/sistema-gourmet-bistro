@@ -69,6 +69,7 @@ function StoreComplements({
   const [grupos, setGrupos] = useState<GrupoModificador[]>([]);
   const [categorias, setCategorias] = useState<CategoriaHierarquia[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [collapsedSearchMatches, setCollapsedSearchMatches] = useState<Set<string>>(() => new Set());
   const optionsPanelPrefix = useId();
   const [loading, setLoading] = useState(true);
   const [matches,setMatches] = useState<ReturnType<typeof reviewGroups>>([]);
@@ -92,6 +93,8 @@ function StoreComplements({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const groupNameRef = useRef<HTMLInputElement>(null);
+  const editOptionId = useRef<string | undefined>(undefined);
+  const editOptionNameRef = useRef<HTMLInputElement>(null);
   const dialogTitleId = useId();
   const groupNameId = useId();
   const [editingGrupo, setEditingGrupo] = useState<GrupoModificador | null>(null);
@@ -120,7 +123,7 @@ function StoreComplements({
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     if (!dialog.open) dialog.showModal();
-    groupNameRef.current?.focus();
+    (editOptionNameRef.current ?? groupNameRef.current)?.focus();
     return () => {
       if (dialog.open) dialog.close();
       document.body.style.overflow = previousOverflow;
@@ -212,7 +215,8 @@ function StoreComplements({
     return depth;
   };
 
-  const handleOpenModal = (grupo?: GrupoModificador) => {
+  const handleOpenModal = (grupo?: GrupoModificador, optionId?: string) => {
+    editOptionId.current = optionId;
     setShowGroupRules(false);
     // Existing complex group policies must remain visible and unchanged until edited.
     setShowAdvancedRules(Boolean(grupo && (
@@ -467,6 +471,11 @@ function StoreComplements({
   };
 
   const validOptionsForReview = opcoes.map(o=>normalizeChoice(o.nome)).filter(Boolean);
+  const groupQuery = normalizeChoice(search);
+  const changeSearch = (value: string) => {
+    setSearch(value);
+    setCollapsedSearchMatches(new Set());
+  };
   const filteredGrupos = useMemo(() => {
     const query = normalizeChoice(search);
     return [...grupos].filter(group => groupFilter==='all' ||
@@ -563,9 +572,9 @@ function StoreComplements({
           <div className="relative min-w-0">
             <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" aria-hidden="true" />
             <input ref={groupSearchRef} type="search" aria-label="Buscar grupo ou opção"
-              placeholder="Buscar grupo" value={search}
-              onChange={event => setSearch(event.target.value)}
-              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input py-2 pl-9 pr-3 text-sm text-koma-foreground placeholder:text-koma-muted focus:outline-none focus:border-koma-border-strong" />
+              placeholder="Grupo / opção" value={search}
+              onChange={event => changeSearch(event.target.value)}
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input py-2 pl-9 pr-2 text-sm text-koma-foreground placeholder:text-xs placeholder:text-koma-muted focus:outline-none focus:border-koma-border-strong" />
           </div>
           <div className="min-w-0">
             <label className="sr-only" htmlFor="complement-group-filter">Filtrar grupos</label>
@@ -606,7 +615,7 @@ function StoreComplements({
             <button
               type="button"
               onClick={() => {
-                setSearch('');
+                changeSearch('');
                 setGroupFilter('all');
                 groupSearchRef.current?.focus();
               }}
@@ -635,7 +644,13 @@ function StoreComplements({
             const sourceName = group.grupo_origem_id && grupos.find(item => item.id === group.grupo_origem_id)?.nome;
             const available = group.opcoes.filter(option => option.ativo !== false).length;
             const categoryCount = group.categoria_ids?.length ?? 0;
-            const optionsOpen = expanded.has(group.id);
+            const matchesOption = (option: OpcaoModificador) =>
+              Boolean(groupQuery && normalizeChoice(option.nome).includes(groupQuery));
+            const matchedOptionSearch = Boolean(groupQuery && !normalizeChoice(group.nome).includes(groupQuery) && group.opcoes.some(matchesOption));
+            const optionsOpen = matchedOptionSearch ? !collapsedSearchMatches.has(group.id) : expanded.has(group.id);
+            const visibleOptions = optionsOpen ? [...group.opcoes].sort((a, b) => (
+              Number(matchesOption(b)) - Number(matchesOption(a)) || a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' })
+            )) : [];
             const optionsPanelId = `${optionsPanelPrefix}-${group.id}`;
             return (
               <li key={group.id} className="min-w-0 border-b border-koma-border px-3 py-2 last:border-b-0">
@@ -655,7 +670,7 @@ function StoreComplements({
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
                     <button type="button" aria-expanded={optionsOpen} aria-controls={optionsPanelId}
-                      onClick={() => setExpanded(current => {
+                      onClick={() => (matchedOptionSearch ? setCollapsedSearchMatches : setExpanded)(current => {
                         const next = new Set(current);
                         if (next.has(group.id)) next.delete(group.id); else next.add(group.id);
                         return next;
@@ -677,11 +692,18 @@ function StoreComplements({
                   {optionsOpen && <>
                   {sourceName && <p className="mb-2 text-xs text-koma-secondary">A disponibilidade dos adicionais automáticos acompanha {sourceName}.</p>}
                   <div className="grid min-w-0 gap-1 sm:grid-cols-2">
-                    {[...group.opcoes].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' })).map(option => (
+                    {visibleOptions.map(option => (
                       <div key={option.id || option.nome} className="flex min-w-0 items-center gap-2 rounded-lg border border-koma-border bg-koma-card px-2 py-1 text-xs">
                         <div className="min-w-0 flex-1 break-words">
-                          <p className="font-semibold text-koma-foreground">{option.nome}</p>
-                          <p className="text-koma-secondary"><span>{option.ativo === false ? 'Pausado' : 'Disponível'}</span>{option.opcao_origem_id ? ' · Automático' : ''}</p>
+                          {option.id && !option.opcao_origem_id ? (
+                            <button type="button" aria-label={`Editar opção ${option.nome}`}
+                              onClick={event => { event.currentTarget.focus(); handleOpenModal(group, option.id); }}
+                              className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-md text-left text-xs font-semibold text-koma-foreground hover:underline focus-visible:outline-2">
+                              <span className="min-w-0 [overflow-wrap:anywhere]">{option.nome}</span>
+                              <Edit3 size={13} className="shrink-0 text-koma-secondary" aria-hidden="true" />
+                            </button>
+                          ) : <p className="font-semibold text-koma-foreground">{option.nome}</p>}
+                          <p className={clsx('text-koma-secondary', option.id && !option.opcao_origem_id && '-mt-1 pb-1')}>{option.ativo === false ? 'Pausado' : 'Disponível'}{option.opcao_origem_id ? ' · Automático' : ''}</p>
                         </div>
                         <span className="shrink-0 font-semibold tabular-nums text-koma-secondary">
                           {option.preco_adicional > 0 ? `+ R$ ${Number(option.preco_adicional).toFixed(2).replace('.', ',')}` : 'Incluído'}
@@ -806,6 +828,7 @@ function StoreComplements({
                     <div key={`${option.id || 'new'}-${index}`} className="flex items-center gap-2 bg-koma-card p-2 rounded-xl border border-koma-border">
                       <input
                         type="text"
+                        ref={option.id && option.id === editOptionId.current ? editOptionNameRef : undefined}
                         autoFocus={!option.id && !option.nome}
                         disabled={Boolean(grupoOrigemId && option.opcao_origem_id)}
                         aria-label={`Nome da opção ${index + 1}`}
@@ -821,6 +844,7 @@ function StoreComplements({
                           type="number"
                           step="0.01"
                           min="0"
+                          aria-label={`Preço da opção ${index + 1} em reais`}
                           value={option.preco_adicional}
                           onChange={(event) => handleOpcaoChange(index, 'preco_adicional', event.target.value)}
                           className="min-h-10 w-full pl-8 pr-2 py-1.5 bg-koma-input border border-koma-border rounded-lg text-xs text-koma-foreground tabular-nums focus:outline-none focus:border-koma-border-strong"

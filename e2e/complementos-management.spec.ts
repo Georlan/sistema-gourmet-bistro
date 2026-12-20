@@ -249,7 +249,7 @@ test('busca sem resultado não confunde com catálogo vazio e pode ser limpa', a
   });
   await page.route('**/cardapio/modificadores/categorias-hierarquia', route => route.fulfill({ json: [] }));
   await page.goto('/?view=caixa');
-  const search = page.getByPlaceholder(/^Buscar grupo/);
+  const search = page.getByRole('searchbox', { name: 'Buscar grupo ou opção' });
   const group = page.getByRole('heading', { name: 'Molhos', exact: true });
   await expect(group).toBeVisible();
   await search.fill('Barbecue');

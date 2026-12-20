@@ -43,7 +43,8 @@ for (const profile of ['marmitaria', 'acai'] as const) {
     await list.getByRole('button', { name: 'Vincular produtos' }).click();
     await page.getByRole('dialog', { name: 'Atribuir a produtos' }).getByRole('button', { name: 'Cancelar' }).click();
     await expect(list.getByRole('button', { name: 'Vincular produtos' })).toBeFocused();
-    await list.getByRole('button', { name: 'Opções (2)' }).click();
+    await expect(list.getByRole('button', { name: 'Opções (2)' })).toHaveAttribute('aria-expanded', 'true');
+    await expect(list.getByRole('button', { name: 'Editar opção Alho assado' })).toBeVisible();
     await list.getByRole('button', { name: 'Pausar Ervas da casa' }).click();
     await list.getByRole('button', { name: 'Reativar Ervas da casa' }).click();
     await expect(list.getByRole('button', { name: 'Pausar Ervas da casa' })).toBeVisible();
