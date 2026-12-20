@@ -1,6 +1,6 @@
 import { useActionDialog, userMessage } from '../shared/useActionDialog';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Edit3, Layers, Plus, Search, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, Edit3, Layers, ListChecks, Plus, Search, Trash2, X } from 'lucide-react';
 import { AssignGroup, type AssignmentProduct } from './AssignGroup';
 import { normalizeChoice, reviewGroups } from '../../domain/complementReview';
 import { ReviewGroup } from './ReviewGroup';
@@ -82,7 +82,9 @@ function StoreComplements({
   const [newOptionName, setNewOptionName] = useState('');
   const [newOptionPrice, setNewOptionPrice] = useState('0');
   const [newOptionError, setNewOptionError] = useState('');
-  const [dailyMode, setDailyMode] = useState(false);
+  const [dailyOpen, setDailyOpen] = useState(false);
+  const dailyDialogRef = useRef<HTMLDialogElement>(null);
+  const dailyTitleId = useId();
   const [dailyPending, setDailyPending] = useState(false);
   const [showGroupRules, setShowGroupRules] = useState(false);
   const [showAdvancedRules, setShowAdvancedRules] = useState(false);
@@ -125,6 +127,20 @@ function StoreComplements({
       if (opener?.isConnected) opener.focus();
     };
   }, [isModalOpen]);
+
+  useEffect(() => {
+    const dialog = dailyDialogRef.current;
+    if (!dailyOpen || !dialog) return;
+    const opener = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+      document.body.style.overflow = previousOverflow;
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [dailyOpen]);
 
   const fetchCatalogBindings = async (showLoading = true) => {
     try {
@@ -497,28 +513,6 @@ function StoreComplements({
         onGroupsChanged?.();
         onShowNotification?.('Vínculos atualizados.', 'success');
       }} />}
-      {marmitariaCadastro && <div className="flex flex-wrap items-center gap-2" aria-label="Modo de edição dos complementos">
-        <button
-          disabled={dailyPending}
-          aria-pressed={!dailyMode}
-          onClick={() => setDailyMode(false)}
-          className={clsx('min-h-11 rounded-xl border px-4 py-2 text-sm font-bold transition-colors disabled:opacity-40', !dailyMode ? 'border-transparent' : 'border-koma-border bg-koma-card text-koma-secondary hover:text-koma-foreground')}
-          style={!dailyMode ? { background: 'var(--kc-chrome-selected, var(--koma-action-bg))', color: 'var(--kc-chrome-on-selected, var(--koma-action-text))' } : undefined}
-        >
-          Grupos
-        </button>
-        <button
-          aria-pressed={dailyMode}
-          onClick={() => setDailyMode(true)}
-          className={clsx('min-h-11 rounded-xl border px-4 py-2 text-sm font-bold transition-colors', dailyMode ? 'border-transparent' : 'border-koma-border bg-koma-card text-koma-secondary hover:text-koma-foreground')}
-          style={dailyMode ? { background: 'var(--kc-chrome-selected, var(--koma-action-bg))', color: 'var(--kc-chrome-on-selected, var(--koma-action-text))' } : undefined}
-        >
-          Cardápio do dia
-        </button>
-        {/* Reserve the notice's layout space so the first tap cannot shift
-            unrelated options beneath the pointer on small screens. */}
-        {dailyMode && <span className={clsx('text-xs text-koma-muted', !dailyPending && 'invisible')} aria-hidden={!dailyPending}>Salve ou desfaça a seleção antes de voltar aos grupos.</span>}
-      </div>}
       {catalogError && (
         <div
           role="alert"
@@ -533,12 +527,33 @@ function StoreComplements({
           <button onClick={() => void fetchCatalogBindings()} className="font-bold underline">Tentar novamente</button>
         </div>
       )}
-      {marmitariaCadastro && dailyMode && !catalogError && (loading ? <p role="status" className="p-6 text-koma-muted">Carregando cardápio do dia…</p> : <CardapioDiarioEditor menuContext={menuContext} grupos={grupos} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onEditGroup={handleOpenModal} onAssignGroup={setAssigning} onNewGroup={()=>handleOpenModal()} onDirtyChange={setDailyPending} onReload={fetchCatalogBindings} onSaved={async () => { onShowNotification?.('Cardápio do dia salvo.', 'success'); await fetchCatalogBindings(); }} />)}
-      {(!marmitariaCadastro || !dailyMode) && !catalogError && <section aria-label="Grupos de complementos" className="min-w-0 space-y-3">
+      {dailyOpen && <dialog ref={dailyDialogRef} aria-labelledby={dailyTitleId}
+        onCancel={event => { event.preventDefault(); if (!dailyPending) setDailyOpen(false); }}
+        className="fixed inset-0 m-auto w-[calc(100%_-_1rem)] max-w-[70rem] max-h-[calc(100dvh_-_1rem)] overflow-hidden rounded-2xl border border-koma-border bg-koma-panel p-0 text-koma-foreground shadow-xl backdrop:bg-black/60">
+        <div className="flex max-h-[calc(100dvh_-_1rem)] min-w-0 flex-col">
+          <div className="flex min-w-0 items-center justify-between gap-2 border-b border-koma-border px-3 py-2 sm:px-4">
+            <div className="min-w-0">
+              <h3 id={dailyTitleId} className="text-base font-bold" style={{fontFamily:'var(--koma-font-display)'}}>Disponibilidade em lote</h3>
+              <p className="text-xs text-koma-secondary">Para fechar depois de alterar, salve ou desfaça a seleção.</p>
+            </div>
+            <button type="button" disabled={dailyPending} onClick={() => setDailyOpen(false)}
+              className="koma-btn-secondary min-h-11 shrink-0 rounded-xl px-3 text-xs font-bold disabled:opacity-40">Fechar</button>
+          </div>
+          <div className="min-h-0 min-w-0 overflow-auto p-3 sm:p-4">
+            {catalogError
+              ? <p role="alert">Não foi possível atualizar os complementos. Feche e tente novamente.</p>
+              : loading ? <p role="status">Carregando complementos…</p>
+                : <CardapioDiarioEditor menuContext={menuContext} grupos={grupos} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders}
+                    onDirtyChange={setDailyPending} onReload={fetchCatalogBindings}
+                    onSaved={async () => { onShowNotification?.('Cardápio do dia salvo.', 'success'); await fetchCatalogBindings(false); }} />}
+          </div>
+        </div>
+      </dialog>}
+      {!catalogError && <section aria-label="Grupos de complementos" className="min-w-0 space-y-3">
       <div className="rounded-xl border border-koma-border bg-koma-panel px-3 py-2.5">
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2.5">
           <div className="min-w-0">
-            <h3 className="text-lg font-bold leading-tight" style={{ fontFamily: 'var(--koma-font-display)' }}>Grupos</h3>
+            <h3 className="text-lg font-bold leading-tight" style={{ fontFamily: 'var(--koma-font-display)' }}>Complementos</h3>
             <p className="hidden text-xs text-koma-secondary sm:block">Opções, preços e produtos vinculados</p>
           </div>
           <button type="button" disabled={loading} onClick={() => handleOpenModal()}
@@ -562,6 +577,14 @@ function StoreComplements({
               <option value="unlinked">Sem vínculo</option>
             </select>
           </div>
+          {marmitariaCadastro && (
+            <div className="col-span-2">
+              <button type="button" disabled={loading} onClick={() => setDailyOpen(true)}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground disabled:opacity-40">
+                <ListChecks size={16} aria-hidden="true" /> Disponibilidade em lote
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

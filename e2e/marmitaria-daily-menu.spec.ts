@@ -37,7 +37,7 @@ test('daily marmitaria selection reviews once, preserves draft on failure and sy
     sessionStorage.setItem('koma_active_subtab', 'complementos');
   });
   await page.goto('/?view=caixa');
-  await page.getByRole('button', { name: 'Cardápio do dia', exact: true }).click();
+  await page.getByRole('button', { name: 'Disponibilidade em lote', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'O que vamos servir?' })).toBeVisible();
   const proteins = page.getByRole('region', { name: 'Opções de Proteínas' });
   const sides = page.getByRole('region', { name: 'Opções de Guarnições' });
@@ -46,10 +46,7 @@ test('daily marmitaria selection reviews once, preserves draft on failure and sy
   await expect(proteins.getByRole('checkbox')).toHaveCount(2);
   await expect(sides.getByRole('checkbox')).toHaveCount(1);
   await expect(proteins.getByRole('checkbox', { name: /Arroz/ })).toHaveCount(0);
-  await proteins.getByRole('button', { name: 'Cadastrar / editar Proteínas' }).click();
-  const editor = page.getByRole('dialog', { name: /Editar Grupo/ });
-  await expect(editor.getByLabel('Nome do Grupo')).toHaveValue('Proteínas');
-  await editor.getByRole('button', { name: 'Cancelar' }).click();
+  await expect(proteins.getByRole('button', { name: /editar/i })).toHaveCount(0);
   expect(writes).toBe(0);
   const chicken = page.getByRole('checkbox', { name: 'Frango cozido — Proteínas', exact: true });
   const beef = page.getByRole('checkbox', { name: 'Acém cozido — Proteínas', exact: true });
@@ -66,8 +63,8 @@ test('daily marmitaria selection reviews once, preserves draft on failure and sy
   await extra.click();
   expect(writes).toBe(0);
   await expect(page.getByRole('button', { name: 'Revisar alterações', exact: true })).toBeDisabled();
-  // Playwright may scroll the page to click the protein. Measure document
-  // coordinates, not viewport coordinates, to detect actual row movement.
+  // Clicking can scroll the batch dialog. Measure from the editor origin
+  // so the assertion catches actual row movement, not viewport scrolling.
   await proteins.getByRole('button', { name: 'Pausar todas de Proteínas' }).click();
   await expect(chicken).not.toBeChecked();
   await expect(beef).not.toBeChecked();
@@ -77,9 +74,9 @@ test('daily marmitaria selection reviews once, preserves draft on failure and sy
   await page.getByRole('button', { name: 'Desfazer seleção', exact: true }).click();
   await expect(chicken).toBeChecked();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
-  const riceBeforePause = await rice.evaluate(el => el.getBoundingClientRect().top + window.scrollY);
+  const riceBeforePause = await rice.evaluate(el => el.getBoundingClientRect().top - el.closest('[aria-label="Cardápio do dia"]')!.getBoundingClientRect().top);
   await chicken.uncheck();
-  const riceAfterPause = await rice.evaluate(el => el.getBoundingClientRect().top + window.scrollY);
+  const riceAfterPause = await rice.evaluate(el => el.getBoundingClientRect().top - el.closest('[aria-label="Cardápio do dia"]')!.getBoundingClientRect().top);
   expect(Math.abs(riceAfterPause - riceBeforePause)).toBeLessThan(2);
   await beef.check();
   await expect(rice).toBeChecked();
@@ -99,7 +96,9 @@ test('daily marmitaria selection reviews once, preserves draft on failure and sy
   await availabilityFilter.selectOption('todos');
   await expect(extra).toContainText('Pausado');
   await expect(extra).toContainText('R$ 5,00');
-  await expect(page.getByRole('button', { name: 'Grupos', exact: true })).toBeDisabled();
+  await expect(page.getByRole('dialog', { name: 'Disponibilidade em lote' }).getByRole('button', { name: 'Fechar', exact: true })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Disponibilidade em lote' })).toBeVisible();
   await page.getByRole('button', { name: 'Revisar alterações', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Revisão do cardápio diário' })).toBeVisible();
   expect(writes).toBe(0);
@@ -119,7 +118,7 @@ test('daily marmitaria selection reviews once, preserves draft on failure and sy
   await page.getByLabel('Filtrar opções do dia').selectOption('todos');
   (groups[3].opcoes as any[]).push({ id: 'manual-extra', nome: 'Farofa extra', preco_adicional: 3, ativo: false });
   await page.reload();
-  await page.getByRole('button', { name: 'Cardápio do dia', exact: true }).click();
+  await page.getByRole('button', { name: 'Disponibilidade em lote', exact: true }).click();
   const manualExtra = extras.getByRole('checkbox', { name: 'Farofa extra — Adicionais pagos', exact: true });
   await expect(manualExtra).toBeEnabled();
   await expect(extras.getByRole('checkbox')).toHaveCount(1);

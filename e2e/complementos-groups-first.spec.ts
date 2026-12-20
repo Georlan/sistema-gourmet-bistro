@@ -33,6 +33,8 @@ for (const profile of ['marmitaria', 'acai'] as const) {
     await page.goto('/?view=caixa');
     const list = page.getByRole('region', { name: 'Grupos de complementos' });
     await expect(list.getByRole('heading', { name: 'Molhos' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Grupos', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Cadastros', exact: true })).toHaveCount(0);
     if (process.env.KOMA_GROUP_SCREENSHOTS) {
       await page.screenshot({ path: `${process.env.KOMA_GROUP_SCREENSHOTS}/inicio-${profile}-${info.project.name}.png` });
     }
@@ -60,8 +62,12 @@ for (const profile of ['marmitaria', 'acai'] as const) {
     }
     await page.keyboard.press('Escape');
     if (profile === 'marmitaria') {
-      await page.getByRole('button', { name: 'Cardápio do dia', exact: true }).click();
-      await expect(page.getByRole('heading', { name: 'O que vamos servir?' })).toBeVisible();
+      await page.getByRole('button', { name: 'Disponibilidade em lote', exact: true }).click();
+      const batch = page.getByRole('dialog', { name: 'Disponibilidade em lote' });
+      await expect(batch.getByRole('heading', { name: 'O que vamos servir?' })).toBeVisible();
+      await expect(batch.getByRole('button', { name: 'Novo Grupo', exact: true })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(list.getByRole('button', { name: 'Disponibilidade em lote' })).toBeFocused();
     }
   });
 }

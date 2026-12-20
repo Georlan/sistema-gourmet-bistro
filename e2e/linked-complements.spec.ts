@@ -38,7 +38,6 @@ test('link extras to proteins, preserve prices and refresh both groups after a s
     document.body.replaceChildren(host);
     ReactDOM.createRoot(host).render(React.createElement(ComplementosTab, { apiBaseUrl: '/addon-test', authHeaders: {}, produtos: [], marmitariaCadastro: true }));
   });
-  await page.getByRole('button', { name: 'Grupos', exact: true }).click();
   await expect(page.getByText('Adicionais pagos', { exact: true })).toBeVisible();
   await page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Adicionais pagos', exact: true }) }).getByTitle('Editar', { exact: true }).click();
   await page.getByText('Configuração dos adicionais pagos', { exact: true }).click();

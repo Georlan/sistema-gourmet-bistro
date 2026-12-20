@@ -273,7 +273,7 @@ test('fichas técnicas, margem teórica vs CMV do período, cardápio diário e 
     sessionStorage.setItem('koma_active_subtab', 'complementos');
   });
   await page.reload();
-  await page.getByRole('button', { name: 'Cardápio do dia', exact: true }).click();
+  await page.getByRole('button', { name: 'Disponibilidade em lote', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'O que vamos servir?' })).toBeVisible();
   await page.getByRole('button', { name: 'Disponibilizar todas de Proteínas' }).click();
   await expect(page.getByRole('button', { name: 'Revisar alterações', exact: true })).toBeEnabled();
