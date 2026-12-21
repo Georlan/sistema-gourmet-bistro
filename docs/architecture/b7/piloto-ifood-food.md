@@ -1,6 +1,6 @@
 # Piloto pós-homologação iFood Food
 
-**Não está ativado.** O painel do iFood informou 6 sucessos e 0 falhas para o aplicativo KÔMA PDV, nos módulos Events e Order. A homologação não concede dados de uma loja real nem muda o contrato comercial `connect_ifood`.
+Consulte o [estado vigente do B7](../GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md#b7--integrações-oficiais-com-marketplaces-foco-principal-ifood) para saber se o piloto está liberado. Este documento descreve o procedimento, não autoriza ativação nem concede acesso a lojas reais.
 
 ## Antes de liberar
 

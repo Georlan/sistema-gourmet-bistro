@@ -96,6 +96,39 @@ jobs:
             echo 'oauth_worker=false' >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Keep B7 status current on iFood changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          guide=docs/architecture/GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md
+          start='<!-- B7-STATUS:START -->'
+          end='<!-- B7-STATUS:END -->'
+          changed=/tmp/koma-changed-files
+          if ! grep -Eq '^(backend/app/(adapters/orders/ifood_|services/(ifood_|marketplace_inbox_consumer\.py$|marketplace_outbound_sync\.py$)|routes/ifood_)|backend/scripts/run_ifood_pilot\.py$|src/components/caixa/(settings/CashierIfoodChannelSettings\.tsx$|orders/IfoodCancellationDialog\.tsx$))' "$changed"; then
+            exit 0
+          fi
+          get_block() {
+            awk -v start="$start" -v end="$end" '
+              $0 == start { active=1; next }
+              $0 == end { active=0; exit }
+              active { print }
+            '
+          }
+          if [ "$(grep -Fxc "$start" "$guide" || true)" != 1 ] ||
+             [ "$(grep -Fxc "$end" "$guide" || true)" != 1 ]; then
+            echo "::error::O Guia Vivo deve ter exatamente um quadro vigente do B7."
+            exit 1
+          fi
+          current=$(get_block < "$guide")
+          previous=$(git show "$BASE_SHA:$guide" | get_block)
+          if [ -z "$current" ] || [ "$current" = "$previous" ]; then
+            echo "::error::Mudança iFood/B7: atualize o quadro vigente do B7 no Guia Vivo neste PR, com evidência e próxima pendência."
+            exit 1
+          fi
+
       - name: Setup Node
         if: steps.backend_paths.outputs.frontend == 'true' || steps.backend_paths.outputs.oauth_worker == 'true'
         uses: actions/setup-node@v6
