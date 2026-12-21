@@ -407,7 +407,8 @@ jobs:
           python -m pytest -q -ra -x \
             backend/tests/test_b14_operational_smoke_postgres.py::test_outbox_multi_tenant_worker_rls_postgres_smoke \
             backend/tests/test_worker_due_discovery_postgres.py \
-            backend/tests/test_ifood_inbox.py
+            backend/tests/test_ifood_inbox.py \
+            backend/tests/test_ifood_order_recovery.py
           KOMA_PYTEST_USE_EXTERNAL_DATABASE=false \
             KOMA_IFOOD_PG_RUNTIME_TEST_URL=postgresql://worker_test:pg-ci-test-only-password@127.0.0.1:5432/koma_marketplace_inbox_test \
             KOMA_IFOOD_PG_TEST_URL=postgresql://postgres:pg-ci-test-only-password@127.0.0.1:5432/koma_marketplace_inbox_test \

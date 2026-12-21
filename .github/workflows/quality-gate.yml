@@ -107,7 +107,7 @@ jobs:
           start='<!-- B7-STATUS:START -->'
           end='<!-- B7-STATUS:END -->'
           changed=/tmp/koma-changed-files
-          if ! grep -Eq '^(backend/app/(adapters/orders/ifood_|services/(ifood_|marketplace_inbox_consumer\.py$|marketplace_outbound_sync\.py$)|routes/ifood_)|backend/scripts/run_ifood_pilot\.py$|src/components/caixa/(settings/CashierIfoodChannelSettings\.tsx$|orders/IfoodCancellationDialog\.tsx$))' "$changed"; then
+          if ! grep -Eq '^(backend/app/(adapters/orders/ifood_|services/(ifood_|marketplace_inbox_consumer\.py$|marketplace_outbound_sync\.py$)|routes/ifood_)|backend/scripts/(run_ifood_pilot|purge_ifood_recovery|check_ifood_pilot|verify_ifood_grant)\.py$|src/components/caixa/(settings/CashierIfoodChannelSettings\.tsx$|orders/IfoodCancellationDialog\.tsx$))' "$changed"; then
             exit 0
           fi
           get_block() {

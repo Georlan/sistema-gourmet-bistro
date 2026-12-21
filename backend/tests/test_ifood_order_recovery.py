@@ -125,3 +125,65 @@ def test_only_explicit_retryable_refusal_allows_new_detail_attempt(recovery, sta
     assert fetch()["isTest"] is True
     assert fetch()["isTest"] is True
     assert api.calls == 2
+
+
+def test_offline_expiry_command_keeps_marker_and_limits_scope(recovery, monkeypatch, capsys):
+    from scripts import purge_ifood_recovery
+
+    cfg, oid, api, fetch = recovery
+    fetch()
+    merchant = str(cfg.merchant_id)
+    rid = cfg.restaurant_id
+    target = (rid, merchant, str(oid))
+    fresh = (rid, merchant, str(uuid4()))
+    other_merchant = (rid, str(uuid4()), str(uuid4()))
+    other_tenant = (rid + 1, merchant, str(uuid4()))
+    now = datetime.now(timezone.utc)
+    with SessionLocal(restaurante_id=rid) as db:
+        for key, expires_at in ((fresh, now + timedelta(minutes=20)),
+                                (other_merchant, now - timedelta(minutes=1))):
+            db.add(IfoodOrderRecovery(restaurante_id=key[0], merchant_id=key[1], order_id=key[2],
+                                      expires_at=expires_at, ciphertext="seed"))
+        db.commit()
+    with SessionLocal(restaurante_id=rid + 1) as db:
+        db.add(Restaurante(id=rid + 1, nome="Outro tenant de teste", account_type="test"))
+        db.flush()
+        db.add(IfoodOrderRecovery(restaurante_id=other_tenant[0], merchant_id=other_tenant[1],
+                                  order_id=other_tenant[2], expires_at=now - timedelta(minutes=1),
+                                  ciphertext="seed"))
+        db.commit()
+
+    class Future(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(minutes=9)
+
+    monkeypatch.setattr("app.services.ifood_order_recovery.datetime", Future)
+    monkeypatch.delenv("KOMA_IFOOD_PILOT_ENABLED", raising=False)
+    args = ["--restaurant-id", str(rid), "--merchant-id", merchant]
+    assert purge_ifood_recovery.main(args) == 0
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1]) == {"expired_projections": 1}
+    assert purge_ifood_recovery.main(args) == 0
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1]) == {"expired_projections": 0}
+    with SessionLocal(restaurante_id=rid) as db:
+        assert db.get(IfoodOrderRecovery, target).ciphertext is None
+        for key in (fresh, other_merchant):
+            assert db.get(IfoodOrderRecovery, key).ciphertext == "seed"
+    with SessionLocal(restaurante_id=rid + 1) as db:
+        assert db.get(IfoodOrderRecovery, other_tenant).ciphertext == "seed"
+    with pytest.raises(ValueError, match="ifood_detail_expired_reconcile"):
+        fetch()
+    assert api.calls == 1
+
+
+@pytest.mark.parametrize("rid", [1, 6])
+def test_offline_expiry_command_refuses_protected_tenants(rid, monkeypatch, capsys):
+    from scripts import purge_ifood_recovery
+
+    def forbidden_session(**_):
+        pytest.fail("a protected restaurant must not open a database session")
+
+    monkeypatch.setattr(purge_ifood_recovery, "SessionLocal", forbidden_session)
+    assert purge_ifood_recovery.main(["--restaurant-id", str(rid),
+                                      "--merchant-id", str(uuid4())]) == 1
+    assert json.loads(capsys.readouterr().out) == {"error": "pilot_tenant_not_eligible"}
