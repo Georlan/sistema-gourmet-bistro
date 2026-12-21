@@ -113,7 +113,7 @@ jobs:
           get_block() {
             awk -v start="$start" -v end="$end" '
               $0 == start { active=1; next }
-              $0 == end { active=0; exit }
+              $0 == end { active=0; next }
               active { print }
             '
           }
