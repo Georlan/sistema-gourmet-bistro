@@ -1,10 +1,12 @@
-# iFood Food — da homologação ao piloto
+# iFood Food — evidências da homologação e checklist operacional
+
+O [B7 no Guia Vivo](../GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md#b7--integrações-oficiais-com-marketplaces-foco-principal-ifood) é a única leitura de estado vigente. Esta página guarda as provas e o roteiro operacional; checkboxes só mudam com evidência anexada.
 
 ## Provado no sandbox oficial
 - [x] O Portal iFood aprovou `Events` e `Order` do `KÔMA PDV` (`cf78fb43-f763-4af8-8076-6766953784f0`). Isso não concede `Catalog`, `Financeiro`, `Logística` nem acesso a lojas reais.
 - [x] Sessão autenticada no Portal confirmou Perfil Profissional (`KOMA INOVA SIMPLES I.S.`, CNPJ `70.475.779/0001-87`), aba `Permissões` desbloqueada no `KÔMA PDV`, app de teste `georlan-gomes-e-silv - Teste (C)` (`8bc6826f-3cef-4738-a04c-7dfa57214f07`) e loja FOOD de teste `4374668` (UUID `27ce3e14-4ad9-410c-a258-23a939a17f37`).
 - [x] Controle histórico no sandbox oficial ([PR #1749](https://github.com/Georlan/sistema-gourmet-bistro/pull/1749)): validou ACK após persistência, comanda preservada após reinício, aceite e despacho até `DISPATCHED` (antecede `#1794`; não substitui prova da versão atual).
-- [x] **Prova ao vivo na versão atual (`PR #1799`, app `Teste (C)`, loja `4374668`, bancada PostgreSQL 17 com `koma_app` sem `BYPASSRLS`):**
+- [x] **Prova ao vivo na versão de `PR #1799` (app `Teste (C)`, loja `4374668`, bancada PostgreSQL 17 com `koma_app` sem `BYPASSRLS`):**
   - Pedido anterior `a0264e29-d24f-41b9-ad4e-b86cf8e2e498` (`#2652`) respondeu `HTTP 200` em `GET /order/v1.0/orders/...`, com `events:polling` vazio (`count=0`).
   - Pedido `#3012` (`5d296571-2cfd-480c-bc36-87948290518a`, evento `PLC` `dae84873-739e-4a49-b284-d584138928f7`) recebido em `events:polling` (`HTTP 200`), persistido em `ifood_inbox_events`, confirmado por `ACK` (`HTTP 202`) e retido em `needs_review` sem criar comanda enquanto havia itens/complementos/customizações sem vínculo.
   - Após aplicar os vínculos em `/api/integracoes/canais/ifood/catalogo/vinculos/aplicar`, o pedido entrou no Caixa como uma única comanda (`c-ecc959d1`, `online_payment_status=approved`, `delivery_forma_pagamento=credit`, `prepaid_platform_fee=1.0`, `0` pagamentos locais) e o replay não duplicou.

@@ -1,5 +1,7 @@
 # B7 · Integração oficial iFood
 
+> Registro histórico da fundação técnica em dezembro de 2026. As lacunas abaixo descrevem a implementação da época, não a situação atual. Consulte o [estado vigente do B7](../GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md#b7--integrações-oficiais-com-marketplaces-foco-principal-ifood) e as [evidências posteriores](tasklist-operacao-ifood.md).
+
 Base `ed7f512472497c2b2ca9a161487fceca9013437c`. O primeiro recorte é o cliente centralizado e os contratos verificáveis em bancada. O [contrato comercial](../../../product-contract.json) mantém `connect_ifood` indisponível e não comprável. A [matriz de contratos](contratos-ifood.md) registra fontes, permissões, homologação e condicionantes B14. A [pesquisa aplicada](pesquisa-aplicada.md) registra as escolhas de operação e recuperação.
 
 ## Autoridade
