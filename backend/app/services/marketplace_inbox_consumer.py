@@ -17,7 +17,7 @@ from typing import Any, Callable, Optional
 
 import httpx
 from sqlalchemy import and_, case, func, or_, select, text, update
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger("koma.marketplace.inbox")
@@ -47,6 +47,7 @@ class MarketplaceTransientError(RuntimeError):
 
 
 DetailsFetcher = Callable[[str, str, str], Optional[MarketplaceOrderIntake]]
+BindingGuard = Callable[[Session], MarketplaceMerchantBindingModel]
 
 _STATUS_EVENT_MAP: dict[str, OrderStatus] = {
     "CONFIRMED": OrderStatus.ACCEPTED,
@@ -59,6 +60,8 @@ _STATUS_EVENT_MAP: dict[str, OrderStatus] = {
 }
 
 _PLACED_CODES = frozenset({"PLACED", "PLC"})
+_ORDER_NOT_FOUND = "ifood_order_404"
+_DETAIL_RETRY_WINDOW = timedelta(minutes=10)
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,8 @@ class ClaimedInboxEvent:
     attempts: int
     locked_by: Optional[str]
     locked_at: Optional[datetime]
+    received_at: datetime | None = None
+    last_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -125,7 +130,20 @@ def _require_tenant_scope(db: Session, restaurant_id: int) -> int:
     return int(tenant_id)
 
 
+def _missing_order(exc: Exception) -> bool:
+    return isinstance(exc, IfoodAPIError) and exc.operation == "order" and exc.status == 404
+
+
+def _detail_window_elapsed(event: ClaimedInboxEvent, now: datetime) -> bool:
+    return event.received_at is None or now >= _utc_now(event.received_at) + _DETAIL_RETRY_WINDOW
+
+
 def _format_error(exc: Exception) -> str:
+    if _missing_order(exc):
+        return _ORDER_NOT_FOUND
+    # Database errors may carry the entire SQL payload, including customer data.
+    if isinstance(exc, SQLAlchemyError):
+        return f"{type(exc).__name__}: database_error"
     msg = str(exc).strip() or type(exc).__name__
     return f"{type(exc).__name__}: {msg}"[:1000]
 
@@ -294,20 +312,6 @@ def _is_transient_error(exc: Exception) -> bool:
 
 
 def _to_claimed(row: Any) -> ClaimedInboxEvent:
-    if isinstance(row, IfoodInboxEvent):
-        return ClaimedInboxEvent(
-            restaurante_id=int(row.restaurante_id),
-            merchant_id=str(row.merchant_id),
-            event_id=str(row.event_id),
-            order_id=str(row.order_id),
-            code=str(row.code),
-            full_code=str(row.full_code),
-            occurred_at=row.occurred_at,
-            processing_status=str(row.processing_status),
-            attempts=int(row.attempts),
-            locked_by=row.locked_by,
-            locked_at=row.locked_at,
-        )
     return ClaimedInboxEvent(
         restaurante_id=int(row.restaurante_id),
         merchant_id=str(row.merchant_id),
@@ -320,6 +324,8 @@ def _to_claimed(row: Any) -> ClaimedInboxEvent:
         attempts=int(row.attempts),
         locked_by=row.locked_by,
         locked_at=row.locked_at,
+        received_at=row.received_at,
+        last_error=row.last_error,
     )
 
 
@@ -358,6 +364,7 @@ def claim_due_events(
     *,
     restaurant_id: int,
     worker_id: str,
+    merchant_id: str | None = None,
     batch_size: int = 10,
     lease_seconds: int = 60,
     now: Optional[datetime] = None,
@@ -387,6 +394,7 @@ def claim_due_events(
                     SELECT restaurante_id, merchant_id, event_id
                     FROM ifood_inbox_events
                     WHERE restaurante_id = :rid
+                      AND (CAST(:merchant AS text) IS NULL OR merchant_id = :merchant)
                       AND (
                           (processing_status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= :now))
                           OR (processing_status = 'processing' AND locked_at IS NOT NULL AND locked_at <= :lease_cutoff)
@@ -405,12 +413,13 @@ def claim_due_events(
                   AND e.merchant_id = due.merchant_id
                   AND e.event_id = due.event_id
                 RETURNING e.restaurante_id, e.merchant_id, e.event_id, e.order_id,
-                          e.code, e.full_code, e.occurred_at, e.processing_status,
-                          e.attempts, e.locked_by, e.locked_at
+                          e.code, e.full_code, e.occurred_at, e.received_at, e.processing_status,
+                          e.attempts, e.locked_by, e.locked_at, e.last_error
                 """
             ),
             {
                 "rid": int(restaurant_id),
+                "merchant": merchant_id,
                 "now": now_utc,
                 "lease_cutoff": lease_cutoff,
                 "batch_size": int(batch_size),
@@ -419,6 +428,8 @@ def claim_due_events(
         ).all()
         if rows:
             db.commit()
+            # UPDATE ... RETURNING does not preserve the order of the SKIP LOCKED selection.
+            rows.sort(key=lambda row: (row.occurred_at, row.received_at, row.event_id))
             claimed = [_to_claimed(row) for row in rows]
         else:
             db.rollback()
@@ -429,6 +440,7 @@ def claim_due_events(
         select(IfoodInboxEvent)
         .where(
             IfoodInboxEvent.restaurante_id == int(restaurant_id),
+            IfoodInboxEvent.merchant_id == merchant_id if merchant_id is not None else True,
             _due_filter(now_utc, lease_cutoff),
         )
         .order_by(
@@ -475,6 +487,8 @@ def claim_due_events(
                     attempts=orig_attempts + 1,
                     locked_by=clean_worker,
                     locked_at=now_utc,
+                    received_at=cand.received_at,
+                    last_error=cand.last_error,
                 )
             )
     if claimed:
@@ -490,8 +504,9 @@ def _resolve_active_binding(
     restaurant_id: int,
     provider: str,
     merchant_id: str,
+    binding_guard: BindingGuard | None = None,
 ) -> Optional[IngressMerchantBinding]:
-    row = (
+    row = binding_guard(db) if binding_guard else (
         db.query(MarketplaceMerchantBindingModel)
         .filter(
             MarketplaceMerchantBindingModel.restaurante_id == int(restaurant_id),
@@ -501,7 +516,8 @@ def _resolve_active_binding(
         )
         .first()
     )
-    if row is None:
+    if (row is None or not row.active or row.restaurante_id != restaurant_id
+            or row.provider != provider or row.merchant_id != merchant_id):
         return None
     return IngressMerchantBinding(
         provider=row.provider,
@@ -529,6 +545,9 @@ def _finalize_inbox_event(
             IfoodInboxEvent.event_id == event.event_id,
             IfoodInboxEvent.processing_status == "processing",
             IfoodInboxEvent.locked_by == event.locked_by,
+            # A restarted worker may reuse a name. Only this claim may settle.
+            IfoodInboxEvent.attempts == event.attempts,
+            IfoodInboxEvent.locked_at == event.locked_at,
         )
         .values(
             processing_status=processing_status,
@@ -558,8 +577,9 @@ def _handle_failure(
     err_msg = _format_error(exc)
     norm_err = _normalize_error_code(exc)
     lag_ms = _ms_between(event.occurred_at, now_utc)
-    if _is_transient_error(exc):
-        if event.attempts >= max_attempts:
+    missing = _missing_order(exc)
+    if _is_transient_error(exc) or (missing and not _detail_window_elapsed(event, now_utc)):
+        if event.attempts >= (min(max_attempts, 5) if missing else max_attempts):
             updated = _finalize_inbox_event(
                 db,
                 event,
@@ -604,6 +624,9 @@ def _handle_failure(
             max(1, int(max_backoff_seconds)),
             max(1, int(base_backoff_seconds)) * (2 ** max(0, event.attempts - 1)),
         )
+        if isinstance(exc, IfoodAPIError) and exc.retry_after is not None:
+            # Parsed by the HTTP adapter as bounded delta-seconds.
+            backoff = max(backoff, int(exc.retry_after))
         next_attempt = now_utc + timedelta(seconds=backoff)
         updated = _finalize_inbox_event(
             db,
@@ -724,6 +747,8 @@ def process_claimed_event(
     *,
     details_fetcher: DetailsFetcher,
     provider: str = "ifood",
+    binding_guard: BindingGuard | None = None,
+    stop_on_error: tuple[type[Exception], ...] = (),
     max_attempts: int = 5,
     base_backoff_seconds: int = 10,
     max_backoff_seconds: int = 300,
@@ -745,29 +770,35 @@ def process_claimed_event(
         if db.in_transaction():
             db.rollback()
         try:
+            if event.last_error == _ORDER_NOT_FOUND and _detail_window_elapsed(event, now_utc):
+                raise OrderValidationError("ifood_order_404_window_expired")
             intake = details_fetcher(provider_clean, event.merchant_id, event.order_id)
         except Exception as exc:
-            return _handle_failure(
+            outcome = _handle_failure(
                 db,
                 event,
                 exc,
                 max_attempts=max_attempts,
                 base_backoff_seconds=base_backoff_seconds,
                 max_backoff_seconds=max_backoff_seconds,
-                now_utc=now_utc,
+                now_utc=_utc_now(now),
             )
-        if intake is None:
-            return _handle_failure(
-                db,
-                event,
-                OrderValidationError(
-                    f"Detalhes do pedido {event.order_id} não retornados pelo provedor {provider_clean}."
-                ),
-                max_attempts=max_attempts,
-                base_backoff_seconds=base_backoff_seconds,
-                max_backoff_seconds=max_backoff_seconds,
-                now_utc=now_utc,
-            )
+            # A supervised poller must stop on an upstream error even when the
+            # detail fetch failed after ACK. Remaining claims expire normally.
+            if isinstance(exc, stop_on_error) and not _missing_order(exc):
+                raise
+            return outcome
+
+    def complete() -> bool:
+        updated = _finalize_inbox_event(
+            db, event, processing_status="completed", completed_at=_utc_now(now),
+        )
+        if updated and is_placed and provider_clean == "ifood" and binding_guard is not None:
+            from .ifood_order_recovery import clear_recovery
+
+            clear_recovery(db, restaurant_id=event.restaurante_id, merchant_id=event.merchant_id,
+                           order_id=event.order_id)
+        return updated
 
     # 2. Transação única atômica: binding + ingestão/status + conclusão da inbox
     try:
@@ -776,6 +807,7 @@ def process_claimed_event(
             restaurant_id=event.restaurante_id,
             provider=provider_clean,
             merchant_id=event.merchant_id,
+            binding_guard=binding_guard,
         )
         if binding is None:
             raise UnauthorizedMarketplaceMerchantError(
@@ -798,6 +830,15 @@ def process_claimed_event(
             )
             created = result.created
             deduplicated = result.deduplicated
+        elif is_placed:
+            # A replay can carry a new event ID. Do not fetch an already imported
+            # order again or trust a missing detail without an exact reference.
+            ref = resolve_external_reference(
+                db, event.restaurante_id, provider_clean, event.order_id, merchant_id=event.merchant_id,
+            ) if binding_guard is not None else None
+            if ref is None or ref.merchant_id != event.merchant_id:
+                raise OrderValidationError("Detalhes do pedido não retornados pelo provedor.")
+            deduplicated = True
         elif target_status is not None and (provider_clean != "ifood" or _confirm_ifood_event(db, event)):
             status_res = MarketplaceIngressService.apply_external_status(
                 db,
@@ -813,15 +854,7 @@ def process_claimed_event(
                 raise MarketplaceTransientError("O pedido do evento de status ainda não foi importado.")
             applied_status = str(status_res.get("current_status") or status_res.get("reason") or "")
 
-        updated = _finalize_inbox_event(
-            db,
-            event,
-            processing_status="completed",
-            next_attempt_at=None,
-            last_error=None,
-            completed_at=now_utc,
-        )
-        if not updated:
+        if not complete():
             db.rollback()
             return InboxEventProcessResult(
                 restaurante_id=event.restaurante_id,
@@ -862,16 +895,10 @@ def process_claimed_event(
             external_order_id=event.order_id,
             merchant_id=event.merchant_id,
         ) if is_placed else None
-        if existing_ref is not None:
-            updated = _finalize_inbox_event(
-                db,
-                event,
-                processing_status="completed",
-                next_attempt_at=None,
-                last_error=None,
-                completed_at=now_utc,
-            )
-            if updated:
+        if existing_ref is not None and existing_ref.merchant_id == event.merchant_id:
+            if binding_guard is not None:
+                binding_guard(db)
+            if complete():
                 db.commit()
                 return InboxEventProcessResult(
                     restaurante_id=event.restaurante_id,
@@ -900,6 +927,9 @@ def process_claimed_event(
             now_utc=now_utc,
         )
     except Exception as exc:
+        if isinstance(exc, stop_on_error):
+            db.rollback()
+            raise
         return _handle_failure(
             db,
             event,
@@ -918,6 +948,9 @@ def consume_tenant_inbox(
     worker_id: str,
     details_fetcher: DetailsFetcher,
     provider: str = "ifood",
+    merchant_id: str | None = None,
+    binding_guard: BindingGuard | None = None,
+    stop_on_error: tuple[type[Exception], ...] = (),
     batch_size: int = 10,
     lease_seconds: int = 60,
     max_attempts: int = 5,
@@ -930,6 +963,7 @@ def consume_tenant_inbox(
         db,
         restaurant_id=restaurant_id,
         worker_id=worker_id,
+        merchant_id=merchant_id,
         batch_size=batch_size,
         lease_seconds=lease_seconds,
         now=now,
@@ -942,6 +976,8 @@ def consume_tenant_inbox(
             event,
             details_fetcher=details_fetcher,
             provider=provider,
+            binding_guard=binding_guard,
+            stop_on_error=stop_on_error,
             max_attempts=max_attempts,
             base_backoff_seconds=base_backoff_seconds,
             max_backoff_seconds=max_backoff_seconds,

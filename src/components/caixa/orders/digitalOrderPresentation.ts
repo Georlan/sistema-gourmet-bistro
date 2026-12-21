@@ -110,13 +110,22 @@ export function getDigitalOrderPaymentMethodLabel(raw: string | null | undefined
   return value.replaceAll('_', ' ').replace(/^./, (letter) => letter.toLocaleUpperCase('pt-BR'));
 }
 
+export function getIfoodPrepaidLabel(
+  order: Pick<DeliveryOrderView, 'partner' | 'onlinePaymentStatus' | 'paymentMethod'>,
+): string | null {
+  if (order.partner !== 'ifood' || order.onlinePaymentStatus !== 'approved') return null;
+  return getDigitalOrderPaymentMethodLabel(order.paymentMethod) === 'Pix' ? 'Pago no iFood · Pix' : 'Pago no iFood';
+}
+
 export function getDigitalOrderPaymentSummary(
-  order: Pick<DeliveryOrderView, 'pago' | 'amountDue' | 'paymentMethod' | 'changeFor' | 'onlinePaymentStatus' | 'confirmedPaymentMethod'>,
+  order: Pick<DeliveryOrderView, 'partner' | 'pago' | 'amountDue' | 'paymentMethod' | 'changeFor' | 'onlinePaymentStatus' | 'confirmedPaymentMethod'>,
 ): string {
   const method = getDigitalOrderPaymentMethodLabel(order.paymentMethod);
   if (!order.pago && (order.amountDue == null || !Number.isFinite(order.amountDue))) return 'Conferir saldo';
   const due = Math.max(0, Number(order.amountDue) || 0);
   if (order.pago || due <= 0.009) {
+    const prepaid = order.pago && getIfoodPrepaidLabel(order);
+    if (prepaid) return prepaid;
     if (order.pago && order.confirmedPaymentMethod === 'pix') return 'Pago no Pix';
     if (method === 'Pix') {
       if (!order.pago) return 'Conferir saldo';

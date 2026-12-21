@@ -42,13 +42,14 @@ test('validateDeliveryConfig detects duplicate neighborhoods case-insensitively 
   assert.match(duplicate.freeShippingWarning || '', /abaixo do pedido mínimo/i);
 });
 
-test('CashierIfoodChannelSettings separates bancada/piloto from released production without exposing secrets', () => {
+test('CashierIfoodChannelSettings distinguishes authorization from activation without exposing secrets', () => {
   const ifoodSource = readFileSync('src/components/caixa/settings/CashierIfoodChannelSettings.tsx', 'utf8');
   const integrationsSource = readFileSync('src/components/caixa/settings/CashierIntegrationsSettings.tsx', 'utf8');
 
-  assert.match(ifoodSource, /isProductionEffectivelyReleased/);
+  assert.match(ifoodSource, /hasLocalCatalogQueue/);
   assert.match(ifoodSource, /iFood homologado em bancada \/ piloto — não é produção comercial/);
-  assert.match(ifoodSource, /Produção efetivamente liberada/);
+  assert.match(ifoodSource, /Ativação do piloto não confirmada por esta tela/);
+  assert.doesNotMatch(ifoodSource, /Produção efetivamente liberada|Canal pronto em produção/);
   assert.match(ifoodSource, /Produção NÃO liberada/);
   assert.match(ifoodSource, /Próxima ação útil/);
   assert.match(ifoodSource, /Vínculos confirmados/);
@@ -56,6 +57,7 @@ test('CashierIfoodChannelSettings separates bancada/piloto from released product
   assert.doesNotMatch(ifoodSource, /client_secret|clientSecret|accessToken|bg-koma-surface|backdrop-blur/);
 
   assert.match(integrationsSource, /Marketplaces e canais externos/);
-  assert.match(integrationsSource, /Conector ativo: iFood/);
+  assert.match(integrationsSource, /Integração iFood/);
+  assert.doesNotMatch(integrationsSource, /Conector ativo: iFood/);
   assert.doesNotMatch(integrationsSource, /Em breve|backdrop-blur|bg-white|bg-slate-/);
 });

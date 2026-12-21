@@ -9,8 +9,10 @@ import path from 'node:path';
 const BACKEND_DIR = path.resolve(process.cwd(), 'backend');
 const PYTHON_BIN = process.env.KOMA_PYTHON_BIN || 'python3';
 
+const TEST_TENANT = 71003;
 const TEST_ENV: NodeJS.ProcessEnv = {
   ...process.env,
+  KOMA_E2E_MARKETPLACE_TENANT: String(TEST_TENANT),
   PYTHONPATH: [BACKEND_DIR, path.resolve(process.cwd(), 'e2e/fixtures')].join(path.delimiter),
   ENVIRONMENT: 'test',
   SECRET_KEY: randomBytes(32).toString('hex'),
@@ -131,17 +133,12 @@ from app.application.orders.marketplace_ingress import (
 )
 
 with SessionLocal() as db:
-    rest = db.get(Restaurante, 1)
-    if rest is None:
-        rest = Restaurante(id=1, nome="Restaurante E2E B7", plano="premium")
-        db.add(rest)
-        db.flush()
-    else:
-        rest.plano = "premium"
-        db.flush()
+    rest = Restaurante(id=${TEST_TENANT}, nome="Restaurante E2E B7", plano="premium")
+    db.add(rest)
+    db.flush()
 
     user = Usuario(
-        restaurante_id=1,
+        restaurante_id=${TEST_TENANT},
         nome="Operador Caixa E2E",
         email="caixa-e2e@koma.local",
         senha_hash="x",
@@ -153,15 +150,15 @@ with SessionLocal() as db:
     db.flush()
 
     db.add(CaixaTurno(
-        restaurante_id=1,
+        restaurante_id=${TEST_TENANT},
         aberto_por_id=user.id,
         status="aberto",
         saldo_inicial=100.0,
     ))
-    cfg = db.query(ConfiguracaoRestaurante).filter_by(restaurante_id=1).first()
+    cfg = db.query(ConfiguracaoRestaurante).filter_by(restaurante_id=${TEST_TENANT}).first()
     if cfg is None:
         cfg = ConfiguracaoRestaurante(
-            restaurante_id=1,
+            restaurante_id=${TEST_TENANT},
             delivery_ativo=True,
             tipos_pedido_ativos=["delivery", "retirada", "mesa"],
         )
@@ -170,13 +167,13 @@ with SessionLocal() as db:
         cfg.delivery_ativo = True
         cfg.tipos_pedido_ativos = ["delivery", "retirada", "mesa"]
 
-    cat = Categoria(id="cat-e2e-1", restaurante_id=1, nome="Lanches")
+    cat = Categoria(id="cat-e2e-1", restaurante_id=${TEST_TENANT}, nome="Lanches")
     db.add(cat)
     db.flush()
 
     prod = Produto(
         id="prod-e2e-burger",
-        restaurante_id=1,
+        restaurante_id=${TEST_TENANT},
         categoria_id=cat.id,
         nome="Burger Artesanal E2E",
         preco=30.00,
@@ -187,7 +184,7 @@ with SessionLocal() as db:
 
     insumo = Insumo(
         id="ins-e2e-pao",
-        restaurante_id=1,
+        restaurante_id=${TEST_TENANT},
         nome="Pão Brioche E2E",
         unidade_medida="un",
         estoque_atual=10.0,
@@ -197,14 +194,14 @@ with SessionLocal() as db:
     db.flush()
 
     db.add(ProdutoInsumo(
-        restaurante_id=1,
+        restaurante_id=${TEST_TENANT},
         produto_id=prod.id,
         insumo_id=insumo.id,
         quantidade=1.0,
     ))
 
     motoboy = Motoboy(
-        restaurante_id=1,
+        restaurante_id=${TEST_TENANT},
         nome="Motoboy E2E",
         telefone="11999990000",
         ativo=True,
@@ -240,7 +237,7 @@ with SessionLocal() as db:
                 customer_total=Decimal("70.00"),
             ),
         ),
-        binding=MarketplaceMerchantBinding(provider="ifood", merchant_id="merchant_A", restaurant_id=1),
+        binding=MarketplaceMerchantBinding(provider="ifood", merchant_id="merchant_A", restaurant_id=${TEST_TENANT}),
         commit=True,
     )
 
@@ -275,7 +272,7 @@ with SessionLocal() as db:
                 change_for="50.00",
             ),
         ),
-        binding=MarketplaceMerchantBinding(provider="keeta", merchant_id="merchant_A", restaurant_id=1),
+        binding=MarketplaceMerchantBinding(provider="keeta", merchant_id="merchant_A", restaurant_id=${TEST_TENANT}),
         commit=True,
     )
 
@@ -319,11 +316,11 @@ with SessionLocal() as db:
                 platform_fee_type="SMALL_ORDER_FEE_35_PROMOTIONS",
             ),
         ),
-        binding=MarketplaceMerchantBinding(provider="ifood", merchant_id="merchant_B", restaurant_id=1),
+        binding=MarketplaceMerchantBinding(provider="ifood", merchant_id="merchant_B", restaurant_id=${TEST_TENANT}),
         commit=True,
     )
 
-    token = create_access_token(subject=user.id, restaurante_id=1, role="caixa")
+    token = create_access_token(subject=user.id, restaurante_id=${TEST_TENANT}, role="caixa")
     print(json.dumps({
         "token": token,
         "user_id": str(user.id),
@@ -350,7 +347,7 @@ with SessionLocal() as db:
     if (dbDir) fs.rmSync(dbDir, { recursive: true, force: true });
   });
 
-  test('ingests iFood/Keeta orders, accepts, advances Kanban lifecycle, blocks replay, and measures latency', async ({ page }) => {
+  test('ingests iFood/Keeta orders, accepts, advances Kanban lifecycle, blocks replay, and measures latency', async ({ page }, testInfo) => {
     // Route all frontend API calls (http://127.0.0.1:8000/**) to our real FastAPI backend (http://127.0.0.1:18765/**)
     await page.route('http://127.0.0.1:8000/**', async route => {
       const req = route.request();
@@ -421,6 +418,10 @@ with SessionLocal() as db:
     await expect(drawer).toContainText('Bruno Entrega Keeta');
     await expect(drawer).toContainText('Carla Loja B iFood');
 
+    if (process.env.KOMA_CAPTURE_IFOOD_REVIEW === 'true') {
+      await page.screenshot({ path: testInfo.outputPath('pedidos-pendentes.png') });
+    }
+
     // Accept all 3 orders in the UI and wait for each backend transition to finish
     for (let i = 0; i < 3; i += 1) {
       const acceptRes = page.waitForResponse(
@@ -444,10 +445,10 @@ from app.models import Insumo, PrintJob, IntegrationOutbox
 with SessionLocal() as db:
     ins = db.get(Insumo, "ins-e2e-pao")
     pj_counts = {
-        cid: db.query(PrintJob).filter_by(restaurante_id=1, source_id=cid).count()
+        cid: db.query(PrintJob).filter_by(restaurante_id=${TEST_TENANT}, source_id=cid).count()
         for cid in ("${seed.pickup_check_id}", "${seed.keeta_check_id}", "${seed.ifood_b_check_id}")
     }
-    outbox_count = db.query(IntegrationOutbox).filter_by(restaurante_id=1).count()
+    outbox_count = db.query(IntegrationOutbox).filter_by(restaurante_id=${TEST_TENANT}).count()
     print(json.dumps({
         "estoque_atual": float(ins.estoque_atual),
         "pj_counts": pj_counts,
@@ -478,9 +479,9 @@ from app.database import SessionLocal
 from app.models import ExternalOrderReference
 from app.services.marketplace_outbound_sync import MarketplaceOutboundSyncService
 
-with SessionLocal(restaurante_id=1) as db:
+with SessionLocal(restaurante_id=${TEST_TENANT}) as db:
     ref = db.query(ExternalOrderReference).filter_by(
-        restaurante_id=1, provider="ifood", merchant_id="merchant_A", external_order_id="ord-ifood-pickup-1",
+        restaurante_id=${TEST_TENANT}, provider="ifood", merchant_id="merchant_A", external_order_id="ord-ifood-pickup-1",
     ).one()
     MarketplaceOutboundSyncService._record_sync_state(
         db, ref, outbound_command=sys.argv[1], outbound_status=sys.argv[2],
@@ -554,11 +555,18 @@ with SessionLocal(restaurante_id=1) as db:
     await expect(breakdown).toContainText(/Taxa de serviço iFood \(pré-paga\).*1,00/);
     await expect(breakdown).toContainText(/Taxa de entrega.*6,00/);
     await expect(breakdown).toContainText(/Total do pedido.*41,00/);
+    await expect(page.locator('.orders-detail-modal__status-line').getByText('iFood', { exact: true })).toBeVisible();
     await expect(page.getByLabel('Pagamento do pedido')).toContainText('Não cobrar');
+    await expect(page.getByLabel('Pagamento do pedido')).toContainText('Pago no iFood · Pix');
+    await expect(page.getByText(/devolva o pagamento no Caixa/)).toHaveCount(0);
+    if (process.env.KOMA_CAPTURE_IFOOD_REVIEW === 'true') {
+      await page.screenshot({ path: testInfo.outputPath('ifood-pre-pago.png') });
+    }
     await page.getByRole('button', { name: 'Fechar detalhes' }).click();
     await ifoodBCard.getByRole('button', { name: 'Marcar como pronto', exact: true }).click();
     const ifoodBClosing = deliveryLane.locator('.orders-card--closing', { hasText: 'Carla Loja B iFood' });
     await expect(ifoodBClosing).toBeVisible();
+    await expect(ifoodBClosing.getByRole('button', { name: 'Receber pagamento' })).toHaveCount(0);
     await ifoodBClosing.getByRole('button', { name: 'Entregar ao parceiro', exact: true }).click();
     await expect(ifoodBClosing).toContainText('Em rota');
     const ifoodBFinishBtn = ifoodBClosing.getByRole('button', { name: 'Marcar entregue', exact: true });
@@ -585,11 +593,11 @@ from app.application.orders.marketplace_ingress import (
     MarketplaceOrderLogistics,
     MarketplaceOrderPayment,
 )
-from app.models import Comanda, Insumo, IntegrationOutbox, PrintJob
+from app.models import Comanda, Insumo, IntegrationOutbox, Pagamento, PrintJob
 
 with SessionLocal() as db:
-    pj_before = db.query(PrintJob).filter_by(restaurante_id=1, source_id="${seed.keeta_check_id}").count()
-    outbox_before = db.query(IntegrationOutbox).filter_by(restaurante_id=1).count()
+    pj_before = db.query(PrintJob).filter_by(restaurante_id=${TEST_TENANT}, source_id="${seed.keeta_check_id}").count()
+    outbox_before = db.query(IntegrationOutbox).filter_by(restaurante_id=${TEST_TENANT}).count()
     res = MarketplaceIngressService.ingest_order(
         db,
         MarketplaceOrderIntake(
@@ -620,14 +628,14 @@ with SessionLocal() as db:
                 change_for="50.00",
             ),
         ),
-        binding=MarketplaceMerchantBinding(provider="keeta", merchant_id="merchant_A", restaurant_id=1),
+        binding=MarketplaceMerchantBinding(provider="keeta", merchant_id="merchant_A", restaurant_id=${TEST_TENANT}),
         commit=True,
     )
     ins = db.get(Insumo, "ins-e2e-pao")
-    pj_count = db.query(PrintJob).filter_by(restaurante_id=1, source_id="${seed.keeta_check_id}").count()
-    pj_producao_count = db.query(PrintJob).filter_by(restaurante_id=1, source_id="${seed.keeta_check_id}", document_type="producao").count()
-    outbox_count = db.query(IntegrationOutbox).filter_by(restaurante_id=1).count()
-    comanda_count = db.query(Comanda).filter_by(restaurante_id=1).count()
+    pj_count = db.query(PrintJob).filter_by(restaurante_id=${TEST_TENANT}, source_id="${seed.keeta_check_id}").count()
+    pj_producao_count = db.query(PrintJob).filter_by(restaurante_id=${TEST_TENANT}, source_id="${seed.keeta_check_id}", document_type="producao").count()
+    outbox_count = db.query(IntegrationOutbox).filter_by(restaurante_id=${TEST_TENANT}).count()
+    comanda_count = db.query(Comanda).filter_by(restaurante_id=${TEST_TENANT}).count()
     print(json.dumps({
         "created": res.created,
         "deduplicated": res.deduplicated,
@@ -639,6 +647,10 @@ with SessionLocal() as db:
         "outbox_before": outbox_before,
         "outbox_count": outbox_count,
         "comanda_count": comanda_count,
+        "prepaid_local_payments": db.query(Pagamento).filter(
+            Pagamento.restaurante_id == ${TEST_TENANT},
+            Pagamento.comanda_id.in_(("${seed.pickup_check_id}", "${seed.ifood_b_check_id}")),
+        ).count(),
     }))
 `));
     expect(replayResult.created).toBe(false);
@@ -649,6 +661,7 @@ with SessionLocal() as db:
     expect(replayResult.pj_producao_count).toBe(1);
     expect(replayResult.outbox_count).toBe(replayResult.outbox_before);
     expect(replayResult.comanda_count).toBe(3);
+    expect(replayResult.prepaid_local_payments).toBe(0);
 
     await page.reload();
     await expect(page.getByRole('button', { name: /Novos pedidos/ })).toBeVisible({ timeout: 15_000 });

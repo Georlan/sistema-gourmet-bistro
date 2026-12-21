@@ -93,20 +93,13 @@ interface IfoodSettingsPayload {
   internal_methods: InternalMethodOption[];
 }
 
-function hasTestCatalogQueue(
+function hasLocalCatalogQueue(
   connection: IfoodSettingsPayload['connection'] | undefined,
 ): connection is IfoodSettingsPayload['connection'] & { merchant_id: string } {
   return !!connection?.merchant_id
-    && connection.environment === 'test'
-    && connection.authorization_status === 'authorized'
-    && connection.authorized_modules?.events === true
-    && connection.authorized_modules?.order === true;
-}
-
-function isProductionEffectivelyReleased(connection: IfoodSettingsPayload['connection'] | undefined): boolean {
-  return !!connection?.merchant_id
-    && connection.environment === 'production'
+    && (connection.environment === 'test' || connection.environment === 'production')
     && connection.state === 'conectado'
+    && connection.auto_accept === false
     && connection.authorization_status === 'authorized'
     && connection.authorized_modules?.events === true
     && connection.authorized_modules?.order === true;
@@ -224,10 +217,11 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
   const [linkSearch, setLinkSearch] = useState('');
   const merchantInputRef = useRef<HTMLInputElement | null>(null);
 
+  const latestLoad = useRef(0);
   const loadSettings = useCallback(async () => {
+    const request = ++latestLoad.current;
     setLoading(true);
     setError(null);
-    setCatalogError(false);
     try {
       const resp = await fetch(`${apiBaseUrl}/api/integracoes/canais/ifood`, {
         headers: authHeaders,
@@ -237,43 +231,54 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
         throw new Error(body?.detail || 'Não foi possível carregar as configurações do iFood.');
       }
       const payload = (await resp.json()) as IfoodSettingsPayload;
+      if (request !== latestLoad.current) return;
+
+      // Publish a single merchant-scoped snapshot. Never pair a new binding
+      // with the previous merchant's items or an unconfirmed empty queue.
+      let catalog = { pending_items: [], links: [], local_products: [], local_modifiers: [] };
+      let failed = false;
+      if (hasLocalCatalogQueue(payload.connection)) {
+        try {
+          const mid = payload.connection.merchant_id;
+          const catResp = await fetch(`${apiBaseUrl}/api/integracoes/canais/ifood/catalogo/pendencias?merchant_id=${encodeURIComponent(mid)}`, {
+            headers: authHeaders,
+          });
+          if (!catResp.ok) throw new Error('Catálogo indisponível');
+          const body = await catResp.json();
+          if (!Array.isArray(body.pending_items) || !Array.isArray(body.links)
+            || !Array.isArray(body.local_products) || !Array.isArray(body.local_modifiers)
+            || body.pending_items.some((item: CatalogPendingItem) => item.merchant_id !== mid)
+            || body.links.some((link: CatalogLinkEntry) => link.merchant_id !== mid)) {
+            throw new Error('Catálogo incompatível com a loja');
+          }
+          catalog = body;
+        } catch {
+          failed = true;
+        }
+      }
+      if (request !== latestLoad.current) return;
       setData(payload);
       setMerchantId(payload.connection.merchant_id || '');
       setMerchantName(payload.connection.merchant_name || '');
       setEnvironment(payload.connection.environment || 'test');
-
-      if (!hasTestCatalogQueue(payload.connection)) {
-        setCatalogPending([]);
-        setCatalogLinks([]);
-        setCatalogProducts([]);
-        setCatalogModifiers([]);
-        setSelectedLocalByPath({});
-        return;
-      }
-      try {
-        const merchant = encodeURIComponent(payload.connection.merchant_id);
-        const catResp = await fetch(`${apiBaseUrl}/api/integracoes/canais/ifood/catalogo/pendencias?merchant_id=${merchant}`, {
-          headers: authHeaders,
-        });
-        if (!catResp.ok) throw new Error('Catálogo indisponível');
-        const catBody = await catResp.json();
-        setCatalogPending(catBody.pending_items || []);
-        setCatalogLinks(catBody.links || []);
-        setCatalogProducts(catBody.local_products || []);
-        setCatalogModifiers(catBody.local_modifiers || []);
-        setSelectedLocalByPath({});
-      } catch {
-        setCatalogError(true);
-      }
+      setCatalogError(failed);
+      setCatalogPending(catalog.pending_items);
+      setCatalogLinks(catalog.links);
+      setCatalogProducts(catalog.local_products);
+      setCatalogModifiers(catalog.local_modifiers);
+      setSelectedLocalByPath({});
     } catch (err) {
+      if (request !== latestLoad.current) return;
+      setCatalogError(true);
       setError(err instanceof Error ? err.message : 'Falha ao carregar configurações do canal.');
     } finally {
-      setLoading(false);
+      if (request === latestLoad.current) setLoading(false);
     }
   }, [apiBaseUrl, authHeaders]);
 
   useEffect(() => {
     void loadSettings();
+    return () => { latestLoad.current += 1; };
   }, [loadSettings]);
 
   const handleSaveConnection = async (event: React.FormEvent) => {
@@ -377,7 +382,8 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
     external_name: string;
   }) => {
     const chosenId = selectedLocalByPath[pendingItem.external_path_key];
-    if (!chosenId) return;
+    if (!chosenId || loading || saving || catalogError || !hasLocalCatalogQueue(data?.connection)
+      || pendingItem.merchant_id !== data.connection.merchant_id) return;
     setSaving(true);
     setError(null);
     setFeedback(null);
@@ -408,8 +414,8 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
   };
 
   const conn = data?.connection;
-  const showTestCatalogQueue = hasTestCatalogQueue(conn);
-  const productionReleased = isProductionEffectivelyReleased(conn);
+  const showCatalogQueue = hasLocalCatalogQueue(conn);
+  const productionBinding = showCatalogQueue && conn.environment === 'production';
   const badge = CONNECTION_BADGE[conn?.state || 'nao_conectado'];
   const bucketRows = data?.payment_mappings[activeBucket] || [];
   const reviewPaymentsCount = data?.payment_mappings.review.length || 0;
@@ -456,10 +462,10 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       });
     }
 
-    if (showTestCatalogQueue && !catalogError) {
+    if (showCatalogQueue && !catalogError) {
       items.push({
         id: 'catalog-state',
-        title: 'De-para de catálogo na bancada',
+        title: 'Vínculos locais de produtos',
         detail: `${catalogPending.length} pendente(s) · ${catalogLinks.length} vínculo(s) confirmado(s)`,
         time: null,
         tone: catalogPending.length > 0 ? 'warning' : 'success',
@@ -489,7 +495,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
     }
 
     return items;
-  }, [data, conn, showTestCatalogQueue, catalogError, catalogPending.length, catalogLinks.length]);
+  }, [data, conn, showCatalogQueue, catalogError, catalogPending.length, catalogLinks.length]);
 
   const stageSummary = useMemo(() => {
     if (!conn || conn.state === 'nao_conectado') {
@@ -511,11 +517,11 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
         tone: 'info' as const,
       };
     }
-    if (productionReleased) {
+    if (productionBinding) {
       return {
-        badge: 'Produção efetivamente liberada',
-        title: 'Loja autorizada em produção (Events + Order)',
-        description: 'Vínculo ativo em produção com autorização confirmada no Portal do Parceiro e credenciais gerenciadas no servidor.',
+        badge: 'Loja autorizada no iFood',
+        title: 'Ativação do piloto não confirmada por esta tela',
+        description: 'O vínculo tem acesso a eventos e pedidos. Confira os produtos e valide o recebimento com o responsável pelo piloto.',
         tone: 'success' as const,
       };
     }
@@ -526,7 +532,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
         'A operação comercial só inicia após aprovação explícita da loja no Portal do Parceiro, módulos Events + Order ativos e credenciais liberadas no servidor.',
       tone: 'warning' as const,
     };
-  }, [conn, productionReleased]);
+  }, [conn, productionBinding]);
 
   const nextAction = useMemo(() => {
     if (!conn || conn.state === 'nao_conectado') {
@@ -556,7 +562,15 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
         onClick: () => void loadSettings(),
       };
     }
-    if (showTestCatalogQueue && !catalogError && catalogPending.length > 0) {
+    if (showCatalogQueue && catalogError) {
+      return {
+        title: 'Conferir os vínculos da loja',
+        detail: 'A consulta falhou. Atualize a fila antes de confirmar um vínculo.',
+        ctaLabel: 'Atualizar fila',
+        onClick: () => void loadSettings(),
+      };
+    }
+    if (showCatalogQueue && catalogPending.length > 0) {
       return {
         title: `Vincular ${catalogPending.length} ${catalogPending.length === 1 ? 'item pendente' : 'itens pendentes'} de catálogo`,
         detail: 'Pedidos com itens sem vínculo ficam retidos sem baixar estoque até a confirmação manual do de-para.',
@@ -576,12 +590,12 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       };
     }
     return {
-      title: productionReleased ? 'Canal pronto em produção' : 'Bancada pronta para testes controlados',
-      detail: 'Conexão e recebimentos configurados. Acompanhe os eventos recentes na aba Sincronização.',
+      title: conn.environment === 'production' ? 'Conferir o histórico da loja' : 'Conferir eventos de teste',
+      detail: 'Acompanhe os eventos recebidos na aba Sincronização.',
       ctaLabel: 'Ver Sincronização',
       onClick: () => setSection('sync'),
     };
-  }, [conn, showTestCatalogQueue, catalogError, catalogPending.length, reviewPaymentsCount, productionReleased, loadSettings]);
+  }, [conn, showCatalogQueue, catalogError, catalogPending.length, reviewPaymentsCount, loadSettings]);
 
   if (loading && !data) {
     return (
@@ -618,7 +632,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
 
   return (
     <div className="space-y-4">
-      {/* Faixa de status real: Bancada/Piloto vs Produção liberada + Próxima ação útil */}
+      {/* Vínculo da loja e próxima ação */}
       <section className="rounded-2xl border border-koma-border bg-koma-panel p-4 sm:p-5 space-y-3" aria-label="Resumo operacional iFood">
         <div className="rounded-xl border p-3.5" style={stageStyle}>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -657,6 +671,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
           <button
             type="button"
             onClick={nextAction.onClick}
+            disabled={loading || saving}
             className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-bold transition"
             style={{
               background: 'var(--koma-action-bg)',
@@ -672,7 +687,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
       <nav aria-label="Configurações do iFood" className="flex flex-wrap gap-2">
         {CHANNEL_SECTIONS.map(({ id, label }) => {
           const badgeCount =
-            id === 'catalog' && showTestCatalogQueue && !catalogError && catalogPending.length > 0
+            id === 'catalog' && showCatalogQueue && !catalogError && catalogPending.length > 0
               ? catalogPending.length
               : id === 'payments' && reviewPaymentsCount > 0
                 ? reviewPaymentsCount
@@ -800,7 +815,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
               </select>
             </label>
 
-            {environment === 'production' && !productionReleased && (
+            {environment === 'production' && !productionBinding && (
               <div
                 className="sm:col-span-3 flex items-start gap-2 rounded-xl border p-3 text-xs"
                 style={{
@@ -819,14 +834,14 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
             <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-1">
               <div className="flex flex-wrap items-center gap-2 text-xs text-koma-muted">
                 <ShieldCheck size={14} aria-hidden="true" />
-                <span>Aceite automático desativado por segurança operacional.</span>
+                <span>{conn?.auto_accept ? 'O piloto exige aceite manual.' : 'Aceite manual dos pedidos.'}</span>
               </div>
               <div className="flex flex-wrap gap-2">
                 {conn?.merchant_id && (
                   <button
                     type="button"
                     onClick={() => setConfirmDisconnect(true)}
-                    disabled={saving}
+                    disabled={loading || saving}
                     className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-koma-border bg-koma-card px-4 py-2 text-xs font-semibold text-koma-foreground hover:bg-koma-raised"
                   >
                     <Unplug size={14} aria-hidden="true" />
@@ -835,7 +850,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
                 )}
                 <button
                   type="submit"
-                  disabled={saving || !merchantId.trim()}
+                  disabled={loading || saving || !merchantId.trim()}
                   className="inline-flex min-h-11 items-center rounded-xl border px-5 py-2 text-xs font-bold transition hover:opacity-90 disabled:opacity-50"
                   style={{
                     background: 'var(--koma-success-bg)',
@@ -861,7 +876,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
                 <button
                   type="button"
                   onClick={() => setConfirmDisconnect(false)}
-                  disabled={saving}
+                  disabled={loading || saving}
                   className="min-h-11 rounded-xl border border-koma-border bg-koma-panel px-3.5 text-sm font-semibold text-koma-foreground"
                 >
                   Manter conexão
@@ -869,7 +884,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
                 <button
                   type="button"
                   onClick={() => void handleDisconnect()}
-                  disabled={saving}
+                  disabled={loading || saving}
                   className="min-h-11 rounded-xl border px-3.5 text-sm font-semibold"
                   style={{
                     background: 'var(--koma-surface-panel)',
@@ -1018,7 +1033,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
                     <select
                       aria-label={`Forma interna para ${entry.external_method}`}
                       value={entry.internal_method || ''}
-                      disabled={saving}
+                      disabled={loading || saving}
                       onChange={(e) =>
                         void handleUpdatePaymentMapping(
                           entry,
@@ -1056,7 +1071,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
               </h3>
             </div>
             <p className="text-xs leading-relaxed text-koma-muted">
-              Sugestões por nome ou SKU são apenas apoio e nunca são confirmadas sozinhas. Na bancada de teste, um item sem vínculo pausa a entrada do pedido sem baixar estoque nem emitir nota.
+              Confira cada sugestão antes de confirmar. O vínculo vale só no KÔMA e não publica o catálogo no iFood.
             </p>
           </div>
 
@@ -1073,9 +1088,9 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
             </div>
           )}
 
-          {!showTestCatalogQueue ? (
+          {!showCatalogQueue ? (
             <p className="rounded-xl border border-koma-border bg-koma-card p-3.5 text-xs text-koma-muted">
-              A fila está disponível apenas para uma loja de teste autorizada. Ainda não recebe pedidos de produção.
+              A fila exige uma loja autorizada para eventos e pedidos, com aceite manual.
             </p>
           ) : catalogError ? (
             <div className="rounded-xl border border-koma-border bg-koma-card p-3.5 space-y-2">
@@ -1171,7 +1186,7 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
                           </select>
                           <button
                             type="button"
-                            disabled={saving || !selectedVal}
+                            disabled={loading || saving || !selectedVal}
                             onClick={() => void handleApplyCatalogLink(item)}
                             className="inline-flex min-h-11 items-center rounded-xl border px-4 py-2 text-xs font-bold disabled:opacity-50"
                             style={{
@@ -1286,10 +1301,10 @@ export function CashierIfoodChannelSettings({ apiBaseUrl, authHeaders }: Props) 
               </dd>
             </div>
             <div className="rounded-xl border border-koma-border bg-koma-card p-3">
-              <dt className="text-[11px] font-medium text-koma-muted">Escopo liberado</dt>
+              <dt className="text-[11px] font-medium text-koma-muted">Escopo do vínculo</dt>
               <dd className="mt-1 text-xs font-bold text-koma-foreground">
-                {productionReleased
-                  ? 'Produção liberada'
+                {productionBinding
+                  ? 'Loja autorizada · aceite manual'
                   : conn?.environment === 'test'
                     ? 'Bancada / Piloto (Teste)'
                     : 'Produção não liberada'}

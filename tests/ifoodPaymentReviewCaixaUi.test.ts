@@ -3,6 +3,7 @@ import test from 'node:test';
 import { register } from 'node:module';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { getDigitalOrderPaymentSummary } from '../src/components/caixa/orders/digitalOrderPresentation';
 
 import {
   projectApiComandaToDeliveryView,
@@ -16,6 +17,7 @@ test('projectApiComandaToDeliveryView maps paymentNeedsReview and paymentReviewR
   const view = projectApiComandaToDeliveryView({
     id: 'c-ifood-1',
     numero_pedido: 42,
+    tipo: 'Delivery',
     delivery_cliente: 'Cliente iFood',
     delivery_telefone: '11999990000',
     delivery_endereco: 'Rua Teste, 10',
@@ -95,7 +97,8 @@ test('KanbanOrderDetails renders Recebimento para revisar badge only when paymen
     }),
   );
   assert.match(htmlWithReview, /Recebimento para revisar/);
-  assert.match(htmlWithReview, /Motivo: inactive_internal_method/);
+  assert.match(htmlWithReview, /Forma interna desativada/);
+  assert.doesNotMatch(htmlWithReview, /inactive_internal_method/);
 
   const htmlClean = renderToStaticMarkup(
     createElement(KanbanOrderDetails, {
@@ -115,4 +118,20 @@ test('KanbanOrderDetails renders Recebimento para revisar badge only when paymen
     }),
   );
   assert.doesNotMatch(htmlClean, /Recebimento para revisar/);
+});
+
+
+test('iFood uses provider payment and cash change without inferring the channel from a customer name', () => {
+  const input = {
+    id: 'sale', tipo: 'Delivery', delivery_status: 'pendente', identificador: 'Cliente iFood',
+    delivery_forma_pagamento: 'cash', delivery_troco_para: 100, source: { channel: 'ifood' },
+    itens: [{ id: 'item', preco_unit: 48, status: 'pendente' }],
+  };
+  const cash = projectApiComandaToDeliveryView(input);
+  assert.ok(cash);
+  assert.match(getDigitalOrderPaymentSummary(cash), /A cobrar R\$\s*48,00 · Dinheiro · Troco para R\$\s*100,00 · Levar R\$\s*52,00 de troco/);
+  const pix = { ...input, delivery_forma_pagamento: 'pix', online_payment_status: 'approved' };
+  assert.equal(getDigitalOrderPaymentSummary(projectApiComandaToDeliveryView(pix)!), 'Pago no iFood · Pix');
+  const local = projectApiComandaToDeliveryView({ ...pix, source: undefined });
+  assert.equal(getDigitalOrderPaymentSummary(local!), 'Pago no Pix');
 });

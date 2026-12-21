@@ -7,7 +7,8 @@ import { X, Check, Trash2, Smartphone, Clock, AlertTriangle, Ellipsis, ChevronDo
 import type { Table } from '../../../types';
 import type { TableOrderContext as Context } from '../../../domain/tableReadModel';
 import { TableOrderContext } from '../../shared/TableOrderContext';
-import type { CashierTableCard } from './cashierWorkspaceTypes';
+import type { CashierTableCard, DeliveryOrderView } from './cashierWorkspaceTypes';
+import { getIfoodPrepaidLabel } from './digitalOrderPresentation';
 import {
   getCashierDeliveryStatusLabel as deliveryStatusLabel,
   getNamedCashierCustomer,
@@ -65,6 +66,7 @@ export interface KanbanDetailOrder {
   readonly amountPaid?: number;
   readonly amountDue?: number;
   readonly deliveryStatus?: string;
+  readonly partner?: DeliveryOrderView['partner'];
   readonly onlinePaymentStatus?: string | null;
   readonly confirmedPaymentMethod?: string | null;
   readonly identificador?: string;
@@ -303,6 +305,7 @@ export function KanbanOrderDetails({
   const customerName = customerNames.join(' · ');
   const customerPhone = customerNames.length === 1 ? selectedKanbanOrder.telefone || selectedKanbanOrder.clientePhone : null;
   const paymentLabel = selectedKanbanOrder.paymentMethod && (Object.hasOwn(PAYMENT_LABELS, selectedKanbanOrder.paymentMethod) ? PAYMENT_LABELS[selectedKanbanOrder.paymentMethod as PaymentMethod] : selectedKanbanOrder.paymentMethod.replace(/_/g, ' '));
+  const ifoodPrepaid = getIfoodPrepaidLabel(selectedKanbanOrder);
   const detailArt = selectedIsDelivery ? 'delivery' : selectedKanbanOrder.mesaId > 0 || selectedIsDineIn ? 'table' : 'pickup';
 
   return (
@@ -349,7 +352,7 @@ export function KanbanOrderDetails({
                   <span>Maquininha · SmartPOS</span>
                 </span>
               ) : (
-                <span>{operationalOriginLabel(selectedKanbanOrder.origemOperacional)}</span>
+                <span>{selectedKanbanOrder.partner === 'ifood' ? 'iFood' : operationalOriginLabel(selectedKanbanOrder.origemOperacional)}</span>
               )}
               {restaurantConfig?.nome && <span>· {String(restaurantConfig.nome)}</span>}
               <span aria-hidden="true">•</span>
@@ -369,7 +372,9 @@ export function KanbanOrderDetails({
               {selectedKanbanOrder.paymentNeedsReview && (
                 <span className="orders-card__chip" data-payment-review="true">
                   <AlertTriangle size={14} aria-hidden="true" />
-                  <span>Recebimento para revisar</span>
+                  <span>Recebimento para revisar{selectedKanbanOrder.paymentReviewReason === 'inactive_internal_method'
+                    ? ' · Forma interna desativada'
+                    : selectedKanbanOrder.paymentReviewReason === 'unknown_or_unlinked_method' ? ' · Forma sem vínculo' : ''}</span>
                 </span>
               )}
             </div>
@@ -420,7 +425,10 @@ export function KanbanOrderDetails({
           <details className="kd-items-disclosure" open>
             <summary><CashierDetailActionArt kind="items" /><span>Ver {totalUnits} {totalUnits === 1 ? 'item' : 'itens'}</span><span className="kd-items-chevron" aria-hidden="true">⌄</span></summary>
             {selectedKanbanOrder.tableContext && <TableOrderContext context={selectedKanbanOrder.tableContext} />}
-            {(Boolean(selectedKanbanOrder.amountPaid) || ['approved', 'pending', 'pending_released'].includes(selectedKanbanOrder.onlinePaymentStatus || '')) && <p className="text-sm text-koma-muted py-2">Resolva a cobrança ou devolva o pagamento no Caixa antes de corrigir os itens.</p>}
+            {itemCorrectionBlocked && <p className="text-sm text-koma-muted py-2">
+              {ifoodPrepaid ? 'Para corrigir o pedido pago, confira as opções no iFood.'
+                : 'Resolva a cobrança ou devolva o pagamento no Caixa antes de corrigir os itens.'}
+            </p>}
             <div className="orders-detail-modal__items">
               {selectedDetailItems.map((item, idx) => {
                 const lineTotal = Math.round(
@@ -478,7 +486,12 @@ export function KanbanOrderDetails({
               if (fullyPaid) {
                 return <div className="orders-detail-modal__payment is-paid kd-payment kd-payment--paid" aria-label="Pagamento do pedido">
                   <span className="kd-payment__paid-symbol" aria-hidden="true"><Check size={20} strokeWidth={2.5} /></span>
-                  <div className="kd-payment__copy"><strong>{selectedIsDelivery ? 'Não cobrar' : 'Pago'}</strong><span>{(selectedKanbanOrder.confirmedPaymentMethod === 'pix' || (selectedKanbanOrder.onlinePaymentStatus === 'approved' && String(selectedKanbanOrder.paymentMethod || '').trim().toLowerCase() === 'pix')) ? 'Pago no Pix' : onlineApproved ? 'Pagamento online aprovado' : 'Pagamento registrado'}</span></div>
+                  <div className="kd-payment__copy">
+                    <strong>{selectedIsDelivery ? 'Não cobrar' : 'Pago'}</strong>
+                    <span>{ifoodPrepaid || (selectedKanbanOrder.confirmedPaymentMethod === 'pix'
+                      || (selectedKanbanOrder.onlinePaymentStatus === 'approved' && selectedKanbanOrder.paymentMethod?.trim().toLowerCase() === 'pix')
+                      ? 'Pago no Pix' : onlineApproved ? 'Pagamento online aprovado' : 'Pagamento registrado')}</span>
+                  </div>
                 </div>;
               }
               if (needsVerification) {

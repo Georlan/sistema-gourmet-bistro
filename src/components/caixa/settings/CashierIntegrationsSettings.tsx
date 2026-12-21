@@ -121,7 +121,7 @@ export function CashierIntegrationsSettings({ apiBaseUrl, authHeaders, section =
                     </p>
                   </div>
                   <span className="inline-flex min-h-8 shrink-0 items-center self-start rounded-full border border-koma-border bg-koma-card px-3 py-1 text-xs font-semibold text-koma-secondary">
-                    Conector ativo: iFood
+                    Integração iFood
                   </span>
                 </div>
               </header>

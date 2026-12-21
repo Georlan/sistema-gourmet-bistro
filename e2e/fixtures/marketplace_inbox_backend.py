@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 from decimal import Decimal
+import os
 from typing import Literal
 from uuid import NAMESPACE_URL, uuid5
 
@@ -25,7 +26,7 @@ from app.services.marketplace_inbox_consumer import run_inbox_cycle
 
 @app.post("/_e2e/marketplace-inbox/{kind}")
 def simulate_marketplace_inbox(kind: Literal["retirada", "entrega"]):
-    tenant = 1  # Loja criada do zero pelo spec no banco descartável.
+    tenant = int(os.environ["KOMA_E2E_MARKETPLACE_TENANT"])
     merchant_id = str(uuid5(NAMESPACE_URL, "koma-e2e-inbox-merchant"))
     order_id = str(uuid5(NAMESPACE_URL, f"koma-e2e-inbox-{kind}"))
     event = IfoodOrderEvent(f"placed-{kind}", merchant_id, order_id, "PLC", "PLACED",

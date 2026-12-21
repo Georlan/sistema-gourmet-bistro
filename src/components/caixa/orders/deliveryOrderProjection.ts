@@ -154,7 +154,8 @@ export function projectApiComandaToDeliveryView(c: any): DeliveryOrderView | nul
     pago,
     status,
     endereco: modalidade === 'delivery' ? rawAddress : '',
-    paymentMethod: c?.delivery_forma_pagamento || null,
+    paymentMethod: c?.source?.channel === 'ifood' && c?.delivery_forma_pagamento === 'cash'
+      ? 'dinheiro' : c?.delivery_forma_pagamento || null,
     confirmedPaymentMethod: c?.confirmed_payment_method || null,
     onlinePaymentStatus: c?.online_payment_status || null,
     scheduledFor: c?.scheduled_for || null,

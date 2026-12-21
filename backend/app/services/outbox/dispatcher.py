@@ -313,6 +313,16 @@ _MARKETPLACE_OUTBOUND_EVENTS = {
 }
 
 
+def _await_ifood_confirmation(db: Session, snapshot: dict[str, Any]) -> bool:
+    # In production the immutable order detail is not a status probe. Re-check
+    # the durable command after backoff, without repeating any external request.
+    db.rollback()
+    _settle_dispatch_failure(
+        db, snapshot, RuntimeError("iFood: aguardando evento oficial de confirmação"), force_retry=True,
+    )
+    return False
+
+
 def dispatch_marketplace_outbound_event(
     db: Session,
     snapshot: dict[str, Any],
@@ -347,6 +357,17 @@ def dispatch_marketplace_outbound_event(
         commands = sync.get("commands") or {}
         cmd_state = (commands.get(command) or {}).get("status")
 
+        if ref.provider == "ifood":
+            from ..ifood_cancellation import require_active_binding
+            try:
+                pilot = require_active_binding(db, ref)
+            except IfoodAPIError as exc:
+                db.rollback()
+                settle_outbox_event(db, outbox_id, status="dead_letter",
+                                    last_error=str(exc), worker_id=worker_id)
+                return False
+            if pilot.environment == "production" and cmd_state in {"sending", "needs_reconciliation"}:
+                return _await_ifood_confirmation(db, snapshot)
         api = api_factory()
         if cmd_state in {"sending", "needs_reconciliation"}:
             fetcher = status_fetcher
@@ -468,8 +489,8 @@ def dispatch_single_claimed_snapshot(
         "koma.order.preparing", "koma.order.ready", "koma.order.dispatched",
         "koma.order.rejected", "koma.order.cancelled",
     }:
-        from ..ifood_cancellation import application_api
-        from ..ifood_pilot import IfoodPilotBlocked, IfoodPilotConfig, _require_only_binding
+        from ..ifood_cancellation import application_api, require_active_binding
+        from ..ifood_pilot import IfoodPilotBlocked, IfoodPilotConfig
         from ..marketplace_outbound_sync import IfoodOutboundSyncService
         from ...adapters.orders.ifood_api import IfoodAPIError
 
@@ -499,15 +520,18 @@ def dispatch_single_claimed_snapshot(
                                 )
                                 return True
                         else:
-                            _require_only_binding(db, pilot)
+                            require_active_binding(db, ref)
                             command, expected_statuses = (
                                 ("request_cancellation", {"CANCELLED", "CANCELLATION_REQUESTED"})
                                 if dedicated else _MARKETPLACE_OUTBOUND_EVENTS[event_name]
                             )
                             meta = ref.raw_payload if isinstance(ref.raw_payload, dict) else {}
                             command_state = ((meta.get("external_sync") or {}).get("commands") or {}).get(command, {})
+                            uncertain = command_state.get("status") in {"sending", "needs_reconciliation"}
+                            if uncertain and pilot.environment == "production":
+                                return _await_ifood_confirmation(db, snapshot)
                             api = application_api()
-                            if command_state.get("status") in {"sending", "needs_reconciliation"}:
+                            if uncertain:
                                 def fetch_status(_provider: str, external_order_id: str) -> str:
                                     detail = api.get_order(uuid.UUID(external_order_id), merchant_id=pilot.merchant_id)
                                     status = str(detail.get("orderStatus") or detail.get("status") or "").strip().upper()
@@ -556,7 +580,7 @@ def dispatch_single_claimed_snapshot(
                 } and (exc.status is None or exc.status >= 500 or exc.status == 409)
                 if ambiguous_mutation and exc.reason != "ifood_schedule_not_due_or_invalid":
                     _settle_dispatch_failure(db, snapshot, exc, response_status_code=exc.status, force_retry=True)
-                elif exc.status in {400, 403, 404, 409, 422}:
+                elif exc.status in {400, 401, 403, 404, 409, 422}:
                     settle_outbox_event(db, outbox_id, status="dead_letter", last_error=str(exc), worker_id=worker_id)
                 else:
                     _settle_dispatch_failure(db, snapshot, exc, response_status_code=exc.status)

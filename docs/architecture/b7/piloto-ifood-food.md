@@ -7,7 +7,13 @@ Consulte o [estado vigente do B7](../GUIA_VIVO_EVOLUCAO_KOMA_B0_B13.md#b7--integ
 1. Revogar/substituir qualquer segredo exposto antes de uso. Inserir o novo em um gerenciador de segredos do backend autorizado, não em chat, PR, argumentos do comando, arquivo de catálogo ou log. Não mudar o acesso de lojas que não fazem parte do piloto.
 2. No aplicativo centralizado, usar a aba Permissões do iFood, selecionar uma única loja piloto e só solicitar com autorização do responsável. A loja aprova no Portal do Parceiro. Obter novo token depois do aceite. IDs internos 1 e 6 não são aceitos pelo piloto.
 3. Confirmar autorização Events/Order no portal e vínculo persistido ativo para o par exato loja iFood/tenant KÔMA. O piloto exige aceite manual. Validar de-para de produto, adicional e customização com dados permitidos antes de receber pedidos. Não casar apenas por nome. Revisar um pedido com taxa de serviço e outro agendado; DINE_IN e pagamentos mistos incompatíveis ficam fora.
-4. Conferir revisão/CI e SHA real da implantação antes de ativar. Ajustar worker singleton só após autorização; o lock do launcher é **local** e não coordena réplicas ou hosts. Não iniciar dois pollers para o mesmo merchant. O worker atual de outbox precisa receber o mesmo escopo autorizado para enviar confirmações.
+4. Conferir revisão/CI e SHA real da implantação antes de ativar. Só executar após autorização. Além do lock local do launcher, o runner exige uma transação PostgreSQL com lock exclusivo por merchant, em conexão dedicada. Todos os consumidores precisam usar o mesmo banco; se perder o lock, o runner para. Não iniciar dois pollers para o mesmo merchant. O worker atual de outbox precisa receber o mesmo escopo autorizado para enviar confirmações.
+
+## Pré-voo técnico (sem ativar)
+
+- Rode `python -m scripts.check_ifood_pilot --restaurant-id <ID> --merchant-id <UUID>` em ambiente autorizado: consulta somente leitura, sem OAuth, presença, polling, ACK ou alteração do vínculo. O JSON identifica bloqueios. Um token válido não comprova escopo de loja.
+- Após o responsável aprovar a loja no Portal e o operador conferir merchant, Order e Events, o comando `scripts.verify_ifood_grant` com o par exato pode validar OAuth mantendo o piloto desligado. O modo com `--confirm-portal-order-events <revisão>` grava o vínculo: exige autorização específica e não deve ser chamado como teste. Credenciais comerciais e chaves de configuração ficam no cofre do backend, fora de logs e scripts de exemplo.
+- A recuperação usa o detalhe temporário cifrado no banco, isolado por tenant/merchant, com janela de leitura de 8 min e marcador sem payload para evitar uma segunda consulta indevida. Com o worker parado não há garantia de remoção física do conteúdo no prazo: fechar rotina de expurgo, capacidade e observabilidade antes do turno externo. Não marcar `KOMA_IFOOD_DETAIL_RECOVERY_VERIFIED` sem prova oficial da recuperação. Não reutilizar #3012 para essa prova.
 
 ## Controles
 

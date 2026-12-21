@@ -341,6 +341,26 @@ def preview_batch_catalog_links(
     if not clean_merchant:
         raise ValueError("merchant_id é obrigatório para prévia de vínculos.")
 
+    # Recheck even when the operator already previewed the batch. A local
+    # link can resume a pending order, but it does not import a catalog.
+    if provider == "ifood":
+        bindings = db.query(MarketplaceMerchantBinding).filter_by(
+            restaurante_id=restaurant_id, provider=provider, active=True,
+        ).populate_existing().with_for_update(read=True).all()
+        if len(bindings) != 1 or bindings[0].merchant_id != clean_merchant:
+            raise ValueError("Confirme a loja iFood vinculada a este restaurante antes de mapear os itens.")
+        binding = bindings[0]
+        modules = binding.authorized_modules
+        if (
+            binding.environment not in ("test", "production")
+            or binding.auto_accept is not False
+            or binding.authorization_status != "authorized"
+            or not isinstance(modules, dict)
+            or modules.get("events") is not True
+            or modules.get("order") is not True
+        ):
+            raise ValueError("Para vincular itens, confirme o aceite manual e as autorizações Order e Events.")
+
     existing_links = {
         row.external_path_key: row
         for row in db.query(MarketplaceCatalogLink).filter(
@@ -350,10 +370,12 @@ def preview_batch_catalog_links(
         ).all()
     }
     valid_product_ids = {
-        str(r[0]) for r in db.query(Produto.id).filter(Produto.restaurante_id == restaurant_id).all()
+        str(r[0]) for r in db.query(Produto.id).filter(Produto.restaurante_id == restaurant_id, Produto.ativo.is_(True)).all()
     }
     valid_modifier_ids = {
-        str(r[0]) for r in db.query(OpcaoModificador.id).filter(OpcaoModificador.restaurante_id == restaurant_id).all()
+        str(r[0]) for r in db.query(OpcaoModificador.id).filter(
+            OpcaoModificador.restaurante_id == restaurant_id, OpcaoModificador.ativo.is_(True),
+        ).all()
     }
 
     to_create: list[dict[str, Any]] = []
@@ -518,7 +540,7 @@ def _require_authorized_catalog_binding(
     if binding is None or binding.authorization_status != "authorized":
         raise PermissionError("Loja sem vínculo autorizado para importação de catálogo.")
     modules = binding.authorized_modules if isinstance(binding.authorized_modules, dict) else {}
-    if not modules.get("catalog"):
+    if modules.get("catalog") is not True:
         raise PermissionError("Módulo Catalog não autorizado para esta loja no iFood.")
     return binding
 

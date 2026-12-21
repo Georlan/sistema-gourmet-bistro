@@ -11,6 +11,7 @@ import uuid
 
 from sqlalchemy.orm import Session
 
+from .ifood_order_recovery import invalidate_recoveries
 from ..models import (
     IfoodInboxEvent,
     MarketplaceMerchantBinding,
@@ -49,7 +50,7 @@ def _normalize_modules(raw: Any) -> dict[str, bool]:
     if isinstance(raw, dict):
         for key in base:
             if key in raw:
-                base[key] = bool(raw[key])
+                base[key] = raw[key] is True
     return base
 
 
@@ -62,23 +63,25 @@ def _derive_connection_and_activity_state(
     if binding is None:
         return "nao_conectado", "idle_no_orders", None
     if not binding.active:
+        if binding.authorization_status == "action_required":
+            return "acao_necessaria", "error", "Revalide as permissões do aplicativo e da loja no iFood."
         if binding.authorization_status == "pending":
             return "aguardando_autorizacao", "idle_no_orders", None
         return "nao_conectado", "idle_no_orders", None
 
     modules = _normalize_modules(binding.authorized_modules)
-    auth_status = str(binding.authorization_status or "pending").strip().lower()
+    auth_status = binding.authorization_status or "pending"
     if binding.last_sync_error:
         return "acao_necessaria", "error", str(binding.last_sync_error)
     if auth_status == "action_required":
         return "acao_necessaria", "error", "Autorização ou permissão pendente de correção no Portal do Parceiro."
     if auth_status == "pending":
         return "aguardando_autorizacao", "idle_no_orders", None
-    if binding.environment == "production" and not (modules["events"] and modules["order"]):
+    if not (modules["events"] and modules["order"]):
         return (
             "acao_necessaria",
             "error",
-            "Ambiente de produção exige autorização efetiva dos módulos Events e Order.",
+            "A conexão exige autorização efetiva dos módulos Events e Order.",
         )
     if auth_status != "authorized":
         return "aguardando_autorizacao", "idle_no_orders", None
@@ -215,7 +218,7 @@ def get_ifood_channel_settings(
             ],
             "last_event_at": effective_last_event.isoformat() if effective_last_event else None,
             "last_error": sync_error,
-            "auto_accept": False,
+            "auto_accept": bool(binding and binding.active and binding.auto_accept),
             "server_managed_credentials": True,
         },
         "payment_mappings": {
@@ -259,8 +262,8 @@ def save_ifood_connection_request(
     if current and current.active:
         if current.merchant_id != merchant or current.environment != env:
             raise ValueError("Desconecte a loja atual antes de solicitar outro vínculo ou ambiente.")
+        # A label-only edit cannot invalidate a live authorization generation.
         current.merchant_name = name
-        current.updated_at = now
         db.flush()
         return current
 
@@ -289,14 +292,18 @@ def disconnect_ifood_channel(db: Session, *, restaurant_id: int) -> bool:
         .filter(
             MarketplaceMerchantBinding.restaurante_id == restaurant_id,
             MarketplaceMerchantBinding.provider == "ifood",
-            (MarketplaceMerchantBinding.active.is_(True) | (MarketplaceMerchantBinding.authorization_status == "pending")),
+            (MarketplaceMerchantBinding.active.is_(True)
+             | MarketplaceMerchantBinding.authorization_status.in_(["pending", "action_required"])),
         )
         .all()
     )
     now = _utc_now()
     for row in rows:
+        invalidate_recoveries(db, restaurant_id=restaurant_id, merchant_id=row.merchant_id)
         row.active = False
         row.authorization_status = "not_connected"
+        row.authorized_modules = {}
+        row.last_sync_error = None
         row.updated_at = now
     db.flush()
     return len(rows) > 0
