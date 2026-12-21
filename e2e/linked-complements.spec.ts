@@ -45,10 +45,14 @@ test('link extras to proteins, preserve prices and refresh both groups after a s
   await expect(page.getByLabel('Preço de novos adicionais')).toHaveValue('5');
   await page.getByRole('button', { name: 'Atualizar Grupo' }).click();
   await expect(page.getByRole('listitem').getByRole('heading')).toHaveText(['Proteínas', 'Adicionais pagos']);
-  await expect(page.getByRole('button', { name: 'Pausar Frango adicional', exact: true })).toHaveCount(0);
   for (const options of await page.getByRole('button', { name: /^Opções \(/ }).all()) await options.click();
+  const proteins = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Proteínas', exact: true }) });
+  const extras = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Adicionais pagos', exact: true }) });
+  await expect(extras.getByText('Disponível · Automático', { exact: true })).toBeVisible();
+  await expect(extras.getByRole('button', { name: 'Pausar Frango adicional', exact: true })).toHaveCount(0);
   await expect(page.getByText('A disponibilidade dos adicionais automáticos acompanha Proteínas.')).toBeVisible();
   await page.getByRole('button', { name: 'Pausar Frango', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Reativar Frango', exact: true })).toBeVisible();
-  await expect(page.getByText('Pausado', { exact: true })).toHaveCount(2);
+  await expect(proteins.getByText('Pausado', { exact: true })).toBeVisible();
+  await expect(extras.getByText('Pausado · Automático', { exact: true })).toBeVisible();
 });
