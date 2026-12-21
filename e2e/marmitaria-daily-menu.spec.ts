@@ -131,3 +131,39 @@ test('daily marmitaria selection reviews once, preserves draft on failure and sy
     await page.screenshot({ path: `${process.env.KOMA_DAILY_SCREENSHOTS}/cardapio-diario-${info.project.name}.png`, fullPage: true });
   }
 });
+
+test('batch dialog can close after discarding a draft and failing to reload', async ({ page }, info) => {
+  test.skip(!['desktop-1366', 'mobile-390', 'mobile-360'].includes(info.project.name));
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.routeWebSocket(/\/ws\//, socket => socket.onMessage(() => {}));
+  await page.route('**/caixa/configuracoes', route => route.fulfill({ json: { ...cashierConfig, operation_profile: 'marmitaria' } }));
+  let failReload = false;
+  await page.route('**/cardapio/modificadores/grupos', route => failReload
+    ? route.fulfill({ status: 503, json: {} })
+    : route.fulfill({ json: [{ id: 'proteins', nome: 'Proteínas', tipo: 'opcional', min_selecoes: 0, max_selecoes: 1, produto_ids: [], opcoes: [{ id: 'chicken', nome: 'Frango cozido', preco_adicional: 0, ativo: true }] }] }));
+  await page.route('**/cardapio/modificadores/categorias-hierarquia', route => route.fulfill({ json: [] }));
+  await page.route('**/cardapio/modificadores/cardapio-diario', route => route.fulfill({ status: 503, json: { detail: 'Falha temporária ao salvar.' } }));
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab', 'cardapio');
+    sessionStorage.setItem('koma_active_subtab', 'complementos');
+  });
+  await page.goto('/?view=caixa');
+  const opener = page.getByRole('button', { name: 'Disponibilidade em lote', exact: true });
+  await opener.click();
+  const dialog = page.getByRole('dialog', { name: 'Disponibilidade em lote' });
+  await dialog.getByRole('checkbox', { name: 'Frango cozido — Proteínas', exact: true }).uncheck();
+  await dialog.getByRole('button', { name: 'Revisar alterações', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Salvar cardápio do dia', exact: true }).click();
+  await expect(dialog.getByText('Falha temporária ao salvar.', { exact: false })).toBeVisible();
+  failReload = true;
+  await dialog.getByRole('button', { name: 'Descartar seleção e atualizar' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Não foi possível atualizar os complementos.');
+  await expect(dialog.getByRole('button', { name: 'Fechar', exact: true })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  failReload = false;
+  await page.getByRole('button', { name: 'Tentar novamente', exact: true }).click();
+  await opener.click();
+  await expect(dialog.getByRole('checkbox', { name: 'Frango cozido — Proteínas', exact: true })).toBeChecked();
+});

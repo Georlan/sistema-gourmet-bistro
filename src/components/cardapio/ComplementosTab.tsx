@@ -553,7 +553,7 @@ function StoreComplements({
               ? <p role="alert">Não foi possível atualizar os complementos. Feche e tente novamente.</p>
               : loading ? <p role="status">Carregando complementos…</p>
                 : <CardapioDiarioEditor menuContext={menuContext} grupos={grupos} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders}
-                    onDirtyChange={setDailyPending} onReload={fetchCatalogBindings}
+                    onDirtyChange={setDailyPending} onReload={async () => { setDailyPending(false); await fetchCatalogBindings(); }}
                     onSaved={async () => { onShowNotification?.('Cardápio do dia salvo.', 'success'); await fetchCatalogBindings(false); }} />}
           </div>
         </div>
