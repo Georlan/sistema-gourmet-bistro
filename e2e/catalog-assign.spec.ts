@@ -16,7 +16,6 @@ for (const theme of ['dark','light']) test('Cuscuz, vínculos e cancelamento ' +
   await page.route('**/cardapio/modificadores/grupos',r=>r.fulfill({json:[group]}));
   await page.route('**/cardapio/modificadores/categorias-hierarquia',r=>r.fulfill({json:[{id:'cat',nome:'Pratos'}]}));
   await page.goto('/?view=caixa');
-  await page.getByRole('button',{name:'Cadastros',exact:true}).click();
   const heading=page.getByRole('heading',{name:'Recheios',exact:true});
   await expect(heading).toBeVisible();
   console.log(info.project.name,theme,(await heading.boundingBox())?.y);
@@ -28,7 +27,7 @@ for (const theme of ['dark','light']) test('Cuscuz, vínculos e cancelamento ' +
     if(writes===1) return r.fulfill({status:503,json:{detail:'Falha temporária'}});
     return r.fulfill({json:{}});
   });
-  const open=page.getByRole('button',{name:'Atribuir a produtos'});
+  const open=page.getByRole('button',{name:'Vincular produtos'});
   await open.click();
   const dialog=page.getByRole('dialog',{name:'Atribuir a produtos'});
   await expect(dialog.getByRole('checkbox',{name:/Cuscuz P/})).toBeChecked();

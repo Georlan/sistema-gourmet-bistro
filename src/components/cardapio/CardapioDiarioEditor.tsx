@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Check, Pencil, RotateCcw, Search, Plus } from 'lucide-react';
+import { ArrowRight, Check, RotateCcw, Search } from 'lucide-react';
 import clsx from 'clsx';
 import type { GrupoModificador } from './ComplementosTab';
 
@@ -10,15 +10,12 @@ type Props = {
   authHeaders: Record<string, string>;
   onSaved: () => Promise<void>;
   onReload: () => Promise<void>;
-  onNewGroup: () => void;
-  onEditGroup: (group: GrupoModificador) => void;
-  onAssignGroup: (group: GrupoModificador) => void;
   onDirtyChange: (dirty: boolean) => void;
 };
 const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR');
 
 /** Availability draft; never recreates options or edits composition/prices. */
-export function CardapioDiarioEditor({ menuContext, grupos, apiBaseUrl, authHeaders, onSaved, onReload, onEditGroup, onAssignGroup, onNewGroup, onDirtyChange }: Props) {
+export function CardapioDiarioEditor({ menuContext, grupos, apiBaseUrl, authHeaders, onSaved, onReload, onDirtyChange }: Props) {
   const original = useMemo(() => new Map(grupos.flatMap(g => g.opcoes.filter(o => o.id).map(o => [o.id!, o.ativo !== false] as const))), [grupos]);
   const [draft, setDraft] = useState<Record<string, boolean>>({});
   const [search, setSearch] = useState('');
@@ -127,7 +124,6 @@ export function CardapioDiarioEditor({ menuContext, grupos, apiBaseUrl, authHead
               {g.nome} <span className="text-xs opacity-80">{g.opcoes.length}</span>
             </button>)}
         </nav>
-        <button type="button" disabled={saving || changes.length>0} onClick={onNewGroup} className="koma-btn-primary min-h-11 rounded-xl px-3 text-sm font-bold inline-flex items-center gap-2 disabled:opacity-40"><Plus size={16}/> Novo Grupo</button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex min-h-11 min-w-32 flex-1 items-center gap-2 rounded-xl border border-koma-border bg-koma-input px-3">
@@ -246,23 +242,7 @@ export function CardapioDiarioEditor({ menuContext, grupos, apiBaseUrl, authHead
                   </span>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={saving || changes.length > 0}
-                    onClick={() => onEditGroup(fullGroup)}
-                    aria-label={automatic ? `Editar preços e regras de ${group.nome}` : `Cadastrar / editar ${group.nome}`}
-                    className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-koma-border bg-koma-card px-2.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)] disabled:opacity-40"
-                  >
-                    <Pencil size={14} aria-hidden="true" /> Editar
-                  </button>
-                  <button type="button" disabled={saving || changes.length > 0}
-                    onClick={() => onAssignGroup(fullGroup)}
-                    aria-label={`Atribuir a produtos: ${group.nome}`}
-                    className="min-h-11 rounded-lg border border-koma-border bg-koma-card px-2.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)] disabled:opacity-40">
-                    Atribuir
-                  </button>
-                </div>
+
               </div>
 
               {!automatic && editableOptions.length > 1 && (
@@ -358,7 +338,7 @@ export function CardapioDiarioEditor({ menuContext, grupos, apiBaseUrl, authHead
 
       {!visible.length && (
         <p className="rounded-xl border border-koma-border bg-koma-panel p-6 text-center text-sm text-koma-muted">
-          Nenhuma opção nesta busca. Cadastre grupos e opções na aba Cadastros.
+          Nenhuma opção encontrada. Para cadastrar, volte à lista de complementos.
         </p>
       )}
 

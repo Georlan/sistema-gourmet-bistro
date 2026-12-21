@@ -1,6 +1,6 @@
 import { useActionDialog, userMessage } from '../shared/useActionDialog';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Check, Edit3, Layers, Plus, Search, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, Edit3, Layers, ListChecks, Plus, Search, Trash2, X } from 'lucide-react';
 import { AssignGroup, type AssignmentProduct } from './AssignGroup';
 import { normalizeChoice, reviewGroups } from '../../domain/complementReview';
 import { ReviewGroup } from './ReviewGroup';
@@ -68,7 +68,9 @@ function StoreComplements({
   const actionDialog = useActionDialog(authHeaders.Authorization);
   const [grupos, setGrupos] = useState<GrupoModificador[]>([]);
   const [categorias, setCategorias] = useState<CategoriaHierarquia[]>([]);
-  const expanded = useRef(new Set<string>());
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [collapsedSearchMatches, setCollapsedSearchMatches] = useState<Set<string>>(() => new Set());
+  const optionsPanelPrefix = useId();
   const [loading, setLoading] = useState(true);
   const [matches,setMatches] = useState<ReturnType<typeof reviewGroups>>([]);
   const confirmed = useRef(false);
@@ -81,7 +83,9 @@ function StoreComplements({
   const [newOptionName, setNewOptionName] = useState('');
   const [newOptionPrice, setNewOptionPrice] = useState('0');
   const [newOptionError, setNewOptionError] = useState('');
-  const [dailyMode, setDailyMode] = useState(true);
+  const [dailyOpen, setDailyOpen] = useState(false);
+  const dailyDialogRef = useRef<HTMLDialogElement>(null);
+  const dailyTitleId = useId();
   const [dailyPending, setDailyPending] = useState(false);
   const [showGroupRules, setShowGroupRules] = useState(false);
   const [showAdvancedRules, setShowAdvancedRules] = useState(false);
@@ -89,6 +93,8 @@ function StoreComplements({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const groupNameRef = useRef<HTMLInputElement>(null);
+  const editOptionId = useRef<string | undefined>(undefined);
+  const editOptionNameRef = useRef<HTMLInputElement>(null);
   const dialogTitleId = useId();
   const groupNameId = useId();
   const [editingGrupo, setEditingGrupo] = useState<GrupoModificador | null>(null);
@@ -117,7 +123,7 @@ function StoreComplements({
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     if (!dialog.open) dialog.showModal();
-    groupNameRef.current?.focus();
+    (editOptionNameRef.current ?? groupNameRef.current)?.focus();
     return () => {
       if (dialog.open) dialog.close();
       document.body.style.overflow = previousOverflow;
@@ -125,9 +131,23 @@ function StoreComplements({
     };
   }, [isModalOpen]);
 
-  const fetchCatalogBindings = async () => {
+  useEffect(() => {
+    const dialog = dailyDialogRef.current;
+    if (!dailyOpen || !dialog) return;
+    const opener = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+      document.body.style.overflow = previousOverflow;
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [dailyOpen]);
+
+  const fetchCatalogBindings = async (showLoading = true) => {
     try {
-      setLoading(true);
+      if (showLoading) setLoading(true);
       setCatalogError(false);
       const [groupsRes, categoriesRes] = await Promise.all([
         fetch(`${apiBaseUrl}/cardapio/modificadores/grupos`, { headers: authHeaders }),
@@ -195,7 +215,8 @@ function StoreComplements({
     return depth;
   };
 
-  const handleOpenModal = (grupo?: GrupoModificador) => {
+  const handleOpenModal = (grupo?: GrupoModificador, optionId?: string) => {
+    editOptionId.current = optionId;
     setShowGroupRules(false);
     // Existing complex group policies must remain visible and unchanged until edited.
     setShowAdvancedRules(Boolean(grupo && (
@@ -439,10 +460,10 @@ function StoreComplements({
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || typeof data?.ativo !== 'boolean') {
-        if (response.status === 409) await fetchCatalogBindings();
+        if (response.status === 409) await fetchCatalogBindings(false);
         throw new Error(userMessage(data?.detail, 'Não foi possível atualizar a disponibilidade.'));
       }
-      await fetchCatalogBindings();
+      await fetchCatalogBindings(false);
       onShowNotification?.(data.ativo ? 'Complemento disponível.' : 'Complemento pausado e oculto do cardápio online.', 'success');
     } catch (err) {
       onShowNotification?.(err instanceof Error ? err.message : 'Falha ao atualizar complemento.', 'error');
@@ -450,6 +471,11 @@ function StoreComplements({
   };
 
   const validOptionsForReview = opcoes.map(o=>normalizeChoice(o.nome)).filter(Boolean);
+  const groupQuery = normalizeChoice(search);
+  const changeSearch = (value: string) => {
+    setSearch(value);
+    setCollapsedSearchMatches(new Set());
+  };
   const filteredGrupos = useMemo(() => {
     const query = normalizeChoice(search);
     return [...grupos].filter(group => groupFilter==='all' ||
@@ -496,28 +522,6 @@ function StoreComplements({
         onGroupsChanged?.();
         onShowNotification?.('Vínculos atualizados.', 'success');
       }} />}
-      {marmitariaCadastro && <div className="flex flex-wrap items-center gap-2" aria-label="Modo de edição dos complementos">
-        <button
-          aria-pressed={dailyMode}
-          onClick={() => setDailyMode(true)}
-          className={clsx('min-h-11 rounded-xl border px-4 py-2 text-sm font-bold transition-colors', dailyMode ? 'border-transparent' : 'border-koma-border bg-koma-card text-koma-secondary hover:text-koma-foreground')}
-          style={dailyMode ? { background: 'var(--kc-chrome-selected, var(--koma-action-bg))', color: 'var(--kc-chrome-on-selected, var(--koma-action-text))' } : undefined}
-        >
-          Cardápio do dia
-        </button>
-        <button
-          disabled={dailyPending}
-          aria-pressed={!dailyMode}
-          onClick={() => setDailyMode(false)}
-          className={clsx('min-h-11 rounded-xl border px-4 py-2 text-sm font-bold transition-colors disabled:opacity-40', !dailyMode ? 'border-transparent' : 'border-koma-border bg-koma-card text-koma-secondary hover:text-koma-foreground')}
-          style={!dailyMode ? { background: 'var(--kc-chrome-selected, var(--koma-action-bg))', color: 'var(--kc-chrome-on-selected, var(--koma-action-text))' } : undefined}
-        >
-          Cadastros
-        </button>
-        {/* Reserve the notice's layout space so the first tap cannot shift
-            unrelated options beneath the pointer on small screens. */}
-        <span className={clsx('text-xs text-koma-muted', !dailyPending && 'invisible')} aria-hidden={!dailyPending}>Salve ou desfaça a seleção antes de abrir Cadastros.</span>
-      </div>}
       {catalogError && (
         <div
           role="alert"
@@ -532,46 +536,75 @@ function StoreComplements({
           <button onClick={() => void fetchCatalogBindings()} className="font-bold underline">Tentar novamente</button>
         </div>
       )}
-      {marmitariaCadastro && dailyMode && !catalogError && (loading ? <p role="status" className="p-6 text-koma-muted">Carregando cardápio do dia…</p> : <CardapioDiarioEditor menuContext={menuContext} grupos={grupos} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} onEditGroup={handleOpenModal} onAssignGroup={setAssigning} onNewGroup={()=>handleOpenModal()} onDirtyChange={setDailyPending} onReload={fetchCatalogBindings} onSaved={async () => { onShowNotification?.('Cardápio do dia salvo.', 'success'); await fetchCatalogBindings(); }} />)}
-      {(!marmitariaCadastro || !dailyMode) && !catalogError && <div className="space-y-3">
-      <div>
-        <div className="flex flex-wrap items-center gap-2">
-          <nav aria-label="Tipos de complementos" className="flex min-w-0 max-w-full gap-1 overflow-x-auto">
-            {[['all','Todos'],['included','Incluídos'],['paid','Com acréscimo'],['unlinked','Sem vínculo']].map(([id,label])=>
-              <button type="button" key={id} aria-pressed={groupFilter===id} onClick={()=>setGroupFilter(id)}
-                className="min-h-11 shrink-0 rounded-xl border border-koma-border px-3 text-sm font-bold"
-                style={groupFilter===id?{background:'var(--kc-chrome-selected, var(--koma-action-bg))',color:'var(--kc-chrome-on-selected, var(--koma-action-text))'}:undefined}>{label}</button>)}
-          </nav>
-          <div className="relative min-w-36 flex-1">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
-            <input
-              ref={groupSearchRef}
-              type="search"
-              aria-label="Buscar grupo ou opção"
-              placeholder="Buscar grupo ou opção"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              className="min-h-11 pl-9 pr-3 py-2 bg-koma-input border border-koma-border rounded-xl text-sm text-koma-foreground placeholder:text-koma-muted focus:outline-none focus:border-koma-border-strong w-full"
-            />
+      {dailyOpen && <dialog ref={dailyDialogRef} aria-labelledby={dailyTitleId}
+        onCancel={event => { event.preventDefault(); if (!dailyPending) setDailyOpen(false); }}
+        className="fixed inset-0 m-auto w-[calc(100%_-_1rem)] max-w-[70rem] max-h-[calc(100dvh_-_1rem)] overflow-hidden rounded-2xl border border-koma-border bg-koma-panel p-0 text-koma-foreground shadow-xl backdrop:bg-black/60">
+        <div className="flex max-h-[calc(100dvh_-_1rem)] min-w-0 flex-col">
+          <div className="flex min-w-0 items-center justify-between gap-2 border-b border-koma-border px-3 py-2 sm:px-4">
+            <div className="min-w-0">
+              <h3 id={dailyTitleId} className="text-base font-bold" style={{fontFamily:'var(--koma-font-display)'}}>Disponibilidade em lote</h3>
+              <p className="text-xs text-koma-secondary">Para fechar depois de alterar, salve ou desfaça a seleção.</p>
+            </div>
+            <button type="button" disabled={dailyPending} onClick={() => setDailyOpen(false)}
+              className="koma-btn-secondary min-h-11 shrink-0 rounded-xl px-3 text-xs font-bold disabled:opacity-40">Fechar</button>
           </div>
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => handleOpenModal()}
-            className="inline-flex min-h-11 items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl transition-colors"
-            style={{
-              background: 'var(--koma-action-bg)',
-              color: 'var(--koma-action-text)',
-            }}
-          >
-            <Plus className="w-4 h-4" />
-            <span>Novo Grupo</span>
+          <div className="min-h-0 min-w-0 overflow-auto p-3 sm:p-4">
+            {catalogError
+              ? <p role="alert">Não foi possível atualizar os complementos. Feche e tente novamente.</p>
+              : loading ? <p role="status">Carregando complementos…</p>
+                : <CardapioDiarioEditor menuContext={menuContext} grupos={grupos} apiBaseUrl={apiBaseUrl} authHeaders={authHeaders}
+                    onDirtyChange={setDailyPending} onReload={async () => { setDailyPending(false); await fetchCatalogBindings(); }}
+                    onSaved={async () => { onShowNotification?.('Cardápio do dia salvo.', 'success'); await fetchCatalogBindings(false); }} />}
+          </div>
+        </div>
+      </dialog>}
+      {!catalogError && <section aria-label="Grupos de complementos" className="min-w-0 space-y-3">
+      <div className="rounded-xl border border-koma-border bg-koma-panel px-3 py-2.5">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2.5">
+          <div className="min-w-0">
+            <h3 className="text-lg font-bold leading-tight" style={{ fontFamily: 'var(--koma-font-display)' }}>Complementos</h3>
+            <p className="hidden text-xs text-koma-secondary sm:block">Opções, preços e produtos vinculados</p>
+          </div>
+          <button type="button" disabled={loading} onClick={() => handleOpenModal()}
+            className="koma-btn-primary inline-flex min-h-11 shrink-0 items-center justify-center justify-self-end gap-1 rounded-xl px-2.5 text-xs font-bold disabled:opacity-40">
+            <Plus size={16} aria-hidden="true" /> Novo Grupo
           </button>
+          <div className="relative min-w-0">
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" aria-hidden="true" />
+            <input ref={groupSearchRef} type="search" aria-label="Buscar grupo ou opção"
+              placeholder="Grupo / opção" value={search}
+              onChange={event => changeSearch(event.target.value)}
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input py-2 pl-9 pr-2 text-sm text-koma-foreground placeholder:text-xs placeholder:text-koma-muted focus:outline-none focus:border-koma-border-strong" />
+          </div>
+          <div className="min-w-0">
+            <label className="sr-only" htmlFor="complement-group-filter">Filtrar grupos</label>
+            <select id="complement-group-filter" value={groupFilter} onChange={event => setGroupFilter(event.target.value)}
+              className="min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 text-sm text-koma-foreground">
+              <option value="all">Todos os grupos</option>
+              <option value="included">Incluídos</option>
+              <option value="paid">Com acréscimo</option>
+              <option value="unlinked">Sem vínculo</option>
+            </select>
+          </div>
+          {marmitariaCadastro && (
+            <div className="col-span-2">
+              <button type="button" disabled={loading} onClick={() => setDailyOpen(true)}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-koma-secondary hover:bg-koma-raised hover:text-koma-foreground disabled:opacity-40">
+                <ListChecks size={16} aria-hidden="true" /> Disponibilidade em lote
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
       {loading ? (
-        <div className="py-12 text-center text-xs text-koma-muted">Carregando complementos...</div>
+        <div role="status" className="divide-y divide-koma-border rounded-xl border border-koma-border bg-koma-panel">
+          <span className="sr-only">Carregando complementos...</span>
+          {[0, 1, 2].map(row => <div key={row} aria-hidden="true" className="flex min-h-20 items-center justify-between gap-4 px-3 py-4">
+            <div className="space-y-2"><div className="h-4 w-28 rounded bg-koma-raised" /><div className="h-3 w-20 rounded bg-koma-raised" /></div>
+            <div className="h-9 w-20 rounded-lg bg-koma-raised" />
+          </div>)}
+        </div>
       ) : filteredGrupos.length === 0 ? (
         <div className="rounded-2xl border border-koma-border bg-koma-card px-4 py-8 text-center">
           <Layers aria-hidden="true" className="mx-auto mb-3 h-8 w-8 text-koma-muted" />
@@ -582,7 +615,7 @@ function StoreComplements({
             <button
               type="button"
               onClick={() => {
-                setSearch('');
+                changeSearch('');
                 setGroupFilter('all');
                 groupSearchRef.current?.focus();
               }}
@@ -593,146 +626,108 @@ function StoreComplements({
           )}
         </div>
       ) : (
-        <div className="grid items-start grid-cols-[repeat(auto-fill,minmax(min(100%,17.5rem),1fr))] gap-2.5">
+        <ul className="min-w-0 overflow-hidden rounded-xl border border-koma-border bg-koma-panel">
           {filteredGrupos.map((group) => {
             const usage = groupUsageMap.get(group.id) ?? { count: 0, names: [] };
-            const previewNames = usage.names.slice(0, 3);
+            const previewNames = usage.names.slice(0, 2);
             const extraCount = Math.max(0, usage.count - previewNames.length);
+            const hasPaid = group.opcoes.some(option => Number(option.preco_adicional) > 0);
+            const allPaid = hasPaid && group.opcoes.every(option => Number(option.preco_adicional) > 0);
+            const typeLabel = group.tipo === 'meio_a_meio'
+              ? `Meio a meio · ${meioAMeioPricingRuleLabel(group.regra_preco_meio_a_meio)}`
+              : hasPaid ? allPaid ? 'Adicionais pagos' : 'Escolhas gratuitas e pagas' : 'Escolhas incluídas no preço';
+            const rule = marmitariaCadastro && !group.validar_limites_no_pedido
+              ? 'Limites por produto quando configurados'
+              : group.min_selecoes === 0 ? `Até ${group.max_selecoes} ${group.max_selecoes === 1 ? 'opção' : 'opções'}`
+                : group.min_selecoes === group.max_selecoes ? `Escolha ${group.min_selecoes} ${group.min_selecoes === 1 ? 'opção' : 'opções'}`
+                  : `Escolha de ${group.min_selecoes} a ${group.max_selecoes} opções`;
+            const sourceName = group.grupo_origem_id && grupos.find(item => item.id === group.grupo_origem_id)?.nome;
+            const available = group.opcoes.filter(option => option.ativo !== false).length;
+            const categoryCount = group.categoria_ids?.length ?? 0;
+            const matchesOption = (option: OpcaoModificador) =>
+              Boolean(groupQuery && normalizeChoice(option.nome).includes(groupQuery));
+            const matchedOptionSearch = Boolean(groupQuery && !normalizeChoice(group.nome).includes(groupQuery) && group.opcoes.some(matchesOption));
+            const optionsOpen = matchedOptionSearch ? !collapsedSearchMatches.has(group.id) : expanded.has(group.id);
+            const visibleOptions = optionsOpen ? [...group.opcoes].sort((a, b) => (
+              Number(matchesOption(b)) - Number(matchesOption(a)) || a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' })
+            )) : [];
+            const optionsPanelId = `${optionsPanelPrefix}-${group.id}`;
             return (
-            <div key={group.id} className="bg-koma-card border border-koma-border rounded-xl break-inside-avoid p-2.5 flex min-w-0 flex-col justify-between">
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h4
-                      className="mt-1 font-bold text-sm text-koma-foreground"
-                      style={{ fontFamily: 'var(--koma-font-display)' }}
-                    >
-                      <button type="button" onClick={()=>handleOpenModal(group)} className="text-left hover:underline focus-visible:outline-2">{group.nome}</button>
-                    </h4>
-                    {(() => {
-                      const hasPaid = group.opcoes.some(option => Number(option.preco_adicional) > 0);
-                      const allPaid = hasPaid && group.opcoes.every(option => Number(option.preco_adicional) > 0);
-                      const typeLabel = group.tipo === 'meio_a_meio'
-                        ? `Meio a meio · ${meioAMeioPricingRuleLabel(group.regra_preco_meio_a_meio)}`
-                        : hasPaid
-                          ? allPaid
-                            ? 'Adicionais pagos'
-                            : 'Escolhas gratuitas e pagas'
-                          : 'Escolhas incluídas no preço';
-                      return (
-                        <p
-                          className="text-xs font-semibold leading-snug"
-                          style={
-                            hasPaid
-                              ? { background: 'var(--koma-warning-bg)', borderColor: 'var(--koma-warning-border)', color: 'var(--koma-warning-text)' }
-                              : { background: 'var(--koma-info-bg)', borderColor: 'var(--koma-info-border)', color: 'var(--koma-info-text)' }
-                          }
-                        >
-                          {`${typeLabel} · ${group.min_selecoes > 0 ? 'Seleção obrigatória' : 'Seleção opcional'}`}
-                        </p>
-                      );
-                    })()}
-                    <p className="text-xs text-koma-muted mt-0.5 tabular-nums">
-                      {marmitariaCadastro && !group.validar_limites_no_pedido ? 'Limites por produto quando configurados' : group.min_selecoes === 0
-                          ? `Até ${group.max_selecoes} ${group.max_selecoes === 1 ? 'opção' : 'opções'}`
-                          : group.min_selecoes === group.max_selecoes
-                            ? `Escolha ${group.min_selecoes} ${group.min_selecoes === 1 ? 'opção' : 'opções'}`
-                            : `Escolha de ${group.min_selecoes} a ${group.max_selecoes} opções`}
+              <li key={group.id} className="min-w-0 border-b border-koma-border px-3 py-2 last:border-b-0">
+                <div className="grid min-w-0 gap-x-4 gap-y-1.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] lg:items-center">
+                  <div className="min-w-0">
+                    <h4 className="break-words text-base font-bold leading-snug text-koma-foreground" style={{ fontFamily: 'var(--koma-font-display)' }}>{group.nome}</h4>
+                    <p className="break-words text-xs font-semibold leading-snug" style={{ color: hasPaid ? 'var(--koma-warning-text)' : 'var(--koma-info-text)' }}>
+                      {`${typeLabel} · ${group.min_selecoes > 0 ? 'Seleção obrigatória' : 'Seleção opcional'}`}
                     </p>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenModal(group)}
-                      className="grid min-h-11 min-w-11 place-items-center text-koma-muted hover:text-koma-foreground rounded-xl hover:bg-koma-raised transition-colors"
-                      title="Editar"
-                    >
-                      <Edit3 className="w-4 h-4" />
+                  <div className="min-w-0 break-words text-xs leading-snug text-koma-secondary">
+                    <p><strong className="font-semibold tabular-nums text-koma-foreground">{usage.count ? `${usage.count} ${usage.count === 1 ? 'produto' : 'produtos'}` : categoryCount ? `${categoryCount} ${categoryCount === 1 ? 'categoria vinculada' : 'categorias vinculadas'}` : 'Sem vínculo'}</strong>
+                      {previewNames.length > 0 && ` · ${previewNames.join(', ')}${extraCount ? ` +${extraCount}` : ''}`}
+                      {usage.count > 0 && categoryCount > 0 && ` · ${categoryCount} ${categoryCount === 1 ? 'categoria' : 'categorias'}`}
+                    </p>
+                    <p>{rule} · {available}/{group.opcoes.length} disponíveis</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
+                    <button type="button" aria-expanded={optionsOpen} aria-controls={optionsPanelId}
+                      onClick={() => (matchedOptionSearch ? setCollapsedSearchMatches : setExpanded)(current => {
+                        const next = new Set(current);
+                        if (next.has(group.id)) next.delete(group.id); else next.add(group.id);
+                        return next;
+                      })}
+                      className="inline-flex min-h-11 items-center gap-1 rounded-lg px-1 text-xs font-bold text-koma-foreground hover:underline focus-visible:outline-2">
+                      Opções ({group.opcoes.length}) <ChevronDown size={14} aria-hidden="true" className={optionsOpen ? 'rotate-180' : undefined} />
                     </button>
-
+                    <button type="button" aria-label="Vincular produtos" onClick={e => { e.currentTarget.focus(); setAssigning(group); }}
+                      className="koma-btn-secondary min-h-11 rounded-xl px-2.5 text-xs font-bold focus-visible:outline-2">
+                      Vincular
+                    </button>
+                    <button type="button" title="Editar" onClick={() => handleOpenModal(group)}
+                      className="koma-btn-secondary inline-flex min-h-11 items-center gap-1 rounded-xl px-2.5 text-xs font-bold focus-visible:outline-2">
+                      <Edit3 size={14} aria-hidden="true" /> Editar
+                    </button>
                   </div>
                 </div>
-
-                {group.grupo_origem_id && (
-                  <p className="mt-2 text-xs font-medium" style={{ color: 'var(--koma-success-text)' }}>
-                    Sincronizado com {grupos.find(item => item.id === group.grupo_origem_id)?.nome || 'complementos'}. Altere a disponibilidade na origem.
-                  </p>
-                )}
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <button type="button" onClick={e=>{e.currentTarget.focus();setAssigning(group);}}
-                    className="min-h-11 flex-1 rounded-xl border border-koma-border bg-koma-raised px-2 text-xs font-bold text-koma-foreground focus-visible:outline-2">
-                    Atribuir a produtos
-                  </button>
-                </div>
-                <details open={expanded.current.has(group.id)} onToggle={event=>{
-                  if(event.currentTarget.open) expanded.current.add(group.id);
-                  else expanded.current.delete(group.id);
-                }} className="mt-1 space-y-1.5">
-                  <summary className="cursor-pointer min-h-11 py-3 text-xs font-semibold text-koma-secondary">Ver <span>{group.opcoes.length} {group.opcoes.length===1?'opção cadastrada':'opções cadastradas'}</span></summary>
-                  {[...group.opcoes].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' })).map((option) => (
-                    <div key={option.id || option.nome} className="flex items-center justify-between gap-2 text-xs bg-koma-raised px-2.5 py-2 rounded-xl border border-koma-border">
-                      <span className="min-w-0 flex-1 text-koma-foreground font-medium">
-                        {option.nome}
-                        {option.ativo === false && (
-                          <small className="ml-2 text-xs font-semibold" style={{ color: 'var(--koma-warning-text)' }}>
-                            Pausado
-                          </small>
+                <div id={optionsPanelId} hidden={!optionsOpen} className="min-w-0 border-t border-koma-border pt-2">
+                  {optionsOpen && <>
+                  {sourceName && <p className="mb-2 text-xs text-koma-secondary">A disponibilidade dos adicionais automáticos acompanha {sourceName}.</p>}
+                  <div className="grid min-w-0 gap-1 sm:grid-cols-2">
+                    {visibleOptions.map(option => (
+                      <div key={option.id || option.nome} className="flex min-w-0 items-center gap-2 rounded-lg border border-koma-border bg-koma-card px-2 py-1 text-xs">
+                        <div className="min-w-0 flex-1 break-words">
+                          {option.id && !option.opcao_origem_id ? (
+                            <button type="button" aria-label={`Editar opção ${option.nome}`}
+                              onClick={event => { event.currentTarget.focus(); handleOpenModal(group, option.id); }}
+                              className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-md text-left text-xs font-semibold text-koma-foreground hover:underline focus-visible:outline-2">
+                              <span className="min-w-0 [overflow-wrap:anywhere]">{option.nome}</span>
+                              <Edit3 size={13} className="shrink-0 text-koma-secondary" aria-hidden="true" />
+                            </button>
+                          ) : <p className="font-semibold text-koma-foreground">{option.nome}</p>}
+                          <p className={clsx('text-koma-secondary', option.id && !option.opcao_origem_id && '-mt-1 pb-1')}>{option.ativo === false ? 'Pausado' : 'Disponível'}{option.opcao_origem_id ? ' · Automático' : ''}</p>
+                        </div>
+                        <span className="shrink-0 font-semibold tabular-nums text-koma-secondary">
+                          {option.preco_adicional > 0 ? `+ R$ ${Number(option.preco_adicional).toFixed(2).replace('.', ',')}` : 'Incluído'}
+                        </span>
+                        {option.id && !option.opcao_origem_id && (
+                          <button type="button" disabled={pendingOptionId !== null} onClick={() => void toggleOptionAvailability(option)}
+                            aria-label={`${option.ativo === false ? 'Reativar' : 'Pausar'} ${option.nome}`}
+                            className="koma-btn-secondary min-h-11 shrink-0 rounded-lg px-2 text-xs font-bold disabled:opacity-50">
+                            {pendingOptionId === option.id ? 'Salvando…' : option.ativo === false ? 'Reativar' : 'Pausar'}
+                          </button>
                         )}
-                      </span>
-                      <span className="shrink-0 text-koma-muted font-semibold tabular-nums">
-                        {option.preco_adicional > 0 ? `+ R$ ${Number(option.preco_adicional).toFixed(2).replace('.', ',')}` : 'Grátis'}
-                      </span>
-                      {option.id && !option.opcao_origem_id && (
-                        <button
-                          type="button"
-                          disabled={pendingOptionId !== null}
-                          onClick={() => void toggleOptionAvailability(option)}
-                          aria-label={`${option.ativo === false ? 'Reativar' : 'Pausar'} ${option.nome}`}
-                          className="ml-1 shrink-0 rounded-lg border border-koma-border bg-koma-card px-2.5 py-1 text-xs font-bold text-koma-secondary hover:text-koma-foreground disabled:opacity-50"
-                        >
-                          {pendingOptionId === option.id ? 'Salvando...' : option.ativo === false ? 'Reativar' : 'Pausar'}
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                  <button type="button" onClick={()=>handleDeleteGrupo(group.id)} className="min-h-11 text-xs font-bold px-2" style={{color:'var(--koma-danger-text)'}}>Excluir grupo</button>
-                </details>
-              </div>
-
-              <div className="mt-1 pt-2 border-t border-koma-border text-xs text-koma-muted space-y-1.5">
-                {usage.count > 0 ? (
-                  <p className="leading-relaxed">
-                    <strong className="font-semibold text-koma-foreground tabular-nums">
-                      Usado {usage.count} {usage.count === 1 ? 'vez' : 'vezes'}:
-                    </strong>{' '}
-                    <span className="text-koma-secondary">
-                      {previewNames.join(', ')}
-                      {extraCount > 0 ? ` +${extraCount}` : ''}
-                    </span>
-                  </p>
-                ) : (
-                  <p className="text-koma-muted">
-                    Ainda não vinculado a nenhum produto.
-                  </p>
-                )}
-
-                {!marmitariaCadastro && (group.categoria_ids || []).length > 0 && (
-                  <div className="flex justify-between gap-3">
-                    <span>Categorias vinculadas:</span>
-                    <span className="font-semibold text-koma-foreground tabular-nums">
-                      {(group.categoria_ids || []).length}
-                      {group.incluir_subcategorias !== false ? ' + subcategorias' : ''}
-                    </span>
+                      </div>
+                    ))}
                   </div>
-                )}
-              </div>
-            </div>
+                  <button type="button" onClick={() => handleDeleteGrupo(group.id)} className="min-h-11 px-2 text-xs font-bold" style={{color:'var(--koma-danger-text)'}}>Excluir grupo</button>
+                  </>}
+                </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
 
-      </div>}
+      </section>}
       {isModalOpen && (
         <dialog ref={dialogRef} aria-modal="true" aria-labelledby={dialogTitleId}
           onCancel={event => { event.preventDefault(); if (!saving) setIsModalOpen(false); }}
@@ -750,7 +745,7 @@ function StoreComplements({
           className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-3xl max-h-[calc(100dvh_-_2rem)] overflow-hidden rounded-2xl border border-koma-border bg-koma-panel p-0 text-koma-foreground shadow-2xl backdrop:bg-black/60">
           <div className="p-3 sm:p-4 space-y-3 max-h-[calc(100dvh_-_2rem)] flex flex-col">
             <div className="flex items-center justify-between border-b border-koma-border pb-3 shrink-0">
-              <h3 id={dialogTitleId} className="font-bold text-sm text-koma-foreground flex items-center gap-2" style={{ fontFamily: 'var(--koma-font-display)' }}>
+              <h3 id={dialogTitleId} className="flex items-center gap-2 text-base font-bold text-koma-foreground" style={{ fontFamily: 'var(--koma-font-display)' }}>
                 <Layers className="w-4 h-4" style={{ color: 'var(--koma-success-text)' }} />
                 {editingGrupo ? 'Editar Grupo de Complementos' : 'Novo Grupo de Complementos'}
               </h3>
@@ -780,6 +775,95 @@ function StoreComplements({
                   className="min-h-11 w-full px-3 py-2 bg-koma-input border border-koma-border rounded-xl text-sm text-koma-foreground focus:outline-none focus:border-koma-border-strong"
                   required
                 />
+              </div>
+
+              {marmitariaCadastro && <div
+                className="space-y-2 rounded-xl border border-koma-border p-2"
+                style={{
+                  background: 'var(--koma-success-bg)',
+                  borderColor: 'var(--koma-success-border)',
+                }}
+              >
+                <div className="grid grid-cols-[minmax(0,1fr)_5rem_auto] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_6rem_auto]">
+                <label className="block min-w-0 text-xs text-koma-muted">Nome da nova opção
+                  <input aria-label="Nome da nova opção" placeholder="Ex.: Costela cozida" value={newOptionName} disabled={saving} onChange={event => { setNewOptionName(event.target.value); setNewOptionError(''); }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleAddOpcao(); } }} className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" />
+                </label>
+                  <label className="min-w-0 text-xs text-koma-muted">Preço (R$)
+                    <input aria-label="Valor da nova opção" type="number" min="0" step="0.01" value={newOptionPrice} disabled={saving} onChange={event => { setNewOptionPrice(event.target.value); setNewOptionError(''); }} className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground tabular-nums" />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleAddOpcao}
+                    disabled={saving || !newOptionName.trim()}
+                    className="min-h-11 shrink-0 rounded-xl px-2.5 py-2 text-xs font-bold disabled:opacity-50"
+                    style={{
+                      background: 'var(--koma-action-bg)',
+                      color: 'var(--koma-action-text)',
+                    }}
+                  >
+                    <Plus size={18}/><span className="sr-only">Adicionar à lista</span>
+                  </button>
+                </div>
+                <p className="text-xs text-koma-muted">R$ 0 = incluído.</p>
+                {editingGrupo && grupos.some(group => group.grupo_origem_id === editingGrupo.id) && <p className="text-xs text-koma-muted">O adicional pago será criado automaticamente com o preço configurado no grupo de adicionais.</p>}
+                {newOptionError && <p role="alert" className="text-xs font-semibold" style={{ color: 'var(--koma-danger-text)' }}>{newOptionError}</p>}
+              </div>}
+              <div className="space-y-2 pt-2 border-t border-koma-border">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-bold text-koma-foreground">Opções e preços</h4>
+                  {!marmitariaCadastro && <button
+                    type="button"
+                    onClick={handleAddOpcao}
+                    className="inline-flex min-h-11 items-center gap-1 px-1.5 text-xs font-bold"
+                    style={{ color: 'var(--koma-success-text)' }}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Adicionar Opção</span>
+                  </button>}
+                </div>
+                {editingGrupo && <label className="block text-xs text-koma-muted">Buscar opção neste grupo<input aria-label="Buscar opção neste grupo" value={optionSearch} onChange={event => setOptionSearch(event.target.value)} placeholder="Ex.: costela" className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" /></label>}
+
+                <div className="space-y-2">
+                  {opcoes.map((option, index) => ({ option, index })).filter(({ option }) => !option.nome || option.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').includes(optionSearch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR'))).map(({ option, index }) => (
+                    <div key={`${option.id || 'new'}-${index}`} className="flex items-center gap-2 bg-koma-card p-2 rounded-xl border border-koma-border">
+                      <input
+                        type="text"
+                        ref={option.id && option.id === editOptionId.current ? editOptionNameRef : undefined}
+                        autoFocus={!option.id && !option.nome}
+                        disabled={Boolean(grupoOrigemId && option.opcao_origem_id)}
+                        aria-label={`Nome da opção ${index + 1}`}
+                        placeholder="Nome da opção (ex: Bacon Crocante)"
+                        value={option.nome}
+                        onChange={(event) => handleOpcaoChange(index, 'nome', event.target.value)}
+                        className="min-h-10 min-w-0 flex-1 px-2.5 py-1.5 bg-koma-input border border-koma-border rounded-lg text-xs text-koma-foreground focus:outline-none focus:border-koma-border-strong"
+                        required
+                      />
+                      <div className="relative w-[4.75rem] shrink-0 sm:w-24">
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-koma-muted">R$</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          aria-label={`Preço da opção ${index + 1} em reais`}
+                          value={option.preco_adicional}
+                          onChange={(event) => handleOpcaoChange(index, 'preco_adicional', event.target.value)}
+                          className="min-h-10 w-full pl-8 pr-2 py-1.5 bg-koma-input border border-koma-border rounded-lg text-xs text-koma-foreground tabular-nums focus:outline-none focus:border-koma-border-strong"
+                        />
+                      </div>
+                      {!option.opcao_origem_id && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveOpcao(index)}
+                          className="grid min-h-10 min-w-10 place-items-center rounded-lg hover:bg-koma-raised"
+                          style={{ color: 'var(--koma-danger-text)', minWidth: 44, minHeight: 44 }}
+                          aria-label="Remover opção"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
 
               <details className="space-y-2 rounded-xl border border-koma-border px-3">
@@ -957,93 +1041,6 @@ function StoreComplements({
                   Para quentinhas, configure o mínimo e o máximo em cada tamanho na aba Produtos.
                 </div>
               )}
-              {marmitariaCadastro && <div
-                className="space-y-2 rounded-xl border border-koma-border p-2"
-                style={{
-                  background: 'var(--koma-success-bg)',
-                  borderColor: 'var(--koma-success-border)',
-                }}
-              >
-                <div className="grid grid-cols-[minmax(0,1fr)_6rem_auto] items-end gap-2">
-                <label className="block min-w-0 text-xs text-koma-muted">Nome da nova opção
-                  <input aria-label="Nome da nova opção" placeholder="Ex.: Costela cozida" value={newOptionName} disabled={saving} onChange={event => { setNewOptionName(event.target.value); setNewOptionError(''); }} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); handleAddOpcao(); } }} className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" />
-                </label>
-                  <label className="min-w-0 text-xs text-koma-muted">Preço (R$)
-                    <input aria-label="Valor da nova opção" type="number" min="0" step="0.01" value={newOptionPrice} disabled={saving} onChange={event => { setNewOptionPrice(event.target.value); setNewOptionError(''); }} className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground tabular-nums" />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleAddOpcao}
-                    disabled={saving || !newOptionName.trim()}
-                    className="min-h-11 shrink-0 rounded-xl px-2.5 py-2 text-xs font-bold disabled:opacity-50"
-                    style={{
-                      background: 'var(--koma-action-bg)',
-                      color: 'var(--koma-action-text)',
-                    }}
-                  >
-                    <Plus size={18}/><span className="sr-only">Adicionar à lista</span>
-                  </button>
-                </div>
-                <p className="text-xs text-koma-muted">R$ 0 = incluído.</p>
-                {editingGrupo && grupos.some(group => group.grupo_origem_id === editingGrupo.id) && <p className="text-xs text-koma-muted">O adicional pago será criado automaticamente com o preço configurado no grupo de adicionais.</p>}
-                {newOptionError && <p role="alert" className="text-xs font-semibold" style={{ color: 'var(--koma-danger-text)' }}>{newOptionError}</p>}
-              </div>}
-              <div className="space-y-2 pt-2 border-t border-koma-border">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-koma-muted">Opções que o cliente poderá escolher</label>
-                  {!marmitariaCadastro && <button
-                    type="button"
-                    onClick={handleAddOpcao}
-                    className="text-xs font-bold inline-flex items-center gap-1"
-                    style={{ color: 'var(--koma-success-text)' }}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Adicionar Opção</span>
-                  </button>}
-                </div>
-                <label className="block text-xs text-koma-muted">Buscar opção neste grupo<input aria-label="Buscar opção neste grupo" value={optionSearch} onChange={event => setOptionSearch(event.target.value)} placeholder="Ex.: costela" className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" /></label>
-
-                <div className="space-y-2">
-                  {opcoes.map((option, index) => ({ option, index })).filter(({ option }) => !option.nome || option.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').includes(optionSearch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR'))).map(({ option, index }) => (
-                    <div key={`${option.id || 'new'}-${index}`} className="flex items-center gap-2 bg-koma-card p-2 rounded-xl border border-koma-border">
-                      <input
-                        type="text"
-                        autoFocus={!option.id && !option.nome}
-                        disabled={Boolean(grupoOrigemId && option.opcao_origem_id)}
-                        aria-label={`Nome da opção ${index + 1}`}
-                        placeholder="Nome da opção (ex: Bacon Crocante)"
-                        value={option.nome}
-                        onChange={(event) => handleOpcaoChange(index, 'nome', event.target.value)}
-                        className="min-h-10 min-w-0 flex-1 px-2.5 py-1.5 bg-koma-input border border-koma-border rounded-lg text-xs text-koma-foreground focus:outline-none focus:border-koma-border-strong"
-                        required
-                      />
-                      <div className="w-24 shrink-0 relative">
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-koma-muted">R$</span>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={option.preco_adicional}
-                          onChange={(event) => handleOpcaoChange(index, 'preco_adicional', event.target.value)}
-                          className="min-h-10 w-full pl-8 pr-2 py-1.5 bg-koma-input border border-koma-border rounded-lg text-xs text-koma-foreground tabular-nums focus:outline-none focus:border-koma-border-strong"
-                        />
-                      </div>
-                      {!option.opcao_origem_id && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveOpcao(index)}
-                          className="grid min-h-10 min-w-10 place-items-center rounded-lg hover:bg-koma-raised"
-                          style={{ color: 'var(--koma-danger-text)', minWidth: 44, minHeight: 44 }}
-                          aria-label="Remover opção"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
               {marmitariaCadastro && (
                 <details className="space-y-2 rounded-xl border border-koma-border p-3">
                   <summary className="cursor-pointer text-xs font-bold text-koma-foreground">Configuração dos adicionais pagos</summary>
