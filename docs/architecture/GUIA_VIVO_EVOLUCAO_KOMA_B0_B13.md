@@ -285,16 +285,18 @@ O caminho de reautenticação dos links não altera credenciais, gateway nem cal
 ### B7 — Integrações oficiais com marketplaces (foco principal: iFood)
 
 <!-- B7-STATUS:START -->
-**Estado vigente (21/12/2026):** `Order` e `Events` homologados em sandbox oficial; código integrado e backend publicado; **piloto comercial desligado e oferta indisponível**. Base da `main`: `b13b0e6`; backend Railway em `43615ee`, descendente do merge do [PR #1809](https://github.com/Georlan/sistema-gourmet-bistro/pull/1809). Publicação de código não equivale a ativação. O contrato `connect_ifood` continua `planned`, `available=false` e `purchasable=false`.
+**Estado vigente (21/12/2026):** `Order` e `Events` homologados em sandbox oficial; código integrado e backend publicado; **piloto comercial desligado e oferta indisponível**. Base de código conferida nesta revisão: `b539c03e`; último backend Railway observado na auditoria: `43615ee`, descendente do merge do [PR #1809](https://github.com/Georlan/sistema-gourmet-bistro/pull/1809). Publicação de código não equivale a ativação. O contrato `connect_ifood` continua `planned`, `available=false` e `purchasable=false`.
 
 | Frente | Confirmado | Falta para avançar |
 |---|---|---|
-| App, credenciais e loja | Portal conferido em 21/12: perfil Profissional, app comercial KÔMA PDV Homologado, `Events`/`Order` habilitados, painel de credencial existente e **nenhum merchant autorizado**. Chamados #37518600 e #37574237 fechados, sem reemissão confirmada. Webhook sem URL e Logs de Eventos sem resultados na tela consultada. A inspeção do serviço KÔMA no Railway não encontrou nomes de variáveis iFood, inclusive seladas. A consulta de 15 a 21/12 não retornou menções iFood em runtime nem DNS correspondente; isso não substitui validação no Portal. | Regularizar credencial comercial antes de uso e guardar só em cofre. Com consentimento do lojista, solicitar autorização da candidata ID 8 e vincular o par exato tenant/merchant após aprovação. Excluir IDs 1 e 6. |
+| App, credenciais e loja | App centralizado KÔMA PDV homologado. Em 21/12 às 17h47 BRT, o Portal do Parceiro confirmou **“Integração autorizada”** para uma unidade candidata, após solicitação específica de **Order + Events**. A integração anterior foi preservada. Chamados #37518600 e #37574237 fechados; reemissão segura de credencial não confirmada. | Identificar ou cadastrar a unidade correta no KÔMA e confirmar o par exato tenant/merchant. Não presumir ID 8; excluir IDs 1 e 6. Regularizar a credencial comercial no cofre e emitir token novo após o aceite. Autorização do portal não é prova de credencial, vínculo interno, polling ou pedido importado. |
 | Pedidos, Caixa e eventos | [#1789](https://github.com/Georlan/sistema-gourmet-bistro/pull/1789) consolidou #1749/#1755; [#1799](https://github.com/Georlan/sistema-gourmet-bistro/pull/1799) integrou classificação de pagamento; [#1857](https://github.com/Georlan/sistema-gourmet-bistro/pull/1857) separou bancada de operação real na UI; [#1809](https://github.com/Georlan/sistema-gourmet-bistro/pull/1809) ligou a recuperação pelo catálogo persistido ao runner supervisionado. #3012 provou inbox, ACK após commit, revisão de vínculos, uma comanda, replay sem duplicação e eventos oficiais de aceite/pronto/despacho. Há cancelamento oficial comprovado em teste separado. | Primeiro turno autorizado com um único poller supervisionado, aceite manual, de-para conferido e rollback sem apagar inbox/outbox. Validar recuperação oficial de detalhe antes de operar. Poller não sobe com a API; o serviço de webhook existe, mas não há rota HTTP montada. Webhook e operação contínua não são pré-requisitos do piloto supervisionado por polling. |
 | Catálogo e financeiro | De-para e pendências de itens/adicionais integrados. Cartão pré-pago provado no sandbox; Pix online, dinheiro, forma desconhecida e bloqueio de pagamento misto cobertos em QA, sem equivalência a prova comercial. | Obter e homologar módulos adicionais para publicar catálogo/disponibilidade e conciliar repasses com extrato. Não cobrar de novo pedido pré-pago, nem confundir taxa do pedido com liquidação. |
 | Outros marketplaces | Contrato comum, sem conector oficial operacional comprovado para 99Food, Keeta, Rappi ou aiqfome. | Trilha separada, após demanda e acesso oficial. |
 
-**Próximo marco:** credencial comercial válida e autorização verificável de uma loja piloto. Só depois preparar primeiro turno assistido. Ver [evidências e checklist](b7/tasklist-operacao-ifood.md) e [runbook](b7/piloto-ifood-food.md).
+**Avanço em revisão, não publicado:** [PR #1915](https://github.com/Georlan/sistema-gourmet-bistro/pull/1915) em rascunho, com expurgo independente do importador validado no PostgreSQL 17 e CI verde no SHA `f1189a79`. Faltam revisão, prova oficial de recuperação no sandbox e comprovação do agendamento/alerta do expurgo. A janela de leitura de oito minutos não garante remoção na mesma hora; medir atraso da limpeza enquanto o importador estiver desligado.
+
+**Próximo marco:** credencial segura, par exato cadastrado no KÔMA e recuperação homologada. Só depois fazer turno assistido com aceite manual e uma autoridade para confirmar, imprimir e despachar. Não mexer na integração anterior durante a preparação. Ver [evidências e checklist](b7/tasklist-operacao-ifood.md) e [runbook](b7/piloto-ifood-food.md).
 <!-- B7-STATUS:END -->
 
 **Como manter atualizado:** este trecho é a única leitura de estado atual do B7 no Guia. Atualizar o quadro no mesmo PR que muda comportamento, escopo, bloqueio ou evidência, com data, SHA e fonte; mudanças externas ficam em PR documental. Não inferir ativação ou homologação a partir de merge. A Seção N e as notas antigas são retratos nas datas auditadas, não estados concorrentes.
@@ -1079,6 +1081,32 @@ Logística avançada permanece subfrente B4 (despacho, frota, mapa, rastreio, ta
 Fixar SHA de origin/main, confrontar PRs abertos/merges, scale-up-tracker, Product DNA, AGENTS.md, product-contract.json e código/testes. Decompor cada capacidade em critérios atômicos com IDs estáveis, peso justificado e evidência arquivo:linha/SHA/teste. Separar estrutura técnica, comportamento integrado, publicação e homologação; classificar ausente, não verificado, fundação, parcial, integrado, publicado, homologado ou bloqueado. Não inferir inexistência de ausência de busca; não contar mocks, telas ou flags como operação real. Uma nota atual por capacidade e por bloco será calculada posteriormente com denominador explícito, sem misturar histórico ou duplicar dependências. Para TEF, por exemplo, medir estrutura própria e reutilizável sem confundir com pagamento físico; apresentar lacunas e confiança. Proteger ID 6, usar dados sintéticos e ambientes isolados, sem transações reais. Não corrigir produto durante a auditoria; abrir backlog focal após relatório.
 
 ---
+
+## Painel de situação B0–B18 (21/12/2026)
+
+Leitura de decisão sobre `main` até `b539c03e`, evidências de produção identificadas e lacunas ainda abertas na auditoria. As porcentagens da Seção N são a fotografia de 16/12; este corte não recalcula maturidade, nem converte código, bancada ou PR aberto em operação comercial.
+
+| Bloco | Situação e próximo marco |
+|---|---|
+| B0 · Infra | Operacional; smoke de produção passou em 21/12. Próximo: ensaio de restauração que inclua banco, Storage e API. |
+| B1 · Segurança | RLS, permissões e trilhas em uso. Próximo: provar revogação imediata de conexões abertas e validar a assinatura PagBank em produção. |
+| B2 · Performance | Otimizações de pedido e carregamento integradas; #1909 eliminou travas no primeiro uso de catálogo. Próximo: medir p95 e primeira ação em aparelhos modestos. |
+| B3 · Cardápio | #1912/#1913 unificaram grupos e ações do dia; produção verificada para #1913. Próximo: turnos/preços programados e prova dos modelos por peso e rodízio. |
+| B4 · Caixa e operação | Núcleo de pedidos, turno e filas integrados. Próximo: prova em campo de Garçom/Entregador e saída física nas térmicas. |
+| B5 · Pagamentos | Pix e mecanismos de divisão com evidência nos respectivos ambientes. Próximo: estorno/conciliação PagBank e SmartPOS físico; TEF e fiado sem entrega comprovada. |
+| B6 · SaaS | Provisionamento, trial e cobrança Asaas via Pix convencional têm evidências. Próximo: homologar as outras modalidades e fechar contratação avulsa; preservar preços e Founders. |
+| B7 · iFood | [Estado canônico e próximo marco](#b7--integrações-oficiais-com-marketplaces-foco-principal-ifood). |
+| B8 · Financeiro e estoque | Motor de compras, custos, estoque e financeiro integrado. Próximo: fechamento em campo, CMV real versus teórico, margem por canal e exportações. |
+| B9 · CRM | Segmentos, funil e cupons têm base integrada. Próximo: reversão de benefício no cancelamento e piloto de recompra com consentimento. |
+| B10 · Fiscal do restaurante | Cofre e pré-voo disponíveis; emissão real NFC-e/SEFAZ não comprovada. Próximo: primeiro provedor e homologação fiscal. |
+| B11 · Escala | Existe bancada PG17 de 100 lojas. Próximo: repetir com RTT de 25 ms, reduzir a espera em fila e provar que não piora com 1, 10 e 25 lojas. |
+| B12 · Continuidade | Filas, recuperação e diário de impressão existem; não equivalem a PDV offline. Próximo: ensaio físico de queda, reconexão e deduplicação. |
+| B13 · Implantação | Cadastro guiado e importação em rascunho existem. Próximo: importar complementos com revisão e medir primeira venda sem depender do fundador. |
+| B14 · Governança | Legal 3.9 integrada, não ativada; aceite vigente não muda. Próximo: validação fiscal e transição PJ antes de alterar a oferta. |
+| B15 · Redes | Candidato; troca de unidades é base, não gestão de franquia. Próximo: provar demanda e catálogo matriz com isolamento. |
+| B16 · API e parceiros | Candidato; adaptadores e MCP interno não equivalem a API pública. Próximo: especificar contrato v1 com um parceiro piloto. |
+| B17 · Inteligência | Candidato; prévias e regras, sem automação liberada para cliente. Próximo: resumo de turno verificável antes de previsão. |
+| B18 · Autoatendimento | Candidato; fundações no motor de pedidos, sem totem operacional comprovado. Próximo: piloto físico com sessão, pagamento e recuperação. |
 
 ## Seção N — Auditoria Integral B0–B18 (16/12/2026 — Guia Vivo v3)
 
