@@ -9,17 +9,18 @@ interface Props {
   selected: PaymentMethod | null;
   onSelect: (method: PaymentMethod) => void;
   fulfillment: CardapioFulfillment | null;
+  unavailableReason?: string;
 }
 
-export default function CardapioPaymentOptions({ available, selected, onSelect, fulfillment }: Props) {
+export default function CardapioPaymentOptions({ available, selected, onSelect, fulfillment, unavailableReason }: Props) {
   const optionId = useId();
   if (available.length === 0) {
     return (
       <p
-        role="status"
-        className="rounded-2xl border border-amber-500/25 bg-amber-500/10 p-3.5 text-xs leading-relaxed text-[var(--km-ink)]"
+        role="alert"
+        className="rounded-2xl border border-[var(--km-alert-border)] bg-[var(--km-alert-soft)] p-3.5 text-xs font-semibold leading-relaxed text-[var(--km-alert-text)]"
       >
-        {PAYMENT_UNAVAILABLE_MESSAGE}
+        {unavailableReason || PAYMENT_UNAVAILABLE_MESSAGE}
       </p>
     );
   }
@@ -39,12 +40,13 @@ export default function CardapioPaymentOptions({ available, selected, onSelect, 
         return (
           <button
             key={method}
+            id={`payment-option-${method}`}
             type="button"
             aria-pressed={isSelected}
             aria-label={PAYMENT_LABELS[method]}
             aria-describedby={timingId}
             onClick={() => onSelect(method)}
-            className={`relative flex flex-col items-center justify-center gap-2 min-h-[82px] rounded-2xl border px-3 py-3 text-center transition active:scale-[0.98] cursor-pointer ${
+            className={`relative flex flex-col items-center justify-center gap-2 min-h-[82px] rounded-2xl border px-3 py-3 text-center transition active:scale-[0.98] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--km-focus)] ${
               isSelected
                 ? 'border-[var(--km-accent-border)] bg-[var(--km-accent-soft)] text-[var(--km-ink)] ring-2 ring-[var(--km-accent-soft)] shadow-sm'
                 : 'border-[var(--km-line)] bg-[var(--km-card)] text-[var(--km-ink-2)] hover:border-[var(--km-accent-border)] hover:text-[var(--km-ink)]'
