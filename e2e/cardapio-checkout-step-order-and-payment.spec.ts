@@ -344,3 +344,26 @@ test('reconhecimento tardio preserva o nome informado e o ponto de retirada', as
   await expect(page.locator('#checkout-card')).toContainText('Ana QA');
   await expect(page.locator('#checkout-card')).toContainText('Rua Sintética');
 });
+
+test('a consulta atrasada do CEP respeita os campos editados durante a busca', async ({ page }) => {
+  await setupMenuMocks(page, () => makeSyntheticMenu());
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('https://viacep.com.br/**', async route => {
+    await pending;
+    await route.fulfill({ json: { cep: '60000-000', logradouro: 'Rua sugerida', bairro: 'Bairro sugerido', localidade: 'Fortaleza', uf: 'CE' } });
+  });
+  const cart = await addItemAndOpenCart(page);
+  await cart.locator('#btn-confirm-order').click();
+  const request = page.waitForRequest('https://viacep.com.br/**');
+  await cart.locator('#delivery-address-cep').fill('60000000');
+  await request;
+  await cart.locator('#delivery-address-logradouro').fill('Rua da Feira');
+  await cart.locator('#delivery-address-numero').fill('20');
+  await cart.locator('#delivery-address-bairro').fill('Centro');
+  release();
+  await expect(cart.getByText(/Endereço sugerido pelo CEP/)).toBeVisible();
+  await expect(cart.locator('#delivery-address-logradouro')).toHaveValue('Rua da Feira');
+  await expect(cart.locator('#delivery-address-numero')).toHaveValue('20');
+  await expect(cart.locator('#delivery-address-bairro')).toHaveValue('Centro');
+});

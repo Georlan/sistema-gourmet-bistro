@@ -34,6 +34,7 @@ export default function PostalCodeLookupStatus({
       return undefined;
     }
 
+    const initial = valueRef.current;
     const controller = new AbortController();
     setStatus('loading');
     const timer = window.setTimeout(async () => {
@@ -48,10 +49,10 @@ export default function PostalCodeLookupStatus({
         if (normalizePostalCode(current.cep) !== postalCode) return;
         onChangeRef.current({
           ...current,
-          logradouro: address.street || current.logradouro,
-          bairro: address.neighborhood || current.bairro,
-          cidade: address.city || current.cidade,
-          uf: address.state || current.uf,
+          logradouro: current.logradouro === initial.logradouro ? address.street || current.logradouro : current.logradouro,
+          bairro: current.bairro === initial.bairro ? address.neighborhood || current.bairro : current.bairro,
+          cidade: current.cidade === initial.cidade ? address.city || current.cidade : current.cidade,
+          uf: current.uf === initial.uf ? address.state || current.uf : current.uf,
           cep: address.postalCode,
           latitude: null,
           longitude: null,
