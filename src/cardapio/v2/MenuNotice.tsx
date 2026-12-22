@@ -5,7 +5,7 @@ import "./menuNotice.css";
 type NoticeProps = { simulation: true } | { simulation?: false; notice: string; onDismiss: () => void };
 
 export default function MenuNotice(props: NoticeProps) {
-  if (props.simulation) return (
+  if (!("notice" in props)) return (
     <div className="km-sim-pill" aria-label="Modo simulação local ativo">
       <span className="km-sim-pill__dot" aria-hidden="true" />
       <span>Simulação local</span>
