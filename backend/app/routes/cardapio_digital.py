@@ -73,7 +73,7 @@ from ..services.online_order_policy import (
     next_schedule_opening,
     next_schedule_opening_label,
 )
-from ..services.delivery_fee_policy import resolve_distance_delivery_fee
+from ..services.delivery_fee_policy import public_delivery_areas, resolve_distance_delivery_fee
 from ..catalog_ordering import (
     ordered_categories as _ordered_categories,
     ordered_products as _ordered_products,
@@ -453,7 +453,9 @@ def _public_restaurant_payload(
         "frete_gratis_valor": float(configuracao.frete_gratis_valor or 0.0) if configuracao and configuracao.frete_gratis_valor is not None else 0.0,
         "tipo_taxa_entrega": configuracao.tipo_taxa_entrega if configuracao and configuracao.tipo_taxa_entrega else "fixa",
         "taxa_entrega_fixa": float(configuracao.taxa_entrega_fixa) if configuracao and configuracao.taxa_entrega_fixa is not None else None,
-        "tabela_taxas_bairros": configuracao.tabela_taxas_bairros if configuracao and configuracao.tabela_taxas_bairros else [],
+        "tabela_taxas_bairros": public_delivery_areas(
+            restaurante.id, configuracao.tabela_taxas_bairros if configuracao else []
+        ),
         "tabela_taxas_km": configuracao.tabela_taxas_km if configuracao and configuracao.tabela_taxas_km else [],
         "taxa_entrega_padrao": float(configuracao.taxa_entrega_fixa) if configuracao and configuracao.taxa_entrega_fixa is not None else None,
         "cardapio_ativo_id": cardapio_ativo_id or (getattr(configuracao, "cardapio_ativo_id", None) if configuracao else None),

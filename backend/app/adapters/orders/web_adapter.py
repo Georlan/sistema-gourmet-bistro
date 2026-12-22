@@ -107,7 +107,6 @@ def _is_sqlite_lock_error(db: Session, exc: OperationalError) -> bool:
 
 MAX_PUBLIC_ORDER_UNITS = 200
 ELIGIBLE_ONLINE_ORDER_ROLES = ["admin", "gerente", "caixa", "garcom", "atendente"]
-PHYSICAL_CARD_METHODS = {"cartao_credito", "cartao_debito"}
 PAYMENT_METHOD_ALIASES = {
     "pix": "pix",
     "dinheiro": "dinheiro",
@@ -269,6 +268,15 @@ def _find_comanda_in_session(
 
 
 def _configured_payment_methods(raw_methods: Any) -> set[str]:
+    # Clientes legados sem cadastro conservam apenas o dinheiro. Uma lista
+    # explícita, inclusive serializada como no painel, é autoritativa.
+    if raw_methods is None:
+        return {"dinheiro"}
+    if isinstance(raw_methods, str):
+        try:
+            raw_methods = json.loads(raw_methods)
+        except ValueError:
+            return set()
     if not isinstance(raw_methods, list):
         return set()
     configured: set[str] = set()
@@ -518,15 +526,7 @@ class CardapioWebAdapter:
                         # Recuperar o mesmo pedido nunca autoriza nova emissão.
                         return _existing_order_response(db, existing_comanda)
 
-                    if (
-                        # Cadastros legados sem lista conservam o comportamento de dinheiro.
-                        # Uma lista explícita governa também dinheiro e Pix online.
-                        (isinstance(restaurante.formas_pagamento_aceitas, list)
-                         or payment_method in PHYSICAL_CARD_METHODS)
-                        and payment_method not in _configured_payment_methods(
-                            restaurante.formas_pagamento_aceitas
-                        )
-                    ):
+                    if payment_method not in _configured_payment_methods(restaurante.formas_pagamento_aceitas):
                         raise HTTPException(
                             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail="A forma de pagamento escolhida não está habilitada pelo restaurante.",

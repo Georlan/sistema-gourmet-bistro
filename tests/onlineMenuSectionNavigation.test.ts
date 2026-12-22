@@ -19,11 +19,12 @@ test('Cardápio online espelha as 5 funções canônicas na navegação responsi
   assert.ok(recebimentoChild?.searchAliases?.includes('recebimento'));
   assert.deepEqual(
     online?.children?.filter((child) => child.navigationHidden).map((child) => child.id),
-    ['online_marca', 'online_bloqueios'],
+    ['online_marca'],
   );
   assert.deepEqual(getCashierNavigationTarget('online_perfil'), { tab: 'cardapio_digital', subTab: 'cardapio_perfil' });
   assert.deepEqual(getCashierNavigationTarget('online_marca'), { tab: 'cardapio_digital', subTab: 'cardapio_marca' });
-  assert.deepEqual(getCashierNavigationTarget('online_bloqueios'), { tab: 'cardapio_digital', subTab: 'cardapio_bloqueios' });
+  assert.deepEqual(getCashierNavigationTarget('online_bloqueios'), { tab: 'clientes', subTab: 'bloqueios' });
+  assert.deepEqual(getCashierNavigationTarget('clientes_bloqueios'), { tab: 'clientes', subTab: 'bloqueios' });
   assert.deepEqual(getCashierNavigationTarget('online_entrega'), { tab: 'cardapio_digital', subTab: 'cardapio_entrega' });
   assert.deepEqual(getCashierNavigationTarget('online_pagamentos'), { tab: 'cardapio_digital', subTab: 'cardapio_pagamentos' });
   assert.deepEqual(getCashierNavigationTarget('online_divulgacao'), { tab: 'cardapio_digital', subTab: 'cardapio_qr_links' });
@@ -96,7 +97,7 @@ test('Pedidos online keeps hours as restaurant setup and does not own payment or
   assert.match(orders, /status_override/);
   assert.match(orders, /horarios_funcionamento/);
   assert.match(orders, /ONBOARDING_SETUP_MODE_KEY/);
-  assert.match(orders, /Horário do estabelecimento/);
+  assert.match(orders, /Horários do cardápio online/);
   assert.match(orders, /aceita pedidos quando o caixa está aberto e sincronizado/);
   assert.doesNotMatch(orders, /formas_pagamento_aceitas/);
   assert.doesNotMatch(orders, /tabela_taxas_bairros/);

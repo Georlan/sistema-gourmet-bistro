@@ -28,6 +28,7 @@ def delivery_address_from_payload(value: object | None) -> DeliveryAddressInput 
 
     data: dict[str, Any] = dict(raw)
     return DeliveryAddressInput(
+        area_id=data.get("area_id"),
         street=data.get("logradouro", ""),
         number=data.get("numero", ""),
         complement=data.get("complemento"),

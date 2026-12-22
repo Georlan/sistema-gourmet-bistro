@@ -144,11 +144,11 @@ test.describe('B3 — retomada de contato, fluxo sequencial de cupom e resiliên
     const cart = await openCartDrawer(page);
     await cart.getByRole('button', { name: 'Receber', exact: true }).click();
     await cart.getByRole('button', { name: /Retirada/i }).first().click();
-    await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
-    await cart.getByRole('button', { name: 'Pix', exact: true }).click();
     await cart.getByRole('button', { name: 'Contato', exact: true }).click();
     await cart.locator('#input-guest-phone').fill('85999887766');
     await cart.locator('#input-guest-name').fill('Maria Clara');
+    await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
+    await cart.getByRole('button', { name: 'Pix', exact: true }).click();
     await cart.locator('#input-customer-email').fill('maria@teste.com');
 
     await expect.poll(async () => page.evaluate(() => sessionStorage.getItem('koma_guest_checkout:2'))).toContain('Maria Clara');
@@ -161,6 +161,8 @@ test.describe('B3 — retomada de contato, fluxo sequencial de cupom e resiliên
     await cartAfterReload.getByRole('button', { name: 'Contato', exact: true }).click();
     await expect(cartAfterReload.locator('#input-guest-phone')).toHaveValue('(85) 99988-7766');
     await expect(cartAfterReload.locator('#input-guest-name')).toHaveValue('Maria Clara');
+    await cartAfterReload.getByRole('button', { name: 'Pagamento', exact: true }).click();
+    await cartAfterReload.getByRole('button', { name: 'Pix', exact: true }).click();
     await expect(cartAfterReload.locator('#input-customer-email')).toHaveValue('maria@teste.com');
   });
 
@@ -282,11 +284,11 @@ test.describe('B3 — retomada de contato, fluxo sequencial de cupom e resiliên
     const cart = await openCartDrawer(page);
     await cart.getByRole('button', { name: 'Receber', exact: true }).click();
     await cart.getByRole('button', { name: /Retirada/i }).first().click();
-    await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
-    await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
     await cart.getByRole('button', { name: 'Contato', exact: true }).click();
     await cart.locator('#input-guest-phone').fill('85999887766');
     await cart.locator('#input-guest-name').fill('Maria Clara');
+    await cart.getByRole('button', { name: 'Pagamento', exact: true }).click();
+    await cart.getByRole('button', { name: 'Dinheiro', exact: true }).click();
     await cart.getByRole('button', { name: 'Revisar pedido', exact: true }).click();
 
     await expect(page.locator('#checkout-card')).toBeVisible();

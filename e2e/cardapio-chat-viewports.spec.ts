@@ -14,6 +14,7 @@ const publicMenuPayload = {
     endereco: 'Av. Principal, 100 - Centro',
     google_maps_url: '',
     status_override: 'Forçado Aberto',
+    aceitando_pedidos: true,
     socials: { whatsapp: '85999999999', instagram: 'bellaitalia' },
     horarios_funcionamento: [{ days: 'Segunda a Domingo', hours: '18:00 - 23:00' }],
     formas_pagamento_aceitas: ['Pix', 'Dinheiro'],
@@ -273,6 +274,20 @@ test('Pix pendente prioriza pagamento no chat antes do andamento operacional', a
   await panel.getByRole('button', { name: 'Pagar Pix', exact: true }).click();
   await expect(page.locator('#pix-payment-modal-backdrop')).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Pagamento Pix do Pedido #4322' })).toBeVisible();
+
+  // O cliente volta do banco com o modal aberto. A aprovação deve retirar o QR.
+  await page.route('**/api/cardapio/pedidos/acompanhar/*/summary', route => route.fulfill({
+    json: {
+      status: 'producao',
+      tipo: 'Retirada',
+      pagamento: { status: 'approved', cobranca_online: true, metodo: 'pix', qr_code: null },
+      state: { ...paymentOrder.state, phase: 'preparing', status: 'preparing', label: 'Em preparo' },
+    },
+  }));
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.locator('#pix-payment-modal-backdrop')).toHaveCount(0);
+  await expect(page.locator('#orders-drawer-panel').getByRole('button', { name: 'Pagar Pix', exact: true })).toHaveCount(0);
+  await expect(page.locator('#orders-drawer-panel').getByText('Em preparo', { exact: true }).first()).toBeVisible();
 });
 test('feed preserva evento separado e retry HTTP reutiliza UUID sem duplicar mensagem', async ({ page }) => {
   await mockBackend(page);

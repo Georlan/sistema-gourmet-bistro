@@ -56,7 +56,7 @@ test('sidebar do Caixa mantém controles persistentes legíveis no tema claro', 
 
   const emergency = page.locator('#online-orders-emergency-trigger');
   await expect(emergency).toBeVisible();
-  await expect(emergency).toContainText('Pausar cardápio online');
+  await expect(emergency).toContainText('Aberta');
   expect(await contrastRatio(emergency)).toBeGreaterThanOrEqual(4.5);
 
   const help = page.getByRole('button', { name: 'Abrir ajuda e feedback' });
