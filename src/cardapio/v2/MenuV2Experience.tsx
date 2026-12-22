@@ -75,6 +75,7 @@ import "./komaMenu.css";
 
 export interface MenuV2ExperienceProps {
   activeBrand: BrandConfig;
+  appearancePreview?: boolean;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   selectedCategory: string;
@@ -110,8 +111,12 @@ export interface MenuV2ExperienceProps {
   onDockNavigate?: (tab: "home" | "orders" | "bag" | "account") => void;
 }
 
-function readInitialThemeMode(): MenuThemeMode {
+function readInitialThemeMode(appearancePreview = false): MenuThemeMode {
   if (typeof window === "undefined") return "dark";
+  if (appearancePreview && typeof document !== "undefined") {
+    const docTheme = document.documentElement.getAttribute("data-koma-theme");
+    if (docTheme === "light" || docTheme === "dark") return docTheme;
+  }
   const params = new URLSearchParams(window.location?.search || "");
   const urlTheme = params.get("tema");
   if (urlTheme === "light" || urlTheme === "dark") return urlTheme;
@@ -128,6 +133,7 @@ function readInitialThemeMode(): MenuThemeMode {
 
 export default function MenuV2Experience({
   activeBrand,
+  appearancePreview = false,
   searchQuery,
   setSearchQuery,
   selectedCategory,
@@ -161,7 +167,7 @@ export default function MenuV2Experience({
   activeDockTab = "home",
   onDockNavigate,
 }: MenuV2ExperienceProps) {
-  const [themeMode, setThemeMode] = useState<MenuThemeMode>(readInitialThemeMode);
+  const [themeMode, setThemeMode] = useState<MenuThemeMode>(() => readInitialThemeMode(appearancePreview));
   const [popularIds, setPopularIds] = useState<string[]>(() => activeBrand.popularProductIds || []);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
@@ -222,43 +228,29 @@ export default function MenuV2Experience({
   }, [activeBrand.id, activeBrand.slug, activeBrand.popularProductIds]);
 
   useEffect(() => {
-    if (typeof document === "undefined") return;
+    if (appearancePreview || typeof document === "undefined") return;
     const root = document.documentElement;
+    const vars = themeTokens.vars;
     root.setAttribute("data-koma-theme", themeMode);
-    for (const [key, value] of Object.entries(themeTokens.vars)) {
+    for (const [key, value] of Object.entries(vars)) {
       root.style.setProperty(key, value);
     }
-    root.style.setProperty("--koma-surface-page", themeTokens.vars["--km-page"]);
-    root.style.setProperty("--koma-surface-canvas", themeTokens.vars["--km-canvas"]);
-    root.style.setProperty("--koma-surface-shell", themeTokens.vars["--km-shell"]);
-    root.style.setProperty("--koma-surface-panel", themeTokens.vars["--km-panel"]);
-    root.style.setProperty("--koma-surface-card", themeTokens.vars["--km-card"]);
-    root.style.setProperty("--koma-surface-raised", themeTokens.vars["--km-raised"]);
-    root.style.setProperty("--koma-surface-input", themeTokens.vars["--km-input"]);
-    root.style.setProperty("--koma-surface-dialog", themeTokens.vars["--km-dialog"]);
-    root.style.setProperty("--koma-text-primary", themeTokens.vars["--km-ink"]);
-    root.style.setProperty("--koma-text-secondary", themeTokens.vars["--km-ink-2"]);
-    root.style.setProperty("--koma-text-muted", themeTokens.vars["--km-muted"]);
-    root.style.setProperty("--koma-text-subtle", themeTokens.vars["--km-subtle"]);
-    root.style.setProperty("--koma-border-default", themeTokens.vars["--km-line"]);
-    root.style.setProperty("--koma-border-subtle", themeTokens.vars["--km-line-subtle"]);
-    root.style.setProperty("--koma-border-strong", themeTokens.vars["--km-line-strong"]);
-    root.style.setProperty("--koma-action-bg", themeTokens.vars["--km-accent"]);
-    root.style.setProperty("--koma-action-hover", themeTokens.vars["--km-accent-hover"]);
-    root.style.setProperty("--koma-action-text", themeTokens.vars["--km-on-accent"]);
-    root.style.setProperty("--koma-accent", themeTokens.vars["--km-accent"]);
-    root.style.setProperty("--koma-accent-text", themeTokens.vars["--km-accent-text"]);
-    root.style.setProperty("--koma-accent-soft", themeTokens.vars["--km-accent-soft"]);
-    root.style.setProperty("--koma-accent-border", themeTokens.vars["--km-accent-border"]);
-    root.style.setProperty("--menu-surface", themeTokens.vars["--km-dialog"]);
-    root.style.setProperty("--menu-surface-soft", themeTokens.vars["--km-surface-soft"]);
-    root.style.setProperty("--menu-text", themeTokens.vars["--km-ink"]);
-    root.style.setProperty("--menu-muted", themeTokens.vars["--km-ink-2"]);
-    root.style.setProperty("--menu-border", themeTokens.vars["--km-line"]);
-    root.style.setProperty("--color-brand-text", themeTokens.vars["--km-ink"]);
-    root.style.setProperty("--color-brand-card", themeTokens.vars["--km-dialog"]);
-    document.body.style.backgroundColor = themeTokens.vars["--km-page"];
-    document.body.style.color = themeTokens.vars["--km-ink"];
+    for (const pair of (
+      "--koma-surface-page:page --koma-surface-canvas:canvas --koma-surface-shell:shell " +
+      "--koma-surface-panel:panel --koma-surface-card:card --koma-surface-raised:raised " +
+      "--koma-surface-input:input --koma-surface-dialog:dialog --koma-text-primary:ink " +
+      "--koma-text-secondary:ink-2 --koma-text-muted:muted --koma-text-subtle:subtle " +
+      "--koma-border-default:line --koma-border-subtle:line-subtle --koma-border-strong:line-strong " +
+      "--koma-action-bg:accent --koma-action-hover:accent-hover --koma-action-text:on-accent " +
+      "--koma-accent:accent --koma-accent-text:accent-text --koma-accent-soft:accent-soft " +
+      "--koma-accent-border:accent-border --menu-surface:dialog --menu-surface-soft:surface-soft " +
+      "--menu-text:ink --menu-muted:ink-2 --menu-border:line --color-brand-text:ink --color-brand-card:dialog"
+    ).split(" ")) {
+      const [target, source] = pair.split(":");
+      root.style.setProperty(target, vars[`--km-${source}` as keyof typeof vars]);
+    }
+    document.body.style.backgroundColor = vars["--km-page"];
+    document.body.style.color = vars["--km-ink"];
     try {
       if (typeof window.localStorage?.setItem === "function") {
         window.localStorage.setItem("koma_menu_theme_mode", themeMode);
@@ -266,7 +258,7 @@ export default function MenuV2Experience({
     } catch {
       // Ignore storage access errors
     }
-  }, [themeMode, themeTokens]);
+  }, [themeMode, themeTokens, appearancePreview]);
 
   const handleToggleTheme = (e: React.MouseEvent<HTMLButtonElement>) => {
     themeTransition.change(e.currentTarget, () => {
@@ -275,6 +267,7 @@ export default function MenuV2Experience({
   };
 
   const handleShare = useCallback(async () => {
+    if (appearancePreview) return;
     const url = window.location.href;
     if (navigator.share) {
       try {
@@ -296,7 +289,7 @@ export default function MenuV2Experience({
     } catch {
       // Ignore clipboard failure
     }
-  }, [activeBrand.name, onNotify]);
+  }, [activeBrand.name, appearancePreview, onNotify]);
 
   const activePromotions = useActivePromotions(activeBrand.promotions);
   const fulfillment = useMemo(() => getFulfillmentAvailability(activeBrand), [activeBrand]);
@@ -392,7 +385,7 @@ export default function MenuV2Experience({
   const isManualScrollRef = useRef(false);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (appearancePreview || typeof window === "undefined") return;
     let rafId = 0;
 
     const updateActiveCategory = () => {
@@ -428,7 +421,7 @@ export default function MenuV2Experience({
       window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("resize", handleScroll);
     };
-  }, [groupedCategories]);
+  }, [appearancePreview, groupedCategories]);
 
   useEffect(() => {
     const track = catTrackRef.current;

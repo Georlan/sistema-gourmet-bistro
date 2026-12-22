@@ -110,3 +110,80 @@
 .hexError {
   @apply mt-2 text-xs text-koma-danger-text;
 }
+
+.livePreviewWrap {
+  @apply flex h-full min-h-0 flex-col;
+}
+
+.livePreviewError {
+  @apply mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-koma-border bg-koma-card px-3 py-2 text-xs text-koma-secondary;
+}
+
+.livePreviewRetry {
+  @apply inline-flex min-h-11 items-center rounded-lg border border-koma-border bg-koma-panel px-3 text-xs font-semibold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)];
+}
+
+.livePreviewStatus {
+  @apply p-4 text-center text-xs font-semibold text-koma-muted;
+}
+
+.livePreviewBannerNote {
+  @apply px-3.5 py-2 text-xs text-koma-muted;
+}
+
+.livePreviewScreen {
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  min-height: 420px;
+  overflow: hidden;
+  border-radius: 1.25rem;
+  border: 1px solid var(--koma-border-default);
+  background: var(--koma-surface-page);
+  transform: translateZ(0);
+}
+
+.livePreviewScreen :global(.km-desktop-only-btn) {
+  display: none;
+}
+
+.livePreviewScreen :global(.km-mobile-only-btn) {
+  display: inline-flex;
+}
+
+.livePreviewScreen :global(.km-mobile-only-flex) {
+  display: flex;
+}
+
+@media (min-width: 768px) {
+  .livePreviewScreen {
+    border-radius: 0;
+    border: 0;
+    min-height: 460px;
+  }
+}
+
+.livePreviewScroll {
+  @apply h-full overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)];
+}
+
+.livePreviewCaption {
+  @apply py-2 text-center text-xs text-koma-muted;
+}
+
+.assetThumbCompact {
+  width: 4rem;
+  height: 4rem;
+}
+
+@media (min-width: 640px) {
+  .assetThumbCompact {
+    height: 7rem;
+  }
+  .assetThumbCompactLogo {
+    width: 7rem;
+  }
+  .assetThumbCompactBanner {
+    width: 12rem;
+  }
+}

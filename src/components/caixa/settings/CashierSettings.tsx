@@ -2,7 +2,7 @@ import { Loader2, RefreshCw } from 'lucide-react';
 import React, { useState } from 'react';
 import { projectCashierSalonTables } from '../../../domain/cashierSalonProjection';
 import { Table } from '../../../types';
-import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/FirstAccessOnboarding';
+import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/setupNavigation';
 import type { CaixaPanelProps, CashierNotice, CashierTab } from '../cashierContracts';
 import { CashierAppearanceSettings } from './CashierAppearanceSettings';
 import { CashierInitialSetupPanel } from './CashierInitialSetupPanel';

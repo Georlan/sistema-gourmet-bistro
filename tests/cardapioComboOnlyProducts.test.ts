@@ -14,9 +14,11 @@ test('snapshot mantém itens de promoções fora das categorias avulsas', () => 
 
 test('cardápio só utiliza produtos exclusivos dentro do assistente de promoção', () => {
   const page = get('../src/cardapio/CardapioPage.tsx');
-  assert.match(page, /payload\.produtos\.map\(mapPublicProduct\)/);
-  assert.match(page, /payload\.produtos_promocionais \|\| \[\]/);
-  assert.match(page, /promotionProducts,/);
+  const mapper = get('../src/cardapio/mapPublicMenuBrand.ts');
+  assert.match(page, /mapPublicMenuBrand\(payload,/);
+  assert.match(mapper, /payload\.produtos\.map\(mapPublicProduct\)/);
+  assert.match(mapper, /payload\.produtos_promocionais \|\| \[\]/);
+  assert.match(mapper, /promotionProducts,/);
   assert.match(page, /\.\.\.\(activeBrand\.promotionProducts \|\| \[\]\)/);
 });
 

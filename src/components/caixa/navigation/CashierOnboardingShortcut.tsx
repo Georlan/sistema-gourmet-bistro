@@ -1,6 +1,6 @@
 import { Sparkles } from 'lucide-react';
 import React from 'react';
-import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/FirstAccessOnboarding';
+import { ONBOARDING_SETUP_MODE_KEY } from '../../onboarding/setupNavigation';
 
 export function CashierOnboardingShortcut({ mobile = false }: { mobile?: boolean }) {
   const openOnboarding = () => {
