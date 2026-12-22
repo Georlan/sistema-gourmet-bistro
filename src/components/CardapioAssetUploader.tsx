@@ -39,12 +39,16 @@ export function CardapioAssetUploader({
   const [message, setMessage] = useState('');
   const [dragging, setDragging] = useState(false);
 
+  const prevDraftChanged = useRef(Boolean(draft?.changed));
+
   useEffect(() => {
-    if (draft && !draft.changed && status !== 'busy') {
+    const isChanged = Boolean(draft?.changed);
+    if (draft && prevDraftChanged.current && !isChanged && status !== 'busy') {
       setStatus('idle');
       setMessage('');
     }
-  }, [draft?.changed, status]);
+    prevDraftChanged.current = isChanged;
+  }, [draft, draft?.changed, status]);
 
   const upload = async (file: File) => {
     if (status === "busy" || draft?.disabled) return;

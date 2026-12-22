@@ -124,6 +124,12 @@ for (const { width, height, theme } of [
     await expect.poll(() => popularLoads).toBeGreaterThanOrEqual(1);
     await expect(dialog.locator('.km-hero-showcase__title')).toHaveText('Risoto Popular');
 
+    // Mesmo no viewport desktop (1366px), a prévia mobile mantém grade de 1 coluna fiel ao celular
+    const gridTrackCount = await dialog.locator('.km-product-grid').evaluate(
+      el => getComputedStyle(el).gridTemplateColumns.trim().split(/\s+/).length,
+    );
+    expect(gridTrackCount).toBe(1);
+
     // Nenhum WS /ws/cliente aberto pela prévia (P1 do Codex)
     expect(wsUrls.some(url => url.includes('/ws/cliente'))).toBe(false);
 
@@ -138,9 +144,18 @@ for (const { width, height, theme } of [
     await expect(dialog).not.toBeVisible();
     await expect(previewButton).toBeFocused();
 
-    // 2. Edita nome + seleciona logo em rascunho -> prévia reflete blob: e nome sem publicar
-    await nameInput.fill('Rascunho Temporário');
+    // 2. Validação de arquivo inválido antes de qualquer edição mantém erro visível (não limpa no useEffect)
     const fileInputs = page.locator('#online-menu-brand-section input[type="file"]');
+    await fileInputs.nth(0).setInputFiles({
+      name: 'logo.svg',
+      mimeType: 'image/svg+xml',
+      buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#0f0"/></svg>'),
+    });
+    await expect(page.getByText('Use PNG, JPG ou WEBP.', { exact: true })).toBeVisible();
+    expect(immediateAssetWrites).toBe(0);
+
+    // Edita nome + seleciona logo em rascunho -> prévia reflete blob: e nome sem publicar
+    await nameInput.fill('Rascunho Temporário');
     await fileInputs.nth(0).setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: draftPng });
     await expect(page.getByRole('status').filter({ hasText: 'Imagem no rascunho' })).toHaveCount(1);
 

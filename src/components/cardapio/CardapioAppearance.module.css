@@ -151,7 +151,31 @@
   display: inline-flex;
 }
 
-.livePreviewScreen :global(.km-mobile-only-flex) {
+.livePreviewScreen :global(.km-mobile-only-flex),
+.livePreviewScreen :global(.km-store-socials.km-mobile-only-flex) {
+  display: flex;
+}
+
+.livePreviewScreen :global(.km-store-avatar) {
+  width: 64px;
+  height: 64px;
+}
+
+.livePreviewScreen :global(.km-product-grid) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.livePreviewScreen :global(.km-promo-card--single) {
+  display: flex;
+  flex-direction: column;
+}
+
+.livePreviewScreen :global(.km-promo-track--pair) {
+  display: flex;
+  overflow-x: auto;
+}
+
+.livePreviewScreen :global(.km-dock-wrap) {
   display: flex;
 }
 
