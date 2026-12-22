@@ -448,6 +448,7 @@ def _public_restaurant_payload(
         "delivery_ativo": configuracao.delivery_ativo is not False if configuracao else True,
         "cor_primaria": restaurante.cor_primaria,
         "cor_fundo": restaurante.cor_fundo,
+        "tema_cardapio": restaurante.tema_cardapio,
         "pedido_minimo": float(configuracao.pedido_minimo or 0.0) if configuracao and configuracao.pedido_minimo is not None else 0.0,
         "pedido_minimo_retirada": bool(getattr(configuracao, "pedido_minimo_retirada", False)) if configuracao else False,
         "frete_gratis_valor": float(configuracao.frete_gratis_valor or 0.0) if configuracao and configuracao.frete_gratis_valor is not None else 0.0,
@@ -1232,7 +1233,7 @@ async def publish_store_appearance(
         update = StoreAppearanceUpdate.model_validate_json(config)
     except ValidationError as exc:
         raise HTTPException(422, "Configuração de publicação inválida.") from exc
-    allowed = {"original", "nome", "subtitulo", "sobre_nos", "endereco", "google_maps_url", "socials", "cor_primaria"}
+    allowed = {"original", "nome", "subtitulo", "sobre_nos", "endereco", "google_maps_url", "socials", "cor_primaria", "cor_fundo", "tema_cardapio"}
     if update.original is None or update.model_fields_set - allowed:
         raise HTTPException(422, "Confira os dados originais de Loja e aparência antes de publicar.")
     if (logo is not None and remove_logo) or (banner is not None and remove_banner):

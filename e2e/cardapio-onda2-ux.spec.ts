@@ -150,7 +150,7 @@ test('Onda 2: erro inicial com nova tentativa, retorno fluido, edição na sacol
   await page.getByRole('button', { name: 'Tentar novamente' }).click();
 
   await expect(page.locator('#km-top')).toBeVisible();
-  await expect(page.locator('#popular-products-home')).toContainText('1 item');
+  await expect(page.locator('#popular-products-home').getByRole('listitem')).toHaveCount(1);
 
   // Abre Marmita Executiva M e testa aviso de obrigatório antes de selecionar
   await page.locator('#btn-hero-fast-add-101').click();

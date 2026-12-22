@@ -1,3 +1,4 @@
+import { readStoreTheme } from "./theme/storeTheme";
 import type { PublicMenuPayload } from "./publicMenuClient";
 import { buildWhatsAppContactUrl } from "../config/whatsappUtils";
 import { normalizeProductBadge } from "../domain/productMerchandising";
@@ -153,6 +154,7 @@ export function mapPublicMenuBrand(
 
   const rawAcceptingOrders = restaurant.aceitando_pedidos === true;
   const acceptingOrders = localSimulationUnlock ? true : rawAcceptingOrders;
+  const menuTheme = readStoreTheme(restaurant.tema_cardapio);
   const primaryColor = resolveConfiguredColor(restaurant.cor_primaria, KOMA_PRIMARY);
   const backgroundColor = resolveConfiguredColor(restaurant.cor_fundo, KOMA_BACKGROUND);
   const resolvedBanner = getRestaurantAssetUrl(restaurant.banner_url || "", false);
@@ -249,6 +251,8 @@ export function mapPublicMenuBrand(
           fallback_sem_localizacao: 'minima' as const,
         }))
       : [],
+    menuTheme,
+    deliveryEstimate: menuTheme.entrega_minutos ? `~${menuTheme.entrega_minutos} min` : undefined,
     taxaEntregaPadrao: asNum(restaurant.taxa_entrega_fixa ?? restaurant.taxa_entrega_padrao),
     storeStatus: acceptingOrders ? "open" : "closed",
     acceptingOrders,

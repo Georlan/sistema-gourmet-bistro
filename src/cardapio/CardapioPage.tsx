@@ -21,10 +21,8 @@ import { calculateSelectedOptionsSurcharge } from "../domain/modifierPricing";
 import { getEffectiveProductPrice } from "../domain/productMerchandising";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  CheckCircle2,
   FlaskConical,
   QrCode,
-  X,
   XCircle,
 } from "lucide-react";
 import {
@@ -47,8 +45,8 @@ import type { CustomerHistoryOrder } from "./components/CardapioCustomerOrderHis
 import { ManualPixReceiptContact } from "./components/ManualPixReceiptContact";
 import { DirectPixCustomerConfirm } from "./components/DirectPixCustomerConfirm";
 import MenuV2Experience from "./v2/MenuV2Experience";
-export { MenuV2Experience, mapPublicMenuBrand };
-import { KomaLoading } from "../components/app/KomaLoading";
+import MenuNotice from "./v2/MenuNotice";
+
 
 import { QRCodeSVG } from "qrcode.react";
 import CardapioBenefitsDrawer from "./components/CardapioBenefitsDrawer";
@@ -293,12 +291,13 @@ export default function CardapioPage() {
 
     try {
       const isNumericIdentifier = /^\d+$/.test(identifier);
+      let readyRanking: string[] = [];
       void fetchPopularProducts({
         apiBaseUrl: API_BASE_URL,
         slug: isNumericIdentifier ? null : identifier,
         restaurantId: isNumericIdentifier ? identifier : null,
         force,
-      }).catch(() => []);
+      }).then(ids => { readyRanking = ids; }).catch(() => []);
       captureQaTokenFromUrl();
       const payload = await fetchPublicMenu({
         apiBaseUrl: API_BASE_URL,
@@ -324,6 +323,7 @@ export default function CardapioPage() {
       }
       const brand = mapPublicMenuBrand(payload, isLocalOpenStoreSimulation());
 
+      if (readyRanking.length) brand.popularProductIds = readyRanking;
       setActiveBrand(brand);
       if (!background && lastReportedMenuIdRef.current !== brand.id) {
         lastReportedMenuIdRef.current = brand.id;
@@ -1180,10 +1180,18 @@ export default function CardapioPage() {
 
   if (isLoading) {
     return (
-      <KomaLoading
-        label="Carregando cardápio"
-        detail="Produtos e informações do restaurante em um único carregamento."
-      />
+      <div className="km-loading" role="status" aria-busy="true" aria-label="Carregando cardápio">
+        <div className="km-loading-hero" />
+        <div className="km-container">
+          <div className="km-loading-line" />
+          <div className="km-loading-line" />
+          <div className="km-highlight-grid" aria-hidden="true">
+            {[0, 1, 2].map(key => <div className="km-loading-card" key={key}>
+              <div className="km-loading-photo" /><i /><i /><strong />
+            </div>)}
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -1217,22 +1225,7 @@ export default function CardapioPage() {
         {cartAnnouncement}
       </span>
       {notice && !isCartOpen && !isCheckoutOpen && (
-        <div className="km-toast-wrap" role="status" aria-live="polite">
-          <div className="km-toast" key={notice}>
-            <span className="km-toast__icon" aria-hidden="true">
-              <CheckCircle2 className="h-4 w-4" />
-            </span>
-            <span className="km-toast__text">{notice}</span>
-            <button
-              type="button"
-              className="km-toast__close"
-              aria-label="Fechar aviso"
-              onClick={() => setNotice("")}
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
+        <MenuNotice notice={notice} onDismiss={() => setNotice("")} />
       )}
 
       {isQaMode && (
@@ -1271,10 +1264,7 @@ export default function CardapioPage() {
       )}
 
       {isLocalOpenStoreSimulation() && activeBrand.availabilitySource === "local_simulation" && !hasOpenOverlay && (
-        <div className="km-sim-pill" aria-label="Modo simulação local ativo">
-          <span className="km-sim-pill__dot" aria-hidden="true" />
-          <span>Simulação local</span>
-        </div>
+        <MenuNotice simulation />
       )}
 
       <MenuV2Experience

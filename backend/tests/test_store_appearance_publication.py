@@ -260,3 +260,21 @@ def test_legacy_asset_write_does_not_erase_new_logo(post, delete, method, appear
         assert deleted == old_path
     else:
         assert deleted != old_path
+
+
+def test_public_theme_is_bounded_and_conflict_checked(appearance_setup):
+    original = snapshot(appearance_setup)
+    theme = {"fonte": "serif", "raio": 24, "capa": "cor", "entrega_minutos": 35}
+    saved = client.put("/api/cardapio-digital/config", headers=headers(appearance_setup),
+                       json={"original": original, "cor_fundo": "#faf7f2", "tema_cardapio": theme})
+    assert saved.status_code == 200, saved.text
+    assert snapshot(appearance_setup)["tema_cardapio"] == theme
+    assert snapshot(appearance_setup)["cor_fundo"] == "#faf7f2"
+    public = client.get("/api/cardapio-digital/config?restaurante_id=999")
+    assert public.json()["tema_cardapio"] == theme
+    assert publish(appearance_setup, original, cor_fundo="#fff").status_code == 409
+    for invalid in ({"raio": 500}, {"fonte": "url(x)"}, {"capa": "video"}, {"css": "foo"}):
+        result = client.put("/api/cardapio-digital/config", headers=headers(appearance_setup),
+                            json={"tema_cardapio": invalid})
+        assert result.status_code == 422
+    assert snapshot(appearance_setup)["tema_cardapio"] == theme

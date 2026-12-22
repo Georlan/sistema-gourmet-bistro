@@ -66,6 +66,11 @@ async function openEditor(
     await route.fulfill({ json: serverProfile });
   });
 
+  await page.route('**/api/cardapio-digital/public*', r => r.fulfill({ json: {
+    restaurante: { ...baseProfile, aceitando_pedidos: true, delivery_ativo: true },
+    categorias: [{ id: 1, nome: 'Lanches' }],
+    produtos: [{ id: 42, nome: 'Sanduíche', preco: 19, categoria_id: 1, grupos_modificadores: [] }],
+  } }));
   await page.goto('/?view=caixa&go=online_perfil');
   await expect(page.locator('.online-menu-editor')).toBeVisible({ timeout: 15000 });
   return {
@@ -288,3 +293,25 @@ for (const viewport of [
     await expectNoHorizontalOverflow(page);
   });
 }
+
+test('prévia usa a largura do aparelho, aplica tokens do rascunho e publica somente ao salvar', async ({ page }) => {
+  const { writes } = await openEditor(page, { theme: 'light', width: page.viewportSize()!.width, height: 820 });
+  await page.getByLabel('Fonte dos títulos').selectOption('serif');
+  await page.getByLabel('Cantos dos cards').selectOption('24');
+  await page.getByLabel('Estilo da capa').selectOption('cor');
+  await page.getByLabel(/Entrega estimada em minutos/).fill('35');
+  await page.getByLabel(/Cor de fundo/).first().fill('#faf7f2');
+  const frame = page.frameLocator('iframe[title="Prévia visual da loja"]');
+  await expect(frame.locator('.km-store-name')).toHaveCSS('font-family', /Georgia/);
+  await expect(frame.locator('.km-product-card').first()).toHaveCSS('border-radius', '24px');
+  await expect(frame.locator('.km-hero-banner-bg')).toHaveCount(0);
+  await expect(frame.locator('.km-store-status-row')).toContainText('35 min');
+  await expect(frame.locator('#mobile-nav-cart')).toBeVisible();
+  await page.getByRole('button', { name: 'Ver modo escuro' }).click();
+  await expect(frame.locator('#koma-artistic-canvas')).toHaveAttribute('data-koma-theme', 'dark');
+  expect(writes).toHaveLength(0);
+  await page.getByRole('button', { name: 'Salvar e publicar', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({ cor_fundo: '#faf7f2', tema_cardapio: { fonte: 'serif', raio: 24, capa: 'cor', entrega_minutos: 35 } });
+  await expectNoHorizontalOverflow(page);
+});

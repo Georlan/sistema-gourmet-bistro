@@ -344,3 +344,40 @@ test('reconhecimento tardio preserva o nome informado e o ponto de retirada', as
   await expect(page.locator('#checkout-card')).toContainText('Ana QA');
   await expect(page.locator('#checkout-card')).toContainText('Rua Sintética');
 });
+
+test('a consulta atrasada do CEP respeita os campos editados durante a busca', async ({ page }) => {
+  await setupMenuMocks(page, () => makeSyntheticMenu());
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('https://viacep.com.br/**', async route => {
+    await pending;
+    await route.fulfill({ json: { cep: '60000-000', logradouro: 'Rua sugerida', bairro: 'Bairro sugerido', localidade: 'Fortaleza', uf: 'CE' } });
+  });
+  const cart = await addItemAndOpenCart(page);
+  await cart.locator('#btn-confirm-order').click();
+  const request = page.waitForRequest('https://viacep.com.br/**');
+  await cart.locator('#delivery-address-cep').fill('60000000');
+  await request;
+  await cart.locator('#delivery-address-logradouro').fill('Rua da Feira');
+  await cart.locator('#delivery-address-numero').fill('20');
+  await cart.locator('#delivery-address-bairro').fill('Centro');
+  release();
+  await expect(cart.getByText(/Endereço sugerido pelo CEP/)).toBeVisible();
+  await expect(cart.locator('#delivery-address-logradouro')).toHaveValue('Rua da Feira');
+  await expect(cart.locator('#delivery-address-numero')).toHaveValue('20');
+  await expect(cart.locator('#delivery-address-bairro')).toHaveValue('Centro');
+});
+
+test('sacola mantém o total recolhido e exclui o próprio item da recomendação manual', async ({ page }) => {
+  await setupMenuMocks(page, () => {
+    const menu = makeSyntheticMenu();
+    Object.assign(menu.restaurante, { recomendacoes_sacola_ids: ['9101', '9102'] });
+    menu.produtos.push({ ...menu.produtos[0], id: 9102, nome: 'Batatas' });
+    return menu;
+  });
+  const cart = await addItemAndOpenCart(page);
+  await cart.locator('summary').click();
+  await expect(cart.locator('summary')).toContainText('38,00');
+  await expect(cart.getByText('Batatas', { exact: true })).toBeVisible();
+  await expect(cart.getByText('Smash Duplo QA', { exact: true })).toHaveCount(0);
+});

@@ -187,16 +187,16 @@ test('getCatalogDisplayEffectivePrice resolves single products and grouped famil
 });
 
 test('Cardapio V2 Hero, CartDrawer, Checkout, Page, and ProductModal wire canonical pricing and zero-PII telemetry', () => {
-  const heroV2 = source('../src/cardapio/v2/MenuV2Experience.tsx');
+  const heroV2 = source('../src/cardapio/v2/MenuProductCard.tsx');
   const digitalCheckout = source('../src/cardapio/components/CardapioDigital.tsx');
   const cartDrawer = source('../src/cardapio/components/CardapioCartDrawer.tsx');
   const cardapioPage = source('../src/cardapio/CardapioPage.tsx');
   const productModal = source('../src/cardapio/components/CardapioProductModal.tsx');
 
-  assert.match(heroV2, /getCatalogDisplayEffectivePrice\(heroProduct\)/);
+  assert.match(heroV2, /getCatalogDisplayEffectivePrice\(product\)/);
   assert.match(heroV2, /A partir de /);
   assert.match(heroV2, /className="km-price--strike"/);
-  assert.doesNotMatch(heroV2, /formatMenuPrice\(heroProduct\.price\)/);
+  assert.doesNotMatch(heroV2, /formatMenuPrice\(product\.price\)/);
 
   assert.match(digitalCheckout, /getCardapioCartSubtotal\(cart\)/);
   assert.match(digitalCheckout, /getCardapioCartItemLineTotal\(item\)/);

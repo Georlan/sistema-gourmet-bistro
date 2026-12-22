@@ -20,8 +20,8 @@ test('Mais escolhidos só renderiza quando o ranking resolve para produtos atuai
   const card = source('../src/cardapio/v2/MenuProductCard.tsx');
   assert.match(v2, /highlightProducts\.length > 0/);
   assert.match(v2, /id="popular-products-home"/);
-  assert.match(v2, />Destaques</);
-  assert.match(v2, /resolveCatalogDisplayProduct\(catalog, source, activeBrand\.id\)/);
+  assert.match(v2, /ranked \? "Populares" : "Destaques"/);
+  assert.match(v2, /resolvePairingDisplay\(activeBrand\.products, ordered, activeBrand\.id, 8\)/);
   assert.match(card, /`product-card-\$\{product\.id\}`/);
   assert.match(card, /id=\{cardId\}/);
 });

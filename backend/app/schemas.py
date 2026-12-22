@@ -1026,6 +1026,14 @@ class SessaoContagemEstoqueResponse(BaseModel):
 
 
 # ----------------- CONFIGURAÇÕES WHITELABEL DO RESTAURANTE -----------------
+class MenuAppearance(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fonte: Literal["display", "serif", "inter"] = "display"
+    raio: Literal[8, 16, 24] = 16
+    capa: Literal["foto", "cor"] = "foto"
+    entrega_minutos: int | None = Field(default=None, ge=1, le=720, strict=True)
+
+
 class RestauranteConfigResponse(BaseModel):
     id: int
     nome: str
@@ -1045,6 +1053,7 @@ class RestauranteConfigResponse(BaseModel):
     horarios_funcionamento: Optional[Any] = None
     formas_pagamento_aceitas: Optional[Any] = None
     cor_primaria: Optional[str] = "#00b894"
+    tema_cardapio: MenuAppearance | None = None
     cor_fundo: Optional[str] = "#090a0f"
 
     model_config = ConfigDict(from_attributes=True)
@@ -1065,6 +1074,7 @@ class RestauranteConfigUpdate(BaseModel):
     horarios_funcionamento: Optional[Any] = None
     formas_pagamento_aceitas: Optional[Any] = None
     cor_primaria: Optional[str] = None
+    tema_cardapio: MenuAppearance | None = None
     cor_fundo: Optional[str] = None
 
 
@@ -1109,6 +1119,7 @@ class CardapioPublicRestaurantResponse(BaseModel):
 
     delivery_ativo: bool = True
     cor_primaria: Optional[str] = "#00b894"
+    tema_cardapio: MenuAppearance | None = None
     cor_fundo: Optional[str] = "#090a0f"
     pedido_minimo: Optional[float] = 0.0
     pedido_minimo_retirada: bool = False

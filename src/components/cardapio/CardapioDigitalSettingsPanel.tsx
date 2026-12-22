@@ -55,6 +55,8 @@ function FieldLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
+const StoreMenuPreview = React.lazy(() => import('./StoreMenuPreview'));
+
 export function CardapioDigitalSettingsPanel({
   apiBaseUrl,
   authHeaders,
@@ -783,6 +785,46 @@ export function CardapioDigitalSettingsPanel({
                 value={config.cor_primaria}
                 onChange={(hex) => updateConfig('cor_primaria', hex)}
               />
+              <fieldset disabled={isSaving} className="grid gap-4 text-sm sm:grid-cols-2">
+                <legend className="mb-3 font-semibold">Identidade do cardápio</legend>
+                <label>Cor de fundo
+                  <input type="color" className="mt-1 block h-11 w-full" value={config.cor_fundo}
+                    onChange={e => updateConfig('cor_fundo', e.target.value)} />
+                  <span className="text-xs text-koma-muted">O fundo se ajusta para manter a leitura nos dois modos.</span>
+                </label>
+                <label>Fonte dos títulos
+                  <select className="mt-1 block h-11 w-full rounded-xl bg-koma-input px-3" value={config.tema_cardapio.fonte}
+                    onChange={e => updateConfig('tema_cardapio', { ...config.tema_cardapio, fonte: e.target.value as typeof config.tema_cardapio.fonte })}>
+                    <option value="display">Space Grotesk</option><option value="serif">Serifada</option><option value="inter">Inter</option>
+                  </select>
+                </label>
+                <label>Cantos dos cards
+                  <select className="mt-1 block h-11 w-full rounded-xl bg-koma-input px-3" value={config.tema_cardapio.raio}
+                    onChange={e => updateConfig('tema_cardapio', { ...config.tema_cardapio, raio: Number(e.target.value) as 8 | 16 | 24 })}>
+                    <option value="8">Discretos</option><option value="16">Médios</option><option value="24">Arredondados</option>
+                  </select>
+                </label>
+                <label>Estilo da capa
+                  <select className="mt-1 block h-11 w-full rounded-xl bg-koma-input px-3" value={config.tema_cardapio.capa}
+                    onChange={e => updateConfig('tema_cardapio', { ...config.tema_cardapio, capa: e.target.value === 'cor' ? 'cor' : 'foto' })}>
+                    <option value="foto">Foto da capa</option><option value="cor">Cor da marca</option>
+                  </select>
+                </label>
+                <label>Entrega estimada em minutos (opcional)
+                  <input className="mt-1 block h-11 w-full rounded-xl bg-koma-input px-3" type="number" inputMode="numeric" min={1} max={720}
+                    value={config.tema_cardapio.entrega_minutos ?? ''}
+                    onChange={e => updateConfig('tema_cardapio', { ...config.tema_cardapio, entrega_minutos: e.target.value ? Math.min(720, Math.max(1, Math.round(Number(e.target.value)))) : null })} />
+                </label>
+              </fieldset>
+              <React.Suspense
+                fallback={
+                  <div className="mx-auto flex h-[764px] w-full max-w-[390px] items-center justify-center rounded-2xl ring-1 ring-koma-border text-sm text-koma-muted">
+                    <p role="status">Carregando prévia…</p>
+                  </div>
+                }
+              >
+                <StoreMenuPreview config={config} apiBaseUrl={apiBaseUrl} />
+              </React.Suspense>
             </div>
           </section>
         )}

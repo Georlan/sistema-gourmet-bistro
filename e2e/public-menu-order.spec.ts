@@ -957,8 +957,8 @@ test('sugestões usam bebidas e sobremesas do catálogo real e adicionam sem err
   await expect(suggestions).not.toContainText('Pizza Margherita');
   const before = await suggestions.locator('[id^=upsell-card-]').evaluateAll(es => es.map(e => e.id));
   await suggestions.getByRole('button', { name: 'Adicionar Suco de laranja', exact: true }).click();
-  await expect(suggestions.locator('#upsell-qty-102')).toHaveText('1');
-  expect(await suggestions.locator('[id^=upsell-card-]').evaluateAll(es => es.map(e => e.id))).toEqual(before);
+  await expect(suggestions.locator('#upsell-card-102')).toHaveCount(0);
+  expect(await suggestions.locator('[id^=upsell-card-]').evaluateAll(es => es.map(e => e.id))).toEqual(before.filter(id => id !== 'upsell-card-102'));
   await expect(page.getByText('Suco de laranja', { exact: true }).last()).toBeVisible();
 });
 
@@ -1013,7 +1013,7 @@ test('configuração assíncrona não seleciona retirada antes de carregar', asy
     await route.fallback();
   });
   await page.goto('/cardapio?restaurante_id=2', { waitUntil: 'domcontentloaded' });
-  await expect(page.getByText('Carregando cardápio', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status', { name: 'Carregando cardápio' })).toBeVisible();
   await expect(page.getByRole('button', { name: /Retirada/ })).toHaveCount(0);
   release();
   await page.locator('#btn-fast-add-101').click();
