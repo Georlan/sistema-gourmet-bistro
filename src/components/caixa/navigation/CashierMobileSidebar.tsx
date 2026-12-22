@@ -106,24 +106,21 @@ export function CashierMobileSidebar({
 
               {!setupMode && (
                 <div className={clsx('cashier-shift-card', shiftOpen ? 'is-open' : shiftClosed ? 'is-closed' : 'is-loading')}>
-                  <div className="cashier-shift-card__status">
-                    <span className="cashier-shift-card__dot" />
+                  <button
+                    type="button"
+                    onClick={() => handleSidebarNavigation('financeiro', true)}
+                    className="cashier-shift-card__status flex-1 bg-transparent border-0 p-0 text-left cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]"
+                    aria-label={`Turno atual: ${shiftLabel}. Ir para Caixa`}
+                  >
+                    <span className="cashier-shift-card__dot" aria-hidden="true" />
                     <span className="cashier-shift-card__copy">
                       <small>Turno atual</small>
                       <strong>{shiftLabel}</strong>
                     </span>
-                  </div>
-                  {shiftOpen && (
-                    <button
-                      type="button"
-                      onClick={() => handleSidebarNavigation('caixa_fechamento', true)}
-                      className="cashier-shift-card__action is-close"
-                    >
-                      Fechar caixa
-                    </button>
-                  )}
+                  </button>
                   {shiftClosed && (
                     <button
+                      type="button"
                       onClick={() => {
                         setShowAbrirModal(true);
                         setIsMobileSidebarOpen(false);

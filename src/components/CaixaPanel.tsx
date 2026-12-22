@@ -991,6 +991,7 @@ export function CaixaPanel({
                 key={billingIdentity}
                 desktopSlotRef={billingToolbarRef}
                 onSalesRestriction={onSalesRestriction}
+                visible={activeTab === 'operacao'}
                 apiBaseUrl={apiBaseUrl}
                 authHeaders={authHeaders}
                 onOpenBilling={(_consolidated, focusContent) => {
@@ -1006,21 +1007,21 @@ export function CaixaPanel({
             <CashierQaMenuActions apiBaseUrl={apiBaseUrl} authHeaders={authHeaders} showToast={showToast} />
           )}
 
-          {paymentBlock && (
-            <section data-testid="koma-sales-restriction" className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-rose-500/40 bg-rose-500/10 px-4 py-2 sm:px-6">
+          {activeTab === 'operacao' && paymentBlock && (
+            <section data-testid="koma-sales-restriction" className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--koma-danger-border)] bg-[var(--koma-danger-bg)] px-4 py-2 sm:px-6">
               <div className="min-w-0" role="status">
                 <div className="flex items-center gap-2 text-sm font-bold text-koma-foreground">
-                  <Lock size={15} className="shrink-0 text-rose-600 dark:text-rose-300" aria-hidden="true" />
+                  <Lock size={15} className="shrink-0 text-[var(--koma-danger-text)]" aria-hidden="true" />
                   <span>Novas vendas bloqueadas por falta de pagamento</span>
                 </div>
                 <p className="mt-0.5 text-xs text-koma-secondary">Pedidos em andamento, recebimentos e fechamento de caixa continuam disponíveis.{!paymentBlock.canManageBilling && ' Procure o administrador do restaurante.'}</p>
               </div>
               {paymentBlock.canManageBilling && (
-                <button type="button" className="min-h-11 rounded-lg border border-rose-500/40 bg-koma-panel px-3 text-xs font-bold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]" onClick={() => {
+                <button type="button" className="min-h-11 rounded-lg border border-[var(--koma-danger-border)] bg-koma-panel px-3 text-xs font-bold text-koma-foreground hover:bg-koma-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)]" onClick={() => {
                   setActiveTab('assinatura_pix');
                   setActiveSubTab('meu_plano');
                   cashierContentRef.current?.focus({ preventScroll: true });
-                }}>Ver Meu Plano</button>
+                }}>Conta & assinatura</button>
               )}
             </section>
           )}
