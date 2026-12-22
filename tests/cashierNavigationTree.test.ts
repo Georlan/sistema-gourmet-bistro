@@ -108,7 +108,7 @@ test('cadastros keep sidebar compact while preserving existing workspace owners'
   assert.deepEqual(estoque?.children?.map((child) => child.label), [
     'Ingredientes', 'Compras', 'Lotes e perdas', 'Produção', 'Inventário', 'Fornecedores',
   ]);
-  assert.deepEqual(clientes?.children?.filter(child => !child.navigationHidden).map(child => child.label), ['Hoje', 'Clientes', 'Campanhas', 'Benefícios', 'Resultados']);
+  assert.deepEqual(clientes?.children?.filter(child => !child.navigationHidden).map(child => child.label), ['Hoje', 'Clientes', 'Campanhas', 'Benefícios', 'Resultados', 'Bloqueios']);
 
   assert.deepEqual(getCashierNavigationTarget('cardapio_preparo'), { tab: 'cardapio', subTab: 'categorias' });
   assert.deepEqual(getCashierNavigationTarget('estoque_fornecedores'), { tab: 'estoque', subTab: 'fornecedores' });
@@ -119,8 +119,8 @@ test('cadastros keep sidebar compact while preserving existing workspace owners'
 });
 
 
-test('CRM navigation has five visible destinations and preserves legacy benefit aliases', () => {
-  const visibleIds = ['clientes_oportunidades', 'clientes_cadastro', 'clientes_campanhas', 'clientes_beneficios', 'clientes_resultados'];
+test('CRM navigation has six visible destinations and preserves legacy benefit aliases', () => {
+  const visibleIds = ['clientes_oportunidades', 'clientes_cadastro', 'clientes_campanhas', 'clientes_beneficios', 'clientes_resultados', 'clientes_bloqueios'];
   const filtered = (loyalty: boolean, coupons: boolean) => getCashierSidebarGroupsForPlan('premium', {
     ...premiumEntitlements, loyalty, coupons,
   }).flatMap(g => g.items).find(i => i.id === 'clientes')?.children ?? [];
@@ -389,7 +389,6 @@ test('online-menu detail sections stay open under exactly one visible sidebar ch
     ['cardapio_perfil', 'online_perfil'],
     ['cardapio_marca', 'online_perfil'],
     ['cardapio_pedidos', 'online_pedidos'],
-    ['cardapio_bloqueios', 'online_pedidos'],
     ['cardapio_entrega', 'online_entrega'],
     ['cardapio_pagamentos', 'online_pagamentos'],
     ['cardapio_qr_links', 'online_divulgacao'],
@@ -404,6 +403,10 @@ test('online-menu detail sections stay open under exactly one visible sidebar ch
       !child.navigationHidden && isCashierNavigationActive(child.id, 'cardapio_digital', subTab)) ?? [];
     assert.deepEqual(activeVisibleChildren.map((child) => child.id), [expectedChild]);
   }
+  assert.deepEqual(normalizeCashierNavigationState('cardapio_digital', 'cardapio_bloqueios'), {
+    tab: 'clientes', subTab: 'bloqueios',
+  });
+  assert.equal(isCashierNavigationActive('clientes_bloqueios', 'cardapio_digital', 'cardapio_bloqueios'), true);
 });
 
 test('online menu and subscription are primary navigation, not duplicated footer shortcuts', () => {
@@ -458,7 +461,7 @@ test('online menu mirrors canonical destinations across responsive section navig
   );
   assert.deepEqual(
     online?.children?.filter((child) => child.navigationHidden).map((child) => child.id),
-    ['online_marca', 'online_bloqueios'],
+    ['online_marca'],
   );
   assert.deepEqual(
     getCashierHorizontalItems('cardapio_digital', 'premium', premiumEntitlements).map((child) => child.id),
@@ -600,7 +603,7 @@ test('Pocket mostra apenas os grupos operacionais essenciais nesta primeira redu
   assert.deepEqual(pocketKitchen?.target, { tab: 'operacao', subTab: 'preparo' });
 
   const proCustomers = getCashierSidebarGroupsForPlan('pro', proEntitlements).flatMap(group => group.items).find(item => item.id === 'clientes');
-  assert.deepEqual(proCustomers?.children?.filter(child => !child.navigationHidden).map(child => child.id), ['clientes_oportunidades', 'clientes_cadastro', 'clientes_campanhas', 'clientes_resultados']);
+  assert.deepEqual(proCustomers?.children?.filter(child => !child.navigationHidden).map(child => child.id), ['clientes_oportunidades', 'clientes_cadastro', 'clientes_campanhas', 'clientes_resultados', 'clientes_bloqueios']);
   assert.deepEqual(getCashierSidebarGroupsForPlan('premium', premiumEntitlements), CASHIER_SIDEBAR_GROUPS);
 });
 
