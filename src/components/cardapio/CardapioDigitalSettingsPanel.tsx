@@ -1,12 +1,13 @@
 import { isInitialSetup, returnToInitialSetup, useUnsavedSetupChanges } from '../onboarding/setupNavigation';
 import { fetchCardapioDigitalConfig, updateCardapioDigitalConfigCache } from '../caixa/online-menu/cardapioDigitalConfigClient';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
   Clock3,
   ExternalLink,
+  Eye,
   Instagram,
   Loader2,
   MapPin,
@@ -16,7 +17,10 @@ import {
   ShoppingBag,
   Store,
 } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import clsx from 'clsx';
+import { MenuBrandColor, normalizeConfigBrandColor } from './MenuBrandColor';
+export { BRAND_COLOR_PRESETS } from './MenuBrandColor';
 import { CardapioAssetUploader } from '../CardapioAssetUploader';
 import { buildMenuThemeTokens } from '../../cardapio/theme/komaMenuTheme';
 
@@ -75,40 +79,8 @@ type StoreAppearanceConfig = {
   horarios_funcionamento: HourRow[];
 };
 
-export const BRAND_COLOR_PRESETS = [
-  { label: 'Verde KÔMA', hex: '#00b894' },
-  { label: 'Menta', hex: '#34d399' },
-  { label: 'Verde-sálvia', hex: '#6b9080' },
-  { label: 'Verde-escuro', hex: '#15803d' },
-  { label: 'Rosa-bebê', hex: '#f4a7c1' },
-  { label: 'Rosa antigo', hex: '#c47c8e' },
-  { label: 'Rosa vibrante', hex: '#ec4899' },
-  { label: 'Lavanda', hex: '#c4b5fd' },
-  { label: 'Lilás', hex: '#a855f7' },
-  { label: 'Roxo', hex: '#7c3aed' },
-  { label: 'Azul-claro', hex: '#38bdf8' },
-  { label: 'Azul', hex: '#2563eb' },
-  { label: 'Azul-petróleo', hex: '#0f766e' },
-  { label: 'Coral', hex: '#fb7185' },
-  { label: 'Terracota', hex: '#c26d4a' },
-  { label: 'Laranja', hex: '#ea580c' },
-  { label: 'Vermelho', hex: '#e11d48' },
-  { label: 'Amarelo suave', hex: '#eab308' },
-  { label: 'Grafite neutro', hex: '#475569' },
-] as const;
-
-function normalizeConfigBrandColor(value: unknown, fallback = '#00b894'): string {
-  const raw = String(value || '').trim().replace(/^#/, '');
-  if (/^[0-9a-f]{3}$/i.test(raw)) {
-    return `#${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}`.toLowerCase();
-  }
-  if (/^[0-9a-f]{6}$/i.test(raw)) {
-    return `#${raw.toLowerCase()}`;
-  }
-  return fallback;
-}
-
 interface CardapioDigitalSettingsPanelProps {
+  headerHost?: HTMLElement | null;
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   publicMenuUrl: string | null;
@@ -275,12 +247,12 @@ function FieldLabel({ children }: { children: React.ReactNode }) {
 
 function PhonePreview({
   config,
-  publicMenuUrl,
   compact = false,
+  inDialog = false,
 }: {
   config: StoreAppearanceConfig;
-  publicMenuUrl: string | null;
   compact?: boolean;
+  inDialog?: boolean;
 }) {
   const isPaused = config.status_override === 'Forçado Fechado';
   const statusText = isPaused
@@ -301,15 +273,16 @@ function PhonePreview({
   const previewTheme = buildMenuThemeTokens(config.cor_primaria, 'light');
 
   return (
-    <aside aria-label="Prévia da identidade do cardápio" className={clsx('xl:sticky xl:top-4', compact && 'order-first xl:order-last')}>
+    <aside aria-label="Prévia da identidade do cardápio" className={compact ? 'order-first xl:order-last' : undefined}>
       <div
         className={clsx(
           'mx-auto w-full border border-koma-border bg-koma-panel',
           compact ? 'overflow-hidden rounded-2xl' : 'max-w-[340px] rounded-[2rem] p-3',
+          inDialog && 'md:max-w-none md:rounded-none md:border-0 md:p-0',
         )}
       >
         {!compact && (
-          <div className="mb-2.5 flex items-center justify-between px-2 py-0.5">
+          <div className={clsx('mb-2.5 flex items-center justify-between px-2 py-0.5', inDialog && 'md:hidden')}>
             <span className="text-xs font-semibold text-koma-muted">
               Prévia mobile
             </span>
@@ -323,6 +296,7 @@ function PhonePreview({
           className={clsx(
             'overflow-hidden bg-koma-canvas text-koma-foreground',
             !compact && 'rounded-[1.35rem] border border-koma-border',
+            inDialog && 'md:rounded-none md:border-0',
           )}
         >
           <div className={clsx('relative overflow-hidden border-b border-koma-border bg-koma-raised', compact ? 'h-20' : 'h-28')}>
@@ -443,21 +417,10 @@ function PhonePreview({
         </div>
 
         <div className="mt-2.5 space-y-2 px-1">
-          {publicMenuUrl && !compact && (
-            <a
-              href={publicMenuUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-card px-3 text-xs font-semibold text-koma-foreground transition hover:bg-koma-raised"
-            >
-              <ExternalLink size={14} aria-hidden="true" />
-              <span>Abrir cardápio</span>
-            </a>
-          )}
           <p className="text-center text-xs text-koma-muted">
             {compact
               ? 'Prévia da identidade · não publica nem libera pedidos'
-              : 'Prévia ao vivo · alterações de texto exigem salvar'}
+              : 'Prévia · salve os dados e a cor para publicar'}
           </p>
         </div>
       </div>
@@ -470,6 +433,7 @@ export function CardapioDigitalSettingsPanel({
   authHeaders,
   publicMenuUrl,
   activeSection,
+  headerHost,
   onSectionChange,
   onSetupComplete,
   onSetupDirtyChange,
@@ -485,6 +449,72 @@ export function CardapioDigitalSettingsPanel({
   const [hasLoadedConfig, setHasLoadedConfig] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const editor = useRef<HTMLDivElement>(null);
+  const previewDialog = useRef<HTMLDialogElement>(null);
+  const previewTrigger = useRef<HTMLButtonElement>(null);
+  const closePreview = useRef<HTMLButtonElement>(null);
+  const previewContent = useRef<HTMLDivElement>(null);
+  const previewScroll = useRef<Array<{ element: Element; top: number; left: number }>>([]);
+  const modalPreview = useRef(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+
+  function capturePreviewScroll() {
+    const positions: typeof previewScroll.current = [];
+    for (let element = editor.current?.parentElement; element; element = element.parentElement) {
+      if (element.scrollTop || element.scrollLeft) {
+        positions.push({ element, top: element.scrollTop, left: element.scrollLeft });
+      }
+    }
+    previewScroll.current = positions;
+  }
+
+  function openPreview(event: React.MouseEvent<HTMLButtonElement>) {
+    const dialog = previewDialog.current;
+    if (!dialog || dialog.open) return;
+    modalPreview.current = !window.matchMedia('(min-width: 768px)').matches;
+    if (modalPreview.current) {
+      if (event.detail === 0) capturePreviewScroll();
+      dialog.showModal();
+    } else {
+      previewScroll.current = [];
+      dialog.show();
+    }
+    setPreviewOpen(true);
+    closePreview.current?.focus({ preventScroll: true });
+  }
+
+  function dismissPreview() {
+    const dialog = previewDialog.current;
+    if (!dialog?.open) return;
+    const returnFocus = dialog.contains(document.activeElement);
+    dialog.close();
+    if (!modalPreview.current && returnFocus) {
+      previewTrigger.current?.focus({ preventScroll: true });
+    }
+  }
+
+  useLayoutEffect(() => {
+    if (!previewOpen) return;
+    const dialog = previewDialog.current;
+    const header = previewTrigger.current?.closest('header');
+    if (!dialog || !header) return;
+    const mode = window.matchMedia('(min-width: 768px)');
+    const alignPreview = () => {
+      dialog.style.setProperty('--preview-top', `${header.getBoundingClientRect().bottom + 12}px`);
+    };
+    alignPreview();
+    const observer = new ResizeObserver(alignPreview);
+    observer.observe(header);
+    const closeOnModeChange = () => dialog.close();
+    mode.addEventListener('change', closeOnModeChange);
+    window.addEventListener('resize', alignPreview);
+    return () => {
+      observer.disconnect();
+      mode.removeEventListener('change', closeOnModeChange);
+      window.removeEventListener('resize', alignPreview);
+    };
+  }, [previewOpen]);
+
   useEffect(() => { onSetupSavingChange?.(isSaving); }, [isSaving, onSetupSavingChange]);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -568,6 +598,7 @@ export function CardapioDigitalSettingsPanel({
   }, [config]);
 
   const saveConfig = async () => {
+    if (isSaving) return;
     if (!hasLoadedConfig || loadError) {
       setFeedback({ type: 'error', text: 'Recarregue as configurações antes de publicar alterações.' });
       return;
@@ -579,6 +610,7 @@ export function CardapioDigitalSettingsPanel({
     }
 
     setIsSaving(true);
+    setFeedback(null);
     try {
       const response = await fetch(`${apiBaseUrl}/api/cardapio-digital/config`, {
         method: 'PUT',
@@ -661,35 +693,118 @@ export function CardapioDigitalSettingsPanel({
     );
   }
 
+  const header = (
+    <header className={clsx(
+      headerHost && !setupMode ? 'border-b' : 'rounded-2xl border',
+      'online-menu-editor__header flex flex-col gap-3 border-koma-border bg-koma-panel px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5',
+    )}>
+      <div className="min-w-0">
+        <h2
+          className="text-base font-bold text-koma-foreground"
+          style={{ fontFamily: 'var(--koma-font-display)' }}
+        >
+          {setupMode ? 'Dados do restaurante' : 'Loja e aparência'}
+        </h2>
+        <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
+          {setupMode
+            ? 'Informe nome público, WhatsApp e endereço. Essas informações também serão exibidas no cardápio online.'
+            : 'Configure nome, contato, endereço, logotipo e capa exibidos no cardápio público.'}
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {!setupMode && (
+          <button
+            type="button"
+            ref={previewTrigger}
+            aria-haspopup="dialog"
+            onPointerDown={capturePreviewScroll}
+            onClick={openPreview}
+            aria-expanded={previewOpen}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && previewOpen && !modalPreview.current) dismissPreview();
+            }}
+            className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-koma-border bg-koma-raised px-3 text-xs font-semibold text-koma-foreground focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]"
+          >
+            <Eye size={16} aria-hidden="true" /> Ver prévia
+          </button>
+        )}
+        {publicMenuUrl && (
+          <a
+            href={publicMenuUrl}
+            target="_blank"
+            rel="noreferrer"
+            style={{ width: 'auto' }}
+            className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-koma-border bg-koma-panel px-3 text-xs font-semibold text-koma-foreground transition hover:bg-koma-raised"
+          >
+            <ExternalLink size={14} aria-hidden="true" /> Ver como cliente
+          </a>
+        )}
+      </div>
+    </header>
+  );
+
+  const preview = (
+    <dialog
+      ref={previewDialog}
+      aria-label="Prévia do rascunho"
+      onKeyDown={event => {
+        if (!modalPreview.current) {
+          if (event.key === 'Escape' && !event.defaultPrevented) {
+            event.preventDefault();
+            event.stopPropagation();
+            dismissPreview();
+          }
+          return;
+        }
+        if (event.key !== 'Tab') return;
+        event.preventDefault();
+        const next = document.activeElement === closePreview.current ? previewContent : closePreview;
+        next.current?.focus({ preventScroll: true });
+      }}
+      onClose={() => {
+        setPreviewOpen(false);
+        if (!modalPreview.current) return;
+        previewTrigger.current?.focus({ preventScroll: true });
+        for (const { element, top, left } of previewScroll.current) {
+          element.scrollTo({ top, left, behavior: 'instant' });
+        }
+        previewScroll.current = [];
+      }}
+      className="fixed z-40 inset-y-0 left-auto right-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden bg-koma-panel p-0 text-koma-foreground backdrop:bg-black/55 md:bottom-auto md:right-6 md:top-[var(--preview-top,12rem)] md:h-auto md:max-h-[calc(100dvh-var(--preview-top,12rem)-12px)] md:w-[340px] md:rounded-[2rem] md:border-[5px] md:border-koma-border-strong md:shadow-xl md:backdrop:bg-transparent"
+    >
+      <div className="flex h-full min-h-0 flex-col md:h-auto md:max-h-[calc(100dvh-var(--preview-top,12rem)-22px)]">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-koma-border px-4 py-3 md:justify-end md:px-3 md:py-1">
+          <h2 className="font-display text-lg font-semibold md:sr-only">Prévia do rascunho</h2>
+          <button
+            ref={closePreview}
+            type="button"
+            onMouseDown={event => {
+              if (!modalPreview.current && !previewDialog.current?.contains(document.activeElement)) {
+                event.preventDefault();
+              }
+            }}
+            onClick={dismissPreview}
+            className="min-h-11 rounded-xl border border-koma-border px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]"
+          >
+            Fechar
+          </button>
+        </div>
+        <div
+          ref={previewContent}
+          tabIndex={0}
+          role="region"
+          aria-label="Conteúdo da prévia"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] md:p-0"
+        >
+          {previewOpen && <PhonePreview config={config} inDialog />}
+        </div>
+      </div>
+    </dialog>
+  );
+
   return (
-    <div className="online-menu-editor space-y-4 text-left animate-fade-in" style={onSetupComplete ? { paddingBottom: 0 } : undefined}>
-      {!onSetupComplete && (
-        <header className="online-menu-editor__header flex flex-col gap-3 rounded-2xl border border-koma-border bg-koma-panel px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-          <div className="min-w-0">
-            <h2
-              className="text-base font-bold text-koma-foreground"
-              style={{ fontFamily: 'var(--koma-font-display)' }}
-            >
-              {setupMode ? 'Dados do restaurante' : 'Loja e aparência'}
-            </h2>
-            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-koma-muted">
-              {setupMode
-                ? 'Informe nome público, WhatsApp e endereço. Essas informações também serão exibidas no cardápio online.'
-                : 'Configure nome, contato, endereço, logotipo e capa exibidos no cardápio público.'}
-            </p>
-          </div>
-          {publicMenuUrl && (
-            <a
-              href={publicMenuUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-koma-border bg-koma-raised px-3.5 text-xs font-semibold text-koma-foreground transition hover:bg-koma-card"
-            >
-              <ExternalLink size={14} aria-hidden="true" /> Ver como cliente
-            </a>
-          )}
-        </header>
-      )}
+    <div ref={editor} className="online-menu-editor space-y-4 text-left animate-fade-in" style={onSetupComplete ? { paddingBottom: 0 } : undefined}>
+      {!onSetupComplete && (headerHost && !setupMode ? createPortal(<>{header}{preview}</>, headerHost) : header)}
 
       {loadError && (
         <div
@@ -714,7 +829,7 @@ export function CardapioDigitalSettingsPanel({
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start">
+      <div className={clsx('grid grid-cols-1 gap-4', setupMode && 'xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start')}>
         <div className="min-w-0 space-y-4">
           {!readiness.ready && (
             <div
@@ -834,63 +949,10 @@ export function CardapioDigitalSettingsPanel({
                   onChange={(url) => updateAssetUrl('banner_url', url)}
                 />
 
-                <div className="rounded-xl border border-koma-border bg-koma-card p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <FieldLabel>Cor principal do cardápio</FieldLabel>
-                      <p className="text-xs leading-relaxed text-koma-muted">
-                        Adapta botões, ilustrações e contrastes automáticos para a identidade da loja.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => updateConfig('cor_primaria', KOMA_MENU_PRIMARY)}
-                      className="min-h-9 rounded-lg border border-koma-border bg-koma-panel px-2.5 text-xs font-semibold text-koma-secondary transition hover:text-koma-foreground"
-                    >
-                      Restaurar padrão KÔMA
-                    </button>
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {BRAND_COLOR_PRESETS.map((preset) => {
-                      const active = normalizeConfigBrandColor(config.cor_primaria) === preset.hex;
-                      return (
-                        <button
-                          key={preset.hex}
-                          type="button"
-                          onClick={() => updateConfig('cor_primaria', preset.hex)}
-                          aria-pressed={active}
-                          className={clsx(
-                            'inline-flex min-h-11 items-center gap-2 rounded-xl border px-3 text-xs font-semibold transition',
-                            active
-                              ? 'border-koma-border-strong bg-koma-raised text-koma-foreground'
-                              : 'border-koma-border bg-koma-panel text-koma-secondary hover:text-koma-foreground',
-                          )}
-                        >
-                          <span
-                            className="h-4 w-4 shrink-0 rounded-full border border-koma-border-strong"
-                            style={{ backgroundColor: preset.hex }}
-                            aria-hidden="true"
-                          />
-                          <span>{preset.label}</span>
-                        </button>
-                      );
-                    })}
-
-                    <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-koma-border bg-koma-input px-2.5 text-xs font-semibold text-koma-foreground">
-                      <input
-                        type="color"
-                        aria-label="Escolher cor personalizada do cardápio"
-                        value={normalizeConfigBrandColor(config.cor_primaria)}
-                        onChange={(event) => updateConfig('cor_primaria', event.target.value.toLowerCase())}
-                        className="h-6 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
-                      />
-                      <span className="font-mono text-xs uppercase tabular-nums">
-                        {normalizeConfigBrandColor(config.cor_primaria)}
-                      </span>
-                    </label>
-                  </div>
-                </div>
+                <MenuBrandColor
+                  value={config.cor_primaria}
+                  onChange={(hex) => updateConfig('cor_primaria', hex)}
+                />
               </div>
             </section>
           )}
@@ -981,7 +1043,7 @@ export function CardapioDigitalSettingsPanel({
                   type="button"
                   disabled={isSaving || !hasLoadedConfig || Boolean(loadError)}
                   onClick={() => void saveConfig()}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition disabled:cursor-wait disabled:opacity-70"
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition sm:whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-60"
                   style={{
                     background: 'var(--koma-action-bg)',
                     color: 'var(--koma-action-text)',
@@ -1003,8 +1065,10 @@ export function CardapioDigitalSettingsPanel({
           )}
         </div>
 
-        <PhonePreview config={config} publicMenuUrl={publicMenuUrl} compact={Boolean(onSetupComplete)} />
+        {setupMode && <PhonePreview config={config} compact={Boolean(onSetupComplete)} />}
       </div>
+      {!setupMode && !headerHost && preview}
+
     </div>
   );
 }
