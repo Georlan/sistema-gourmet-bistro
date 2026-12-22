@@ -169,7 +169,7 @@ for (const theme of ['dark', 'light'] as const) {
       await expectNoHorizontalOverflow(page);
 
       await navigateHorizontal(page, 'Entrega');
-      await expect(page.getByRole('heading', { name: 'Entrega e taxas', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Entrega e retirada', exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Taxas de Entrega por Bairro', exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Adicionar bairro', exact: true })).toBeVisible();
       await expect(page.getByLabel('Valor por km da entrega')).toHaveCount(0);
@@ -211,7 +211,7 @@ test('cardápio online mantém abas verticais e horizontais no notebook', async 
   }
 
   await navigateHorizontal(page, 'Entrega');
-  await expect(page.getByRole('heading', { name: 'Entrega e taxas', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Entrega e retirada', exact: true })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 });
 
