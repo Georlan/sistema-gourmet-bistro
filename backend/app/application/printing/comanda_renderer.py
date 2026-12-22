@@ -487,7 +487,19 @@ def _insert_payment_block(
                 + ESC_BOLD_OFF
             )
 
-    if paid_online or fully_paid:
+    if paid_online and variant.payment_required and amount_due >= 0.01:
+        # The provider confirmed an earlier payment, not necessarily the current total.
+        # Flag the discrepancy for the cashier without instructing a second charge.
+        if amount_paid > 0:
+            block.append(f"VALOR PAGO: {_format_brl(amount_paid)}")
+        block.extend(
+            [
+                "=" * width,
+                critical(f"SALDO A CONFERIR: {_format_brl(amount_due)}"),
+                "=" * width,
+            ]
+        )
+    elif paid_online or fully_paid:
         if amount_paid > 0:
             block.append(f"VALOR PAGO: {_format_brl(amount_paid)}")
         block.extend(
