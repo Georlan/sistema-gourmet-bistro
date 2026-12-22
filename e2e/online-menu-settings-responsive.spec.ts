@@ -96,6 +96,7 @@ async function openOnlineMenu(page: Page, theme: 'dark' | 'light') {
   await setup(page, theme);
   await page.goto('/?view=caixa');
   await expect(page.locator('html')).toHaveAttribute('data-koma-theme', theme);
+  await expect(page.locator('.cashier-topbar')).toBeVisible();
   await navigate(page, 'Cardápio online');
   await expect(page.locator('.cashier-topbar h2')).toHaveText(/^Cardápio online$/i);
 }
@@ -209,11 +210,16 @@ test('cardápio online mantém abas verticais e horizontais no notebook', async 
   await expectNoHorizontalOverflow(page);
 });
 
-test('implantação usa o slug salvo no link, na abertura e no QR de divulgação', async ({ page }) => {
+test('implantação usa o slug salvo no link, na abertura e no QR de divulgação', async ({ page }, testInfo) => {
   await setup(page, 'dark');
-  await page.route('**/api/cardapio-digital/config?restaurante_id=*', route => route.fulfill({
-    json: { ...profile, slug: 'quentinha-caseira' },
-  }));
+  // Authenticated consumers share one cache key with or without the tenant query parameter.
+  let publicSlug: string | undefined = 'quentinha-caseira';
+  let releaseConfig = () => {};
+  const waitForConfig = new Promise<void>(resolve => { releaseConfig = resolve; });
+  await page.route(/\/api\/cardapio-digital\/config(?:\?.*)?$/, async route => {
+    if (publicSlug === undefined) await waitForConfig;
+    await route.fulfill({ json: { ...profile, slug: publicSlug } });
+  });
   await page.addInitScript(() => {
     const token = `e2e.${btoa(JSON.stringify({ restaurante_id: 2 }))}.signature`;
     sessionStorage.setItem('koma_caixa_token', token);
@@ -227,14 +233,65 @@ test('implantação usa o slug salvo no link, na abertura e no QR de divulgaçã
   await expect(page.getByRole('link', { name: 'Abrir cardápio' })).toHaveAttribute('href', /\/c\/quentinha-caseira$/);
   const svgBefore = await page.locator('svg').filter({ has: page.locator('title', { hasText: 'QR Code do cardápio Kôma' }) }).innerHTML();
   await navigateHorizontal(page, 'Loja e aparência');
-  await page.route('**/api/cardapio-digital/config?restaurante_id=*', route => route.fulfill({ json: profile }));
+  publicSlug = undefined;
   await page.reload();
   await expect(page.locator('.cashier-topbar')).toBeVisible();
   await navigate(page, 'Cardápio online');
   await navigateHorizontal(page, 'Divulgação');
+  try {
+    await expect(page.getByText('Buscando o link do cardápio…', { exact: true })).toBeVisible();
+    await expect(page.getByText('Sem link para compartilhar', { exact: true })).toHaveCount(0);
+  } finally {
+    releaseConfig();
+  }
   await expect(page.locator('code')).toHaveCount(0);
-  await expect(page.getByText(/Não foi possível resolver a URL pública deste restaurante/)).toBeVisible();
+  await expect(page.getByText('Sem link para compartilhar', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Abrir cardápio' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Baixar QR em PNG' })).toHaveCount(0);
+  await navigateHorizontal(page, 'Loja e aparência');
+  const unavailable = page.getByText('Link público indisponível', { exact: true });
+  await expect(unavailable).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Ver como cliente' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Ver prévia', exact: true })).toBeVisible();
+  await expectNoHorizontalOverflow(page);
+  expect(await unavailable.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    return bounds.left >= 0 && bounds.right <= window.innerWidth && element.scrollWidth <= element.clientWidth;
+  })).toBe(true);
+  if (process.env.KOMA_APPEARANCE_EVIDENCE === 'true') {
+    await page.screenshot({ path: testInfo.outputPath('loja-sem-link.png') });
+  }
   expect(svgBefore).toBeTruthy();
+});
+
+test('Divulgação não fica presa esperando e recupera o link se a resposta atrasar', async ({ page }) => {
+  await setup(page, 'light');
+  await page.clock.install();
+  await page.addInitScript(() => {
+    const token = `e2e.${btoa(JSON.stringify({ restaurante_id: 99001 }))}.signature`;
+    sessionStorage.setItem('koma_caixa_token', token);
+    sessionStorage.setItem('token', token);
+  });
+  let releaseConfig = () => {};
+  const waitForConfig = new Promise<void>(resolve => { releaseConfig = resolve; });
+  await page.route(/\/api\/cardapio-digital\/config(?:\?.*)?$/, async route => {
+    await waitForConfig;
+    await route.fulfill({ json: { ...profile, id: 99001, slug: 'restaurante-e2e' } });
+  });
+  await page.goto('/?view=caixa');
+  await expect(page.locator('.cashier-topbar')).toBeVisible();
+  await navigate(page, 'Cardápio online');
+  await navigateHorizontal(page, 'Divulgação');
+  try {
+    await expect(page.getByText('Buscando o link do cardápio…', { exact: true })).toBeVisible();
+    await page.clock.fastForward(12_100);
+    await expect(page.getByRole('heading', { name: 'Sem link para compartilhar', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Abrir cardápio' })).toHaveCount(0);
+  } finally {
+    releaseConfig();
+  }
+  await expect(page.getByRole('link', { name: 'Abrir cardápio' })).toHaveAttribute('href', /\/c\/restaurante-e2e$/);
+  await expect(page.getByRole('heading', { name: 'Sem link para compartilhar', exact: true })).toHaveCount(0);
 });
 
 test('setup salva identidade na API canônica e retorna apenas após sucesso', async ({ page }) => {
@@ -339,4 +396,190 @@ test('Estoque e Cardápio online retomam a última aba da sessão sem desviar at
   await expect(active).toHaveText('Fornecedores');
   await navigate(page, 'Cardápio online');
   await expect(active).toHaveText('Pagamentos');
+});
+
+for (const { width, height, theme } of [
+  { width: 390, height: 844, theme: 'light' },
+  { width: 1366, height: 800, theme: 'dark' },
+] as const) {
+  test(`Loja e aparência: prévia, cor e publicação isolada em ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await openOnlineMenu(page, theme);
+
+    const configWrites: Record<string, unknown>[] = [];
+    const assetWrites: string[] = [];
+    await page.route('**/api/cardapio-digital/config', async route => {
+      if (route.request().method() === 'PUT') configWrites.push(route.request().postDataJSON());
+      await route.fulfill({ json: { ...profile, ...configWrites.at(-1) } });
+    });
+    await page.route('**/api/cardapio-digital/assets/**', async route => {
+      assetWrites.push(route.request().method());
+      await route.fulfill({ json: {} });
+    });
+    await expect(page.getByRole('group', { name: 'Famílias de cores' }).getByRole('button')).toHaveCount(9);
+    await page.getByRole('button', { name: 'Azuis', exact: true }).click();
+    const hex = page.getByRole('textbox', { name: /^Código HEX/ });
+    await hex.fill('#zzz');
+    await hex.press('Enter');
+    await expect(hex).toHaveAttribute('aria-invalid', 'true');
+    await hex.fill('#123');
+    await hex.press('Enter');
+    await expect(hex).toHaveValue('#112233');
+
+    const previewButton = page.getByRole('button', { name: 'Ver prévia', exact: true });
+    await previewButton.click();
+    const dialog = page.getByRole('dialog', { name: 'Prévia do rascunho' });
+    await expect(dialog.getByText(profile.nome, { exact: true })).toBeVisible();
+    expect(await dialog.evaluate(element => element.matches(':modal'))).toBe(width < 768);
+    const bounds = await dialog.boundingBox();
+    expect(bounds?.width).toBe(width < 768 ? width : 340);
+    expect(configWrites).toHaveLength(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).not.toBeVisible();
+    await expect(previewButton).toBeFocused();
+    await expectNoHorizontalOverflow(page);
+
+    await page.getByRole('button', { name: /Salvar e publicar/ }).click();
+    await expect.poll(() => configWrites.length).toBe(1);
+    expect(configWrites[0].cor_primaria).toBe('#112233');
+    expect(assetWrites).toEqual([]);
+  });
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`Loja e aparência distingue a cor escolhida da família aberta, em tema ${theme}`, async ({ page }, testInfo) => {
+    await setup(page, theme);
+    const banner = '/koma-appearance-e2e.svg';
+    await page.route('**/koma-appearance-e2e.svg', route => route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="390" height="200"><path fill="#143e34" d="M0 0h390v200H0z"/><circle fill="#edb065" cx="195" cy="100" r="58"/></svg>',
+    }));
+    await page.route('**/api/cardapio-digital/config', route => route.fulfill({
+      json: { ...profile, cor_primaria: '#123456', banner_url: banner },
+    }));
+    await page.goto('/?view=caixa');
+    await expect(page.locator('.cashier-topbar')).toBeVisible();
+    await navigate(page, 'Cardápio online');
+    await expect(page.locator('html')).toHaveAttribute('data-koma-theme', theme);
+    const current = page.getByLabel('Cor atual');
+    await expect(current).toContainText('#123456');
+    const families = page.getByRole('group', { name: 'Famílias de cores' });
+    const blues = families.getByRole('button', { name: 'Azuis', exact: true });
+    await blues.click();
+    const color = page.getByRole('region', { name: 'Cor principal do cardápio' });
+    if (process.env.KOMA_APPEARANCE_EVIDENCE === 'true') {
+      await color.screenshot({ path: testInfo.outputPath('cor-antes-de-escolher.png') });
+    }
+    await expect(families.getByRole('button', { pressed: true })).toHaveCount(0);
+    await expect(blues).toHaveAttribute('aria-expanded', 'true');
+    expect(await blues.evaluate(element => {
+      const style = getComputedStyle(element);
+      return style.borderTopColor === style.color;
+    })).toBe(true);
+    await expect(page.getByText('Tons · Azuis', { exact: true })).toBeVisible();
+    await expect(current).toContainText('#123456');
+    await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
+    await page.getByRole('radio', { name: /Azuis, tom 3/ }).focus();
+    await page.keyboard.press('Space');
+    await expect(page.getByRole('radio', { name: /Azuis, tom 3/, checked: true })).toBeAttached();
+    await expect(current).toContainText('#2563eb');
+    await expect(page.getByRole('textbox', { name: 'WhatsApp', exact: true })).toHaveAttribute('inputmode', 'tel');
+
+    await page.getByRole('button', { name: 'Ver prévia', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Prévia do rascunho' });
+    const cover = dialog.getByRole('img', { name: 'Capa do restaurante' });
+    await cover.scrollIntoViewIfNeeded();
+    await expect.poll(() => cover.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBe(390);
+    await expect(cover).toHaveCSS('object-fit', 'cover');
+    expect(await cover.evaluate(element => element.clientWidth / element.clientHeight)).toBeCloseTo(390 / 132, 1);
+    await expect(dialog.getByText('O recorte da capa varia conforme a tela.', { exact: true })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+    if (process.env.KOMA_APPEARANCE_EVIDENCE === 'true') {
+      await dialog.screenshot({ path: testInfo.outputPath('previa-da-capa.png') });
+    }
+  });
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`Loja e aparência mantém nomes das cores visíveis e campos alinhados no tema ${theme}`, async ({ page }, testInfo) => {
+    await openOnlineMenu(page, theme);
+    const fields = ['Nome público do restaurante', 'Slogan / frase curta', 'WhatsApp', 'Endereço físico']
+      .map(name => page.getByRole('textbox', { name, exact: true }));
+    const identity = fields[0].locator('xpath=ancestor::section[1]');
+    for (const field of fields) await expect(field).toBeVisible();
+    // Measure all four during the same frame, not across the entrance animation.
+    const [name, slogan, phone, address] = await identity.locator('input').evaluateAll(inputs =>
+      inputs.map(input => {
+        const { x, width } = input.getBoundingClientRect();
+        return { x, width };
+      }),
+    );
+    expect(name && slogan && phone && address).toBeTruthy();
+
+    const families = page.getByRole('group', { name: 'Famílias de cores' });
+    await expect(families.getByRole('button')).toHaveCount(9);
+    const familyBounds = await families.boundingBox();
+    if (testInfo.project.name === 'mobile-390') expect(familyBounds?.height).toBeLessThanOrEqual(160);
+    if (process.env.KOMA_APPEARANCE_EVIDENCE === 'true') {
+      await identity.screenshot({ path: testInfo.outputPath('campos-identidade.png'), animations: 'disabled' });
+      await families.screenshot({ path: testInfo.outputPath('familias-fechadas.png') });
+      await testInfo.attach('dimensões', {
+        body: JSON.stringify({ phone, name, address, familyBounds }, null, 2),
+        contentType: 'application/json',
+      });
+    }
+    const labels = ['Verdes', 'Azuis', 'Roxos', 'Rosas', 'Vermelhos', 'Laranjas', 'Amarelos', 'Verdes azulados', 'Neutros'];
+    for (const label of labels) {
+      const button = families.getByRole('button', { name: label, exact: true });
+      await expect(button.getByText(label, { exact: true })).toBeVisible();
+      await expect(button).toHaveAttribute('aria-expanded', 'false');
+      const bounds = await button.boundingBox();
+      expect(bounds?.width).toBeGreaterThanOrEqual(44);
+      expect(bounds?.height).toBeGreaterThanOrEqual(44);
+    }
+    for (const neighbor of [name, slogan, address]) {
+      expect(Math.abs(phone.x - neighbor.x)).toBeLessThanOrEqual(1);
+      expect(Math.abs(phone.width - neighbor.width)).toBeLessThanOrEqual(1);
+    }
+    const greens = families.getByRole('button', { name: 'Verdes', exact: true });
+    const blues = families.getByRole('button', { name: 'Azuis', exact: true });
+    await greens.focus();
+    await page.keyboard.press('Tab');
+    await expect(blues).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(blues).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByText('Tons · Azuis', { exact: true })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+  });
+}
+
+test('Loja e aparência preserva upload e remoção imediatos de logo e capa', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 800 });
+  await openOnlineMenu(page, 'light');
+  const methods: string[] = [];
+  let configWrites = 0;
+  await page.route('**/api/cardapio-digital/config', async route => {
+    if (route.request().method() === 'PUT') configWrites += 1;
+    await route.fulfill({ json: profile });
+  });
+  await page.route('**/api/cardapio-digital/assets/*', async route => {
+    const type = route.request().url().split('/').at(-1);
+    const method = route.request().method();
+    methods.push(`${method} ${type}`);
+    await route.fulfill({ json: { [`${type}_url`]: method === 'POST' ? `/e2e-${type}.webp` : '' } });
+  });
+  const inputs = page.locator('.online-menu-editor input[type="file"]');
+  await expect(inputs).toHaveCount(2);
+  // PNG RGB estático 2×2, só para exercitar o upload real do navegador.
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAD0lEQVR4nGNg2DEFhCAUACIOBTF32VL+AAAAAElFTkSuQmCC', 'base64');
+  await inputs.nth(0).setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: png });
+  await expect(page.getByRole('button', { name: 'Remover logotipo' })).toBeVisible();
+  await page.getByRole('button', { name: 'Remover logotipo' }).click();
+  await expect(page.getByRole('button', { name: 'Remover logotipo' })).toHaveCount(0);
+  await inputs.nth(1).setInputFiles({ name: 'capa.png', mimeType: 'image/png', buffer: png });
+  await expect(page.getByRole('button', { name: 'Remover banner' })).toBeVisible();
+  await page.getByRole('button', { name: 'Remover banner' }).click();
+  await expect(page.getByRole('button', { name: 'Remover banner' })).toHaveCount(0);
+  expect(methods).toEqual(['POST logo', 'DELETE logo', 'POST banner', 'DELETE banner']);
+  expect(configWrites).toBe(0);
 });

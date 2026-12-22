@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildOrderIntentFingerprint,
   buildOrderSubmissionFingerprint,
+  findPendingOrderIntent,
   normalizePendingOrderSubmissions,
   resolveOrderSubmissionKey,
   upsertPendingOrderSubmission,
@@ -117,4 +119,80 @@ test('armazenamento migra formato antigo, remove expirados e limita crescimento'
   assert.equal(normalized.length, 8);
   assert.doesNotMatch(normalized.map((item) => item.key).join(','), /key-0/);
   assert.equal(normalized[0].key, 'key-11');
+});
+
+
+test('a mesma chave atualizada para nova assinatura de cotação ocupa uma única entrada', () => {
+  const legacy: PendingOrderSubmission = {
+    key: 'attempt-a', fingerprint: buildOrderSubmissionFingerprint(baseRequest), createdAt: 1_000,
+  };
+  const upgraded: PendingOrderSubmission = {
+    ...legacy,
+    fingerprint: buildOrderSubmissionFingerprint({ ...baseRequest, total_centavos: 3_700 }),
+    createdAt: 1_100,
+  };
+  assert.deepEqual(upsertPendingOrderSubmission([legacy], upgraded, 1_100, 500), [upgraded]);
+});
+
+test('intenção não depende de valores recalculados e migra a cotação legada sem alterá-la', () => {
+  const original = {
+    ...baseRequest, promocao_id: 'combo-a', promocao_item_indices: [0],
+    promocao_preco_esperado: 30, total_centavos: 3_700, cupom_centavos: 0, cashback_centavos: 0,
+  };
+  const recalculated = {
+    ...original, taxa_entrega: 9, promocao_preco_esperado: 33, total_centavos: 4_000,
+    cupom_centavos: 100, cashback_centavos: 100,
+  };
+  const legacy: PendingOrderSubmission = {
+    key: 'attempt-a', fingerprint: buildOrderSubmissionFingerprint(original), createdAt: 1_000,
+    quote: { total_esperado_centavos: 3_700, revisao_checkout: null },
+  };
+
+  const intent = buildOrderIntentFingerprint(recalculated);
+  assert.equal(intent, buildOrderIntentFingerprint(original));
+  assert.deepEqual(findPendingOrderIntent([legacy], intent), {
+    submission: legacy,
+    priceInputs: { taxa_entrega: 7, promocao_preco_esperado: 30 },
+  });
+  for (const choice of [
+    { itens: [{ ...baseRequest.itens[0], quantidade: 2 }] },
+    { endereco_entrega: 'Rua B, 20' },
+    { forma_pagamento_detalhe: 'cartao_debito' },
+    { cupom_codigo: 'OUTRO' },
+    { usar_cashback: true },
+    { promocao_id: 'combo-b' },
+  ]) {
+    assert.equal(findPendingOrderIntent([legacy], buildOrderIntentFingerprint({ ...recalculated, ...choice })), null);
+  }
+  assert.equal(intent, buildOrderIntentFingerprint({
+    ...recalculated, cliente_documento: 'simulado', whatsapp_status_opt_in: true,
+  }));
+  assert.doesNotMatch(intent, /cliente_documento|whatsapp_status_opt_in|simulado/);
+
+  const upgradedQuote = {
+    ...legacy.quote!, priceInputs: { taxa_entrega: 7, promocao_preco_esperado: 30 },
+  };
+  const upgraded = { ...legacy, fingerprint: intent, quote: upgradedQuote };
+  const saved = upsertPendingOrderSubmission([legacy], upgraded, 1_100, 500);
+  assert.deepEqual(saved, [upgraded]);
+  assert.deepEqual(findPendingOrderIntent(saved, intent), {
+    submission: upgraded, priceInputs: upgradedQuote.priceInputs,
+  });
+});
+
+test('conferência explícita só resolve a tentativa pendente mesmo no limite da validade', () => {
+  const fingerprint = buildOrderIntentFingerprint(baseRequest);
+  const pending = { key: 'attempt-a', fingerprint, createdAt: 1_000 };
+  let created = 0;
+  const args = {
+    fingerprint, now: 901_000, ttlMs: 900_000, pending, onlyPending: true,
+    currentKey: 'attempt-a', currentFingerprint: fingerprint,
+    createKey: () => { created++; return 'new-attempt'; },
+  };
+
+  assert.equal(resolveOrderSubmissionKey(args), 'attempt-a');
+  assert.equal(resolveOrderSubmissionKey({ ...args, now: args.now + 1 }), null);
+  assert.equal(resolveOrderSubmissionKey({ ...args, pending: null }), null);
+  assert.equal(resolveOrderSubmissionKey({ ...args, fingerprint: 'different' }), null);
+  assert.equal(created, 0);
 });

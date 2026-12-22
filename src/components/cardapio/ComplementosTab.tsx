@@ -328,6 +328,17 @@ function StoreComplements({
       : [...new Set([...prev, ...visibleIds])]);
   };
 
+  const min = Math.max(0, parseInt(minSelecoes, 10) || 0);
+  const max = Math.max(1, parseInt(maxSelecoes, 10) || 1);
+  const supportsOrderLimits = tipo !== 'meio_a_meio' && !grupoOrigemId;
+  // Ative somente quando o operador reconfigura limites de um grupo genérico.
+  // Editar cadastro/vínculos não deve mudar a regra de venda de grupos antigos.
+  const revisingLegacyLimits = !!editingGrupo
+    && !editingGrupo.validar_limites_no_pedido
+    && !marmitariaCadastro && supportsOrderLimits
+    && editingGrupo.tipo !== 'meio_a_meio' && !editingGrupo.grupo_origem_id
+    && (min !== editingGrupo.min_selecoes || max !== editingGrupo.max_selecoes);
+
   const handleSaveGrupo = async (event: React.FormEvent) => {
     event.preventDefault();
     if (saving) return;
@@ -346,8 +357,6 @@ function StoreComplements({
       return;
     }
 
-    const min = Math.max(0, parseInt(minSelecoes, 10) || 0);
-    const max = Math.max(1, parseInt(maxSelecoes, 10) || 1);
     if (min > max) {
       onShowNotification?.('O mínimo de opções não pode ser maior que o máximo.', 'error');
       return;
@@ -357,7 +366,7 @@ function StoreComplements({
       const similar = reviewGroups(grupos, {
         id: editingGrupo?.id || '', nome, tipo, min_selecoes:min, max_selecoes:max,
         opcoes:validOptions, produto_ids:selectedProductIds, regra_preco_meio_a_meio:regraMeioAMeio,
-        validar_limites_no_pedido:editingGrupo ? editingGrupo.validar_limites_no_pedido : tipo!=='meio_a_meio' && !grupoOrigemId,
+        validar_limites_no_pedido: editingGrupo ? (editingGrupo.validar_limites_no_pedido || revisingLegacyLimits) : supportsOrderLimits,
         grupo_origem_id:grupoOrigemId || null, preco_novo_adicional:grupoOrigemId?Number(precoNovoAdicional):null,
         preco_novo_ovo:grupoOrigemId?Number(precoNovoOvo):null,
       });
@@ -380,12 +389,25 @@ function StoreComplements({
           preco_adicional: parseFloat(String(option.preco_adicional)) || 0,
         })),
         produto_ids: selectedProductIds,
-        ...(editingGrupo ? { produto_ids_anteriores: editingGrupo.produto_ids } : { validar_limites_no_pedido: tipo !== 'meio_a_meio' && !grupoOrigemId }),
+        ...(editingGrupo ? { produto_ids_anteriores: editingGrupo.produto_ids } : {}),
+        ...(!editingGrupo || revisingLegacyLimits ? { validar_limites_no_pedido: supportsOrderLimits } : {}),
         categoria_ids: selectedCategoryIds,
         incluir_subcategorias: includeSubcategories,
         // A complete snapshot prevents a stale cadastro from changing statuses,
         // overwriting prices/names, or removing an option added in another session.
-        ...(editingGrupo ? { opcoes_originais: editingGrupo.opcoes.map((option) => ({
+        ...(editingGrupo ? { configuracao_original: {
+          nome: editingGrupo.nome,
+          tipo: editingGrupo.tipo,
+          min_selecoes: editingGrupo.min_selecoes,
+          max_selecoes: editingGrupo.max_selecoes,
+          validar_limites_no_pedido: Boolean(editingGrupo.validar_limites_no_pedido),
+          regra_preco_meio_a_meio: editingGrupo.regra_preco_meio_a_meio || 'maior_preco',
+          categoria_ids: editingGrupo.categoria_ids || [],
+          incluir_subcategorias: editingGrupo.incluir_subcategorias !== false,
+          grupo_origem_id: editingGrupo.grupo_origem_id || null,
+          preco_novo_adicional: editingGrupo.preco_novo_adicional ?? null,
+          preco_novo_ovo: editingGrupo.preco_novo_ovo ?? null,
+        }, opcoes_originais: editingGrupo.opcoes.map((option) => ({
           id: option.id!,
           nome: option.nome,
           preco_adicional: Number(option.preco_adicional),
@@ -472,6 +494,15 @@ function StoreComplements({
 
   const validOptionsForReview = opcoes.map(o=>normalizeChoice(o.nome)).filter(Boolean);
   const groupQuery = normalizeChoice(search);
+  const optionQuery = normalizeChoice(optionSearch);
+  const savedOptionNames = useMemo(() => new Map(
+    editingGrupo?.opcoes.map(option => [option.id, normalizeChoice(option.nome)]),
+  ), [editingGrupo]);
+  const visibleEditorOptions = opcoes.map((option, index) => ({ option, index })).filter(({ option }) => (
+    !optionQuery || !option.nome || normalizeChoice(option.nome).includes(optionQuery)
+    // A opção encontrada pelo nome salvo não desaparece enquanto o operador digita o novo nome.
+    || Boolean(option.id && savedOptionNames.get(option.id)?.includes(optionQuery))
+  ));
   const changeSearch = (value: string) => {
     setSearch(value);
     setCollapsedSearchMatches(new Set());
@@ -821,10 +852,13 @@ function StoreComplements({
                     <span>Adicionar Opção</span>
                   </button>}
                 </div>
-                {editingGrupo && <label className="block text-xs text-koma-muted">Buscar opção neste grupo<input aria-label="Buscar opção neste grupo" value={optionSearch} onChange={event => setOptionSearch(event.target.value)} placeholder="Ex.: costela" className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" /></label>}
+                {editingGrupo && <label className="block text-xs text-koma-muted">Buscar opção neste grupo<input type="search" aria-label="Buscar opção neste grupo" value={optionSearch} onChange={event => setOptionSearch(event.target.value)} placeholder="Ex.: costela" className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" /></label>}
 
                 <div className="space-y-2">
-                  {opcoes.map((option, index) => ({ option, index })).filter(({ option }) => !option.nome || option.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').includes(optionSearch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR'))).map(({ option, index }) => (
+                  {optionQuery && !visibleEditorOptions.length && (
+                    <p role="status" className="text-xs text-koma-secondary">Nenhuma opção encontrada.</p>
+                  )}
+                  {visibleEditorOptions.map(({ option, index }) => (
                     <div key={`${option.id || 'new'}-${index}`} className="flex items-center gap-2 bg-koma-card p-2 rounded-xl border border-koma-border">
                       <input
                         type="text"
@@ -967,6 +1001,9 @@ function StoreComplements({
                       Obrigatória · escolha uma
                     </button>
                   </div>
+                  {revisingLegacyLimits && <p role="status" className="text-xs font-semibold text-koma-secondary">
+                    O pedido vai validar os novos limites deste grupo. Conte opções distintas, sem repetir a mesma opção.
+                  </p>}
                   <button type="button" className="text-xs font-semibold text-koma-secondary underline" aria-expanded={showAdvancedRules} onClick={() => setShowAdvancedRules(value => !value)}>
                     {showAdvancedRules ? 'Ocultar regras avançadas' : 'Permitir múltiplas escolhas (avançado)'}
                   </button>

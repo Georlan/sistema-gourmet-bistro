@@ -212,6 +212,7 @@ test('o dono diferencia escolhas incluídas de adicionais pagos sem mexer em reg
     tipo: 'obrigatorio',
     min_selecoes: 1,
     max_selecoes: 1,
+    validar_limites_no_pedido: true,
     opcoes: [{ nome: 'Mal passado', preco_adicional: 0, ativo: true }],
   });
   await expect(page.getByText('Escolhas incluídas no preço · Seleção obrigatória', { exact: true })).toBeVisible();
@@ -269,4 +270,51 @@ test('busca sem resultado não confunde com catálogo vazio e pode ser limpa', a
   await page.reload();
   await expect(page.getByText('Nenhum grupo cadastrado', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Limpar busca', exact: true })).toHaveCount(0);
+});
+
+test('revisar limites de um grupo genérico antigo ativa a validação sem mudar cadastros por engano', async ({ page }) => {
+  await mockCashierBackend(page);
+  await seedCashierSession(page);
+  await page.addInitScript(() => {
+    sessionStorage.setItem('koma_active_tab', 'cardapio');
+    sessionStorage.setItem('koma_active_subtab', 'complementos');
+  });
+  await page.route('**/caixa/configuracoes', route => route.fulfill({
+    json: { ...cashierConfig, operation_profile: 'generic' },
+  }));
+  await page.route('**/cardapio/modificadores/categorias-hierarquia', route => route.fulfill({ json: [] }));
+  let group = {
+    id: 'legacy-group', nome: 'Molhos do lanche', tipo: 'opcional',
+    min_selecoes: 0, max_selecoes: 1, validar_limites_no_pedido: false,
+    produto_ids: [], categoria_ids: [], opcoes: [{ id: 'legacy-molho', nome: 'Alho', ativo: true, preco_adicional: 0 }],
+  };
+  const saved: Array<Record<string, unknown>> = [];
+  await page.route('**/cardapio/modificadores/grupos', route => route.fulfill({ json: [group] }));
+  await page.route('**/cardapio/modificadores/grupos/legacy-group', route => {
+    expect(route.request().method()).toBe('PUT');
+    const payload = route.request().postDataJSON();
+    saved.push(payload);
+    group = { ...group, ...payload };
+    return route.fulfill({ json: group });
+  });
+  await page.goto('/?view=caixa');
+  const dialog = page.getByRole('dialog', { name: 'Editar Grupo de Complementos' });
+
+  await page.getByRole('button', { name: 'Editar', exact: true }).click();
+  await dialog.getByLabel('Nome do Grupo').fill('Molhos da casa');
+  await dialog.getByRole('button', { name: 'Atualizar Grupo' }).click();
+  await expect.poll(() => saved.length).toBe(1);
+  expect(saved[0]).not.toHaveProperty('validar_limites_no_pedido');
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Editar', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Obrigatória · escolha uma' }).click();
+  await expect(dialog.getByRole('status').filter({ hasText: 'O pedido vai validar os novos limites deste grupo.' }))
+    .toContainText('opções distintas, sem repetir a mesma opção');
+  await dialog.getByRole('button', { name: 'Atualizar Grupo' }).click();
+  await expect.poll(() => saved.length).toBe(2);
+  expect(saved[1]).toMatchObject({
+    tipo: 'obrigatorio', min_selecoes: 1, max_selecoes: 1, validar_limites_no_pedido: true,
+  });
+  await expect(dialog).toHaveCount(0);
 });

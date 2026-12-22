@@ -52,7 +52,9 @@ POSTGRES_URL = os.getenv("KOMA_CONCURRENCY_DATABASE_URL", os.getenv("POSTGRES_UR
 @pytest.fixture(autouse=True)
 def setup_fingerprint_test_environment():
     """Semeia o banco com restaurante, produtos, modificadores, cupons e capabilities."""
-    Base.metadata.create_all(bind=engine)
+    # PostgreSQL de QA já chega migrado; a role de runtime não faz DDL/seed global.
+    if engine.dialect.name == "sqlite":
+        Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     token = current_restaurante_id.set(RESTAURANTE_ID)
     try:
@@ -858,3 +860,73 @@ def test_19_concorrencia_mesma_chave_payloads_conflitantes_um_vencedor_outro_409
 
     loser = r1 if r1.status_code == 409 else r2
     assert loser.json()["detail"] == "A chave idempotente já foi usada com outro conteúdo de pedido."
+
+
+@pytest.mark.parametrize("second_modifier, expected_difference", [
+    (MOD_BACON_ID, 0),
+    (MOD_QUEIJO_ID, -1),
+])
+def test_web_new_explicit_attempt_after_replay_creates_independent_order(
+    second_modifier, expected_difference
+):
+    from uuid import uuid4
+    from app.models import Cliente, Lancamento
+    from app.routes.auth import create_access_token
+    from app.services.clientes import cliente_telefone_lookup_hash
+    from app.services.customer_auth import create_customer_access_token
+
+    attempt = uuid4().hex
+    phone = "81999990281" if expected_difference else "81999990280"
+    with SessionLocal(restaurante_id=RESTAURANTE_ID) as db:
+        customer = db.query(Cliente).filter(
+            Cliente.restaurante_id == RESTAURANTE_ID,
+            Cliente.telefone_hash == cliente_telefone_lookup_hash(RESTAURANTE_ID, phone),
+        ).one_or_none()
+        if customer is None:
+            customer = Cliente(
+                restaurante_id=RESTAURANTE_ID, nome="Cliente da bancada", telefone=phone,
+                telefone_hash=cliente_telefone_lookup_hash(RESTAURANTE_ID, phone),
+            )
+            db.add(customer)
+            db.commit()
+        identity = create_customer_access_token(cliente_id=customer.id, restaurante_id=RESTAURANTE_ID)
+    headers = {"X-Koma-Customer-Token": identity}
+    first_key, second_key = f"first-{attempt}", f"second-{attempt}"
+    first = _base_payload(key=first_key, phone=phone)
+    a = client.post("/cardapio/pedidos", json=first, headers=headers)
+    recovered = client.post("/cardapio/pedidos", json=first, headers=headers)
+    assert a.status_code == recovered.status_code == 201
+    assert recovered.json()["comanda_id"] == a.json()["comanda_id"]
+    assert recovered.json()["total"] == a.json()["total"]
+
+    second = _base_payload(key=second_key, phone=phone)
+    second["itens"][0]["modificador_ids"] = [second_modifier]
+    b = client.post("/cardapio/pedidos", json=second, headers=headers)
+    assert b.status_code == 201, b.text
+    assert b.json()["comanda_id"] != a.json()["comanda_id"]
+    assert b.json()["numero_pedido"] != a.json()["numero_pedido"]
+    assert b.json()["total"] - a.json()["total"] == expected_difference
+
+    with SessionLocal(restaurante_id=RESTAURANTE_ID) as db:
+        launches = db.query(Lancamento).filter(Lancamento.idempotency_key.in_([first_key, second_key])).all()
+        assert len(launches) == 2
+        assert {launch.comanda_id for launch in launches} == {a.json()["comanda_id"], b.json()["comanda_id"]}
+
+        first_check = db.get(Comanda, a.json()["comanda_id"])
+        first_check.criado_em -= datetime.timedelta(minutes=6)
+        db.commit()
+
+    late_retry = client.post("/cardapio/pedidos", json=first, headers=headers)
+    assert late_retry.status_code == 201
+    assert late_retry.json()["comanda_id"] == a.json()["comanda_id"]
+
+    # Esta é a mesma leitura usada pelo Kanban, com um operador sintético.
+    operator_token = create_access_token(subject=USUARIO_ID, restaurante_id=RESTAURANTE_ID, role="admin")
+    result = client.get("/comandas/delivery/ativos", headers={"Authorization": f"Bearer {operator_token}"})
+    assert result.status_code == 200, result.text
+    found = [order for order in result.json() if order["id"] in (a.json()["comanda_id"], b.json()["comanda_id"])]
+    assert len(found) == 2
+    assert {order["lancamentos"][0]["display_number"] for order in found} == {
+        str(a.json()["numero_pedido"]), str(b.json()["numero_pedido"])
+    }
+    assert all(len(order["lancamentos"]) == 1 for order in found)

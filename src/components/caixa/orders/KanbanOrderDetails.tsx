@@ -46,6 +46,7 @@ export interface KanbanCourierAssignment {
 
 /** Detail shape supports persisted table slices plus operational digital controls. */
 export interface KanbanDetailOrder {
+  readonly firstPrintFailed?: boolean;
   readonly id: string;
   readonly mesaId: number;
   readonly itens: readonly KanbanDetailSourceItem[];
@@ -580,8 +581,9 @@ export function KanbanOrderDetails({
           )}
           {(hasDirectPrint || hasSecondaryActions) && <div className={clsx('kd-order-shortcuts', hasDirectPrint && hasSecondaryActions && 'kd-order-shortcuts--paired')}>
           {hasDirectPrint && <button type="button" className="kd-action kd-action--print kd-order-quick-print"
-            onClick={reprintCurrentLaunch ? () => actions.reprintProduction() : actions.printFullTable}>
-            <CashierDetailActionArt kind="print" /><span>Reimprimir</span>
+            onClick={reprintCurrentLaunch || selectedKanbanOrder.firstPrintFailed ? () => actions.reprintProduction() : actions.printFullTable}>
+            <CashierDetailActionArt kind="print" />
+            {selectedKanbanOrder.firstPrintFailed ? <span>Recuperar via de produção</span> : <span>Reimprimir</span>}
           </button>}
           {hasSecondaryActions && (
             <details className="kd-secondary-disclosure kd-order-options" key={selectedKanbanOrder.id}>
