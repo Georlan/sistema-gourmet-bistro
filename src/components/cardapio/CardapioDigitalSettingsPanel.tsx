@@ -1,3 +1,5 @@
+import { useActionDialog } from '../shared/useActionDialog';
+import { buildMultipartUploadHeaders } from '../../utils/multipartUpload';
 import { isInitialSetup, returnToInitialSetup, useUnsavedSetupChanges } from '../onboarding/setupNavigation';
 import { fetchCardapioDigitalConfig, updateCardapioDigitalConfigCache } from '../caixa/online-menu/cardapioDigitalConfigClient';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -22,7 +24,7 @@ import styles from './CardapioAppearance.module.css';
 import clsx from 'clsx';
 import { MenuBrandColor } from './MenuBrandColor';
 import {
-  buildSectionPersistedPayload, emptyConfig, normalizeConfig,
+  appearanceOriginal, buildSectionPersistedPayload, emptyConfig, normalizeConfig,
   type CardapioDigitalSettingsSection, type HourRow, type StoreAppearanceConfig,
 } from './storeAppearanceConfig';
 import { CardapioAssetUploader } from '../CardapioAssetUploader';
@@ -247,12 +249,33 @@ export function CardapioDigitalSettingsPanel({
   onSetupDirtyChange,
   onSetupSavingChange,
 }: CardapioDigitalSettingsPanelProps) {
+  const actionDialog = useActionDialog(authHeaders.Authorization);
   const activeTab = activeSection;
   const payloadSection: CardapioDigitalSettingsSection = 'perfil';
   const brandSectionRef = useRef<HTMLElement | null>(null);
   const setupMode = Boolean(onSetupComplete) || isInitialSetup();
   const [config, setConfig] = useState<StoreAppearanceConfig>(emptyConfig);
   const [savedConfig, setSavedConfig] = useState<StoreAppearanceConfig | null>(null);
+  const [originalConfig, setOriginalConfig] = useState<Record<string, unknown> | null>(null);
+  const [assetDrafts, setAssetDrafts] = useState<Partial<Record<'logo' | 'banner', File | null>>>({});
+  const [preparingAssets, setPreparingAssets] = useState<Record<string, boolean>>({});
+  const draftUrls = useRef<Partial<Record<'logo' | 'banner', string>>>({});
+  const mounted = useRef(true);
+  const clearAssetDrafts = () => {
+    Object.values(draftUrls.current).forEach(url => { if (url) URL.revokeObjectURL(url); });
+    draftUrls.current = {};
+    setAssetDrafts({});
+  };
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      Object.values(draftUrls.current).forEach(url => { if (url) URL.revokeObjectURL(url); });
+    };
+  }, []);
+  const assetsChanged = Object.keys(assetDrafts).length > 0;
+  const preparing = Object.values(preparingAssets).some(Boolean);
+
   const [isLoading, setIsLoading] = useState(true);
   const [hasLoadedConfig, setHasLoadedConfig] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -340,6 +363,8 @@ export function CardapioDigitalSettingsPanel({
       const next = normalizeConfig(data);
       setConfig(next);
       setSavedConfig(next);
+      setOriginalConfig(appearanceOriginal(data));
+      clearAssetDrafts();
       setHasLoadedConfig(true);
     } catch (error) {
       console.error('Falha ao carregar configurações do cardápio online:', error);
@@ -370,22 +395,32 @@ export function CardapioDigitalSettingsPanel({
     }));
   };
 
-  const updateAssetUrl = (key: 'logo_url' | 'banner_url', url: string) => {
-    const authorization = authHeaders.Authorization || authHeaders.authorization || '';
-    setConfig((current) => ({ ...current, [key]: url }));
-    setSavedConfig((current) => (current ? { ...current, [key]: url } : current));
-    updateCardapioDigitalConfigCache(apiBaseUrl, authorization, { [key]: url });
+  const selectAssetDraft = async (kind: 'logo' | 'banner', file: File | null) => {
+    if (!mounted.current) return;
+    if (file === null && !await actionDialog.ask(
+      `Remover ${kind === 'logo' ? 'o logotipo' : 'a capa'} ao publicar? A imagem atual continua no ar até você salvar.`,
+      'Remover imagem do cardápio?', 'Remover do rascunho',
+    )) return;
+    if (!mounted.current) return;
+    const previous = draftUrls.current[kind];
+    if (previous) URL.revokeObjectURL(previous);
+    const url = file ? URL.createObjectURL(file) : '';
+    draftUrls.current[kind] = url;
+    setAssetDrafts(current => ({ ...current, [kind]: file }));
+    setConfig(current => ({ ...current, [kind === 'logo' ? 'logo_url' : 'banner_url']: url }));
   };
 
   const currentPayload = useMemo(
     () => buildSectionPersistedPayload(config, payloadSection),
     [config, payloadSection],
   );
-  const savedSectionSnapshot = useMemo(
-    () => (savedConfig ? JSON.stringify(buildSectionPersistedPayload(savedConfig, payloadSection)) : ''),
+  const savedPayload = useMemo(
+    () => savedConfig ? buildSectionPersistedPayload(savedConfig, payloadSection) : {},
     [savedConfig, payloadSection],
   );
-  const hasUnsavedChanges = hasLoadedConfig && JSON.stringify(currentPayload) !== savedSectionSnapshot;
+  const changedProfile = Object.fromEntries(Object.entries(currentPayload)
+    .filter(([field, value]) => JSON.stringify(savedPayload[field]) !== JSON.stringify(value)));
+  const hasUnsavedChanges = hasLoadedConfig && (assetsChanged || Object.keys(changedProfile).length > 0);
 
   const markSaved = useUnsavedSetupChanges(setupMode && hasUnsavedChanges);
   useEffect(() => { onSetupDirtyChange?.(hasLoadedConfig && hasUnsavedChanges); }, [hasLoadedConfig, hasUnsavedChanges, onSetupDirtyChange]);
@@ -406,7 +441,7 @@ export function CardapioDigitalSettingsPanel({
   }, [config]);
 
   const saveConfig = async () => {
-    if (isSaving) return;
+    if (isSaving || preparing) return;
     if (!hasLoadedConfig || loadError) {
       setFeedback({ type: 'error', text: 'Recarregue as configurações antes de publicar alterações.' });
       return;
@@ -420,10 +455,21 @@ export function CardapioDigitalSettingsPanel({
     setIsSaving(true);
     setFeedback(null);
     try {
-      const response = await fetch(`${apiBaseUrl}/api/cardapio-digital/config`, {
-        method: 'PUT',
-        headers: { ...authHeaders, 'Content-Type': 'application/json' },
-        body: JSON.stringify(currentPayload),
+      // Do not normalize and overwrite unchanged legacy fields on an appearance edit.
+      const payload = { ...changedProfile, original: originalConfig };
+      const form = new FormData();
+      if (assetsChanged) {
+        form.append('config', JSON.stringify(payload));
+        for (const kind of ['logo', 'banner'] as const) {
+          const file = assetDrafts[kind];
+          if (file === null) form.append(`remove_${kind}`, 'true');
+          else if (file) form.append(kind, file);
+        }
+      }
+      const response = await fetch(`${apiBaseUrl}/api/cardapio-digital/${assetsChanged ? 'publish' : 'config'}`, {
+        method: assetsChanged ? 'POST' : 'PUT',
+        headers: assetsChanged ? buildMultipartUploadHeaders(authHeaders) : { ...authHeaders, 'Content-Type': 'application/json' },
+        body: assetsChanged ? form : JSON.stringify(payload),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.detail || 'Não foi possível salvar as configurações.');
@@ -432,6 +478,8 @@ export function CardapioDigitalSettingsPanel({
       const next = normalizeConfig(data);
       setConfig(next);
       setSavedConfig(next);
+      setOriginalConfig(appearanceOriginal(data));
+      clearAssetDrafts();
       setFeedback({ type: 'success', text: 'Cardápio atualizado e publicado.' });
       if (setupMode) {
         if (onSetupComplete) {
@@ -641,7 +689,7 @@ export function CardapioDigitalSettingsPanel({
       )}
 
       <div className={clsx('grid grid-cols-1 gap-4', setupMode && 'xl:grid-cols-[minmax(0,1fr)_340px] xl:items-start')}>
-        <div className="min-w-0 space-y-4">
+        <fieldset disabled={isSaving} className="min-w-0 space-y-4">
           {!readiness.ready && (
             <div
               className="flex items-start gap-2.5 rounded-xl border p-3.5 text-xs"
@@ -743,7 +791,7 @@ export function CardapioDigitalSettingsPanel({
                   Marca e aparência
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-koma-muted">
-                  Logo e capa exibidos no topo do cardápio público. Imagens enviadas entram no ar imediatamente.
+                  Logo e capa exibidos no topo do cardápio público. Imagens e dados entram no ar juntos ao salvar e publicar.
                 </p>
               </div>
               <div className="space-y-4">
@@ -753,7 +801,10 @@ export function CardapioDigitalSettingsPanel({
                   currentUrl={config.logo_url}
                   apiBaseUrl={apiBaseUrl}
                   authHeaders={authHeaders}
-                  onChange={(url) => updateAssetUrl('logo_url', url)}
+                  onChange={() => {}}
+                  draft={{ disabled: isSaving || preparing, changed: assetDrafts.logo !== undefined,
+                    onPrepare: busy => setPreparingAssets(current => ({ ...current, logo: busy })),
+                    onSelect: file => { void selectAssetDraft('logo', file); } }}
                 />
                 <CardapioAssetUploader
                   type="banner"
@@ -761,7 +812,10 @@ export function CardapioDigitalSettingsPanel({
                   currentUrl={config.banner_url}
                   apiBaseUrl={apiBaseUrl}
                   authHeaders={authHeaders}
-                  onChange={(url) => updateAssetUrl('banner_url', url)}
+                  onChange={() => {}}
+                  draft={{ disabled: isSaving || preparing, changed: assetDrafts.banner !== undefined,
+                    onPrepare: busy => setPreparingAssets(current => ({ ...current, banner: busy })),
+                    onSelect: file => { void selectAssetDraft('banner', file); } }}
                 />
 
                 <MenuBrandColor
@@ -853,10 +907,17 @@ export function CardapioDigitalSettingsPanel({
                   {hasUnsavedChanges ? 'Alterações ainda não publicadas.' : 'Confira os dados e continue.'}
                 </span>
               )}
+              {hasUnsavedChanges && <button type="button" disabled={isSaving || preparing}
+                className="min-h-11 rounded-xl border border-koma-border px-3 text-xs font-semibold text-koma-secondary"
+                onClick={async () => {
+                  if (await actionDialog.ask('Descartar as alterações locais e carregar a versão publicada?', 'Descartar rascunho?', 'Descartar')) {
+                    await loadConfig(true);
+                  }
+                }}>Descartar rascunho</button>}
               {(hasUnsavedChanges || onSetupComplete) && (
                 <button
                   type="button"
-                  disabled={isSaving || !hasLoadedConfig || Boolean(loadError)}
+                  disabled={isSaving || preparing || !hasLoadedConfig || Boolean(loadError)}
                   onClick={() => void saveConfig()}
                   className={styles.profilePublish}
                   style={{
@@ -878,11 +939,12 @@ export function CardapioDigitalSettingsPanel({
               )}
             </div>
           )}
-        </div>
+        </fieldset>
 
         {setupMode && <PhonePreview config={config} compact={Boolean(onSetupComplete)} />}
       </div>
       {!setupMode && !headerHost && preview}
+      {actionDialog.dialog}
 
     </div>
   );
