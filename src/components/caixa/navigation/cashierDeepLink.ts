@@ -92,14 +92,23 @@ function buildDeepLinkCatalog(): ReadonlyMap<string, DeepLinkCatalogEntry> {
 
 const DEEP_LINK_CATALOG = buildDeepLinkCatalog();
 
+const DEEP_LINK_ALIASES: Readonly<Record<string, string>> = {
+  online_bloqueios: 'clientes_bloqueios',
+};
+
+function resolveCanonicalDeepLinkId(id: string): string {
+  const normalized = id.trim().toLowerCase();
+  return DEEP_LINK_ALIASES[normalized] ?? normalized;
+}
+
 export function isValidDeepLinkId(id: string | null | undefined): id is string {
   if (!isValidDeepLinkSyntax(id)) return false;
-  return DEEP_LINK_CATALOG.has(id.trim().toLowerCase());
+  return DEEP_LINK_CATALOG.has(resolveCanonicalDeepLinkId(id));
 }
 
 export function getDeepLinkCatalogEntry(id: string | null | undefined): DeepLinkCatalogEntry | undefined {
   if (!isValidDeepLinkId(id)) return undefined;
-  return DEEP_LINK_CATALOG.get(id.trim().toLowerCase());
+  return DEEP_LINK_CATALOG.get(resolveCanonicalDeepLinkId(id));
 }
 
 export function listAllowedDeepLinkIds(): string[] {
