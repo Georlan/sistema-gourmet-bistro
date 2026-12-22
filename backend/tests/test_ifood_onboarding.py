@@ -823,3 +823,71 @@ def test_pendencia_legada_so_e_reutilizada_quando_unica_e_exata(client, scenario
         assert all(not row.active and row.merchant_name == "Unidade legada QA" for row in rows)
         expected = "authorized" if scenario == "exata" else "pending"
         assert all(row.authorization_status == expected for row in rows)
+
+
+def test_post_perdido_so_retoma_mesma_tentativa_e_nao_desfaz_patch(client):
+    path = "/api/ifood-onboarding/requests"
+    payload = _public_payload(_suffix())
+    key = str(uuid.uuid4())
+    headers = {"X-Idempotency-Key": key}
+    first = client.post(path, json=payload, headers=headers)
+    assert first.status_code == 201
+    receipt = first.json()
+    retry = client.post(path, json=payload, headers=headers)
+    assert retry.status_code == 201 and retry.json() == receipt
+    assert retry.headers["cache-control"] == "no-store"
+    resume = {"X-Resume-Token": receipt["resume_token"]}
+    merchant = str(uuid.uuid4())
+    assert client.patch(path + "/current", headers=resume, json={"merchant_id": merchant}).status_code == 200
+    assert client.post(path, json=payload, headers=headers).json() == receipt
+    assert client.get(path + "/current", headers=resume).json()["merchant_id"] == merchant
+    for changed in (
+        {"password": uuid.uuid4().hex},
+        {"merchant_id": merchant},
+        {"contact_email": f"{_suffix()}@example.test"},
+        {"cnpj": OTHER_VALID_CNPJ},
+    ):
+        conflict = client.post(path, json={**payload, **changed}, headers=headers)
+        assert conflict.status_code == 409
+        for secret in (key, receipt["id"], receipt["resume_token"], payload["contact_email"], payload["password"]):
+            assert secret not in conflict.text
+    with SessionLocal() as db:
+        [row] = db.query(IfoodOnboardingRequest).filter_by(contact_email=payload["contact_email"]).all()
+        assert row.id == receipt["id"] and row.restaurante_id is None
+        assert row.resume_token_hash == service.hash_resume_token(receipt["resume_token"])
+        assert key not in str(row.__dict__)
+    fresh = client.post(path, json=payload, headers={"X-Idempotency-Key": str(uuid.uuid4())})
+    assert fresh.status_code == 201 and fresh.json()["id"] != receipt["id"]
+
+
+def test_idempotencia_publica_recusa_chave_invalida_ou_expirada(client):
+    path = "/api/ifood-onboarding/requests"
+    payload = _public_payload(_suffix())
+    for invalid in ("", "invalida", str(uuid.uuid5(uuid.NAMESPACE_DNS, _suffix()))):
+        assert client.post(path, json=payload, headers={"X-Idempotency-Key": invalid}).status_code == 422
+    headers = {"X-Idempotency-Key": str(uuid.uuid4())}
+    receipt = client.post(path, json=payload, headers=headers).json()
+    with SessionLocal() as db:
+        row = db.get(IfoodOnboardingRequest, receipt["id"])
+        row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=2)
+        db.commit()
+    assert client.post(path, json=payload, headers=headers).status_code == 409
+    with SessionLocal() as db:
+        assert db.query(IfoodOnboardingRequest).filter_by(contact_email=payload["contact_email"]).count() == 1
+
+
+def test_replay_publico_revalida_colisao_no_insert(client, monkeypatch):
+    path = "/api/ifood-onboarding/requests"
+    payload = _public_payload(_suffix())
+    headers = {"X-Idempotency-Key": str(uuid.uuid4())}
+    receipt = client.post(path, json=payload, headers=headers).json()
+    replay = service._public_replay
+    attempts = []
+
+    def miss_first_lookup(*args, **kwargs):
+        attempts.append(True)
+        return replay(*args, **kwargs) if len(attempts) > 1 else None
+
+    monkeypatch.setattr(service, "_public_replay", miss_first_lookup)
+    assert client.post(path, json=payload, headers=headers).json() == receipt
+    assert len(attempts) == 2

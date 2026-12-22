@@ -16,7 +16,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import UUID4, BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -124,6 +124,7 @@ def create_public_request(
     payload: PublicRequestPayload,
     request: Request,
     response: Response,
+    x_idempotency_key: Optional[UUID4] = Header(default=None),
     db: Session = Depends(get_db),
 ):
     _public_create_rate_limiter.check(request)
@@ -139,6 +140,7 @@ def create_public_request(
             merchant_id=payload.merchant_id,
             merchant_name=payload.merchant_name,
             password=payload.password.get_secret_value(),
+            idempotency_key=x_idempotency_key,
         )
         db.commit()
     except service.OnboardingError as exc:

@@ -28,6 +28,8 @@ Regras que este serviço garante (ver Guia Vivo B7):
 from __future__ import annotations
 
 import hashlib
+import hmac
+import json
 import re
 import secrets
 import uuid
@@ -36,11 +38,13 @@ from typing import Any, Optional
 from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..database import TenantSession, tenant_session_scope
 from ..models import IfoodOnboardingRequest, MarketplaceMerchantBinding, Restaurante, Usuario
-from ..security import get_password_hash
+from ..security import get_password_hash, verify_password
 from ..tax_ids import is_valid_cnpj
 
 RESUME_TOKEN_TTL_DAYS = 14
@@ -164,8 +168,8 @@ def _validate_contact(
     }
 
 
-def _hash_admin_password(password: Any) -> str:
-    """Valida a senha do admin KÔMA e devolve só o hash bcrypt.
+def _validate_admin_password(password: Any) -> None:
+    """Valida a senha do admin KÔMA inclusive na retomada.
 
     Mesma política do /comecar atual: 8–72 caracteres e no máximo
     72 bytes. Texto puro nunca é persistido, retornado ou logado.
@@ -178,7 +182,6 @@ def _hash_admin_password(password: Any) -> str:
         raise OnboardingError(
             "A senha deve possuir entre 8 caracteres e 72 bytes."
         )
-    return get_password_hash(password)
 
 
 def _clear_admin_password_hash(row: IfoodOnboardingRequest) -> None:
@@ -348,6 +351,35 @@ def _append_evidence(
     row.evidence = entries
 
 
+def _public_attempt(key: UUID, initial: dict[str, Any]) -> tuple[str, str]:
+    """A chave identifica a tentativa. O token autentica os dados originais.
+
+    A PK independe do segredo do servidor: a rotação impede a retomada pelo
+    POST, mas não cria outra solicitação. PATCH pode corrigir a unidade sem
+    sobrescrever a prova do envio inicial. A senha é conferida só por bcrypt.
+    """
+    prefix = b"koma:ifood-onboarding:v1:" + key.bytes
+    request_id = hashlib.sha256(prefix).hexdigest()
+    payload = json.dumps(initial, sort_keys=True, separators=(",", ":")).encode()
+    token = hmac.new(settings.SECRET_KEY.encode(), prefix + payload, hashlib.sha256).hexdigest()
+    return request_id, token
+
+
+def _public_replay(db, request_id, token, password, now):
+    row = db.get(IfoodOnboardingRequest, request_id, with_for_update=True)
+    if row is None:
+        return None
+    expires = _aware(row.expires_at)
+    if (
+        row.source != "new" or row.status not in EXPIRABLE_STATUSES
+        or not expires or expires <= now or not row.admin_password_hash
+        or not verify_password(password, row.admin_password_hash)
+        or not hmac.compare_digest(row.resume_token_hash or "", hash_resume_token(token))
+    ):
+        raise OnboardingError("Não foi possível retomar esta tentativa de cadastro.", status_code=409)
+    return row
+
+
 def create_public_request(
     db: Session,
     *,
@@ -359,6 +391,7 @@ def create_public_request(
     merchant_id: Any = None,
     merchant_name: Any = None,
     password: Any = None,
+    idempotency_key: Optional[UUID] = None,
     now: Optional[datetime] = None,
 ) -> tuple[IfoodOnboardingRequest, str]:
     """Pré-cadastro pré-tenant: sem reserva de CNPJ/merchant, token opaco.
@@ -374,27 +407,47 @@ def create_public_request(
     )
     clean_cnpj = validate_cnpj(cnpj)
     clean_merchant = validate_merchant_id(merchant_id)
-    admin_password_hash = _hash_admin_password(password)
+    _validate_admin_password(password)
     moment = _utc_now(now)
-    token = secrets.token_urlsafe(32)
+    initial = {
+        **contact,
+        "cnpj": clean_cnpj,
+        "merchant_id": clean_merchant,
+        "merchant_name": str(merchant_name or "").strip()[:160] or None,
+    }
+    if idempotency_key is not None:
+        request_id, token = _public_attempt(idempotency_key, initial)
+        existing = _public_replay(db, request_id, token, password, moment)
+        if existing is not None:
+            return existing, token
+    else:
+        request_id, token = str(uuid.uuid4()), secrets.token_urlsafe(32)
     row = IfoodOnboardingRequest(
-        id=str(uuid.uuid4()),
+        id=request_id,
         restaurante_id=None,
         resume_token_hash=hash_resume_token(token),
-        admin_password_hash=admin_password_hash,
+        admin_password_hash=get_password_hash(password),
         source="new",
-        cnpj=clean_cnpj,
-        merchant_id=clean_merchant,
-        merchant_name=(str(merchant_name or "").strip()[:160] or None),
         status=STATUS_RECEIVED,
         evidence=[],
         expires_at=moment + timedelta(days=RESUME_TOKEN_TTL_DAYS),
         created_at=moment,
         updated_at=moment,
-        **contact,
+        **initial,
     )
-    db.add(row)
-    db.flush()
+    try:
+        db.add(row)
+        db.flush()
+    except IntegrityError:
+        # Se outro processo ganhou a corrida, conferir o mesmo recibo antes
+        # de devolver qualquer dado. Nunca reutilizar apenas por CNPJ/e-mail.
+        if idempotency_key is None:
+            raise
+        db.rollback()
+        existing = _public_replay(db, request_id, token, password, _utc_now(now))
+        if existing is None:
+            raise
+        return existing, token
     return row, token
 
 
