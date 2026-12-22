@@ -44,6 +44,7 @@ function makeOrder(
     valor_pago: 0,
     criado_em: now,
     delivery_status: 'pendente',
+    impressao_primeira_via_falhou: false,
     delivery_telefone: tipo === 'Retirada' ? '85999990001' : '85999990002',
     delivery_endereco: tipo === 'Delivery' ? 'Rua das Flores, 123' : null,
     delivery_taxa: tipo === 'Delivery' ? 5 : 0,
