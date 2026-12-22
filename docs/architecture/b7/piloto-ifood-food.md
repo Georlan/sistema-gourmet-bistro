@@ -21,6 +21,16 @@ Em 21/12/2026 às 22h35 BRT, um timer temporário do sistema disparou o comando 
 
 Para repetir no ambiente alvo, configure a rotina fora do importador, com o par exato e credencial de runtime, e capture dois disparos consecutivos com o importador desligado. Registre última execução bem-sucedida, idade da projeção vencida mais antiga ainda presente e o sinal quando a tarefa falhar **ou deixar de executar**. O cron executado, o alerta recebido e o tempo observado precisam de evidência separada. O ensaio local não prova a cadência, o alerta do ambiente alvo, a remoção de backups ou a recuperação no sandbox oficial do iFood.
 
+## Registro e monitor independente do expurgo
+
+O comando `python -m scripts.ifood_recovery_maintenance run --enable-purge --restaurant-id <ID> --merchant-id <UUID> --state-file <arquivo-local>` executa o mesmo expurgador e registra início e resultado. Sem `--enable-purge`, não executa. O piloto e a presença continuam independentes e não são ativados pelo comando. Uma segunda invocação simultânea preserva o registro do processo original.
+
+Agende esse comando somente no ambiente e no par de loja autorizados, fora do processo importador. Em um agendamento independente, execute `python -m scripts.ifood_recovery_maintenance check --restaurant-id <ID> --merchant-id <UUID> --state-file <mesmo-arquivo> --max-age-seconds 180`. Uma cadência de expurgo de 60 segundos e um monitor a cada 60 segundos com janela de 180 segundos toleram dois intervalos; configure o coletor local para tratar a saída não zero e o JSON como sinal de alerta. O monitor não executa o expurgo nem consulta o banco ou o iFood.
+
+Os resultados distinguem `execution_completed`, `execution_failed`, `execution_missing` e `execution_incomplete` (processo iniciado sem conclusão dentro da janela). `execution_running` indica apenas execução em curso, não sucesso. Um monitor que não executou também não produz um alerta: sua própria cadência precisa ser acompanhada pelo mecanismo operacional do host.
+
+O arquivo é substituído atomicamente e contém só escopo e horários/resultados, sem credenciais ou conteúdo do pedido. Seu diretório precisa existir em armazenamento persistente do host/volume e deve ser exclusivo do par loja/merchant. Não é um heartbeat no banco e não sobrevive à perda do volume. Não instalar timers, crons ou notificações em produção apenas por adicionar estes comandos ao repositório.
+
 ## Controles
 
 - Estado padrão: `KOMA_IFOOD_PILOT_ENABLED` ausente, sem polling espontâneo e sem mutações do piloto no iFood.
