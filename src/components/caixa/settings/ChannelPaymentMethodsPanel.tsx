@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   getAvailablePaymentMethods,
   getCheckoutPaymentMethods,
+  PAYMENT_LABELS,
   type PaymentMethod,
 } from '../../../cardapio/paymentMethods';
 import {
@@ -11,7 +12,7 @@ import {
 } from '../online-menu/cardapioDigitalConfigClient';
 
 export const ONLINE_PAYMENT_METHOD_OPTIONS = [
-  { id: 'Pix', label: 'Pix', helper: 'Disponível no checkout online (online ou na entrega/retirada).' },
+  { id: 'Pix', label: 'Pix', helper: 'Pagamento pelo cardápio com recebimento Pix ativo.' },
   { id: 'Dinheiro', label: 'Dinheiro', helper: 'Pagamento em espécie na entrega ou na retirada.' },
   { id: 'Cartão de crédito', label: 'Crédito', helper: 'Maquininha de crédito na entrega ou na retirada.' },
   { id: 'Cartão de débito', label: 'Débito', helper: 'Maquininha de débito na entrega ou na retirada.' },
@@ -35,9 +36,16 @@ function parseStructuredValue(value: unknown): unknown {
 
 export function normalizeAcceptedPaymentMethods(value: unknown): string[] {
   const parsed = parseStructuredValue(value);
-  return Array.isArray(parsed)
-    ? parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-    : [];
+  if (!Array.isArray(parsed)) return [];
+  const methods = new Set<string>();
+  for (const item of parsed) {
+    if (typeof item !== 'string' || !item.trim()) continue;
+    // O editor precisa desmarcar também códigos legados. Preserve rótulos
+    // desconhecidos ao salvar sem habilitá-los no checkout.
+    const [method] = getAvailablePaymentMethods([{ type: item, accepted: [] }]);
+    methods.add(method ? PAYMENT_LABELS[method] : item);
+  }
+  return [...methods];
 }
 
 const CHECKOUT_METHOD_SHORT_LABELS: Record<PaymentMethod, string> = {

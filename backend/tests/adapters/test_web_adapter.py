@@ -27,6 +27,20 @@ from tests.characterization.orders.fixtures import (
 )
 
 
+@pytest.fixture()
+def pix_enabled(char_setup):
+    with SessionLocal() as db:
+        restaurant = db.get(Restaurante, CHAR_RESTAURANT_ID)
+        previous = restaurant.formas_pagamento_aceitas
+        restaurant.formas_pagamento_aceitas = ["Pix", "Dinheiro"]
+        db.commit()
+        try:
+            yield
+        finally:
+            restaurant.formas_pagamento_aceitas = previous
+            db.commit()
+
+
 @patch("app.routes.cardapio._enforce_public_order_rate_limits", lambda *args, **kwargs: None)
 @patch("app.adapters.orders.web_adapter._enforce_public_order_rate_limits", lambda *args, **kwargs: None)
 class TestCardapioWebAdapter:
@@ -67,7 +81,7 @@ class TestCardapioWebAdapter:
             assert cmd.items[0].product_id == "prod-char-simples"
 
     @pytest.mark.parametrize("provider, expected", [("direct_pix", 418), ("pagbank", 422), ("mercado_pago", 422)])
-    def test_pix_order_without_email_depends_on_receiver(self, char_client, char_setup, provider, expected):
+    def test_pix_order_without_email_depends_on_receiver(self, char_client, pix_enabled, provider, expected):
         from fastapi import HTTPException
         from app.services.online_payments.service import OnlinePaymentService
         payload = {"restaurante_id": CHAR_RESTAURANT_ID, "cliente_nome": "Cliente Teste",
@@ -80,7 +94,7 @@ class TestCardapioWebAdapter:
             response = char_client.post("/cardapio/pedidos", json=payload)
         assert response.status_code == expected, response.text
 
-    def test_web_adapter_maps_pagbank_email_rejection_to_422(self, char_client, char_setup):
+    def test_web_adapter_maps_pagbank_email_rejection_to_422(self, char_client, pix_enabled):
         from app.services.online_payments.pagbank.provider import PagBankError
 
         payload = {
