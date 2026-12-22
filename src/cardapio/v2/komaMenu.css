@@ -1650,8 +1650,8 @@
 .koma-art-stepper-btn {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   border: 0;
   background: transparent;
@@ -1662,8 +1662,8 @@
 .koma-art-glass-btn {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   background: rgba(11, 18, 15, 0.84);
   color: #ffffff;
@@ -1732,3 +1732,17 @@
 .km-loading-photo { aspect-ratio: 4/3; }
 .km-loading-card i { height: 14px; margin-top: 8px; }
 .km-loading-card strong { width: 55%; height: 22px; margin-top: 14px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  #product-details-modal, #product-details-modal .koma-art-modal-sheet { animation-duration: 280ms; }
+  #product-details-modal button { transition: transform 100ms ease; }
+  #product-details-modal button:active { transform: scale(.97); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(#product-details-modal, #cart-overlay, #checkout-card),
+  :is(#product-details-modal, #cart-overlay, #checkout-card) * {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
