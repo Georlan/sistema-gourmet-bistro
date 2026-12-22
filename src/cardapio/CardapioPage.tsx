@@ -84,14 +84,22 @@ import {
 import { isLocalOpenStoreSimulation, isLocalOrderSimulation } from "./devSimulation";
 import { trackAnalyticsEvent } from "../analytics";
 import { getCardapioCartItemLineTotal, getCardapioCartSubtotal } from "./cartPricing";
+import { FeatureErrorBoundary } from "../components/shared/FeatureErrorBoundary";
+
+const loadCardapioBenefitsDrawer = () => import("./components/CardapioBenefitsDrawer");
+const loadCardapioPromotionWizard = () => import("./components/CardapioPromotionWizard");
+const loadCardapioAuthModal = () => import("./components/CardapioAuthModal");
+const loadCardapioUserProfileModal = () => import("./components/CardapioUserProfileModal");
+const loadCardapioStoreInfoDrawer = () => import("./components/CardapioStoreInfoDrawer");
+const loadCardapioOrdersDrawer = () => import("./components/CardapioOrdersDrawer");
 
 const MenuNotice = React.lazy(() => import("./v2/MenuNotice"));
-const CardapioBenefitsDrawer = React.lazy(() => import("./components/CardapioBenefitsDrawer"));
-const CardapioPromotionWizard = React.lazy(() => import("./components/CardapioPromotionWizard"));
-const CardapioAuthModal = React.lazy(() => import("./components/CardapioAuthModal"));
-const CardapioUserProfileModal = React.lazy(() => import("./components/CardapioUserProfileModal"));
-const CardapioStoreInfoDrawer = React.lazy(() => import("./components/CardapioStoreInfoDrawer"));
-const CardapioOrdersDrawer = React.lazy(() => import("./components/CardapioOrdersDrawer"));
+const CardapioBenefitsDrawer = React.lazy(loadCardapioBenefitsDrawer);
+const CardapioPromotionWizard = React.lazy(loadCardapioPromotionWizard);
+const CardapioAuthModal = React.lazy(loadCardapioAuthModal);
+const CardapioUserProfileModal = React.lazy(loadCardapioUserProfileModal);
+const CardapioStoreInfoDrawer = React.lazy(loadCardapioStoreInfoDrawer);
+const CardapioOrdersDrawer = React.lazy(loadCardapioOrdersDrawer);
 
 function OpeningPanel() {
   return <div className="km-toast-wrap" role="status"><div className="km-toast">Abrindo…</div></div>;
@@ -160,6 +168,21 @@ export default function CardapioPage() {
   useEffect(() => () => {
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
   }, []);
+
+  // Prewarm secondary panel chunks only after initial catalog paint to protect against Pages deploy skew.
+  useEffect(() => {
+    if (!activeBrand) return;
+    const warm = () => {
+      void loadCardapioOrdersDrawer().catch(() => null);
+      void loadCardapioStoreInfoDrawer().catch(() => null);
+      void loadCardapioAuthModal().catch(() => null);
+      void loadCardapioUserProfileModal().catch(() => null);
+      void loadCardapioBenefitsDrawer().catch(() => null);
+      void loadCardapioPromotionWizard().catch(() => null);
+    };
+    const timer = window.setTimeout(warm, 1800);
+    return () => window.clearTimeout(timer);
+  }, [activeBrand?.id]);
 
   const openProductModal = useCallback((
     product: Product | GroupedDisplayProduct,
@@ -1328,24 +1351,26 @@ export default function CardapioPage() {
       />
 
       {selectedPromotion && (
-        <React.Suspense fallback={<OpeningPanel />}>
-          <CardapioPromotionWizard
-            key={`${selectedPromotion.id}-${editingPromotionItem?.id ?? 'new'}`}
-            title={selectedPromotion.nome}
-            basePrice={selectedPromotion.preco}
-            restaurantId={activeBrand.id}
-            expectedStepCount={selectedPromotion.componentes.length}
-            brindeNome={selectedPromotion.brinde_nome}
-            slotQuantities={selectedPromotion.quantidades}
-            steps={selectedPromotion.componentes.map(ids => {
-              const product = [...activeBrand.products, ...(activeBrand.promotionProducts || [])].find(candidate => ids.includes(candidate.id));
-              return product ? { product, label: product.name } : null;
-            }).filter((step): step is { product: Product; label: string } => Boolean(step))}
-            initialParts={editingPromotionItem?.promotionParts}
-            onClose={closePromotionModal}
-            onConfirm={handlePromotionConfirm}
-          />
-        </React.Suspense>
+        <FeatureErrorBoundary label="Montagem de oferta">
+          <React.Suspense fallback={<OpeningPanel />}>
+            <CardapioPromotionWizard
+              key={`${selectedPromotion.id}-${editingPromotionItem?.id ?? 'new'}`}
+              title={selectedPromotion.nome}
+              basePrice={selectedPromotion.preco}
+              restaurantId={activeBrand.id}
+              expectedStepCount={selectedPromotion.componentes.length}
+              brindeNome={selectedPromotion.brinde_nome}
+              slotQuantities={selectedPromotion.quantidades}
+              steps={selectedPromotion.componentes.map(ids => {
+                const product = [...activeBrand.products, ...(activeBrand.promotionProducts || [])].find(candidate => ids.includes(candidate.id));
+                return product ? { product, label: product.name } : null;
+              }).filter((step): step is { product: Product; label: string } => Boolean(step))}
+              initialParts={editingPromotionItem?.promotionParts}
+              onClose={closePromotionModal}
+              onConfirm={handlePromotionConfirm}
+            />
+          </React.Suspense>
+        </FeatureErrorBoundary>
       )}
 
       {selectedProduct && (
@@ -1443,60 +1468,66 @@ export default function CardapioPage() {
       )}
 
       {isAuthOpen && (
-        <React.Suspense fallback={<OpeningPanel />}>
-          <CardapioAuthModal
-            key={String(activeBrand.id)}
-            initialMode={authMode}
-            restaurantId={activeBrand.id}
-            accountRequired={activeBrand.customerAccountRequired === true}
-            hasBenefits={Boolean(activeBrand.benefits?.coupons || activeBrand.benefits?.loyalty)}
-            restaurantName={activeBrand.name}
-            onClose={() => { setIsAuthOpen(false); setAuthMode("login"); }}
-            onLoginSuccess={handleLoginSuccess}
-          />
-        </React.Suspense>
+        <FeatureErrorBoundary label="Acesso do cliente">
+          <React.Suspense fallback={<OpeningPanel />}>
+            <CardapioAuthModal
+              key={String(activeBrand.id)}
+              initialMode={authMode}
+              restaurantId={activeBrand.id}
+              accountRequired={activeBrand.customerAccountRequired === true}
+              hasBenefits={Boolean(activeBrand.benefits?.coupons || activeBrand.benefits?.loyalty)}
+              restaurantName={activeBrand.name}
+              onClose={() => { setIsAuthOpen(false); setAuthMode("login"); }}
+              onLoginSuccess={handleLoginSuccess}
+            />
+          </React.Suspense>
+        </FeatureErrorBoundary>
       )}
 
       {isProfileOpen && (
-        <React.Suspense fallback={<OpeningPanel />}>
-          <CardapioUserProfileModal
-            onClose={() => setIsProfileOpen(false)}
-            user={user}
-            customerToken={customerToken}
-            benefits={activeBrand.benefits}
-            onProfileUpdate={(profile) => {
-              setUser(profile);
-              if (customerToken) saveCustomerSession(activeBrand.id, { token: customerToken, profile });
-            }}
-            onLogout={handleLogout}
-            onRepeatOrder={handleRepeatOrder}
-          />
-        </React.Suspense>
+        <FeatureErrorBoundary label="Perfil do cliente">
+          <React.Suspense fallback={<OpeningPanel />}>
+            <CardapioUserProfileModal
+              onClose={() => setIsProfileOpen(false)}
+              user={user}
+              customerToken={customerToken}
+              benefits={activeBrand.benefits}
+              onProfileUpdate={(profile) => {
+                setUser(profile);
+                if (customerToken) saveCustomerSession(activeBrand.id, { token: customerToken, profile });
+              }}
+              onLogout={handleLogout}
+              onRepeatOrder={handleRepeatOrder}
+            />
+          </React.Suspense>
+        </FeatureErrorBoundary>
       )}
 
       {isBenefitsOpen && Boolean(activeBrand.benefits?.coupons || activeBrand.benefits?.loyalty) && (
-        <React.Suspense fallback={<OpeningPanel />}>
-          <CardapioBenefitsDrawer
-            restaurantId={activeBrand.id}
-            capabilities={activeBrand.benefits}
-            isOpen={true}
-            onClose={() => setIsBenefitsOpen(false)}
-            user={user}
-            onAuthClick={() => {
-              setIsBenefitsOpen(false);
-              setIsAuthOpen(true);
-            }}
-            onUseCoupon={(code) => {
-              setCouponToApply(code);
-              setIsBenefitsOpen(false);
-              if (cart.length > 0) openCart();
-              else {
-                showNotification("Cupom guardado. Adicione um produto e abra a sacola para aplicar.");
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }
-            }}
-          />
-        </React.Suspense>
+        <FeatureErrorBoundary label="Cupons e benefícios">
+          <React.Suspense fallback={<OpeningPanel />}>
+            <CardapioBenefitsDrawer
+              restaurantId={activeBrand.id}
+              capabilities={activeBrand.benefits}
+              isOpen={true}
+              onClose={() => setIsBenefitsOpen(false)}
+              user={user}
+              onAuthClick={() => {
+                setIsBenefitsOpen(false);
+                setIsAuthOpen(true);
+              }}
+              onUseCoupon={(code) => {
+                setCouponToApply(code);
+                setIsBenefitsOpen(false);
+                if (cart.length > 0) openCart();
+                else {
+                  showNotification("Cupom guardado. Adicione um produto e abra a sacola para aplicar.");
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }
+              }}
+            />
+          </React.Suspense>
+        </FeatureErrorBoundary>
       )}
 
       {isCheckoutOpen && checkoutRequest && (
@@ -1580,43 +1611,47 @@ export default function CardapioPage() {
       )}
 
       {isStoreInfoOpen && (
-        <React.Suspense fallback={<OpeningPanel />}>
-          <CardapioStoreInfoDrawer brand={activeBrand} isOpen={true} onClose={() => setIsStoreInfoOpen(false)} />
-        </React.Suspense>
+        <FeatureErrorBoundary label="Informações da loja">
+          <React.Suspense fallback={<OpeningPanel />}>
+            <CardapioStoreInfoDrawer brand={activeBrand} isOpen={true} onClose={() => setIsStoreInfoOpen(false)} />
+          </React.Suspense>
+        </FeatureErrorBoundary>
       )}
 
       {(isOrdersDrawerOpen || storedOrders.length > 0 || (typeof window !== 'undefined' && window.location.hash.startsWith('#koma-order='))) && (
-        <React.Suspense fallback={isOrdersDrawerOpen ? <OpeningPanel /> : null}>
-          <CardapioOrdersDrawer
-            restaurantId={activeBrand?.id}
-            restaurantPhone={activeBrand?.phone}
-            isOpen={isOrdersDrawerOpen}
-            onOpen={handleOpenOrdersDrawer}
-            canOpen={!isBlockingModalOpen && !isAuthOpen}
-            onClose={() => setIsOrdersDrawerOpen(false)}
-            orders={storedOrders}
-            selectedOrderId={activeOrder?.id || null}
-            onSelectOrder={(id) => {
-              setSelectedOrderId(id);
-              setIsOrdersDrawerOpen(false);
-            }}
-            onRefresh={() => {
-              if (activeBrand?.id) void checkActiveOrders(Number(activeBrand.id));
-            }}
-            onRemoveOrder={(id) => {
-              removeStoredOrder(id);
-              if (activeBrand?.id) {
-                setStoredOrders(current => mergeLocalOrderSnapshots(loadStoredOrders(Number(activeBrand.id)), current));
-              }
-            }}
-            onOrderPaymentUpdated={handleOrderPaymentUpdated}
-            onRealtimeStatus={handleRealtimeOrderStatus}
-            onRealtimeRefresh={handleRealtimeOrderRefresh}
-            isRefreshing={isRefreshingOrders}
-            hasFloatingCart={cartCount > 0 && !hasOpenOverlay}
-            showFloatingChat={!hasOpenOverlay}
-          />
-        </React.Suspense>
+        <FeatureErrorBoundary label="Meus pedidos">
+          <React.Suspense fallback={isOrdersDrawerOpen ? <OpeningPanel /> : null}>
+            <CardapioOrdersDrawer
+              restaurantId={activeBrand?.id}
+              restaurantPhone={activeBrand?.phone}
+              isOpen={isOrdersDrawerOpen}
+              onOpen={handleOpenOrdersDrawer}
+              canOpen={!isBlockingModalOpen && !isAuthOpen}
+              onClose={() => setIsOrdersDrawerOpen(false)}
+              orders={storedOrders}
+              selectedOrderId={activeOrder?.id || null}
+              onSelectOrder={(id) => {
+                setSelectedOrderId(id);
+                setIsOrdersDrawerOpen(false);
+              }}
+              onRefresh={() => {
+                if (activeBrand?.id) void checkActiveOrders(Number(activeBrand.id));
+              }}
+              onRemoveOrder={(id) => {
+                removeStoredOrder(id);
+                if (activeBrand?.id) {
+                  setStoredOrders(current => mergeLocalOrderSnapshots(loadStoredOrders(Number(activeBrand.id)), current));
+                }
+              }}
+              onOrderPaymentUpdated={handleOrderPaymentUpdated}
+              onRealtimeStatus={handleRealtimeOrderStatus}
+              onRealtimeRefresh={handleRealtimeOrderRefresh}
+              isRefreshing={isRefreshingOrders}
+              hasFloatingCart={cartCount > 0 && !hasOpenOverlay}
+              showFloatingChat={!hasOpenOverlay}
+            />
+          </React.Suspense>
+        </FeatureErrorBoundary>
       )}
 
       {pixModalOrder && pixModalOrder.pagamento?.qr_code && (

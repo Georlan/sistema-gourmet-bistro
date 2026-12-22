@@ -72,16 +72,16 @@ test('production smoke rejects missing asset fallback; SHA pinning belongs to th
   assert.match(gate, /node scripts\/production-smoke\.mjs --deploy-gate/);
 });
 
-test('public menu bundles checkout, promotion wizard, auth, and order tracking drawers statically without post-interaction lazy chunk boundaries', () => {
+test('public menu keeps checkout static and protects deferred secondary drawers with prewarm and FeatureErrorBoundary', () => {
   const cardapioPage = source('../src/cardapio/CardapioPage.tsx');
-  assert.doesNotMatch(cardapioPage, /React\.lazy\(/);
   assert.match(cardapioPage, /import CardapioDigital from ["']\.\/components\/CardapioDigital["']/);
-  assert.match(cardapioPage, /import CardapioPromotionWizard from ["']\.\/components\/CardapioPromotionWizard["']/);
-  assert.match(cardapioPage, /import CardapioOrdersDrawer from ["']\.\/components\/CardapioOrdersDrawer["']/);
-  assert.match(cardapioPage, /import CardapioAuthModal from ["']\.\/components\/CardapioAuthModal["']/);
-  assert.match(cardapioPage, /import CardapioBenefitsDrawer from ["']\.\/components\/CardapioBenefitsDrawer["']/);
-  assert.match(cardapioPage, /import CardapioStoreInfoDrawer from ["']\.\/components\/CardapioStoreInfoDrawer["']/);
-  assert.match(cardapioPage, /import CardapioUserProfileModal from ["']\.\/components\/CardapioUserProfileModal["']/);
+  assert.doesNotMatch(cardapioPage, /React\.lazy\(\(\) => import\(["']\.\/components\/CardapioDigital["']\)\)/);
+  assert.match(cardapioPage, /void loadCardapioOrdersDrawer\(\)\.catch\(\(\) => null\)/);
+  assert.match(cardapioPage, /void loadCardapioPromotionWizard\(\)\.catch\(\(\) => null\)/);
+  assert.match(cardapioPage, /<FeatureErrorBoundary label="Montagem de oferta">/);
+  assert.match(cardapioPage, /<FeatureErrorBoundary label="Meus pedidos">/);
+  assert.match(cardapioPage, /<FeatureErrorBoundary label="Acesso do cliente">/);
+  assert.match(cardapioPage, /<FeatureErrorBoundary label="Informações da loja">/);
 });
 
 test('operational views prewarm deferred module chunks shortly after mount and isolate lazy modals behind FeatureErrorBoundary', () => {
