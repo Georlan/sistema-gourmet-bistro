@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { usePublicMenuSlug } from './usePublicMenuSlug';
+import { usePublicMenuIdentity } from './usePublicMenuSlug';
 import { ArrowRight, ChevronDown, Gift, Lock } from 'lucide-react';
 import { CardapioDigitalSettingsPanel } from '../../cardapio/CardapioDigitalSettingsPanel';
 import type { CashierTab } from '../cashierContracts';
@@ -60,7 +60,7 @@ export default function CashierOnlineMenu({
 }: Props) {
   const authorization = authHeaders.Authorization || authHeaders.authorization;
   const restaurantId = readRestaurantIdFromAuthorization(authorization);
-  const configuredSlug = usePublicMenuSlug(apiBaseUrl, authorization, restaurantId, hasOnlineMenu);
+  const { slug: configuredSlug, pending: publicMenuIdentityPending } = usePublicMenuIdentity(apiBaseUrl, authorization, restaurantId, hasOnlineMenu);
 
   const activeSection = sectionBySubTab[activeSubTab as keyof typeof sectionBySubTab] ?? 'perfil';
   const activeKey: OnlineMenuSection = activeSection === 'marca'
@@ -120,6 +120,7 @@ export default function CashierOnlineMenu({
     : resolvedHost.kind === 'tenant' && resolvedHost.tenantSlug
     ? getTenantPublicMenuUrl(resolvedHost.tenantSlug)
     : null;
+  const publicMenuUrlPending = publicMenuIdentityPending && !publicMenuUrl;
   const contents: Partial<Record<OnlineMenuSection, ReactNode>> = {};
 
   contents.pedidos = (
@@ -206,7 +207,7 @@ export default function CashierOnlineMenu({
         }}
       />
   );
-  contents.qr_links = <OnlineMenuQrLinks publicMenuUrl={publicMenuUrl} />;
+  contents.qr_links = <OnlineMenuQrLinks publicMenuUrl={publicMenuUrl} publicMenuUrlPending={publicMenuUrlPending} />;
 
   contents.perfil = (
       <>
@@ -215,6 +216,7 @@ export default function CashierOnlineMenu({
           apiBaseUrl={apiBaseUrl}
           authHeaders={authHeaders}
           publicMenuUrl={publicMenuUrl}
+          publicMenuUrlPending={publicMenuUrlPending}
           headerHost={activeKey === 'perfil' ? headerHost : null}
           activeSection={activeSection === 'marca' ? 'marca' : 'perfil'}
           onSectionChange={(section) => {
