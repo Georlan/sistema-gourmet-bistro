@@ -3,8 +3,9 @@ import datetime
 import pytest
 from fastapi.testclient import TestClient
 from app.main import app
-from app.database import SessionLocal, current_restaurante_id
+from app.database import SessionLocal, current_restaurante_id, tenant_session_scope
 from app.models import ConfigFidelizacao, Restaurante, Usuario, Cupom
+from app.smartpos_models import RestauranteCapability
 from app.routes.auth import create_access_token
 
 client = TestClient(app)
@@ -255,3 +256,98 @@ def test_cupons_fecham_api_e_exposicao_publica_sem_entitlement(plan):
     assert validation.status_code == 200
     assert validation.json()["valido"] is False
 
+
+
+@pytest.mark.parametrize("with_cashback", [True, False], ids=["com_cashback", "sem_cashback"])
+@pytest.mark.parametrize(
+    ("scenario", "coupon_overrides", "expected_coupons"),
+    [
+        ("sem_cupom", None, False),
+        ("desativado", {"ativo": False}, False),
+        ("expirado", {"ativo": True, "expired": True}, False),
+        ("esgotado", {"ativo": True, "limite_usos": 2, "usos_atuais": 2}, False),
+        ("elegivel_publico", {"ativo": True, "future": True, "limite_usos": 5, "usos_atuais": 1}, True),
+        ("elegivel_privado", {"ativo": True, "cliente_id": "cliente-sintetico"}, True),
+    ],
+)
+def test_public_menu_coupon_flag_matrix_with_and_without_cashback(with_cashback, scenario, coupon_overrides, expected_coupons):
+    rest_a, rest_b = 190606, 190608
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+    def make_coupon(rest_id, code, overrides):
+        data = dict(overrides)
+        if data.pop("expired", False):
+            data["valido_ate"] = now - datetime.timedelta(days=1)
+        if data.pop("future", False):
+            data["valido_ate"] = now + datetime.timedelta(days=1)
+        return Cupom(
+            restaurante_id=rest_id,
+            codigo=code,
+            valor_desconto=5,
+            **({"ativo": True} | data),
+        )
+
+    try:
+        with SessionLocal() as db:
+            for rest_id in (rest_a, rest_b):
+                with tenant_session_scope(db, rest_id):
+                    rest = db.get(Restaurante, rest_id)
+                    if rest is None:
+                        rest = Restaurante(
+                            id=rest_id,
+                            nome=f"Loja Sintética {rest_id}",
+                            slug=f"coupon-visibility-{rest_id}",
+                            plano="premium",
+                        )
+                        db.add(rest)
+                        db.flush()
+                    else:
+                        rest.plano = "premium"
+                    db.query(Cupom).filter(Cupom.restaurante_id == rest_id).delete(synchronize_session=False)
+                    db.query(RestauranteCapability).filter(
+                        RestauranteCapability.restaurante_id == rest_id
+                    ).delete(synchronize_session=False)
+                    if rest_id == rest_b:
+                        db.add(make_coupon(rest_b, "OUTRA-LOJA", {"ativo": True}))
+                    elif rest_id == rest_a:
+                        if not with_cashback:
+                            db.add(RestauranteCapability(
+                                restaurante_id=rest_a,
+                                capability="loyalty",
+                                enabled=False,
+                                source="manual",
+                            ))
+                        if coupon_overrides is not None:
+                            db.add(make_coupon(rest_a, f"CUP-{scenario.upper()}", coupon_overrides))
+                    db.commit()
+
+        def benefits_at(path, rest_id):
+            result = client.get(f"/api/cardapio-digital/{path}", params={"restaurante_id": rest_id})
+            assert result.status_code == 200, result.text
+            payload = result.json()
+            payload = payload["restaurante"] if path == "public" else payload
+            return payload["beneficios"]
+
+        expected = {
+            "coupons": expected_coupons,
+            "loyalty": with_cashback,
+            "cashback": with_cashback,
+        }
+        for path in ("public", "config"):
+            assert benefits_at(path, rest_a) == expected
+            # Outro restaurante com cupom ativo nunca vaza para rest_a.
+            assert benefits_at(path, rest_b)["coupons"] is True
+
+        if scenario == "elegivel_privado":
+            offers = client.get("/cardapio/cupons/beneficios", params={"restaurante_id": rest_a})
+            assert offers.status_code == 200, offers.text
+            assert offers.json()["cupons"] == []
+    finally:
+        with SessionLocal() as db:
+            for rest_id in (rest_a, rest_b):
+                with tenant_session_scope(db, rest_id):
+                    db.query(Cupom).filter(Cupom.restaurante_id == rest_id).delete(synchronize_session=False)
+                    db.query(RestauranteCapability).filter(
+                        RestauranteCapability.restaurante_id == rest_id
+                    ).delete(synchronize_session=False)
+                    db.commit()
