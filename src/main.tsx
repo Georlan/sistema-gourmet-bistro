@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 import "./cardapio/whatsappOptOutToken";
+import { API_BASE_URL } from "./config/api";
+import { fetchPublicMenu, getPublicMenuIdentifier } from "./cardapio/publicMenuClient";
 import "./components/auth/passwordRecoveryToken";
 import "./components/auth/customerRegistrationToken";
 import React from "react";
@@ -289,21 +291,10 @@ if (
 
 const isPublicMenuEntry = isPublicMenuRoute() && !isOperationalUtilityRoute() && !pathname.startsWith("/super-admin");
 if (isPublicMenuEntry) {
-  void Promise.all([
-    import("./config/api"),
-    import("./cardapio/publicMenuClient"),
-    import("./cardapio/popularProductsClient"),
-  ]).then(([{ API_BASE_URL: apiBaseUrl }, { fetchPublicMenu, getPublicMenuIdentifier }, { fetchPopularProducts }]) => {
-    const identifier = getPublicMenuIdentifier();
-    if (!identifier) return;
-    const isNumericIdentifier = /^\d+$/.test(identifier);
-    void fetchPublicMenu({ apiBaseUrl, identifier }).catch(() => null);
-    void fetchPopularProducts({
-      apiBaseUrl,
-      slug: isNumericIdentifier ? null : identifier,
-      restaurantId: isNumericIdentifier ? identifier : null,
-    }).catch(() => []);
-  }).catch(() => null);
+  // Both modules already ship with the shell. Start the catalog before loading
+  // the menu chunk. Ranking is a progressive enhancement handled by CardapioPage.
+  const identifier = getPublicMenuIdentifier();
+  if (identifier) void fetchPublicMenu({ apiBaseUrl: API_BASE_URL, identifier }).catch(() => null);
 }
 
 const RootApp = React.lazy(

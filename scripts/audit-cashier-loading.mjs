@@ -21,8 +21,14 @@ const deferred = [
   'settings/CashierSettings', 'online-menu/CashierOnlineMenu', 'team/CashierTeam',
   'reports/CashierReports', 'pdv/CashierPdvView',
 ].map(file => 'src/components/caixa/' + file + '.tsx');
+// With deferred overlays, shared exports can make Rollup use a generated
+// _CardapioPage-<hash>.js key. Verify the actual entry, including the
+// no-eager-import invariant below, exactly as in audit-cardapio-loading.
+const menuEntries = Object.keys(manifest).filter(key => manifest[key].isDynamicEntry
+  && (manifest[key].src === 'src/cardapio/CardapioPage.tsx' || manifest[key].name === 'CardapioPage'));
+assert.equal(menuEntries.length, 1, 'Expected one CardapioPage dynamic entry');
 const independentRoutes = [
-  'src/cardapio/CardapioPage.tsx', 'src/landing/LandingPage.tsx',
+  menuEntries[0], 'src/landing/LandingPage.tsx',
   'src/super-admin/SuperAdminGate.tsx', 'src/components/CaixaAtivarPage.tsx',
   'src/components/MotoboyPwaPage.tsx',
 ];

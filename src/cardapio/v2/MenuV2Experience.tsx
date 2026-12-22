@@ -943,7 +943,7 @@ export default function MenuV2Experience({
                     product={product}
                     variant={index ? "highlight" : "hero"}
                     featureLabel={index ? undefined : represents(activeBrand.manualHighlightProductId) ? "Destaque da casa" : represents(effectivePopularIds[0]) ? "Nº 1 mais pedido" : "Em destaque"}
-                    priority={index < 2}
+                    priority={index === 0}
                     cartQuantity={getDisplayItemCartQty(product)}
                     onSelectProduct={onSelectProduct}
                     onFastAdd={onFastAdd}
@@ -1004,7 +1004,7 @@ export default function MenuV2Experience({
                       key={item.id}
                       product={item as any}
                       variant="row"
-                      priority={catIndex === 0 && itemIndex < 2}
+                      priority={highlightProducts.length === 0 && catIndex === 0 && itemIndex === 0}
                       cartQuantity={getDisplayItemCartQty(item)}
                       onSelectProduct={onSelectProduct as any}
                       onFastAdd={onFastAdd as any}

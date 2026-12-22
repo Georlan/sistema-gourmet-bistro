@@ -41,6 +41,16 @@
       && !isOperationalAppHost
     );
 
+  // Avoid a render-blocking third-party stylesheet on slow menu connections.
+  var fonts = document.getElementById('koma-fonts');
+  if (fonts) {
+    if (isPublicMenuRoute && !fonts.sheet) {
+      fonts.addEventListener('load', function () { fonts.media = 'all'; }, { once: true });
+    } else {
+      fonts.media = 'all';
+    }
+  }
+
   // O mesmo origin atende duas superfícies instaláveis diferentes. O manifesto
   // operacional sempre inicia na raiz; o cardápio público preserva o manifesto
   // de pedidos para não transformar um atalho da equipe em /cardapio.
