@@ -96,6 +96,7 @@ async function openOnlineMenu(page: Page, theme: 'dark' | 'light') {
   await setup(page, theme);
   await page.goto('/?view=caixa');
   await expect(page.locator('html')).toHaveAttribute('data-koma-theme', theme);
+  await expect(page.locator('.cashier-topbar')).toBeVisible();
   await navigate(page, 'Cardápio online');
   await expect(page.locator('.cashier-topbar h2')).toHaveText(/^Cardápio online$/i);
 }
@@ -211,8 +212,10 @@ test('cardápio online mantém abas verticais e horizontais no notebook', async 
 
 test('implantação usa o slug salvo no link, na abertura e no QR de divulgação', async ({ page }) => {
   await setup(page, 'dark');
-  await page.route('**/api/cardapio-digital/config?restaurante_id=*', route => route.fulfill({
-    json: { ...profile, slug: 'quentinha-caseira' },
+  // Authenticated consumers share one cache key with or without the tenant query parameter.
+  let publicSlug: string | undefined = 'quentinha-caseira';
+  await page.route(/\/api\/cardapio-digital\/config(?:\?.*)?$/, route => route.fulfill({
+    json: { ...profile, slug: publicSlug },
   }));
   await page.addInitScript(() => {
     const token = `e2e.${btoa(JSON.stringify({ restaurante_id: 2 }))}.signature`;
@@ -227,7 +230,7 @@ test('implantação usa o slug salvo no link, na abertura e no QR de divulgaçã
   await expect(page.getByRole('link', { name: 'Abrir cardápio' })).toHaveAttribute('href', /\/c\/quentinha-caseira$/);
   const svgBefore = await page.locator('svg').filter({ has: page.locator('title', { hasText: 'QR Code do cardápio Kôma' }) }).innerHTML();
   await navigateHorizontal(page, 'Loja e aparência');
-  await page.route('**/api/cardapio-digital/config?restaurante_id=*', route => route.fulfill({ json: profile }));
+  publicSlug = undefined;
   await page.reload();
   await expect(page.locator('.cashier-topbar')).toBeVisible();
   await navigate(page, 'Cardápio online');
@@ -339,4 +342,83 @@ test('Estoque e Cardápio online retomam a última aba da sessão sem desviar at
   await expect(active).toHaveText('Fornecedores');
   await navigate(page, 'Cardápio online');
   await expect(active).toHaveText('Pagamentos');
+});
+
+for (const { width, height, theme } of [
+  { width: 390, height: 844, theme: 'light' },
+  { width: 1366, height: 800, theme: 'dark' },
+] as const) {
+  test(`Loja e aparência: prévia, cor e publicação isolada em ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await openOnlineMenu(page, theme);
+
+    const configWrites: Record<string, unknown>[] = [];
+    const assetWrites: string[] = [];
+    await page.route('**/api/cardapio-digital/config', async route => {
+      if (route.request().method() === 'PUT') configWrites.push(route.request().postDataJSON());
+      await route.fulfill({ json: { ...profile, ...configWrites.at(-1) } });
+    });
+    await page.route('**/api/cardapio-digital/assets/**', async route => {
+      assetWrites.push(route.request().method());
+      await route.fulfill({ json: {} });
+    });
+    await expect(page.getByRole('group', { name: 'Famílias de cores' }).getByRole('button')).toHaveCount(9);
+    await page.getByRole('button', { name: 'Azuis', exact: true }).click();
+    const hex = page.getByRole('textbox', { name: /^Código HEX/ });
+    await hex.fill('#zzz');
+    await hex.press('Enter');
+    await expect(hex).toHaveAttribute('aria-invalid', 'true');
+    await hex.fill('#123');
+    await hex.press('Enter');
+    await expect(hex).toHaveValue('#112233');
+
+    const previewButton = page.getByRole('button', { name: 'Ver prévia', exact: true });
+    await previewButton.click();
+    const dialog = page.getByRole('dialog', { name: 'Prévia do rascunho' });
+    await expect(dialog.getByText(profile.nome, { exact: true })).toBeVisible();
+    expect(await dialog.evaluate(element => element.matches(':modal'))).toBe(width < 768);
+    const bounds = await dialog.boundingBox();
+    expect(bounds?.width).toBe(width < 768 ? width : 340);
+    expect(configWrites).toHaveLength(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).not.toBeVisible();
+    await expect(previewButton).toBeFocused();
+    await expectNoHorizontalOverflow(page);
+
+    await page.getByRole('button', { name: /Salvar e publicar/ }).click();
+    await expect.poll(() => configWrites.length).toBe(1);
+    expect(configWrites[0].cor_primaria).toBe('#112233');
+    expect(assetWrites).toEqual([]);
+  });
+}
+
+test('Loja e aparência preserva upload e remoção imediatos de logo e capa', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 800 });
+  await openOnlineMenu(page, 'light');
+  const methods: string[] = [];
+  let configWrites = 0;
+  await page.route('**/api/cardapio-digital/config', async route => {
+    if (route.request().method() === 'PUT') configWrites += 1;
+    await route.fulfill({ json: profile });
+  });
+  await page.route('**/api/cardapio-digital/assets/*', async route => {
+    const type = route.request().url().split('/').at(-1);
+    const method = route.request().method();
+    methods.push(`${method} ${type}`);
+    await route.fulfill({ json: { [`${type}_url`]: method === 'POST' ? `/e2e-${type}.webp` : '' } });
+  });
+  const inputs = page.locator('.online-menu-editor input[type="file"]');
+  await expect(inputs).toHaveCount(2);
+  // PNG RGB estático 2×2, só para exercitar o upload real do navegador.
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAD0lEQVR4nGNg2DEFhCAUACIOBTF32VL+AAAAAElFTkSuQmCC', 'base64');
+  await inputs.nth(0).setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: png });
+  await expect(page.getByRole('button', { name: 'Remover logotipo' })).toBeVisible();
+  await page.getByRole('button', { name: 'Remover logotipo' }).click();
+  await expect(page.getByRole('button', { name: 'Remover logotipo' })).toHaveCount(0);
+  await inputs.nth(1).setInputFiles({ name: 'capa.png', mimeType: 'image/png', buffer: png });
+  await expect(page.getByRole('button', { name: 'Remover banner' })).toBeVisible();
+  await page.getByRole('button', { name: 'Remover banner' }).click();
+  await expect(page.getByRole('button', { name: 'Remover banner' })).toHaveCount(0);
+  expect(methods).toEqual(['POST logo', 'DELETE logo', 'POST banner', 'DELETE banner']);
+  expect(configWrites).toBe(0);
 });

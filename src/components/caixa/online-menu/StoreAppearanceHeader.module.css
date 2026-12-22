@@ -1,0 +1,9 @@
+@reference "../../../index.css";
+
+.host {
+  @apply sticky z-30 shrink-0 md:static;
+}
+
+.host:empty {
+  display: none;
+}
