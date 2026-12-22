@@ -377,6 +377,8 @@ for (const { width, height, theme } of [
     const dialog = page.getByRole('dialog', { name: 'Prévia do rascunho' });
     await expect(dialog.getByText(profile.nome, { exact: true })).toBeVisible();
     expect(await dialog.evaluate(element => element.matches(':modal'))).toBe(width < 768);
+    const bounds = await dialog.boundingBox();
+    expect(bounds?.width).toBe(width < 768 ? width : 340);
     expect(configWrites).toHaveLength(0);
     await page.keyboard.press('Escape');
     await expect(dialog).not.toBeVisible();

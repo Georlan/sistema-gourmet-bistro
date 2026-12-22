@@ -1,3 +1,4 @@
+import storeAppearanceStyles from './caixa/online-menu/StoreAppearanceHeader.module.css';
 import { useStoreAppearanceHeader } from './caixa/online-menu/useStoreAppearanceHeader';
 import { canMarkTableReady } from './caixa/orders/cashierWorkspaceTypes';
 import { useCashierSalesRestriction } from './caixa/settings/useCashierSalesRestriction';
@@ -1030,7 +1031,7 @@ export function CaixaPanel({
           />
 
           {activeTab === 'cardapio_digital' && (
-            <div ref={setStoreAppearanceHeader} className="sticky z-30 shrink-0 empty:hidden md:static" />
+            <div ref={setStoreAppearanceHeader} className={storeAppearanceStyles.host} />
           )}
 
           <div ref={cashierContentRef} tabIndex={-1} className={"cashier-content min-w-0 min-h-0 flex-1 p-5 pb-20 lg:pb-5 relative"}>

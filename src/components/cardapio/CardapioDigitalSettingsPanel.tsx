@@ -18,6 +18,7 @@ import {
   Store,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import styles from './CardapioAppearance.module.css';
 import clsx from 'clsx';
 import { MenuBrandColor, normalizeConfigBrandColor } from './MenuBrandColor';
 export { BRAND_COLOR_PRESETS } from './MenuBrandColor';
@@ -278,7 +279,7 @@ function PhonePreview({
         className={clsx(
           'mx-auto w-full border border-koma-border bg-koma-panel',
           compact ? 'overflow-hidden rounded-2xl' : 'max-w-[340px] rounded-[2rem] p-3',
-          inDialog && 'md:max-w-none md:rounded-none md:border-0 md:p-0',
+          inDialog && styles.previewFrame,
         )}
       >
         {!compact && (
@@ -296,7 +297,7 @@ function PhonePreview({
           className={clsx(
             'overflow-hidden bg-koma-canvas text-koma-foreground',
             !compact && 'rounded-[1.35rem] border border-koma-border',
-            inDialog && 'md:rounded-none md:border-0',
+            inDialog && styles.previewCanvas,
           )}
         >
           <div className={clsx('relative overflow-hidden border-b border-koma-border bg-koma-raised', compact ? 'h-20' : 'h-28')}>
@@ -723,7 +724,7 @@ export function CardapioDigitalSettingsPanel({
             onKeyDown={event => {
               if (event.key === 'Escape' && previewOpen && !modalPreview.current) dismissPreview();
             }}
-            className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-koma-border bg-koma-raised px-3 text-xs font-semibold text-koma-foreground focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]"
+            className={styles.previewOpenAction}
           >
             <Eye size={16} aria-hidden="true" /> Ver prévia
           </button>
@@ -734,7 +735,7 @@ export function CardapioDigitalSettingsPanel({
             target="_blank"
             rel="noreferrer"
             style={{ width: 'auto' }}
-            className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-koma-border bg-koma-panel px-3 text-xs font-semibold text-koma-foreground transition hover:bg-koma-raised"
+            className={styles.previewPublicAction}
           >
             <ExternalLink size={14} aria-hidden="true" /> Ver como cliente
           </a>
@@ -770,11 +771,11 @@ export function CardapioDigitalSettingsPanel({
         }
         previewScroll.current = [];
       }}
-      className="fixed z-40 inset-y-0 left-auto right-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden bg-koma-panel p-0 text-koma-foreground backdrop:bg-black/55 md:bottom-auto md:right-6 md:top-[var(--preview-top,12rem)] md:h-auto md:max-h-[calc(100dvh-var(--preview-top,12rem)-12px)] md:w-[340px] md:rounded-[2rem] md:border-[5px] md:border-koma-border-strong md:shadow-xl md:backdrop:bg-transparent"
+      className={styles.previewDialog}
     >
-      <div className="flex h-full min-h-0 flex-col md:h-auto md:max-h-[calc(100dvh-var(--preview-top,12rem)-22px)]">
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-koma-border px-4 py-3 md:justify-end md:px-3 md:py-1">
-          <h2 className="font-display text-lg font-semibold md:sr-only">Prévia do rascunho</h2>
+      <div className={styles.previewLayout}>
+        <div className={styles.previewToolbar}>
+          <h2 className={styles.previewHeading}>Prévia do rascunho</h2>
           <button
             ref={closePreview}
             type="button"
@@ -784,7 +785,7 @@ export function CardapioDigitalSettingsPanel({
               }
             }}
             onClick={dismissPreview}
-            className="min-h-11 rounded-xl border border-koma-border px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-[var(--koma-focus-ring)]"
+            className={styles.previewClose}
           >
             Fechar
           </button>
@@ -794,7 +795,7 @@ export function CardapioDigitalSettingsPanel({
           tabIndex={0}
           role="region"
           aria-label="Conteúdo da prévia"
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--koma-focus-ring)] md:p-0"
+          className={styles.previewContent}
         >
           {previewOpen && <PhonePreview config={config} inDialog />}
         </div>
@@ -1043,7 +1044,7 @@ export function CardapioDigitalSettingsPanel({
                   type="button"
                   disabled={isSaving || !hasLoadedConfig || Boolean(loadError)}
                   onClick={() => void saveConfig()}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold transition sm:whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-60"
+                  className={styles.profilePublish}
                   style={{
                     background: 'var(--koma-action-bg)',
                     color: 'var(--koma-action-text)',
