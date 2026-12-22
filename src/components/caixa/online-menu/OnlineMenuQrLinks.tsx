@@ -4,6 +4,7 @@ import { QRCodeSVG } from 'qrcode.react';
 
 interface Props {
   publicMenuUrl: string | null;
+  publicMenuUrlPending?: boolean;
   restaurantName?: string | null;
 }
 
@@ -24,7 +25,7 @@ export function buildMenuShareMessage(publicUrl: string, restaurantName?: string
   return `${intro} ${publicUrl}`;
 }
 
-export function OnlineMenuQrLinks({ publicMenuUrl, restaurantName }: Props) {
+export function OnlineMenuQrLinks({ publicMenuUrl, publicMenuUrlPending = false, restaurantName }: Props) {
   const qrRef = useRef<HTMLDivElement>(null);
   const [copiedTarget, setCopiedTarget] = useState<'link' | 'message' | null>(null);
   const [shareFeedback, setShareFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
@@ -171,16 +172,21 @@ export function OnlineMenuQrLinks({ publicMenuUrl, restaurantName }: Props) {
         </div>
       </header>
 
-      {!publicUrl ? (
+      {publicMenuUrlPending ? (
+        <p role="status" className="min-h-20 rounded-2xl border border-koma-border bg-koma-panel p-5 text-sm text-koma-muted">
+          Buscando o link do cardápio…
+        </p>
+      ) : !publicUrl ? (
         <section
-          className="rounded-2xl border p-5 text-xs leading-relaxed"
+          className="min-h-20 rounded-2xl border p-5 text-xs leading-relaxed"
           style={{
             background: 'var(--koma-warning-bg)',
             borderColor: 'var(--koma-warning-border)',
             color: 'var(--koma-warning-text)',
           }}
         >
-          Não foi possível resolver a URL pública deste restaurante. Reabra o painel autenticado para recuperar a identidade canônica do tenant.
+          <h3 className="mb-1 text-sm font-semibold">Sem link para compartilhar</h3>
+          <p>Sem o endereço público, não podemos gerar o QR Code. Recarregue esta página. Se continuar assim, fale com o suporte.</p>
         </section>
       ) : (
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">

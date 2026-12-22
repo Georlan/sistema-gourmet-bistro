@@ -33,6 +33,7 @@ interface CardapioDigitalSettingsPanelProps {
   apiBaseUrl: string;
   authHeaders: Record<string, string>;
   publicMenuUrl: string | null;
+  publicMenuUrlPending?: boolean;
   activeSection: CardapioDigitalSettingsSection;
   onSectionChange: (section: CardapioDigitalSettingsSection) => void;
   onSetupComplete?: () => Promise<void>;
@@ -102,7 +103,7 @@ function PhonePreview({
             inDialog && styles.previewCanvas,
           )}
         >
-          <div className={clsx('relative overflow-hidden border-b border-koma-border bg-koma-raised', compact ? 'h-20' : 'h-28')}>
+          <div className={clsx('relative overflow-hidden border-b border-koma-border bg-koma-raised', compact ? 'h-20' : inDialog ? styles.previewBanner : 'h-28')}>
             {config.banner_url ? (
               <img src={config.banner_url} alt="Capa do restaurante" className="h-full w-full object-cover" />
             ) : (
@@ -113,6 +114,9 @@ function PhonePreview({
             )}
           </div>
 
+          {inDialog && config.banner_url && (
+            <p className="px-3.5 pt-2 text-xs text-koma-muted">O recorte da capa varia conforme a tela.</p>
+          )}
           <div className="p-3.5">
             <div className="flex items-start gap-3">
               <div className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl border border-koma-border bg-koma-card text-xs font-bold text-koma-foreground">
@@ -235,6 +239,7 @@ export function CardapioDigitalSettingsPanel({
   apiBaseUrl,
   authHeaders,
   publicMenuUrl,
+  publicMenuUrlPending = false,
   activeSection,
   headerHost,
   onSectionChange,
@@ -542,6 +547,9 @@ export function CardapioDigitalSettingsPanel({
             <ExternalLink size={14} aria-hidden="true" /> Ver como cliente
           </a>
         )}
+        {!setupMode && !publicMenuUrl && !publicMenuUrlPending && (
+          <span className="px-2 py-1 text-xs text-koma-muted">Link público indisponível</span>
+        )}
       </div>
     </header>
   );
@@ -692,6 +700,9 @@ export function CardapioDigitalSettingsPanel({
                   <MessageCircle size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
                   <input
                     disabled={Boolean(onSetupComplete) && isSaving}
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
                     value={String(config.socials.whatsapp || '')}
                     onChange={(event) => updateSocial('whatsapp', event.target.value)}
                     className="h-11 w-full rounded-xl border border-koma-border bg-koma-input pl-9 pr-3 text-sm tabular-nums text-koma-foreground outline-none focus:border-koma-border-strong"
@@ -705,6 +716,7 @@ export function CardapioDigitalSettingsPanel({
                   <MapPin size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-koma-muted" />
                   <input
                     disabled={Boolean(onSetupComplete) && isSaving}
+                    autoComplete="street-address"
                     value={config.endereco}
                     onChange={(event) => updateConfig('endereco', event.target.value)}
                     maxLength={240}

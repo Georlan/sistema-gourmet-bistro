@@ -140,7 +140,7 @@ export function CardapioAssetUploader({
           <p className="mt-1 text-[10px] leading-relaxed text-koma-muted">
             {type === 'logo'
               ? 'Use uma versão legível em fundo escuro. Formato quadrado funciona melhor.'
-              : 'Use uma foto horizontal que represente bem o restaurante ou seus produtos.'}
+              : 'Use uma foto horizontal e deixe o assunto no centro. As bordas podem ficar cortadas.'}
           </p>
           <p className="mt-1.5 text-[9px] text-koma-subtle">PNG, JPG ou WEBP · até 20 MB · otimização automática</p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
