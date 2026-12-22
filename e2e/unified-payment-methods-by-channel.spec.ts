@@ -4,7 +4,7 @@ import { mockCashierBackend, seedCashierSession } from './fixtures/cashier';
 test('Recebimento centralizes payment methods by channel and syncs read-only summary in Atendimento', async ({ page }) => {
   await mockCashierBackend(page);
 
-  let persistedMethods: string[] = ['Pix', 'Dinheiro'];
+  let persistedMethods: string[] = ['Pix', 'Dinheiro', 'cartao_debito', 'DÉBITO'];
   let putCalls = 0;
 
   // Override /api/cardapio-digital/config with stateful persistence for this test
@@ -61,13 +61,16 @@ test('Recebimento centralizes payment methods by channel and syncs read-only sum
   await expect(page.getByRole('button', { name: 'Gerenciar integração' })).toBeVisible();
 
   // 4. Edit payment methods in single source of truth and save
+  const debitoCheckbox = page.getByLabel(/Débito/);
+  await expect(debitoCheckbox).toBeChecked();
+  await debitoCheckbox.uncheck();
   const creditoCheckbox = page.getByLabel(/Crédito/);
   await expect(creditoCheckbox).not.toBeChecked();
   await creditoCheckbox.check();
   await page.getByRole('button', { name: 'Salvar e publicar' }).click();
   await expect(page.getByText('Formas de pagamento publicadas.')).toBeVisible();
   expect(putCalls).toBe(1);
-  expect(persistedMethods).toContain('Cartão de crédito');
+  expect(persistedMethods).toEqual(['Pix', 'Dinheiro', 'Cartão de crédito']);
 
   // 5. Navigate to Configurações -> Atendimento and verify read-only summary reflects immediately
   await page.goto('/?view=caixa&go=config_atendimento');
