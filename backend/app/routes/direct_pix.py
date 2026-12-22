@@ -1,6 +1,5 @@
 from __future__ import annotations
 import datetime as dt
-import logging
 import re
 from decimal import Decimal
 from typing import Annotated
@@ -28,7 +27,6 @@ from ..online_order_control_models import OnlineOrderOperationalAudit
 from ..services.order_chat_service import queue_order_tracking_refresh
 
 router = APIRouter(prefix='/payments/direct-pix', tags=['Pix direto'])
-logger = logging.getLogger('koma.direct_pix')
 TERMS_VERSION = 'direct-pix-v2-zero-commission'
 
 
@@ -51,14 +49,7 @@ def _advance_explicit_unpaid_release_in_session(
         return False
 
     from ..application.orders.lifecycle import OrderLifecycleCoordinator
-    from ..application.printing import (
-        PrintAction,
-        PrintIntent,
-        PrintSourceType,
-        PrintTrigger,
-        PrintingApplicationService,
-        UniversalPrintingError,
-    )
+    from ..application.printing.acceptance import try_first_accept_print
 
     target_status = (
         'aceito'
@@ -78,25 +69,9 @@ def _advance_explicit_unpaid_release_in_session(
         return False
 
     if transition.first_accept:
-        try:
-            PrintingApplicationService.request_print(
-                db,
-                PrintIntent(
-                    restaurant_id=restaurant_id,
-                    source_type=PrintSourceType.ORDER,
-                    source_id=order.id,
-                    action=PrintAction.PRINT,
-                    trigger=PrintTrigger.AUTOMATIC,
-                    requested_by='Liberação manual sem Pix confirmado',
-                    idempotency_key=f'aceite:pedido:{order.id}:producao',
-                ),
-            )
-        except UniversalPrintingError as exc:
-            logger.warning(
-                'Impressão automática falhou após liberação manual sem Pix confirmado do pedido %s: %s',
-                order.id,
-                exc,
-            )
+        try_first_accept_print(
+            db, restaurant_id, order.id, 'Liberação manual sem Pix confirmado', operator_user_id,
+        )
 
     return True
 

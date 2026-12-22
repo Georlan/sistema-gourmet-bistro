@@ -1162,6 +1162,37 @@ def test_release_unpaid_advances_order_to_kanban_keeping_pix_pending(db, monkeyp
     assert db.query(IntegrationOutbox).count() == outbox_after_release
     assert db.query(OnlineOrderOperationalAudit).filter_by(action='direct_pix_confirmed_accepted').count() == 0
 
+def test_release_unpaid_rolls_back_partial_first_print_and_exposes_recovery(db, monkeypatch):
+    from app.application.printing import PrintingApplicationService, UniversalPrintingError
+    from app.models import PrintJob
+    from app.routes.orders_core import _listar_delivery_operacional
+    from app.smartpos_models import RestauranteCapability
+
+    intent, _ = order(db, monkeypatch)
+    db.add(RestauranteCapability(restaurante_id=99420, capability="printing", enabled=True))
+    db.commit()
+    real_print = PrintingApplicationService.request_print
+
+    def write_then_fail(db, print_intent):
+        assert real_print(db, print_intent)
+        raise UniversalPrintingError("QA: falha após enfileirar a via", status_code=500)
+
+    monkeypatch.setattr(PrintingApplicationService, "request_print", staticmethod(write_then_fail))
+    payload = UnpaidRelease(acknowledge_payment_pending=True)
+    operator = SimpleNamespace(id="direct-pix-user")
+    assert release_unpaid(intent.id, payload, db, operator)["released_unpaid"]
+    assert db.query(PrintJob).count() == 0
+    assert db.query(Pagamento).count() == db.query(DirectPixReceipt).count() == 0
+    assert intent.status == "pending"
+    [snapshot] = _listar_delivery_operacional(db, pending_only=False)
+    assert snapshot.id == intent.comanda_id
+    assert snapshot.delivery_status == "aceito"
+    assert snapshot.online_payment_status == "pending_released"
+    assert snapshot.impressao_primeira_via_falhou is True
+    assert release_unpaid(intent.id, payload, db, operator)["already_released"]
+    assert db.query(PrintJob).count() == 0
+
+
 def test_subscription_notice_and_mixed_obligations_respect_their_grace(db):
     from app.services.direct_pix_billing import billing_summary, new_sales_allowed
     due = dt.datetime(2026,12,1,3,tzinfo=dt.timezone.utc)

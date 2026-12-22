@@ -482,6 +482,15 @@ function StoreComplements({
 
   const validOptionsForReview = opcoes.map(o=>normalizeChoice(o.nome)).filter(Boolean);
   const groupQuery = normalizeChoice(search);
+  const optionQuery = normalizeChoice(optionSearch);
+  const savedOptionNames = useMemo(() => new Map(
+    editingGrupo?.opcoes.map(option => [option.id, normalizeChoice(option.nome)]),
+  ), [editingGrupo]);
+  const visibleEditorOptions = opcoes.map((option, index) => ({ option, index })).filter(({ option }) => (
+    !optionQuery || !option.nome || normalizeChoice(option.nome).includes(optionQuery)
+    // A opção encontrada pelo nome salvo não desaparece enquanto o operador digita o novo nome.
+    || Boolean(option.id && savedOptionNames.get(option.id)?.includes(optionQuery))
+  ));
   const changeSearch = (value: string) => {
     setSearch(value);
     setCollapsedSearchMatches(new Set());
@@ -831,10 +840,13 @@ function StoreComplements({
                     <span>Adicionar Opção</span>
                   </button>}
                 </div>
-                {editingGrupo && <label className="block text-xs text-koma-muted">Buscar opção neste grupo<input aria-label="Buscar opção neste grupo" value={optionSearch} onChange={event => setOptionSearch(event.target.value)} placeholder="Ex.: costela" className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" /></label>}
+                {editingGrupo && <label className="block text-xs text-koma-muted">Buscar opção neste grupo<input type="search" aria-label="Buscar opção neste grupo" value={optionSearch} onChange={event => setOptionSearch(event.target.value)} placeholder="Ex.: costela" className="mt-1 min-h-11 w-full rounded-xl border border-koma-border bg-koma-input px-3 py-2 text-sm text-koma-foreground" /></label>}
 
                 <div className="space-y-2">
-                  {opcoes.map((option, index) => ({ option, index })).filter(({ option }) => !option.nome || option.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').includes(optionSearch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR'))).map(({ option, index }) => (
+                  {optionQuery && !visibleEditorOptions.length && (
+                    <p role="status" className="text-xs text-koma-secondary">Nenhuma opção encontrada.</p>
+                  )}
+                  {visibleEditorOptions.map(({ option, index }) => (
                     <div key={`${option.id || 'new'}-${index}`} className="flex items-center gap-2 bg-koma-card p-2 rounded-xl border border-koma-border">
                       <input
                         type="text"

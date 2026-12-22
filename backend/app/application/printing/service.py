@@ -381,6 +381,11 @@ class PrintingApplicationService:
         adicionais (BAR etc.) continuam recebendo suas vias setoriais, mas todos
         os papéis passam pelo mesmo modelo canônico de comanda.
         """
+        # Sem direito à impressão física, o Core não deve depender de
+        # preferências, perfil de papel ou renderer para cumprir a política.
+        if not _printing_allowed(db, intent.restaurant_id):
+            return []
+
         requested_source_id = str(intent.source_id or "").strip()
         requested_is_launch = requested_source_id.startswith("l-")
         active_items = cls._active_items(source_items)
@@ -576,6 +581,7 @@ class PrintingApplicationService:
                 source_id=requested_source_id,
                 payload_text=payload,
                 idempotency_key=idempotency_key,
+                printing_allowed=True,
                 explicit_reprint=intent.explicit_reprint,
             )
             if job is not None:

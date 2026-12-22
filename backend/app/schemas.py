@@ -544,6 +544,7 @@ class ExternalOrderSource(BaseModel):
 
 
 class ComandaDetail(ComandaResponse):
+    impressao_primeira_via_falhou: bool = False
     online_payment_status: Optional[str] = None
     confirmed_payment_method: Optional[str] = None
     scheduled_for: Optional[datetime] = None
