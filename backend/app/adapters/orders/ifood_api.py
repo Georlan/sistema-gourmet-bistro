@@ -56,12 +56,23 @@ class IfoodAPI:
     def __init__(
         self, client: httpx.Client, credentials: IfoodApplicationCredentials,
         *, clock: Callable[[], float] = monotonic,
+        before_request: Callable[[], None] | None = None,
+        on_access_denied: Callable[[int], None] | None = None,
     ) -> None:
+        self._before_request = before_request
+        self._on_access_denied = on_access_denied
         self._client = client
         self._credentials = credentials
         self._clock = clock
         self._token: _Token | None = None
         self._token_lock = Lock()
+
+    def close(self) -> None:
+        self._client.close()
+
+    def validate_credentials(self) -> None:
+        """Validate the OAuth response without returning or logging a token."""
+        self._access_token()
 
     def get_merchant(self, merchant_id: UUID) -> UUID:
         """Verify that this application can access the intended merchant."""
@@ -190,37 +201,34 @@ class IfoodAPI:
     def _get_response(
         self, path: str, operation: str, *, headers: dict[str, str] | None = None, **kwargs: Any,
     ) -> httpx.Response:
-        token = self._access_token()
-        request_headers = headers or {}
-        response = self._request(
-            "GET", path, operation, headers={**request_headers, **self._bearer(token)}, **kwargs,
-        )
-        if response.status_code == 401:
-            with self._token_lock:
-                if self._token is token:
-                    self._token = None
-            response = self._request(
-                "GET", path, operation,
-                headers={**request_headers, **self._bearer(self._access_token())}, **kwargs,
-            )
-        return response
+        return self._authorized_request("GET", path, operation, headers=headers, **kwargs)
 
     def _post(
         self, path: str, operation: str, *, json: Any = None, expected_status: int | tuple[int, ...] = 202,
     ) -> httpx.Response:
-        token = self._access_token()
-        kwargs: dict[str, Any] = {"headers": self._bearer(token)}
-        if json is not None:
-            kwargs["json"] = json
-        response = self._request("POST", path, operation, **kwargs)
-        if response.status_code == 401:
+        kwargs = {"json": json} if json is not None else {}
+        response = self._authorized_request("POST", path, operation, **kwargs)
+        self._require_status(response, operation, expected=expected_status)
+        return response
+
+    def _authorized_request(
+        self, method: str, path: str, operation: str, *, headers: dict[str, str] | None = None, **kwargs: Any,
+    ) -> httpx.Response:
+        for attempt in range(2):
+            token = self._access_token()
+            response = self._request(
+                method, path, operation, headers={**(headers or {}), **self._bearer(token)}, **kwargs,
+            )
+            if response.status_code not in (401, 403):
+                return response
             with self._token_lock:
                 if self._token is token:
                     self._token = None
-            kwargs["headers"] = self._bearer(self._access_token())
-            response = self._request("POST", path, operation, **kwargs)
-        self._require_status(response, operation, expected=expected_status)
-        return response
+            if response.status_code == 403 or attempt:
+                if self._on_access_denied:
+                    self._on_access_denied(response.status_code)
+                return response
+        raise AssertionError("unreachable")
 
     @staticmethod
     def _bearer(token: _Token) -> dict[str, str]:
@@ -239,6 +247,8 @@ class IfoodAPI:
                     "clientSecret": self._credentials.client_secret,
                 },
             )
+            if response.status_code in (401, 403) and self._on_access_denied:
+                self._on_access_denied(response.status_code)
             payload = self._json_object(response, "authentication")
             value = payload.get("accessToken")
             ttl = payload.get("expiresIn")
@@ -256,6 +266,8 @@ class IfoodAPI:
     def _request(
         self, method: str, path: str, operation: str, **kwargs: Any,
     ) -> httpx.Response:
+        if self._before_request:
+            self._before_request()
         try:
             return self._client.request(
                 method, _BASE_URL + path, timeout=_TIMEOUT, follow_redirects=False, **kwargs,

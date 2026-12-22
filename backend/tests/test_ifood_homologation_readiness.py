@@ -235,6 +235,23 @@ def _make_sim_env(seed_sessions=SessionLocal):
         }
 
 
+@pytest.fixture
+def authorized_pilot(sim_env, monkeypatch):
+    rid, merchant = sim_env["rid"], sim_env["merchant_uuid"]
+    monkeypatch.setenv("KOMA_IFOOD_PILOT_ENABLED", "1")
+    monkeypatch.setenv("KOMA_IFOOD_PILOT_ENVIRONMENT", "test")
+    monkeypatch.setenv("KOMA_IFOOD_PILOT_RESTAURANT_ID", str(rid))
+    monkeypatch.setenv("KOMA_IFOOD_PILOT_MERCHANT_ID", str(merchant))
+    monkeypatch.setenv("KOMA_IFOOD_CLIENT_ID", "synthetic")
+    monkeypatch.setenv("KOMA_IFOOD_CLIENT_SECRET", "synthetic")
+    with SessionLocal(restaurante_id=rid) as db:
+        row = db.query(MarketplaceMerchantBinding).filter_by(merchant_id=str(merchant)).one()
+        row.authorization_status = "authorized"
+        row.authorized_modules = {"events": True, "order": True}
+        db.commit()
+
+
+@pytest.mark.usefixtures("authorized_pilot")
 def test_full_ifood_mock_cycle_poll_ack_translate_kanban_and_outbound_sync(sim_env):
     rid = sim_env["rid"]
     merchant_uuid = sim_env["merchant_uuid"]
@@ -545,6 +562,7 @@ def test_failure_simulations_429_timeout_unmapped_restart_and_cancel_after_accep
         assert cancel_event.payload["external_origin"] == "ifood"
 
 
+@pytest.mark.usefixtures("authorized_pilot")
 def test_outbound_requires_authorized_cancellation_code_and_holds_ambiguous_post(sim_env):
     rid = sim_env["rid"]
     external_id = uuid.uuid4()
@@ -599,6 +617,7 @@ def test_outbound_requires_authorized_cancellation_code_and_holds_ambiguous_post
         ]
 
 
+@pytest.mark.usefixtures("authorized_pilot")
 def test_food_platform_fee_replay_in_cashier(sim_env, monkeypatch):
     from pathlib import Path
     from app.models import Pagamento
@@ -730,9 +749,6 @@ def test_food_platform_fee_replay_in_cashier(sim_env, monkeypatch):
 
     api = IfoodAPI(httpx.Client(transport=httpx.MockTransport(transport)), IfoodApplicationCredentials("id", "fixture"))
     monkeypatch.setattr(ifood_cancellation, "application_api", lambda: api)
-    monkeypatch.setenv("KOMA_IFOOD_PILOT_ENABLED", "1")
-    monkeypatch.setenv("KOMA_IFOOD_PILOT_RESTAURANT_ID", str(rid))
-    monkeypatch.setenv("KOMA_IFOOD_PILOT_MERCHANT_ID", str(merchant))
     endpoint = f"/comandas/{check['id']}/ifood/cancelamento"
     client, headers = sim_env["client"], sim_env["headers"]
     assert client.get(endpoint, headers=headers).json()["reasons"][0]["code"] == "503"
@@ -761,12 +777,32 @@ def test_food_platform_fee_replay_in_cashier(sim_env, monkeypatch):
         assert sync["commands"]["request_cancellation"] == {"status": "confirmed", "event_id": cancelled.event_id}
 
 
-@pytest.mark.parametrize("response_status", [202, 409, 502])
-def test_pilot_ingests_one_approved_merchant_and_dispatches_from_real_outbox(sim_env, monkeypatch, response_status):
+@pytest.mark.parametrize("response_status,commercial", [(202, False), (409, False), (502, False), (502, True)])
+@pytest.mark.usefixtures("authorized_pilot")
+def test_pilot_ingests_one_approved_merchant_and_dispatches_from_real_outbox(
+    sim_env, monkeypatch, response_status, commercial,
+):
     from app.services.ifood_pilot import IfoodPilotConfig, run_ifood_pilot_cycle
     from app.services.outbox.dispatcher import dispatch_single_outbox_event
 
     rid, merchant = sim_env["rid"], sim_env["merchant_uuid"]
+    if commercial:
+        # Production policy, always on the same synthetic MockTransport.
+        monkeypatch.setenv("ENVIRONMENT", "production")
+        monkeypatch.setenv("KOMA_IFOOD_PILOT_ENVIRONMENT", "production")
+        monkeypatch.setenv("KOMA_IFOOD_DETAIL_RECOVERY_VERIFIED", "1")
+        monkeypatch.setenv("KOMA_IFOOD_APPROVED_CLIENT_ID", "synthetic")
+        from app.services.ifood_catalog_linking import apply_batch_catalog_links
+
+        with SessionLocal(restaurante_id=rid) as db:
+            db.query(MarketplaceMerchantBinding).filter_by(merchant_id=str(merchant)).update(
+                {"environment": "production"},
+            )
+            apply_batch_catalog_links(db, restaurant_id=rid, merchant_id=str(merchant), entries=[
+                {"external_path_key": str(PROD_EXT_UUID), "local_id": sim_env["prod_id"]},
+                {"external_path_key": f"{PROD_EXT_UUID}/{OPT_EXT_UUID}", "local_id": sim_env["opt_id"]},
+            ])
+            db.commit()
     order_id, unmatched_order = uuid.uuid4(), uuid.uuid4()
     placed_id, unmatched_event = str(uuid.uuid4()), str(uuid.uuid4())
     other_merchant = uuid.uuid4()
@@ -795,21 +831,22 @@ def test_pilot_ingests_one_approved_merchant_and_dispatches_from_real_outbox(sim
         if request.method == "GET" and url.endswith(str(order_id)):
             reads.append(remote_status)
             detail = _build_ifood_order_payload(order_id=order_id, merchant_uuid=merchant)
-            return httpx.Response(200, json={**detail, "orderStatus": remote_status})
+            return httpx.Response(200, json={**detail, "orderStatus": remote_status, "isTest": not commercial})
         if request.method == "POST" and url.endswith(f"{order_id}/confirm"):
             posts.append(url)
             return httpx.Response(response_status)
         raise AssertionError(f"Rota externa inesperada: {url}")
 
-    monkeypatch.setenv("KOMA_IFOOD_PILOT_ENABLED", "1")
-    monkeypatch.setenv("KOMA_IFOOD_PILOT_RESTAURANT_ID", str(rid))
-    monkeypatch.setenv("KOMA_IFOOD_PILOT_MERCHANT_ID", str(merchant))
     with httpx.Client(transport=httpx.MockTransport(transport)) as client:
         api = IfoodAPI(client, IfoodApplicationCredentials("cid", "synthetic"))
         monkeypatch.setattr("app.services.ifood_cancellation.application_api", lambda: api)
         poll, outcomes = run_ifood_pilot_cycle(
-            SessionLocal, config=IfoodPilotConfig(rid, merchant, True, True),
-            mapping=sim_env["mapping"], api=api, worker_id="qa-pilot",
+            SessionLocal, config=IfoodPilotConfig(
+                rid, merchant, True, True, environment="production" if commercial else "test",
+                detail_recovery_verified=commercial,
+            ),
+            mapping=None if commercial else sim_env["mapping"], api=api, worker_id="qa-pilot",
+            production_database_catalog=commercial,
         )
         assert (poll.inserted, poll.rejected) == (1, 1)
         assert len(outcomes) == 1 and outcomes[0].created
@@ -827,11 +864,27 @@ def test_pilot_ingests_one_approved_merchant_and_dispatches_from_real_outbox(sim
                 assert record.status == "failed"
                 assert not dispatch_single_outbox_event(db, record)
                 assert record.status == "failed"
-                assert reads == ["PLACED", "PLACED"]
                 assert len(posts) == 1
-                remote_status = "CONFIRMED"
+                if commercial:
+                    from app.adapters.orders.ifood_event_payload import parse_ifood_event
+                    from app.services.ifood_inbox import store_ifood_events
+
+                    assert reads == ["PLACED"]
+                    confirmation = parse_ifood_event({
+                        **payload(merchant, order_id, str(uuid.uuid4())),
+                        "code": "CFM", "fullCode": "CONFIRMED", "createdAt": "2026-12-05T14:01:00Z",
+                    })
+                    store_ifood_events(db, restaurant_id=rid, events=[confirmation])
+                    db.commit()
+                    confirmed = run_inbox_cycle(
+                        SessionLocal, details_fetcher=lambda *_: pytest.fail("Repeated detail"), worker_id="qa-cfm",
+                    )
+                    assert confirmed[rid][0].status == "completed"
+                else:
+                    assert reads == ["PLACED", "PLACED"]
+                    remote_status = "CONFIRMED"
                 assert dispatch_single_outbox_event(db, record)
-                assert reads == ["PLACED", "PLACED", "CONFIRMED"]
+                assert reads == (["PLACED"] if commercial else ["PLACED", "PLACED", "CONFIRMED"])
                 assert record.status == "delivered"
                 db.refresh(ref)
                 assert ref.raw_payload["external_sync"]["commands"]["confirm"]["status"] == "confirmed"
@@ -850,6 +903,7 @@ def test_pilot_ingests_one_approved_merchant_and_dispatches_from_real_outbox(sim
 
 
 @pytest.mark.parametrize("case", ["off", "wrong_store", "auto_accept", "multiple", "bad_mapping"])
+@pytest.mark.usefixtures("authorized_pilot")
 def test_pilot_blocked_before_any_provider_call(sim_env, case):
     from app.services.ifood_pilot import IfoodPilotBlocked, IfoodPilotConfig, run_ifood_pilot_cycle
 
@@ -949,7 +1003,10 @@ def _exercise_verified_database_catalog(
 
     with httpx.Client(transport=httpx.MockTransport(transport)) as client:
         api = IfoodAPI(client, IfoodApplicationCredentials("test", "test-only"))
-        config = IfoodPilotConfig(rid, merchant, True, False)
+        expected_env = "production" if production_catalog else "test"
+        config = IfoodPilotConfig(
+            rid, merchant, True, False, environment=expected_env, detail_recovery_verified=production_catalog,
+        )
 
         def cycle():
             return run_ifood_pilot_cycle(
@@ -957,7 +1014,6 @@ def _exercise_verified_database_catalog(
                 production_database_catalog=production_catalog,
             )
 
-        expected_env = "production" if production_catalog else "test"
         with pytest.raises(IfoodPilotBlocked, match=f"verified_{expected_env}_binding_required"):
             cycle()
 
@@ -997,6 +1053,13 @@ def _exercise_verified_database_catalog(
             other = _make_sim_env(seed_sessions)
             with runtime_sessions(restaurante_id=other["rid"]) as db:
                 assert db.query(IfoodInboxEvent).filter_by(event_id=str(event)).count() == 0
+                binding = db.query(MarketplaceMerchantBinding).filter_by(
+                    merchant_id=str(other["merchant_uuid"]),
+                ).one()
+                binding.authorization_status = "authorized"
+                binding.authorized_modules = {"events": True, "order": True}
+                binding.environment = "production"
+                db.commit()
                 apply_batch_catalog_links(
                     db, restaurant_id=other["rid"], merchant_id=str(other["merchant_uuid"]), entries=[
                         {"external_path_key": str(PROD_EXT_UUID), "local_id": other["prod_id"]},
@@ -1014,13 +1077,15 @@ def _exercise_verified_database_catalog(
             ])
             db.commit()
 
+        # Recriar a API descarta qualquer token/cache do primeiro ciclo.
+        api = IfoodAPI(client, IfoodApplicationCredentials("test", "test-only"))
         poll, outcomes = cycle()
         assert poll.duplicates == 1
         assert len(outcomes) == 1 and outcomes[0].created
-        # O replay recebido do provedor não inicia outra busca nem duplica a comanda.
+        # Tanto a retomada quanto o replay usam só o detalhe já recuperado.
         poll, outcomes = cycle()
         assert poll.duplicates == 1 and not outcomes
-        assert len(detail_reads) == 2
+        assert len(detail_reads) == 1
         with runtime_sessions(restaurante_id=rid) as db:
             ref = db.query(ExternalOrderReference).filter_by(external_order_id=str(order)).one()
             assert list_catalog_linking_state(db, restaurant_id=rid, merchant_id=str(merchant))["pending_items"] == []

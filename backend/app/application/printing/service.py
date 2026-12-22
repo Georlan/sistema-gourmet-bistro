@@ -426,6 +426,10 @@ class PrintingApplicationService:
             if source.get("channel") == "ifood":
                 origin_label = "iFood"
                 prepaid_platform_fee = source.get("prepaid_platform_fee", 0.0)
+        is_ifood_prepaid = (
+            origin_label == "iFood"
+            and str(comanda.online_payment_status or "").strip().casefold() == "approved"
+        )
         customer_name = str(comanda.identificador or "").strip() or None
         is_delivery = cls._is_delivery_type(comanda.tipo)
         is_pickup = cls._is_pickup_type(comanda.tipo)
@@ -533,9 +537,9 @@ class PrintingApplicationService:
                     else 0.0
                 ),
                 amount_due=(
-                    float(open_balance(comanda))
-                    if payment_required
-                    else 0.0
+                    0.0
+                    if is_ifood_prepaid
+                    else (float(open_balance(comanda)) if payment_required else 0.0)
                 ),
                 payment_required=payment_required,
                 show_financial_breakdown=is_primary,
