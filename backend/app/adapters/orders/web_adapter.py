@@ -607,7 +607,9 @@ class CardapioWebAdapter:
                     )
 
                     recentes = []
-                    if payload.revisao_checkout is None and not is_scheduled and cliente is not None:
+                    # Só clientes legados sem identidade de tentativa usam a
+                    # janela temporal. Duas chaves explícitas são duas compras.
+                    if not idempotency_key and payload.revisao_checkout is None and not is_scheduled and cliente is not None:
                         cinco_minutos_atras = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=5)
                         recentes = (
                             db.query(Comanda)
