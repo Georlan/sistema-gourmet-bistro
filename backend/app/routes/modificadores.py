@@ -66,10 +66,26 @@ class OpcaoModificadorSnapshot(BaseModel):
     ativo: StrictBool
 
 
+class GrupoModificadorConfigSnapshot(BaseModel):
+    """Editable group state read by the form, independent of option changes."""
+    nome: str
+    tipo: str
+    min_selecoes: int
+    max_selecoes: int
+    validar_limites_no_pedido: StrictBool
+    regra_preco_meio_a_meio: str
+    categoria_ids: List[str]
+    incluir_subcategorias: StrictBool
+    grupo_origem_id: str | None
+    preco_novo_adicional: float | None
+    preco_novo_ovo: float | None
+
+
 class GrupoModificadorCreateV2(GrupoModificadorCreate):
     validar_limites_no_pedido: StrictBool | None = None
     produto_ids_anteriores: Optional[List[str]] = None
     opcoes_originais: Optional[List[OpcaoModificadorSnapshot]] = None
+    configuracao_original: GrupoModificadorConfigSnapshot | None = None
     categoria_ids: List[str] = Field(default_factory=list)
     incluir_subcategorias: bool = True
     grupo_origem_id: Optional[str] = None
@@ -679,6 +695,15 @@ def atualizar_grupo(
     ).first()
     if not grupo:
         raise HTTPException(status_code=404, detail="Grupo não encontrado.")
+    if payload.configuracao_original is not None:
+        current_config = _serialize_grupo(grupo, db).model_dump()
+        expected_config = payload.configuracao_original.model_dump()
+        for field, expected in expected_config.items():
+            actual = current_config[field]
+            if field == "categoria_ids":
+                actual, expected = set(actual), set(expected)
+            if actual != expected:
+                raise HTTPException(409, "O grupo mudou em outro acesso. Feche e reabra o cadastro antes de salvar.")
     _validate_product_ids(db, rest_id, payload.produto_ids or [])
     strict_limits = (
         grupo.validar_limites_no_pedido

@@ -395,7 +395,19 @@ function StoreComplements({
         incluir_subcategorias: includeSubcategories,
         // A complete snapshot prevents a stale cadastro from changing statuses,
         // overwriting prices/names, or removing an option added in another session.
-        ...(editingGrupo ? { opcoes_originais: editingGrupo.opcoes.map((option) => ({
+        ...(editingGrupo ? { configuracao_original: {
+          nome: editingGrupo.nome,
+          tipo: editingGrupo.tipo,
+          min_selecoes: editingGrupo.min_selecoes,
+          max_selecoes: editingGrupo.max_selecoes,
+          validar_limites_no_pedido: Boolean(editingGrupo.validar_limites_no_pedido),
+          regra_preco_meio_a_meio: editingGrupo.regra_preco_meio_a_meio || 'maior_preco',
+          categoria_ids: editingGrupo.categoria_ids || [],
+          incluir_subcategorias: editingGrupo.incluir_subcategorias !== false,
+          grupo_origem_id: editingGrupo.grupo_origem_id || null,
+          preco_novo_adicional: editingGrupo.preco_novo_adicional ?? null,
+          preco_novo_ovo: editingGrupo.preco_novo_ovo ?? null,
+        }, opcoes_originais: editingGrupo.opcoes.map((option) => ({
           id: option.id!,
           nome: option.nome,
           preco_adicional: Number(option.preco_adicional),
